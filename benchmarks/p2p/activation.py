@@ -107,9 +107,9 @@ class Receiver:
         if isinstance(value, Session):
             if sample < self.session_sample_ms:
                 return "older_session"
+            self.session_sample_ms = sample
             if value == self.session:
                 return "session_unchanged"
-            self.session_sample_ms = sample
             self.session = value
             self.roster = None
             self.links.clear()
@@ -183,16 +183,19 @@ class Receiver:
                 return "roster_unreliable", None
             if not 2 <= len(roster.members) <= 4:
                 return "group_size", None
-            identities = {LOCAL: "usr_A"}
+            bindings = {"usr_A": LOCAL}
             for key, (_, link) in self.links.items():
-                if link.authenticated and link.binding_verified and link.member is not None:
-                    identities[key] = link.member
-            if (
-                len(identities) != len(roster.members)
-                or frozenset(identities.values()) != roster.members
-            ):
+                if not (link.connected and link.authenticated and link.binding_verified):
+                    continue
+                member = link.member
+                if member is None:
+                    continue
+                if member in bindings or key == LOCAL:
+                    return "competing_member_identity", None
+                bindings[member] = key
+            if bindings.keys() != roster.members:
                 return "member_identity_coverage", None
-            keys = frozenset(identities)
+            keys = frozenset(bindings.values())
         else:
             keys = self.registered
             if LOCAL not in keys or not 2 <= len(keys) <= 4:
@@ -410,6 +413,61 @@ def _room_change() -> tuple[Receiver, list, list]:
     return _replay(ROOM, events, 2000)
 
 
+def _rekey() -> tuple[Receiver, list, list]:
+    events = [
+        *_ready_group(ROOM, "AC"),
+        _event(0, ROOM, "observe ABC", _roster("ABC")),
+        _event(0, ROOM, "authenticate B1 for usr_B", Link("B1", "usr_B")),
+        _event(0, ROOM, "B1 readiness", Ready("B1")),
+        _event(700, ROOM, "B1 disconnects", Link("B1", "usr_B", connected=False),
+               delay=50, until=1100),
+        _event(680, ROOM, "late B1 link cannot undo disconnect", Link("B1", "usr_B"), delay=110),
+        _event(675, ROOM, "late B1 readiness", Ready("B1"), delay=315),
+        _event(800, ROOM, "unverified B2 binding", Link("B2", "usr_B", binding_verified=False)),
+        _event(805, ROOM, "B2 readiness without verified binding", Ready("B2")),
+        _event(950, ROOM, "prove B2 binding for usr_B", Link("B2", "usr_B")),
+        _event(900, ROOM, "late readiness from before fresh proof", Ready("B2"), delay=60),
+        _event(1000, ROOM, "fresh B2 Self failure", Ready("B2", self_health="failed")),
+        _event(980, ROOM, "late healthy B2 report", Ready("B2"), delay=70),
+        _event(1100, ROOM, "fresh healthy B2 report", Ready("B2")),
+        _event(1500, ROOM, "B2 still stabilizing", Publish(3, "B2")),
+        _event(1610, ROOM, "fresh source targets B2", Publish(3, "B2")),
+        _event(1610, ROOM, "fresh source still targets C", Publish(3, "C")),
+        _event(1610, ROOM, "retired B1 cannot receive fresh source", Publish(3, "B1")),
+        _event(1700, ROOM, "another live verified key claims usr_B", Link("D", "usr_B")),
+        _event(1710, ROOM, "no publication with competing bindings", Publish(3, "B2")),
+        _event(1850, ROOM, "competing link disconnects", Link("D", "usr_B", connected=False)),
+        _event(2360, ROOM, "fresh source after conflict clears", Publish(5, "B2")),
+    ]
+    return _replay(ROOM, events, 2450)
+
+
+def _roster_shrink() -> tuple[Receiver, list, list]:
+    events = [
+        *_ready_group(ROOM, "ABCD"),
+        _event(0, ROOM, "observe ABCD", _roster()),
+        _event(800, ROOM, "D disconnects", Link("D", "usr_D", connected=False)),
+        _event(950, ROOM, "observe smaller same-instance roster", _roster("ABC")),
+        _event(780, ROOM, "departed D has late readiness", Ready("D"), delay=400),
+        _event(1300, ROOM, "smaller roster still stabilizing", Publish(3, "C")),
+        _event(1500, ROOM, "publish to remaining C", Publish(3, "C")),
+        _event(1500, ROOM, "departed D cannot receive fresh source", Publish(3, "D")),
+    ]
+    return _replay(ROOM, events, 1700)
+
+
+def _session_watermark() -> tuple[Receiver, list, list]:
+    events = [
+        *_ready_group(ROOM, "AB"),
+        _event(0, ROOM, "observe AB in current exact instance", _roster("AB")),
+        _event(600, ROOM, "delayed different-room sample", ROOM2, delay=450),
+        _event(900, ROOM, "newer unchanged room observation", ROOM, delay=50),
+        _event(1080, ROOM, "fresh B readiness after rejected switch", Ready("B")),
+        _event(1100, ROOM, "fresh work stays in current room", Publish(1)),
+    ]
+    return _replay(ROOM, events, 1200)
+
+
 def _roster_cases() -> tuple[Receiver, list, list]:
     assert ROOM2.instance is not None
     events = [
@@ -526,6 +584,9 @@ def run() -> dict:
             "delivery": _result(7500, _shared()),
             "vrchat_roster": _result(7000, _roster_cases()),
             "vrchat_room_change": _result(2000, _room_change()),
+            "vrchat_rekey": _result(2450, _rekey()),
+            "vrchat_roster_shrink": _result(1700, _roster_shrink()),
+            "vrchat_session_watermark": _result(1200, _session_watermark()),
             "manual_invitation_public": _result(600, _replay(ROOM, [
                 *_ready_group(ROOM, "AB"),
                 _event(0, ROOM, "public instance despite connected invitation",

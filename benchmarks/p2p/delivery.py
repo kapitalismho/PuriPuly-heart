@@ -222,6 +222,7 @@ def _replay(
             "stale_output_rejections": 0,
         } for unit in workload
     }
+    committed_self: dict[Identity, Source] = {}
     admitted: dict[tuple[Scope, Identity], Source] = {}
     context_rows: dict[tuple[Scope, Identity], Source] = {}
     cached: dict[tuple[Scope, Identity, int], list[Source]] = {}
@@ -333,6 +334,7 @@ def _replay(
         key = (source.scope, source.identity)
         revision = unit.revisions[source.revision - 1]
         if kind == "commit":
+            committed_self[source.identity] = source
             row["self_commits"].append({"revision": source.revision, "at_ms": now, "text": source.text})
             if (send_scopes[label].route != "direct" or row["sender_crossed_cutover"]
                     or not authorized(event, "outbound_original")):
@@ -378,9 +380,14 @@ def _replay(
                 schedule("self_offer", max(now, revision.commit_ms), label, source, offered)
         elif kind == "self_offer":
             mt = revision.self_mt
-            if not any(commit["revision"] == source.revision for commit in row["self_commits"]):
+            current = committed_self.get(source.identity)
+            if current is None:
                 raise ValueError(f"Self MT offer before commitment: {label}")
-            committed_request = replace(source, profile=mt.profile or source.profile)
+            if current.revision != source.revision:
+                observe(event, "outbound_derived", "stale_revision",
+                        current_committed_revision=current.revision)
+                continue
+            committed_request = replace(current, profile=mt.profile or current.profile)
             if differences := _mismatches(committed_request, offered):
                 observe(event, "outbound_derived", "superseded_provisional", mismatches=differences)
                 continue
@@ -619,6 +626,25 @@ def _asymmetric_cutover(trace: list[tuple[int, str, int, Route]]) -> dict:
     }
 
 
+def _revision_delivery_controls(trace: list[tuple[int, str, int, Route]]) -> dict:
+    repair = next(unit for unit in UNITS if unit.label == "repair")
+    r1, r2 = repair.revisions
+    controls = {
+        "r2_original_delayed": (r1, replace(r2, wire_ms=150, original_duplicates_at=())),
+        "r2_original_lost": (r1, replace(r2, wire_ms=None, original_duplicates_at=())),
+        "r1_derived_in_flight": (replace(r1, self_mt=SelfMT(2300, 30, 160)), r2),
+    }
+    return {
+        "policy": "race",
+        "condition": "Withhold or delay only the receiver's canonical r2 packet so an erroneous late "
+                     "r1 Self offer could win. Without r2 the receiver can finish its own r1 MT; "
+                     "r2 derived alone never becomes a source. Separately, delay an r1 Self packet "
+                     "that was offered while r1 was current so it arrives after r2 admission.",
+        "scenarios": {name: _replay(trace, "race", (replace(repair, revisions=revisions),))
+                      for name, revisions in controls.items()},
+    }
+
+
 def run() -> dict:
     trace = [tuple(row) for row in activation.trace() if row[0] <= CUTOVER_END_MS]
     hazards = activation.run()["scenarios"]["delivery"]["hazards"]
@@ -668,14 +694,16 @@ def run() -> dict:
                             "a wait/race tie can win before timer/completion settlement. No additional "
                             "sender MT or cancellation credit.",
         "speculation": "Before-commit Self MT starts only on a separately supplied provisional "
-                       "source/request already available at start. Offer only after both completion "
-                       "and commitment, if provisional source and request match the committed Self "
-                       "request exactly; Peer still checks the committed original and its own profile.",
+                       "source/request already available at start. Offer only after completion and "
+                       "commitment, while the commit is still the sender's current revision and "
+                       "the source/request match the committed Self request exactly. Peer still "
+                       "checks the committed original and its own profile.",
         "wait_ms": WAIT_MS,
         "activation_trace": trace,
         "baseline_trace": baseline_trace,
         "conditions": results,
         "asymmetric_cutover_control": _asymmetric_cutover(trace),
+        "revision_delivery_controls": _revision_delivery_controls(trace),
         "cloud_preview_control": _cloud_preview(),
     }
 

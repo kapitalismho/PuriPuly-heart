@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from heapq import heappop, heappush
 from itertools import combinations, count
 from typing import Any
@@ -14,6 +14,7 @@ DIAL_MS = 120
 LEASE_MS = 3_000
 RENEW_MS = 2_200
 BACKOFF_MS = (300, 600, 1_200, 2_400)
+SEARCH_ATTEMPTS = 4
 TOPIC_LOOKUP_MS = 350
 TOPIC_RESCAN_MS = 700
 WORKER_FORWARD_MS = 20
@@ -21,7 +22,9 @@ DO_HANDLER_MS = 5
 WORKER_RETURN_MS = 20
 ALARM_HANDLER_MS = 2
 
-STRATEGIES = ("http_event_only", "http_sparse_renew", "hyperswarm_topic_only", "keyed_invitation")
+SPARSE = "http_sparse_renew"
+BOUNDED_SPARSE = "http_sparse_renew_bounded"
+STRATEGIES = ("http_event_only", SPARSE, "hyperswarm_topic_only", "keyed_invitation", BOUNDED_SPARSE)
 Member = str
 Key = tuple[Member, int]
 Pair = tuple[Member, Member]
@@ -64,19 +67,21 @@ class Scenario:
     manual_retry_ms: int | None = None
 
 
+LATE_PURI_START = Scenario(
+    "late_puri_start_after_expiry", 13_000,
+    (Arrival("A"), Arrival("B"), Arrival("C", puri_ms=8_200)),
+    (
+        Invite(50, "B", ("A", 1)), Invite(120, "A", ("C", 1)),
+        Invite(8_050, "C", ("A", 1)), Invite(8_050, "C", ("B", 1)),
+    ),
+)
+
 SCENARIOS = (
     Scenario(
         "simultaneous_register", 6_500, (Arrival("A"), Arrival("B")),
         (Invite(50, "B", ("A", 1)),), self_unready=("B", 1_700),
     ),
-    Scenario(
-        "late_puri_start_after_expiry", 13_000,
-        (Arrival("A"), Arrival("B"), Arrival("C", puri_ms=8_200)),
-        (
-            Invite(50, "B", ("A", 1)), Invite(120, "A", ("C", 1)),
-            Invite(8_050, "C", ("A", 1)), Invite(8_050, "C", ("B", 1)),
-        ),
-    ),
+    LATE_PURI_START,
     Scenario(
         "delayed_platform_join_after_coverage", 13_000,
         (Arrival("A"), Arrival("B"), Arrival("C", platform_ms=6_500, puri_ms=6_500)),
@@ -124,6 +129,8 @@ class Client:
     http_busy: int | None = None
     deferred_trigger: str | None = None
     backoff_step: int = 0
+    search_episode: int = 0
+    search_attempts_left: int = 0
 
 
 def _key_name(key: Key) -> str:
@@ -146,6 +153,7 @@ class Replay:
     def __init__(self, scenario: Scenario, strategy: str):
         self.scenario = scenario
         self.strategy = strategy
+        self.bounded_search = strategy == BOUNDED_SPARSE
         self.clients = {a.member: Client((a.member, 1)) for a in scenario.arrivals}
         self.now = 0
         self.queue: list[tuple[int, int, Callable[..., None], tuple[Any, ...]]] = []
@@ -211,10 +219,11 @@ class Replay:
     def observe_roster(self, member: Member, roster: set[Member]) -> None:
         client = self.clients[member]
         if client.roster != roster:
+            roster_changed = bool(client.roster)
             client.roster = roster
             self.event("observed_roster", member=member, roster=sorted(roster))
             self.update_coverage(member)
-            self.search(member, "roster_observed")
+            self.search(member, "roster_observed", reopen=roster_changed)
 
     def listener(self, member: Member, trigger: str) -> None:
         client = self.clients[member]
@@ -264,11 +273,12 @@ class Replay:
             client = self.clients[member]
             self.activity["p2p_close_observations"] += 1
             if client.edges.get(peer) == index:
+                had_coverage = client.covered
                 del client.edges[peer]
                 self.update_coverage(member)
-                self.search(member, "edge_loss_observed")
+                self.search(member, "edge_loss_observed", reopen=had_coverage)
 
-    def search(self, member: Member, trigger: str) -> None:
+    def search(self, member: Member, trigger: str, *, reopen: bool = False) -> None:
         client = self.clients[member]
         if not client.listening or client.covered:
             return
@@ -281,6 +291,10 @@ class Replay:
             for invite in client.invites:
                 self.dial(member, invite.key, "invitation", invite.at_ms)
         else:
+            if self.bounded_search and (reopen or trigger in ("listener_started", "network_wake", "manual_retry")):
+                client.search_episode += 1
+                client.search_attempts_left = SEARCH_ATTEMPTS
+                self.event("http_search_opened", member=member, trigger=trigger, episode=client.search_episode)
             if trigger not in ("lease_renewal", "backoff_retry"):
                 client.timer += 1
                 client.backoff_step = 0
@@ -316,12 +330,20 @@ class Replay:
 
     def http_start(self, member: Member, trigger: str) -> None:
         client = self.clients[member]
+        if self.bounded_search:
+            if not client.search_attempts_left:
+                return
+            client.search_attempts_left -= 1
+            if not client.search_attempts_left:
+                self.event("http_search_budget_spent", member=member, episode=client.search_episode)
         index = len(self.requests)
         client.http_busy = index
         request = {
             "sent_at_ms": self.now, "member": member, "key": _key_name(client.key), "trigger": trigger,
             "worker_received": False, "do_received": False, "result": "pending",
         }
+        if self.bounded_search:
+            request.update(search_episode=client.search_episode, search_attempts_left=client.search_attempts_left)
         self.requests.append(request)
         if trigger == "backoff_retry":
             self.activity["http_backoff_retries"] += 1
@@ -392,9 +414,11 @@ class Replay:
                 self.dial(member, peer, "http")
         if client.deferred_trigger is not None:
             trigger, client.deferred_trigger = client.deferred_trigger, None
-            self.search(member, trigger)
+            self.http_start(member, trigger)
             return
-        if self.strategy != "http_sparse_renew":
+        if self.strategy not in (SPARSE, BOUNDED_SPARSE):
+            return
+        if self.bounded_search and not client.search_attempts_left:
             return
         if result == "registered":
             self.set_http_timer(member, RENEW_MS, "lease_renewal")
@@ -542,6 +566,27 @@ class Replay:
         }
 
 
+def _scenario_result(scenario: Scenario, strategies: tuple[str, ...]) -> dict[str, Any]:
+    return {
+        "name": scenario.name,
+        "until_ms": scenario.until_ms,
+        "inputs": {
+            "arrivals": [vars(arrival).copy() for arrival in scenario.arrivals],
+            "invitations": [
+                {"at_ms": invite.at_ms, "to": invite.to, "key": _key_name(invite.key), "session": invite.session}
+                for invite in scenario.invites
+            ],
+            "link_faults": [{**vars(fault), "pair": list(fault.pair)} for fault in scenario.link_faults],
+            "worker_unreachable_ms": list(scenario.worker_unreachable),
+            "do_unavailable_ms": list(scenario.do_unavailable),
+            "sleep_and_rekey_then_wake": list(scenario.sleep) if scenario.sleep else None,
+            "initially_unready_until_ms": list(scenario.self_unready) if scenario.self_unready else None,
+            "manual_retry_ms": scenario.manual_retry_ms,
+        },
+        "strategies": {strategy: Replay(scenario, strategy).run() for strategy in strategies},
+    }
+
+
 def run() -> dict[str, Any]:
     return {
         "evidence": "offline synthetic event replay; not an activation, cloud billing, DHT or real network measurement",
@@ -554,7 +599,10 @@ def run() -> dict[str, Any]:
             "lease_ms": LEASE_MS,
             "sparse_renew_after_reply_ms": RENEW_MS,
             "http_backoff_after_failed_reply_ms": list(BACKOFF_MS),
-            "stop_rule": "Discovery resumes on listener availability, changed observed roster, observed edge loss or explicit retry when uncovered. Sparse mode also renews while uncovered and retries failed HTTP with a finite streak budget. Complete observed authenticated mesh coverage stops new HTTP calls and topic lookup without closing connections. There is no Worker-up notification.",
+            "stop_rule": "Discovery can resume on listener availability, changed observed roster, observed edge loss or explicit retry. Complete observed authenticated mesh coverage stops new HTTP calls and topic lookup without closing connections. There is no Worker-up notification. Unbounded sparse mode renews while uncovered; its finite HTTP failure streak budget resets after a successful register/list.",
+            "bounded_http_attempts_per_client_episode": SEARCH_ATTEMPTS,
+            "bounded_http_search": "Count every sent request (initial, event-triggered, renewal or backoff), even if it never reaches the Worker. A successful reply can still supply a candidate but cannot replenish attempts. A new listener, a change to a previously observed roster, loss after observed complete coverage, or explicit retry opens a new episode. The first roster observation and losses while already uncovered share the current budget. When spent, send no more requests until a new episode; let metadata expire without closing healthy edges.",
+            "manual_retry": "Each running participant is given a separate explicit same-room retry at the fixture time. This does not assume a broadcast mechanism from one disconnected newcomer to the others.",
             "topic": "Synthetic subscription/advertisement and lookup rounds; no keyed redial path or claim about real DHT packets, timers, cost or success.",
             "topic_first_and_repeat_lookup_ms": [TOPIC_LOOKUP_MS, TOPIC_RESCAN_MS],
             "invitations": "Manually delivered room scope and explicit target public keys; same-scope tokens can be retried on local events. No lookup or member gossip; covering a mesh can need more than one key and rotating a key can require a fresh invitation. Neither method changes transport reachability.",
@@ -566,23 +614,16 @@ def run() -> dict[str, Any]:
             "health": "The link-loss observation is a delayed fixture notification; socket lifetime is reported without estimating keepalive packets or resource use. Healthy edges remain open during outage and unrelated losses.",
             "latency": "Initial discovery is the earliest observation of a candidate selected for a dial, possibly before both scheduled listeners are up (e.g. an invitation). Establishment and reconnect include their own explicit reference times. Null is missing by observation end, not a zero or an assumed future success.",
         },
-        "scenarios": [
-            {
-                "name": scenario.name, "until_ms": scenario.until_ms,
-                "inputs": {
-                    "arrivals": [vars(arrival).copy() for arrival in scenario.arrivals],
-                    "invitations": [{"at_ms": invite.at_ms, "to": invite.to, "key": _key_name(invite.key),
-                                     "session": invite.session} for invite in scenario.invites],
-                    "link_faults": [{**vars(fault), "pair": list(fault.pair)} for fault in scenario.link_faults],
-                    "worker_unreachable_ms": list(scenario.worker_unreachable),
-                    "do_unavailable_ms": list(scenario.do_unavailable),
-                    "sleep_and_rekey_then_wake": list(scenario.sleep) if scenario.sleep else None,
-                    "initially_unready_until_ms": list(scenario.self_unready) if scenario.self_unready else None,
-                    "manual_retry_ms": scenario.manual_retry_ms,
-                },
-                "strategies": {strategy: Replay(scenario, strategy).run() for strategy in STRATEGIES},
-            }
-            for scenario in SCENARIOS
+        "scenarios": [_scenario_result(scenario, STRATEGIES) for scenario in SCENARIOS],
+        "sparse_budget_sensitivity": [
+            _scenario_result(scenario, (SPARSE, BOUNDED_SPARSE))
+            for scenario in (
+                replace(LATE_PURI_START, name="puri_absent_through_observation", until_ms=24_000,
+                        arrivals=(Arrival("A"), Arrival("B"), Arrival("C", puri_ms=30_000))),
+                replace(LATE_PURI_START, name="extended_late_start_no_retry", until_ms=24_000),
+                replace(LATE_PURI_START, name="extended_late_start_with_retry", until_ms=24_000,
+                        manual_retry_ms=18_000),
+            )
         ],
     }
 
