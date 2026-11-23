@@ -468,10 +468,15 @@ def _replay(
                     row["final_translated_ms"] = now
 
     for row in samples.values():
+        final_revision = row["final_source_revision"]
         if row["final_translated_ms"] is not None:
             row["missing_final_reason"] = None
         elif row["crossed_cutover"]:
             row["missing_final_reason"] = "cutover_whole_unit_omitted"
+        elif (row["p2p_receipts"]
+              and any(packet["revision"] == final_revision for packet in row["dispatches"])
+              and all(packet["revision"] < final_revision for packet in row["p2p_receipts"])):
+            row["missing_final_reason"] = "final_original_not_received"
         elif row["first_readable_kind"] == "source_only":
             row["missing_final_reason"] = "receiver_mt_failed_source_only"
         elif row["stale_output_rejections"]:
