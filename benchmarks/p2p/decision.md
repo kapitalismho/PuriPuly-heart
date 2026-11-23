@@ -1,0 +1,131 @@
+# #497 — should Peer captions use a speaker's finalized Self original?
+
+Investigation for [#496](https://github.com/kapitalismho/PuriPuly-heart/issues/496); decision input for [#498](https://github.com/kapitalismho/PuriPuly-heart/issues/498). No change to the app, provider settings, or deployed services.
+
+**Decision: DEFER production #498; keep existing Peer recognition and translation.** Direct originals can advance a completed caption in an established session, but in the cutover-heavy replay they produced fewer readable captions overall. A private DHT carried data; it did not solve eligibility, coverage during transitions, or internet reachability. For the next feasibility check, start with topic discovery and a self-contained keyed invitation, not a deployed registry. Keep original-only delivery and immediate receiver MT; do not adopt a wait, race, prompt change or new translation service.
+
+## Reproduce the offline experiment
+
+From the repository root at the local `issue-497` result revision recorded on [#497](https://github.com/kapitalismho/PuriPuly-heart/issues/497):
+
+```sh
+python -m benchmarks.p2p.discovery
+python -m benchmarks.p2p.activation
+python -m benchmarks.p2p.delivery
+```
+
+The commands emit the replay data; they do not join VRChat or Discord, register with a Worker, or send a paid translation request. The three views answer different questions: how keys become available and sockets establish; when a receiver is entitled to switch; and what happens to matched speech on either side of that switch. They are not three independent samples of an end-to-end network session. Application baseline: `83b27db2477834bf36b47ea3d89f23999ca35e84`. The [#486 completion record](https://github.com/kapitalismho/PuriPuly-heart/issues/486#issuecomment-7103504782) points to local `72e736b935ced9d099f5511abf9fe769dbcce3f5`, confirmed present and not an ancestor of the baseline. No previous generation timing is a new measurement here.
+
+## How do clients find each other?
+
+The [discovery inputs](discovery.py) use five scenarios, each run with event-only HTTP, HTTP with renewals, topic-only discovery, and explicitly delivered keyed invitations. Start the listener before advertising. Serialize register-and-list per room: for simultaneous callers, the first can see an empty list and the second can dial the first. A successful connection still needs session/key checks and does not make the other client's Self pipeline ready.
+
+| Simulated workload | What distinguished the policies |
+|---|---|
+| Two simultaneous starts, B initially unready | Both listeners due at 100 ms; HTTP selected the first key at 145 ms and established A–B at 265 ms. B's Self pipeline was unready until 1,700 ms. |
+| Three platform members, C starts Puri at 8,200 ms, after lease expiry | No fresh platform join. Event-only HTTP still lacked A–C and B–C at 13,000 ms. Full mesh: sparse HTTP 8,465 ms, topic 8,770 ms, supplied invitations 8,420 ms. |
+| C actually joins the platform after A–B coverage | The observed roster change restarted discovery. All policies connected C without replacing A–B. |
+| Four members, outage and D sleeps/wakes with a new key | Three unaffected edges remained. Full mesh returned at 7,765 ms with event-only HTTP **after explicit retry**, 5,590 ms with renewals, 5,470 ms with topic, 5,620 ms with fresh invitation data. |
+| Three members, rejected sessions/keys and persistent A–C transport block | B–C eventually opened. All four policies ended with two of three edges: no complete group at 8,000 ms. |
+
+Times are coordinates on the synthetic scenario clock, not internet benchmarks. The JSON splits candidate observation, successful dial duration, physical link loss, observation of loss and reopen time for every pair; missing edges have null times. The comparison changes one discovery policy on the same arrivals/faults, not the NAT's behavior. An invitation supplies scope and listener keys without a Worker lookup; it does not make the key current or trusted. Require a live session/membership check and reject expired or rotated credentials; presentation is undecided.
+
+Prefer topic-only **for the next test**, because it handled late startup in the fixture and worked on loopback without new hosted infrastructure. Nothing here proves its latency beats HTTP. If real-network observations justify HTTP assistance, register on listener readiness, roster/network change and recovery; renew leases *only while coverage is missing*, retry with capped backoff, and stop discovery traffic at observed coverage without closing sockets. Keep explicit retry/invitation after exhaustion. The compressed replay uses a 3 s lease, renews after 2.2 s, and backs off by 0.3/0.6/1.2/2.4 s; do not ship these test-clock values as a polling policy.
+
+## When does sharing improve useful captions?
+
+One receiver and two overlapping speakers in the same four-person activation fixture; the fourth is idle. [Delivery inputs and event ledger](delivery.py) retain 18 speech units across startup, two mode changes and one room change. Five synthetic source rows were recovered from `72e736b9:benchmarks/translation/cases.json`: `pr472-n1` (same words, different senders), `dev-address-1/2` (controlled source-only history), `decision-caption-1` and `decision-caption-continuation` (prefix vs final). No harness fork or live model invocation was needed; no translation-quality or ASR-accuracy gain was measured. Fixed source units, matched per-unit receiver MT service times, no provider queue, and no change of prompt, target, or history policy between arms.
+
+| Policy | Readable / 18 | Source end → first readable p50/p95 (ms) | Full MT / 18 | Source end → full publication p50/p95 (ms) | MT starts: sender + receiver |
+|---|---:|---:|---:|---:|---:|
+| Existing Peer | 16 | 830 / 860 | 15 | 840 / 860 | 12 + 16 |
+| Direct original; start receiver MT now | 10 | 620 / 830 | 9 | 620 / 830 | 12 + 15 |
+| Reuse only if already received | 10 | 590 / 830 | 9 | 620 / 830 | 12 + 14 |
+| Wait up to 120 ms then fall back | 10 | 420 / 830 | 9 | 420 / 830 | 12 + 9 |
+| Race an available sender translation with receiver MT | 10 | 420 / 830 | 9 | 420 / 830 | 12 + 14 |
+
+Distributions are conditional on actual modeled publications; the adjacent counts include every miss. “Readable” means a nonempty modeled overlay update, including a source-only fallback; “full” requires the final committed revision's translation. These are small event fixtures, not estimates of population percentiles. The JSON records source end, Self commitments/revisions, send, receive, individual MT starts/completions, and both publication times, rather than imputing a latency to a lost result.
+
+Of the 13 units captured while direct, only seven have full translations on **both** paths; immediate direct wins by a paired median of 230 ms there. Across all 18, direct omitted three cutoff-spanning units (690 ms of speech, longest 310 ms), rejected four stale in-flight outputs, lost one original, and delivered source only on one MT failure. Existing Peer lost three full results including its own room cutoff. Do not call the lower conditional median a net improvement. In a separate one-unit cloud Peer preview control, the direct final was 270 ms earlier but the existing Peer prefix was readable **1,490 ms earlier**. A finalized original cannot stream words not yet committed.
+
+**Transition policy for a future trial:** pin an utterance to one session, route and generation. Recheck authority at MT admission, caption and new-context publication; retire older revisions under the same identity. Omit an open unit that straddles a cutoff, discard stale async results and resume on fresh speech. Do not backfill missed speech through the other ASR route or quietly switch per utterance on a packet loss. The bound is the already-open unit per stream and abandoned outstanding work, not a guaranteed time limit of 310 ms. Retain sender key, sender run, utterance and revision; legacy mixed audio has no corresponding authenticated speaker ID. Never re-originate received speech.
+
+The main table mirrors the receiver's epoch at sender capture. A separate asymmetric case delays the receiver-issued generation at the sender: a generation-1 packet reaching generation 3 triggered no MT, caption or context admission, and a fresh generation-3 unit translated at 6,110 ms. The receiver compares tags, not timestamps from another device. A pre-commit Self MT start in the comparison uses an already-available provisional input; only an exact match to the later committed source and request can be reused.
+
+**Observation lag leaks through a correct generation gate.** Across the measured policies the replay accepted zero wrong-route/stale admissions relative to the receiver's *observed* state and no duplicate semantic writes. But while the actual group was unsafe and A did not yet know, immediate direct admitted **2 translation inputs, 2 MT starts, 2 results, 1 caption and 2 new-context writes**; bounded wait admitted 2/1/1/1/2 respectively. Existing Peer made no direct admissions. For example, after the actual room move, B's original entered MT and context at 6,860 ms; the result was selected at 6,990 ms, but its caption was rejected at the observed 7,000 ms cutoff. Guarding the overlay did not undo the earlier context write. These are counts of exposure, not certification of complete membership. Do not ship automatic activation without resolving the binding and observation boundary.
+
+**Translation selection:** dispatch the canonical original at Self commitment regardless of MT. Only an already-produced result for the same authorized session, sender/run, original and revision can be considered. Require equivalent effective source and target languages, model/profile, prompt, visible context, speaker/style and options. A different receiver provider, scene, history or prompt override is a miss, not a reason to change the user's settings. Compare the actual request inputs before adopting reuse; the positive matches here are controlled, not evidence that production Self and Peer requests match. See the [request owner](../../src/puripuly_heart/core/orchestrator/translation_request.py), [Peer caption owner](../../src/puripuly_heart/core/orchestrator/peer_caption.py) and [Self translation owner](../../src/puripuly_heart/core/orchestrator/self_translation_channel.py). [#489](https://github.com/kapitalismho/PuriPuly-heart/issues/489) concerns prior history, not reuse of this turn.
+
+Ready-only saved one receiver start in this fixture. Waiting started six fewer receiver calls than original-only, but only **four** were replaced by valid Self results; two were retired before their delayed starts. Missing or incompatible results cost an otherwise unnecessary wait. Racing improved a late unit by 120 ms but still paid for its receiver start; count unsuccessful, superseded and losing calls. If production compatibility is ever demonstrated, test ready-only first. No new sender translations should be started for other participants.
+
+## Can a client switch safely on what it actually knows?
+
+In the four-person shared fixture, receiver A moves from legacy to direct at 1,000 ms, back to legacy at 4,000, direct at 5,500, then into a new room on legacy at 7,000. Delivery consumes these transitions. Candidate lookup, socket authentication, session admission and an eligible *observed* group are four different events. Keep healthy sockets while inactive; resume only after complete current eligibility stabilizes. Silence is not a failed Self pipeline.
+
+The eight activation scenarios expose the difference between fail-closed **after observation** and omniscience. A fifth arrival leaves 150 ms of still-active routing; a same-count nonparticipant replacement leaves 200 ms. With a lost failure update, B is unhealthy for 1,800 ms before its last readiness lease expires. In the shared fixture, A still authorizes an outbound publication 100 ms after moving rooms, before learning of the move; the old session/generation is rejected at observation. The input's 500 ms stabilization, 2,500 ms readiness TTL and 3,500 ms roster TTL are illustrative, not measured bounds or production settings. Reduce the blind window with trustworthy revocation/freshness evidence, not textual deduplication.
+
+For VRChat the eligible types are Friends+, Friends, Invite+ and Invite, with **all** 2–4 actual participants represented. The replay rejects a public instance even with a manual invitation, an incomplete or stale roster, and unverified bindings. For Discord it distinguishes a recovered link within the confirmed group (no new confirmation) from changed registered membership or a new session (must reconfirm). A native call change in the fixture went unobserved for the whole 300 ms interval; without user action that blind interval need not be bounded.
+
+## Transport prototype: two clients, private DHT
+
+Could a keyed invitation actually open a connection without a Worker, and could ordinary topic discovery be stopped without breaking a working stream? On Windows x64, Node 24.14.0, npm 10.9.4, the [probe](transport.cjs) used one private loopback bootstrapper and two peers per case. Both the keyed `joinPeer` and topic-only paths authenticated the expected Noise key **at both ends** and delivered all 32 synthetic nonce bytes. After both topic subscriptions were removed, a fresh nonce arrived over the same sockets. This is an actual local socket observation, not a simulated millisecond result. There was no registry, transcript, public bootstrap, platform-account proof, packaged helper or internet route. Leaving the topic did not stop the underlying DHT.
+
+Optional Bash reproduction (Windows with Node/npm and access to the npm registry for installation only):
+
+```sh
+(
+  probe=$(mktemp -d) || exit 1
+  trap 'rm -rf -- "$probe"' EXIT
+  touch "$probe/empty.npmrc" "$probe/global.npmrc"
+  (cd "$probe" && npm install --prefix "$probe" \
+    --userconfig "$probe/empty.npmrc" --globalconfig "$probe/global.npmrc" \
+    --registry https://registry.npmjs.org/ --cache "$probe/cache" \
+    --ignore-scripts --no-audit --no-fund --save-exact \
+    hyperswarm@4.17.2 hyperdht@6.36.0 dht-rpc@6.28.0 udx-native@1.22.2) &&
+  env -u NODE_OPTIONS -u NODE_PATH node benchmarks/p2p/transport.cjs "$probe"
+)
+```
+
+The probe checks these versions, restricts bind and destination addresses to owned loopback sockets and rejects DNS. An ordinary nonpersistent seed and abrupt teardown were insufficient in initial probe setups; the observed run used `DHT.bootstrapper` and orderly stream shutdown. This checkout does not ship Hyperswarm or a Node/Bare host. See [Hyperswarm](https://github.com/holepunchto/hyperswarm/tree/v4.17.2) and [keyed HyperDHT connections](https://docs.pears.com/p2p/how-to/connect-to-peers/connect-two-peers-by-key-with-hyperdht/).
+
+## What does an HTTP registry cost?
+
+The model is a short request to a Worker, one atomic register-and-list in a room-scoped SQLite Durable Object (DO), then direct client connections. **No chargeable request per caption and no permanently active DO per room.** Count event-driven retries even when they find no peer; count expiry cleanup even after everyone leaves. DHT-only and self-contained invitations have no Puri registry charge, not zero client/network work.
+
+| Simulated HTTP workload | Client attempts | Worker requests | DO register + alarm requests | DO active-window union (ms) | Rows examined (list + alarm) | Upserts + deletes + alarm sets | Retention (row-ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A/B simultaneous, either policy, 6.5 s | 2 | 2 | 2 + 1 | 7 | 3 + 2 | 2 + 2 + 1 | 6,000 |
+| C starts late, sparse renew, 13 s | 11 | 11 | 11 + 5 | 40 | 22 + 10 | 11 + 3 + 5 | 22,870 |
+| Four-person outage, event-only, 13 s | 12 | 11 | 11 + 3 | 21 | 32 + 11 | 11 + 8 + 3 | 30,300 |
+| Same outage, sparse renew, 13 s | 20 | 17 | 11 + 4 | 28 | 32 + 14 | 11 + 8 + 4 | 30,300 |
+
+The 20 attempts are four listener starts, three observed losses, one wake, nine backoff retries and three renewals. Three failed before Worker ingress; another six did not reach the DO. At the assumed 5 ms register and 2 ms alarm windows, the last row's 28 ms union would be 0.003584 GB-s **if only those windows were billable**. Row reads/writes are a logical scan/upsert/cleanup model, not production disk counters. For `S` otherwise healthy two-person sessions of the first kind, extending the covered conversation by an hour adds no registry reads or requests: the projection is `2S` Worker requests and `3S` DO requests including expiry cleanup. For uncovered listeners, add one renewal per elapsed renewal interval per still-searching client plus the emitted join, recovery and retry events. An absent or blocked peer can keep that term growing with session length even when nobody speaks. Bound the search budget rather than maintaining an indefinite registry.
+
+Client work is not free: the late-start fixture made 3 sparse-HTTP dials versus 3 topic dials **plus 25 modeled topic lookup rounds**. A fully connected four-person mesh retains six sockets, or three per client; a source may fan out an original to three peers. Subscription rounds, dials, open edge-ms and MT starts are countable here; they are not packets, bytes, CPU load or measured battery use. The app may avoid receiver ASR for a direct source; no CPU saving was measured.
+
+Official [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [DO](https://developers.cloudflare.com/durable-objects/platform/pricing/) and [lifecycle](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/) schedules checked 2026-11-24. USD, Workers Paid Standard ($5 account minimum), *account-wide*, per billing cycle:
+
+| Meter | Included | Overage rate |
+|---|---:|---:|
+| Worker requests | 10 million | $0.30/million |
+| Worker CPU | 30 million CPU-ms | $0.02/million CPU-ms |
+| DO requests (including alarm invocations) | 1 million | $0.15/million |
+| DO billable duration | 400,000 GB-s | $12.50/million GB-s |
+| DO SQLite rows read | 25 billion | $0.001/million |
+| DO SQLite rows written | 50 million | $1/million |
+| DO SQLite disk | 5 GB-month | $0.20/GB-month |
+
+One HTTP request can incur **both** a Worker and a DO request. A Worker-side failure before the DO call does not incur the latter. DO duration is 0.128 GB times billable wall seconds per active object, not CPU time and not the sum of overlapping intervals on the same object. A continuously billable object over 30 days alone would use 331,776 GB-s. Let it become hibernation-eligible between events; do not hold a timer, socket or outstanding task open to keep leases alive. Durable leases need storage. Logical expiry stops listing a key; physical deletion, alarm writes, indexes and platform retention are separate. [SQLite recovery history](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#point-in-time-recovery) can extend to 30 days; a short lease is not a promise of immediate physical erasure.
+
+**Spare allowance is unknown.** The owner confirms an existing paid plan but has no usage figures; no authorized account-usage interface was available in this checkout. Do not substitute a $0 overage, a provider-usage report or the whole published allowance for remaining capacity. For any proposed number and mix of sessions, sum the replay event counts, then compute `bill(existing + proposed) − bill(existing)` for *each* meter over the same cycle, with Cloudflare's billing increments. If already outside the allowance, another billable million DO requests costs $0.15 independently of Worker request charges. CPU, actual billable duration, SQLite counters, disk footprint and any enabled observability are deployment measurements, not simulator timings. Before deployment check aggregate cycle usage and remaining demand in [Billing → Billable Usage](https://developers.cloudflare.com/billing/manage/billable-usage/); enforce a graceful client fallback at the budget limit. This investigation did not deploy a Worker.
+
+
+## What would change the decision?
+
+- **Identity and eligibility:** exercise exact instance transitions, late startup, incomplete/stale roster and the full participant set in the running app. The current [snapshot](../../src/puripuly_heart/core/vrchat_scene.py) exposes status/count, not authenticated member-to-key bindings. The [tracker](../../src/puripuly_heart/core/vrchat_scene_tracker.py) seeing a platform user ID and a Noise socket proving possession of a key do not establish that they belong together. Do not enable automatic sharing on that basis. A manual VRChat invitation cannot waive the check. Discord instead needs current, explicit full-call confirmation; changes invisible to Puri remain the user's responsibility.
+- **Network and runtime:** compare topic discovery and keyed attempts on the same two hosts, repeating only on networks where the result would change the choice (e.g. asymmetric NAT, blocked UDP or regional reachability). Start with an eligible two-person room. Record candidate seen, authenticated session, activation, failure reason and recovery separately. Disable the metadata service after connecting; also try a self-contained invitation with no lookup. Test the packaged helper's lifetime across sleep, shutdown and recovery. Measure idle traffic, CPU/RSS and active traffic on those clients. Neither a working registry nor an invitation makes a blocked peer socket work.
+- **Useful delivery:** follow the same committed source unit from sender through the actual receiver Peer request owner, first readable destination update, final publication and new context. Exercise one utterance spanning each direction of a route change, a delayed old result and then fresh speech. Inspect both sinks and request/context admission; a clean overlay alone cannot rule out duplicate work. Receiver provider choice and Peer output policy stay intact; Peer speech is not Self and never goes to the chatbox. A read on a socket does not prove overlay presentation.
+- **Heard voice:** on the receiver, record the rendered caption and platform audio on a common calibrated timeline for the *same unit*. Compare the platform playout of that unit against source-end → Self commit → P2P receipt → readable translation. Record start versus end of audible speech explicitly. Do not subtract unsynchronized device clocks, halve an RTT to invent a one-way delay, or compare a completed caption with the start of a different word. Earlier arrival than the legacy Peer caption does not mean earlier than the heard audio.
+- **Privacy and spend:** before operating any registry, check the serialized HTTP request, response, cache behavior, errors and Worker/DO logging in a controlled environment. Allow only scoped opaque room/session metadata, expiring listener keys and discovery fields. Do not accept audio, original or translated text, derived speech metadata or encrypted speech content. Disable payload logging and caching; do not use the Worker as an optional content relay. Existing user-selected MT providers are a separate boundary.
+
+Prompt/context policy stays with [#485](https://github.com/kapitalismho/PuriPuly-heart/issues/485), chatbot integration with [#484](https://github.com/kapitalismho/PuriPuly-heart/issues/484); UI remains undecided. No human-speaker recognition, platform mute/distance reproduction, or proximity subgroup is inferred.

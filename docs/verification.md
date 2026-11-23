@@ -56,6 +56,8 @@ For loss with unflushed resampler input, check that the previously admitted tail
 
 **Measurements:** [ASR benchmarks](../benchmarks/asr/README.md) own input preparation, worker prerequisites, scoring, and timing boundaries. Resident decode and paced replay are not end-to-end caption latency. Compare relevant inputs/configurations/environments; no universal corpus, repetition count, or threshold is required.
 
+**Small-group P2P investigation:** The [#497 replay and decision](../benchmarks/p2p/decision.md) compare discovery, activation, and matched Peer captions using synthetic events. Reproduce the offline runs there; do not use their clocks or success counts as evidence of internet connectivity, audible VRChat playout, or caption presentation in the app.
+
 ## Captions and output
 
 **Inputs and observations:** Caption/output settings, CLI `overlay` and `osc` controls/status, [manual text](cli.md#manual-text), and the actual desktop overlay, SteamVR overlay, or VRChat chatbox. [Output ownership](architecture.md#output-and-context), [native interfaces](../native/overlay/README.md), and [OSC documentation](vrchat-osc.md) define destination boundaries.
