@@ -60,6 +60,8 @@ For loss with unflushed resampler input, check that the previously admitted tail
 
 For **original text availability** rather than simulated caption publication, use the [paced Self/Peer measurement](../benchmarks/p2p/decision.md#remeasurement-when-does-the-receiver-have-a-final-original). It compares receipt of an actual closed Self turn over an authenticated private stream with the existing Peer final from the same streamed recording. Delays are injected at audio ingress; neither heard voice nor rendered text is observed.
 
+For **translated captions**, use the [early Self draft comparison](../benchmarks/p2p/decision.md#when-can-the-listener-read-a-translation-of-the-self-draft). Compare the first Korean caption separately from the translation of the complete utterance. Count a replacement under the same utterance ID separately from a new Peer caption; an unchanged final should not start another translation. A desktop observation is not VRChat audio or headset presentation.
+
 ## Captions and output
 
 **Inputs and observations:** Caption/output settings, CLI `overlay` and `osc` controls/status, [manual text](cli.md#manual-text), and the actual desktop overlay, SteamVR overlay, or VRChat chatbox. [Output ownership](architecture.md#output-and-context), [native interfaces](../native/overlay/README.md), and [OSC documentation](vrchat-osc.md) define destination boundaries.

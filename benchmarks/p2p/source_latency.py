@@ -142,8 +142,9 @@ class PacedCapture:
         self.trials.put_nowait(None)
 
 
-def bind_publication_provenance(pipeline, owner, channel):
-    publications = {}
+def bind_publication_provenance(pipeline, owner, channel, publications=None):
+    if publications is None:
+        publications = {}
 
     def evidence(segment_ids):
         return tuple(
@@ -241,7 +242,7 @@ async def collect(queue, channel, send, trials, publications, unmatched):
         old = trial.seen.get(row["id"])
         row["same_id"] = None if old is None else "duplicate" if old == text else "revision"
         trial.seen[row["id"]] = text
-        if channel == "self" and old is None:
+        if channel == "self" and old is None and send is not None:
             await send(trial, row)
 
 
@@ -310,7 +311,7 @@ def emit_trial(owner, trial, repeat, channel, delay):
 
 
 
-async def measure_pass(args, fixtures, relay, channel, delay, repeat, position, temp):
+async def measure_pass(args, fixtures, relay, channel, delay, repeat, position, temp, *, bind=None):
     source = PacedCapture()
     clock = SystemClock()
     settings = AppSettingsVNext()
@@ -368,12 +369,17 @@ async def measure_pass(args, fixtures, relay, channel, delay, repeat, position, 
     )
     owner = pipeline.self_capture if channel == "self" else pipeline.peer_capture
     trials, unmatched = {}, []
-    publications = bind_publication_provenance(pipeline, owner, channel)
+    publications = {}
+    if bind is not None:
+        bind(pipeline, owner, channel, trials, publications, observed)
+    bind_publication_provenance(pipeline, owner, channel, publications)
 
     async def send(trial, row):
         await send_original(relay, trial, row)
 
-    watcher = asyncio.create_task(collect(pipeline.ui_events, channel, send, trials, publications, unmatched))
+    watcher = asyncio.create_task(collect(
+        pipeline.ui_events, channel, send if relay is not None else None, trials, publications, unmatched
+    ))
     try:
         if pipeline.llm_runtime.provider is not None:
             raise RuntimeError("expected no external translation provider")
@@ -403,7 +409,8 @@ async def measure_pass(args, fixtures, relay, channel, delay, repeat, position, 
             trial = Trial(fixture, samples, delay, warmup=epoch == 1, capture_epoch=epoch)
             trials[epoch] = trial
             source.trials.put_nowait(trial)
-            await asyncio.wait_for(trial.ready.wait(), 12)
+            feed_s = (LEAD + len(samples) + TAIL + PACKET) / RATE + delay / 1000
+            await asyncio.wait_for(trial.ready.wait(), max(12, feed_s + 2))
             trial.capture_finished = True
             await asyncio.sleep(0.35)
             trial.cutoff = time.monotonic()

@@ -1,0 +1,1499 @@
+{
+  "cases": [
+    {
+      "id": "nine-numbers",
+      "reference": "YES NINE NUMBERS",
+      "arms": {
+        "early": [
+          {
+            "at_ms": 880.206,
+            "id": "3fae842c-7d19-4267-8e65-1abd868e2fd0",
+            "rev": 1,
+            "text": "Yes, nine numbers.",
+            "final": false
+          },
+          {
+            "at_ms": 1290.48,
+            "id": "3fae842c-7d19-4267-8e65-1abd868e2fd0",
+            "rev": 1,
+            "text": "Yes, nine numbers.",
+            "final": true
+          }
+        ],
+        "closed": [
+          {
+            "at_ms": 1290.48,
+            "id": "3fae842c-7d19-4267-8e65-1abd868e2fd0",
+            "rev": 1,
+            "text": "Yes, nine numbers.",
+            "final": true
+          }
+        ],
+        "peer0": [
+          {
+            "at_ms": 1050.05,
+            "id": "71e88cbb-bc87-5505-b0d4-bdd76a4178ba",
+            "rev": 1,
+            "text": "Yes, nine numbers.",
+            "final": true
+          }
+        ],
+        "peer300": [
+          {
+            "at_ms": 1343.017,
+            "id": "c2889595-48c7-5eb2-a74b-c8ccdc3da586",
+            "rev": 1,
+            "text": "Yes, nine numbers.",
+            "final": true
+          }
+        ]
+      },
+      "audio": {
+        "components": [
+          {
+            "id": "ihm-test-AMI_IS1009c_H01_FIO087_0037914_0038091",
+            "path": "en/ihm-test-AMI_IS1009c_H01_FIO087_0037914_0038091.wav",
+            "reference": "YES NINE NUMBERS",
+            "sha256": "390595820011875e16e9151e6556b97a5f19d2ef0ffed62bc1c9ad57d7fe2834",
+            "source_revision": "46f28f2503e2ec48f8867a84eef356c70476beab",
+            "speaker_id": "FIO087",
+            "source_start_s": 379.1400146484375,
+            "source_end_s": 380.9100036621094,
+            "speech_end_s": 1.77,
+            "speech_end_method": "Shared clean-source20ms energy estimate; max(-50dBFS,peak-30dB), three-frame closing/dilation; not candidate-derived or lexical truth.",
+            "license": "CC-BY-4.0",
+            "offset_sample": 0,
+            "sample_count": 28320
+          }
+        ],
+        "gap_samples": 0,
+        "pcm16_sha256": "9d271edb707be0e20491ce70525df07dbbd26021105b487686a2809753a9a7ac"
+      },
+      "timing": {
+        "self": {
+          "capture_epoch": 2,
+          "acoustic_end_sample": 32320,
+          "pcm_samples": 28320,
+          "ingress_ms": {
+            "first_frame": -1981.077,
+            "acoustic_end_frame": 36.639,
+            "wav_end_frame": 36.639,
+            "last_feed_frame": 2537.507
+          },
+          "settled_ms": 2891.722,
+          "max_frame_lateness_ms": 16.04,
+          "capture_finished": true,
+          "smart_turn_inferences_at_cutoff": null,
+          "segments": [
+            {
+              "id": "8b31ff93-a308-48d5-9153-15f69423d6f8",
+              "opened_ms": -1764.0,
+              "sealed_ms": 518.544,
+              "capture_epochs": [
+                2
+              ],
+              "reason": "silence",
+              "content_samples": 36352,
+              "context_samples": 4096,
+              "failed_source_samples": 0,
+              "endpoint_model": "disabled",
+              "delivery_pause_s": null,
+              "terminal_ms": 879.028,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "ecb9dd4437ad4b94a8be3d675a3f8a2c"
+            }
+          ],
+          "intake": [
+            {
+              "at_ms": 879.348,
+              "id": "3fae842c-7d19-4267-8e65-1abd868e2fd0",
+              "rev": 1,
+              "text": "Yes, nine numbers.",
+              "final": false,
+              "stage": "revise_draft_snapshot",
+              "presentation_revision": 1,
+              "source_part_ids": [
+                "8b31ff93-a308-48d5-9153-15f69423d6f8"
+              ],
+              "segments": [
+                [
+                  "8b31ff93-a308-48d5-9153-15f69423d6f8",
+                  [
+                    2
+                  ]
+                ]
+              ],
+              "child_ids": [
+                "3fae842c-7d19-4267-8e65-1abd868e2fd0"
+              ],
+              "eligible_ms": 879.5,
+              "send_ms": 879.523
+            },
+            {
+              "at_ms": 1289.704,
+              "id": "3fae842c-7d19-4267-8e65-1abd868e2fd0",
+              "rev": 1,
+              "text": "Yes, nine numbers.",
+              "final": true,
+              "stage": "source_closed",
+              "presentation_revision": 4,
+              "source_part_ids": [
+                "8b31ff93-a308-48d5-9153-15f69423d6f8"
+              ],
+              "segments": [
+                [
+                  "8b31ff93-a308-48d5-9153-15f69423d6f8",
+                  [
+                    2
+                  ]
+                ]
+              ],
+              "child_ids": [
+                "3fae842c-7d19-4267-8e65-1abd868e2fd0"
+              ],
+              "send_ms": 1289.735
+            }
+          ]
+        },
+        "peer0": {
+          "capture_epoch": 2,
+          "acoustic_end_sample": 32320,
+          "pcm_samples": 28320,
+          "ingress_ms": {
+            "first_frame": -1981.837,
+            "acoustic_end_frame": 39.216,
+            "wav_end_frame": 39.216,
+            "last_feed_frame": 2532.895
+          },
+          "settled_ms": 2887.222,
+          "max_frame_lateness_ms": 16.103,
+          "capture_finished": true,
+          "smart_turn_inferences_at_cutoff": 3,
+          "segments": [
+            {
+              "id": "feb06d00-ce63-4215-96c8-e0295a0fae3e",
+              "opened_ms": -1764.0,
+              "sealed_ms": 802.131,
+              "capture_epochs": [
+                2
+              ],
+              "reason": "delivery_pause",
+              "content_samples": 40960,
+              "context_samples": 4096,
+              "failed_source_samples": 0,
+              "endpoint_model": "loading",
+              "delivery_pause_s": 0.8,
+              "terminal_ms": 1049.784,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "a8be2e95dd5247e2b5d5aa3edd7f7edb"
+            }
+          ],
+          "intake": [
+            {
+              "at_ms": 1050.05,
+              "id": "71e88cbb-bc87-5505-b0d4-bdd76a4178ba",
+              "rev": 1,
+              "text": "Yes, nine numbers.",
+              "final": true,
+              "stage": "peer_on_child_created",
+              "parent_id": "feb06d00-ce63-4215-96c8-e0295a0fae3e",
+              "segments": [
+                [
+                  "feb06d00-ce63-4215-96c8-e0295a0fae3e",
+                  [
+                    2
+                  ]
+                ]
+              ]
+            }
+          ]
+        },
+        "peer300": {
+          "capture_epoch": 2,
+          "acoustic_end_sample": 32320,
+          "pcm_samples": 28320,
+          "ingress_ms": {
+            "first_frame": -1684.133,
+            "acoustic_end_frame": 331.181,
+            "wav_end_frame": 331.181,
+            "last_feed_frame": 2825.582
+          },
+          "settled_ms": 3185.087,
+          "max_frame_lateness_ms": 15.924,
+          "capture_finished": true,
+          "smart_turn_inferences_at_cutoff": 3,
+          "segments": [
+            {
+              "id": "2c2097fb-868c-4a5d-a1f2-da8e3b7e4bb9",
+              "opened_ms": -1464.0,
+              "sealed_ms": 1102.934,
+              "capture_epochs": [
+                2
+              ],
+              "reason": "delivery_pause",
+              "content_samples": 40960,
+              "context_samples": 4096,
+              "failed_source_samples": 0,
+              "endpoint_model": "loading",
+              "delivery_pause_s": 0.8,
+              "terminal_ms": 1342.797,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "ed4adadd670042a2be740919299f46b4"
+            }
+          ],
+          "intake": [
+            {
+              "at_ms": 1343.017,
+              "id": "c2889595-48c7-5eb2-a74b-c8ccdc3da586",
+              "rev": 1,
+              "text": "Yes, nine numbers.",
+              "final": true,
+              "stage": "peer_on_child_created",
+              "parent_id": "2c2097fb-868c-4a5d-a1f2-da8e3b7e4bb9",
+              "segments": [
+                [
+                  "2c2097fb-868c-4a5d-a1f2-da8e3b7e4bb9",
+                  [
+                    2
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
+      },
+      "peer_aggregate_matches_closed_words": {
+        "peer0": true,
+        "peer300": true
+      }
+    },
+    {
+      "id": "design-specification",
+      "reference": "SO SHOULD WE JUST CHANGE THE DESIGN SPECIFICATION THEN",
+      "arms": {
+        "early": [
+          {
+            "at_ms": 1027.3,
+            "id": "d201b9c0-3cfd-4ac4-970a-1cddee420ba4",
+            "rev": 1,
+            "text": "So, should we just change the design specification then?",
+            "final": false
+          },
+          {
+            "at_ms": 1440.617,
+            "id": "d201b9c0-3cfd-4ac4-970a-1cddee420ba4",
+            "rev": 1,
+            "text": "So, should we just change the design specification then?",
+            "final": true
+          }
+        ],
+        "closed": [
+          {
+            "at_ms": 1440.617,
+            "id": "d201b9c0-3cfd-4ac4-970a-1cddee420ba4",
+            "rev": 1,
+            "text": "So, should we just change the design specification then?",
+            "final": true
+          }
+        ],
+        "peer0": [
+          {
+            "at_ms": 919.918,
+            "id": "d3b0930c-43bc-5a58-9362-d3f87a4c9a86",
+            "rev": 1,
+            "text": "So, should we just change the design specification then?",
+            "final": true
+          }
+        ],
+        "peer300": [
+          {
+            "at_ms": 1178.055,
+            "id": "987e0459-d250-5d7f-8a64-342607e7d479",
+            "rev": 1,
+            "text": "So, should we just change the design specification then?",
+            "final": true
+          }
+        ]
+      },
+      "audio": {
+        "components": [
+          {
+            "id": "ihm-test-AMI_ES2004d_H01_FEE013_0151326_0151659",
+            "path": "en/ihm-test-AMI_ES2004d_H01_FEE013_0151326_0151659.wav",
+            "reference": "SO SHOULD WE JUST CHANGE THE DESIGN SPECIFICATION THEN",
+            "sha256": "69cc8996452295b3995086fd0e442580faad8d932574cdb0815d24f77a7a5508",
+            "source_revision": "46f28f2503e2ec48f8867a84eef356c70476beab",
+            "speaker_id": "FEE013",
+            "source_start_s": 1513.260009765625,
+            "source_end_s": 1516.5899658203125,
+            "speech_end_s": 3.33,
+            "speech_end_method": "Shared clean-source20ms energy estimate; max(-50dBFS,peak-30dB), three-frame closing/dilation; not candidate-derived or lexical truth.",
+            "license": "CC-BY-4.0",
+            "offset_sample": 0,
+            "sample_count": 53280
+          }
+        ],
+        "gap_samples": 0,
+        "pcm16_sha256": "6e8875f47464d34625fe91da76a5dbbe108e4414ef0b450fdef61137c9e10ddc"
+      },
+      "timing": {
+        "self": {
+          "capture_epoch": 3,
+          "acoustic_end_sample": 57280,
+          "pcm_samples": 53280,
+          "ingress_ms": {
+            "first_frame": -3541.518,
+            "acoustic_end_frame": 4.861,
+            "wav_end_frame": 4.861,
+            "last_feed_frame": 2514.901
+          },
+          "settled_ms": 2868.072,
+          "max_frame_lateness_ms": 16.077,
+          "capture_finished": true,
+          "smart_turn_inferences_at_cutoff": null,
+          "segments": [
+            {
+              "id": "e5921312-1571-405f-b893-d46b3f460c64",
+              "opened_ms": -3196.0,
+              "sealed_ms": 517.804,
+              "capture_epochs": [
+                3
+              ],
+              "reason": "silence",
+              "content_samples": 59392,
+              "context_samples": 6144,
+              "failed_source_samples": 0,
+              "endpoint_model": "disabled",
+              "delivery_pause_s": null,
+              "terminal_ms": 1026.149,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "490e2b9cb7e0404a9ab37a2cd3030587"
+            }
+          ],
+          "intake": [
+            {
+              "at_ms": 1026.438,
+              "id": "d201b9c0-3cfd-4ac4-970a-1cddee420ba4",
+              "rev": 1,
+              "text": "So, should we just change the design specification then?",
+              "final": false,
+              "stage": "revise_draft_snapshot",
+              "presentation_revision": 1,
+              "source_part_ids": [
+                "e5921312-1571-405f-b893-d46b3f460c64"
+              ],
+              "segments": [
+                [
+                  "e5921312-1571-405f-b893-d46b3f460c64",
+                  [
+                    3
+                  ]
+                ]
+              ],
+              "child_ids": [
+                "d201b9c0-3cfd-4ac4-970a-1cddee420ba4"
+              ],
+              "eligible_ms": 1026.566,
+              "send_ms": 1026.585
+            },
+            {
+              "at_ms": 1439.581,
+              "id": "d201b9c0-3cfd-4ac4-970a-1cddee420ba4",
+              "rev": 1,
+              "text": "So, should we just change the design specification then?",
+              "final": true,
+              "stage": "source_closed",
+              "presentation_revision": 4,
+              "source_part_ids": [
+                "e5921312-1571-405f-b893-d46b3f460c64"
+              ],
+              "segments": [
+                [
+                  "e5921312-1571-405f-b893-d46b3f460c64",
+                  [
+                    3
+                  ]
+                ]
+              ],
+              "child_ids": [
+                "d201b9c0-3cfd-4ac4-970a-1cddee420ba4"
+              ],
+              "send_ms": 1439.612
+            }
+          ]
+        },
+        "peer0": {
+          "capture_epoch": 3,
+          "acoustic_end_sample": 57280,
+          "pcm_samples": 53280,
+          "ingress_ms": {
+            "first_frame": -3543.141,
+            "acoustic_end_frame": 6.815,
+            "wav_end_frame": 6.815,
+            "last_feed_frame": 2517.539
+          },
+          "settled_ms": 2878.153,
+          "max_frame_lateness_ms": 17.539,
+          "capture_finished": true,
+          "smart_turn_inferences_at_cutoff": 4,
+          "segments": [
+            {
+              "id": "15915561-2493-4687-82fa-aa825990b2f0",
+              "opened_ms": -3196.0,
+              "sealed_ms": 592.54,
+              "capture_epochs": [
+                3
+              ],
+              "reason": "delivery_pause",
+              "content_samples": 60416,
+              "context_samples": 6144,
+              "failed_source_samples": 0,
+              "endpoint_model": "loading",
+              "delivery_pause_s": 0.8,
+              "terminal_ms": 919.721,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "9d05e5751e5e4d81b16fe66e255c1445"
+            }
+          ],
+          "intake": [
+            {
+              "at_ms": 919.918,
+              "id": "d3b0930c-43bc-5a58-9362-d3f87a4c9a86",
+              "rev": 1,
+              "text": "So, should we just change the design specification then?",
+              "final": true,
+              "stage": "peer_on_child_created",
+              "parent_id": "15915561-2493-4687-82fa-aa825990b2f0",
+              "segments": [
+                [
+                  "15915561-2493-4687-82fa-aa825990b2f0",
+                  [
+                    3
+                  ]
+                ]
+              ]
+            }
+          ]
+        },
+        "peer300": {
+          "capture_epoch": 3,
+          "acoustic_end_sample": 57280,
+          "pcm_samples": 53280,
+          "ingress_ms": {
+            "first_frame": -3233.524,
+            "acoustic_end_frame": 309.946,
+            "wav_end_frame": 309.946,
+            "last_feed_frame": 2807.093
+          },
+          "settled_ms": 3163.328,
+          "max_frame_lateness_ms": 16.03,
+          "capture_finished": true,
+          "smart_turn_inferences_at_cutoff": 4,
+          "segments": [
+            {
+              "id": "06346641-1540-4cff-b1fa-ca7ab989022d",
+              "opened_ms": -2896.0,
+              "sealed_ms": 880.707,
+              "capture_epochs": [
+                3
+              ],
+              "reason": "delivery_pause",
+              "content_samples": 60416,
+              "context_samples": 6144,
+              "failed_source_samples": 0,
+              "endpoint_model": "loading",
+              "delivery_pause_s": 0.8,
+              "terminal_ms": 1177.854,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "64f7f8cdc7564fc38414f215c46c916e"
+            }
+          ],
+          "intake": [
+            {
+              "at_ms": 1178.055,
+              "id": "987e0459-d250-5d7f-8a64-342607e7d479",
+              "rev": 1,
+              "text": "So, should we just change the design specification then?",
+              "final": true,
+              "stage": "peer_on_child_created",
+              "parent_id": "06346641-1540-4cff-b1fa-ca7ab989022d",
+              "segments": [
+                [
+                  "06346641-1540-4cff-b1fa-ca7ab989022d",
+                  [
+                    3
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
+      },
+      "peer_aggregate_matches_closed_words": {
+        "peer0": true,
+        "peer300": true
+      }
+    },
+    {
+      "id": "continuation-832",
+      "reference": "YES NINE NUMBERS SUPPLEMENTS LIKE DIFFERENT TYPES OF FEATURES BUTTONS LIKE CAN HAVE A F MUTE BUTTON OR A SWAPPING BUTTON",
+      "arms": {
+        "early": [
+          {
+            "at_ms": -6867.417,
+            "id": "7eed13c5-1121-494c-8eae-f1b4423f4812",
+            "rev": 1,
+            "text": "Yes, nine numbers.",
+            "final": false
+          },
+          {
+            "at_ms": 1037.812,
+            "id": "7eed13c5-1121-494c-8eae-f1b4423f4812",
+            "rev": 2,
+            "text": "Yes, nine numbers.Supplements like different types of features buttons like can have a f mute button or a swapping button.",
+            "final": false
+          },
+          {
+            "at_ms": 1440.84,
+            "id": "7eed13c5-1121-494c-8eae-f1b4423f4812",
+            "rev": 2,
+            "text": "Yes, nine numbers.Supplements like different types of features buttons like can have a f mute button or a swapping button.",
+            "final": true
+          }
+        ],
+        "closed": [
+          {
+            "at_ms": 1440.84,
+            "id": "7eed13c5-1121-494c-8eae-f1b4423f4812",
+            "rev": 2,
+            "text": "Yes, nine numbers.Supplements like different types of features buttons like can have a f mute button or a swapping button.",
+            "final": true
+          }
+        ],
+        "peer0": [
+          {
+            "at_ms": -6498.567,
+            "id": "b0d6ed8b-0ccd-502e-9520-fb9d8dc276c2",
+            "rev": 1,
+            "text": "Yes, nine numbers.",
+            "final": true
+          },
+          {
+            "at_ms": -4.925,
+            "id": "31c0c222-80c1-5d5a-ba22-33b82c21f8fd",
+            "rev": 1,
+            "text": "Supplements like different types of features buttons like can have a mute button or a swap.",
+            "final": true
+          },
+          {
+            "at_ms": 1022.023,
+            "id": "ff0906a5-6841-5f24-93b3-5b59bd3f51d0",
+            "rev": 1,
+            "text": "Swapping button.",
+            "final": true
+          }
+        ],
+        "peer300": [
+          {
+            "at_ms": -6105.879,
+            "id": "95b6474d-d07e-5cbf-91c9-cd80bb707dfa",
+            "rev": 1,
+            "text": "Yes, nine numbers.",
+            "final": true
+          },
+          {
+            "at_ms": -57.884,
+            "id": "88ad7dab-44c0-54ed-a7b4-00d0d3695a73",
+            "rev": 1,
+            "text": "Supplements like different types of features buttons like can have a mute button or a swap.",
+            "final": true
+          },
+          {
+            "at_ms": 1356.412,
+            "id": "0c5b4042-392e-582e-b65a-2094110d0604",
+            "rev": 1,
+            "text": "Swapping button.",
+            "final": true
+          }
+        ]
+      },
+      "audio": {
+        "components": [
+          {
+            "id": "ihm-test-AMI_IS1009c_H01_FIO087_0037914_0038091",
+            "path": "en/ihm-test-AMI_IS1009c_H01_FIO087_0037914_0038091.wav",
+            "reference": "YES NINE NUMBERS",
+            "sha256": "390595820011875e16e9151e6556b97a5f19d2ef0ffed62bc1c9ad57d7fe2834",
+            "source_revision": "46f28f2503e2ec48f8867a84eef356c70476beab",
+            "speaker_id": "FIO087",
+            "source_start_s": 379.1400146484375,
+            "source_end_s": 380.9100036621094,
+            "speech_end_s": 1.77,
+            "speech_end_method": "Shared clean-source20ms energy estimate; max(-50dBFS,peak-30dB), three-frame closing/dilation; not candidate-derived or lexical truth.",
+            "license": "CC-BY-4.0",
+            "offset_sample": 0,
+            "sample_count": 28320
+          },
+          {
+            "id": "ihm-test-AMI_IS1009c_H01_FIO087_0168978_0169657",
+            "path": "en/ihm-test-AMI_IS1009c_H01_FIO087_0168978_0169657.wav",
+            "reference": "SUPPLEMENTS LIKE DIFFERENT TYPES OF FEATURES BUTTONS LIKE CAN HAVE A F MUTE BUTTON OR A SWAPPING BUTTON",
+            "sha256": "873bd21f0826fb01850fbff145dffccc01520b899742758ad8367caf8d737c6b",
+            "source_revision": "46f28f2503e2ec48f8867a84eef356c70476beab",
+            "speaker_id": "FIO087",
+            "source_start_s": 1689.780029296875,
+            "source_end_s": 1696.5699462890625,
+            "speech_end_s": 6.79,
+            "speech_end_method": "Shared clean-source20ms energy estimate; max(-50dBFS,peak-30dB), three-frame closing/dilation; not candidate-derived or lexical truth.",
+            "license": "CC-BY-4.0",
+            "offset_sample": 41632,
+            "sample_count": 108640
+          }
+        ],
+        "gap_samples": 13312,
+        "pcm16_sha256": "9f7acfa7216bd080f8bdb00613fd072ccd191276d90c96e503b14de1b986aae1"
+      },
+      "timing": {
+        "self": {
+          "capture_epoch": 4,
+          "acoustic_end_sample": 154272,
+          "pcm_samples": 150272,
+          "ingress_ms": {
+            "first_frame": -9605.435,
+            "acoustic_end_frame": 29.709,
+            "wav_end_frame": 29.709,
+            "last_feed_frame": 2525.85
+          },
+          "settled_ms": 2880.937,
+          "max_frame_lateness_ms": 16.535,
+          "capture_finished": true,
+          "smart_turn_inferences_at_cutoff": null,
+          "segments": [
+            {
+              "id": "10b55bc9-42ae-4020-9800-ce87c57364c0",
+              "opened_ms": -9386.0,
+              "sealed_ms": -7111.394,
+              "capture_epochs": [
+                4
+              ],
+              "reason": "silence",
+              "content_samples": 36352,
+              "context_samples": 4096,
+              "failed_source_samples": 0,
+              "endpoint_model": "disabled",
+              "delivery_pause_s": null,
+              "terminal_ms": -6868.335,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "48b0c217d8da4cb6a2a516644b6f874b"
+            },
+            {
+              "id": "bdc9158c-cc63-425e-91d9-68532ce457fa",
+              "opened_ms": -6794.0,
+              "sealed_ms": 541.349,
+              "capture_epochs": [
+                4
+              ],
+              "reason": "silence",
+              "content_samples": 117248,
+              "context_samples": 8000,
+              "failed_source_samples": 0,
+              "endpoint_model": "disabled",
+              "delivery_pause_s": null,
+              "terminal_ms": 1036.839,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "1e0de51ab23846d78a95106ca3bf8aad"
+            }
+          ],
+          "intake": [
+            {
+              "at_ms": -6868.091,
+              "id": "7eed13c5-1121-494c-8eae-f1b4423f4812",
+              "rev": 1,
+              "text": "Yes, nine numbers.",
+              "final": false,
+              "stage": "revise_draft_snapshot",
+              "presentation_revision": 1,
+              "source_part_ids": [
+                "10b55bc9-42ae-4020-9800-ce87c57364c0"
+              ],
+              "segments": [
+                [
+                  "10b55bc9-42ae-4020-9800-ce87c57364c0",
+                  [
+                    4
+                  ]
+                ]
+              ],
+              "child_ids": [
+                "7eed13c5-1121-494c-8eae-f1b4423f4812"
+              ],
+              "eligible_ms": -6867.977,
+              "send_ms": -6867.961
+            },
+            {
+              "at_ms": 1037.076,
+              "id": "7eed13c5-1121-494c-8eae-f1b4423f4812",
+              "rev": 2,
+              "text": "Yes, nine numbers.Supplements like different types of features buttons like can have a f mute button or a swapping button.",
+              "final": false,
+              "stage": "revise_draft_snapshot",
+              "presentation_revision": 4,
+              "source_part_ids": [
+                "10b55bc9-42ae-4020-9800-ce87c57364c0",
+                "bdc9158c-cc63-425e-91d9-68532ce457fa"
+              ],
+              "segments": [
+                [
+                  "10b55bc9-42ae-4020-9800-ce87c57364c0",
+                  [
+                    4
+                  ]
+                ],
+                [
+                  "bdc9158c-cc63-425e-91d9-68532ce457fa",
+                  [
+                    4
+                  ]
+                ]
+              ],
+              "child_ids": [
+                "7eed13c5-1121-494c-8eae-f1b4423f4812"
+              ],
+              "eligible_ms": 1037.178,
+              "send_ms": 1037.194
+            },
+            {
+              "at_ms": 1440.214,
+              "id": "7eed13c5-1121-494c-8eae-f1b4423f4812",
+              "rev": 2,
+              "text": "Yes, nine numbers.Supplements like different types of features buttons like can have a f mute button or a swapping button.",
+              "final": true,
+              "stage": "source_closed",
+              "presentation_revision": 7,
+              "source_part_ids": [
+                "10b55bc9-42ae-4020-9800-ce87c57364c0",
+                "bdc9158c-cc63-425e-91d9-68532ce457fa"
+              ],
+              "segments": [
+                [
+                  "10b55bc9-42ae-4020-9800-ce87c57364c0",
+                  [
+                    4
+                  ]
+                ],
+                [
+                  "bdc9158c-cc63-425e-91d9-68532ce457fa",
+                  [
+                    4
+                  ]
+                ]
+              ],
+              "child_ids": [
+                "7eed13c5-1121-494c-8eae-f1b4423f4812"
+              ],
+              "send_ms": 1440.251
+            }
+          ]
+        },
+        "peer0": {
+          "capture_epoch": 4,
+          "acoustic_end_sample": 154272,
+          "pcm_samples": 150272,
+          "ingress_ms": {
+            "first_frame": -9602.52,
+            "acoustic_end_frame": 33.753,
+            "wav_end_frame": 33.753,
+            "last_feed_frame": 2526.351
+          },
+          "settled_ms": 2884.3,
+          "max_frame_lateness_ms": 16.393,
+          "capture_finished": true,
+          "smart_turn_inferences_at_cutoff": 7,
+          "segments": [
+            {
+              "id": "f6e3f1db-c259-4800-a1ec-a396bdfc6947",
+              "opened_ms": -9386.0,
+              "sealed_ms": -6822.626,
+              "capture_epochs": [
+                4
+              ],
+              "reason": "delivery_pause",
+              "content_samples": 40960,
+              "context_samples": 4096,
+              "failed_source_samples": 0,
+              "endpoint_model": "loading",
+              "delivery_pause_s": 0.8,
+              "terminal_ms": -6498.762,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "c8b45bee87d2496991c6e585ec1dfc1e"
+            },
+            {
+              "id": "cf32da2d-f2a8-4351-bcae-26736eba0f5f",
+              "opened_ms": -6762.0,
+              "sealed_ms": -750.163,
+              "capture_epochs": [
+                4
+              ],
+              "reason": "delivery_deadline",
+              "content_samples": 95744,
+              "context_samples": 1024,
+              "failed_source_samples": 0,
+              "endpoint_model": "loading",
+              "delivery_pause_s": 0.0,
+              "terminal_ms": -5.162,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "fe44fac6f91d4291a151136e9332019e"
+            },
+            {
+              "id": "6d1b5b4c-52e2-4f9f-8bd1-b196083b1870",
+              "opened_ms": -778.0,
+              "sealed_ms": 835.433,
+              "capture_epochs": [
+                4
+              ],
+              "reason": "delivery_pause",
+              "content_samples": 25600,
+              "context_samples": 4800,
+              "failed_source_samples": 0,
+              "endpoint_model": "loading",
+              "delivery_pause_s": 0.8,
+              "terminal_ms": 1021.818,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "4f1a29768f0a421fa4b60ae433867025"
+            }
+          ],
+          "intake": [
+            {
+              "at_ms": -6498.567,
+              "id": "b0d6ed8b-0ccd-502e-9520-fb9d8dc276c2",
+              "rev": 1,
+              "text": "Yes, nine numbers.",
+              "final": true,
+              "stage": "peer_on_child_created",
+              "parent_id": "f6e3f1db-c259-4800-a1ec-a396bdfc6947",
+              "segments": [
+                [
+                  "f6e3f1db-c259-4800-a1ec-a396bdfc6947",
+                  [
+                    4
+                  ]
+                ]
+              ]
+            },
+            {
+              "at_ms": -4.925,
+              "id": "31c0c222-80c1-5d5a-ba22-33b82c21f8fd",
+              "rev": 1,
+              "text": "Supplements like different types of features buttons like can have a mute button or a swap.",
+              "final": true,
+              "stage": "peer_on_child_created",
+              "parent_id": "cf32da2d-f2a8-4351-bcae-26736eba0f5f",
+              "segments": [
+                [
+                  "cf32da2d-f2a8-4351-bcae-26736eba0f5f",
+                  [
+                    4
+                  ]
+                ]
+              ]
+            },
+            {
+              "at_ms": 1022.023,
+              "id": "ff0906a5-6841-5f24-93b3-5b59bd3f51d0",
+              "rev": 1,
+              "text": "Swapping button.",
+              "final": true,
+              "stage": "peer_on_child_created",
+              "parent_id": "6d1b5b4c-52e2-4f9f-8bd1-b196083b1870",
+              "segments": [
+                [
+                  "6d1b5b4c-52e2-4f9f-8bd1-b196083b1870",
+                  [
+                    4
+                  ]
+                ]
+              ]
+            }
+          ]
+        },
+        "peer300": {
+          "capture_epoch": 4,
+          "acoustic_end_sample": 154272,
+          "pcm_samples": 150272,
+          "ingress_ms": {
+            "first_frame": -9307.816,
+            "acoustic_end_frame": 332.876,
+            "wav_end_frame": 332.876,
+            "last_feed_frame": 2821.576
+          },
+          "settled_ms": 3176.236,
+          "max_frame_lateness_ms": 16.249,
+          "capture_finished": true,
+          "smart_turn_inferences_at_cutoff": 7,
+          "segments": [
+            {
+              "id": "221b6583-82da-44de-90ba-7838cdc0a10f",
+              "opened_ms": -9086.0,
+              "sealed_ms": -6524.979,
+              "capture_epochs": [
+                4
+              ],
+              "reason": "delivery_pause",
+              "content_samples": 40960,
+              "context_samples": 4096,
+              "failed_source_samples": 0,
+              "endpoint_model": "loading",
+              "delivery_pause_s": 0.8,
+              "terminal_ms": -6106.254,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "5ab3fc33e76346c8b9d3beefe93025ee"
+            },
+            {
+              "id": "c5cde0b3-0755-4f27-93b7-b647bbecb5eb",
+              "opened_ms": -6462.0,
+              "sealed_ms": -455.815,
+              "capture_epochs": [
+                4
+              ],
+              "reason": "delivery_deadline",
+              "content_samples": 95744,
+              "context_samples": 1024,
+              "failed_source_samples": 0,
+              "endpoint_model": "loading",
+              "delivery_pause_s": 0.0,
+              "terminal_ms": -58.073,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "d8a99849f3c24f139033bd034467587d"
+            },
+            {
+              "id": "f4dc2bbc-a080-4a28-9fd3-c0e2df4756fd",
+              "opened_ms": -478.0,
+              "sealed_ms": 1125.379,
+              "capture_epochs": [
+                4
+              ],
+              "reason": "delivery_pause",
+              "content_samples": 25600,
+              "context_samples": 4800,
+              "failed_source_samples": 0,
+              "endpoint_model": "loading",
+              "delivery_pause_s": 0.8,
+              "terminal_ms": 1356.204,
+              "outcome": "final",
+              "failure_reason": null,
+              "provider_turn_id": "9e03d02c5f0d4d66af6f6b51b50011cf"
+            }
+          ],
+          "intake": [
+            {
+              "at_ms": -6105.879,
+              "id": "95b6474d-d07e-5cbf-91c9-cd80bb707dfa",
+              "rev": 1,
+              "text": "Yes, nine numbers.",
+              "final": true,
+              "stage": "peer_on_child_created",
+              "parent_id": "221b6583-82da-44de-90ba-7838cdc0a10f",
+              "segments": [
+                [
+                  "221b6583-82da-44de-90ba-7838cdc0a10f",
+                  [
+                    4
+                  ]
+                ]
+              ]
+            },
+            {
+              "at_ms": -57.884,
+              "id": "88ad7dab-44c0-54ed-a7b4-00d0d3695a73",
+              "rev": 1,
+              "text": "Supplements like different types of features buttons like can have a mute button or a swap.",
+              "final": true,
+              "stage": "peer_on_child_created",
+              "parent_id": "c5cde0b3-0755-4f27-93b7-b647bbecb5eb",
+              "segments": [
+                [
+                  "c5cde0b3-0755-4f27-93b7-b647bbecb5eb",
+                  [
+                    4
+                  ]
+                ]
+              ]
+            },
+            {
+              "at_ms": 1356.412,
+              "id": "0c5b4042-392e-582e-b65a-2094110d0604",
+              "rev": 1,
+              "text": "Swapping button.",
+              "final": true,
+              "stage": "peer_on_child_created",
+              "parent_id": "f4dc2bbc-a080-4a28-9fd3-c0e2df4756fd",
+              "segments": [
+                [
+                  "f4dc2bbc-a080-4a28-9fd3-c0e2df4756fd",
+                  [
+                    4
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
+      },
+      "peer_aggregate_matches_closed_words": {
+        "peer0": false,
+        "peer300": false
+      }
+    }
+  ],
+  "capture_elapsed_s": 89.452,
+  "source_language": "en",
+  "target_language": "ko",
+  "translation_enabled": false,
+  "timing_boundary": "Mono ms relative to the scheduled source energy-end sample for each whole case; not WAV EOF, lexical truth or heard voice. Peer shifts every frame, 0 or 300 ms. Self stamps exact authenticated remote socket payload verified and returned by the isolated Node relay at the Python pipe consumer, including local IPC; committed-only reuses that same received closure packet. No provider starts, translation, displayed captions, or internet measurements.",
+  "admission_boundary": "Self snapshot is inside revise_draft before scheduling; primary eligibility is prepare_draft_child after the production speculative occupancy/operation gate and before provider start. A snapshot without eligible_ms did not reach that gate. Only eligible nonempty revisions are sent, plus source closure. Peer is the production on_child_created intake before parent execution; rev=1 labels each independently finalized child.",
+  "transport": {
+    "node": "v24.14.0",
+    "relay": "transport.cjs --source-relay",
+    "hyperswarm": "4.17.2",
+    "hyperdht": "6.36.0",
+    "dht-rpc": "6.28.0",
+    "udx-native": "1.22.2"
+  },
+  "self_policy": {
+    "low_latency_mode": true,
+    "merge_gap_ms": 600,
+    "post_end_grace_ms": 400
+  },
+  "benchmark_sha256": {
+    "draft_capture.py": "7cee95c17b1ff6f99f2bef03b672c2acd831966e9c2fde7cfd8d4d6719278f43",
+    "source_latency.py": "b5d77b94f6d12f68f0e4b5e6c432607c1c1f8cd232892eadf4faf1acace74c8c",
+    "transport.cjs": "d5001df15d924cad9328d8a257cea2343b2caa2c6221fecf15c0de26195fae1b"
+  },
+  "sample_rate": 16000,
+  "packet_samples": 512,
+  "lead_samples": 4000,
+  "tail_samples_min": 40000,
+  "silero_sha256": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+  "smart_turn_sha256": "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
+  "host": {
+    "checkout": "ec801040752a75212246d1cefa1585a6749df538",
+    "import_root": "src/puripuly_heart/__init__.py",
+    "python": "3.14.10",
+    "python_executable": "external-venv/Scripts/python.exe",
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu": "AMD Ryzen 7 9800X3D 8-Core Processor",
+    "physical_cores": 8,
+    "logical_cores": 16,
+    "ram_total_bytes": 33727868928,
+    "versions": {
+      "numpy": "2.5.1",
+      "sherpa-onnx": "1.13.8",
+      "sherpa-onnx-core": "1.13.8",
+      "onnxruntime": "1.28.0",
+      "psutil": "7.2.2"
+    },
+    "worker_build": [
+      {
+        "file": "asr-worker-runtime.json",
+        "bytes": 2181,
+        "sha256": "8dc264e5cef38d2431b311a12740668cf24ea50693e2da78f8dc6b57832bdfcd"
+      },
+      {
+        "file": "ggml-base.dll",
+        "bytes": 675328,
+        "sha256": "75e37274f8c2725911c66044f0fe851674739e2ca5bdeb205c47cddb4cdaafe0"
+      },
+      {
+        "file": "ggml-cpu-alderlake.dll",
+        "bytes": 1103360,
+        "sha256": "ee726a56c28cc2070805e6d3f946b5092f86127016a4d989a12a84217dfcbae8"
+      },
+      {
+        "file": "ggml-cpu-cannonlake.dll",
+        "bytes": 1206272,
+        "sha256": "d39b15aed6b99d3c22f27c64a2f32a855b6d63b9328c7d4ab75a68ed8af8bc1c"
+      },
+      {
+        "file": "ggml-cpu-cascadelake.dll",
+        "bytes": 1206272,
+        "sha256": "4792edb081c9cd409d11fadf7ad3152f4c9076dd32063aaa33588538667432e2"
+      },
+      {
+        "file": "ggml-cpu-haswell.dll",
+        "bytes": 1104896,
+        "sha256": "f1c0a24064c6dc0596e43df1d676eab48218aff3179754534f54e15c7c2999df"
+      },
+      {
+        "file": "ggml-cpu-icelake.dll",
+        "bytes": 1206272,
+        "sha256": "201ce85d2b75382808177dbf7da43eb811526bf8b85ef567e24d512e5ffcc1e9"
+      },
+      {
+        "file": "ggml-cpu-sandybridge.dll",
+        "bytes": 1076224,
+        "sha256": "3ab0ad79bc52024ee81fd8abc4d2ef5895a618e3872f34a6c4eb4c5d5e4aa70b"
+      },
+      {
+        "file": "ggml-cpu-skylakex.dll",
+        "bytes": 1206272,
+        "sha256": "421c89e711295e17bef774411624e8a9154aa0c88f0e78c6de83090761429fcd"
+      },
+      {
+        "file": "ggml-cpu-sse42.dll",
+        "bytes": 842240,
+        "sha256": "a0813a26e73694bacd64753713dc36285ffc9ec95b5970f998d93177da18fca0"
+      },
+      {
+        "file": "ggml-cpu-x64.dll",
+        "bytes": 842752,
+        "sha256": "e412cba033d501fd310ad1dcd21d33908392b849b8b54051b04baaa84afbc6c5"
+      },
+      {
+        "file": "ggml-vulkan.dll",
+        "bytes": 43653120,
+        "sha256": "a77b47b410856229a504466c7da9532c1b8c039c0f594403600147646269f66b"
+      },
+      {
+        "file": "ggml.dll",
+        "bytes": 61952,
+        "sha256": "7e62448f5952cf7ffa699250119511ae1573fbd7b9bbbe957b7f38a5f74efbe0"
+      },
+      {
+        "file": "PuriPulyHeartASRWorker.exe",
+        "bytes": 1147904,
+        "sha256": "00fb0657bba56d36d2b05f839a8237999e8c259813dc70edfcd4957bc71bd223"
+      },
+      {
+        "file": "transcribe.dll",
+        "bytes": 2052608,
+        "sha256": "b74f560e5b5c6ad2c5c3fcf2c66c8fc83b8a3565274fba60616c20f23ce18804"
+      }
+    ],
+    "worker_runtime_inventory": {
+      "schema_version": 1,
+      "build_id": "0bfc2284399b4842990ed37f34ccc9ac",
+      "cpu_selection": "upstream-cpuid",
+      "files": [
+        {
+          "sha256": "00fb0657bba56d36d2b05f839a8237999e8c259813dc70edfcd4957bc71bd223",
+          "path": "PuriPulyHeartASRWorker.exe"
+        },
+        {
+          "sha256": "75e37274f8c2725911c66044f0fe851674739e2ca5bdeb205c47cddb4cdaafe0",
+          "path": "ggml-base.dll"
+        },
+        {
+          "sha256": "ee726a56c28cc2070805e6d3f946b5092f86127016a4d989a12a84217dfcbae8",
+          "path": "ggml-cpu-alderlake.dll"
+        },
+        {
+          "sha256": "d39b15aed6b99d3c22f27c64a2f32a855b6d63b9328c7d4ab75a68ed8af8bc1c",
+          "path": "ggml-cpu-cannonlake.dll"
+        },
+        {
+          "sha256": "4792edb081c9cd409d11fadf7ad3152f4c9076dd32063aaa33588538667432e2",
+          "path": "ggml-cpu-cascadelake.dll"
+        },
+        {
+          "sha256": "f1c0a24064c6dc0596e43df1d676eab48218aff3179754534f54e15c7c2999df",
+          "path": "ggml-cpu-haswell.dll"
+        },
+        {
+          "sha256": "201ce85d2b75382808177dbf7da43eb811526bf8b85ef567e24d512e5ffcc1e9",
+          "path": "ggml-cpu-icelake.dll"
+        },
+        {
+          "sha256": "3ab0ad79bc52024ee81fd8abc4d2ef5895a618e3872f34a6c4eb4c5d5e4aa70b",
+          "path": "ggml-cpu-sandybridge.dll"
+        },
+        {
+          "sha256": "421c89e711295e17bef774411624e8a9154aa0c88f0e78c6de83090761429fcd",
+          "path": "ggml-cpu-skylakex.dll"
+        },
+        {
+          "sha256": "a0813a26e73694bacd64753713dc36285ffc9ec95b5970f998d93177da18fca0",
+          "path": "ggml-cpu-sse42.dll"
+        },
+        {
+          "sha256": "e412cba033d501fd310ad1dcd21d33908392b849b8b54051b04baaa84afbc6c5",
+          "path": "ggml-cpu-x64.dll"
+        },
+        {
+          "sha256": "a77b47b410856229a504466c7da9532c1b8c039c0f594403600147646269f66b",
+          "path": "ggml-vulkan.dll"
+        },
+        {
+          "sha256": "7e62448f5952cf7ffa699250119511ae1573fbd7b9bbbe957b7f38a5f74efbe0",
+          "path": "ggml.dll"
+        },
+        {
+          "sha256": "b74f560e5b5c6ad2c5c3fcf2c66c8fc83b8a3565274fba60616c20f23ce18804",
+          "path": "transcribe.dll"
+        }
+      ]
+    }
+  },
+  "model": "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
+  "model_revision": "62f64d9d5ad35989b06caf199cafe7155944a22b",
+  "verified_model_assets": [
+    {
+      "file": "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu/granite-speech-5.0-470m-turboctc-multilingual-Q8_0.gguf",
+      "bytes": 505663136,
+      "sha256": "f3efdc05b85b3a764bb5bb7022e69f61cafcecc11605c881c6396a6ed07ec91b"
+    }
+  ],
+  "warmups": {
+    "self": {
+      "native_activation": {
+        "device": {
+          "device_id": "cpu",
+          "registry_index": 0,
+          "name": "CPU",
+          "description": "CPU",
+          "device_type": "cpu",
+          "memory_total_bytes": 0,
+          "memory_free_bytes": 0
+        },
+        "model_load_seconds": 0.0386182,
+        "warmup_seconds": 0.0
+      },
+      "proof": {
+        "capture_epoch": 1,
+        "acoustic_end_sample": 29280,
+        "pcm_samples": 26720,
+        "ingress_ms": {
+          "first_frame": -1795.998,
+          "acoustic_end_frame": 27.981,
+          "wav_end_frame": 105.09,
+          "last_feed_frame": 2630.552
+        },
+        "settled_ms": 2985.641,
+        "max_frame_lateness_ms": 16.033,
+        "capture_finished": true,
+        "smart_turn_inferences_at_cutoff": null,
+        "segments": [
+          {
+            "id": "ddad8090-0b2f-43f8-9b42-e251298ee47d",
+            "opened_ms": -1510.0,
+            "sealed_ms": 617.349,
+            "capture_epochs": [
+              1
+            ],
+            "reason": "silence",
+            "content_samples": 33792,
+            "context_samples": 5120,
+            "failed_source_samples": 0,
+            "endpoint_model": "disabled",
+            "delivery_pause_s": null,
+            "terminal_ms": 933.699,
+            "outcome": "final",
+            "failure_reason": null,
+            "provider_turn_id": "155cfdbafd07473ea2985680d9c80cf2"
+          }
+        ],
+        "intake": [
+          {
+            "at_ms": 934.092,
+            "id": "44fa3923-4524-4bf2-a854-2f0bd86af63e",
+            "rev": 1,
+            "text": "So you won't need a button.",
+            "final": false,
+            "stage": "revise_draft_snapshot",
+            "presentation_revision": 1,
+            "source_part_ids": [
+              "ddad8090-0b2f-43f8-9b42-e251298ee47d"
+            ],
+            "segments": [
+              [
+                "ddad8090-0b2f-43f8-9b42-e251298ee47d",
+                [
+                  1
+                ]
+              ]
+            ],
+            "child_ids": [
+              "44fa3923-4524-4bf2-a854-2f0bd86af63e"
+            ],
+            "eligible_ms": 934.241,
+            "send_ms": 934.263
+          },
+          {
+            "at_ms": 1340.565,
+            "id": "44fa3923-4524-4bf2-a854-2f0bd86af63e",
+            "rev": 1,
+            "text": "So you won't need a button.",
+            "final": true,
+            "stage": "source_closed",
+            "presentation_revision": 4,
+            "source_part_ids": [
+              "ddad8090-0b2f-43f8-9b42-e251298ee47d"
+            ],
+            "segments": [
+              [
+                "ddad8090-0b2f-43f8-9b42-e251298ee47d",
+                [
+                  1
+                ]
+              ]
+            ],
+            "child_ids": [
+              "44fa3923-4524-4bf2-a854-2f0bd86af63e"
+            ],
+            "send_ms": 1340.608
+          }
+        ]
+      }
+    },
+    "peer0": {
+      "native_activation": {
+        "device": {
+          "device_id": "cpu",
+          "registry_index": 0,
+          "name": "CPU",
+          "description": "CPU",
+          "device_type": "cpu",
+          "memory_total_bytes": 0,
+          "memory_free_bytes": 0
+        },
+        "model_load_seconds": 0.0378431,
+        "warmup_seconds": 0.0
+      },
+      "proof": {
+        "capture_epoch": 1,
+        "acoustic_end_sample": 29280,
+        "pcm_samples": 26720,
+        "ingress_ms": {
+          "first_frame": -1787.778,
+          "acoustic_end_frame": 34.329,
+          "wav_end_frame": 95.653,
+          "last_feed_frame": 2630.87
+        },
+        "settled_ms": 2984.294,
+        "max_frame_lateness_ms": 16.148,
+        "capture_finished": true,
+        "smart_turn_inferences_at_cutoff": 2,
+        "segments": [
+          {
+            "id": "c9080bd7-c528-4b3d-a296-55c73a8e0e9f",
+            "opened_ms": -1510.0,
+            "sealed_ms": 605.029,
+            "capture_epochs": [
+              1
+            ],
+            "reason": "delivery_pause",
+            "content_samples": 33792,
+            "context_samples": 5120,
+            "failed_source_samples": 0,
+            "endpoint_model": "loading",
+            "delivery_pause_s": 0.512,
+            "terminal_ms": 886.717,
+            "outcome": "final",
+            "failure_reason": null,
+            "provider_turn_id": "64e7780d85274085a14706a9ef93ce26"
+          }
+        ],
+        "intake": [
+          {
+            "at_ms": 887.074,
+            "id": "3d96661d-cf17-55de-8458-5701138ffea9",
+            "rev": 1,
+            "text": "So you won't need a button.",
+            "final": true,
+            "stage": "peer_on_child_created",
+            "parent_id": "c9080bd7-c528-4b3d-a296-55c73a8e0e9f",
+            "segments": [
+              [
+                "c9080bd7-c528-4b3d-a296-55c73a8e0e9f",
+                [
+                  1
+                ]
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    "peer300": {
+      "native_activation": {
+        "device": {
+          "device_id": "cpu",
+          "registry_index": 0,
+          "name": "CPU",
+          "description": "CPU",
+          "device_type": "cpu",
+          "memory_total_bytes": 0,
+          "memory_free_bytes": 0
+        },
+        "model_load_seconds": 0.0468775,
+        "warmup_seconds": 0.0
+      },
+      "proof": {
+        "capture_epoch": 1,
+        "acoustic_end_sample": 29280,
+        "pcm_samples": 26720,
+        "ingress_ms": {
+          "first_frame": -1496.539,
+          "acoustic_end_frame": 337.219,
+          "wav_end_frame": 397.941,
+          "last_feed_frame": 2923.559
+        },
+        "settled_ms": 3278.382,
+        "max_frame_lateness_ms": 15.512,
+        "capture_finished": true,
+        "smart_turn_inferences_at_cutoff": 2,
+        "segments": [
+          {
+            "id": "f37d25f7-6568-482c-bab1-7c760ee7f479",
+            "opened_ms": -1210.0,
+            "sealed_ms": 907.919,
+            "capture_epochs": [
+              1
+            ],
+            "reason": "delivery_pause",
+            "content_samples": 33792,
+            "context_samples": 5120,
+            "failed_source_samples": 0,
+            "endpoint_model": "loading",
+            "delivery_pause_s": 0.512,
+            "terminal_ms": 1182.416,
+            "outcome": "final",
+            "failure_reason": null,
+            "provider_turn_id": "4b45388b5a164c10b6675330dc566e2f"
+          }
+        ],
+        "intake": [
+          {
+            "at_ms": 1182.631,
+            "id": "ed41f646-0d79-56b6-a8d8-4c4493d9c5b9",
+            "rev": 1,
+            "text": "So you won't need a button.",
+            "final": true,
+            "stage": "peer_on_child_created",
+            "parent_id": "f37d25f7-6568-482c-bab1-7c760ee7f479",
+            "segments": [
+              [
+                "f37d25f7-6568-482c-bab1-7c760ee7f479",
+                [
+                  1
+                ]
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
