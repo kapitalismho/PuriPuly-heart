@@ -3,9 +3,12 @@ const { randomBytes } = require('node:crypto')
 const { once } = require('node:events')
 const { createRequire } = require('node:module')
 const { resolve } = require('node:path')
+const { createInterface } = require('node:readline')
 
-assert.equal(process.argv.length, 3, 'Usage: node benchmarks/p2p/transport.cjs <temporary npm prefix>')
-const packages = createRequire(resolve(process.argv[2], 'package.json'))
+const [, , prefix, flag] = process.argv
+assert(prefix && (flag === undefined || flag === '--source-relay') && process.argv.length <= 4,
+  'Usage: node benchmarks/p2p/transport.cjs <temporary npm prefix> [--source-relay]')
+const packages = createRequire(resolve(prefix, 'package.json'))
 const swarmPackages = createRequire(packages.resolve('hyperswarm'))
 const dhtPackages = createRequire(swarmPackages.resolve('hyperdht'))
 const rpcPackages = createRequire(dhtPackages.resolve('dht-rpc'))
@@ -77,28 +80,65 @@ async function within(stage, result) {
   }
 }
 
-async function transfer(stage, sender, receiver) {
-  const nonce = randomBytes(32)
-  let received = Buffer.alloc(0)
+async function transfer(stage, sender, receiver, payload) {
+  const chunks = []
+  let length = 0
   let onData, onClose, onError
   const delivery = new Promise((resolve, reject) => {
     onData = (chunk) => {
-      received = Buffer.concat([received, chunk])
-      if (received.length >= nonce.length) resolve()
+      chunks.push(chunk)
+      length += chunk.length
+      if (length >= payload.length) resolve()
     }
     onClose = () => reject(new Error(`Stream closed: ${stage}`))
     onError = reject
     receiver.on('data', onData).once('close', onClose).once('error', onError)
-    sender.once('error', onError)
-    sender.write(nonce)
+    sender.once('close', onClose).once('error', onError)
+    sender.write(payload)
   })
   try {
     await within(stage, delivery)
-    assert.deepEqual(received, nonce, stage)
-    console.log(`${stage}: receiver matched ${nonce.length} nonce bytes`)
+    const received = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, length)
+    assert.deepEqual(received, payload, stage)
+    return received
   } finally {
     receiver.off('data', onData).off('close', onClose).off('error', onError)
-    sender.off('error', onError)
+    sender.off('close', onClose).off('error', onError)
+  }
+}
+
+async function transferNonce(stage, sender, receiver) {
+  const nonce = randomBytes(32)
+  await transfer(stage, sender, receiver, nonce)
+  console.log(`${stage}: receiver matched ${nonce.length} nonce bytes`)
+}
+
+async function relaySource(sender, receiver) {
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity })
+  let failure
+  const onError = (error) => {
+    failure ??= error
+    input.close()
+  }
+  const onClose = () => onError(new Error('Source relay socket closed before stdin EOF'))
+  sender.once('error', onError).once('close', onClose)
+  receiver.once('error', onError).once('close', onClose)
+  try {
+    process.stdout.write('READY\n')
+    for await (const line of input) {
+      const message = JSON.parse(line)
+      assert(message && Object.hasOwn(message, 'id') && typeof message.text === 'string',
+        'Expected a JSON object with id and text')
+      const received = await transfer('source relay delivery', sender, receiver, Buffer.from(`${line}\n`))
+      if (!process.stdout.write(received)) {
+        await within('source relay stdout drain', once(process.stdout, 'drain'))
+      }
+    }
+    if (failure) throw failure
+  } finally {
+    input.close()
+    sender.off('close', onClose)
+    receiver.off('close', onClose)
   }
 }
 
@@ -125,8 +165,10 @@ async function probe(mode, bootstrap) {
     assert.deepEqual(outbound.remotePublicKey, host.keyPair.publicKey)
     assert.equal(accepted.rawStream.remoteHost, loopback)
     assert.equal(outbound.rawStream.remoteHost, loopback)
-    console.log(`${mode}: both authenticated remote keys matched on loopback`)
-    await transfer(`${mode} initial delivery`, outbound, accepted)
+    if (mode !== 'source-relay') {
+      console.log(`${mode}: both authenticated remote keys matched on loopback`)
+      await transferNonce(`${mode} initial delivery`, outbound, accepted)
+    }
 
     if (mode === 'topic') {
       await within('leave topic on both peers', Promise.all([host.leave(topic), guest.leave(topic)]))
@@ -134,9 +176,10 @@ async function probe(mode, bootstrap) {
       assert.equal(guest.status(topic), null)
       assert.deepEqual([...host.connections], [accepted])
       assert.deepEqual([...guest.connections], [outbound])
-      await transfer('topic delivery on the same stream after leave', outbound, accepted)
+      await transferNonce('topic delivery on the same stream after leave', outbound, accepted)
     } else {
       guest.leavePeer(host.keyPair.publicKey)
+      if (mode === 'source-relay') await relaySource(outbound, accepted)
     }
 
     const closed = Promise.all([once(accepted, 'close'), once(outbound, 'close')])
@@ -159,7 +202,7 @@ async function main() {
     await within('private seed bootstrap', seed.fullyBootstrapped())
     assert.equal(seed.ephemeral, false)
     const bootstrap = [{ host: loopback, port: seed.address().port }]
-    for (const mode of ['keyed', 'topic']) {
+    for (const mode of flag === '--source-relay' ? ['source-relay'] : ['keyed', 'topic']) {
       try {
         await probe(mode, bootstrap)
       } catch (error) {

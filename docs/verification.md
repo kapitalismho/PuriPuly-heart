@@ -58,6 +58,8 @@ For loss with unflushed resampler input, check that the previously admitted tail
 
 **Small-group P2P investigation:** The [#497 replay and decision](../benchmarks/p2p/decision.md) compare discovery, activation, and matched Peer captions using synthetic events. Reproduce the offline runs there; do not use their clocks or success counts as evidence of internet connectivity, audible VRChat playout, or caption presentation in the app.
 
+For **original text availability** rather than simulated caption publication, use the [paced Self/Peer measurement](../benchmarks/p2p/decision.md#remeasurement-when-does-the-receiver-have-a-final-original). It compares receipt of an actual closed Self turn over an authenticated private stream with the existing Peer final from the same streamed recording. Delays are injected at audio ingress; neither heard voice nor rendered text is observed.
+
 ## Captions and output
 
 **Inputs and observations:** Caption/output settings, CLI `overlay` and `osc` controls/status, [manual text](cli.md#manual-text), and the actual desktop overlay, SteamVR overlay, or VRChat chatbox. [Output ownership](architecture.md#output-and-context), [native interfaces](../native/overlay/README.md), and [OSC documentation](vrchat-osc.md) define destination boundaries.

@@ -34,6 +34,31 @@ Prefer topic-only **for the next test**, because it handled late startup in the 
 
 **Cap successful but fruitless searches too.** In a 24 s sensitivity replay with C absent, continuous sparse renewal used 24 Worker / 34 DO requests and left two live records. Four attempts per client per search episode used 8 / 11; both records expired at 7.810 s. When C instead started at 8.2 s, unlimited renewal connected automatically at 8.465 s; the capped policy did not. Retrying only on C could not resurrect the incumbents' records. A separate explicit retry by each participant at 18 s restored coverage at 18.165 s without replacing A–B (15 Worker requests versus 11 for unlimited renewal). If HTTP is pursued, choose the bounded policy, disclose the lost automatic discovery after exhaustion, and offer retry or self-contained invitation. Four attempts illustrates the tradeoff; it is not a product threshold.
 
+## Remeasurement: when does the receiver have a final original?
+
+**In the local speech replay, sending the speaker's final immediately did not reproduce the simulated speedup.** We timed until the receiving side had **text**, before translation. The speaker's recognizer can finish a draft before Puri closes the source turn. Dispatching that draft would measure a different feature.
+
+One Windows host, warmed Granite CPU ASR (English, two threads) and an already authenticated, private Hyperswarm connection. We fed the same three frozen AMI IHM test excerpts in real time, three times each. One different clip warmed each pass. For Self, we timestamped the capture turn's `source_closed` event at the queue consumer and immediately sent its actual ID and text. Receipt required the other socket to receive the exact bytes. For Peer, we timestamped the existing final transcript event after the receiver's own endpointing and recognition. The Peer stream arrived in 32 ms frames **throughout** speech; adding a delay shifted every frame, not just the end. No condition replayed the whole sentence a second time after the speaker finished.
+
+| Delay added to Peer audio | Direct original available (median) | Existing Peer final available (median) | Paired difference (direct minus Peer; positive = direct later) | Direct earlier |
+|---|---:|---:|---:|---:|
+| 0 ms | 1,238 ms | 908 ms | +359 ms | 0/9 |
+| 300 ms | 1,238 ms | 1,204 ms | +57 ms | 3/9 |
+
+Times start at the **same estimated acoustic-end sample** in each paced pass (the fixture's energy-based annotation), not at WAV EOF, a user's perceived last syllable, or the end of trailing silence. Differences are computed per clip/round *before* taking the median. The same nine Self sends are compared with both Peer delays; there were 27 scored passes over clips, not 27 different utterances. All had one nonempty natural final, and all paired transcripts agreed ignoring punctuation/case. The three wins at 300 ms were repetitions of one clip (184–193 ms earlier); this is not an estimated win rate for conversations.
+
+**What took the time:** the median interval from the native Self recognition terminal to Puri's closed-source event was 409 ms. Sending the closed text to confirmed receiver receipt took only 0.50 ms on loopback (includes Python/Node IPC, not an internet transit estimate). Peer used its own Silero/Smart Turn endpointing; observed pause decisions were 512 or 800 ms. Moving its audio stream by 300 ms moved its final by a paired median of 298 ms. Thus actual voice delay changes the comparison, but cannot remove the sender's own time to finalize. This test replaced microphone and WASAPI input with paced PCM. We did **not** measure VRChat playout, cloud recognizers, translation, screen display, or an internet P2P route. The earlier 230 ms result below is a **synthetic final-caption comparison**, not an input to this measurement.
+
+**Reproduce:** use the project Python environment and the [ASR benchmark's](../asr/README.md) prepared English audio, staged native worker and verified Granite model. Use the temporary pinned npm prefix from the [loopback procedure](#transport-prototype-two-clients-private-dht) below. Inside that subshell, after installing the packages, run the following with `DATA_ROOT`, `MODEL_ROOT`, and `ASR_WORKER` pointing to those assets:
+
+```sh
+env -u NODE_OPTIONS -u NODE_PATH python -B -m benchmarks.p2p.source_latency \
+  --deps-prefix "$probe" --data-root "$DATA_ROOT" --app-model-root "$MODEL_ROOT" \
+  --worker "$ASR_WORKER" --rounds 3
+```
+
+The JSONL output includes fixture IDs/hashes, ingress, natural segment seals, native terminal, draft/final, send/receipt observations, misses and paired results. Conditions ran serially in rotating order to avoid forcing two recognizers to contend on one CPU. The recorded run used Windows build 26300, Ryzen 7 9800X3D, Python 3.14.10, Node 24.14.0 and native worker build `0bfc2284399b4842990ed37f34ccc9ac`. Different devices, models, endpoint policies and networks can change the ordering.
+
 ## When does sharing improve useful captions?
 
 One receiver and two overlapping speakers in the same four-person activation fixture; the fourth is idle. [Delivery inputs and event ledger](delivery.py) retain 18 speech units across startup, two mode changes and one room change. Five synthetic source rows were recovered from `72e736b9:benchmarks/translation/cases.json`: `pr472-n1` (same words, different senders), `dev-address-1/2` (controlled source-only history), `decision-caption-1` and `decision-caption-continuation` (prefix vs final). No harness fork or live model invocation was needed; no translation-quality or ASR-accuracy gain was measured. Fixed source units, matched per-unit receiver MT service times, no provider queue, and no change of prompt, target, or history policy between arms.
