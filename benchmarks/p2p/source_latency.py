@@ -6,7 +6,7 @@ import json
 import re
 import sys
 import time
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -87,12 +87,16 @@ class Trial:
     samples: np.ndarray
     delay_ms: int
     warmup: bool
+    capture_epoch: int
     origin: float = field(default_factory=lambda: time.monotonic() + 0.1)
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     events: list[dict] = field(default_factory=list)
     seen: dict[str, str] = field(default_factory=dict)
     ingress: dict[str, float] = field(default_factory=dict)
     max_lateness_ms: float = 0.0
+    cutoff: float | None = None
+    capture_finished: bool = False
+    smart_turn_inferences: int | None = None
 
     @property
     def acoustic_sample(self):
@@ -107,9 +111,7 @@ class PacedCapture:
         self.trials = asyncio.Queue()
 
     async def frames(self):
-        epoch = 0
         while (trial := await self.trials.get()) is not None:
-            epoch += 1
             audio = np.pad(trial.samples, (LEAD, TAIL))
             audio = np.pad(audio, (0, -len(audio) % PACKET))
             receiver_origin = trial.origin + trial.delay_ms / 1000
@@ -130,7 +132,7 @@ class PacedCapture:
                 yield AudioFrameF32(
                     audio[offset:end], RATE,
                     capture=AudioCaptureSpan(
-                        epoch, offset // PACKET, RATE, offset, end,
+                        trial.capture_epoch, offset // PACKET, RATE, offset, end,
                         receiver_origin + offset / RATE, deadline,
                     ),
                 )
@@ -140,67 +142,138 @@ class PacedCapture:
         self.trials.put_nowait(None)
 
 
-async def collect(queue, channel, relay, current):
+def bind_publication_provenance(pipeline, owner, channel):
+    publications = {}
+
+    def evidence(segment_ids):
+        return tuple(
+            (str(segment_id), segment_epochs(owner, channel, segment_id))
+            for segment_id in dict.fromkeys(segment_ids)
+        )
+
+    turns = pipeline.translation_turns
+    if channel == "self":
+        delegate = turns.on_draft_updated
+        self_owner = pipeline.self_translation_channel
+        segment_by_part = {}
+        by_merge = {}
+
+        async def on_self_draft(snapshot, request):
+            segment_by_part.update(
+                (part, identity.segment.segment_id)
+                for identity, part in self_owner._scoped_publication_ids.items()
+            )
+            buffer = self_owner.merge_buffer
+            if buffer is not None and buffer.merge_id == snapshot.utterance_id:
+                by_merge[buffer.merge_id] = evidence(
+                    segment_by_part.get(part, part) for part in buffer.utterance_ids
+                )
+            publications[(snapshot.utterance_id, snapshot.revision)] = by_merge.get(
+                snapshot.utterance_id, ()
+            )
+            await delegate(snapshot, request)
+
+        turns.on_draft_updated = on_self_draft
+    else:
+        delegate = turns.on_child_created
+
+        async def on_peer_child(child):
+            if child.channel == "peer":
+                publications[(child.transcript.utterance_id, None)] = evidence(
+                    (child.parent_utterance_id,)
+                )
+            await delegate(child)
+
+        turns.on_child_created = on_peer_child
+    return publications
+
+
+async def send_original(relay, trial, row):
+    sent = json.dumps({"id": row["id"], "text": row["text"]}, ensure_ascii=False).encode("utf-8")
+    row["send_ms"] = trial.ms(time.monotonic())
+    relay.stdin.write(sent + b"\n")
+    await relay.stdin.drain()
+    got = (await asyncio.wait_for(relay.stdout.readline(), 4)).rstrip(b"\r\n")
+    row["receipt_ms"] = trial.ms(time.monotonic())
+    if got != sent:
+        raise RuntimeError("authenticated receiver did not return the exact original")
+
+
+async def collect(queue, channel, send, trials, publications, unmatched):
     while True:
-        event = await queue.get()
+        try:
+            event = await queue.get()
+        except asyncio.QueueShutDown:
+            return
         now = time.monotonic()
-        trial = current[0]
-        if trial is None or event.channel != channel:
-            continue
-        authority = event.delivery_authority
-        if authority is not None and not authority.is_current():
+        if event.channel != channel:
             continue
         if channel == "self":
             if event.type != UIEventType.SELF_TURN_UPDATED:
                 continue
             snapshot = event.payload
-            if snapshot.status in {"cancelled", "expired"}:
-                continue
-            text = snapshot.source_text
-            event_id = str(snapshot.utterance_id)
-            final = snapshot.source_closed
+            key, text, final = (snapshot.utterance_id, snapshot.revision), snapshot.source_text, snapshot.source_closed
+            retired = snapshot.status in {"cancelled", "expired"}
         else:
             if event.type not in {UIEventType.TRANSCRIPT_FINAL, UIEventType.TRANSCRIPT_PARTIAL}:
                 continue
-            text = event.payload.text
-            event_id = str(event.utterance_id)
-            final = event.type == UIEventType.TRANSCRIPT_FINAL
-        kind = "final" if final else "draft"
+            key, text, final = (event.utterance_id, None), event.payload.text, event.type == UIEventType.TRANSCRIPT_FINAL
+            retired = False
+        sources = publications.get(key, ())
+        epochs = {epoch for _, segment_epochs in sources if segment_epochs for epoch in segment_epochs}
+        authority = event.delivery_authority
         row = {
-            "at_ms": trial.ms(now), "id": event_id, "text": text,
-            "type": kind, "peer_revision": event.peer_caption_revision,
+            "id": str(key[0]), "text": text, "type": "final" if final else "draft",
+            "self_revision": key[1], "peer_revision": event.peer_caption_revision,
+            "sources": sources,
+            "retired": retired or (authority is not None and not authority.is_current()),
         }
-        trial.events.append(row)
-        if not final:
+        if not sources or not all(source_epochs for _, source_epochs in sources):
+            unmatched.append({**row, "reason": "unproven_segment"})
             continue
-        old = trial.seen.get(event_id)
+        if len(epochs) != 1 or (trial := trials.get(next(iter(epochs)))) is None:
+            unmatched.append({**row, "reason": "mixed_or_unknown_capture_epochs"})
+            continue
+        row.update(at_ms=trial.ms(now), late=trial.cutoff is not None and now > trial.cutoff)
+        trial.events.append(row)
+        if not final or row["retired"] or not text.strip():
+            continue
+        old = trial.seen.get(row["id"])
         row["same_id"] = None if old is None else "duplicate" if old == text else "revision"
-        trial.seen[event_id] = text
-        if channel == "self" and text.strip() and old is None:
-            sent = json.dumps({"id": event_id, "text": text}, ensure_ascii=False).encode("utf-8")
-            row["send_ms"] = trial.ms(time.monotonic())
-            relay.stdin.write(sent + b"\n")
-            await relay.stdin.drain()
-            got = (await asyncio.wait_for(relay.stdout.readline(), 4)).rstrip(b"\r\n")
-            row["receipt_ms"] = trial.ms(time.monotonic())
-            if got != sent:
-                raise RuntimeError("authenticated receiver did not return the exact original")
+        trial.seen[row["id"]] = text
+        if channel == "self" and old is None:
+            await send(trial, row)
+
+
+def capture_ledgers(owner, channel):
+    return owner._segment_ledgers if channel == "self" else owner.segment_ledgers
+
+
+def provenance_epochs(segment):
+    return sorted({segment.identity.capture_epoch, *(span.capture_epoch for span in segment.content_ranges)})
+
+
+def segment_epochs(owner, channel, segment_id):
+    for ledger in capture_ledgers(owner, channel):
+        if (segment := ledger.segment_snapshot(segment_id)) is not None:
+            return provenance_epochs(segment)
+    return None
 
 
 def segment_rows(owner, trial, channel):
-    ledgers = owner._segment_ledgers if channel == "self" else owner.segment_ledgers
-    for ledger in ledgers:
+    for ledger in capture_ledgers(owner, channel):
         receipts = {r.identity.segment_id: r for r in ledger.terminal_receipts}
         segments = {s.identity.segment_id: s for s in ledger.snapshots}
         segments.update({key: r.segment for key, r in receipts.items()})
         for key, segment in segments.items():
-            if segment.opened_at_monotonic_s < trial.origin:
+            if segment.identity.capture_epoch != trial.capture_epoch:
                 continue
             receipt = receipts.get(key)
             yield {
                 "id": str(key), "opened_ms": trial.ms(segment.opened_at_monotonic_s),
                 "sealed_ms": (trial.ms(segment.sealed_at_monotonic_s)
                               if segment.sealed_at_monotonic_s is not None else None),
+                "capture_epochs": provenance_epochs(segment),
                 "reason": segment.seal_reason, "content_samples": segment.content_sample_count,
                 "context_samples": segment.context_sample_count,
                 "failed_source_samples": segment.failed_source_sample_count,
@@ -209,7 +282,32 @@ def segment_rows(owner, trial, channel):
                 "terminal_ms": trial.ms(receipt.terminal_at_monotonic_s) if receipt else None,
                 "outcome": receipt.outcome if receipt else segment.state,
                 "failure_reason": receipt.failure_reason if receipt else None,
+                "provider_turn_id": receipt.provider_turn_id if receipt else None,
             }
+
+def on_time_finals(trial):
+    return [
+        event for event in trial.events
+        if event["type"] == "final" and not event["late"] and not event["retired"]
+        and event["text"].strip() and event["same_id"] != "duplicate"
+    ]
+
+
+def emit_trial(owner, trial, repeat, channel, delay):
+    finals = on_time_finals(trial)
+    emit(
+        kind="trial", round=repeat, channel=channel, delay_ms=delay, warmup=trial.warmup,
+        fixture=trial.fixture["id"], capture_epoch=trial.capture_epoch,
+        capture_finished=trial.capture_finished, acoustic_end_sample=trial.acoustic_sample - LEAD,
+        wav_sample_count=len(trial.samples), ingress_ms=trial.ingress,
+        cutoff_ms=trial.ms(trial.cutoff) if trial.cutoff is not None else None,
+        max_frame_lateness_ms=round(trial.max_lateness_ms, 3),
+        segments=list(segment_rows(owner, trial, channel)), events=trial.events,
+        smart_turn_inferences_at_cutoff=trial.smart_turn_inferences,
+        final_count=len(finals),
+    )
+    return trial.fixture, finals
+
 
 
 async def measure_pass(args, fixtures, relay, channel, delay, repeat, position, temp):
@@ -268,9 +366,14 @@ async def measure_pass(args, fixtures, relay, channel, delay, repeat, position, 
         vrc_mic_state=None, vrc_mic_audio_gate=None, receiver_active=False, stt_failure_sink=log,
         http_extensions=HttpExtensionRegistry(temp / "unused-extensions"),
     )
-    current = [None]
-    watcher = asyncio.create_task(collect(pipeline.ui_events, channel, relay, current))
-    rows = []
+    owner = pipeline.self_capture if channel == "self" else pipeline.peer_capture
+    trials, unmatched = {}, []
+    publications = bind_publication_provenance(pipeline, owner, channel)
+
+    async def send(trial, row):
+        await send_original(relay, trial, row)
+
+    watcher = asyncio.create_task(collect(pipeline.ui_events, channel, send, trials, publications, unmatched))
     try:
         if pipeline.llm_runtime.provider is not None:
             raise RuntimeError("expected no external translation provider")
@@ -285,7 +388,6 @@ async def measure_pass(args, fixtures, relay, channel, delay, repeat, position, 
             inputs.self_capture_session if channel == "self"
             else build_peer_capture_session_config_from_vnext(settings)
         )
-        owner = pipeline.self_capture if channel == "self" else pipeline.peer_capture
         state = await owner.apply_intent(capture_config, enabled=True)
         if not state.effective_active:
             raise RuntimeError(f"could not start {channel} capture: {state!r}")
@@ -297,44 +399,33 @@ async def measure_pass(args, fixtures, relay, channel, delay, repeat, position, 
              pre_roll_ms=capture_config.ring_buffer_ms if channel == "self" else capture_config.vad_pre_roll_ms,
              low_latency_mode=config.low_latency_mode if channel == "self" else None,
              merge_gap_ms=config.low_latency_merge_gap_ms if channel == "self" else None)
-        for index, (fixture, samples) in enumerate(fixtures):
-            trial = Trial(fixture, samples, delay, warmup=index == 0)
-            current[0] = trial
-            observed.last_native = None
+        for epoch, (fixture, samples) in enumerate(fixtures, 1):
+            trial = Trial(fixture, samples, delay, warmup=epoch == 1, capture_epoch=epoch)
+            trials[epoch] = trial
             source.trials.put_nowait(trial)
             await asyncio.wait_for(trial.ready.wait(), 12)
+            trial.capture_finished = True
             await asyncio.sleep(0.35)
+            trial.cutoff = time.monotonic()
+            if channel == "peer":
+                trial.smart_turn_inferences = owner._smart_turn_owner.snapshot.inference_count
             if watcher.done():
                 watcher.result()
-            segments = list(segment_rows(owner, trial, channel))
-            finals = [
-                event for event in trial.events
-                if event["type"] == "final" and event["same_id"] != "duplicate" and event["text"].strip()
-            ]
-            row = dict(
-                kind="trial", round=repeat, channel=channel, delay_ms=delay, warmup=trial.warmup,
-                fixture=fixture["id"], acoustic_end_sample=trial.acoustic_sample - LEAD,
-                wav_sample_count=len(samples), ingress_ms=trial.ingress,
-                max_frame_lateness_ms=round(trial.max_lateness_ms, 3), segments=segments,
-                events=trial.events, native=observed.last_native,
-                smart_turn_inferences=(owner._smart_turn_owner.snapshot.inference_count
-                                       if channel == "peer" else None),
-                final_count=len(finals),
-            )
-            emit(**row)
-            rows.append((fixture, finals))
-            if trial.warmup and (not finals or observed.activation is None or observed.last_native is None):
-                raise RuntimeError(f"{channel} warm-up did not reach the real native and source finals")
-        emit(kind="activation", round=repeat, channel=channel, delay_ms=delay,
-             native=observed.activation)
-        return rows[1:]
     finally:
-        watcher.cancel()
         try:
-            with suppress(asyncio.CancelledError):
-                await watcher
-        finally:
             await pipeline.resource_owner.close()
+        finally:
+            pipeline.ui_events.shutdown()
+            try:
+                await watcher
+            finally:
+                rows = [emit_trial(owner, trial, repeat, channel, delay) for trial in trials.values()]
+                for event in unmatched:
+                    emit(kind="unmatched_publication", round=repeat, channel=channel, delay_ms=delay, event=event)
+                warmup_ok = bool(rows and rows[0][1] and observed.activation is not None)
+                emit(kind="activation", round=repeat, channel=channel, delay_ms=delay,
+                     native=observed.activation, warmup_succeeded_at_cutoff=warmup_ok)
+    return warmup_ok, rows[1:]
 
 
 def comparable(text):
@@ -342,15 +433,18 @@ def comparable(text):
 
 
 def paired(round_number, passes):
-    for index, (fixture, self_finals) in enumerate(passes[("self", 0)]):
+    self_warmed, self_rows = passes[("self", 0)]
+    for index, (fixture, self_finals) in enumerate(self_rows):
         direct = self_finals[0] if len(self_finals) == 1 else {}
         for delay in (0, 300):
-            _, peer_finals = passes[("peer", delay)][index]
+            peer_warmed, peer_rows = passes[("peer", delay)]
+            _, peer_finals = peer_rows[index]
             peer = peer_finals[0] if len(peer_finals) == 1 else {}
             equivalent = bool(direct and peer and comparable(direct["text"]) == comparable(peer["text"]))
-            success = equivalent and "receipt_ms" in direct
+            success = self_warmed and peer_warmed and equivalent and "receipt_ms" in direct
             emit(kind="paired", round=round_number, fixture=fixture["id"], delay_ms=delay,
                  self_final_count=len(self_finals), peer_final_count=len(peer_finals),
+                 both_warmed=self_warmed and peer_warmed,
                  text_equivalent=equivalent,
                  direct_reference_equal=bool(direct and comparable(direct["text"]) == comparable(fixture["reference"])),
                  peer_reference_equal=bool(peer and comparable(peer["text"]) == comparable(fixture["reference"])),
@@ -381,11 +475,13 @@ async def main(args):
          rate=RATE, packet_samples=PACKET, lead_samples=LEAD, tail_samples_min=TAIL,
          boundary="Trial timestamps are mono ms relative to the scheduled source energy-end sample; "
          "receiver drops no packets and shifts every frame deadline by its delay; feed end includes silence. "
-         "At-ms is the production transcript event queue consumer; send/receipt include Python/Node IPC.")
+         "At-ms is the production transcript event queue consumer; send/receipt include Python/Node IPC. "
+         "Exact capture epoch provenance is required; late and retired outcomes are recorded but not paired.")
     with TemporaryDirectory(prefix="p2p-source-latency-") as directory:
         async with source_relay(args.deps_prefix) as relay:
             for n in range(args.rounds):
-                order = CONDITIONS[n % len(CONDITIONS):] + CONDITIONS[:n % len(CONDITIONS)]
+                rotation = (n + args.start_position - 1) % len(CONDITIONS)
+                order = CONDITIONS[rotation:] + CONDITIONS[:rotation]
                 passes = {}
                 for i, condition in enumerate(order, 1):
                     passes[condition] = await measure_pass(
@@ -401,4 +497,5 @@ if __name__ == "__main__":
     parser.add_argument("--app-model-root", type=Path, required=True)
     parser.add_argument("--worker", type=lambda value: Path(value).resolve(), required=True)
     parser.add_argument("--rounds", type=int, choices=(1, 3), default=3)
+    parser.add_argument("--start-position", type=int, choices=(1, 2, 3), default=1)
     asyncio.run(main(parser.parse_args()))
