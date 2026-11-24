@@ -2,6 +2,8 @@
 
 Investigation for [#496](https://github.com/kapitalismho/PuriPuly-heart/issues/496); decision input for [#498](https://github.com/kapitalismho/PuriPuly-heart/issues/498). No change to the app, provider settings, or deployed services.
 
+For a fresh assessment, start with the [English evidence handoff](handoff.md). It separates original-text measurements, caption observations, real-world unknowns, and the historical recommendations recorded here.
+
 **Decision: DEFER production #498; keep existing Peer recognition and translation.** Direct originals can advance a completed caption in an established session, but in the cutover-heavy replay they produced fewer readable captions overall. A private DHT carried data; it did not solve eligibility, coverage during transitions, or internet reachability. For the next feasibility check, start with topic discovery and a self-contained keyed invitation, not a deployed registry. Keep original-only delivery and immediate receiver MT; do not adopt a wait, race, prompt change or new translation service.
 
 ## Reproduce the offline experiment
