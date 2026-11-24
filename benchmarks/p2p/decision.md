@@ -73,7 +73,7 @@ Two controls were unchanged; one constructed continuation joins two public clips
 
 The [receiver](draft_receiver.py) released the captured events on a local monotonic clock and used Puri's Peer request preparation, a real loopback `LocalOpenAICompatibleLLMProvider`, and Peer output projection. All arms used the same model, target, default prompt, empty history and cache policy. Superseded work could finish but not publish. A benchmark sink forwarded distinct Korean results to the [actual Windows Desktop renderer](draft_screen.py); it bypassed the normal presenter's scheduling, expiry and source subtitles. Only the owned client window was sampled. A screen observation requires a different preceding frame and a match to a separately rendered reference scene; it bounds when that **rendered** caption appeared, not when a person read it.
 
-**Observed first Korean caption on the Desktop client**, seconds from the estimated end of the whole recording. Negative means the first clause was on screen while the resumed utterance was still playing into the test. These are per-condition medians of four fresh MT runs, using the **upper end** of the first matching pixel read. First captions were confirmed in all 48 trials; matching reads bracketed visible updates within 8–21 ms.
+**Observed first Korean caption on the Desktop client**, seconds from the estimated end of the whole recording. Negative means the caption appeared **before the receiver replay clock reached the captured audio's estimated end**. No audio played during the receiver replay. These are per-condition medians of four fresh MT runs, using the upper end of the first matching pixel read. First captions were confirmed in all 48 trials; matching reads bracketed visible updates within 8–21 ms.
 
 | Audio input | Early Self original | Closed-only Self original | Existing Peer, no added audio delay | Existing Peer, +300 ms to every frame |
 |---|---:|---:|---:|---:|
@@ -100,7 +100,7 @@ env -u NODE_OPTIONS -u NODE_PATH python -B -m benchmarks.p2p.draft_capture \
 For MT, start an **owned, offline** llama.cpp b11537 server on an unused loopback port (no API key, external provider or fallback). Use the [E4B CPU/MTP launch profile](../../src/puripuly_heart/core/local_translation/runtime_profile.py) with 4 generation threads, 12 batch threads and 1 draft thread, three slots and 4,608 total context. Model: Gemma 4 E4B IT QAT UD Q4_K_XL + MTP, revision `8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265`. Replace `--cache-prompt` with `--no-cache-prompt --cache-ram 0 --cache-reuse 0 --no-cache-idle-slots --ctx-checkpoints 0 --no-kv-unified`; do not set a slot-save path. Stage a matching Flet Desktop client on Windows (`FLET_VIEW_PATH` may point to its executable directory).
 
 ```sh
-python -B -m benchmarks.p2p.draft_receiver --trace benchmarks/p2p/draft_trace.json \
+env -u PURIPULY_HEART_PROMPTS_DIR python -B -m benchmarks.p2p.draft_receiver --trace benchmarks/p2p/draft_trace.json \
   --base-url "http://127.0.0.1:$PORT/v1" --model puripuly-gemma-4-e4b-q4 \
   --rounds 4 --screen > draft-caption-results.jsonl
 ```
