@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "asr"))
+from p2p_fixtures import FIXTURE_IDS
 from run import BENCHMARK, ROOT, model_config, read_pcm, verify_models
 from adapters import ObservedFactory
 from resources import identity, sha256
@@ -47,12 +48,6 @@ PACKET = 512
 LEAD = RATE // 4
 TAIL = RATE * 5 // 2
 CONDITIONS = (("self", 0), ("peer", 0), ("peer", 300))
-FIXTURE_IDS = (
-    "ihm-test-AMI_TS3003d_H02_MTD0010ID_0097748_0097915",
-    "ihm-test-AMI_IS1009c_H01_FIO087_0037914_0038091",
-    "ihm-test-AMI_TS3003d_H00_MTD009PM_0058157_0058347",
-    "ihm-test-AMI_ES2004d_H01_FEE013_0151326_0151659",
-)
 
 
 def emit(**row):

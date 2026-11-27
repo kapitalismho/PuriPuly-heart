@@ -194,6 +194,7 @@ def _replay(
     workload: tuple[Unit, ...] = UNITS,
     *,
     sender_trace: list[tuple[int, str, int, Route]] | None = None,
+    transition: str = "pinned",
 ) -> dict:
     units = {unit.label: unit for unit in workload}
     sender_trace = trace if sender_trace is None else sender_trace
@@ -249,10 +250,28 @@ def _replay(
             **details,
         })
 
+    def handed_off(event: Event, boundary: str, active: Scope) -> bool:
+        if transition == "pinned" or boundary.startswith("outbound_"):
+            return False
+        source = event.source
+        if source.scope.session != active.session:
+            return False
+        capture = current_scopes[event.label]
+        if source.scope == capture:
+            return True
+        return (transition == "drain_shadow" and samples[event.label]["crossed_cutover"]
+                and capture.route == "direct" and source.scope == capture._replace(route="legacy"))
+
     def authorized(event: Event, boundary: str, *, check_revision: bool = False) -> bool:
         source = event.source
         active = observed_scope(event, boundary)
         status = None
+        if source.scope != active and handed_off(event, boundary, active):
+            if check_revision and admitted.get((source.scope, source.identity)) != source:
+                observe(event, boundary, "stale_revision")
+                return False
+            observe(event, boundary, "handed_off")
+            return True
         if source.scope.session != active.session:
             status = "stale_session"
         elif source.scope.generation != active.generation:

@@ -1,0 +1,1406 @@
+{
+ "voice": {
+  "en-clean": {
+   "clips": 120,
+   "scored": 88,
+   "low_corr_or_missing": [
+    [
+     "ihm-test-AMI_ES2004d_H03_FEE016_0084676_0084803",
+     "ok",
+     0.778
+    ],
+    [
+     "ihm-test-AMI_ES2004d_H02_MEE014_0097153_0097308",
+     "ok",
+     0.767
+    ],
+    [
+     "ihm-test-AMI_IS1009c_H01_FIO087_0037914_0038091",
+     "ok",
+     0.697
+    ],
+    [
+     "ihm-test-AMI_TS3003d_H00_MTD009PM_0035472_0035572",
+     "ok",
+     0.78
+    ],
+    [
+     "ihm-test-AMI_ES2004d_H00_MEO015_0141567_0141760",
+     "ok",
+     0.678
+    ],
+    [
+     "ihm-test-AMI_ES2004d_H02_MEE014_0147540_0148015",
+     "ok",
+     0.781
+    ],
+    [
+     "ihm-test-AMI_IS1009c_H03_FIO089_0164816_0165230",
+     "ok",
+     0.485
+    ],
+    [
+     "ihm-test-AMI_TS3003c_H00_MTD009PM_0132127_0132465",
+     "ok",
+     0.695
+    ],
+    [
+     "ihm-test-AMI_TS3003c_H01_MTD011UID_0059078_0059315",
+     "ok",
+     0.752
+    ],
+    [
+     "ihm-test-AMI_TS3003d_H00_MTD009PM_0084758_0084993",
+     "ok",
+     0.659
+    ],
+    [
+     "ihm-test-AMI_TS3003c_H01_MTD011UID_0077038_0077404",
+     "ok",
+     0.756
+    ],
+    [
+     "ihm-test-AMI_TS3003d_H03_MTD012ME_0037127_0037580",
+     "ok",
+     0.561
+    ],
+    [
+     "ihm-test-AMI_TS3003d_H01_MTD011UID_0069429_0069825",
+     "ok",
+     0.788
+    ],
+    [
+     "ihm-test-AMI_ES2004d_H02_MEE014_0195222_0195447",
+     "ok",
+     0.785
+    ],
+    [
+     "ihm-test-AMI_TS3003c_H00_MTD009PM_0193623_0193828",
+     "ok",
+     0.734
+    ],
+    [
+     "ihm-test-AMI_ES2004d_H01_FEE013_0075853_0076076",
+     "ok",
+     0.763
+    ],
+    [
+     "ihm-test-AMI_TS3003c_H01_MTD011UID_0199283_0200043",
+     "ok",
+     0.744
+    ],
+    [
+     "ihm-test-AMI_IS1009c_H02_FIO084_0084523_0085230",
+     "ok",
+     0.739
+    ],
+    [
+     "ihm-test-AMI_TS3003c_H02_MTD0010ID_0190736_0191632",
+     "ok",
+     0.795
+    ],
+    [
+     "ihm-test-AMI_ES2004d_H03_FEE016_0170315_0171238",
+     "ok",
+     0.718
+    ],
+    [
+     "ihm-test-AMI_IS1009c_H02_FIO084_0106914_0107871",
+     "ok",
+     0.716
+    ],
+    [
+     "ihm-test-AMI_IS1009c_H02_FIO084_0127306_0127968",
+     "ok",
+     0.698
+    ],
+    [
+     "ihm-test-AMI_TS3003c_H03_MTD012ME_0113733_0114557",
+     "ok",
+     0.709
+    ],
+    [
+     "ihm-test-AMI_TS3003d_H00_MTD009PM_0242384_0242889",
+     "ok",
+     0.764
+    ],
+    [
+     "ihm-test-AMI_TS3003c_H01_MTD011UID_0055076_0055904",
+     "ok",
+     0.728
+    ],
+    [
+     "ihm-test-AMI_ES2004d_H01_FEE013_0192299_0193197",
+     "ok",
+     0.705
+    ],
+    [
+     "ihm-test-AMI_IS1009c_H02_FIO084_0088688_0089579",
+     "ok",
+     0.636
+    ],
+    [
+     "ihm-test-AMI_TS3003d_H00_MTD009PM_0167419_0167947",
+     "ok",
+     0.789
+    ],
+    [
+     "ihm-test-AMI_TS3003d_H00_MTD009PM_0069893_0070476",
+     "ok",
+     0.775
+    ],
+    [
+     "ihm-test-AMI_ES2004d_H03_FEE016_0047547_0048158",
+     "ok",
+     0.743
+    ],
+    [
+     "ihm-test-AMI_IS1009c_H01_FIO087_0160229_0160992",
+     "ok",
+     0.783
+    ],
+    [
+     "ihm-test-AMI_TS3003d_H00_MTD009PM_0086308_0086824",
+     "ok",
+     0.696
+    ]
+   ],
+   "xcorr_lag_ms": {
+    "n": 88,
+    "p10": 384.0,
+    "p50": 407.0,
+    "p90": 432.0,
+    "min": 372.0,
+    "max": 455.0
+   },
+   "onset_lag_ms": {
+    "n": 88,
+    "p10": 383.0,
+    "p50": 405.0,
+    "p90": 435.0,
+    "min": 367.0,
+    "max": 503.0
+   },
+   "end_lag_ms": {
+    "n": 88,
+    "p10": 383.0,
+    "p50": 418.0,
+    "p90": 494.0,
+    "min": -548.0,
+    "max": 608.0
+   },
+   "head_trim_ms": {
+    "n": 88,
+    "p10": -14.0,
+    "p50": -2.0,
+    "p90": 16.0,
+    "min": -41.0,
+    "max": 106.0
+   },
+   "tail_trim_ms": {
+    "n": 88,
+    "p10": -86.0,
+    "p50": -9.0,
+    "p90": 5.0,
+    "min": -207.0,
+    "max": 973.0
+   },
+   "dropout_ms": {
+    "n": 88,
+    "p10": 0.0,
+    "p50": 9.0,
+    "p90": 113.0,
+    "min": 0.0,
+    "max": 294.0
+   },
+   "dropout_share_pct": {
+    "n": 88,
+    "p10": 0.0,
+    "p50": 0.3,
+    "p90": 2.5,
+    "min": 0.0,
+    "max": 4.8
+   },
+   "level_delta_db": {
+    "n": 88,
+    "p10": 8.7,
+    "p50": 9.4,
+    "p90": 10.2,
+    "min": 7.2,
+    "max": 10.8
+   },
+   "xcorr_r": {
+    "n": 88,
+    "p10": 0.818,
+    "p50": 0.891,
+    "p90": 0.967,
+    "min": 0.805,
+    "max": 0.987
+   }
+  },
+  "en-noise15": {
+   "clips": 30,
+   "scored": 27,
+   "low_corr_or_missing": [
+    [
+     "ihm-test-AMI_TS3003d_H00_MTD009PM_0058157_0058347-noise15",
+     "ok",
+     0.757
+    ],
+    [
+     "ihm-test-AMI_TS3003c_H03_MTD012ME_0037901_0038470-noise15",
+     "ok",
+     0.783
+    ],
+    [
+     "ihm-test-AMI_ES2004d_H01_FEE013_0192299_0193197-noise15",
+     "ok",
+     0.738
+    ]
+   ],
+   "xcorr_lag_ms": {
+    "n": 27,
+    "p10": 390.0,
+    "p50": 407.0,
+    "p90": 423.0,
+    "min": 378.0,
+    "max": 431.0
+   },
+   "onset_lag_ms": {
+    "n": 27,
+    "p10": 386.0,
+    "p50": 408.0,
+    "p90": 425.0,
+    "min": 380.0,
+    "max": 443.0
+   },
+   "end_lag_ms": {
+    "n": 27,
+    "p10": 401.0,
+    "p50": 414.0,
+    "p90": 436.0,
+    "min": 382.0,
+    "max": 448.0
+   },
+   "head_trim_ms": {
+    "n": 27,
+    "p10": -7.0,
+    "p50": -3.0,
+    "p90": 17.0,
+    "min": -8.0,
+    "max": 40.0
+   },
+   "tail_trim_ms": {
+    "n": 27,
+    "p10": -15.0,
+    "p50": -11.0,
+    "p90": -1.0,
+    "min": -27.0,
+    "max": 12.0
+   },
+   "dropout_ms": {
+    "n": 27,
+    "p10": 0.0,
+    "p50": 0.0,
+    "p90": 11.0,
+    "min": 0.0,
+    "max": 40.0
+   },
+   "dropout_share_pct": {
+    "n": 27,
+    "p10": 0.0,
+    "p50": 0.0,
+    "p90": 0.5,
+    "min": 0.0,
+    "max": 2.2
+   },
+   "level_delta_db": {
+    "n": 27,
+    "p10": 7.4,
+    "p50": 8.5,
+    "p90": 9.8,
+    "min": 7.1,
+    "max": 10.2
+   },
+   "xcorr_r": {
+    "n": 27,
+    "p10": 0.93,
+    "p50": 0.958,
+    "p90": 0.981,
+    "min": 0.926,
+    "max": 0.99
+   }
+  },
+  "ja-clean": {
+   "clips": 120,
+   "scored": 107,
+   "low_corr_or_missing": [
+    [
+     "ja-ingcrowd-10-speaker_1-a87",
+     "ok",
+     0.718
+    ],
+    [
+     "ja-ingcrowd-02-speaker_2-a236",
+     "ok",
+     0.76
+    ],
+    [
+     "ja-ingcrowd-04-speaker_1-a6",
+     "ok",
+     0.731
+    ],
+    [
+     "ja-ingcrowd-04-speaker_1-a79",
+     "ok",
+     0.79
+    ],
+    [
+     "ja-ingcrowd-02-speaker_1-a138",
+     "ok",
+     0.704
+    ],
+    [
+     "ja-ingcrowd-01-speaker_2-a230",
+     "ok",
+     0.677
+    ],
+    [
+     "ja-ingcrowd-02-speaker_1-a161",
+     "ok",
+     0.763
+    ],
+    [
+     "ja-ingcrowd-01-speaker_2-a60",
+     "ok",
+     0.775
+    ],
+    [
+     "ja-ingcrowd-03-speaker_1-a118",
+     "ok",
+     0.778
+    ],
+    [
+     "ja-ingcrowd-02-speaker_1-a119",
+     "ok",
+     0.797
+    ],
+    [
+     "ja-ingcrowd-03-speaker_1-a109",
+     "ok",
+     0.65
+    ],
+    [
+     "ja-ingcrowd-01-speaker_1-a156",
+     "ok",
+     0.672
+    ],
+    [
+     "ja-ingcrowd-01-speaker_1-a124",
+     "ok",
+     0.744
+    ]
+   ],
+   "xcorr_lag_ms": {
+    "n": 107,
+    "p10": 391.0,
+    "p50": 408.0,
+    "p90": 431.0,
+    "min": 376.0,
+    "max": 457.0
+   },
+   "onset_lag_ms": {
+    "n": 107,
+    "p10": 391.0,
+    "p50": 406.0,
+    "p90": 437.0,
+    "min": 370.0,
+    "max": 535.0
+   },
+   "end_lag_ms": {
+    "n": 107,
+    "p10": 397.0,
+    "p50": 419.0,
+    "p90": 452.0,
+    "min": 367.0,
+    "max": 582.0
+   },
+   "head_trim_ms": {
+    "n": 107,
+    "p10": -10.0,
+    "p50": -2.0,
+    "p90": 18.0,
+    "min": -46.0,
+    "max": 120.0
+   },
+   "tail_trim_ms": {
+    "n": 107,
+    "p10": -36.0,
+    "p50": -11.0,
+    "p90": -1.0,
+    "min": -192.0,
+    "max": 56.0
+   },
+   "dropout_ms": {
+    "n": 107,
+    "p10": 0.0,
+    "p50": 0.0,
+    "p90": 38.0,
+    "min": 0.0,
+    "max": 164.0
+   },
+   "dropout_share_pct": {
+    "n": 107,
+    "p10": 0.0,
+    "p50": 0.0,
+    "p90": 1.7,
+    "min": 0.0,
+    "max": 6.1
+   },
+   "level_delta_db": {
+    "n": 107,
+    "p10": 8.7,
+    "p50": 9.7,
+    "p90": 10.6,
+    "min": 7.6,
+    "max": 11.0
+   },
+   "xcorr_r": {
+    "n": 107,
+    "p10": 0.863,
+    "p50": 0.936,
+    "p90": 0.976,
+    "min": 0.804,
+    "max": 0.995
+   }
+  },
+  "ja-noise15": {
+   "clips": 30,
+   "scored": 28,
+   "low_corr_or_missing": [
+    [
+     "ja-ingcrowd-10-speaker_2-a192-noise15",
+     "ok",
+     0.705
+    ],
+    [
+     "ja-ingcrowd-04-speaker_1-a25-noise15",
+     "ok",
+     0.485
+    ]
+   ],
+   "xcorr_lag_ms": {
+    "n": 28,
+    "p10": 388.0,
+    "p50": 409.0,
+    "p90": 424.0,
+    "min": 386.0,
+    "max": 433.0
+   },
+   "onset_lag_ms": {
+    "n": 28,
+    "p10": 382.0,
+    "p50": 408.0,
+    "p90": 450.0,
+    "min": 380.0,
+    "max": 454.0
+   },
+   "end_lag_ms": {
+    "n": 28,
+    "p10": 392.0,
+    "p50": 420.0,
+    "p90": 434.0,
+    "min": 389.0,
+    "max": 443.0
+   },
+   "head_trim_ms": {
+    "n": 28,
+    "p10": -8.0,
+    "p50": -4.0,
+    "p90": 23.0,
+    "min": -12.0,
+    "max": 32.0
+   },
+   "tail_trim_ms": {
+    "n": 28,
+    "p10": -15.0,
+    "p50": -6.0,
+    "p90": 0.0,
+    "min": -30.0,
+    "max": 5.0
+   },
+   "dropout_ms": {
+    "n": 28,
+    "p10": 0.0,
+    "p50": 0.0,
+    "p90": 16.0,
+    "min": 0.0,
+    "max": 23.0
+   },
+   "dropout_share_pct": {
+    "n": 28,
+    "p10": 0.0,
+    "p50": 0.0,
+    "p90": 0.7,
+    "min": 0.0,
+    "max": 2.1
+   },
+   "level_delta_db": {
+    "n": 28,
+    "p10": 8.1,
+    "p50": 9.1,
+    "p90": 9.8,
+    "min": 7.4,
+    "max": 10.3
+   },
+   "xcorr_r": {
+    "n": 28,
+    "p10": 0.935,
+    "p50": 0.954,
+    "p90": 0.983,
+    "min": 0.924,
+    "max": 0.988
+   }
+  },
+  "by_block_median_lag_ms": {
+   "b00-en-clean": 407.5,
+   "b01-en-clean": 397.5,
+   "b02-en-clean": 401.0,
+   "b03-en-clean": 411.0,
+   "b04-en-clean": 408.0,
+   "b05-en-clean": 410.0,
+   "b06-en-noise15": 406.5,
+   "b07-en-noise15": 410.0,
+   "b08-ja-clean": 409.0,
+   "b09-ja-clean": 408.0,
+   "b10-ja-clean": 407.5,
+   "b11-ja-clean": 402.0,
+   "b12-ja-clean": 406.0,
+   "b13-ja-noise15": 409.0,
+   "b14-ja-noise15": 407.0
+  }
+ },
+ "asr_error_rate": {
+  "en-gemini|clean|peer": {
+   "error_rate_pct": 19.37,
+   "content_error_rate_pct": 14.09,
+   "units": 1260,
+   "clips": 120,
+   "empty": 3
+  },
+  "en-gemini|clean|self": {
+   "error_rate_pct": 18.65,
+   "content_error_rate_pct": 13.39,
+   "units": 1260,
+   "clips": 120,
+   "empty": 3
+  },
+  "en-gemini|clean|source": {
+   "error_rate_pct": 17.3,
+   "content_error_rate_pct": 11.83,
+   "units": 1260,
+   "clips": 120,
+   "empty": 6
+  },
+  "en-gemini|noise15|peer": {
+   "error_rate_pct": 21.95,
+   "content_error_rate_pct": 18.24,
+   "units": 328,
+   "clips": 30,
+   "empty": 3
+  },
+  "en-gemini|noise15|self": {
+   "error_rate_pct": 20.43,
+   "content_error_rate_pct": 15.64,
+   "units": 328,
+   "clips": 30,
+   "empty": 1
+  },
+  "en-gemini|noise15|source": {
+   "error_rate_pct": 14.33,
+   "content_error_rate_pct": 9.45,
+   "units": 328,
+   "clips": 30,
+   "empty": 2
+  },
+  "en-granite|clean|peer": {
+   "error_rate_pct": 17.62,
+   "content_error_rate_pct": 11.3,
+   "units": 1260,
+   "clips": 120,
+   "empty": 0
+  },
+  "en-granite|clean|self": {
+   "error_rate_pct": 8.65,
+   "content_error_rate_pct": 7.22,
+   "units": 1260,
+   "clips": 120,
+   "empty": 0
+  },
+  "en-granite|clean|source": {
+   "error_rate_pct": 6.75,
+   "content_error_rate_pct": 5.91,
+   "units": 1260,
+   "clips": 120,
+   "empty": 0
+  },
+  "en-granite|noise15|peer": {
+   "error_rate_pct": 15.85,
+   "content_error_rate_pct": 10.42,
+   "units": 328,
+   "clips": 30,
+   "empty": 0
+  },
+  "en-granite|noise15|self": {
+   "error_rate_pct": 10.67,
+   "content_error_rate_pct": 8.14,
+   "units": 328,
+   "clips": 30,
+   "empty": 0
+  },
+  "en-granite|noise15|source": {
+   "error_rate_pct": 7.62,
+   "content_error_rate_pct": 6.51,
+   "units": 328,
+   "clips": 30,
+   "empty": 0
+  },
+  "ja-gemini|clean|peer": {
+   "error_rate_pct": 16.92,
+   "content_error_rate_pct": 15.48,
+   "units": 1584,
+   "clips": 120,
+   "empty": 8
+  },
+  "ja-gemini|clean|self": {
+   "error_rate_pct": 14.33,
+   "content_error_rate_pct": 12.21,
+   "units": 1584,
+   "clips": 120,
+   "empty": 7
+  },
+  "ja-gemini|clean|source": {
+   "error_rate_pct": 15.34,
+   "content_error_rate_pct": 13.15,
+   "units": 1584,
+   "clips": 120,
+   "empty": 12
+  },
+  "ja-gemini|noise15|peer": {
+   "error_rate_pct": 17.9,
+   "content_error_rate_pct": 17.91,
+   "units": 553,
+   "clips": 30,
+   "empty": 1
+  },
+  "ja-gemini|noise15|self": {
+   "error_rate_pct": 15.19,
+   "content_error_rate_pct": 14.37,
+   "units": 553,
+   "clips": 30,
+   "empty": 1
+  },
+  "ja-gemini|noise15|source": {
+   "error_rate_pct": 15.01,
+   "content_error_rate_pct": 13.98,
+   "units": 553,
+   "clips": 30,
+   "empty": 1
+  },
+  "ja-granite|clean|peer": {
+   "error_rate_pct": 24.12,
+   "content_error_rate_pct": 24.71,
+   "units": 1584,
+   "clips": 120,
+   "empty": 1
+  },
+  "ja-granite|clean|self": {
+   "error_rate_pct": 20.39,
+   "content_error_rate_pct": 20.42,
+   "units": 1584,
+   "clips": 120,
+   "empty": 1
+  },
+  "ja-granite|clean|source": {
+   "error_rate_pct": 22.16,
+   "content_error_rate_pct": 22.46,
+   "units": 1584,
+   "clips": 120,
+   "empty": 1
+  },
+  "ja-granite|noise15|peer": {
+   "error_rate_pct": 24.23,
+   "content_error_rate_pct": 24.8,
+   "units": 553,
+   "clips": 30,
+   "empty": 0
+  },
+  "ja-granite|noise15|self": {
+   "error_rate_pct": 20.25,
+   "content_error_rate_pct": 20.47,
+   "units": 553,
+   "clips": 30,
+   "empty": 0
+  },
+  "ja-granite|noise15|source": {
+   "error_rate_pct": 22.06,
+   "content_error_rate_pct": 21.85,
+   "units": 553,
+   "clips": 30,
+   "empty": 0
+  },
+  "ja-sherpa-ja|clean|peer": {
+   "error_rate_pct": 15.59,
+   "content_error_rate_pct": 15.77,
+   "units": 1584,
+   "clips": 120,
+   "empty": 0
+  },
+  "ja-sherpa-ja|clean|self": {
+   "error_rate_pct": 14.2,
+   "content_error_rate_pct": 13.23,
+   "units": 1584,
+   "clips": 120,
+   "empty": 0
+  },
+  "ja-sherpa-ja|clean|source": {
+   "error_rate_pct": 14.65,
+   "content_error_rate_pct": 13.95,
+   "units": 1584,
+   "clips": 120,
+   "empty": 1
+  },
+  "ja-sherpa-ja|noise15|peer": {
+   "error_rate_pct": 16.64,
+   "content_error_rate_pct": 16.14,
+   "units": 553,
+   "clips": 30,
+   "empty": 0
+  },
+  "ja-sherpa-ja|noise15|self": {
+   "error_rate_pct": 15.37,
+   "content_error_rate_pct": 14.57,
+   "units": 553,
+   "clips": 30,
+   "empty": 0
+  },
+  "ja-sherpa-ja|noise15|source": {
+   "error_rate_pct": 15.37,
+   "content_error_rate_pct": 14.17,
+   "units": 553,
+   "clips": 30,
+   "empty": 0
+  }
+ },
+ "asr_paired_self_vs_peer": {
+  "en-gemini|clean": {
+   "peer_worse": 22,
+   "peer_better": 11,
+   "same": 87,
+   "peer_worse_examples": [
+    {
+     "ref": "YEAH IT PROBABLY WILL",
+     "self": "Yeah, it probably will.",
+     "peer": "Yeah, probably will."
+    },
+    {
+     "ref": "IT'S A PLUS AND A MIN",
+     "self": "It's a plus and a min.",
+     "peer": "suppress and amend"
+    },
+    {
+     "ref": "SO YOU WON'T NEED A BUTTON",
+     "self": "So you won't need a button.",
+     "peer": "You won't need a button."
+    },
+    {
+     "ref": "ON THE SAME",
+     "self": "On the same",
+     "peer": "I'm the same."
+    },
+    {
+     "ref": "I DON'T THINK SO",
+     "self": "I don't think so.",
+     "peer": "I don't fix."
+    },
+    {
+     "ref": "UM SO THE INTERFACE",
+     "self": "Uh so the interface",
+     "peer": "to the interface"
+    }
+   ]
+  },
+  "en-gemini|noise15": {
+   "peer_worse": 10,
+   "peer_better": 3,
+   "same": 17,
+   "peer_worse_examples": [
+    {
+     "ref": "YEAH",
+     "self": "Yeah.",
+     "peer": ""
+    },
+    {
+     "ref": "I IT'S TOP SECRET",
+     "self": "It's top secret.",
+     "peer": "top secret"
+    },
+    {
+     "ref": "PICK ONE YOU LIKE YES",
+     "self": "Pick one you like. Yes.",
+     "peer": "Pick one you like."
+    },
+    {
+     "ref": "I DON'T KNOW",
+     "self": "I don't know.",
+     "peer": ""
+    },
+    {
+     "ref": "WE SEE IT IN MOBILE PHONES A LOT AND THA THAT'S WHERE WE'VE BORROWED A LOT OF OUR IDE OUR IDEAS FROM",
+     "self": "We see it in mobile phones a lot and that's where we've borrowed a lot of our ideas from.",
+     "peer": "We see it in mobile phones a lot and that's where we borrowed a lot of our ideas from."
+    },
+    {
+     "ref": "MAYBE IT IS BUT THEN IT SEEMS TO ME THAT IT'S IMPOSSIBLE TO GET THE TWELVE AND A HALF EUROS",
+     "self": "Maybe it is, but then it seems to me that it's impossible to get the twelve and a half euros.",
+     "peer": "Maybe it is, but Then it seems to me that it's impossible to get the 12 and 1/2 euros."
+    }
+   ]
+  },
+  "en-granite|clean": {
+   "peer_worse": 33,
+   "peer_better": 8,
+   "same": 79,
+   "peer_worse_examples": [
+    {
+     "ref": "YEAH",
+     "self": "Yeah.",
+     "peer": "Yeah, the."
+    },
+    {
+     "ref": "YEAH IT PROBABLY WILL",
+     "self": "Yeah, it probably will.",
+     "peer": "Yeah, I probably will."
+    },
+    {
+     "ref": "OKAY YOUR SLIDES",
+     "self": "Okay, your slides.",
+     "peer": "Okayll get, your slides."
+    },
+    {
+     "ref": "IT'S A PLUS AND A MIN",
+     "self": "It's a plus and a min.",
+     "peer": "It's plus in the main."
+    },
+    {
+     "ref": "NO THAT WAS QUITE FUN",
+     "self": "No, that was quite fun.",
+     "peer": "Now, that was quite fun."
+    },
+    {
+     "ref": "MM-HMM",
+     "self": "Mm-hmm.",
+     "peer": "Mm-hmm Theick."
+    }
+   ]
+  },
+  "en-granite|noise15": {
+   "peer_worse": 7,
+   "peer_better": 3,
+   "same": 20,
+   "peer_worse_examples": [
+    {
+     "ref": "PICK ONE YOU LIKE YES",
+     "self": "Pick one you like, yes.",
+     "peer": "Big one you like, yes."
+    },
+    {
+     "ref": "'CAUSE THEN WE HAVE GOT FIFTEEN I THINK",
+     "self": "So then we have got fifteen, I think.",
+     "peer": "Because then we have plus 15, I think."
+    },
+    {
+     "ref": "I DON'T THINK SO",
+     "self": "I don't think so.",
+     "peer": "I don't think."
+    },
+    {
+     "ref": "WE SEE IT IN MOBILE PHONES A LOT AND THA THAT'S WHERE WE'VE BORROWED A LOT OF OUR IDE OUR IDEAS FROM",
+     "self": "We see it in mobile phones a lot and that's where we've borrowed a lot of id ideas from.",
+     "peer": "We see it in mobile phones a lot, and that's where we forward a lot of ideas from."
+    },
+    {
+     "ref": "UM MAYBE IT'S POSSIBLE TO UH MAKE THIS SIDE LIKE UM LET'S SEE",
+     "self": "Um maybe it's possible to uh make this side like um see.",
+     "peer": "Maybe it's possible to make this side like."
+    },
+    {
+     "ref": "AND FINALLY THAT'S HOW WE PUT THE FASHION BACK INTO ELECTRONICS AS THAT IS THAT'S THE COMPANY LOGO",
+     "self": "And finally, that's how we put the fashion back into electronics, as that is that's the company logo.",
+     "peer": "And finally, that's how we put the fashion back into electronics, as that is the company logo."
+    }
+   ]
+  },
+  "ja-gemini|clean": {
+   "peer_worse": 22,
+   "peer_better": 10,
+   "same": 88,
+   "peer_worse_examples": [
+    {
+     "ref": "何回も何回も見ちゃって",
+     "self": "何回も何回も見ちゃって。",
+     "peer": "中身をみちゃって。"
+    },
+    {
+     "ref": "そう。でも最近",
+     "self": "そうでも最近",
+     "peer": "でも最近"
+    },
+    {
+     "ref": "ところがあって",
+     "self": "ところがあって",
+     "peer": "転がって"
+    },
+    {
+     "ref": "ね。なんか立てないとか",
+     "self": "ね、なんか立てないとか",
+     "peer": "いや、なんか立てないとか"
+    },
+    {
+     "ref": "家族で何かする訳でもないし。",
+     "self": "家族で何かするわけでもないし",
+     "peer": "何かするわけでもないし"
+    },
+    {
+     "ref": "たんだけど",
+     "self": "たんだけど",
+     "peer": "だんだけど"
+    }
+   ]
+  },
+  "ja-gemini|noise15": {
+   "peer_worse": 9,
+   "peer_better": 3,
+   "same": 18,
+   "peer_worse_examples": [
+    {
+     "ref": "先に友達を作っちゃえばいいかも。その、言語を話す。",
+     "self": "先に友達を作っちゃえばいいから、その言語を話す。",
+     "peer": "お気に入りの言語を話す"
+    },
+    {
+     "ref": "なんか学んでみたいなーとか",
+     "self": "学んでみたいなとか",
+     "peer": "また学んでみたいなとか"
+    },
+    {
+     "ref": "取られるよね？",
+     "self": "取られるよね。",
+     "peer": "帰れるよね。"
+    },
+    {
+     "ref": "気持ち、にしないと行けな、いから",
+     "self": "気持ちにしないといけないから",
+     "peer": "気持ちにしないといけない、いいから。"
+    },
+    {
+     "ref": "本来一台ですむやつを、心配だからって二台にしたらそ、それでまた更に課金になってさ。",
+     "self": "本来1台で済むやつを心配だからって2台にしたらそれでまたさらに課金になってさ。",
+     "peer": "本来1台で済むやつを心配だからって2台にしたらそれでまたさらに課金になってた。"
+    },
+    {
+     "ref": "どう、なんか健康ってさなんか気にしてなんかしてたりとか気を付けたりしてることってあったりする？",
+     "self": "どう、なんか健康ってさ、こうなんか気にしてなんかしてたりとか気をつけてたりすることってあったりする？",
+     "peer": "今日なんか健康ってさ、こうなんか気にしてなんかしてたりとか気をつけてたりすることってあったりする？"
+    }
+   ]
+  },
+  "ja-granite|clean": {
+   "peer_worse": 31,
+   "peer_better": 6,
+   "same": 83,
+   "peer_worse_examples": [
+    {
+     "ref": "先に友達を作っちゃえばいいかも。その、言語を話す。",
+     "self": "先に友達を作っちゃういいかその言語を話す",
+     "peer": "先に友達を作っちゃいいかとの言語を話す"
+    },
+    {
+     "ref": "したら",
+     "self": "したら",
+     "peer": "Instead."
+    },
+    {
+     "ref": "があっ今もあるのかはわかんないんだけど、えどうなんだろ。今はもうでも",
+     "self": "が今もあるのかわかんないんだけどどなんだろう今はもうでも",
+     "peer": "だ今もあるのかわかんないんだけどどなんだ今はもうでも"
+    },
+    {
+     "ref": "ねえねえあのさ",
+     "self": "ねねあのさ",
+     "peer": "ねねあのさー"
+    },
+    {
+     "ref": "うんうん。",
+     "self": "Mm-mm.",
+     "peer": "Mm- mmm."
+    },
+    {
+     "ref": "始めてったらまあた多分、勝手なタイミングなんだけど",
+     "self": "外れてったらまた多勝手なタイミングなんだけど",
+     "peer": "外れったらまた勝手なタイミングなんだけど"
+    }
+   ]
+  },
+  "ja-granite|noise15": {
+   "peer_worse": 10,
+   "peer_better": 4,
+   "same": 16,
+   "peer_worse_examples": [
+    {
+     "ref": "先に友達を作っちゃえばいいかも。その、言語を話す。",
+     "self": "先に友達を作っちゃいいかその言語を話す",
+     "peer": "先に友達を作っちゃいいかその言語を話"
+    },
+    {
+     "ref": "いやー普通になんか実家帰って",
+     "self": "いやー普通に何か実家帰って",
+     "peer": "いや普通に何か実家帰って"
+    },
+    {
+     "ref": "始めてったらまあた多分、勝手なタイミングなんだけど",
+     "self": "外れったらまあ多勝手なタイミングなんだけど",
+     "peer": "外れったらまあ勝手なタイミングなんだけど"
+    },
+    {
+     "ref": "そうそうそうそう。",
+     "self": "そうそうそうそう",
+     "peer": "It's so so so."
+    },
+    {
+     "ref": "うーん。",
+     "self": "う",
+     "peer": "Mmm."
+    },
+    {
+     "ref": "確かに。",
+     "self": "That' one.",
+     "peer": "That's fun."
+    }
+   ]
+  },
+  "ja-sherpa-ja|clean": {
+   "peer_worse": 20,
+   "peer_better": 8,
+   "same": 92,
+   "peer_worse_examples": [
+    {
+     "ref": "ほんとなんか私、あのー",
+     "self": "ほと何か私あの",
+     "peer": "あと何か私あの"
+    },
+    {
+     "ref": "したら",
+     "self": "したら。",
+     "peer": "そしたらああ。"
+    },
+    {
+     "ref": "ネットフリックス、と",
+     "self": "ネットフリックスと。",
+     "peer": "ネeットフliップスと。"
+    },
+    {
+     "ref": "うんうん。",
+     "self": "うんうん。",
+     "peer": "ねえねえ。"
+    },
+    {
+     "ref": "取られるよね？",
+     "self": "取られるよね",
+     "peer": "耐えるよね"
+    },
+    {
+     "ref": "そっか。私も見習おう。",
+     "self": "そっか私も見習おう",
+     "peer": "あっ私も見習おう"
+    }
+   ]
+  },
+  "ja-sherpa-ja|noise15": {
+   "peer_worse": 6,
+   "peer_better": 1,
+   "same": 23,
+   "peer_worse_examples": [
+    {
+     "ref": "先に友達を作っちゃえばいいかも。その、言語を話す。",
+     "self": "先に友達を作っちゃいいか、その言語を話して",
+     "peer": "先に友達を作っちゃねえか、その言語を話して"
+    },
+    {
+     "ref": "始めてったらまあた多分、勝手なタイミングなんだけど",
+     "self": "外ったら、たぶん勝手なタイミングなんだけど",
+     "peer": "とったら、たぶん勝手のタイミングなんだけど"
+    },
+    {
+     "ref": "取られるよね？",
+     "self": "取られるよね",
+     "peer": "捉られるよね"
+    },
+    {
+     "ref": "本来一台ですむやつを、心配だからって二台にしたらそ、それでまた更に課金になってさ。",
+     "self": "本来、1台で済むやつを、心配だからっていって2台にしたら、それでまたさらに課金になってさ",
+     "peer": "本来、1台で済むやつを、心配だからっていって2台にしたら、それでまたさらに課金になった"
+    },
+    {
+     "ref": "そう。そういうのも結構、色々、あのーもうちょっとであ何て言うのその段々",
+     "self": "そういうのも結構、いろいろ、もうちょっとで、なんていうの、だだ",
+     "peer": "そういうのも結構、いろいろ、もうちょっとで、なんていうんですか、"
+    },
+    {
+     "ref": "月一か月二ぐらいで行くんだけどそこに行くと、あのー一万歩くらい行くんだよね。",
+     "self": "月1か月2くらいで行くんだけど、そこに行くと、1万歩くら行くんだよね",
+     "peer": "月1か月2くらいで行くんだけど、そこに行くと、1万歩くらいい行んだよね"
+    }
+   ]
+  }
+ },
+ "endpoint": {
+  "en-clean": {
+   "clips": 120,
+   "both_sealed": 120,
+   "self_split_clips": 32,
+   "peer_split_clips": 36,
+   "self_missing": 0,
+   "peer_missing": 0,
+   "seal_delta_ms": {
+    "n": 120,
+    "p10": 360.0,
+    "p50": 424.0,
+    "p90": 493.0,
+    "min": -438.0,
+    "max": 776.0
+   },
+   "seal_delta_minus_lag_ms": {
+    "n": 120,
+    "p10": -28.0,
+    "p50": 14.0,
+    "p90": 83.0,
+    "min": -836.0,
+    "max": 354.0
+   },
+   "lead_ms|en-gemini": {
+    "n": 120,
+    "p10": 145.0,
+    "p50": 417.0,
+    "p90": 713.0,
+    "min": -566.0,
+    "max": 2017.0
+   },
+   "lead_ms|en-gemini|wins_at_text_delay": {
+    "0": "110/120",
+    "50": "109/120",
+    "150": "107/120",
+    "300": "85/120"
+   },
+   "lead_ms|en-granite": {
+    "n": 120,
+    "p10": 359.0,
+    "p50": 426.0,
+    "p90": 491.0,
+    "min": -486.0,
+    "max": 782.0
+   },
+   "lead_ms|en-granite|wins_at_text_delay": {
+    "0": "118/120",
+    "50": "117/120",
+    "150": "117/120",
+    "300": "112/120"
+   }
+  },
+  "en-noise15": {
+   "clips": 30,
+   "both_sealed": 30,
+   "self_split_clips": 7,
+   "peer_split_clips": 7,
+   "self_missing": 0,
+   "peer_missing": 0,
+   "seal_delta_ms": {
+    "n": 30,
+    "p10": 360.0,
+    "p50": 430.0,
+    "p90": 484.0,
+    "min": -124.0,
+    "max": 516.0
+   },
+   "seal_delta_minus_lag_ms": {
+    "n": 30,
+    "p10": -46.0,
+    "p50": 30.0,
+    "p90": 74.0,
+    "min": -536.0,
+    "max": 96.0
+   },
+   "lead_ms|en-gemini": {
+    "n": 30,
+    "p10": -13.0,
+    "p50": 533.0,
+    "p90": 801.0,
+    "min": -736.0,
+    "max": 8320.0
+   },
+   "lead_ms|en-gemini|wins_at_text_delay": {
+    "0": "27/30",
+    "50": "26/30",
+    "150": "24/30",
+    "300": "20/30"
+   },
+   "lead_ms|en-granite": {
+    "n": 30,
+    "p10": 360.0,
+    "p50": 435.0,
+    "p90": 485.0,
+    "min": -124.0,
+    "max": 542.0
+   },
+   "lead_ms|en-granite|wins_at_text_delay": {
+    "0": "29/30",
+    "50": "28/30",
+    "150": "27/30",
+    "300": "27/30"
+   }
+  },
+  "ja-clean": {
+   "clips": 120,
+   "both_sealed": 120,
+   "self_split_clips": 1,
+   "peer_split_clips": 0,
+   "self_missing": 0,
+   "peer_missing": 0,
+   "seal_delta_ms": {
+    "n": 120,
+    "p10": 388.0,
+    "p50": 420.0,
+    "p90": 483.0,
+    "min": 330.0,
+    "max": 938.0
+   },
+   "seal_delta_minus_lag_ms": {
+    "n": 120,
+    "p10": -16.0,
+    "p50": 10.0,
+    "p90": 59.0,
+    "min": -57.0,
+    "max": 513.0
+   },
+   "lead_ms|ja-gemini": {
+    "n": 120,
+    "p10": 263.0,
+    "p50": 440.0,
+    "p90": 583.0,
+    "min": 85.0,
+    "max": 938.0
+   },
+   "lead_ms|ja-gemini|wins_at_text_delay": {
+    "0": "120/120",
+    "50": "120/120",
+    "150": "116/120",
+    "300": "103/120"
+   },
+   "lead_ms|ja-granite": {
+    "n": 120,
+    "p10": 386.0,
+    "p50": 420.0,
+    "p90": 474.0,
+    "min": 332.0,
+    "max": 943.0
+   },
+   "lead_ms|ja-granite|wins_at_text_delay": {
+    "0": "120/120",
+    "50": "120/120",
+    "150": "120/120",
+    "300": "120/120"
+   },
+   "lead_ms|ja-sherpa-ja": {
+    "n": 120,
+    "p10": 384.0,
+    "p50": 418.0,
+    "p90": 474.0,
+    "min": 329.0,
+    "max": 937.0
+   },
+   "lead_ms|ja-sherpa-ja|wins_at_text_delay": {
+    "0": "120/120",
+    "50": "120/120",
+    "150": "120/120",
+    "300": "120/120"
+   }
+  },
+  "ja-noise15": {
+   "clips": 30,
+   "both_sealed": 30,
+   "self_split_clips": 0,
+   "peer_split_clips": 1,
+   "self_missing": 0,
+   "peer_missing": 0,
+   "seal_delta_ms": {
+    "n": 30,
+    "p10": 402.0,
+    "p50": 444.0,
+    "p90": 530.0,
+    "min": 82.0,
+    "max": 742.0
+   },
+   "seal_delta_minus_lag_ms": {
+    "n": 30,
+    "p10": -2.0,
+    "p50": 44.0,
+    "p90": 106.0,
+    "min": -308.0,
+    "max": 349.0
+   },
+   "lead_ms|ja-gemini": {
+    "n": 30,
+    "p10": 279.0,
+    "p50": 474.0,
+    "p90": 671.0,
+    "min": 82.0,
+    "max": 724.0
+   },
+   "lead_ms|ja-gemini|wins_at_text_delay": {
+    "0": "30/30",
+    "50": "30/30",
+    "150": "29/30",
+    "300": "26/30"
+   },
+   "lead_ms|ja-granite": {
+    "n": 30,
+    "p10": 405.0,
+    "p50": 451.0,
+    "p90": 505.0,
+    "min": 83.0,
+    "max": 744.0
+   },
+   "lead_ms|ja-granite|wins_at_text_delay": {
+    "0": "30/30",
+    "50": "30/30",
+    "150": "29/30",
+    "300": "29/30"
+   },
+   "lead_ms|ja-sherpa-ja": {
+    "n": 30,
+    "p10": 402.0,
+    "p50": 441.0,
+    "p90": 525.0,
+    "min": 90.0,
+    "max": 734.0
+   },
+   "lead_ms|ja-sherpa-ja|wins_at_text_delay": {
+    "0": "30/30",
+    "50": "30/30",
+    "150": "29/30",
+    "300": "29/30"
+   }
+  }
+ },
+ "natural": {}
+}

@@ -6,6 +6,12 @@ For a fresh assessment, start with the [English evidence handoff](handoff.md). I
 
 **Decision: DEFER production #498; keep existing Peer recognition and translation.** Direct originals can advance a completed caption in an established session, but in the cutover-heavy replay they produced fewer readable captions overall. A private DHT carried data; it did not solve eligibility, coverage during transitions, or internet reachability. For the next feasibility check, start with topic discovery and a self-contained keyed invitation, not a deployed registry. Keep original-only delivery and immediate receiver MT; do not adopt a wait, race, prompt change or new translation service.
 
+**Update, 2026-11-27:** The decision stays DEFER, and #498 is not authorized. Two of its reasons now have newer evidence:
+- A same-PC VRChat capture measured a median voice-leg delay of 407 ms, and Peer recognition was less accurate than the speaker's own capture in every measured cell. See the [route panel](route_panel.md).
+- Most of the replay's direct losses came from the receiver's transition rule, not from the transport. See the [transition follow-up](#when-does-sharing-improve-useful-captions).
+
+The owner's design choices for a future implementation are listed under [owner design decisions](#owner-design-decisions-2026-11-27). Internet reachability remains unmeasured.
+
 ## Reproduce the offline experiment
 
 From the repository root at the local `issue-497` result revision recorded on [#497](https://github.com/kapitalismho/PuriPuly-heart/issues/497):
@@ -127,6 +133,41 @@ Of the 13 units captured while direct, only seven have full translations on **bo
 
 **Transition policy for a future trial:** pin an utterance to one session, route and generation. Recheck authority at MT admission, caption and new-context publication; retire older revisions under the same identity. Omit an open unit that straddles a cutoff, discard stale async results and resume on fresh speech. Do not backfill missed speech through the other ASR route or quietly switch per utterance on a packet loss. The bound is the already-open unit per stream and abandoned outstanding work, not a guaranteed time limit of 310 ms. Retain sender key, sender run, utterance and revision; legacy mixed audio has no corresponding authenticated speaker ID. Never re-originate received speech.
 
+**Follow-up, 2026-11-27: most direct losses came from that transition rule, not from the transport.** Of the 8 units immediate direct lost:
+- 3 spanned a cutoff and were omitted by rule;
+- 4 were in-flight work discarded at a generation change;
+- 1 was a scripted lost packet just before B's connection loss.
+
+None reflects a measured network failure. [delivery_handoff.py](delivery_handoff.py) replays the same fixture and changes only the receiver's rule. Sender authorization, cutoff-spanning non-dispatch and the room cutoff are unchanged.
+
+```sh
+python -m benchmarks.p2p.delivery_handoff
+```
+
+| Receiver transition rule | Readable / 18 | Full / 18 | Source end → full p50 / p95 (ms) | Paired vs Peer, full (all) | Receiver MT starts |
+|---|---:|---:|---:|---:|---:|
+| Existing Peer | 16 | 15 | 840 / 860 | — | 16 |
+| `pinned` (rule above) | 10 | 9 | 620 / 830 | −220 ms (9/18) | 15 |
+| `drain`: within a session, work keeps its capture scope after a generation change | 14 | 13 | 640 / 830 | −200 ms (13/18) | 16 |
+| `drain_shadow`: drain, plus warm receiver Peer for direct-captured units that span a cutoff | 15 | 14 | 640 / 840 | −200 ms (14/18) | 17 |
+
+What each rule recovered:
+- `drain` recovered `startup`, `join_edge`, `rollback_result` and `legacy_inflight`.
+- `drain_shadow` also recovered `rollback_edge`.
+
+What is still missing under `drain_shadow`:
+- `lost_original`, the only unit Peer keeps that direct does not. It needs a loss-recovery rule.
+- `room_result` and `room_edge`, which Peer also loses at the room cutoff.
+
+What did not change:
+- Caption duplicates and duplicate semantic admissions stayed at 0.
+- Direct admissions during the fixture's actual-unsafe windows were unchanged at 2/2/2/1/2. Draining only finishes work already admitted in the same session; it sends nothing.
+- The old-generation packet in the asymmetric control was still rejected.
+
+Costs:
+- `drain_shadow` keeps receiver recognition running during direct, so it gives up any receiver ASR saving.
+- It assumes the receiver can tell that a unit spanned the cutoff. With roughly 0.4 s of voice delay and separate VADs, the sender and receiver can disagree near the boundary. That can duplicate or drop a unit and is not modeled here.
+
 The main table mirrors the receiver's epoch at sender capture. A separate asymmetric case delays the receiver-issued generation at the sender: a generation-1 packet reaching generation 3 triggered no MT, caption or context admission, and a fresh generation-3 unit translated at 6,110 ms. The receiver compares tags, not timestamps from another device. A pre-commit Self MT start in the comparison uses an already-available provisional input; only an exact match to the later committed source and request can be reused.
 
 **Observation lag leaks through a correct generation gate.** Across the measured policies the replay accepted zero wrong-route/stale admissions relative to the receiver's *observed* state and no duplicate semantic writes. But while the actual group was unsafe and A did not yet know, immediate direct admitted **2 translation inputs, 2 MT starts, 2 results, 1 caption and 2 new-context writes**; bounded wait admitted 2/1/1/1/2 respectively. Existing Peer made no direct admissions. For example, after the actual room move, B's original entered MT and context at 6,860 ms; the result was selected at 6,990 ms, but its caption was rejected at the observed 7,000 ms cutoff. Guarding the overlay did not undo the earlier context write. These are counts of exposure, not certification of complete membership. Do not ship automatic activation without resolving the binding and observation boundary.
@@ -200,6 +241,32 @@ One HTTP request can incur **both** a Worker and a DO request. A Worker-side fai
 
 **Spare allowance is unknown.** The owner confirms an existing paid plan but has no usage figures; no authorized account-usage interface was available in this checkout. Do not substitute a $0 overage, a provider-usage report or the whole published allowance for remaining capacity. For any proposed number and mix of sessions, sum the replay event counts, then compute `bill(existing + proposed) − bill(existing)` for *each* meter over the same cycle, with Cloudflare's billing increments. If already outside the allowance, another billable million DO requests costs $0.15 independently of Worker request charges. CPU, actual billable duration, SQLite counters, disk footprint and any enabled observability are deployment measurements, not simulator timings. Before deployment check aggregate cycle usage and remaining demand in [Billing → Billable Usage](https://developers.cloudflare.com/billing/manage/billable-usage/); enforce a graceful client fallback at the budget limit. This investigation did not deploy a Worker.
 
+
+## Owner design decisions, 2026-11-27
+
+These are design inputs for a future #498, not approval to implement. They extend the [segment-dispatch policy](https://github.com/kapitalismho/PuriPuly-heart/issues/497#issuecomment-7214970163). Timer and buffer values are starting points, not measured bounds.
+
+1. **Receiver transition rule: `drain`.** Within one session, admitted or in-flight work keeps the route it was captured on and finishes after a generation or route change. New units use the new route. Two rules are unchanged:
+   - the sender does not dispatch after an observed change, or for a unit that spans the cutoff;
+   - the room cutoff still discards work.
+
+   The always-on receiver recognition of `drain_shadow` is not adopted.
+2. **Heartbeat.** Each connected sender sends a small liveness message every 0.5 s. The receiver treats about 1 s without one as connection loss and falls back to Peer.
+3. **Rewind on fallback.** While direct, the receiver keeps the latest **7 s** of VRChat audio in memory and runs no recognition on it. On fallback, it:
+   - runs VAD over that buffer;
+   - matches each speech segment, by time, to the originals it already received;
+   - runs Peer recognition only on unmatched segments.
+
+   A segment is not shown when its match is ambiguous, for example when it overlaps another direct speaker's received original. This covers two cases: originals lost in a dying connection, and direct-captured units that span the cutoff, which the sender never dispatches.
+
+   A whole segment is recoverable only if its length plus about 1.35 s fits in the buffer. The 1.35 s is hangover, recognition and detection, minus the voice delay. In the route panel's natural windows with decay, that held for:
+   - English: 29/31 segments, 81% of speech;
+   - Japanese: 10/19 segments, 32% of speech.
+
+   A segment that begins before the buffer is not shown.
+4. **Participant relay for unreachable pairs.** When two participants cannot connect directly, for example because both are behind randomizing NATs, another participant in the same 3–4 person group relays their end-to-end encrypted stream as a blind relay. Our Workers still never carry content (#496). This does not help a two-person room, a group whose members all have randomizing NATs, or a participant whose UDP is blocked.
+
+Only item 1 has been replayed. Items 2–4 are untested.
 
 ## What would change the decision?
 

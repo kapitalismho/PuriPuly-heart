@@ -62,6 +62,10 @@ For **original text availability** rather than simulated caption publication, us
 
 For **translated captions**, use the [early Self draft comparison](../benchmarks/p2p/decision.md#when-can-the-listener-read-a-translation-of-the-self-draft). Compare the first Korean caption separately from the translation of the complete utterance. Count a replacement under the same utterance ID separately from a new Peer caption; an unchanged final should not start another translation. A desktop observation is not VRChat audio or headset presentation.
 
+For **VRChat voice delay alone**, use the [two-profile measurement runbook](../benchmarks/p2p/voice_delay.md). Start with the read-only device/fixture check. Run audio only after the owner confirms an isolated Invite instance, the routes and consent. Compare the cable microphone with the listener process on one clock. An acoustic fallback includes device playout; neither path measures internet text delivery or captions.
+
+For **voice delay, endpoint timing and recognition accuracy together**, use the [route panel](../benchmarks/p2p/route_panel.md). It is one capture of public clips through the same two-profile setup, scored offline on both routes. Gemini Transcribe scoring uses the provider key from the local environment file.
+
 ## Captions and output
 
 **Inputs and observations:** Caption/output settings, CLI `overlay` and `osc` controls/status, [manual text](cli.md#manual-text), and the actual desktop overlay, SteamVR overlay, or VRChat chatbox. [Output ownership](architecture.md#output-and-context), [native interfaces](../native/overlay/README.md), and [OSC documentation](vrchat-osc.md) define destination boundaries.
