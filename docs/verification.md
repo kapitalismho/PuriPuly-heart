@@ -138,6 +138,38 @@ Use the [Native Release workflow](../.github/workflows/release-native.yml), [art
 
 Choose affected build/startup/metadata checks in isolated short target directories. Compiler reuse must still assemble fresh final artifacts. Synthetic installer compression/extraction establishes only that boundary; extensive installer lifecycle verification remains opt-in for relevant changes. Hosted cache transfer, complete installer qualification, and speed/size claims require their own observed evidence, not local reuse or a component smoke pass.
 
+## Classifying and tracking work
+
+Use one native issue **Type** for the primary outcome: **Bug** restores expected behavior; **Feature** adds a capability; **Refactor** changes structure without changing established behavior; **Investigation** resolves uncertainty with a supported disposition (including “do not proceed”); **Task** covers other concrete work. Use native parent/child and blocking relationships, not classifications, for dependencies.
+
+Use [repository labels](https://github.com/kapitalismho/PuriPuly-heart/labels) independently on issues and PRs. The subsystem labels are `area:recognition`, `area:translation`, `area:peer-sharing`, `area:output`, `area:release` and `area:workflow`. Apply the areas actually affected; do not inherit them from the parent. Keep contribution and journal labels. Reserve `documentation` and `validation` for work whose own deliverable warrants them. Do not duplicate an issue Type with a kind label; PRs do not have issue Types.
+
+Set these optional fields **on the item in the public [Work queue](https://github.com/users/kapitalismho/projects/2/views/8)**. Do not also fill the account's restricted issue-level Effort. There is no Area field or Target date in this workflow.
+
+| Project field | How to choose |
+| --- | --- |
+| Priority | Owner's work order: P0 before P1 before P2. Do not infer priority from harm or cost. |
+| Severity | Impact of a supported problem: **Low** for minor, recoverable degradation with a practical workaround; **Medium** for a materially impaired workflow in a bounded context; **High** for critical loss, wide impact or difficult recovery. State who is affected and what was observed; an unverified mechanism is not observed impact. |
+| Effort (formerly Size) | **XS / S / M / L / XL**, from a narrow, known change to cross-system work with substantial dependencies or verification. Include investigation, integration and actual-application checks. Preserve the evidence and uncertainty behind the estimate. |
+
+Leave unknown or inapplicable values unset. Code/test agents can supply evidence-backed Severity and Effort assessments; the authorized issue editor applies them. Do not re-estimate unchanged work on every pass.
+
+The [work queue](https://github.com/users/kapitalismho/projects/2/views/8) uses Project Status: **Backlog** (not selected), **Ready** (selected), **In progress** (execution), **staged** (review). These correspond to native **Backlog**, **Todo**, **In progress**, **In review**. Native **Active** groups the last three; it is not a label or permission to start. [PR review](https://github.com/users/kapitalismho/projects/2/views/9) lists open non-draft PRs independently of issue progress. [Journals](https://github.com/users/kapitalismho/projects/2/views/10) remain open and outside the work queue. The original Kanban includes historical items; its Project README's “Active” #39 is a historical checkpoint, not a scheduling decision.
+
+For API creation, send the Type by name to `POST /repos/{owner}/{repo}/issues`; include the authenticated user's login in `assignees` when self-assigning. On update, `PATCH` that issue. Read back `type`, `labels`, `assignees`, `status` and the Project item after automation. Assignment can move the issue to Todo while the Project item stays in Backlog. Do not move items through Done to test status: it can close work. Templates set Type, not planning field values.
+
+## Finding repository decisions
+
+Use the subject issue for the work contract and its decision comments, the [architecture map](architecture.md) for current owners, and the relevant guide for maintained behavior. For historical consolidation, start with [the bounded audit result](https://github.com/kapitalismho/PuriPuly-heart/issues/467#issuecomment-7034341187); its cutoff is not today's revision.
+
+Search this repository across open **and closed** issues. For an identifier, old name or error string, use lexical search; include `in:comments` when the decision is not in the body. For a paraphrase, compare the same query with GitHub's authenticated native hybrid search. If a Korean query misses, retry with the English subsystem and symptom; a zero-hit hybrid response is not a lexical fallback.
+
+```sh
+gh api -X GET search/issues -f q='repo:kapitalismho/PuriPuly-heart is:issue missing final caption' -f search_type=hybrid --jq '{search_type, lexical_fallback_reason, hits: [.items[:5][].html_url]}'
+```
+
+Omit `search_type` for the lexical comparison. Check the **returned** mode and fallback reason; hybrid matches meaning in issue titles and bodies, not comment decisions, PR reviews or code. Read the subject and its comments (`gh issue view NUMBER --json body,comments`), then follow the decisive comment, review, source revision or run. A closed issue, local commit ID or merged PR alone does not establish a downloadable artifact, release, deployment or observed behavior. Record what is accessible at the revision being assessed.
+
 ## Compose, maintain, report
 
 - Settings persistence: apply/save, completed shutdown, fresh-process reload.

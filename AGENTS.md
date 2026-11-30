@@ -14,8 +14,8 @@
 
 ## Shared work context
 
-- Read the current issue and decisions before work or GitHub updates; preserve scope and exclusions.
-- Keep shared records clear, structured, and understandable without local-session access: results, evidence, limits, and next steps. Link existing explanations; share only non-sensitive information.
+- Ground work and GitHub updates in the current issue, relevant repository knowledge and governing decisions; preserve scope and exclusions.
+- Keep shared knowledge current and reusable without local-session access: update the appropriate existing explanation, link durable evidence, and state results, limits and next steps without sensitive information.
 - Publish GitHub content in English.
 
 ## Experimentation
