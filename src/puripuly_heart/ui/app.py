@@ -60,6 +60,7 @@ from puripuly_heart.core.lifecycle import (
     SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
 )
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.core.owned_thread import wait_for_owned_future
 from puripuly_heart.core.qq_auth_diagnostics import exception_fields, log_qq_auth
 from puripuly_heart.ui.agent_chat_preview import AgentChatPreview, PreviewFamily
 from puripuly_heart.ui.components.agent_secure_entry import AgentSecureEntryController
@@ -244,6 +245,7 @@ class TranslatorApp:
         self.page = page
         self._theme_config_path = Path(config_path)
         self._theme_preference_lock = asyncio.Lock()
+        self._theme_preference_write: asyncio.Task[None] | None = None
         self._presentation_adapter = FletUiPresentationAdapter(self)
         application = application_factory(
             presentation=self._presentation_adapter,
@@ -482,6 +484,13 @@ class TranslatorApp:
                 callback_name="freeze_ui_ingress",
                 callback=self._freeze_ui_ingress,
             ),
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
+                owner_name="TranslatorApp",
+                callback_name="settle_window_theme_write",
+                callback=self._settle_window_theme_write,
+                timeout_seconds=None,
+            ),
             *foundation_runtime.application_shutdown_callbacks(),
             application_shutdown_callback(
                 phase=SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
@@ -511,9 +520,12 @@ class TranslatorApp:
     async def close_presentation(self) -> None:
         self._unbind_agent_navigation()
         self._window_close_requested = True
-        result = self.page.window.destroy()
-        if inspect.isawaitable(result):
-            await result
+        try:
+            await self._settle_window_theme_write()
+        finally:
+            result = self.page.window.destroy()
+            if inspect.isawaitable(result):
+                await result
 
     def _on_window_event(self, event) -> None:
         event_type = getattr(event, "type", getattr(event, "data", None))
@@ -543,9 +555,7 @@ class TranslatorApp:
                 await self.shutdown()
                 raise
         finally:
-            destroy_result = self.page.window.destroy()
-            if inspect.isawaitable(destroy_result):
-                await destroy_result
+            await self.close_presentation()
 
     def _setup_page(self):
         self.page.title = t("app.title")
@@ -586,15 +596,28 @@ class TranslatorApp:
 
     async def _toggle_window_theme(self) -> None:
         async with self._theme_preference_lock:
+            if self._window_close_requested or self._shutting_down:
+                return
             dark = self.page.theme_mode != ft.ThemeMode.DARK
             self._set_window_theme(dark)
             self.title_bar.apply_theme(self.page.theme_mode)
             self.page.update()
-            try:
-                await asyncio.to_thread(save_dark_mode, self._theme_config_path, dark)
-            except OSError as error:
-                self._retain_ui_failure("save_window_theme", error)
+            write = asyncio.create_task(self._save_window_theme(dark), name="window-theme-write")
+            self._theme_preference_write = write
+            await wait_for_owned_future(write)
+
+    async def _save_window_theme(self, dark: bool) -> None:
+        try:
+            await asyncio.to_thread(save_dark_mode, self._theme_config_path, dark)
+        except OSError as error:
+            self._retain_ui_failure("save_window_theme", error)
+            if not (self._window_close_requested or self._shutting_down):
                 self._show_snackbar(t("theme.save_failed"), COLOR_ERROR)
+
+    async def _settle_window_theme_write(self) -> None:
+        write = getattr(self, "_theme_preference_write", None)
+        if write is not None:
+            await wait_for_owned_future(write)
 
     def _build_layout(self):
         self.view_dashboard = DashboardView()

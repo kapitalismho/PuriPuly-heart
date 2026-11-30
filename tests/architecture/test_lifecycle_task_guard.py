@@ -547,6 +547,11 @@ TASK_CREATION_REVIEWS = (
         family=BARE_RUN_TASK,
     ),
     *_reviews(
+        "ui/app.py",
+        {"TranslatorApp._toggle_window_theme": 1},
+        "The main window owns the serialized theme write until settlement, including during shutdown and before window destruction",
+    ),
+    *_reviews(
         "ui/desktop_overlay.py",
         {
             "FletDesktopRendererWindow.start": 2,

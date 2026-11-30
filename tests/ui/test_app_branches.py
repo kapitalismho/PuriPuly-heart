@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import datetime as real_datetime
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -56,8 +58,12 @@ from puripuly_heart.config.provider_values import (
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationConnection, TranslationModel
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry
-from puripuly_heart.core.lifecycle import SHUTDOWN_PHASE_CLOSE_PROVIDERS_OUTPUT_ADAPTERS
+from puripuly_heart.core.lifecycle import (
+    SHUTDOWN_PHASE_CLOSE_LOGGING_DIAGNOSTICS,
+    SHUTDOWN_PHASE_CLOSE_PROVIDERS_OUTPUT_ADAPTERS,
+)
 from puripuly_heart.core.openrouter_routing import OpenRouterProviderRouting
+from puripuly_heart.core.runtime_logging import SessionRuntimeLoggingService, configure_main_logging
 from puripuly_heart.ui import i18n as i18n_module
 from puripuly_heart.ui.app import TranslatorApp, _check_and_notify_update
 from puripuly_heart.ui.components.title_bar import TitleBar
@@ -1137,6 +1143,149 @@ async def test_window_close_continues_shutdown_when_hiding_fails(
     await page.tasks[0]()
 
     assert transitions == ["shutdown", "destroy"]
+
+
+@pytest.fixture
+def theme_diagnostic_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    logger = logging.Logger("window_theme_close_test")
+    sinks = configure_main_logging(root_logger=logger, log_dir=tmp_path / "logs")
+    session = SessionRuntimeLoggingService(root_logger=logger, sinks=sinks)
+    monkeypatch.setattr(app_module, "logger", logger)
+    try:
+        yield session
+    finally:
+        session.close_terminal_owner()
+
+
+@pytest.mark.parametrize("close_from_title_bar", [True, False])
+@pytest.mark.parametrize("replace_fails", [False, True])
+async def test_window_close_settles_visible_theme_write_before_destroy(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    theme_diagnostic_session: SessionRuntimeLoggingService,
+    close_from_title_bar: bool,
+    replace_fails: bool,
+) -> None:
+    _patch_app_construction(monkeypatch)
+    monkeypatch.setattr(app_module, "TitleBar", TitleBar)
+    monkeypatch.setattr(app_module, "WINDOWS_THEME_SUPPORTED", True)
+
+    default_shutdown_deadline = 0.01
+
+    def register_ui_shutdown_callback(**kwargs):
+        kwargs.setdefault("timeout_seconds", default_shutdown_deadline)
+        return application_shutdown_callback(**kwargs)
+
+    monkeypatch.setattr(app_module, "application_shutdown_callback", register_ui_shutdown_callback)
+
+    class ScheduledPage(DummyPage):
+        def __init__(self) -> None:
+            super().__init__()
+            self.session = SimpleNamespace(
+                connection=SimpleNamespace(loop=asyncio.get_running_loop())
+            )
+
+        def run_task(self, coro_fn) -> Future:
+            task = ft.Page.run_task(self, coro_fn)
+            self.tasks.append(task)
+            return task
+
+    config = tmp_path / "settings" / "settings.json"
+    config.parent.mkdir()
+    existing = b'{"legacy_setting": "unchanged"}'
+    config.write_bytes(existing)
+    preference = config.with_name("settings.json.theme")
+    previous = "dark" if replace_fails else "light"
+    selected = "light" if replace_fails else "dark"
+    preference.write_text(f"{previous}\n", encoding="utf-8")
+    page = ScheduledPage()
+    app = TranslatorApp(
+        page, config_path=config, application_factory=_construction_application_factory
+    )
+    closing_preferences: list[str] = []
+
+    logging_closed = False
+
+    def close_logging() -> None:
+        nonlocal logging_closed
+        theme_diagnostic_session.close_terminal_owner()
+        logging_closed = True
+
+    app.application.register_application_shutdown_callbacks(
+        (
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_CLOSE_LOGGING_DIAGNOSTICS,
+                owner_name="WindowThemeTest",
+                callback_name="close_logging",
+                callback=close_logging,
+            ),
+        )
+    )
+
+    async def destroy() -> None:
+        closing_preferences.append(preference.read_text(encoding="utf-8").strip())
+
+    page.window.destroy = destroy
+    entered_replace = asyncio.Event()
+    release_replace = Event()
+    loop = asyncio.get_running_loop()
+    replace_file = Path.replace
+
+    def hold_theme_replace(path: Path, target: Path) -> Path:
+        if target == preference:
+            loop.call_soon_threadsafe(entered_replace.set)
+            if not release_replace.wait(timeout=5):
+                raise TimeoutError("test did not release theme replacement")
+            if replace_fails:
+                raise PermissionError("theme replacement denied")
+        return replace_file(path, target)
+
+    monkeypatch.setattr(Path, "replace", hold_theme_replace)
+    theme, _, close = app.title_bar.content.controls[1].controls
+    theme.on_click(None)
+    try:
+        await asyncio.wait_for(entered_replace.wait(), timeout=2)
+        assert page.theme_mode == ft.ThemeMode(selected)
+        assert preference.read_text(encoding="utf-8").strip() == previous
+        if close_from_title_bar:
+            close.on_click(None)
+        else:
+            page.window.on_event(SimpleNamespace(type=ft.WindowEventType.CLOSE))
+        close_request = asyncio.wrap_future(page.tasks[-1])
+        await asyncio.wait({close_request}, timeout=0.15)
+        assert not close_request.done()
+        assert not closing_preferences
+        assert app._get_application_lifecycle().snapshot.state == "shutting_down"
+        assert not logging_closed
+    finally:
+        release_replace.set()
+        await asyncio.wait_for(
+            asyncio.gather(
+                *(asyncio.wrap_future(task) for task in page.tasks), return_exceptions=True
+            ),
+            timeout=2,
+        )
+    await close_request
+    assert app._get_application_lifecycle().is_terminal
+    expected = previous if replace_fails else selected
+    assert closing_preferences == [expected]
+    assert logging_closed
+    failures = [
+        record
+        for record in theme_diagnostic_session.diagnostic_history({})["records"]
+        if record["operation"] == "save_window_theme"
+    ]
+    assert [record["stage"] for record in failures] == (
+        ["save_window_theme"] if replace_fails else []
+    )
+    assert config.read_bytes() == existing
+    assert set(config.parent.iterdir()) == {config, preference}
+
+    reopened = ScheduledPage()
+    TranslatorApp(
+        reopened, config_path=config, application_factory=_construction_application_factory
+    )
+    assert reopened.theme_mode == ft.ThemeMode(expected)
 
 
 @pytest.mark.asyncio

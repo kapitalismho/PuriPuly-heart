@@ -395,6 +395,7 @@ _ENUM_FIELDS = {
             "RuntimeLoggingService",
             "ApplicationShutdownCoordinator",
             "ApplicationControlHost",
+            "TranslatorApp",
         }
     ),
     "callback_name": frozenset(
@@ -411,6 +412,7 @@ _ENUM_FIELDS = {
             "emit_diagnostic",
             "freeze",
             "drain_and_close",
+            "settle_window_theme_write",
         }
     ),
     "delivery_ack_status": frozenset(QQ_ENUM_FIELDS["ack_status"]),
@@ -592,6 +594,7 @@ _BOUNDARIES = (
             "managed_auth_admission",
             "window_center",
             "window_hide",
+            "save_window_theme",
             "ui_task_cleanup",
             "startup_cleanup",
             "update_notification",

@@ -118,7 +118,7 @@ class ApplicationShutdownCallback:
     owner_name: str
     callback_name: str
     callback: ApplicationShutdownCallbackFn
-    timeout_seconds: float = DEFAULT_APPLICATION_SHUTDOWN_CALLBACK_TIMEOUT_SECONDS
+    timeout_seconds: float | None = DEFAULT_APPLICATION_SHUTDOWN_CALLBACK_TIMEOUT_SECONDS
 
     def __post_init__(self) -> None:
         if self.phase not in LIFECYCLE_SHUTDOWN_PHASE_ORDER:
@@ -127,7 +127,7 @@ class ApplicationShutdownCallback:
             raise ValueError("Application shutdown owner_name must not be empty")
         if not self.callback_name.strip():
             raise ValueError("Application shutdown callback_name must not be empty")
-        if self.timeout_seconds <= 0:
+        if self.timeout_seconds is not None and self.timeout_seconds <= 0:
             raise ValueError("Application shutdown timeout_seconds must be positive")
 
 
@@ -305,6 +305,9 @@ class ApplicationShutdownCoordinator:
             try:
                 result = callback.callback(context)
                 if not inspect.isawaitable(result):
+                    return
+                if callback.timeout_seconds is None:
+                    await result
                     return
                 task = asyncio.create_task(
                     self._await_callback(result),
@@ -550,7 +553,7 @@ def application_shutdown_callback(
     owner_name: str,
     callback_name: str,
     callback: Callable[[], Awaitable[None] | None],
-    timeout_seconds: float = DEFAULT_APPLICATION_SHUTDOWN_CALLBACK_TIMEOUT_SECONDS,
+    timeout_seconds: float | None = DEFAULT_APPLICATION_SHUTDOWN_CALLBACK_TIMEOUT_SECONDS,
 ) -> ApplicationShutdownCallback:
     def invoke(_context: ApplicationShutdownContext) -> Awaitable[None] | None:
         return callback()
