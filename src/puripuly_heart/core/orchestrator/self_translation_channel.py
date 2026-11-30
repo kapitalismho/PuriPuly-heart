@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -88,6 +89,19 @@ from puripuly_heart.domain.models import Transcript, Translation
 from puripuly_heart.domain.recognition import RecognitionTextOrigin
 
 _PROMO_INTERVAL_SEC = 300.0
+_UNSPACED_SCRIPT_NAME_PREFIXES = (
+    "BOPOMOFO ",
+    "CJK ",
+    "HALFWIDTH KATAKANA ",
+    "HIRAGANA ",
+    "IDEOGRAPHIC ",
+    "KATAKANA ",
+    "THAI ",
+)
+
+
+def _is_unspaced_script_char(char: str) -> bool:
+    return bool(char) and unicodedata.name(char, "").startswith(_UNSPACED_SCRIPT_NAME_PREFIXES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1325,6 +1339,21 @@ class SelfTranslationChannelOwner:
             return False
         left_ch = left[-1]
         right_ch = right[0]
+        if left_ch in ".,!?;:":
+            if right_ch.isalpha():
+                return not _is_unspaced_script_char(right_ch)
+            if not right_ch.isdigit() or _is_unspaced_script_char(right_ch):
+                return False
+            previous = left[-2] if len(left) > 1 else ""
+            if left_ch == "." and previous.isdecimal() and right_ch.isdecimal():
+                return False
+            if right_ch.isascii() or "０" <= right_ch <= "９":
+                following = next((char for char in right if not char.isdigit()), "")
+                return not any(
+                    char.isalpha() and _is_unspaced_script_char(char)
+                    for char in (previous, following)
+                )
+            return True
         if ord(left_ch) < 128 and ord(right_ch) < 128:
             return left_ch.isalnum() and right_ch.isalnum()
         return (" " in left or " " in right) and left_ch.isalnum() and right_ch.isalnum()

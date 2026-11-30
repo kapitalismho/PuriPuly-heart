@@ -17,11 +17,14 @@ from puripuly_heart.core.stt.backend import (
     STTProviderTurnIdentity,
     STTProviderTurnTerminal,
     STTProviderTurnUpdate,
+    STTRecognitionUnit,
     STTTextContribution,
 )
+from puripuly_heart.core.stt.recognition_units import recognition_transcript
 from puripuly_heart.core.vad.gating import SpeechEnd, SpeechStart
 from puripuly_heart.domain.events import STTFinalEvent
 from puripuly_heart.domain.models import Transcript, Translation
+from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionUnitIdentity
 from tests.helpers.fakes import RecordingOscQueue
 from tests.helpers.self_stream import Sender
 from tests.helpers.translation_owners import compose_translation_test_harness
@@ -295,6 +298,69 @@ async def test_continuous_source_keeps_cancelled_sentence_results_out_and_closes
         await presenter.close()
 
 
+@pytest.mark.parametrize(
+    ("left", "right", "expected"),
+    [
+        ("numbers.", "Supplements", "numbers. Supplements"),
+        ("ok,", "so", "ok, so"),
+        ("했어요.", "그리고", "했어요. 그리고"),
+        ("Stop!", "Next", "Stop! Next"),
+        ("Ready?", "Start", "Ready? Start"),
+        ("Oui;", "ça", "Oui; ça"),
+        ("Count:", "3", "Count: 3"),
+        ("ですね。", "それで", "ですね。それで"),
+        ("ですね.", "それで", "ですね.それで"),
+        ("好的,", "然后", "好的,然后"),
+        ("項目:", "２番です", "項目:２番です"),
+        ("回答:", "12", "回答:12"),
+        ("第1項1:", "12号", "第1項1:12号"),
+        ("ครับ.", "แล้ว", "ครับ.แล้ว"),
+        ("word", ",", "word,"),
+        ("hello", "world", "hello world"),
+        ("안녕", "친구", "안녕친구"),
+        ("안녕 친구", "반가워", "안녕 친구 반가워"),
+        ("3.", "5", "3.5"),
+    ],
+)
+def test_self_segment_merge_spacing(left, right, expected):
+    harness = compose_translation_test_harness(stt=None, llm=None, osc=RecordingOscQueue())
+    assert harness.self_owner._merge_text([left, right]) == expected
+
+
+@pytest.mark.parametrize(("left", "right"), [("numbers.  ", "More"), ("numbers.", "\tMore")])
+def test_self_segment_merge_keeps_existing_whitespace(left, right):
+    harness = compose_translation_test_harness(stt=None, llm=None, osc=RecordingOscQueue())
+    assert harness.self_owner._merge_text([left, right], preserve_text=True) == left + right
+
+
+@pytest.mark.asyncio
+async def test_self_segment_merge_offsets_origins_past_inserted_space():
+    harness = compose_translation_test_harness(
+        stt=None, llm=None, osc=RecordingOscQueue(), low_latency_mode=True
+    )
+    stream = RecognitionStreamIdentity("self", 1, 2, "epoch", ("test",))
+    parts = ("Yes, nine numbers.", "Supplements")
+    units = [
+        STTRecognitionUnit(RecognitionUnitIdentity(stream, uuid4(), sequence), text)
+        for sequence, text in enumerate(parts, start=1)
+    ]
+    try:
+        await harness.start()
+        for unit in units:
+            transcript = recognition_transcript(unit, created_at=harness.clock.now())
+            await harness.dispatch_stt_event(STTFinalEvent(transcript.utterance_id, transcript))
+
+        parent = harness.translation_turns._parents[harness.self_owner.merge_buffer.merge_id]
+        merged = parent.draft_request.transcript
+        assert merged.text == "Yes, nine numbers. Supplements"
+        assert [
+            (origin.identity, merged.text[origin.text_start : origin.text_end])
+            for origin in merged.recognition_origins
+        ] == [(unit.identity, unit.text) for unit in units]
+    finally:
+        await harness.stop()
+
+
 @pytest.mark.asyncio
 async def test_resumed_speech_keeps_exact_previous_sentence_coverage_until_new_unit_ready():
     provider = HeldTranslations()
@@ -319,7 +385,7 @@ async def test_resumed_speech_keeps_exact_previous_sentence_coverage_until_new_u
             SpeechStart(b, np.empty(0, dtype=np.float32), np.empty(0, dtype=np.float32))
         )
         await source(harness, b, "resumed words")
-        combined = "First sentence.resumed words"
+        combined = "First sentence. resumed words"
         await eventually(lambda: (combined, "en") in provider.responses)
         provider.finish(combined, "combined")
         await eventually(lambda: bool(harness.translation_turns._parents[parent].results))
