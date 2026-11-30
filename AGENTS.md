@@ -14,9 +14,10 @@
 
 ## Shared work context
 
-- Ground work and GitHub updates in the current issue, relevant repository knowledge and governing decisions; preserve scope and exclusions.
-- Keep shared knowledge current and reusable without local-session access: update the appropriate existing explanation, link durable evidence, and state results, limits and next steps without sensitive information.
-- Publish GitHub content in English.
+- Read the current issue and governing decisions before work or GitHub updates; preserve scope and exclusions.
+- For current work, issue Types and area labels narrow the search. The [Project work queue](https://github.com/users/kapitalismho/projects/2/views/8) shows priority, severity, effort and stage; its [README](https://github.com/users/kapitalismho/projects/2/views/8?pane=info) defines them. Queue membership does not authorize implementation.
+- For prior decisions, search open and closed issues: use lexical search for exact names or errors and GitHub hybrid search when only the symptom is known. Older issues may lack current labels or Types; confirm the decision in the original discussion or linked evidence.
+- Keep shared knowledge useful without the original conversation: update the relevant explanation and link durable evidence. Publish GitHub updates in English, with results, limits and next steps; leave out sensitive information.
 
 ## Experimentation
 
