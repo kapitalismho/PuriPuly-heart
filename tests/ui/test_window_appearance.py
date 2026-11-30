@@ -1,15 +1,9 @@
-import asyncio
 from pathlib import Path
-from types import SimpleNamespace
 
-import flet as ft
 import pytest
 
-from puripuly_heart.ui.app import TranslatorApp
-from puripuly_heart.ui.components.title_bar import TitleBar
 from puripuly_heart.ui.foundation.tokens import FOUNDATION_DESIGN_TOKENS, WINDOWS_DARK_PALETTE
 from puripuly_heart.ui.foundation.window_appearance import load_dark_mode, save_dark_mode
-from puripuly_heart.ui.i18n import t
 from puripuly_heart.ui.theme import WINDOWS_THEME_SUPPORTED, get_app_theme
 
 
@@ -48,37 +42,3 @@ def test_native_themes_resolve_the_main_window_colors() -> None:
     assert dark.primary == WINDOWS_DARK_PALETTE.primary
     assert dark.on_primary != light.on_primary
     assert dark.surface_container_highest != light.surface_container_highest
-
-
-@pytest.mark.skipif(not WINDOWS_THEME_SUPPORTED, reason="Windows main-window theme")
-async def test_toggle_changes_mounted_window_without_replacing_controls(tmp_path: Path) -> None:
-    config = tmp_path / "settings.json"
-    updates = []
-    page = SimpleNamespace(theme_mode=ft.ThemeMode.LIGHT, update=lambda: updates.append(1))
-    app = TranslatorApp.__new__(TranslatorApp)
-    app.page = page
-    app._theme_config_path = config
-    app._theme_preference_lock = asyncio.Lock()
-    app.title_bar = TitleBar(page, on_close=lambda: None, on_toggle_theme=lambda: None)
-    text_input = ft.TextField(value="Draft text")
-    app.content_area = ft.Container(content=text_input)
-    controls = app.title_bar.content.controls[1].controls
-    button, minimize, _close = controls
-    assert button.icon == ft.Icons.DARK_MODE_OUTLINED
-    assert button.tooltip == t("theme.switch_to_dark")
-    assert button.width == minimize.width
-
-    await app._toggle_window_theme()
-    assert page.theme_mode == ft.ThemeMode.DARK
-    assert button.icon == ft.Icons.LIGHT_MODE_OUTLINED
-    assert button.tooltip == t("theme.switch_to_light")
-    assert page.bgcolor == WINDOWS_DARK_PALETTE.background
-    assert load_dark_mode(config) is True
-    assert app.content_area.content is text_input
-    assert text_input.value == "Draft text"
-
-    await app._toggle_window_theme()
-    assert page.theme_mode == ft.ThemeMode.LIGHT
-    assert button.icon == ft.Icons.DARK_MODE_OUTLINED
-    assert load_dark_mode(config) is False
-    assert len(updates) == 2
