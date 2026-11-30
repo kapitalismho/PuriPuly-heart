@@ -60,8 +60,12 @@ from puripuly_heart.core.lifecycle import SHUTDOWN_PHASE_CLOSE_PROVIDERS_OUTPUT_
 from puripuly_heart.core.openrouter_routing import OpenRouterProviderRouting
 from puripuly_heart.ui import i18n as i18n_module
 from puripuly_heart.ui.app import TranslatorApp, _check_and_notify_update
+from puripuly_heart.ui.components.title_bar import TitleBar
+from puripuly_heart.ui.foundation.tokens import WINDOWS_DARK_PALETTE
+from puripuly_heart.ui.foundation.window_appearance import load_dark_mode
 from puripuly_heart.ui.i18n import set_locale, t, t_for_locale
 from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
+from puripuly_heart.ui.theme import WINDOWS_THEME_SUPPORTED
 from tests.helpers.ui_application import compose_test_ui_application_boundary
 
 
@@ -950,6 +954,83 @@ def test_translator_app_init_builds_layout_and_wires_callbacks(
     assert app.application is app._ui_application
     assert isinstance(backend.app, FletUiPresentationAdapter)
     assert backend.app is app._presentation_adapter
+
+
+@pytest.mark.skipif(not WINDOWS_THEME_SUPPORTED, reason="Windows main-window theme")
+async def test_title_bar_theme_changes_active_window_and_restores_on_startup(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "settings.json"
+    existing_settings = b'{"legacy_setting": "unchanged"}'
+    config.write_bytes(existing_settings)
+
+    def open_window(settings_path: Path) -> tuple[DummyPage, TranslatorApp]:
+        page = DummyPage()
+        app = TranslatorApp(
+            page,
+            config_path=settings_path,
+            application_factory=lambda **_: compose_test_ui_application_boundary(None),
+        )
+        return page, app
+
+    def theme_button(page: DummyPage) -> ft.IconButton:
+        title_bar = next(
+            node
+            for root in page.added
+            for node in _iter_control_tree(root)
+            if isinstance(node, TitleBar)
+        )
+        button, minimize, _close = title_bar.content.controls[1].controls
+        assert isinstance(button, ft.IconButton)
+        assert button.width == minimize.width
+        return button
+
+    async def click(page: DummyPage, button: ft.IconButton) -> None:
+        if button.on_click is not None:
+            button.on_click(None)
+        for run in page.tasks:
+            await run()
+
+    light_page, light_app = open_window(config)
+    assert light_page.theme_mode == ft.ThemeMode.LIGHT
+    button = theme_button(light_page)
+    assert button.icon == ft.Icons.DARK_MODE_OUTLINED
+    assert button.tooltip == t("theme.switch_to_dark")
+    dashboard = light_app.content_area.content
+    draft = next(node for node in _iter_control_tree(dashboard) if isinstance(node, ft.TextField))
+    draft.value = "Draft text"
+    updates = light_page.updated
+
+    await click(light_page, button)
+    assert light_page.theme_mode == ft.ThemeMode.DARK, "Title-bar click did not switch to dark"
+    assert light_page.updated == updates + 1
+    assert light_page.bgcolor == WINDOWS_DARK_PALETTE.background
+    assert button.icon == ft.Icons.LIGHT_MODE_OUTLINED
+    assert button.tooltip == t("theme.switch_to_light")
+    assert light_app.content_area.content is dashboard
+    assert any(node is draft for node in _iter_control_tree(dashboard))
+    assert draft.value == "Draft text"
+    assert config.read_bytes() == existing_settings
+
+    dark_page, _ = open_window(config)
+    assert dark_page.theme_mode == ft.ThemeMode.DARK, "Fresh window did not restore dark mode"
+    assert load_dark_mode(config) is True, "Dark mode was saved outside the settings namespace"
+    other_page, _ = open_window(tmp_path / "other-settings.json")
+    assert other_page.theme_mode == ft.ThemeMode.LIGHT
+    button = theme_button(dark_page)
+    assert button.icon == ft.Icons.LIGHT_MODE_OUTLINED
+    updates = dark_page.updated
+
+    await click(dark_page, button)
+    assert dark_page.theme_mode == ft.ThemeMode.LIGHT
+    assert dark_page.updated == updates + 1
+    assert button.icon == ft.Icons.DARK_MODE_OUTLINED
+    assert config.read_bytes() == existing_settings
+
+    restored_page, _ = open_window(config)
+    assert restored_page.theme_mode == ft.ThemeMode.LIGHT
+    assert load_dark_mode(config) is False
+    assert config.read_bytes() == existing_settings
 
 
 def test_translator_app_consumes_production_application_factory_without_controller_reach_through(
