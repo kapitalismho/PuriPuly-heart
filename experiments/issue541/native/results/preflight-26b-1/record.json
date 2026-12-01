@@ -1,0 +1,33 @@
+{
+  "track": "26b",
+  "build": "b11537",
+  "profile": "stock",
+  "utc": "2026-12-01T21:52:04.200455+00:00",
+  "scenario": "preflight",
+  "revisions": {
+    "app": "2c64b3d208b2853f0d0c2142a6253a50b907698d",
+    "metric_source": "c451f1b04a940f8d3e297ca58d13eefc338baee8:experiments/gemma4_26b_qat/windows_metrics.py"
+  },
+  "requests_sha256": "b01b02c82a0952164df8c137fc035f372169b7939e64df44284c1707ca4c02ae",
+  "cycles": [],
+  "preflight": {
+    "physical_total_bytes": 33727868928,
+    "available_bytes": 7657263104,
+    "commit_headroom_bytes": 23266848768,
+    "commit_ceiling_bytes": 70235090944,
+    "required_available_bytes": 11056291840,
+    "required_commit_headroom_bytes": 19548730009,
+    "reference_working_set_bytes": 10519420928,
+    "reference_private_commit_bytes": 19011859097,
+    "reference_dedicated_bytes": 8697308774,
+    "adapter": "luid_0x00000000_0x0000eceb_phys_0",
+    "device_dedicated_total_bytes": 25769803776,
+    "competing_known_runtimes": [],
+    "adapter_dedicated_before_bytes": 2152263680.0,
+    "counter_add_errors": {},
+    "blockers": [
+      "available physical RAM below inherited envelope plus margin"
+    ]
+  },
+  "status": "veto"
+}

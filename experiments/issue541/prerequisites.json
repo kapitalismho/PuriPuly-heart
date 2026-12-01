@@ -1,0 +1,723 @@
+{
+  "schema_version": 1,
+  "issue": 541,
+  "app_source_commit": "2c64b3d208b2853f0d0c2142a6253a50b907698d",
+  "scope": "Asset integrity, version gate, option parsing, device enumeration and point-in-time host preflight. No model server startup, app host startup or inference was performed by this probe.",
+  "sources": {
+    "runtime_profile": "https://github.com/kapitalismho/PuriPuly-heart/blob/2c64b3d208b2853f0d0c2142a6253a50b907698d/src/puripuly_heart/core/local_translation/runtime_profile.py",
+    "model_assets": "https://github.com/kapitalismho/PuriPuly-heart/blob/2c64b3d208b2853f0d0c2142a6253a50b907698d/src/puripuly_heart/core/local_translation/assets.py",
+    "layout": [
+      "src/puripuly_heart/config/paths.py",
+      "src/puripuly_heart/runtime_layout.py"
+    ],
+    "prior_e4b": "https://github.com/kapitalismho/PuriPuly-heart/blob/b24379432a5b18d28ddbaebf8e899a171176638a/experiments/issue246_gemma4_e4b/REPRODUCE.md",
+    "prior_e4b_packages": "https://github.com/kapitalismho/PuriPuly-heart/blob/b24379432a5b18d28ddbaebf8e899a171176638a/experiments/issue246_gemma4_e4b/results/identity.json",
+    "prior_26b": "https://github.com/kapitalismho/PuriPuly-heart/blob/c451f1b04a940f8d3e297ca58d13eefc338baee8/experiments/gemma4_26b_qat/TUNING8GIB.md",
+    "adopted_26b": "https://github.com/kapitalismho/PuriPuly-heart/issues/254#issuecomment-6208135012"
+  },
+  "python": {
+    "version": "3.14.10",
+    "architecture": "CPython x64",
+    "environment": "Existing primary-checkout venv reused read-only; prepended the issue checkout src and verified the import origins. Historical #246/#254 used 3.14.7. No environment install/sync.",
+    "imports": {
+      "httpx": "0.28.1",
+      "psutil": "7.2.2",
+      "flet": "1.0.5",
+      "pydantic": "2.14.1",
+      "puripuly_heart.core.local_translation.runtime_profile": "puripuly_heart/core/local_translation/runtime_profile.py",
+      "puripuly_heart.core.local_translation.runtime": "puripuly_heart/core/local_translation/runtime.py",
+      "puripuly_heart.providers.llm.managed_gemma": "puripuly_heart/providers/llm/managed_gemma.py",
+      "puripuly_heart.cli.main": "puripuly_heart/cli/main.py"
+    }
+  },
+  "models": {
+    "e4b": {
+      "model_id": "gemma-4-e4b-it-qat-ud-q4-k-xl",
+      "filename": "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+      "sha256": "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3",
+      "size_bytes": 4215695776,
+      "manifest_sha256": "24274870c78a784792c15c7cd9d335260b4b1634138f6b5a598e3ff187d2dfdf",
+      "repo_id": "unsloth/gemma-4-E4B-it-qat-GGUF",
+      "revision": "8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265"
+    },
+    "e4b_draft": {
+      "filename": "mtp-gemma-4-E4B-it.gguf",
+      "sha256": "423074e537504b4f9ec5eafed5c639fac82c96631626efccacdd3c4039b20605",
+      "size_bytes": 59678016
+    },
+    "gemma26b": {
+      "model_id": "gemma-4-26b-a4b-it-qat-ud-q4-k-xl",
+      "filename": "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+      "sha256": "a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891",
+      "size_bytes": 14249047104,
+      "manifest_sha256": "5533658c8a3717356065cf267c19852319aec2c4bdff0301f3d0f05e4f35b869",
+      "repo_id": "unsloth/gemma-4-26B-A4B-it-qat-GGUF",
+      "revision": "7b92b5b28818151e8669af2e45e88d6086f490dd"
+    }
+  },
+  "model_verification": {
+    "source": "Existing managed installation, current app layout and model pins. Fresh read-only whole-file SHA-256 and size matched for all three GGUFs; GGUF magic also matched. For each installed manifest, version/model ID/repo ID/revision/files matched. No weight downloads or substitutes.",
+    "fallback": "Managed source pins include official Hugging Face and ModelScope; no alternate was needed. Mirror revisions: E4B b6fb3d3c190d41c1b92d6e9f1e03f34c5b49a134; 26B f5f82bed79bc0bc49b01e0e577bb3dc949ebc564.",
+    "draft_identity": "e4b_draft is pinned with e4b and needed for the E4B CPU reference only. The adopted 26B profile has no drafter."
+  },
+  "runtimes": {
+    "b11537": {
+      "official_release": "https://github.com/ggml-org/llama.cpp/releases/tag/b11537",
+      "commit_from_official_git_ref": "8e2d31e0eb658d0382d3106a61369dff81f0c080",
+      "packages": {
+        "cpu": {
+          "archive": {
+            "name": "llama-b11537-bin-win-cpu-x64.zip",
+            "size_bytes": 19513247,
+            "sha256": "a05c2d35ebe9787489277d6e039b391fd006384a6c49d069395f3a7b47186fd2",
+            "official_url": "https://github.com/ggml-org/llama.cpp/releases/download/b11537/llama-b11537-bin-win-cpu-x64.zip",
+            "measured_size_and_sha256_match_official_release_api": true
+          },
+          "layout": {
+            "root_flat_file_count": 51,
+            "total_uncompressed_file_bytes": 49753885,
+            "file_index_sha256": "907d6241a3ac0514352fc3d9311474db166f3668d0072e3146e6fda4e8f6c6a6",
+            "index_encoding": "UTF-8, ASCII lexical filename order, each line lowercase SHA-256, space, decimal byte count, space, filename, LF.",
+            "selected_files": {
+              "llama-server.exe": {
+                "sha256": "7b36a3bc3a24e552d0fcc18441893bc198abaeb0fa77d653241d762077c995c6",
+                "size_bytes": 9216
+              },
+              "llama-server-impl.dll": {
+                "sha256": "ff4efb5192f1d6fb4836ccd756eb6009dac415efb1e11b2910d77d930c0f8a5d",
+                "size_bytes": 9231872
+              },
+              "llama.dll": {
+                "sha256": "cc645bad77197888c13830ebf426b9ede2cc5bc31c7bb6ee8a176001064ea212",
+                "size_bytes": 3382784
+              },
+              "llama-common.dll": {
+                "sha256": "81b3dc7a627983fce17a3d00a8b6b081e778fb7d7f9a2efd5538b83c26b92464",
+                "size_bytes": 7976448
+              },
+              "ggml.dll": {
+                "sha256": "8ac613d6224a8b12a012c850f601aeb4eb0056599915731588a8f38956186ad8",
+                "size_bytes": 79872
+              },
+              "ggml-cpu-zen4.dll": {
+                "sha256": "1dc7069506e3df813dfac17b5c68eee6ca272c8958fbb602d90157e9cc890b34",
+                "size_bytes": 1615872
+              },
+              "LICENSE-LLVM-OpenMP": {
+                "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4",
+                "size_bytes": 19741
+              }
+            },
+            "all_extracted_files_match_pinned_issue246_file_index": true
+          },
+          "commands": {
+            "--version": {
+              "exit_code": 0,
+              "output": "version: 0.6.0-dev (build 11537, commit 8e2d31e0e)\nbuilt with Clang 20.1.8 for Windows x86_64"
+            },
+            "--help": {
+              "exit_code": 0
+            },
+            "--list-devices": {
+              "exit_code": 0,
+              "output": "Available devices:\n  (none)"
+            }
+          }
+        },
+        "vulkan": {
+          "archive": {
+            "name": "llama-b11537-bin-win-vulkan-x64.zip",
+            "size_bytes": 33458882,
+            "sha256": "ae34d6a850c5d362cdfc0ef8f88f31fc499dab6df8853cec7887a32891aa5bbe",
+            "official_url": "https://github.com/ggml-org/llama.cpp/releases/download/b11537/llama-b11537-bin-win-vulkan-x64.zip",
+            "measured_size_and_sha256_match_official_release_api": true
+          },
+          "layout": {
+            "root_flat_file_count": 52,
+            "total_uncompressed_file_bytes": 95136541,
+            "file_index_sha256": "52e1589381139f44ada9dbaf28894189bdd41a501cfaae62b75876f0a399a3ca",
+            "index_encoding": "UTF-8, ASCII lexical filename order, each line lowercase SHA-256, space, decimal byte count, space, filename, LF.",
+            "selected_files": {
+              "llama-server.exe": {
+                "sha256": "7b36a3bc3a24e552d0fcc18441893bc198abaeb0fa77d653241d762077c995c6",
+                "size_bytes": 9216
+              },
+              "llama-server-impl.dll": {
+                "sha256": "ff4efb5192f1d6fb4836ccd756eb6009dac415efb1e11b2910d77d930c0f8a5d",
+                "size_bytes": 9231872
+              },
+              "llama.dll": {
+                "sha256": "cc645bad77197888c13830ebf426b9ede2cc5bc31c7bb6ee8a176001064ea212",
+                "size_bytes": 3382784
+              },
+              "llama-common.dll": {
+                "sha256": "81b3dc7a627983fce17a3d00a8b6b081e778fb7d7f9a2efd5538b83c26b92464",
+                "size_bytes": 7976448
+              },
+              "ggml.dll": {
+                "sha256": "8ac613d6224a8b12a012c850f601aeb4eb0056599915731588a8f38956186ad8",
+                "size_bytes": 79872
+              },
+              "ggml-cpu-zen4.dll": {
+                "sha256": "1dc7069506e3df813dfac17b5c68eee6ca272c8958fbb602d90157e9cc890b34",
+                "size_bytes": 1615872
+              },
+              "ggml-vulkan.dll": {
+                "sha256": "b462577ffb090454292f4b048034629cde18db392d92e17ed3325bb778f7b356",
+                "size_bytes": 45382656
+              },
+              "LICENSE-LLVM-OpenMP": {
+                "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4",
+                "size_bytes": 19741
+              }
+            },
+            "all_extracted_files_match_pinned_issue246_file_index": true
+          },
+          "commands": {
+            "--version": {
+              "exit_code": 0,
+              "output": "version: 0.6.0-dev (build 11537, commit 8e2d31e0e)\nbuilt with Clang 20.1.8 for Windows x86_64"
+            },
+            "--help": {
+              "exit_code": 0
+            },
+            "--list-devices": {
+              "exit_code": 0,
+              "output": "Available devices:\n  Vulkan0: AMD Radeon RX 7900 XTX (24560 MiB, 23737 MiB free)"
+            }
+          }
+        }
+      },
+      "existing_layout_comparison": "No staged runtime in the issue checkout and no runtime at the default #246 external location. The primary checkout and existing installed app each had matching managed subsets: CPU 23/51 and Vulkan 24/52 official archive entries, with every existing file matching size/SHA-256. Fresh, complete official packages were selected for the comparisons; no installed app was launched."
+    },
+    "b12774": {
+      "official_release": "https://github.com/ggml-org/llama.cpp/releases/tag/b12774",
+      "commit_from_official_git_ref": "171527522610996f5f0acf12334e185156ca8f44",
+      "packages": {
+        "cpu": {
+          "archive": {
+            "name": "llama-b12774-bin-win-cpu-x64.zip",
+            "size_bytes": 25288075,
+            "sha256": "44b70b20f3374eec3d16a002beceefef33cc3565678caeb3eea5f6cacba61836",
+            "official_url": "https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-cpu-x64.zip",
+            "measured_size_and_sha256_match_official_release_api": true
+          },
+          "layout": {
+            "root_flat_file_count": 52,
+            "total_uncompressed_file_bytes": 66366237,
+            "file_index_sha256": "e7ea4bc0dc363229cd348d846899eaf68d44542717df5e50eadb11cd38efbb9a",
+            "index_encoding": "UTF-8, ASCII lexical filename order, each line lowercase SHA-256, space, decimal byte count, space, filename, LF.",
+            "selected_files": {
+              "llama-server.exe": {
+                "sha256": "e5c47db6b4fe11fab4892da887d77afe358e1b3f90f0425307972d4711ab6da3",
+                "size_bytes": 10240
+              },
+              "llama-server-impl.dll": {
+                "sha256": "db162747c9b0936f41a8d907e7ef6020b7431c5b0cff779754a0125f62719dd9",
+                "size_bytes": 9923584
+              },
+              "llama.dll": {
+                "sha256": "99cce170a625d228983c3fa7fc3429ffc41779c3f8839883611a5d57d27531bb",
+                "size_bytes": 4271104
+              },
+              "llama-common.dll": {
+                "sha256": "842187e84dd1dbf1c6c810b4f61807cd23c006dcc6fe2761b9059237cd841599",
+                "size_bytes": 8748032
+              },
+              "ggml.dll": {
+                "sha256": "3def3e6741d886efd04c541f27549000517f43ea27e87bd6dba4618d8c094657",
+                "size_bytes": 78848
+              },
+              "ggml-cpu-zen4.dll": {
+                "sha256": "85e8f1b7aff02fbfece3eea7cfa14ea076ff2862fd4805fee4eeb6b784a3f665",
+                "size_bytes": 1724416
+              },
+              "LICENSE-LLVM-OpenMP": {
+                "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4",
+                "size_bytes": 19741
+              }
+            }
+          },
+          "commands": {
+            "--version": {
+              "exit_code": 0,
+              "output": "version: 1.1.0-dev (build 12774, commit 171527522)\nbuilt with Clang 22.1.8 for Windows x86_64"
+            },
+            "--help": {
+              "exit_code": 0
+            },
+            "--list-devices": {
+              "exit_code": 0,
+              "output": "Available devices:\n  (none)"
+            }
+          }
+        },
+        "vulkan": {
+          "archive": {
+            "name": "llama-b12774-bin-win-vulkan-x64.zip",
+            "size_bytes": 39160850,
+            "sha256": "d29a16265d26ef7598209caaf1a544cbfa6abe2858c24b0ce4ae6bff87a76f22",
+            "official_url": "https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-vulkan-x64.zip",
+            "measured_size_and_sha256_match_official_release_api": true
+          },
+          "layout": {
+            "root_flat_file_count": 53,
+            "total_uncompressed_file_bytes": 111327517,
+            "file_index_sha256": "75a6175a62b641f63d01fc780f18e15f2189467fd48bb0da3aea7ab8b6fb97d2",
+            "index_encoding": "UTF-8, ASCII lexical filename order, each line lowercase SHA-256, space, decimal byte count, space, filename, LF.",
+            "selected_files": {
+              "llama-server.exe": {
+                "sha256": "e5c47db6b4fe11fab4892da887d77afe358e1b3f90f0425307972d4711ab6da3",
+                "size_bytes": 10240
+              },
+              "llama-server-impl.dll": {
+                "sha256": "db162747c9b0936f41a8d907e7ef6020b7431c5b0cff779754a0125f62719dd9",
+                "size_bytes": 9923584
+              },
+              "llama.dll": {
+                "sha256": "99cce170a625d228983c3fa7fc3429ffc41779c3f8839883611a5d57d27531bb",
+                "size_bytes": 4271104
+              },
+              "llama-common.dll": {
+                "sha256": "842187e84dd1dbf1c6c810b4f61807cd23c006dcc6fe2761b9059237cd841599",
+                "size_bytes": 8748032
+              },
+              "ggml.dll": {
+                "sha256": "3def3e6741d886efd04c541f27549000517f43ea27e87bd6dba4618d8c094657",
+                "size_bytes": 78848
+              },
+              "ggml-cpu-zen4.dll": {
+                "sha256": "85e8f1b7aff02fbfece3eea7cfa14ea076ff2862fd4805fee4eeb6b784a3f665",
+                "size_bytes": 1724416
+              },
+              "ggml-vulkan.dll": {
+                "sha256": "23d10ae741b1308edef82cf09129ce1591d661949b007014c2f8c83644e90597",
+                "size_bytes": 44961280
+              },
+              "LICENSE-LLVM-OpenMP": {
+                "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4",
+                "size_bytes": 19741
+              }
+            }
+          },
+          "commands": {
+            "--version": {
+              "exit_code": 0,
+              "output": "version: 1.1.0-dev (build 12774, commit 171527522)\nbuilt with Clang 22.1.8 for Windows x86_64"
+            },
+            "--help": {
+              "exit_code": 0
+            },
+            "--list-devices": {
+              "exit_code": 0,
+              "output": "Available devices:\n  Vulkan0: AMD Radeon RX 7900 XTX (24560 MiB, 23737 MiB free)"
+            }
+          }
+        }
+      },
+      "semantic_release": "https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.0",
+      "semantic_tag_object": "bdda03620c7355b4779afa8f78cb86129e9bf408",
+      "semantic_tag_verification": "Unsigned annotated tag according to the GitHub API, peeled to the same commit as b12774. The release asset nightly-tag.txt also says b12774. The binary reports 1.1.0-dev, not a separate 1.1.0 release executable."
+    }
+  },
+  "package_boundary": "Release asset download over public HTTPS; validated size and SHA-256 before safe flat extraction to separate CPU/Vulkan directories. The same launcher EXE hash within each build does not make the packages interchangeable: preserve adjacent implementation and backend DLLs plus notices. No EXE-only substitution.",
+  "host": {
+    "windows_version": "10.0.26300",
+    "cpu": {
+      "name": "AMD Ryzen 7 9800X3D",
+      "physical_cores": 8,
+      "logical_processors": 16
+    },
+    "ram": {
+      "dimm_capacity_bytes": [
+        17179869184,
+        17179869184
+      ],
+      "cim_configured_clock_speed": 6000,
+      "cim_os_visible_kib": 32937372
+    },
+    "gpu": {
+      "name": "AMD Radeon RX 7900 XTX",
+      "pci_vendor": "0x1002",
+      "pci_device": "0x744c",
+      "wddm_driver_version": "32.0.31041.3013",
+      "amd_driver_release": "26.9.1",
+      "registry_gpu_memory_bytes": 25753026560,
+      "vulkan_loader_version": "1.4.341",
+      "vulkan_device_api": "1.4.349",
+      "vulkan_reported_driver_version": "2.0.395",
+      "driver": "AMD proprietary / 26.9.1 (LLPC)",
+      "device_observation": "Both packages enumerate the RX 7900 XTX as Vulkan0; 24560 MiB total and 23737 MiB free at enumeration. CPU archives report no offload devices."
+    },
+    "power_plan": "High performance, unchanged",
+    "disk_bytes": {
+      "c": {
+        "size": 1939469234176,
+        "free": 239026372608,
+        "role": "checkout, weights, scratch and app roots"
+      },
+      "d": {
+        "size": 107473797120,
+        "free": 14886371328
+      }
+    },
+    "reference_cpu_profile": {
+      "threads": 4,
+      "threads_batch": 12,
+      "draft_threads": 1,
+      "source": "Existing numeric policy file, matches 8C/16T detection and #246; no full live settings read."
+    },
+    "sample_method": "Get-CimInstance Windows OS/CPU/DIMM/PerfOS_Memory/LogicalDisk/VideoController; Radeon registry driver fields; powercfg /getactivescheme; vulkaninfo --summary; package --list-devices.",
+    "competing_runtime_filter": "Get-Process names matching llama, ollama, kobold, lmstudio, lm studio, localai, jan, vllm, llamafile, puri, vrchat, qwen, text-generation, tabby or gpt4all. This misses differently named/Python-hosted or between-sample programs.",
+    "snapshots": [
+      {
+        "utc": "2026-12-01T21:47:09.7930455Z",
+        "available_physical_bytes": 4442828800,
+        "committed_bytes": 55949697024,
+        "commit_limit_bytes": 70235090944,
+        "commit_headroom_bytes": 14285393920,
+        "matching_named_runtimes": []
+      },
+      {
+        "utc": "2026-12-01T21:49:30.5387142Z",
+        "available_physical_bytes": 6317826048,
+        "committed_bytes": 53785346048,
+        "commit_limit_bytes": 70235090944,
+        "commit_headroom_bytes": 16449744896,
+        "matching_named_runtimes": []
+      }
+    ]
+  },
+  "admission": {
+    "26b_vulkan": "Not admitted on either snapshot: available physical RAM and commit headroom were both below historical n22/2132 process peaks. No override from #254 is inherited.",
+    "e4b_cpu": "Assets ready, not an admission. Require fresh run-specific headroom; historical b11537 CPU mmap model-ready working set was about 5.835 GB and default-cache soaks were censored.",
+    "e4b_vulkan": "Assets ready, not an admission. Require fresh run-specific headroom; #251 observed around 5.379 GB steady mmap working set and #246 censored default-cache soaks.",
+    "historical_26b_comparison": {
+      "preferred_pid_dedicated_bytes": 8589934592,
+      "tolerance_pid_dedicated_bytes": 8697308774,
+      "adopted_profile_peak_pid_dedicated_bytes": 8587763712,
+      "adopted_profile_peak_working_set_gib": 9.796974,
+      "adopted_profile_peak_private_commit_gib": 17.706127,
+      "historical_no_pressure_override_floor_physical_bytes": 16000000000
+    },
+    "inherited_26b_watchdog": {
+      "available_physical_cutoff_bytes": 268435456,
+      "commit_headroom_cutoff_bytes": 536870912,
+      "continuous_seconds": 8
+    },
+    "boundary": "Thresholds are in-run cutoffs, not admission. Only one owned run at a time. Stop only owned processes, never change unrelated workloads. Sampled process GPU-memory peaks are lower bounds; working set, private commit and shared GPU accounting are separate, non-additive views. No fit claim for physical 8-GiB cards or VRChat coexistence."
+  },
+  "model_free_compatibility": {
+    "app_pin_gate": {
+      "method": "Called the unmodified current validate_gemma_runtime_version, which only invokes --version.",
+      "results": {
+        "b11537/cpu": "accepted",
+        "b11537/vulkan": "accepted",
+        "b12774/cpu": "rejected: ManagedGemmaRuntimeVersionError",
+        "b12774/vulkan": "rejected: ManagedGemmaRuntimeVersionError"
+      }
+    },
+    "reference_method": "Current build_gemma_server_command without --model or --spec-draft-model and with an existing isolated --slot-save-path, followed by --list-devices. All other reference options preserved. Stripped LLAMA_*, GGML_* and HF_* from environment.",
+    "reference_results": [
+      {
+        "build": "b11537",
+        "backend": "cpu",
+        "profile": "e4b_cpu",
+        "exit_code": 0
+      },
+      {
+        "build": "b11537",
+        "backend": "vulkan",
+        "profile": "e4b_vulkan",
+        "exit_code": 0
+      },
+      {
+        "build": "b11537",
+        "backend": "vulkan",
+        "profile": "26b_vulkan",
+        "exit_code": 0
+      },
+      {
+        "build": "b12774",
+        "backend": "cpu",
+        "profile": "e4b_cpu",
+        "exit_code": 0
+      },
+      {
+        "build": "b12774",
+        "backend": "vulkan",
+        "profile": "e4b_vulkan",
+        "exit_code": 0
+      },
+      {
+        "build": "b12774",
+        "backend": "vulkan",
+        "profile": "26b_vulkan",
+        "exit_code": 0
+      }
+    ],
+    "candidate_option_method": "Each option group used --offline, with --list-devices last; no model path, network/server startup or inference.",
+    "candidate_option_results": [
+      {
+        "build": "b11537",
+        "backend": "cpu",
+        "probe": "q8_and_cache0",
+        "flags": [
+          "--cache-type-k",
+          "q8_0",
+          "--cache-type-v",
+          "q8_0",
+          "--cache-ram",
+          "0"
+        ],
+        "exit_code": 0
+      },
+      {
+        "build": "b11537",
+        "backend": "cpu",
+        "probe": "mmap_and_small_batch",
+        "flags": [
+          "--load-mode",
+          "mmap",
+          "--batch-size",
+          "256",
+          "--ubatch-size",
+          "128",
+          "--threads",
+          "4",
+          "--threads-batch",
+          "4"
+        ],
+        "exit_code": 0
+      },
+      {
+        "build": "b11537",
+        "backend": "vulkan",
+        "probe": "q8_and_cache0",
+        "flags": [
+          "--cache-type-k",
+          "q8_0",
+          "--cache-type-v",
+          "q8_0",
+          "--cache-ram",
+          "0"
+        ],
+        "exit_code": 0
+      },
+      {
+        "build": "b11537",
+        "backend": "vulkan",
+        "probe": "mmap_and_small_batch",
+        "flags": [
+          "--load-mode",
+          "mmap",
+          "--batch-size",
+          "256",
+          "--ubatch-size",
+          "128",
+          "--threads",
+          "4",
+          "--threads-batch",
+          "4"
+        ],
+        "exit_code": 0
+      },
+      {
+        "build": "b11537",
+        "backend": "cpu",
+        "probe": "mtp_short_argument_only",
+        "flags": [
+          "--spec-type",
+          "draft-mtp",
+          "--spec-draft-n-max",
+          "2",
+          "--spec-draft-n-min",
+          "1"
+        ],
+        "exit_code": 0
+      },
+      {
+        "build": "b12774",
+        "backend": "cpu",
+        "probe": "q8_and_cache0",
+        "flags": [
+          "--cache-type-k",
+          "q8_0",
+          "--cache-type-v",
+          "q8_0",
+          "--cache-ram",
+          "0"
+        ],
+        "exit_code": 0
+      },
+      {
+        "build": "b12774",
+        "backend": "cpu",
+        "probe": "mmap_and_small_batch",
+        "flags": [
+          "--load-mode",
+          "mmap",
+          "--batch-size",
+          "256",
+          "--ubatch-size",
+          "128",
+          "--threads",
+          "4",
+          "--threads-batch",
+          "4"
+        ],
+        "exit_code": 0
+      },
+      {
+        "build": "b12774",
+        "backend": "cpu",
+        "probe": "fp8_argument_only",
+        "flags": [
+          "--cache-type-k",
+          "f8_e4m3",
+          "--cache-type-v",
+          "f8_e4m3"
+        ],
+        "exit_code": 0
+      },
+      {
+        "build": "b12774",
+        "backend": "vulkan",
+        "probe": "q8_and_cache0",
+        "flags": [
+          "--cache-type-k",
+          "q8_0",
+          "--cache-type-v",
+          "q8_0",
+          "--cache-ram",
+          "0"
+        ],
+        "exit_code": 0
+      },
+      {
+        "build": "b12774",
+        "backend": "vulkan",
+        "probe": "mmap_and_small_batch",
+        "flags": [
+          "--load-mode",
+          "mmap",
+          "--batch-size",
+          "256",
+          "--ubatch-size",
+          "128",
+          "--threads",
+          "4",
+          "--threads-batch",
+          "4"
+        ],
+        "exit_code": 0
+      },
+      {
+        "build": "b12774",
+        "backend": "vulkan",
+        "probe": "fp8_argument_only",
+        "flags": [
+          "--cache-type-k",
+          "f8_e4m3",
+          "--cache-type-v",
+          "f8_e4m3"
+        ],
+        "exit_code": 0
+      },
+      {
+        "build": "b12774",
+        "backend": "cpu",
+        "probe": "mtp_short_argument_only",
+        "flags": [
+          "--spec-type",
+          "draft-mtp",
+          "--spec-draft-n-max",
+          "2",
+          "--spec-draft-n-min",
+          "1"
+        ],
+        "exit_code": 0
+      },
+      {
+        "build": "b12774",
+        "backend": "vulkan",
+        "probe": "moe_share_argument_only",
+        "flags": [
+          "--n-cpu-moe",
+          "22",
+          "--moe-cache-mib",
+          "2132",
+          "--moe-cache-cpu-share",
+          "0.25"
+        ],
+        "exit_code": 0
+      }
+    ]
+  },
+  "upstream_mechanisms": {
+    "gemma_prefill": {
+      "observation": "E2B/E4B graph avoids work in prefill on layers not contributing to KV; merge 6cb3e672e8d10fd4feab1a048bf2967c40623133 verified in b12774 ancestry. Built-in change, not a new flag or a warm-turn/26B result.",
+      "sources": [
+        "https://github.com/ggml-org/llama.cpp/pull/31356"
+      ]
+    },
+    "cache": {
+      "observation": "Slot scheduler and RAM-cache restore/retry are separate from the app /slots file checkpoints. Both advertise 8192 MiB default (candidate notes 0 for decision models); E4B inherits it, 26B explicitly sets 0. Inspect actual cache allocation and reused tokens. Preserve independent version/profile checkpoint namespaces.",
+      "sources": [
+        "https://github.com/ggml-org/llama.cpp/pull/32154",
+        "https://github.com/ggml-org/llama.cpp/pull/30997",
+        "https://github.com/ggml-org/llama.cpp/pull/32828",
+        "https://github.com/ggml-org/llama.cpp/pull/28992"
+      ]
+    },
+    "kv": {
+      "observation": "Both parsers accept q8_0 K/V; b12774 adds f8_e4m3 K/V. The exact candidate rejects Q8 V with Flash Attention explicitly off because Q8 is classified as quantized. A K-only Q8 arm with F16 V or an independently qualified FA-on F16 control is distinct. The same guard does not apply to FP8: f8_e4m3 is not marked quantized and has separate architecture and scale checks. For any format, parser acceptance is not model/backend startup or inference compatibility.",
+      "sources": [
+        "https://github.com/ggml-org/llama.cpp/pull/28392",
+        "https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-context.cpp#L4495-L4542",
+        "https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/ggml/src/ggml.c#L746-L783"
+      ]
+    },
+    "moe": {
+      "observation": "Only b12774 advertises --moe-cache-cpu-share F, default zero. CPU shares only misses once the cache is full. ClassLRU and compute scheduling changed; load-mode none pins host experts unless --no-host, reducing the expected value of CPU sharing. Long-generation tuning is not a measurement for this workload.",
+      "sources": [
+        "https://github.com/ggml-org/llama.cpp/pull/30966",
+        "https://github.com/ggml-org/llama.cpp/pull/31233",
+        "https://github.com/ggml-org/llama.cpp/pull/31888",
+        "https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/docs/moe-cache.md"
+      ]
+    },
+    "mtp": {
+      "observation": "Both accept draft-mtp and shorter max2/min1. A true off arm omits draft args. New draft-dflash2 and draft-lilicorr names do not establish Gemma compatibility. Historical Vulkan 26B MTP negatives are n23/n24, not new evidence on n22; maintain the adopted MTP-off policy.",
+      "sources": [
+        "https://github.com/ggml-org/llama.cpp/pull/32016",
+        "https://github.com/kapitalismho/PuriPuly-heart/issues/254#issuecomment-6208135012"
+      ]
+    },
+    "execution_loading": {
+      "observation": "Batch, ubatch, threads and mmap are existing controls. Help advertises none, mmap, mlock, mmap+mlock and dio; Windows DirectIO support is an upstream change, not measured here. Candidate lazy-mode auto remains limited to tensors over 4 GiB; earlier exact E4B PLE table was 1512 MiB and forced lazy had no robust warm gain. Intel Vulkan FA prefill shader is not AMD evidence.",
+      "sources": [
+        "https://github.com/ggml-org/llama.cpp/pull/26014",
+        "https://github.com/ggml-org/llama.cpp/pull/29357",
+        "https://github.com/kapitalismho/PuriPuly-heart/blob/b24379432a5b18d28ddbaebf8e899a171176638a/experiments/issue246_gemma4_e4b/RESULTS.md"
+      ]
+    },
+    "readiness": {
+      "observation": "Single-model GET /models/sse is documented as served before load, then replays the last event to a new client. Download/load failure emits a status_change unloaded before exit. A later probe must match ready to a usable managed endpoint and distinguish recognition delay from loading.",
+      "sources": [
+        "https://github.com/ggml-org/llama.cpp/pull/32398",
+        "https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/tools/server/README.md#L2439-L2444"
+      ]
+    }
+  },
+  "preserved_probe_failures": [
+    "First model-free invocation rejected a nonexistent --slot-save-path. Retried against an owned existing directory and preserved all flags other than model/draft paths; all six reference checks then exited 0.",
+    "Initial Python import-origin projection used the CLI namespace package, which has no __file__. Retried with the concrete CLI main module and confirmed its checkout origin.",
+    "Initial Radeon registry projection had a PowerShell syntax error. Corrected query observed registry VRAM and AMD driver release; original CIM memory snapshot was a separate successful query."
+  ],
+  "limits": [
+    "Whole-file identity checks can warm filesystem cache. Restart does not imply OS-cold load.",
+    "No startup with model, inference, app execution, cache restoration, FP8 compatibility, or readiness timing is established here.",
+    "No live settings, credentials, capture or external model/provider requests. Baseline and candidate archives use dedicated scratch; original weights and app installations were untouched."
+  ]
+}

@@ -1,0 +1,431 @@
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+import httpx
+import psutil
+
+from profiles import BUILDS, HERE, PROFILES, ROOT, TRACKS, args_for, frozen_cases
+from puripuly_heart.core.local_translation.runtime import _allocate_loopback_port, _managed_process_environment
+from resources import GIB, HISTORICAL_SAMPLER, Watchdog, preflight
+
+FLAGS = subprocess.CREATE_NO_WINDOW
+ENV = _managed_process_environment()
+BACKEND_ENV_PREFIXES = ("LLAMA_", "GGML_", "VK_", "VULKAN_", "MESA_VK_", "RADV_")
+PORT_TIMEOUT = httpx.Timeout(120.0, connect=1.0)
+FROZEN = HERE / "requests.json"
+SERIAL = ("ko-en", "en-ko", "ko-en-short", "en-ko-short", "ko-en-context", "en-ko-context")
+PAIRS = (("ko-en-pair", "en-ko-pair"), ("ko-en-short", "en-ko-short"),
+         ("ko-en-context", "en-ko-context"))
+
+
+def utc():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def file_json(path, obj):
+    with path.open("w", encoding="utf-8", newline="\n") as out:
+        json.dump(obj, out, ensure_ascii=False, indent=2)
+        out.write("\n")
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def git(*argv):
+    return subprocess.check_output(["git", *argv], cwd=ROOT, text=True, timeout=15).strip()
+
+
+def validate_assets(manifest, track, build):
+    backend, target, spec = TRACKS[track]
+    runtime = manifest["runtimes"][build][backend]
+    binary = Path(runtime["path"])
+    if sha(binary.read_bytes()) != runtime["sha256"]:
+        raise RuntimeError("packaged server digest differs from staging manifest")
+    model_dir = Path(manifest["models"][target]["path"]).parent
+    assets = []
+    for asset in spec.assets:
+        if asset.filename == spec.draft_filename and track != "cpu":
+            continue
+        item = manifest["models"]["e4b_draft" if asset.filename == spec.draft_filename else target]
+        path = Path(item["path"])
+        if (path != model_dir / asset.filename or path.stat().st_size != asset.size_bytes or
+                item["sha256"] != asset.sha256):
+            raise RuntimeError("model path, size or independently staged hash differs from pin")
+        assets.append({"name": asset.filename, "bytes": asset.size_bytes, "sha256": asset.sha256})
+    output = subprocess.run([str(binary), "--version"], env=ENV, capture_output=True,
+                            text=True, encoding="utf-8", errors="replace", timeout=10,
+                            creationflags=FLAGS, cwd=binary.parent)
+    text = output.stdout + output.stderr
+    identity = re.search(r"\bbuild\s+(\d+),\s+commit\s+([0-9a-f]{9,40})\b", text)
+    if (output.returncode or not identity or f"b{identity[1]}" != build or
+            not BUILDS[build].startswith(identity[2])):
+        raise RuntimeError(f"server identity doesn't match {build}: {text}")
+    return binary, model_dir, {"runtime_package": backend, "exe_sha256": runtime["sha256"],
+                               "version": text, "commit": BUILDS[build],
+                               "model_repo": spec.repo_id, "model_revision": spec.revision,
+                               "model_assets": assets}
+
+
+def sanitize(text, mappings):
+    for path, placeholder in mappings:
+        if path:
+            text = re.sub(re.escape(path), lambda _: placeholder, text, flags=re.IGNORECASE)
+            text = re.sub(re.escape(path.replace("\\", "/")), lambda _: placeholder, text, flags=re.IGNORECASE)
+    return text
+
+
+def make_sanitizer(scratch, binary, model_dir):
+    mappings = [(str(scratch), "<owned-run>"), (str(binary.parent), "<runtime-package>"),
+                (str(model_dir), "<model-dir>"), (str(ROOT), "<repo>"),
+                (os.environ.get("USERPROFILE", ""), "<home>")]
+    return lambda text: sanitize(text, mappings)
+
+
+def clean_record(value, clean):
+    if isinstance(value, str):
+        return clean(value)
+    if isinstance(value, list):
+        return [clean_record(item, clean) for item in value]
+    if isinstance(value, dict):
+        return {key: clean_record(item, clean) for key, item in value.items()}
+    return value
+
+
+def signal_own_console(pid):
+    import ctypes as C
+    from ctypes import wintypes as W
+
+    kernel = C.WinDLL("kernel32", use_last_error=True)
+    kernel.FreeConsole()
+    if not kernel.AttachConsole(pid):
+        raise C.WinError(C.get_last_error())
+    try:
+        pids = (W.DWORD * 8)()
+        count = kernel.GetConsoleProcessList(pids, len(pids))
+        if count != 2 or set(pids[:count]) != {pid, os.getpid()}:
+            raise RuntimeError("console is not isolated to owned server and signal helper")
+        if not kernel.SetConsoleCtrlHandler(None, True) or not kernel.GenerateConsoleCtrlEvent(0, 0):
+            raise C.WinError(C.get_last_error())
+        time.sleep(.3)
+    finally:
+        kernel.FreeConsole()
+
+
+class Native:
+    def __init__(self, run, argv, rawlog):
+        self.run = run
+        self.client = httpx.Client(base_url=f"http://127.0.0.1:{argv[argv.index('--port')+1]}",
+                                   timeout=PORT_TIMEOUT, trust_env=False)
+        startup = None
+        if run.expert_trace:
+            startup = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=0)
+        with rawlog.open("xb") as logs:
+            self.started = time.perf_counter()
+            self.process = subprocess.Popen(argv, env=ENV, cwd=Path(argv[0]).parent,
+                                            stdin=subprocess.DEVNULL, stdout=logs,
+                                            stderr=subprocess.STDOUT, startupinfo=startup,
+                                            creationflags=subprocess.CREATE_NEW_CONSOLE if startup else FLAGS)
+        self.observer = Watchdog(self.process, run.track, run.adapter, self.started)
+        self.meta = {"pid": self.process.pid, "started_utc": utc(), "health": [],
+                     "requests": [], "actions": [], "bursts": []}
+        self.run.cycles.append(self.meta)
+        self.identities = [None] * 3
+        self.lru = [0, 1, 2]
+
+    def relative(self):
+        return time.perf_counter() - self.started
+
+    def ready(self):
+        while self.relative() < 120 and self.process.poll() is None:
+            before = self.relative()
+            try:
+                response = self.client.get("/health", timeout=1)
+                status = response.status_code
+            except httpx.HTTPError as failure:
+                status = type(failure).__name__
+            self.meta["health"].append({"sent_s": before, "settled_s": self.relative(), "result": status})
+            if status == 200:
+                self.meta["health_ready_ms"] = self.relative() * 1000
+                self.observer.checkpoint()
+                self.meta["props"] = self.client.get("/props").raise_for_status().json()
+                return
+            time.sleep(1)
+        self.observer.checkpoint()
+        raise TimeoutError("model health did not become ready within 120 seconds")
+
+    def action(self, slot, action, filename, phase):
+        start = self.relative()
+        response = self.client.post(f"/slots/{slot}?action={action}", json={"filename": filename})
+        wall = (self.relative() - start) * 1000
+        self.meta["actions"].append({"phase": phase, "slot": slot, "operation": action,
+                                     "filename": filename, "status": response.status_code,
+                                     "response": response.text, "wall_ms": wall})
+        return response
+
+    def completion(self, case, slot, phase, release=None, prefix=False):
+        expected = self.run.requests["cases"][case]
+        sys_prompt = self.run.requests["system_prompts"][expected["prefix"]]
+        user = " " if prefix else expected["user_message"]
+        start = self.relative()
+        row = {"case": case, "phase": phase, "slot": slot, "start_s": start,
+               "prefix_identity": expected["prefix"]}
+        if release is not None:
+            row["queue_ms"] = max(0, (start - release) * 1000)
+        try:
+            templated = self.client.post("/apply-template", json={"messages": [
+                {"role": "system", "content": sys_prompt}, {"role": "user", "content": user}],
+                "add_generation_prompt": True}).raise_for_status().json()["prompt"]
+            body = {"prompt": templated, **self.run.requests["completion"], "id_slot": slot}
+            if prefix:
+                body["n_predict"] = 1
+            row["body"] = body
+            row["completion_sent_s"] = self.relative()
+            response = self.client.post("/completion", json=body)
+            row["http_status"] = response.status_code
+            row["native"] = response.json()
+            response.raise_for_status()
+            data = row["native"]
+            if not data.get("stop") or not isinstance(data.get("content"), str):
+                raise RuntimeError("incomplete native terminal response")
+            if not prefix and not data["content"].strip():
+                raise RuntimeError("empty translation")
+        except Exception as error:
+            row["error"] = f"{type(error).__name__}: {error}"
+            raise
+        finally:
+            row["end_s"] = self.relative()
+            row["wall_ms"] = (row["end_s"] - start) * 1000
+            if "completion_sent_s" in row:
+                row["server_wall_ms"] = (row["end_s"] - row["completion_sent_s"]) * 1000
+            self.meta["requests"].append(row)
+
+    def ensure(self, case, reserved=()):
+        self.observer.checkpoint()
+        identity = self.run.requests["cases"][case]["prefix"]
+        choices = [s for s in self.lru if s not in reserved]
+        slot = next((s for s in choices if self.identities[s] == identity), None)
+        if slot is None:
+            slot = next((s for s in choices if self.identities[s] is None), choices[0])
+            filename = sha(identity.encode())[:16] + ".bin"
+            if filename in self.run.checkpoints:
+                self.action(slot, "restore", filename, identity).raise_for_status()
+            else:
+                self.completion(case, slot, "prefix", prefix=True)
+                self.observer.checkpoint()
+                if self.run.checkpoint_files:
+                    self.action(slot, "save", filename, identity).raise_for_status()
+                    self.run.checkpoints.add(filename)
+            self.identities[slot] = identity
+        self.lru.remove(slot)
+        self.lru.append(slot)
+        return slot
+
+    def serial(self, case, phase):
+        self.observer.phase = phase
+        self.completion(case, self.ensure(case), phase)
+        self.observer.checkpoint()
+
+    def burst(self, pair, phase):
+        self.observer.phase = phase
+        slots = []
+        for case in pair:
+            slots.append(self.ensure(case, tuple(slots)))
+        release = 0.0
+        event = threading.Event()
+
+        def worker(case, slot):
+            event.wait()
+            self.observer.checkpoint()
+            self.completion(case, slot, phase, release=release)
+            self.observer.checkpoint()
+
+        capacity = 1 if self.run.track == "cpu" or self.run.profile == "serial" else 2
+        with ThreadPoolExecutor(max_workers=capacity) as pool:
+            tasks = [pool.submit(worker, case, slot) for case, slot in zip(pair, slots, strict=True)]
+            release = self.relative()
+            event.set()
+            for result in tasks:
+                result.result()
+        self.meta["bursts"].append({"phase": phase, "cases": pair, "capacity": capacity,
+                                    "release_s": release, "wall_ms": (self.relative() - release) * 1000})
+
+    def close(self):
+        self.observer.phase = "shutdown"
+        cleanup = "already exited"
+        try:
+            if self.process.poll() is None and self.run.expert_trace:
+                try:
+                    signal = subprocess.run([sys.executable, __file__, "--signal-owned-console", str(self.process.pid)],
+                                            capture_output=True, text=True, timeout=8, creationflags=FLAGS)
+                    self.meta["console_signal"] = {"returncode": signal.returncode, "stderr": signal.stderr}
+                    if not signal.returncode:
+                        self.process.wait(timeout=12)
+                        cleanup = "graceful owned console Ctrl-C"
+                except subprocess.TimeoutExpired:
+                    self.meta["console_signal_timeout"] = True
+            if self.process.poll() is None:
+                self.process.terminate()
+                cleanup = "Windows TerminateProcess on owned child"
+            self.process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(timeout=5)
+            cleanup = "forced after termination timeout"
+        finally:
+            self.observer.close()
+        self.client.close()
+        self.meta.update(retcode=self.process.returncode, end_s=self.relative(),
+                         owned_exit_observed=self.process.poll() is not None,
+                         resource_stop=self.observer.resource_stop, observer=self.observer.details,
+                         cleanup=cleanup)
+        return self.observer.samples
+
+
+def parse_only(argv, run_dir, clean):
+    completed = subprocess.run(argv, env=ENV, cwd=Path(argv[0]).parent,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, encoding="utf-8", errors="replace", timeout=20,
+                               creationflags=FLAGS)
+    (run_dir / "parse.log").write_text(clean(completed.stdout), encoding="utf-8", newline="\n")
+    return {"returncode": completed.returncode,
+            "boundary": "exact profile flags and nonexistent owned model; expected missing-file error, never inference"}
+
+
+def workload(server, scenario, cycle):
+    if cycle:
+        server.serial("ko-en-short", "restart-restore")
+        server.serial("en-ko-short", "restart-restore")
+        return
+    if scenario == "probe":
+        server.serial("ko-en", "first")
+        return
+    for case in SERIAL:
+        server.serial(case, "serial")
+    for i, pair in enumerate(PAIRS):
+        server.burst(pair, f"pair-{i}")
+    server.burst(("ko-en", "en-ko", "ko-en-short"), "queued-third")
+    server.serial("ja-en", "third-identity")
+    server.serial("zh-en", "evict-identity")
+    server.serial("en-ko", "revisit-identity")
+    time.sleep(2)
+    server.serial("ko-en", "post-idle")
+
+
+def one_run(args, manifest, requests, track, build, profile, label):
+    directory = HERE / "results" / label
+    directory.mkdir(parents=True, exist_ok=False)
+    run = argparse.Namespace(track=track, profile=profile, adapter=args.adapter, cycles=[],
+                             checkpoints=set(), requests=requests, checkpoint_files=args.scenario != "probe",
+                             expert_trace=args.expert_trace and track == "26b")
+    report = {"track": track, "build": build, "profile": profile, "utc": utc(),
+              "scenario": args.scenario, "revisions": {"app": git("rev-parse", "HEAD"),
+              "metric_source": HISTORICAL_SAMPLER}, "requests_sha256": sha(FROZEN.read_bytes()),
+              "observer_version": {"python": sys.version.split()[0], "httpx": httpx.__version__,
+                                   "psutil": psutil.__version__},
+              "backend_environment_names": sorted(name for name in ENV if name.upper().startswith(BACKEND_ENV_PREFIXES)),
+              "cycles": run.cycles}
+    with tempfile.TemporaryDirectory(prefix="pp541-native-", dir=args.scratch) as raw:
+        scratch = Path(raw)
+        clean = lambda text: sanitize(text, [(os.environ.get("USERPROFILE", ""), "<home>")])
+        try:
+            needs_packages = args.scenario != "preflight"
+            if needs_packages:
+                binary, model_dir, metadata = validate_assets(manifest, track, build)
+                report.update(metadata)
+                clean = make_sanitizer(scratch, binary, model_dir)
+            if args.scenario == "preflight":
+                report["preflight"] = preflight(track, args.adapter, args.device_gib * GIB)
+                report["status"] = "veto" if report["preflight"]["blockers"] else "admitted_not_started"
+                return report["status"]
+            for cycle in range(2 if args.scenario == "full" else 1):
+                checkpoint_dir = scratch / "prefix"
+                checkpoint_dir.mkdir(exist_ok=True)
+                argv = args_for(track, profile, binary=binary,
+                                model_dir=scratch / "absent-model-dir" if args.scenario == "parse" else model_dir,
+                                port=_allocate_loopback_port(), slot_dir=checkpoint_dir,
+                                device=args.device, cores=psutil.cpu_count(logical=False), logical=psutil.cpu_count())
+                if run.expert_trace:
+                    argv.extend(("--verbosity", "4"))
+                if args.scenario == "parse":
+                    report["argv"] = [clean(arg) for arg in argv]
+                    report["parse"] = parse_only(argv, directory, clean)
+                    report["status"] = "parser_observed"
+                    break
+                state = preflight(track, args.adapter, args.device_gib * GIB)
+                report.setdefault("launches", []).append({"preflight": state, "utc": utc(),
+                                                         "argv": [clean(arg) for arg in argv]})
+                if state["blockers"]:
+                    report["status"] = "veto"
+                    break
+                log_path = scratch / f"{cycle}.log"
+                server = Native(run, argv, log_path)
+                try:
+                    server.ready()
+                    if cycle == 1:
+                        missing = server.action(2, "restore", "intentional-nonexistent.bin", "missing-checkpoint-control")
+                        if missing.is_success:
+                            raise RuntimeError("missing file unexpectedly restored")
+                        server.client.get("/slots").raise_for_status()
+                    workload(server, args.scenario, cycle)
+                    report["status"] = "completed"
+                finally:
+                    observations = server.close()
+                    with (directory / f"{cycle}.samples.jsonl").open("w", encoding="utf-8", newline="\n") as out:
+                        out.writelines(json.dumps(sample) + "\n" for sample in observations)
+                    (directory / f"{cycle}.native.log").write_text(clean(log_path.read_text(encoding="utf-8", errors="replace")),
+                                                                encoding="utf-8", newline="\n")
+        except Exception as error:
+            report["status"] = "failed"
+            report["error"] = f"{type(error).__name__}: {error}"
+        finally:
+            file_json(directory / "record.json", clean_record(report, clean))
+            print(label, report.get("status"), len(run.cycles), flush=True)
+    return report["status"]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--scratch", type=Path)
+    parser.add_argument("--adapter")
+    parser.add_argument("--device", default="Vulkan0")
+    parser.add_argument("--device-gib", type=float, default=24)
+    parser.add_argument("--expert-trace", action="store_true")
+    parser.add_argument("--scenario", choices=("preflight", "parse", "probe", "screen", "full"), required=True)
+    parser.add_argument("arm", nargs="+", metavar="TRACK/BUILD/PROFILE/LABEL")
+    args = parser.parse_args()
+    cases = json.loads(FROZEN.read_text(encoding="utf-8"))
+    if cases != frozen_cases():
+        raise RuntimeError("frozen model inputs differ from this checkout's current composition")
+    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+    if manifest["schema_version"] != 1:
+        raise ValueError("unknown staging manifest schema")
+    for arm in args.arm:
+        track, build, profile, label = arm.split("/")
+        if (track not in TRACKS or build not in BUILDS or profile not in PROFILES[track] or
+                (build == "b11537" and profile != "stock") or not re.fullmatch(r"[a-z0-9-]+", label)):
+            raise ValueError(f"invalid arm: {arm}")
+        status = one_run(args, manifest, cases, track, build, profile, label)
+        if status == "failed" and args.scenario != "parse":
+            break
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--signal-owned-console":
+        signal_own_console(int(sys.argv[2]))
+    else:
+        main()

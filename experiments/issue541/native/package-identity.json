@@ -1,0 +1,1093 @@
+{
+  "manifest_schema": 1,
+  "observer": {
+    "version": "3.14.10",
+    "imports": {
+      "httpx": "0.28.1",
+      "psutil": "7.2.2",
+      "flet": "1.0.5",
+      "pydantic": "2.14.1",
+      "puripuly_heart.core.local_translation.runtime_profile": "puripuly_heart/core/local_translation/runtime_profile.py",
+      "puripuly_heart.core.local_translation.runtime": "puripuly_heart/core/local_translation/runtime.py",
+      "puripuly_heart.providers.llm.managed_gemma": "puripuly_heart/providers/llm/managed_gemma.py",
+      "puripuly_heart.cli.main": "puripuly_heart/cli/main.py"
+    }
+  },
+  "packages": {
+    "b11537": {
+      "cpu": [
+        {
+          "file": "ggml-base.dll",
+          "bytes": 803840,
+          "sha256": "59421404524314e61eb9a8a607849e5cc88a7de0e99062edf57da1dd474c3fb0"
+        },
+        {
+          "file": "ggml-cpu-alderlake.dll",
+          "bytes": 1435136,
+          "sha256": "c689aec97dc05527e479eba0214b2d744b1697cfd742b5afad2f2185fb8052e7"
+        },
+        {
+          "file": "ggml-cpu-cannonlake.dll",
+          "bytes": 1614848,
+          "sha256": "2ad0228a18fc7b0bab3e64086b8155ec82dbfde44f03f0cceba27dc15b63ffc8"
+        },
+        {
+          "file": "ggml-cpu-cascadelake.dll",
+          "bytes": 1599488,
+          "sha256": "b1ec3acac3d957cf7adc131c68d68f0bb67a8be70606fa07325b0c1a91ce71fc"
+        },
+        {
+          "file": "ggml-cpu-cooperlake.dll",
+          "bytes": 1609216,
+          "sha256": "2a78bb638a58632b4b6eb0b2df67cb5103ef045016049b5ba358b47395145421"
+        },
+        {
+          "file": "ggml-cpu-haswell.dll",
+          "bytes": 1439744,
+          "sha256": "518e2b9662621f0d0fbf8636b63c19a30123c66f1c7f655a52e7eb819bbaa5f6"
+        },
+        {
+          "file": "ggml-cpu-icelake.dll",
+          "bytes": 1606656,
+          "sha256": "27883fc33ab148cb637400de6ff837b8ea1cc3a82bdc89ddade193bfac4d9424"
+        },
+        {
+          "file": "ggml-cpu-ivybridge.dll",
+          "bytes": 1315328,
+          "sha256": "7ea7e8a746f7281935e6a4dd472a9c3e82a66e2030f6ca39bc677dcc08e84b81"
+        },
+        {
+          "file": "ggml-cpu-piledriver.dll",
+          "bytes": 1308160,
+          "sha256": "3c80ffa6f8a17225461a59195862ccfc917e3069351676a42ea7efe84220d739"
+        },
+        {
+          "file": "ggml-cpu-sandybridge.dll",
+          "bytes": 1290240,
+          "sha256": "f257b6d890db00b3dd499026aae81d8742e1dd35960e17c8886f97d1552c1c10"
+        },
+        {
+          "file": "ggml-cpu-sapphirerapids.dll",
+          "bytes": 1886208,
+          "sha256": "cd69408acfc7f7c47b01f9beb0429544083f8ba46aeb40e79793574c5a089538"
+        },
+        {
+          "file": "ggml-cpu-skylakex.dll",
+          "bytes": 1608704,
+          "sha256": "a7ace34265a619eac6ff6f29c0139cde02dff41af3052f9376e86c8353262bea"
+        },
+        {
+          "file": "ggml-cpu-sse42.dll",
+          "bytes": 915968,
+          "sha256": "74165def62be2ad4a3123f91b5165cbc8d9762ec19b519dd46cb73197ce8f24d"
+        },
+        {
+          "file": "ggml-cpu-x64.dll",
+          "bytes": 908800,
+          "sha256": "489529191a3f672b736fd3a95ce2a8d708efa1b109c2c4893a9fde4254d33bd0"
+        },
+        {
+          "file": "ggml-cpu-zen4.dll",
+          "bytes": 1615872,
+          "sha256": "1dc7069506e3df813dfac17b5c68eee6ca272c8958fbb602d90157e9cc890b34"
+        },
+        {
+          "file": "ggml-rpc-server.exe",
+          "bytes": 117248,
+          "sha256": "f767b01f0d3ad08f1d0b0a6918f8a9c692f91d26d4bdd38a0c85884618e0e68b"
+        },
+        {
+          "file": "ggml-rpc.dll",
+          "bytes": 204800,
+          "sha256": "c9017870bc8487717f9176a7e9eb1e8a27a15c506306002e0cc4d862e3408a99"
+        },
+        {
+          "file": "ggml.dll",
+          "bytes": 79872,
+          "sha256": "8ac613d6224a8b12a012c850f601aeb4eb0056599915731588a8f38956186ad8"
+        },
+        {
+          "file": "libomp.dll",
+          "bytes": 768000,
+          "sha256": "a12116ba72d1d6820407cf30be23da04ce79d6bb8a71a5ee71759c5a1faa6f1c"
+        },
+        {
+          "file": "LICENSE-LLVM-OpenMP",
+          "bytes": 19741,
+          "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4"
+        },
+        {
+          "file": "llama-batched-bench-impl.dll",
+          "bytes": 61952,
+          "sha256": "d791b356fd0aae306eef8945debe551b81224a578909a8eaa413134f9ee31c4c"
+        },
+        {
+          "file": "llama-batched-bench.exe",
+          "bytes": 9216,
+          "sha256": "bf6f9d43d61735cebeb20a596b539560285e15a5b1176f05bdef168a6b2d4d32"
+        },
+        {
+          "file": "llama-bench-impl.dll",
+          "bytes": 404480,
+          "sha256": "ebe2cc5f1965891b60131a0d54b5b1a94bb095e2667fc0564b2eb817aa3b91e8"
+        },
+        {
+          "file": "llama-bench.exe",
+          "bytes": 9216,
+          "sha256": "65280d3957ef453cb4e6671cf74d929dc00134dfeed968a965a3edb6e213860f"
+        },
+        {
+          "file": "llama-cli-impl.dll",
+          "bytes": 3317248,
+          "sha256": "a67f60a38202231bd4a855156bb9f90636f2d425f2ebf83547b9d7880c22cdc9"
+        },
+        {
+          "file": "llama-cli.exe",
+          "bytes": 9216,
+          "sha256": "eb92850155db1bb322fa86d2bac74bdf5222bdeb9ccc87ccc311785340a42626"
+        },
+        {
+          "file": "llama-common.dll",
+          "bytes": 7976448,
+          "sha256": "81b3dc7a627983fce17a3d00a8b6b081e778fb7d7f9a2efd5538b83c26b92464"
+        },
+        {
+          "file": "llama-completion-impl.dll",
+          "bytes": 140288,
+          "sha256": "db3fa86b3e451ebd559987776accfc23aa2702dd28c540828c6dff154a1ca96c"
+        },
+        {
+          "file": "llama-completion.exe",
+          "bytes": 9216,
+          "sha256": "4aae81ce23ba027daaee5de115fc18b274a92bad3f0faeffa70eba93c6d68216"
+        },
+        {
+          "file": "llama-fit-params-impl.dll",
+          "bytes": 43008,
+          "sha256": "19b83f0f6615e703065670493063b0209c5cee7c606af2a17f4ba29d7a8642e6"
+        },
+        {
+          "file": "llama-fit-params.exe",
+          "bytes": 9216,
+          "sha256": "d2c4a73a56fc1311abc94eff3e15f1f837b159901eb7d87688f5686cd374bc84"
+        },
+        {
+          "file": "llama-gemma3-cli.exe",
+          "bytes": 27136,
+          "sha256": "fd432ee19d96f5cd039486f248f4f9dcb6bcf75fa830189e3e9416397f1d8e27"
+        },
+        {
+          "file": "llama-gguf-split.exe",
+          "bytes": 60416,
+          "sha256": "9ab3fe80dda5755ba0f52a76a6f5ce720548c029ac8524dd2fe913eb09ec7f0b"
+        },
+        {
+          "file": "llama-imatrix.exe",
+          "bytes": 252416,
+          "sha256": "35734b8753230900e99dc812de8b465818991d2699239809df9167787b7b7afe"
+        },
+        {
+          "file": "llama-llava-cli.exe",
+          "bytes": 27136,
+          "sha256": "fd432ee19d96f5cd039486f248f4f9dcb6bcf75fa830189e3e9416397f1d8e27"
+        },
+        {
+          "file": "llama-minicpmv-cli.exe",
+          "bytes": 27136,
+          "sha256": "fd432ee19d96f5cd039486f248f4f9dcb6bcf75fa830189e3e9416397f1d8e27"
+        },
+        {
+          "file": "llama-mtmd-cli.exe",
+          "bytes": 92672,
+          "sha256": "74fbdd6e892c5c6b34392503d6ecbb30c52e5f1bd137f9fcf3b44955cd5e04ba"
+        },
+        {
+          "file": "llama-mtmd-debug.exe",
+          "bytes": 55808,
+          "sha256": "6368372cdeb7ea2416cfa7ad8bc14897044f5d7a96cd2527d3f55a49f917440e"
+        },
+        {
+          "file": "llama-perplexity-impl.dll",
+          "bytes": 197632,
+          "sha256": "6f5a9523cd4848a96fc4bf4a4c5e8420066fca74433fb7de4e58a67591526d7e"
+        },
+        {
+          "file": "llama-perplexity.exe",
+          "bytes": 9216,
+          "sha256": "8d87d3adccb82c968dd7d76425175be92e47c2c2e8069183dc5e629157c4ebfa"
+        },
+        {
+          "file": "llama-quantize-impl.dll",
+          "bytes": 137216,
+          "sha256": "139799685969d1f5170152f1938dc011ba023b9328019df14de5e7a46dcbee61"
+        },
+        {
+          "file": "llama-quantize.exe",
+          "bytes": 9216,
+          "sha256": "9390368a8841ca395aea6d3c81429eb1e49117586d6b8570df99503e69ec990f"
+        },
+        {
+          "file": "llama-qwen2vl-cli.exe",
+          "bytes": 27136,
+          "sha256": "fd432ee19d96f5cd039486f248f4f9dcb6bcf75fa830189e3e9416397f1d8e27"
+        },
+        {
+          "file": "llama-results.exe",
+          "bytes": 46592,
+          "sha256": "c4ede47d1fddd8632f240af5a856614440c732444c0893c2749af08c7e3a4585"
+        },
+        {
+          "file": "llama-server-impl.dll",
+          "bytes": 9231872,
+          "sha256": "ff4efb5192f1d6fb4836ccd756eb6009dac415efb1e11b2910d77d930c0f8a5d"
+        },
+        {
+          "file": "llama-server.exe",
+          "bytes": 9216,
+          "sha256": "7b36a3bc3a24e552d0fcc18441893bc198abaeb0fa77d653241d762077c995c6"
+        },
+        {
+          "file": "llama-tokenize.exe",
+          "bytes": 58880,
+          "sha256": "6a292af4950306a1f3d99d5a3c2a22b5561293abc466f98e2720cfc6383ef758"
+        },
+        {
+          "file": "llama-tts.exe",
+          "bytes": 41984,
+          "sha256": "a4ad0377877d63210d176b80d987b33685b03a4810a2342c76116b35a65e12c3"
+        },
+        {
+          "file": "llama.dll",
+          "bytes": 3382784,
+          "sha256": "cc645bad77197888c13830ebf426b9ede2cc5bc31c7bb6ee8a176001064ea212"
+        },
+        {
+          "file": "llama.exe",
+          "bytes": 104448,
+          "sha256": "9dbd9f1acb8303bc1c38300fb8b1559c86d45d355db1a581287cb313ad13b766"
+        },
+        {
+          "file": "mtmd.dll",
+          "bytes": 1817600,
+          "sha256": "2ca5559115ffc815f61cbaa93b3931397c491f1868ab5ca02905dd8d1fd2c35f"
+        }
+      ],
+      "vulkan": [
+        {
+          "file": "ggml-base.dll",
+          "bytes": 803840,
+          "sha256": "59421404524314e61eb9a8a607849e5cc88a7de0e99062edf57da1dd474c3fb0"
+        },
+        {
+          "file": "ggml-cpu-alderlake.dll",
+          "bytes": 1435136,
+          "sha256": "c689aec97dc05527e479eba0214b2d744b1697cfd742b5afad2f2185fb8052e7"
+        },
+        {
+          "file": "ggml-cpu-cannonlake.dll",
+          "bytes": 1614848,
+          "sha256": "2ad0228a18fc7b0bab3e64086b8155ec82dbfde44f03f0cceba27dc15b63ffc8"
+        },
+        {
+          "file": "ggml-cpu-cascadelake.dll",
+          "bytes": 1599488,
+          "sha256": "b1ec3acac3d957cf7adc131c68d68f0bb67a8be70606fa07325b0c1a91ce71fc"
+        },
+        {
+          "file": "ggml-cpu-cooperlake.dll",
+          "bytes": 1609216,
+          "sha256": "2a78bb638a58632b4b6eb0b2df67cb5103ef045016049b5ba358b47395145421"
+        },
+        {
+          "file": "ggml-cpu-haswell.dll",
+          "bytes": 1439744,
+          "sha256": "518e2b9662621f0d0fbf8636b63c19a30123c66f1c7f655a52e7eb819bbaa5f6"
+        },
+        {
+          "file": "ggml-cpu-icelake.dll",
+          "bytes": 1606656,
+          "sha256": "27883fc33ab148cb637400de6ff837b8ea1cc3a82bdc89ddade193bfac4d9424"
+        },
+        {
+          "file": "ggml-cpu-ivybridge.dll",
+          "bytes": 1315328,
+          "sha256": "7ea7e8a746f7281935e6a4dd472a9c3e82a66e2030f6ca39bc677dcc08e84b81"
+        },
+        {
+          "file": "ggml-cpu-piledriver.dll",
+          "bytes": 1308160,
+          "sha256": "3c80ffa6f8a17225461a59195862ccfc917e3069351676a42ea7efe84220d739"
+        },
+        {
+          "file": "ggml-cpu-sandybridge.dll",
+          "bytes": 1290240,
+          "sha256": "f257b6d890db00b3dd499026aae81d8742e1dd35960e17c8886f97d1552c1c10"
+        },
+        {
+          "file": "ggml-cpu-sapphirerapids.dll",
+          "bytes": 1886208,
+          "sha256": "cd69408acfc7f7c47b01f9beb0429544083f8ba46aeb40e79793574c5a089538"
+        },
+        {
+          "file": "ggml-cpu-skylakex.dll",
+          "bytes": 1608704,
+          "sha256": "a7ace34265a619eac6ff6f29c0139cde02dff41af3052f9376e86c8353262bea"
+        },
+        {
+          "file": "ggml-cpu-sse42.dll",
+          "bytes": 915968,
+          "sha256": "74165def62be2ad4a3123f91b5165cbc8d9762ec19b519dd46cb73197ce8f24d"
+        },
+        {
+          "file": "ggml-cpu-x64.dll",
+          "bytes": 908800,
+          "sha256": "489529191a3f672b736fd3a95ce2a8d708efa1b109c2c4893a9fde4254d33bd0"
+        },
+        {
+          "file": "ggml-cpu-zen4.dll",
+          "bytes": 1615872,
+          "sha256": "1dc7069506e3df813dfac17b5c68eee6ca272c8958fbb602d90157e9cc890b34"
+        },
+        {
+          "file": "ggml-rpc-server.exe",
+          "bytes": 117248,
+          "sha256": "f767b01f0d3ad08f1d0b0a6918f8a9c692f91d26d4bdd38a0c85884618e0e68b"
+        },
+        {
+          "file": "ggml-rpc.dll",
+          "bytes": 204800,
+          "sha256": "c9017870bc8487717f9176a7e9eb1e8a27a15c506306002e0cc4d862e3408a99"
+        },
+        {
+          "file": "ggml-vulkan.dll",
+          "bytes": 45382656,
+          "sha256": "b462577ffb090454292f4b048034629cde18db392d92e17ed3325bb778f7b356"
+        },
+        {
+          "file": "ggml.dll",
+          "bytes": 79872,
+          "sha256": "8ac613d6224a8b12a012c850f601aeb4eb0056599915731588a8f38956186ad8"
+        },
+        {
+          "file": "libomp.dll",
+          "bytes": 768000,
+          "sha256": "a12116ba72d1d6820407cf30be23da04ce79d6bb8a71a5ee71759c5a1faa6f1c"
+        },
+        {
+          "file": "LICENSE-LLVM-OpenMP",
+          "bytes": 19741,
+          "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4"
+        },
+        {
+          "file": "llama-batched-bench-impl.dll",
+          "bytes": 61952,
+          "sha256": "d791b356fd0aae306eef8945debe551b81224a578909a8eaa413134f9ee31c4c"
+        },
+        {
+          "file": "llama-batched-bench.exe",
+          "bytes": 9216,
+          "sha256": "bf6f9d43d61735cebeb20a596b539560285e15a5b1176f05bdef168a6b2d4d32"
+        },
+        {
+          "file": "llama-bench-impl.dll",
+          "bytes": 404480,
+          "sha256": "ebe2cc5f1965891b60131a0d54b5b1a94bb095e2667fc0564b2eb817aa3b91e8"
+        },
+        {
+          "file": "llama-bench.exe",
+          "bytes": 9216,
+          "sha256": "65280d3957ef453cb4e6671cf74d929dc00134dfeed968a965a3edb6e213860f"
+        },
+        {
+          "file": "llama-cli-impl.dll",
+          "bytes": 3317248,
+          "sha256": "a67f60a38202231bd4a855156bb9f90636f2d425f2ebf83547b9d7880c22cdc9"
+        },
+        {
+          "file": "llama-cli.exe",
+          "bytes": 9216,
+          "sha256": "eb92850155db1bb322fa86d2bac74bdf5222bdeb9ccc87ccc311785340a42626"
+        },
+        {
+          "file": "llama-common.dll",
+          "bytes": 7976448,
+          "sha256": "81b3dc7a627983fce17a3d00a8b6b081e778fb7d7f9a2efd5538b83c26b92464"
+        },
+        {
+          "file": "llama-completion-impl.dll",
+          "bytes": 140288,
+          "sha256": "db3fa86b3e451ebd559987776accfc23aa2702dd28c540828c6dff154a1ca96c"
+        },
+        {
+          "file": "llama-completion.exe",
+          "bytes": 9216,
+          "sha256": "4aae81ce23ba027daaee5de115fc18b274a92bad3f0faeffa70eba93c6d68216"
+        },
+        {
+          "file": "llama-fit-params-impl.dll",
+          "bytes": 43008,
+          "sha256": "19b83f0f6615e703065670493063b0209c5cee7c606af2a17f4ba29d7a8642e6"
+        },
+        {
+          "file": "llama-fit-params.exe",
+          "bytes": 9216,
+          "sha256": "d2c4a73a56fc1311abc94eff3e15f1f837b159901eb7d87688f5686cd374bc84"
+        },
+        {
+          "file": "llama-gemma3-cli.exe",
+          "bytes": 27136,
+          "sha256": "fd432ee19d96f5cd039486f248f4f9dcb6bcf75fa830189e3e9416397f1d8e27"
+        },
+        {
+          "file": "llama-gguf-split.exe",
+          "bytes": 60416,
+          "sha256": "9ab3fe80dda5755ba0f52a76a6f5ce720548c029ac8524dd2fe913eb09ec7f0b"
+        },
+        {
+          "file": "llama-imatrix.exe",
+          "bytes": 252416,
+          "sha256": "35734b8753230900e99dc812de8b465818991d2699239809df9167787b7b7afe"
+        },
+        {
+          "file": "llama-llava-cli.exe",
+          "bytes": 27136,
+          "sha256": "fd432ee19d96f5cd039486f248f4f9dcb6bcf75fa830189e3e9416397f1d8e27"
+        },
+        {
+          "file": "llama-minicpmv-cli.exe",
+          "bytes": 27136,
+          "sha256": "fd432ee19d96f5cd039486f248f4f9dcb6bcf75fa830189e3e9416397f1d8e27"
+        },
+        {
+          "file": "llama-mtmd-cli.exe",
+          "bytes": 92672,
+          "sha256": "74fbdd6e892c5c6b34392503d6ecbb30c52e5f1bd137f9fcf3b44955cd5e04ba"
+        },
+        {
+          "file": "llama-mtmd-debug.exe",
+          "bytes": 55808,
+          "sha256": "6368372cdeb7ea2416cfa7ad8bc14897044f5d7a96cd2527d3f55a49f917440e"
+        },
+        {
+          "file": "llama-perplexity-impl.dll",
+          "bytes": 197632,
+          "sha256": "6f5a9523cd4848a96fc4bf4a4c5e8420066fca74433fb7de4e58a67591526d7e"
+        },
+        {
+          "file": "llama-perplexity.exe",
+          "bytes": 9216,
+          "sha256": "8d87d3adccb82c968dd7d76425175be92e47c2c2e8069183dc5e629157c4ebfa"
+        },
+        {
+          "file": "llama-quantize-impl.dll",
+          "bytes": 137216,
+          "sha256": "139799685969d1f5170152f1938dc011ba023b9328019df14de5e7a46dcbee61"
+        },
+        {
+          "file": "llama-quantize.exe",
+          "bytes": 9216,
+          "sha256": "9390368a8841ca395aea6d3c81429eb1e49117586d6b8570df99503e69ec990f"
+        },
+        {
+          "file": "llama-qwen2vl-cli.exe",
+          "bytes": 27136,
+          "sha256": "fd432ee19d96f5cd039486f248f4f9dcb6bcf75fa830189e3e9416397f1d8e27"
+        },
+        {
+          "file": "llama-results.exe",
+          "bytes": 46592,
+          "sha256": "c4ede47d1fddd8632f240af5a856614440c732444c0893c2749af08c7e3a4585"
+        },
+        {
+          "file": "llama-server-impl.dll",
+          "bytes": 9231872,
+          "sha256": "ff4efb5192f1d6fb4836ccd756eb6009dac415efb1e11b2910d77d930c0f8a5d"
+        },
+        {
+          "file": "llama-server.exe",
+          "bytes": 9216,
+          "sha256": "7b36a3bc3a24e552d0fcc18441893bc198abaeb0fa77d653241d762077c995c6"
+        },
+        {
+          "file": "llama-tokenize.exe",
+          "bytes": 58880,
+          "sha256": "6a292af4950306a1f3d99d5a3c2a22b5561293abc466f98e2720cfc6383ef758"
+        },
+        {
+          "file": "llama-tts.exe",
+          "bytes": 41984,
+          "sha256": "a4ad0377877d63210d176b80d987b33685b03a4810a2342c76116b35a65e12c3"
+        },
+        {
+          "file": "llama.dll",
+          "bytes": 3382784,
+          "sha256": "cc645bad77197888c13830ebf426b9ede2cc5bc31c7bb6ee8a176001064ea212"
+        },
+        {
+          "file": "llama.exe",
+          "bytes": 104448,
+          "sha256": "9dbd9f1acb8303bc1c38300fb8b1559c86d45d355db1a581287cb313ad13b766"
+        },
+        {
+          "file": "mtmd.dll",
+          "bytes": 1817600,
+          "sha256": "2ca5559115ffc815f61cbaa93b3931397c491f1868ab5ca02905dd8d1fd2c35f"
+        }
+      ]
+    },
+    "b12774": {
+      "cpu": [
+        {
+          "file": "ggml-base.dll",
+          "bytes": 849920,
+          "sha256": "3a8cfdb34d404cb2ec844a184e857b60336de407ca018ec37b3c10882eb59a67"
+        },
+        {
+          "file": "ggml-cpu-alderlake.dll",
+          "bytes": 1502720,
+          "sha256": "2246b3d61947cc77fc8c053bcd0015dfff39d1ebb38b9c7a75c40caec666fb53"
+        },
+        {
+          "file": "ggml-cpu-cannonlake.dll",
+          "bytes": 1737728,
+          "sha256": "ef40121189b72020aec77e67a2388fec76088a9068b2ff2de0ac3ea2c06f2661"
+        },
+        {
+          "file": "ggml-cpu-cascadelake.dll",
+          "bytes": 1706496,
+          "sha256": "581897158c338521d2d685c37f2fd194c6074eb444fc50b20f1f6527b0045a5d"
+        },
+        {
+          "file": "ggml-cpu-cooperlake.dll",
+          "bytes": 1715712,
+          "sha256": "4f7f463c14f1ca6d16e8c6a2b2f957809b9e4be37c005918b2d97a3fb196111d"
+        },
+        {
+          "file": "ggml-cpu-haswell.dll",
+          "bytes": 1508352,
+          "sha256": "f06fd1895b6b0af11fc0112f4d690aa317826261202d6aa891f17c6720e61c8e"
+        },
+        {
+          "file": "ggml-cpu-icelake.dll",
+          "bytes": 1715200,
+          "sha256": "b0ea1fb51cce3cdc3c370109ee23c485e256b77f8326c7b8d29fc6c51cb3871a"
+        },
+        {
+          "file": "ggml-cpu-ivybridge.dll",
+          "bytes": 1376768,
+          "sha256": "a1b2e99f4ee0c4028d29c7ae9e08773f5a5402a064f03fc503a143f8e38ea8aa"
+        },
+        {
+          "file": "ggml-cpu-piledriver.dll",
+          "bytes": 1371136,
+          "sha256": "7a8191c82bd64fe1bcd0cc95675ba6af7094f07de07eb55192805515fedc5b0a"
+        },
+        {
+          "file": "ggml-cpu-sandybridge.dll",
+          "bytes": 1346048,
+          "sha256": "a0fefbd9bb2ef138075bc012f5dd6c88fbe820898636b1fc14f1aca3bbe7ee03"
+        },
+        {
+          "file": "ggml-cpu-sapphirerapids.dll",
+          "bytes": 1994752,
+          "sha256": "dd4947f2c500038444de4e2d202c3d54a9f10bbc3ca662351082cf910c3e4d19"
+        },
+        {
+          "file": "ggml-cpu-skylakex.dll",
+          "bytes": 1729024,
+          "sha256": "13d486e0a15fd3d7523914435809595b9f808f6e188456e612874e2f40b037fd"
+        },
+        {
+          "file": "ggml-cpu-sse42.dll",
+          "bytes": 968704,
+          "sha256": "fe3ac0798aa2ffa711fc2ef5b62f2fdd701cf0a53f76df58b61c2bd7abffd9ca"
+        },
+        {
+          "file": "ggml-cpu-x64.dll",
+          "bytes": 961536,
+          "sha256": "9f2c6a8b87f24f03bbde96a50cbe6587e91752614b171ca505d6c7f92c06aba3"
+        },
+        {
+          "file": "ggml-cpu-zen4.dll",
+          "bytes": 1724416,
+          "sha256": "85e8f1b7aff02fbfece3eea7cfa14ea076ff2862fd4805fee4eeb6b784a3f665"
+        },
+        {
+          "file": "ggml-rpc-server.exe",
+          "bytes": 121344,
+          "sha256": "23a4b50c3e5c84a31318d01df6b3793b2fe51ab2ea62ced5274928a40c9322ef"
+        },
+        {
+          "file": "ggml-rpc.dll",
+          "bytes": 239104,
+          "sha256": "437ad313a9a51d5c12521d50de7283482933963789dbac9ae71185ce56f5604f"
+        },
+        {
+          "file": "ggml.dll",
+          "bytes": 78848,
+          "sha256": "3def3e6741d886efd04c541f27549000517f43ea27e87bd6dba4618d8c094657"
+        },
+        {
+          "file": "libomp.dll",
+          "bytes": 856064,
+          "sha256": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40"
+        },
+        {
+          "file": "LICENSE-LLVM-OpenMP",
+          "bytes": 19741,
+          "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4"
+        },
+        {
+          "file": "llama-batched-bench-impl.dll",
+          "bytes": 62464,
+          "sha256": "0af7000d21c242065093497c85e04ea3a088092a9f3c4a9cdbd916c83ab37e7c"
+        },
+        {
+          "file": "llama-batched-bench.exe",
+          "bytes": 10240,
+          "sha256": "8583eaaa8bedfc8eadda259e971e2737e2bf485fb7ca4510e38bde01628c0353"
+        },
+        {
+          "file": "llama-bench-impl.dll",
+          "bytes": 408576,
+          "sha256": "890ce3ef4c2eb6bc018729fd2eff5272d653a37727aa67bcb1a19fa1b9021ff4"
+        },
+        {
+          "file": "llama-bench.exe",
+          "bytes": 9728,
+          "sha256": "cbe4386f02c0991843305f89dcf8f10dfd91b413b6e5a5e8715b5b6634ef6073"
+        },
+        {
+          "file": "llama-cli-impl.dll",
+          "bytes": 3417088,
+          "sha256": "cd5f4a9c9b0942c132158e7412d4b48f1b984f9e12117adddaa70061d909ca26"
+        },
+        {
+          "file": "llama-cli.exe",
+          "bytes": 9728,
+          "sha256": "dde0681a0a8ff551bd4f53cd49a29cd246a9814d8fbc8fcfcd16d4a75c30fd8f"
+        },
+        {
+          "file": "llama-common.dll",
+          "bytes": 8748032,
+          "sha256": "842187e84dd1dbf1c6c810b4f61807cd23c006dcc6fe2761b9059237cd841599"
+        },
+        {
+          "file": "llama-completion-impl.dll",
+          "bytes": 142848,
+          "sha256": "368bcc6f62fdf858f21975e5404c17c36e2c07fb5d375294239518ed73eb2e71"
+        },
+        {
+          "file": "llama-completion.exe",
+          "bytes": 10240,
+          "sha256": "b0a1ff649af9e4b8ccaf08efc2ef76588449edbc14dce469b342870a525a582c"
+        },
+        {
+          "file": "llama-connect.exe",
+          "bytes": 11473920,
+          "sha256": "9f2bdd778f96971995a80add8d6b2478c156f799933337a19dbf80cdaad21b1d"
+        },
+        {
+          "file": "llama-fit-params-impl.dll",
+          "bytes": 48128,
+          "sha256": "df5344947e58da8c01a7dbff29fa039d12dc6e525b39bbe33d7fc6ecaf2fbe8e"
+        },
+        {
+          "file": "llama-fit-params.exe",
+          "bytes": 10240,
+          "sha256": "defd6279dd6733e12ce45446f9a436362ef6be3376c67a4fbe1fa47758deb27c"
+        },
+        {
+          "file": "llama-gemma3-cli.exe",
+          "bytes": 27648,
+          "sha256": "9f554ff6bef1253187cb5be8c2528fb87162342d477900130a08063491469f56"
+        },
+        {
+          "file": "llama-gguf-split.exe",
+          "bytes": 61952,
+          "sha256": "ca1669937300bfb166be8ac89803f6ab1c7e5e6cc8307c2f6533d52ee5e7be89"
+        },
+        {
+          "file": "llama-imatrix.exe",
+          "bytes": 256000,
+          "sha256": "510932d629375f04ebceebe7b098a5a4f908af93a4128219fbd9e219d785529c"
+        },
+        {
+          "file": "llama-llava-cli.exe",
+          "bytes": 27648,
+          "sha256": "9f554ff6bef1253187cb5be8c2528fb87162342d477900130a08063491469f56"
+        },
+        {
+          "file": "llama-minicpmv-cli.exe",
+          "bytes": 27648,
+          "sha256": "9f554ff6bef1253187cb5be8c2528fb87162342d477900130a08063491469f56"
+        },
+        {
+          "file": "llama-mtmd-cli.exe",
+          "bytes": 98304,
+          "sha256": "817a0936818f28997e6834310adcd7f40f76cbbf58af90aa8732dbfd9e0491c8"
+        },
+        {
+          "file": "llama-mtmd-debug.exe",
+          "bytes": 57344,
+          "sha256": "8dfd00a272d0ad86266ae70bf13d665eb04b7693ae5628302ec1082511ae5111"
+        },
+        {
+          "file": "llama-perplexity-impl.dll",
+          "bytes": 198656,
+          "sha256": "a6d49be3e79da5e17b9d0c661db9f3a3190d7c3e07acf8f6a24f5df5ea66fdd5"
+        },
+        {
+          "file": "llama-perplexity.exe",
+          "bytes": 10240,
+          "sha256": "86ca03a5e332749b5f697a759d96b528ece04f1ef89fa2c97b38842a52ed339f"
+        },
+        {
+          "file": "llama-quantize-impl.dll",
+          "bytes": 166912,
+          "sha256": "c21f09d0117471991e36d66a4248580fae7a8911f45ce9bf7fd8b362f570ff0d"
+        },
+        {
+          "file": "llama-quantize.exe",
+          "bytes": 10240,
+          "sha256": "a8393eb1b29810c1e89e401312ea2e8ed012ee3fff8f69f81d8b7874495252fa"
+        },
+        {
+          "file": "llama-qwen2vl-cli.exe",
+          "bytes": 27648,
+          "sha256": "9f554ff6bef1253187cb5be8c2528fb87162342d477900130a08063491469f56"
+        },
+        {
+          "file": "llama-results.exe",
+          "bytes": 48128,
+          "sha256": "90d907205bc52a304fc72759f4f10b6b17048d9104f4fde6ecc9c4af40be16cd"
+        },
+        {
+          "file": "llama-server-impl.dll",
+          "bytes": 9923584,
+          "sha256": "db162747c9b0936f41a8d907e7ef6020b7431c5b0cff779754a0125f62719dd9"
+        },
+        {
+          "file": "llama-server.exe",
+          "bytes": 10240,
+          "sha256": "e5c47db6b4fe11fab4892da887d77afe358e1b3f90f0425307972d4711ab6da3"
+        },
+        {
+          "file": "llama-tokenize.exe",
+          "bytes": 60416,
+          "sha256": "87b070ba05386fb09cd2d7b874a22e92a0ddfb36143018f02ecc8f97b3972da3"
+        },
+        {
+          "file": "llama-tts.exe",
+          "bytes": 49664,
+          "sha256": "783d598e93545ce5f718557585072a9968605511ac15376c9d49f11a236c20bd"
+        },
+        {
+          "file": "llama.dll",
+          "bytes": 4271104,
+          "sha256": "99cce170a625d228983c3fa7fc3429ffc41779c3f8839883611a5d57d27531bb"
+        },
+        {
+          "file": "llama.exe",
+          "bytes": 105984,
+          "sha256": "02c587575efa1b4275c507440a98f53e117acd80d8da1fbfa4fc53693c4b47d6"
+        },
+        {
+          "file": "mtmd.dll",
+          "bytes": 3052032,
+          "sha256": "c03b6d1fc850d9a345cb4e554aaac2dc1b4cdc05ac1f819e07dac473a93aa70e"
+        }
+      ],
+      "vulkan": [
+        {
+          "file": "ggml-base.dll",
+          "bytes": 849920,
+          "sha256": "3a8cfdb34d404cb2ec844a184e857b60336de407ca018ec37b3c10882eb59a67"
+        },
+        {
+          "file": "ggml-cpu-alderlake.dll",
+          "bytes": 1502720,
+          "sha256": "2246b3d61947cc77fc8c053bcd0015dfff39d1ebb38b9c7a75c40caec666fb53"
+        },
+        {
+          "file": "ggml-cpu-cannonlake.dll",
+          "bytes": 1737728,
+          "sha256": "ef40121189b72020aec77e67a2388fec76088a9068b2ff2de0ac3ea2c06f2661"
+        },
+        {
+          "file": "ggml-cpu-cascadelake.dll",
+          "bytes": 1706496,
+          "sha256": "581897158c338521d2d685c37f2fd194c6074eb444fc50b20f1f6527b0045a5d"
+        },
+        {
+          "file": "ggml-cpu-cooperlake.dll",
+          "bytes": 1715712,
+          "sha256": "4f7f463c14f1ca6d16e8c6a2b2f957809b9e4be37c005918b2d97a3fb196111d"
+        },
+        {
+          "file": "ggml-cpu-haswell.dll",
+          "bytes": 1508352,
+          "sha256": "f06fd1895b6b0af11fc0112f4d690aa317826261202d6aa891f17c6720e61c8e"
+        },
+        {
+          "file": "ggml-cpu-icelake.dll",
+          "bytes": 1715200,
+          "sha256": "b0ea1fb51cce3cdc3c370109ee23c485e256b77f8326c7b8d29fc6c51cb3871a"
+        },
+        {
+          "file": "ggml-cpu-ivybridge.dll",
+          "bytes": 1376768,
+          "sha256": "a1b2e99f4ee0c4028d29c7ae9e08773f5a5402a064f03fc503a143f8e38ea8aa"
+        },
+        {
+          "file": "ggml-cpu-piledriver.dll",
+          "bytes": 1371136,
+          "sha256": "7a8191c82bd64fe1bcd0cc95675ba6af7094f07de07eb55192805515fedc5b0a"
+        },
+        {
+          "file": "ggml-cpu-sandybridge.dll",
+          "bytes": 1346048,
+          "sha256": "a0fefbd9bb2ef138075bc012f5dd6c88fbe820898636b1fc14f1aca3bbe7ee03"
+        },
+        {
+          "file": "ggml-cpu-sapphirerapids.dll",
+          "bytes": 1994752,
+          "sha256": "dd4947f2c500038444de4e2d202c3d54a9f10bbc3ca662351082cf910c3e4d19"
+        },
+        {
+          "file": "ggml-cpu-skylakex.dll",
+          "bytes": 1729024,
+          "sha256": "13d486e0a15fd3d7523914435809595b9f808f6e188456e612874e2f40b037fd"
+        },
+        {
+          "file": "ggml-cpu-sse42.dll",
+          "bytes": 968704,
+          "sha256": "fe3ac0798aa2ffa711fc2ef5b62f2fdd701cf0a53f76df58b61c2bd7abffd9ca"
+        },
+        {
+          "file": "ggml-cpu-x64.dll",
+          "bytes": 961536,
+          "sha256": "9f2c6a8b87f24f03bbde96a50cbe6587e91752614b171ca505d6c7f92c06aba3"
+        },
+        {
+          "file": "ggml-cpu-zen4.dll",
+          "bytes": 1724416,
+          "sha256": "85e8f1b7aff02fbfece3eea7cfa14ea076ff2862fd4805fee4eeb6b784a3f665"
+        },
+        {
+          "file": "ggml-rpc-server.exe",
+          "bytes": 121344,
+          "sha256": "23a4b50c3e5c84a31318d01df6b3793b2fe51ab2ea62ced5274928a40c9322ef"
+        },
+        {
+          "file": "ggml-rpc.dll",
+          "bytes": 239104,
+          "sha256": "437ad313a9a51d5c12521d50de7283482933963789dbac9ae71185ce56f5604f"
+        },
+        {
+          "file": "ggml-vulkan.dll",
+          "bytes": 44961280,
+          "sha256": "23d10ae741b1308edef82cf09129ce1591d661949b007014c2f8c83644e90597"
+        },
+        {
+          "file": "ggml.dll",
+          "bytes": 78848,
+          "sha256": "3def3e6741d886efd04c541f27549000517f43ea27e87bd6dba4618d8c094657"
+        },
+        {
+          "file": "libomp.dll",
+          "bytes": 856064,
+          "sha256": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40"
+        },
+        {
+          "file": "LICENSE-LLVM-OpenMP",
+          "bytes": 19741,
+          "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4"
+        },
+        {
+          "file": "llama-batched-bench-impl.dll",
+          "bytes": 62464,
+          "sha256": "0af7000d21c242065093497c85e04ea3a088092a9f3c4a9cdbd916c83ab37e7c"
+        },
+        {
+          "file": "llama-batched-bench.exe",
+          "bytes": 10240,
+          "sha256": "8583eaaa8bedfc8eadda259e971e2737e2bf485fb7ca4510e38bde01628c0353"
+        },
+        {
+          "file": "llama-bench-impl.dll",
+          "bytes": 408576,
+          "sha256": "890ce3ef4c2eb6bc018729fd2eff5272d653a37727aa67bcb1a19fa1b9021ff4"
+        },
+        {
+          "file": "llama-bench.exe",
+          "bytes": 9728,
+          "sha256": "cbe4386f02c0991843305f89dcf8f10dfd91b413b6e5a5e8715b5b6634ef6073"
+        },
+        {
+          "file": "llama-cli-impl.dll",
+          "bytes": 3417088,
+          "sha256": "cd5f4a9c9b0942c132158e7412d4b48f1b984f9e12117adddaa70061d909ca26"
+        },
+        {
+          "file": "llama-cli.exe",
+          "bytes": 9728,
+          "sha256": "dde0681a0a8ff551bd4f53cd49a29cd246a9814d8fbc8fcfcd16d4a75c30fd8f"
+        },
+        {
+          "file": "llama-common.dll",
+          "bytes": 8748032,
+          "sha256": "842187e84dd1dbf1c6c810b4f61807cd23c006dcc6fe2761b9059237cd841599"
+        },
+        {
+          "file": "llama-completion-impl.dll",
+          "bytes": 142848,
+          "sha256": "368bcc6f62fdf858f21975e5404c17c36e2c07fb5d375294239518ed73eb2e71"
+        },
+        {
+          "file": "llama-completion.exe",
+          "bytes": 10240,
+          "sha256": "b0a1ff649af9e4b8ccaf08efc2ef76588449edbc14dce469b342870a525a582c"
+        },
+        {
+          "file": "llama-connect.exe",
+          "bytes": 11473920,
+          "sha256": "9f2bdd778f96971995a80add8d6b2478c156f799933337a19dbf80cdaad21b1d"
+        },
+        {
+          "file": "llama-fit-params-impl.dll",
+          "bytes": 48128,
+          "sha256": "df5344947e58da8c01a7dbff29fa039d12dc6e525b39bbe33d7fc6ecaf2fbe8e"
+        },
+        {
+          "file": "llama-fit-params.exe",
+          "bytes": 10240,
+          "sha256": "defd6279dd6733e12ce45446f9a436362ef6be3376c67a4fbe1fa47758deb27c"
+        },
+        {
+          "file": "llama-gemma3-cli.exe",
+          "bytes": 27648,
+          "sha256": "9f554ff6bef1253187cb5be8c2528fb87162342d477900130a08063491469f56"
+        },
+        {
+          "file": "llama-gguf-split.exe",
+          "bytes": 61952,
+          "sha256": "ca1669937300bfb166be8ac89803f6ab1c7e5e6cc8307c2f6533d52ee5e7be89"
+        },
+        {
+          "file": "llama-imatrix.exe",
+          "bytes": 256000,
+          "sha256": "510932d629375f04ebceebe7b098a5a4f908af93a4128219fbd9e219d785529c"
+        },
+        {
+          "file": "llama-llava-cli.exe",
+          "bytes": 27648,
+          "sha256": "9f554ff6bef1253187cb5be8c2528fb87162342d477900130a08063491469f56"
+        },
+        {
+          "file": "llama-minicpmv-cli.exe",
+          "bytes": 27648,
+          "sha256": "9f554ff6bef1253187cb5be8c2528fb87162342d477900130a08063491469f56"
+        },
+        {
+          "file": "llama-mtmd-cli.exe",
+          "bytes": 98304,
+          "sha256": "817a0936818f28997e6834310adcd7f40f76cbbf58af90aa8732dbfd9e0491c8"
+        },
+        {
+          "file": "llama-mtmd-debug.exe",
+          "bytes": 57344,
+          "sha256": "8dfd00a272d0ad86266ae70bf13d665eb04b7693ae5628302ec1082511ae5111"
+        },
+        {
+          "file": "llama-perplexity-impl.dll",
+          "bytes": 198656,
+          "sha256": "a6d49be3e79da5e17b9d0c661db9f3a3190d7c3e07acf8f6a24f5df5ea66fdd5"
+        },
+        {
+          "file": "llama-perplexity.exe",
+          "bytes": 10240,
+          "sha256": "86ca03a5e332749b5f697a759d96b528ece04f1ef89fa2c97b38842a52ed339f"
+        },
+        {
+          "file": "llama-quantize-impl.dll",
+          "bytes": 166912,
+          "sha256": "c21f09d0117471991e36d66a4248580fae7a8911f45ce9bf7fd8b362f570ff0d"
+        },
+        {
+          "file": "llama-quantize.exe",
+          "bytes": 10240,
+          "sha256": "a8393eb1b29810c1e89e401312ea2e8ed012ee3fff8f69f81d8b7874495252fa"
+        },
+        {
+          "file": "llama-qwen2vl-cli.exe",
+          "bytes": 27648,
+          "sha256": "9f554ff6bef1253187cb5be8c2528fb87162342d477900130a08063491469f56"
+        },
+        {
+          "file": "llama-results.exe",
+          "bytes": 48128,
+          "sha256": "90d907205bc52a304fc72759f4f10b6b17048d9104f4fde6ecc9c4af40be16cd"
+        },
+        {
+          "file": "llama-server-impl.dll",
+          "bytes": 9923584,
+          "sha256": "db162747c9b0936f41a8d907e7ef6020b7431c5b0cff779754a0125f62719dd9"
+        },
+        {
+          "file": "llama-server.exe",
+          "bytes": 10240,
+          "sha256": "e5c47db6b4fe11fab4892da887d77afe358e1b3f90f0425307972d4711ab6da3"
+        },
+        {
+          "file": "llama-tokenize.exe",
+          "bytes": 60416,
+          "sha256": "87b070ba05386fb09cd2d7b874a22e92a0ddfb36143018f02ecc8f97b3972da3"
+        },
+        {
+          "file": "llama-tts.exe",
+          "bytes": 49664,
+          "sha256": "783d598e93545ce5f718557585072a9968605511ac15376c9d49f11a236c20bd"
+        },
+        {
+          "file": "llama.dll",
+          "bytes": 4271104,
+          "sha256": "99cce170a625d228983c3fa7fc3429ffc41779c3f8839883611a5d57d27531bb"
+        },
+        {
+          "file": "llama.exe",
+          "bytes": 105984,
+          "sha256": "02c587575efa1b4275c507440a98f53e117acd80d8da1fbfa4fc53693c4b47d6"
+        },
+        {
+          "file": "mtmd.dll",
+          "bytes": 3052032,
+          "sha256": "c03b6d1fc850d9a345cb4e554aaac2dc1b4cdc05ac1f819e07dac473a93aa70e"
+        }
+      ]
+    }
+  },
+  "assets": {
+    "e4b": {
+      "filename": "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+      "sha256": "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3",
+      "size_bytes": 4215695776,
+      "manifest_sha256": "24274870c78a784792c15c7cd9d335260b4b1634138f6b5a598e3ff187d2dfdf",
+      "repo_id": "unsloth/gemma-4-E4B-it-qat-GGUF",
+      "revision": "8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265"
+    },
+    "e4b_draft": {
+      "filename": "mtp-gemma-4-E4B-it.gguf",
+      "sha256": "423074e537504b4f9ec5eafed5c639fac82c96631626efccacdd3c4039b20605",
+      "size_bytes": 59678016
+    },
+    "gemma26b": {
+      "filename": "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+      "sha256": "a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891",
+      "size_bytes": 14249047104,
+      "manifest_sha256": "5533658c8a3717356065cf267c19852319aec2c4bdff0301f3d0f05e4f35b869",
+      "repo_id": "unsloth/gemma-4-26B-A4B-it-qat-GGUF",
+      "revision": "7b92b5b28818151e8669af2e45e88d6086f490dd"
+    }
+  }
+}

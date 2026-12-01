@@ -1,0 +1,52 @@
+0.00.028.230 I srv  llama_server: initializing ...
+0.00.028.240 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.028.394 I srv  init_listene: The UI is disabled
+0.00.028.396 I srv  init_listene: Use --ui/--no-ui (or deprecated --webui/--no-webui) to enable/disable
+0.00.028.516 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.030.483 I srv    load_model: loading model '<model-dir>\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf'
+0.00.654.628 E llama_init_from_model: failed to initialize the context: Gemma4Assistant requires ctx_other to be set (this warning is normal during memory fitting)
+0.00.744.072 W operator(): failed to measure the memory of the extra model, fitting without it: failed to create llama_context from model
+0.00.951.406 W load: control-looking token:     50 '<|tool_response>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.951.440 W load: control-looking token:    212 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.972.414 W load: '</s>' is a normal token here, removing it from EOG list
+0.02.158.849 W llama_kv_cache: the V embeddings have different sizes across layers and FA is not enabled - padding V cache to 1024
+0.02.163.383 W llama_kv_cache: the V embeddings have different sizes across layers and FA is not enabled - padding V cache to 1024
+0.02.178.395 I cmn          init: llama threadpool init, n_threads = 4
+0.02.237.008 I common_speculative_init_result: loading draft model '<model-dir>\mtp-gemma-4-E4B-it.gguf'
+0.02.497.253 W load: control-looking token:     50 '<|tool_response>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.02.497.293 W load: control-looking token:    212 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.02.528.486 W load: '</s>' is a normal token here, removing it from EOG list
+0.02.565.331 W llama_kv_cache: the V embeddings have different sizes across layers and FA is not enabled - padding V cache to 1024
+0.02.565.337 W llama_kv_cache: layer   3: sharing with layer 41. k = 000001FF0360D080, v = 000001FF03F0D080
+0.02.565.416 W llama_kv_cache: the V embeddings have different sizes across layers and FA is not enabled - padding V cache to 1024
+0.02.565.418 W llama_kv_cache: layer   0: sharing with layer 40. k = 00000200B8081080, v = 00000200B8381080
+0.02.565.419 W llama_kv_cache: layer   1: sharing with layer 40. k = 00000200B8081080, v = 00000200B8381080
+0.02.565.420 W llama_kv_cache: layer   2: sharing with layer 40. k = 00000200B8081080, v = 00000200B8381080
+0.02.629.853 I srv    load_model: initializing, n_slots = 3, n_ctx_slot = 1536, kv_unified = 'false'
+0.02.639.888 I srv  server_run_i: model loaded
+0.02.639.950 I srv  server_on_li: listening on http://127.0.0.1:57507
+0.03.552.661 E llama_state_seq_load_file: error loading sequence state file: failed to open <owned-run>\prefix\intentional-nonexistent.bin: No such file or directory
+0.03.552.701 E srv    send_error: task id = 0, error: Unable to restore slot: No available space in KV cache or invalid slot save file
+0.03.552.728 W srv          stop: cancel task, id_task = 0
+0.03.627.726 I slot load_slot_ch: id  0 | task -1 | restored 2 context checkpoint(s) from '<owned-run>\prefix\d0af38ba4e928591.bin'
+0.03.627.827 I slot load_slot_dr: id  0 | task -1 | restored the draft state (0.010 MiB) from '<owned-run>\prefix\d0af38ba4e928591.bin'
+0.03.631.451 I slot       select: id  0 | task -1 | selected slot by id (0)
+0.03.631.474 I slot launch_slot_: id  0 | task 4 | processing task, is_child = 0
+0.03.932.659 I slot print_timing: id  0 | task 4 | prompt eval time =     114.81 ms /    21 tokens (    5.47 ms per token,   182.91 tokens per second)
+0.03.932.665 I slot print_timing: id  0 | task 4 |        eval time =     186.35 ms /    12 tokens (   16.94 ms per token,    59.03 tokens per second)
+0.03.932.666 I slot print_timing: id  0 | task 4 |       total time =     301.16 ms /    33 tokens
+0.03.932.668 I slot print_timing: id  0 | task 4 |    graphs reused =          3
+0.03.932.669 I slot print_timing: id  0 | task 4 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.03.932.674 I slot print_timing: id  0 | task 4 | draft acceptance = 0.88889 (    8 accepted /     9 generated), mean len =  3.67
+0.03.932.760 I slot      release: id  0 | task 4 | stop processing: n_tokens = 842, truncated = 0
+0.04.004.609 I slot load_slot_ch: id  1 | task -1 | restored 2 context checkpoint(s) from '<owned-run>\prefix\fdf62c22ef2185db.bin'
+0.04.004.758 I slot load_slot_dr: id  1 | task -1 | restored the draft state (0.010 MiB) from '<owned-run>\prefix\fdf62c22ef2185db.bin'
+0.04.008.287 I slot       select: id  1 | task -1 | selected slot by id (1)
+0.04.008.319 I slot launch_slot_: id  1 | task 11 | processing task, is_child = 0
+0.04.369.578 I slot print_timing: id  1 | task 11 | prompt eval time =     103.54 ms /    16 tokens (    6.47 ms per token,   154.53 tokens per second)
+0.04.369.584 I slot print_timing: id  1 | task 11 |        eval time =     252.30 ms /     8 tokens (   36.04 ms per token,    27.74 tokens per second)
+0.04.369.585 I slot print_timing: id  1 | task 11 |       total time =     355.84 ms /    24 tokens
+0.04.369.586 I slot print_timing: id  1 | task 11 |    graphs reused =          6
+0.04.369.586 I slot print_timing: id  1 | task 11 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.04.369.591 I slot print_timing: id  1 | task 11 | draft acceptance = 0.25000 (    3 accepted /    12 generated), mean len =  1.75
+0.04.369.655 I slot      release: id  1 | task 11 | stop processing: n_tokens = 835, truncated = 0

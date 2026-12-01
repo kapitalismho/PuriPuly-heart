@@ -1,0 +1,13 @@
+[
+  {"id":"ko-en","source":"ko","target":"en","channel":"self","text":"민지야, 7번 방으로 와. 3번 방으로 가지 마.","context":[],"expect":"Address Minji, go to room 7, not room 3."},
+  {"id":"en-ko","source":"en","target":"ko","channel":"peer","text":"Alex, take exactly two blue tickets, not three.","context":[],"expect":"Address Alex, exactly two blue tickets, not three; Korean, no narration."},
+  {"id":"ko-en-short","source":"ko","target":"en","channel":"self","text":"아니, 9시야.","context":[],"expect":"Correct the prior assumption: no, it is 9 o'clock."},
+  {"id":"en-ko-short","source":"en","target":"ko","channel":"peer","text":"Not today.","context":[],"expect":"Short Korean negative about today."},
+  {"id":"ko-en-context","source":"ko","target":"en","channel":"self","text":"빨간 거 말고 파란 거!","context":[["self","입구에 상자가 두 개 있어.","There are two boxes at the entrance."],["peer","Which one should I bring?","어떤 걸 가져갈까?"]],"expect":"Blue one, not red; don't output history or invent an action."},
+  {"id":"en-ko-context","source":"en","target":"ko","channel":"peer","text":"Actually, make it 7:15, not 7:50.","context":[["self","미나랑 7시 50분에 만나자.","Let's meet Mina at 7:50."],["peer","I'll tell her after lunch.","점심 먹고 말할게."]],"expect":"Correct time to 7:15, not 7:50; Korean; do not translate the history."},
+  {"id":"ja-en","source":"ja","target":"en","channel":"self","text":"ユナは青い鍵を持っていません。","context":[],"expect":"Yuna does not have the blue key (from #246)."},
+  {"id":"zh-en","source":"zh","target":"en","channel":"self","text":"请告诉安娜：“我不会迟到。”","context":[],"expect":"Ask someone to tell Anna that the present speaker won't be late (from #246)."},
+  {"id":"ko-en-pair","source":"ko","target":"en","channel":"self","text":"알렉스, 2층 엘리베이터에서 기다려. 계단으로 가지 마.","context":[],"expect":"Alex, wait by the second-floor elevator; don't take stairs."},
+  {"id":"en-ko-pair","source":"en","target":"ko","channel":"peer","text":"Mina didn't buy 12 red tickets; she bought 4 blue ones.","context":[],"expect":"Mina bought four blue tickets, not twelve red ones; Korean (adapted from #246)."},
+  {"id":"long-cancel","source":"ko","target":"en","channel":"self","text":"민지야, 먼저 7번 방으로 가. 복도 끝에서 왼쪽으로 돌아. 파란 상자 두 개를 찾되 빨간 상자는 열지 마. 두 번째 상자에 있는 열쇠를 가져와. 3번 방이 아니라 9번 방 앞에서 잠깐 기다려. 알렉스가 오면 표를 네 장만 주고, 다섯 번째 표는 미나한테 남겨 줘. 끝나면 입구로 돌아오고, 엘리베이터 대신 계단으로 와.","context":[],"expect":"Synthetic instructions include room 7, left, two blue boxes, don't open red, second-box key, room 9 not 3, four tickets to Alex, fifth to Mina, return using stairs not elevator."}
+]

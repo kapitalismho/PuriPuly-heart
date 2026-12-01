@@ -1,0 +1,29 @@
+{
+  "track": "cpu",
+  "build": "b11537",
+  "profile": "stock",
+  "utc": "2026-12-01T21:52:03.915077+00:00",
+  "scenario": "preflight",
+  "revisions": {
+    "app": "2c64b3d208b2853f0d0c2142a6253a50b907698d",
+    "metric_source": "c451f1b04a940f8d3e297ca58d13eefc338baee8:experiments/gemma4_26b_qat/windows_metrics.py"
+  },
+  "requests_sha256": "b01b02c82a0952164df8c137fc035f372169b7939e64df44284c1707ca4c02ae",
+  "cycles": [],
+  "preflight": {
+    "physical_total_bytes": 33727868928,
+    "available_bytes": 7657656320,
+    "commit_headroom_bytes": 23273156608,
+    "commit_ceiling_bytes": 70235090944,
+    "required_available_bytes": 7586385920,
+    "required_commit_headroom_bytes": 4147097600,
+    "reference_working_set_bytes": 5841555456,
+    "reference_private_commit_bytes": 3476008960,
+    "reference_dedicated_bytes": 0,
+    "adapter": "luid_0x00000000_0x0000eceb_phys_0",
+    "device_dedicated_total_bytes": 25769803776,
+    "competing_known_runtimes": [],
+    "blockers": []
+  },
+  "status": "admitted_not_started"
+}

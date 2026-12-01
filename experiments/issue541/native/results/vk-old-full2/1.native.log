@@ -1,0 +1,32 @@
+0.00.080.164 I srv  llama_server: initializing ...
+0.00.080.170 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.080.277 I srv  init_listene: The UI is disabled
+0.00.080.278 I srv  init_listene: Use --ui/--no-ui (or deprecated --webui/--no-webui) to enable/disable
+0.00.080.351 W srv  llama_server: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.086.155 I srv    load_model: loading model '<model-dir>\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf'
+0.00.906.139 W load: control-looking token:     50 '<|tool_response>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.906.335 W load: control-looking token:    212 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.925.510 W load: '</s>' is a normal token here, removing it from EOG list
+0.02.149.377 I cmn          init: llama threadpool init, n_threads = 4
+0.02.201.066 I srv    load_model: initializing, n_slots = 3, n_ctx_slot = 1536, kv_unified = 'false'
+0.02.207.335 I srv  llama_server: model loaded
+0.02.207.341 I srv  llama_server: listening on http://127.0.0.1:57425
+0.02.537.223 E llama_state_seq_load_file: error loading sequence state file: failed to open <owned-run>\prefix\intentional-nonexistent.bin: No such file or directory
+0.02.537.266 E srv    send_error: task id = 0, error: Unable to restore slot: No available space in KV cache or invalid slot save file
+0.02.537.285 W srv          stop: cancel task, id_task = 0
+0.02.580.217 I slot load_slot_ch: id  0 | task -1 | restored 2 context checkpoint(s) from '<owned-run>\prefix\d0af38ba4e928591.bin'
+0.02.584.352 I slot get_availabl: id  0 | task -1 | selected slot by id (0)
+0.02.584.371 I slot launch_slot_: id  0 | task 4 | processing task, is_child = 0
+0.02.797.893 I slot print_timing: id  0 | task 4 | prompt eval time =      85.71 ms /    21 tokens (    4.08 ms per token,   245.02 tokens per second)
+0.02.797.898 I slot print_timing: id  0 | task 4 |        eval time =     127.80 ms /    12 tokens (   11.62 ms per token,    86.07 tokens per second)
+0.02.797.899 I slot print_timing: id  0 | task 4 |       total time =     213.50 ms /    33 tokens
+0.02.797.899 I slot print_timing: id  0 | task 4 |    graphs reused =         11
+0.02.797.942 I slot      release: id  0 | task 4 | stop processing: n_tokens = 842, truncated = 0
+0.02.828.354 I slot load_slot_ch: id  1 | task -1 | restored 2 context checkpoint(s) from '<owned-run>\prefix\fdf62c22ef2185db.bin'
+0.02.832.505 I slot get_availabl: id  1 | task -1 | selected slot by id (1)
+0.02.832.524 I slot launch_slot_: id  1 | task 19 | processing task, is_child = 0
+0.02.974.807 I slot print_timing: id  1 | task 19 | prompt eval time =      78.86 ms /    16 tokens (    4.93 ms per token,   202.88 tokens per second)
+0.02.974.812 I slot print_timing: id  1 | task 19 |        eval time =      47.58 ms /     5 tokens (   11.90 ms per token,    84.06 tokens per second)
+0.02.974.813 I slot print_timing: id  1 | task 19 |       total time =     126.45 ms /    21 tokens
+0.02.974.814 I slot print_timing: id  1 | task 19 |    graphs reused =         14
+0.02.974.856 I slot      release: id  1 | task 19 | stop processing: n_tokens = 832, truncated = 0
