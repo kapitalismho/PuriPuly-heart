@@ -1,69 +1,32 @@
 from __future__ import annotations
 
 import argparse
-import ctypes as C
 import hashlib
 import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
-from ctypes import wintypes as W
+from contextlib import contextmanager
 from pathlib import Path
 
 import psutil
+from safety import SafetyRefusal, prelaunch, track_for
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 REVIEWED = "2c64b3d208b2853f0d0c2142a6253a50b907698d"
 SAMPLER = "c451f1b04a940f8d3e297ca58d13eefc338baee8:experiments/gemma4_26b_qat/windows_metrics.py"
-GPU_26B_MARGIN_BYTES = 8_697_308_774 + 512 * 1024**2
 PINS = {
     "b11537": "8e2d31e0eb658d0382d3106a61369dff81f0c080",
     "b12774": "171527522610996f5f0acf12334e185156ca8f44",
 }
-MIB = 1024**2
 MODELS = {"e4b": "managed_gemma", "gemma26b": "managed_gemma_26b"}
-FLOORS = {"e4b": (4608, 6656), "gemma26b": ((16_000_000_000 + MIB - 1) // MIB, 19200)}
-LOW_RAM_MIB = 256
-LOW_COMMIT_MIB = 512
-PRESSURE_SECONDS = 8
-
-
-class SafetyRefusal(RuntimeError):
-    pass
-
-
-class MemoryStatus(C.Structure):
-    _fields_ = [("length", W.DWORD), ("load", W.DWORD)] + [
-        (name, C.c_ulonglong)
-        for name in ("total", "ram", "commit_limit", "commit_headroom", "virtual", "available_virtual", "extended")
-    ]
-
-
-def memory() -> dict:
-    state = MemoryStatus()
-    state.length = C.sizeof(state)
-    if not C.windll.kernel32.GlobalMemoryStatusEx(C.byref(state)):
-        raise C.WinError()
-    return {name: getattr(state, name) for name in ("ram", "total", "commit_limit", "commit_headroom")}
-
-
-def prelaunch(model: str, emit) -> None:
-    known = {"llama-server", "llama-cli", "ollama", "ollama_llama_server", "lm studio", "lms", "koboldcpp", "vllm"}
-    competing = sum(
-        1 for process in psutil.process_iter(("name",))
-        if Path(process.info.get("name") or "").stem.casefold() in known
-    )
-    sample = memory()
-    ram, commit = FLOORS[model]
-    emit("prelaunch", **sample, min_ram_mib=ram, min_commit_mib=commit, competing_named_runtimes=competing)
-    if competing or sample["ram"] < ram * MIB or sample["commit_headroom"] < commit * MIB:
-        raise SafetyRefusal("competing named runtime or insufficient admission headroom")
 
 
 def digest(path: Path) -> str:
@@ -146,6 +109,15 @@ def listening(port: int) -> bool:
         client.settimeout(0.5)
         return client.connect_ex(("127.0.0.1", port)) == 0
 
+@contextmanager
+def owned_scratch(parent):
+    path = Path(tempfile.mkdtemp(prefix="app541-", dir=parent))
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path)
+
+
 
 def controller(args) -> int:
     if os.name != "nt":
@@ -164,13 +136,15 @@ def controller(args) -> int:
         if args.profile == "serial":
             raise ValueError("native Vulkan serial admission is not a managed app profile")
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-        if head != REVIEWED or subprocess.check_output(
-            ["git", "status", "--porcelain", "--untracked-files=all", "--", "src"], cwd=ROOT,
+        source_tree = subprocess.check_output(["git", "rev-parse", f"{REVIEWED}:src"], cwd=ROOT, text=True).strip()
+        if subprocess.run(["git", "diff", "--quiet", REVIEWED, "--", "src"], cwd=ROOT).returncode or subprocess.check_output(
+            ["git", "ls-files", "--others", "--exclude-standard", "--", "src"], cwd=ROOT,
         ):
-            raise RuntimeError("the managed experiment is pinned to the clean reviewed app sources")
-        emit("comparison", app_revision=head, runtime_build=args.build, runtime_commit=PINS[args.build], model=args.model, requested_backend=args.backend, profile=args.profile, overrides=args.edits, dry=args.dry, runner_hashes={path.name: digest(path) for path in (HERE / "run.py", HERE / "host.py")})
+            raise RuntimeError("the managed experiment requires the exact reviewed app source tree")
+        inputs = [HERE / name for name in ("run.py", "host.py", "safety.py")] + [HERE.parent / "limits.py"]
+        emit("comparison", app_revision=REVIEWED, app_source_tree=source_tree, checkout_head=head, runtime_build=args.build, runtime_commit=PINS[args.build], model=args.model, requested_backend=args.backend, profile=args.profile, overrides=args.edits, dry=args.dry, runner_hashes={path.name: digest(path) for path in inputs})
         if not args.dry:
-            prelaunch(args.model, emit)
+            prelaunch(track_for(args.model, args.backend), emit)
         manifest_path = args.manifest.resolve()
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if manifest["schema_version"] != 1:
@@ -181,16 +155,16 @@ def controller(args) -> int:
             raise ValueError("runtime executable does not match the handoff pin")
         corpus = args.corpus.resolve()
         emit("artifacts", corpus_sha256=digest(corpus), executable_sha256=package["sha256"], package_members={p.name: digest(p) for p in sorted(exe.parent.iterdir()) if p.is_file() and p.suffix.lower() in {".exe", ".dll"}})
-        with tempfile.TemporaryDirectory(prefix="app541-", dir=manifest_path.parent) as temp:
-            env = isolate(Path(temp))
+        with owned_scratch(manifest_path.parent) as temp:
+            env = isolate(temp)
             if args.backend == "vulkan" and not args.dry:
                 if not args.adapter or not re.fullmatch(r"luid_0x[0-9a-f]+_0x[0-9a-f]+_phys_\d+", args.adapter):
                     raise SafetyRefusal("Vulkan proof requires a matched WDDM adapter identifier")
-                (Path(temp) / "verified_metrics.py").write_bytes(
+                (temp / "verified_metrics.py").write_bytes(
                     subprocess.check_output(["git", "show", SAMPLER], cwd=ROOT, timeout=15)
                 )
             job = {
-                "root": temp, "evidence": str(evidence), "build": args.build, "backend": args.backend,
+                "root": str(temp), "evidence": str(evidence), "build": args.build, "backend": args.backend,
                 "model": args.model, "profile": args.profile, "edits": args.edits, "executable": package,
                 "models": manifest["models"], "corpus": str(corpus), "dry": args.dry,
                 "adapter": args.adapter,

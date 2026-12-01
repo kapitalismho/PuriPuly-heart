@@ -1,4 +1,6 @@
-# Native result: llama.cpp 1.1 / b12774
+# Initial extended-prompt result: llama.cpp 1.1 / b12774
+
+**Diagnostic cohort, not shipped-default timing or current recommendations.** The initial runner forced `PURIPULY_HEART_PROMPTS_DIR`, which injected language-pair examples even though it pointed at package files. The pinned review of `2c64b3d2..5c26653c` caught this mismatch. Both engines received identical extended inputs within each comparison, so this report remains the record of settings screening, but [the repaired shipped-default cohort](DEFAULT_RESULTS.md) governs recommendations. The original raw records and `requests.json` are unchanged.
 
 Source build `2c64b3d208b2853f0d0c2142a6253a50b907698d`; unchanged managed E4B QAT weights and CPU drafter; Windows 11 26300, Ryzen 7 9800X3D (8C/16T), 31.412 GiB available-to-OS capacity, RX 7900 XTX (24 GiB), Windows display driver `32.0.31041.3013`; observer Python 3.14.10 / psutil 7.2.2 / httpx 0.28.1. The scoped environment inspection found `VK_SDK_PATH` and `VULKAN_SDK` only, no MoE/routing override, `LLAMA_ARG_*`, `GGML_VK_*` or Vulkan layer/driver selector. See [method, limits and reproduction](METHOD.md), [complete package file identities](package-identity.json) and `results/<arm>/` for raw observations. Native results are not application qualification or authorization to adopt.
 

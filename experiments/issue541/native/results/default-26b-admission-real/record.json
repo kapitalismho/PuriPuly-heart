@@ -1,0 +1,10 @@
+{
+  "track": "26b",
+  "build": "b11537",
+  "profile": "stock",
+  "cohort": "default",
+  "scenario": "preflight",
+  "status": "skipped",
+  "reason": "not started: default-admission-real ended veto",
+  "cycles": []
+}

@@ -1,0 +1,510 @@
+{
+  "source_arms": [
+    "default-cpu-quality-seed-old",
+    "default-cpu-quality-seed-new"
+  ],
+  "counts": {
+    "ko-en-short": {
+      "b11537": 4,
+      "b12774": 4
+    },
+    "en-ko-short": {
+      "b11537": 2,
+      "b12774": 2
+    }
+  },
+  "pairs": [
+    {
+      "case": "en-ko-short",
+      "seed": 3,
+      "prompt_sha256": "52d7070180fa8934c38d182721be637e7fddb24c835d0a64166b66cc333f4e65",
+      "b11537": {
+        "text": "오늘은 안 돼.",
+        "flag": false,
+        "wall_ms": 316.74460001522675,
+        "timings": {
+          "cache_n": 708,
+          "prompt_n": 16,
+          "prompt_ms": 132.179,
+          "prompt_per_token_ms": 8.2611875,
+          "prompt_per_second": 121.0479728247301,
+          "predicted_n": 5,
+          "predicted_ms": 179.59,
+          "predicted_per_token_ms": 44.8975,
+          "predicted_per_second": 22.27295506431316,
+          "draft_n": 9,
+          "draft_n_accepted": 1
+        }
+      },
+      "b12774": {
+        "text": "오늘은 안 돼.",
+        "flag": false,
+        "wall_ms": 285.90519999852404,
+        "timings": {
+          "cache_n": 708,
+          "prompt_n": 16,
+          "prompt_ms": 108.225,
+          "prompt_per_token_ms": 6.7640625,
+          "prompt_per_second": 147.84014784014784,
+          "predicted_n": 5,
+          "predicted_ms": 173.237,
+          "predicted_per_token_ms": 43.30925,
+          "predicted_per_second": 23.089755652660806,
+          "draft_n": 9,
+          "draft_n_accepted": 1
+        }
+      }
+    },
+    {
+      "case": "en-ko-short",
+      "seed": 11,
+      "prompt_sha256": "52d7070180fa8934c38d182721be637e7fddb24c835d0a64166b66cc333f4e65",
+      "b11537": {
+        "text": "오늘은 안 돼.",
+        "flag": false,
+        "wall_ms": 253.92800002009608,
+        "timings": {
+          "cache_n": 723,
+          "prompt_n": 1,
+          "prompt_ms": 54.667,
+          "prompt_per_token_ms": 54.667,
+          "prompt_per_second": 18.292571386759835,
+          "predicted_n": 5,
+          "predicted_ms": 181.182,
+          "predicted_per_token_ms": 45.2955,
+          "predicted_per_second": 22.077248291772914,
+          "draft_n": 9,
+          "draft_n_accepted": 1
+        }
+      },
+      "b12774": {
+        "text": "오늘은 안 돼.",
+        "flag": false,
+        "wall_ms": 239.49779997929,
+        "timings": {
+          "cache_n": 723,
+          "prompt_n": 1,
+          "prompt_ms": 51.624,
+          "prompt_per_token_ms": 51.624,
+          "prompt_per_second": 19.37083527041686,
+          "predicted_n": 5,
+          "predicted_ms": 179.736,
+          "predicted_per_token_ms": 44.934,
+          "predicted_per_second": 22.25486268749722,
+          "draft_n": 9,
+          "draft_n_accepted": 1
+        }
+      }
+    },
+    {
+      "case": "en-ko-short",
+      "seed": 23,
+      "prompt_sha256": "52d7070180fa8934c38d182721be637e7fddb24c835d0a64166b66cc333f4e65",
+      "b11537": {
+        "text": "오늘은 안 될 것 같아.",
+        "flag": true,
+        "wall_ms": 298.6770999850705,
+        "timings": {
+          "cache_n": 723,
+          "prompt_n": 1,
+          "prompt_ms": 53.677,
+          "prompt_per_token_ms": 53.677,
+          "prompt_per_second": 18.62995323881737,
+          "predicted_n": 8,
+          "predicted_ms": 240.107,
+          "predicted_per_token_ms": 34.301,
+          "predicted_per_second": 29.153668989242295,
+          "draft_n": 12,
+          "draft_n_accepted": 3
+        }
+      },
+      "b12774": {
+        "text": "오늘은 안 될 것 같아.",
+        "flag": true,
+        "wall_ms": 300.2756999921985,
+        "timings": {
+          "cache_n": 723,
+          "prompt_n": 1,
+          "prompt_ms": 54.567,
+          "prompt_per_token_ms": 54.567,
+          "prompt_per_second": 18.326094525995565,
+          "predicted_n": 8,
+          "predicted_ms": 241.659,
+          "predicted_per_token_ms": 34.52271428571429,
+          "predicted_per_second": 28.966436176595952,
+          "draft_n": 12,
+          "draft_n_accepted": 3
+        }
+      }
+    },
+    {
+      "case": "en-ko-short",
+      "seed": 37,
+      "prompt_sha256": "52d7070180fa8934c38d182721be637e7fddb24c835d0a64166b66cc333f4e65",
+      "b11537": {
+        "text": "오늘은 안 돼.",
+        "flag": false,
+        "wall_ms": 241.51150000398047,
+        "timings": {
+          "cache_n": 723,
+          "prompt_n": 1,
+          "prompt_ms": 55.077,
+          "prompt_per_token_ms": 55.077,
+          "prompt_per_second": 18.156399222906114,
+          "predicted_n": 5,
+          "predicted_ms": 181.712,
+          "predicted_per_token_ms": 45.428,
+          "predicted_per_second": 22.01285550761645,
+          "draft_n": 9,
+          "draft_n_accepted": 1
+        }
+      },
+      "b12774": {
+        "text": "오늘은 안 돼.",
+        "flag": false,
+        "wall_ms": 275.57379999780096,
+        "timings": {
+          "cache_n": 723,
+          "prompt_n": 1,
+          "prompt_ms": 70.353,
+          "prompt_per_token_ms": 70.353,
+          "prompt_per_second": 14.214034938097878,
+          "predicted_n": 5,
+          "predicted_ms": 200.477,
+          "predicted_per_token_ms": 50.11925,
+          "predicted_per_second": 19.952413493817247,
+          "draft_n": 9,
+          "draft_n_accepted": 1
+        }
+      }
+    },
+    {
+      "case": "en-ko-short",
+      "seed": 59,
+      "prompt_sha256": "52d7070180fa8934c38d182721be637e7fddb24c835d0a64166b66cc333f4e65",
+      "b11537": {
+        "text": "오늘은 안 돼요.",
+        "flag": false,
+        "wall_ms": 200.9167000069283,
+        "timings": {
+          "cache_n": 723,
+          "prompt_n": 1,
+          "prompt_ms": 56.069,
+          "prompt_per_token_ms": 56.069,
+          "prompt_per_second": 17.83516738304589,
+          "predicted_n": 5,
+          "predicted_ms": 125.342,
+          "predicted_per_token_ms": 31.3355,
+          "predicted_per_second": 31.912686888672592,
+          "draft_n": 6,
+          "draft_n_accepted": 3
+        }
+      },
+      "b12774": {
+        "text": "오늘은 안 돼요.",
+        "flag": false,
+        "wall_ms": 207.12999999523163,
+        "timings": {
+          "cache_n": 723,
+          "prompt_n": 1,
+          "prompt_ms": 62.376,
+          "prompt_per_token_ms": 62.376,
+          "prompt_per_second": 16.03180710529691,
+          "predicted_n": 5,
+          "predicted_ms": 134.519,
+          "predicted_per_token_ms": 33.62975,
+          "predicted_per_second": 29.73557638697879,
+          "draft_n": 6,
+          "draft_n_accepted": 3
+        }
+      }
+    },
+    {
+      "case": "en-ko-short",
+      "seed": 83,
+      "prompt_sha256": "52d7070180fa8934c38d182721be637e7fddb24c835d0a64166b66cc333f4e65",
+      "b11537": {
+        "text": "오늘은 안 될 것 같아.",
+        "flag": true,
+        "wall_ms": 302.3490000050515,
+        "timings": {
+          "cache_n": 723,
+          "prompt_n": 1,
+          "prompt_ms": 55.404,
+          "prompt_per_token_ms": 55.404,
+          "prompt_per_second": 18.049238322142806,
+          "predicted_n": 8,
+          "predicted_ms": 242.066,
+          "predicted_per_token_ms": 34.58085714285714,
+          "predicted_per_second": 28.91773318020705,
+          "draft_n": 12,
+          "draft_n_accepted": 3
+        }
+      },
+      "b12774": {
+        "text": "오늘은 안 될 것 같아.",
+        "flag": true,
+        "wall_ms": 340.067299985094,
+        "timings": {
+          "cache_n": 723,
+          "prompt_n": 1,
+          "prompt_ms": 62.134,
+          "prompt_per_token_ms": 62.134,
+          "prompt_per_second": 16.094247915794895,
+          "predicted_n": 8,
+          "predicted_ms": 274.106,
+          "predicted_per_token_ms": 39.158,
+          "predicted_per_second": 25.537565759231832,
+          "draft_n": 12,
+          "draft_n_accepted": 3
+        }
+      }
+    },
+    {
+      "case": "ko-en-short",
+      "seed": 3,
+      "prompt_sha256": "5c21f21bca723b3898577fce203e1251a20ad1162de34606c4b8294ba776204e",
+      "b11537": {
+        "text": "No, it's nine.",
+        "flag": true,
+        "wall_ms": 343.97549999994226,
+        "timings": {
+          "cache_n": 688,
+          "prompt_n": 21,
+          "prompt_ms": 150.601,
+          "prompt_per_token_ms": 7.171476190476191,
+          "prompt_per_second": 139.4413051706164,
+          "predicted_n": 8,
+          "predicted_ms": 188.417,
+          "predicted_per_token_ms": 26.916714285714285,
+          "predicted_per_second": 37.15163706035018,
+          "draft_n": 9,
+          "draft_n_accepted": 4
+        }
+      },
+      "b12774": {
+        "text": "No, it's nine.",
+        "flag": true,
+        "wall_ms": 290.6828000268433,
+        "timings": {
+          "cache_n": 688,
+          "prompt_n": 21,
+          "prompt_ms": 110.667,
+          "prompt_per_token_ms": 5.269857142857143,
+          "prompt_per_second": 189.758464582938,
+          "predicted_n": 8,
+          "predicted_ms": 176.042,
+          "predicted_per_token_ms": 25.148857142857143,
+          "predicted_per_second": 39.76323831812863,
+          "draft_n": 9,
+          "draft_n_accepted": 4
+        }
+      }
+    },
+    {
+      "case": "ko-en-short",
+      "seed": 11,
+      "prompt_sha256": "5c21f21bca723b3898577fce203e1251a20ad1162de34606c4b8294ba776204e",
+      "b11537": {
+        "text": "No, it's nine o'clock.",
+        "flag": false,
+        "wall_ms": 309.7641000058502,
+        "timings": {
+          "cache_n": 708,
+          "prompt_n": 1,
+          "prompt_ms": 55.103,
+          "prompt_per_token_ms": 55.103,
+          "prompt_per_second": 18.14783224143876,
+          "predicted_n": 11,
+          "predicted_ms": 238.555,
+          "predicted_per_token_ms": 23.8555,
+          "predicted_per_second": 41.91905430613485,
+          "draft_n": 12,
+          "draft_n_accepted": 6
+        }
+      },
+      "b12774": {
+        "text": "No, it's nine o'clock.",
+        "flag": false,
+        "wall_ms": 292.4046000116505,
+        "timings": {
+          "cache_n": 708,
+          "prompt_n": 1,
+          "prompt_ms": 50.232,
+          "prompt_per_token_ms": 50.232,
+          "prompt_per_second": 19.907628603280777,
+          "predicted_n": 11,
+          "predicted_ms": 234.355,
+          "predicted_per_token_ms": 23.435499999999998,
+          "predicted_per_second": 42.67030786627125,
+          "draft_n": 12,
+          "draft_n_accepted": 6
+        }
+      }
+    },
+    {
+      "case": "ko-en-short",
+      "seed": 23,
+      "prompt_sha256": "5c21f21bca723b3898577fce203e1251a20ad1162de34606c4b8294ba776204e",
+      "b11537": {
+        "text": "No, it's nine.",
+        "flag": true,
+        "wall_ms": 240.24959999951534,
+        "timings": {
+          "cache_n": 708,
+          "prompt_n": 1,
+          "prompt_ms": 53.841,
+          "prompt_per_token_ms": 53.841,
+          "prompt_per_second": 18.57320629260229,
+          "predicted_n": 8,
+          "predicted_ms": 181.646,
+          "predicted_per_token_ms": 25.94942857142857,
+          "predicted_per_second": 38.536494059874705,
+          "draft_n": 9,
+          "draft_n_accepted": 4
+        }
+      },
+      "b12774": {
+        "text": "No, it's nine.",
+        "flag": true,
+        "wall_ms": 237.23460000474006,
+        "timings": {
+          "cache_n": 708,
+          "prompt_n": 1,
+          "prompt_ms": 54.345,
+          "prompt_per_token_ms": 54.345,
+          "prompt_per_second": 18.400956849756188,
+          "predicted_n": 8,
+          "predicted_ms": 178.779,
+          "predicted_per_token_ms": 25.53985714285714,
+          "predicted_per_second": 39.15448682451519,
+          "draft_n": 9,
+          "draft_n_accepted": 4
+        }
+      }
+    },
+    {
+      "case": "ko-en-short",
+      "seed": 37,
+      "prompt_sha256": "5c21f21bca723b3898577fce203e1251a20ad1162de34606c4b8294ba776204e",
+      "b11537": {
+        "text": "No, it's nine.",
+        "flag": true,
+        "wall_ms": 254.33889997657388,
+        "timings": {
+          "cache_n": 708,
+          "prompt_n": 1,
+          "prompt_ms": 54.56,
+          "prompt_per_token_ms": 54.56,
+          "prompt_per_second": 18.328445747800586,
+          "predicted_n": 8,
+          "predicted_ms": 181.548,
+          "predicted_per_token_ms": 25.93542857142857,
+          "predicted_per_second": 38.55729614206711,
+          "draft_n": 9,
+          "draft_n_accepted": 4
+        }
+      },
+      "b12774": {
+        "text": "No, it's nine.",
+        "flag": true,
+        "wall_ms": 271.7715000035241,
+        "timings": {
+          "cache_n": 708,
+          "prompt_n": 1,
+          "prompt_ms": 63.436,
+          "prompt_per_token_ms": 63.436,
+          "prompt_per_second": 15.763919540954664,
+          "predicted_n": 8,
+          "predicted_ms": 197.862,
+          "predicted_per_token_ms": 28.266,
+          "predicted_per_second": 35.378192881907594,
+          "draft_n": 9,
+          "draft_n_accepted": 4
+        }
+      }
+    },
+    {
+      "case": "ko-en-short",
+      "seed": 59,
+      "prompt_sha256": "5c21f21bca723b3898577fce203e1251a20ad1162de34606c4b8294ba776204e",
+      "b11537": {
+        "text": "No, it's 9 o'clock.",
+        "flag": false,
+        "wall_ms": 249.94440001319163,
+        "timings": {
+          "cache_n": 708,
+          "prompt_n": 1,
+          "prompt_ms": 56.414,
+          "prompt_per_token_ms": 56.414,
+          "prompt_per_second": 17.726096359059806,
+          "predicted_n": 12,
+          "predicted_ms": 188.925,
+          "predicted_per_token_ms": 17.175,
+          "predicted_per_second": 58.22416302765647,
+          "draft_n": 9,
+          "draft_n_accepted": 8
+        }
+      },
+      "b12774": {
+        "text": "No, it's 9 o'clock.",
+        "flag": false,
+        "wall_ms": 262.53469998482615,
+        "timings": {
+          "cache_n": 708,
+          "prompt_n": 1,
+          "prompt_ms": 61.7,
+          "prompt_per_token_ms": 61.7,
+          "prompt_per_second": 16.207455429497568,
+          "predicted_n": 12,
+          "predicted_ms": 196.007,
+          "predicted_per_token_ms": 17.818818181818184,
+          "predicted_per_second": 56.12044467799619,
+          "draft_n": 9,
+          "draft_n_accepted": 8
+        }
+      }
+    },
+    {
+      "case": "ko-en-short",
+      "seed": 83,
+      "prompt_sha256": "5c21f21bca723b3898577fce203e1251a20ad1162de34606c4b8294ba776204e",
+      "b11537": {
+        "text": "No, it's nine.",
+        "flag": true,
+        "wall_ms": 265.92879998497665,
+        "timings": {
+          "cache_n": 708,
+          "prompt_n": 1,
+          "prompt_ms": 57.332,
+          "prompt_per_token_ms": 57.332,
+          "prompt_per_second": 17.442266099211608,
+          "predicted_n": 8,
+          "predicted_ms": 190.947,
+          "predicted_per_token_ms": 27.278142857142857,
+          "predicted_per_second": 36.65938715978779,
+          "draft_n": 9,
+          "draft_n_accepted": 4
+        }
+      },
+      "b12774": {
+        "text": "No, it's nine.",
+        "flag": true,
+        "wall_ms": 269.29729999392293,
+        "timings": {
+          "cache_n": 708,
+          "prompt_n": 1,
+          "prompt_ms": 62.966,
+          "prompt_per_token_ms": 62.966,
+          "prompt_per_second": 15.881586888161864,
+          "predicted_n": 8,
+          "predicted_ms": 197.508,
+          "predicted_per_token_ms": 28.21542857142857,
+          "predicted_per_second": 35.4416023654738,
+          "draft_n": 9,
+          "draft_n_accepted": 4
+        }
+      }
+    }
+  ]
+}

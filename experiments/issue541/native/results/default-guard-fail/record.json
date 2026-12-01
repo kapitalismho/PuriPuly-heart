@@ -1,0 +1,33 @@
+{
+  "track": "cpu",
+  "build": "b12774",
+  "profile": "stock",
+  "utc": "2026-12-01T22:37:28.444537+00:00",
+  "cohort": "default",
+  "scenario": "parse",
+  "revisions": {
+    "product_pin": "2c64b3d208b2853f0d0c2142a6253a50b907698d",
+    "tool_parent": "5c26653c16e04597377425407599d9e1b1a2f91b",
+    "tool_files_sha256": {
+      "run.py": "75803561f90999bc5d266a297806263a452cbc4ae0f12f386716b85a40497e29",
+      "profiles.py": "cd362a169129b278d68f7528b61da730e58a7192edb2d90154180d0494287c58",
+      "device.py": "2fb3bf63a3f6a7ccccae6d0e34666bdd3fd7e68a3505932bff8586623915adef",
+      "resources.py": "526961fd69c7cc8ca94a5f0ae2ca8cf7c64aeca2dbfb88f645d24ac8cbbe1e48",
+      "limits.py": "d8ba6f3a1e6f95f57bb72054a0904fb3a94da3d764306a27508d8945dd7a1e9f"
+    },
+    "metric_source": "c451f1b04a940f8d3e297ca58d13eefc338baee8:experiments/gemma4_26b_qat/windows_metrics.py"
+  },
+  "requests_sha256": "62c7d5d3bf42f6d8ba968d6a3111ea41558fc32f5eb8f714d78a99af36e15410",
+  "observer_version": {
+    "python": "3.14.10",
+    "httpx": "0.28.1",
+    "psutil": "7.2.2"
+  },
+  "backend_environment_names": [
+    "VK_SDK_PATH",
+    "VULKAN_SDK"
+  ],
+  "cycles": [],
+  "status": "failed",
+  "error": "RuntimeError: packaged server digest differs from staging manifest"
+}

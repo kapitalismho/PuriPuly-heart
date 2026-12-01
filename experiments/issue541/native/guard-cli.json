@@ -1,0 +1,32 @@
+[
+  {
+    "name": "pass parser before genuine digest failure",
+    "status": [
+      "parser_observed",
+      "failed",
+      "skipped"
+    ],
+    "returncode": 1,
+    "stdout": "default-guard-parse-progress parser_observed 0\ndefault-guard-fail failed 0\ndefault-guard-fail-tail skipped 0\n",
+    "records": [
+      "default-guard-parse-progress",
+      "default-guard-fail",
+      "default-guard-fail-tail"
+    ]
+  },
+  {
+    "name": "pass CPU preflight before real Vulkan/WDDM mismatch",
+    "status": [
+      "admitted_not_started",
+      "veto",
+      "skipped"
+    ],
+    "returncode": 2,
+    "stdout": "default-guard-preflight-progress admitted_not_started 0\ndefault-guard-mismatch veto 0\ndefault-guard-veto-tail skipped 0\n",
+    "records": [
+      "default-guard-preflight-progress",
+      "default-guard-mismatch",
+      "default-guard-veto-tail"
+    ]
+  }
+]

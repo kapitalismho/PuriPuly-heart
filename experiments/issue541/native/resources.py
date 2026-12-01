@@ -8,13 +8,11 @@ import types
 
 import psutil
 
+from device import device_gates, dxgi_adapters, match_adapter, probe_selected, vulkan_ids
+from limits import E4B_AVAILABLE_BYTES, E4B_PRIVATE_LIMIT_BYTES, REFERENCE_ENVELOPES, SUSTAINED_SECONDS, admission_limits, pressure_since
+
 HISTORICAL_SAMPLER = "c451f1b04a940f8d3e297ca58d13eefc338baee8:experiments/gemma4_26b_qat/windows_metrics.py"
-MIB = 1024**2
-GIB = 1024 * MIB
 RUNTIMES = {"llama-server.exe", "llama-cli.exe", "ollama.exe", "ollama app.exe", "llama-run.exe"}
-ENVELOPES = {"cpu": (5841555456, 3476008960, 0),
-             "vulkan": (3611041792, 3825758208, 2854768640),
-             "26b": (10519420928, 19011859097, 8697308774)}
 
 
 def historical_sampler():
@@ -44,36 +42,37 @@ def conflicts(exclude=None):
             if p.pid != exclude and (p.info["name"] or "").lower() in RUNTIMES]
 
 
-def preflight(track, adapter, device_bytes):
-    state = headroom()
-    ws, commit, dedicated = ENVELOPES[track]
-    physical_margin = 512 * MIB if track == "26b" else (1536 + 128) * MIB
-    commit_margin = 512 * MIB if track == "26b" else (512 + 128) * MIB
-    state.update(required_available_bytes=max(ws + physical_margin, 16_000_000_000 if track == "26b" else 0),
-                 required_commit_headroom_bytes=commit + commit_margin,
-                 reference_working_set_bytes=ws, reference_private_commit_bytes=commit,
-                 reference_dedicated_bytes=dedicated, adapter=adapter,
-                 device_dedicated_total_bytes=device_bytes, competing_known_runtimes=conflicts())
-    if dedicated and adapter:
-        sampler = METRICS.Sampler(0, adapter)
+def preflight(track, binary, selected_device, expected_adapter, env):
+    required_physical, required_commit, required_device = admission_limits(track)
+    ws, commit, dedicated = REFERENCE_ENVELOPES[track]
+    state, blockers = {}, []
+    if required_device:
         try:
-            state["adapter_dedicated_before_bytes"] = sampler.sample()["device_gpu_dedicated_bytes"]
-            state["counter_add_errors"] = sampler.errors
-        finally:
-            sampler.close()
-    blockers = []
-    if state["available_bytes"] < state["required_available_bytes"]:
+            vulkan, text = probe_selected(binary, selected_device, env)
+            state["package_list_devices"] = text
+            dxgi = match_adapter(vulkan, vulkan_ids(), dxgi_adapters())
+            sampler = METRICS.Sampler(0, dxgi["luid"])
+            try:
+                used = sampler.sample()["device_gpu_dedicated_bytes"]
+                state["counter_add_errors"] = sampler.errors
+                instances = sampler.instances.get("device_gpu_dedicated_bytes", [])
+            finally:
+                sampler.close()
+            observations, gpu_blockers = device_gates(vulkan, dxgi, used, instances, expected_adapter, required_device)
+            state.update(observations)
+            blockers.extend(gpu_blockers)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            blockers.append(f"selected device telemetry unavailable: {error}")
+    state.update(headroom(), required_available_bytes=required_physical,
+                 required_commit_headroom_bytes=required_commit, required_device_headroom_bytes=required_device,
+                 reference_working_set_bytes=ws, reference_private_commit_bytes=commit,
+                 reference_dedicated_bytes=dedicated, competing_known_runtimes=conflicts())
+    if state["available_bytes"] < required_physical:
         blockers.append("available physical RAM below inherited envelope plus margin")
-    if state["commit_headroom_bytes"] < state["required_commit_headroom_bytes"]:
+    if state["commit_headroom_bytes"] < required_commit:
         blockers.append("system commit headroom below inherited envelope plus margin")
     if state["competing_known_runtimes"]:
         blockers.append("competing known runtime")
-    if dedicated:
-        observed = state.get("adapter_dedicated_before_bytes")
-        if device_bytes is None or observed is None:
-            blockers.append("adapter capacity or dedicated-use counter unavailable")
-        elif device_bytes - observed < dedicated + 512 * MIB:
-            blockers.append("GPU dedicated headroom below historical or policy need plus 512 MiB margin")
     state["blockers"] = blockers
     return state
 
@@ -109,13 +108,12 @@ class Watchdog:
                 now = sample["time"]
                 sample.update(time=now - self.started, phase=self.phase, pid=self.process.pid)
                 self.samples.append(sample)
-                low = (sample["system_available_physical_bytes"] < 256 * MIB or
-                       sample["system_commit_headroom_bytes"] < 512 * MIB)
-                low_since = (low_since if low_since is not None else now) if low else None
-                if low_since is not None and now - low_since >= 8:
+                low_since = pressure_since(low_since, now, sample["system_available_physical_bytes"],
+                                           sample["system_commit_headroom_bytes"])
+                if low_since is not None and now - low_since >= SUSTAINED_SECONDS:
                     self.trip("8 continuous sampled seconds below historical RAM/commit floor", sample)
                     break
-                if self.track != "26b" and sample.get("PrivateUsage", 0) > 14 * GIB:
+                if self.track != "26b" and sample.get("PrivateUsage", 0) > E4B_PRIVATE_LIMIT_BYTES:
                     self.trip("E4B owned private commit above 14 GiB", sample)
                     break
                 self.stop.wait(max(0, 0.25 - (time.perf_counter() - now)))
@@ -128,7 +126,7 @@ class Watchdog:
 
     def checkpoint(self):
         state = headroom()
-        if self.track != "26b" and state["available_bytes"] < 1536 * MIB:
+        if self.track != "26b" and state["available_bytes"] < E4B_AVAILABLE_BYTES:
             self.trip("E4B available physical RAM below 1536 MiB between requests", state)
         if self.resource_stop:
             raise RuntimeError(self.resource_stop["reason"])

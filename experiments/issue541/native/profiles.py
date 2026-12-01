@@ -7,9 +7,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-PROMPTS = ROOT / "src/puripuly_heart/data/prompts"
-os.environ["PURIPULY_HEART_PROMPTS_DIR"] = str(PROMPTS)
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(HERE.parent))
+
+PRODUCT_PIN = "2c64b3d208b2853f0d0c2142a6253a50b907698d"
+DEFAULT_INPUTS = HERE / "requests-default.json"
 
 from puripuly_heart.config.prompts import get_translation_prompt_template
 from puripuly_heart.core.local_translation.assets import e4b_gemma_spec, gemma_26b_spec
@@ -85,9 +87,13 @@ def args_for(track, profile, *, binary, model_dir, port, slot_dir, device, cores
 
 
 def frozen_cases():
+    if os.getenv("PURIPULY_HEART_PROMPTS_DIR"):
+        raise RuntimeError("default cohort must use the managed package prompt without a directory override")
     rows = json.loads((HERE / "corpus.json").read_text(encoding="utf-8"))
     prompts, cases = {}, {}
     for row in rows:
+        if row["source"] == "zh":
+            row["source"] = "zh-CN"
         source, target, channel = (row[key] for key in ("source", "target", "channel"))
         key = f"{channel}:{source}-{target}"
         if key not in prompts:
@@ -112,7 +118,6 @@ def frozen_cases():
 
 
 if __name__ == "__main__":
-    path = HERE / "requests.json"
-    with path.open("w", encoding="utf-8", newline="\n") as f:
+    with DEFAULT_INPUTS.open("w", encoding="utf-8", newline="\n") as f:
         json.dump(frozen_cases(), f, ensure_ascii=False, indent=2)
         f.write("\n")

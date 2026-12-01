@@ -17,18 +17,22 @@ import time
 import httpx
 import psutil
 
-from profiles import BUILDS, HERE, PROFILES, ROOT, TRACKS, args_for, frozen_cases
+from profiles import BUILDS, DEFAULT_INPUTS, HERE, PRODUCT_PIN, PROFILES, ROOT, TRACKS, args_for, frozen_cases
 from puripuly_heart.core.local_translation.runtime import _allocate_loopback_port, _managed_process_environment
-from resources import GIB, HISTORICAL_SAMPLER, Watchdog, preflight
+from puripuly_heart.core.orchestrator.channel_runtime import ContextEntry
+from puripuly_heart.core.orchestrator.context import ContextResolver
+from puripuly_heart.providers.llm.messages import build_translation_user_message
+from resources import HISTORICAL_SAMPLER, Watchdog, preflight
 
 FLAGS = subprocess.CREATE_NO_WINDOW
 ENV = _managed_process_environment()
 BACKEND_ENV_PREFIXES = ("LLAMA_", "GGML_", "VK_", "VULKAN_", "MESA_VK_", "RADV_")
 PORT_TIMEOUT = httpx.Timeout(120.0, connect=1.0)
-FROZEN = HERE / "requests.json"
+COHORT_INPUTS = {"default": DEFAULT_INPUTS, "extended-prompt": HERE / "requests.json"}
 SERIAL = ("ko-en", "en-ko", "ko-en-short", "en-ko-short", "ko-en-context", "en-ko-context")
 PAIRS = (("ko-en-pair", "en-ko-pair"), ("ko-en-short", "en-ko-short"),
          ("ko-en-context", "en-ko-context"))
+QUALITY_SEEDS = (3, 11, 23, 37, 59, 83)
 
 
 def utc():
@@ -176,10 +180,10 @@ class Native:
                                      "response": response.text, "wall_ms": wall})
         return response
 
-    def completion(self, case, slot, phase, release=None, prefix=False):
+    def completion(self, case, slot, phase, release=None, prefix=False, user_message=None, seed=None):
         expected = self.run.requests["cases"][case]
         sys_prompt = self.run.requests["system_prompts"][expected["prefix"]]
-        user = " " if prefix else expected["user_message"]
+        user = " " if prefix else expected["user_message"] if user_message is None else user_message
         start = self.relative()
         row = {"case": case, "phase": phase, "slot": slot, "start_s": start,
                "prefix_identity": expected["prefix"]}
@@ -192,6 +196,8 @@ class Native:
             body = {"prompt": templated, **self.run.requests["completion"], "id_slot": slot}
             if prefix:
                 body["n_predict"] = 1
+            if seed is not None:
+                body["seed"] = seed
             row["body"] = body
             row["completion_sent_s"] = self.relative()
             response = self.client.post("/completion", json=body)
@@ -302,6 +308,9 @@ def parse_only(argv, run_dir, clean):
                                creationflags=FLAGS)
     (run_dir / "parse.log").write_text(clean(completed.stdout), encoding="utf-8", newline="\n")
     return {"returncode": completed.returncode,
+            "observed_expected_missing_file": (completed.returncode != 0 and
+                                               "failed to open GGUF file" in completed.stdout and
+                                               "No such file or directory" in completed.stdout),
             "boundary": "exact profile flags and nonexistent owned model; expected missing-file error, never inference"}
 
 
@@ -309,9 +318,24 @@ def workload(server, scenario, cycle):
     if cycle:
         server.serial("ko-en-short", "restart-restore")
         server.serial("en-ko-short", "restart-restore")
+        if server.run.cohort == "default":
+            cases = server.run.requests["cases"]
+            entry = ContextEntry(cases["ko-en"]["text"], "ko", "en", 0.0, "self")
+            context = ContextResolver.render((entry,), "ko")
+            user = build_translation_user_message(text=cases["en-ko"]["text"], context=context)
+            server.observer.phase = "app-peer-join"
+            server.completion("en-ko", server.ensure("en-ko"), "app-peer-join", user_message=user)
+            server.observer.checkpoint()
         return
     if scenario == "probe":
         server.serial("ko-en", "first")
+        return
+    if scenario == "quality-seed":
+        server.observer.phase = "quality-seed"
+        for seed in QUALITY_SEEDS:
+            for case in ("ko-en-short", "en-ko-short"):
+                server.completion(case, server.ensure(case), "quality-seed", seed=seed)
+                server.observer.checkpoint()
         return
     for case in SERIAL:
         server.serial(case, "serial")
@@ -329,11 +353,15 @@ def one_run(args, manifest, requests, track, build, profile, label):
     directory = HERE / "results" / label
     directory.mkdir(parents=True, exist_ok=False)
     run = argparse.Namespace(track=track, profile=profile, adapter=args.adapter, cycles=[],
-                             checkpoints=set(), requests=requests, checkpoint_files=args.scenario != "probe",
+                             cohort=args.cohort,
+                             checkpoints=set(), requests=requests,
+                             checkpoint_files=args.scenario not in {"probe", "quality-seed"},
                              expert_trace=args.expert_trace and track == "26b")
     report = {"track": track, "build": build, "profile": profile, "utc": utc(),
-              "scenario": args.scenario, "revisions": {"app": git("rev-parse", "HEAD"),
-              "metric_source": HISTORICAL_SAMPLER}, "requests_sha256": sha(FROZEN.read_bytes()),
+              "cohort": args.cohort, "scenario": args.scenario,
+              "revisions": {"product_pin": PRODUCT_PIN, "tool_parent": args.tool_parent,
+                            "tool_files_sha256": args.tool_files, "metric_source": HISTORICAL_SAMPLER},
+              "requests_sha256": sha(COHORT_INPUTS[args.cohort].read_bytes()),
               "observer_version": {"python": sys.version.split()[0], "httpx": httpx.__version__,
                                    "psutil": psutil.__version__},
               "backend_environment_names": sorted(name for name in ENV if name.upper().startswith(BACKEND_ENV_PREFIXES)),
@@ -342,13 +370,11 @@ def one_run(args, manifest, requests, track, build, profile, label):
         scratch = Path(raw)
         clean = lambda text: sanitize(text, [(os.environ.get("USERPROFILE", ""), "<home>")])
         try:
-            needs_packages = args.scenario != "preflight"
-            if needs_packages:
-                binary, model_dir, metadata = validate_assets(manifest, track, build)
-                report.update(metadata)
-                clean = make_sanitizer(scratch, binary, model_dir)
+            binary, model_dir, metadata = validate_assets(manifest, track, build)
+            report.update(metadata)
+            clean = make_sanitizer(scratch, binary, model_dir)
             if args.scenario == "preflight":
-                report["preflight"] = preflight(track, args.adapter, args.device_gib * GIB)
+                report["preflight"] = preflight(track, binary, args.device, args.adapter, ENV)
                 report["status"] = "veto" if report["preflight"]["blockers"] else "admitted_not_started"
                 return report["status"]
             for cycle in range(2 if args.scenario == "full" else 1):
@@ -363,14 +389,15 @@ def one_run(args, manifest, requests, track, build, profile, label):
                 if args.scenario == "parse":
                     report["argv"] = [clean(arg) for arg in argv]
                     report["parse"] = parse_only(argv, directory, clean)
-                    report["status"] = "parser_observed"
+                    report["status"] = "parser_observed" if report["parse"]["observed_expected_missing_file"] else "failed"
                     break
-                state = preflight(track, args.adapter, args.device_gib * GIB)
+                state = preflight(track, binary, args.device, args.adapter, ENV)
                 report.setdefault("launches", []).append({"preflight": state, "utc": utc(),
                                                          "argv": [clean(arg) for arg in argv]})
                 if state["blockers"]:
                     report["status"] = "veto"
                     break
+                run.adapter = state.get("adapter")
                 log_path = scratch / f"{cycle}.log"
                 server = Native(run, argv, log_path)
                 try:
@@ -388,6 +415,9 @@ def one_run(args, manifest, requests, track, build, profile, label):
                         out.writelines(json.dumps(sample) + "\n" for sample in observations)
                     (directory / f"{cycle}.native.log").write_text(clean(log_path.read_text(encoding="utf-8", errors="replace")),
                                                                 encoding="utf-8", newline="\n")
+                if (server.meta["resource_stop"] or not server.meta["owned_exit_observed"] or
+                        not server.meta["observer"]["sampler_settled"]):
+                    raise RuntimeError("native process did not complete without a resource or cleanup failure")
         except Exception as error:
             report["status"] = "failed"
             report["error"] = f"{type(error).__name__}: {error}"
@@ -403,29 +433,55 @@ def main():
     parser.add_argument("--scratch", type=Path)
     parser.add_argument("--adapter")
     parser.add_argument("--device", default="Vulkan0")
-    parser.add_argument("--device-gib", type=float, default=24)
+    parser.add_argument("--cohort", choices=tuple(COHORT_INPUTS), default="default")
     parser.add_argument("--expert-trace", action="store_true")
-    parser.add_argument("--scenario", choices=("preflight", "parse", "probe", "screen", "full"), required=True)
+    parser.add_argument("--scenario", choices=("preflight", "parse", "probe", "screen", "full", "quality-seed"), required=True)
     parser.add_argument("arm", nargs="+", metavar="TRACK/BUILD/PROFILE/LABEL")
     args = parser.parse_args()
-    cases = json.loads(FROZEN.read_text(encoding="utf-8"))
-    if cases != frozen_cases():
-        raise RuntimeError("frozen model inputs differ from this checkout's current composition")
+    cases = json.loads(COHORT_INPUTS[args.cohort].read_text(encoding="utf-8"))
+    if args.cohort == "default" and cases != frozen_cases():
+        raise RuntimeError("frozen default model inputs differ from this checkout's managed composition")
+    subprocess.run(["git", "diff", "--quiet", PRODUCT_PIN, "--", "src/puripuly_heart"], cwd=ROOT, check=True)
+    args.tool_parent = git("rev-parse", "HEAD")
+    args.tool_files = {path.name: sha(path.read_bytes()) for path in (
+        *(HERE / name for name in ("run.py", "profiles.py", "device.py", "resources.py")), HERE.parent / "limits.py")}
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     if manifest["schema_version"] != 1:
         raise ValueError("unknown staging manifest schema")
+    arms = []
+    labels = set()
     for arm in args.arm:
-        track, build, profile, label = arm.split("/")
+        items = arm.split("/")
+        if len(items) != 4:
+            parser.error(f"invalid arm: {arm}")
+        track, build, profile, label = items
+        directory = HERE / "results" / label
         if (track not in TRACKS or build not in BUILDS or profile not in PROFILES[track] or
-                (build == "b11537" and profile != "stock") or not re.fullmatch(r"[a-z0-9-]+", label)):
-            raise ValueError(f"invalid arm: {arm}")
+                (build == "b11537" and profile != "stock") or not re.fullmatch(r"[a-z0-9-]+", label) or
+                label in labels or directory.exists()):
+            parser.error(f"invalid or non-fresh arm: {arm}")
+        if args.scenario == "quality-seed" and (track, profile, args.cohort) != ("cpu", "stock", "default"):
+            parser.error("quality-seed is restricted to shipped-default E4B CPU stock")
+        labels.add(label)
+        arms.append((track, build, profile, label))
+    abort = None
+    for track, build, profile, label in arms:
+        if abort:
+            directory = HERE / "results" / label
+            directory.mkdir(parents=True, exist_ok=False)
+            file_json(directory / "record.json", {"track": track, "build": build, "profile": profile,
+                      "cohort": args.cohort, "scenario": args.scenario, "status": "skipped",
+                      "reason": f"not started: {abort[0]} ended {abort[1]}", "cycles": []})
+            print(label, "skipped", 0, flush=True)
+            continue
         status = one_run(args, manifest, cases, track, build, profile, label)
-        if status == "failed" and args.scenario != "parse":
-            break
+        if status in {"failed", "veto"}:
+            abort = label, status
+    return 2 if abort and abort[1] == "veto" else 1 if abort else 0
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--signal-owned-console":
         signal_own_console(int(sys.argv[2]))
     else:
-        main()
+        raise SystemExit(main())

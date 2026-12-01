@@ -1,0 +1,43 @@
+0.00.079.375 I srv  llama_server: initializing ...
+0.00.079.385 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.079.530 I srv  init_listene: The UI is disabled
+0.00.079.532 I srv  init_listene: Use --ui/--no-ui (or deprecated --webui/--no-webui) to enable/disable
+0.00.079.614 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.091.518 I srv    load_model: loading model '<model-dir>\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf'
+0.00.594.716 W load: control-looking token:     50 '<|tool_response>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.594.746 W load: control-looking token:    212 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.614.186 W load: '</s>' is a normal token here, removing it from EOG list
+0.01.775.812 I cmn          init: llama threadpool init, n_threads = 4
+0.01.823.264 I srv    load_model: initializing, n_slots = 3, n_ctx_slot = 1536, kv_unified = 'false'
+0.01.823.329 W srv          init: --cache-idle-slots requires --cache-ram, disabling
+0.01.826.642 I srv  server_run_i: model loaded
+0.01.828.277 I srv  server_on_li: listening on http://127.0.0.1:51715
+0.02.537.453 E llama_state_seq_load_file: error loading sequence state file: failed to open <owned-run>\prefix\intentional-nonexistent.bin: No such file or directory
+0.02.537.566 E srv    send_error: task id = 0, error: Unable to restore slot: No available space in KV cache or invalid slot save file
+0.02.537.578 W srv          stop: cancel task, id_task = 0
+0.02.570.977 I slot load_slot_ch: id  0 | task -1 | restored 2 context checkpoint(s) from '<owned-run>\prefix\d0af38ba4e928591.bin'
+0.02.573.755 I slot       select: id  0 | task -1 | selected slot by id (0)
+0.02.573.776 I slot launch_slot_: id  0 | task 4 | processing task, is_child = 0
+0.02.687.574 I slot print_timing: id  0 | task 4 | prompt eval time =      47.09 ms /    21 tokens (    2.24 ms per token,   445.98 tokens per second)
+0.02.687.580 I slot print_timing: id  0 | task 4 |        eval time =      66.70 ms /     8 tokens (    9.53 ms per token,   104.95 tokens per second)
+0.02.687.581 I slot print_timing: id  0 | task 4 |       total time =     113.78 ms /    29 tokens
+0.02.687.581 I slot print_timing: id  0 | task 4 |    graphs reused =          7
+0.02.687.582 I slot print_timing: id  0 | task 4 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.02.687.615 I slot      release: id  0 | task 4 | stop processing: n_tokens = 716, truncated = 0
+0.02.720.452 I slot load_slot_ch: id  1 | task -1 | restored 2 context checkpoint(s) from '<owned-run>\prefix\fdf62c22ef2185db.bin'
+0.02.723.180 I slot       select: id  1 | task -1 | selected slot by id (1)
+0.02.723.200 I slot launch_slot_: id  1 | task 15 | processing task, is_child = 0
+0.02.803.912 I slot print_timing: id  1 | task 15 | prompt eval time =      42.51 ms /    16 tokens (    2.66 ms per token,   376.42 tokens per second)
+0.02.803.916 I slot print_timing: id  1 | task 15 |        eval time =      38.20 ms /     5 tokens (    9.55 ms per token,   104.72 tokens per second)
+0.02.803.917 I slot print_timing: id  1 | task 15 |       total time =      80.70 ms /    21 tokens
+0.02.803.917 I slot print_timing: id  1 | task 15 |    graphs reused =         10
+0.02.803.918 I slot print_timing: id  1 | task 15 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.02.803.949 I slot      release: id  1 | task 15 | stop processing: n_tokens = 728, truncated = 0
+0.02.806.690 I slot       select: id  1 | task -1 | selected slot by id (1)
+0.02.806.787 I slot launch_slot_: id  1 | task 22 | processing task, is_child = 0
+0.03.024.024 I slot print_timing: id  1 | task 22 | prompt eval time =      41.42 ms /    56 tokens (    0.74 ms per token,  1351.84 tokens per second)
+0.03.024.031 I slot print_timing: id  1 | task 22 |        eval time =     175.79 ms /    20 tokens (    9.25 ms per token,   108.08 tokens per second)
+0.03.024.032 I slot print_timing: id  1 | task 22 |       total time =     217.22 ms /    76 tokens
+0.03.024.032 I slot print_timing: id  1 | task 22 |    graphs reused =         27
+0.03.024.033 I slot print_timing: id  1 | task 22 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.03.024.075 I slot      release: id  1 | task 22 | stop processing: n_tokens = 784, truncated = 0

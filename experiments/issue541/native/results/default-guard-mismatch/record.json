@@ -1,0 +1,81 @@
+{
+  "track": "vulkan",
+  "build": "b12774",
+  "profile": "stock",
+  "utc": "2026-12-01T22:37:29.263952+00:00",
+  "cohort": "default",
+  "scenario": "preflight",
+  "revisions": {
+    "product_pin": "2c64b3d208b2853f0d0c2142a6253a50b907698d",
+    "tool_parent": "5c26653c16e04597377425407599d9e1b1a2f91b",
+    "tool_files_sha256": {
+      "run.py": "75803561f90999bc5d266a297806263a452cbc4ae0f12f386716b85a40497e29",
+      "profiles.py": "cd362a169129b278d68f7528b61da730e58a7192edb2d90154180d0494287c58",
+      "device.py": "2fb3bf63a3f6a7ccccae6d0e34666bdd3fd7e68a3505932bff8586623915adef",
+      "resources.py": "526961fd69c7cc8ca94a5f0ae2ca8cf7c64aeca2dbfb88f645d24ac8cbbe1e48",
+      "limits.py": "d8ba6f3a1e6f95f57bb72054a0904fb3a94da3d764306a27508d8945dd7a1e9f"
+    },
+    "metric_source": "c451f1b04a940f8d3e297ca58d13eefc338baee8:experiments/gemma4_26b_qat/windows_metrics.py"
+  },
+  "requests_sha256": "62c7d5d3bf42f6d8ba968d6a3111ea41558fc32f5eb8f714d78a99af36e15410",
+  "observer_version": {
+    "python": "3.14.10",
+    "httpx": "0.28.1",
+    "psutil": "7.2.2"
+  },
+  "backend_environment_names": [
+    "VK_SDK_PATH",
+    "VULKAN_SDK"
+  ],
+  "cycles": [],
+  "runtime_package": "vulkan",
+  "exe_sha256": "e5c47db6b4fe11fab4892da887d77afe358e1b3f90f0425307972d4711ab6da3",
+  "version": "version: 1.1.0-dev (build 12774, commit 171527522)\nbuilt with Clang 22.1.8 for Windows x86_64\n",
+  "commit": "171527522610996f5f0acf12334e185156ca8f44",
+  "model_repo": "unsloth/gemma-4-E4B-it-qat-GGUF",
+  "model_revision": "8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265",
+  "model_assets": [
+    {
+      "name": "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+      "bytes": 4215695776,
+      "sha256": "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3"
+    }
+  ],
+  "preflight": {
+    "package_list_devices": "Available devices:\n  Vulkan0: AMD Radeon RX 7900 XTX (24560 MiB, 23737 MiB free)\n",
+    "counter_add_errors": {},
+    "package_device": {
+      "id": "Vulkan0",
+      "name": "AMD Radeon RX 7900 XTX",
+      "capacity_bytes": 25753026560,
+      "free_bytes": 24890048512
+    },
+    "dxgi_adapter": {
+      "name": "AMD Radeon RX 7900 XTX",
+      "capacity_bytes": 25725259776,
+      "luid": "luid_0x00000000_0x0000eceb"
+    },
+    "wddm_dedicated_used_bytes": 1393065984.0,
+    "wddm_instances": [
+      "luid_0x00000000_0x0000ECEB_phys_0"
+    ],
+    "expected_adapter": "luid_0x00000000_0x00000001_phys_0",
+    "adapter": "luid_0x00000000_0x0000eceb_phys_0",
+    "wddm_dedicated_headroom_bytes": 24332193792,
+    "physical_total_bytes": 33727868928,
+    "available_bytes": 17764388864,
+    "commit_headroom_bytes": 37901975552,
+    "commit_ceiling_bytes": 70235090944,
+    "required_available_bytes": 5355872256,
+    "required_commit_headroom_bytes": 4496846848,
+    "required_device_headroom_bytes": 3391639552,
+    "reference_working_set_bytes": 3611041792,
+    "reference_private_commit_bytes": 3825758208,
+    "reference_dedicated_bytes": 2854768640,
+    "competing_known_runtimes": [],
+    "blockers": [
+      "requested WDDM adapter does not match selected Vulkan device"
+    ]
+  },
+  "status": "veto"
+}

@@ -62,7 +62,8 @@ def expert_cache(lines):
 
 def summarize(record):
     r = load(record)
-    rd = {key: r.get(key) for key in ("track", "build", "profile", "status", "error")}
+    rd = {key: r.get(key) for key in ("track", "build", "profile", "scenario", "status", "error", "reason")}
+    rd["cohort"] = r.get("cohort", "extended-prompt")
     rd["arm"] = record.parent.name
     rd["cycles"] = []
     for i, cycle in enumerate(r["cycles"]):
@@ -130,9 +131,12 @@ def summarize(record):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--outputs", action="store_true")
+    parser.add_argument("--cohort", choices=("default", "extended-prompt"))
     parser.add_argument("arms", nargs="*")
     args = parser.parse_args()
     records = sorted((HERE / "results").glob("*/record.json"))
+    if args.cohort:
+        records = [path for path in records if load(path).get("cohort", "extended-prompt") == args.cohort]
     if args.arms:
         records = [record for record in records if any(record.parent.name.startswith(arm) for arm in args.arms)]
     if args.outputs:

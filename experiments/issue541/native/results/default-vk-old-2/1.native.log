@@ -1,0 +1,39 @@
+0.00.078.698 I srv  llama_server: initializing ...
+0.00.078.705 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.078.806 I srv  init_listene: The UI is disabled
+0.00.078.807 I srv  init_listene: Use --ui/--no-ui (or deprecated --webui/--no-webui) to enable/disable
+0.00.078.876 W srv  llama_server: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.080.732 I srv    load_model: loading model '<model-dir>\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf'
+0.00.873.753 W load: control-looking token:     50 '<|tool_response>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.873.945 W load: control-looking token:    212 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.892.219 W load: '</s>' is a normal token here, removing it from EOG list
+0.02.077.134 I cmn          init: llama threadpool init, n_threads = 4
+0.02.128.664 I srv    load_model: initializing, n_slots = 3, n_ctx_slot = 1536, kv_unified = 'false'
+0.02.134.842 I srv  llama_server: model loaded
+0.02.134.847 I srv  llama_server: listening on http://127.0.0.1:51554
+0.02.537.822 E llama_state_seq_load_file: error loading sequence state file: failed to open <owned-run>\prefix\intentional-nonexistent.bin: No such file or directory
+0.02.538.610 E srv    send_error: task id = 0, error: Unable to restore slot: No available space in KV cache or invalid slot save file
+0.02.538.625 W srv          stop: cancel task, id_task = 0
+0.02.565.398 I slot load_slot_ch: id  0 | task -1 | restored 2 context checkpoint(s) from '<owned-run>\prefix\d0af38ba4e928591.bin'
+0.02.568.957 I slot get_availabl: id  0 | task -1 | selected slot by id (0)
+0.02.568.975 I slot launch_slot_: id  0 | task 4 | processing task, is_child = 0
+0.02.778.537 I slot print_timing: id  0 | task 4 | prompt eval time =      83.29 ms /    21 tokens (    3.97 ms per token,   252.13 tokens per second)
+0.02.778.541 I slot print_timing: id  0 | task 4 |        eval time =     126.25 ms /    12 tokens (   11.48 ms per token,    87.13 tokens per second)
+0.02.778.542 I slot print_timing: id  0 | task 4 |       total time =     209.55 ms /    33 tokens
+0.02.778.543 I slot print_timing: id  0 | task 4 |    graphs reused =         11
+0.02.778.582 I slot      release: id  0 | task 4 | stop processing: n_tokens = 720, truncated = 0
+0.02.805.069 I slot load_slot_ch: id  1 | task -1 | restored 2 context checkpoint(s) from '<owned-run>\prefix\fdf62c22ef2185db.bin'
+0.02.808.853 I slot get_availabl: id  1 | task -1 | selected slot by id (1)
+0.02.808.876 I slot launch_slot_: id  1 | task 19 | processing task, is_child = 0
+0.02.946.325 I slot print_timing: id  1 | task 19 | prompt eval time =      75.83 ms /    16 tokens (    4.74 ms per token,   210.98 tokens per second)
+0.02.946.329 I slot print_timing: id  1 | task 19 |        eval time =      46.74 ms /     5 tokens (   11.69 ms per token,    85.57 tokens per second)
+0.02.946.330 I slot print_timing: id  1 | task 19 |       total time =     122.58 ms /    21 tokens
+0.02.946.330 I slot print_timing: id  1 | task 19 |    graphs reused =         14
+0.02.946.370 I slot      release: id  1 | task 19 | stop processing: n_tokens = 728, truncated = 0
+0.02.950.081 I slot get_availabl: id  1 | task -1 | selected slot by id (1)
+0.02.950.185 I slot launch_slot_: id  1 | task 26 | processing task, is_child = 0
+0.03.263.389 I slot print_timing: id  1 | task 26 | prompt eval time =     104.17 ms /    57 tokens (    1.83 ms per token,   547.20 tokens per second)
+0.03.263.393 I slot print_timing: id  1 | task 26 |        eval time =     208.90 ms /    19 tokens (   11.61 ms per token,    86.17 tokens per second)
+0.03.263.394 I slot print_timing: id  1 | task 26 |       total time =     313.06 ms /    76 tokens
+0.03.263.395 I slot print_timing: id  1 | task 26 |    graphs reused =         30
+0.03.263.432 I slot      release: id  1 | task 26 | stop processing: n_tokens = 783, truncated = 0

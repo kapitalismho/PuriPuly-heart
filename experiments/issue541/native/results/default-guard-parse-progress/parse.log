@@ -1,0 +1,17 @@
+0.00.046.601 I srv  llama_server: initializing ...
+0.00.046.607 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.048.821 I srv  init_listene: The UI is disabled
+0.00.048.824 I srv  init_listene: Use --ui/--no-ui (or deprecated --webui/--no-webui) to enable/disable
+0.00.049.807 W srv  llama_server: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.064.378 I srv    load_model: loading model '<owned-run>\absent-model-dir\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf'
+0.00.065.570 E gguf_init_from_file: failed to open GGUF file '<owned-run>\absent-model-dir\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf' (No such file or directory)
+0.00.067.137 E llama_model_load: error loading model: llama_model_loader: failed to load model from <owned-run>\absent-model-dir\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf
+0.00.067.211 E llama_model_load_from_file_impl: failed to load model
+0.00.067.420 E common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model
+0.00.067.467 E gguf_init_from_file: failed to open GGUF file '<owned-run>\absent-model-dir\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf' (No such file or directory)
+0.00.067.475 E llama_model_load: error loading model: llama_model_loader: failed to load model from <owned-run>\absent-model-dir\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf
+0.00.067.476 E llama_model_load_from_file_impl: failed to load model
+0.00.067.477 E cmn  common_init_: failed to load model '<owned-run>\absent-model-dir\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf'
+0.00.067.479 E srv    load_model: failed to load model, '<owned-run>\absent-model-dir\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf'
+0.00.067.482 I srv    operator(): operator(): cleaning up before exit...
+0.00.067.849 E srv  llama_server: exiting due to model loading error

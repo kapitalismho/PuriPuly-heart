@@ -16,10 +16,11 @@ from uuid import uuid4
 
 import httpx
 
-from run import (LOW_COMMIT_MIB, LOW_RAM_MIB, MIB, MODELS, PINS, PRESSURE_SECONDS,
-                 ROOT, Journal, SafetyRefusal, configure, digest, memory, prelaunch, psutil)
-
-from run import GPU_26B_MARGIN_BYTES, SAMPLER
+from run import MODELS, PINS, ROOT, SAMPLER, Journal, configure, digest, psutil
+from safety import (
+    ResourceGuard, SafetyRefusal, prelaunch, selected_device_budget, settle_child, stage_model_files,
+    track_for, vulkan_adapters,
+)
 
 def isolate_network(emit):
     def allowed(host):
@@ -32,7 +33,7 @@ def isolate_network(emit):
 
     def deny(operation):
         emit("non_loopback_blocked", operation=operation)
-        raise PermissionError("isolated proof allows only loopback networking")
+        raise PermissionError("experiment socket hook denied a non-loopback destination")
 
     resolve = socket.getaddrinfo
 
@@ -76,18 +77,12 @@ def stage(job, config, port, emit):
     model_data = job["models"][model]
     assets = [model_data] if model == "gemma26b" else [model_data, job["models"]["e4b_draft"]]
     destination = default_gemma_install_dir(spec)
-    for artifact, expected in zip(assets, spec.assets, strict=True):
-        path = Path(artifact["path"])
+    paths = tuple(Path(artifact["path"]) for artifact in assets)
+    for artifact, expected, path in zip(assets, spec.assets, paths, strict=True):
         if path.name != expected.filename or path.stat().st_size != expected.size_bytes or artifact["sha256"] != expected.sha256:
             raise RuntimeError("shared asset identity does not match the managed specification")
-        if not job["cycle"]:
-            destination.mkdir(parents=True, exist_ok=True)
-            os.link(path, destination / path.name)
-        if not (destination / path.name).samefile(path):
-            raise RuntimeError("isolated install is no longer the staged hardlink")
     manifest = Path(model_data["manifest_path"])
-    if not job["cycle"]:
-        (destination / "installed-manifest.json").write_bytes(manifest.read_bytes())
+    stage_model_files(paths, manifest, destination, job["cycle"])
     validate_gemma_install(destination, spec=spec, verify_checksums=False)
     emit("managed_assets", model_id=spec.model_id, model_revision=spec.revision, artifacts=[asdict(entry) for entry in spec.assets], manifest_sha256=digest(manifest), integrity_boundary="shared verified assets; staged as hardlinks, validated by managed manifest")
     if job["cycle"]:
@@ -119,13 +114,14 @@ class Proof:
         self.events = []
         self.http = []
         self.watches = []
-        self.pressure = False
+        self.guard = None
+        self.track = track_for(job["model"], job["backend"])
         self.launch_refused = False
         self.runtime = None
         self.phase = "host-startup"
         self.last_native_request = None
         self.sampler_class = None
-        if job.get("adapter") and not job["dry"]:
+        if job["backend"] == "vulkan" and not job["dry"]:
             import types
 
             module = types.ModuleType("issue254_verified_metrics")
@@ -140,32 +136,34 @@ class Proof:
         finally:
             sampler.close()
 
-    async def gate_26b_device(self, command, cwd, env):
+    @property
+    def pressure(self):
+        return self.guard.failure if self.guard else None
+
+    async def gate_device(self, command, cwd, env):
         device = command[command.index("--device") + 1]
-        listed = await asyncio.create_subprocess_exec(
-            command[0], "--list-devices", cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
         try:
-            output, _ = await asyncio.wait_for(listed.communicate(), timeout=10)
-        except BaseException:
-            if listed.returncode is None:
-                listed.kill()
-            await listed.wait()
+            listed = await asyncio.create_subprocess_exec(
+                command[0], "--list-devices", cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            try:
+                output, _ = await asyncio.wait_for(listed.communicate(), timeout=10)
+            except BaseException:
+                await settle_child(listed)
+                raise
+            if listed.returncode != 0:
+                raise SafetyRefusal("exact managed package Vulkan device probe failed")
+            adapters = vulkan_adapters()
+            used = self.gpu_sample(0).get("device_gpu_dedicated_bytes")
+        except SafetyRefusal:
             raise
-        match = re.search(
-            rf"^\s*{re.escape(device)}: [^\r\n]+ \((\d+) MiB, (\d+) MiB free\)",
-            output.decode("utf-8", errors="replace"), re.MULTILINE,
-        )
-        capacity, budget_free = (tuple(int(value) * MIB for value in match.groups())
-                                 if match and listed.returncode == 0 else (None, None))
-        used = self.gpu_sample(0).get("device_gpu_dedicated_bytes")
-        self.emit("device_admission", device=device, adapter=self.job["adapter"], capacity_bytes=capacity,
-                  device_free_bytes=budget_free, adapter_dedicated_before_bytes=used,
-                  required_headroom_bytes=GPU_26B_MARGIN_BYTES, sampler=SAMPLER)
-        if capacity is None or used is None or min(budget_free, capacity - used) < GPU_26B_MARGIN_BYTES:
-            raise SafetyRefusal("26B matched adapter capacity/available dedicated memory gate not met")
+        except Exception as error:
+            self.emit("device_observer_failed", track=self.track, device=device, error=type(error).__name__)
+            raise SafetyRefusal("matched Vulkan adapter preflight observation failed") from error
+        selected_device_budget(output.decode("utf-8", errors="replace"), device, self.job["adapter"],
+                               adapters, used, self.track, self.emit)
 
     def instrument(self):
         from puripuly_heart.composition import application_runtime as composition
@@ -209,6 +207,8 @@ class Proof:
                 return client
 
             async def on_request(self, request):
+                if request.method == "POST":
+                    await proof.guard.checkpoint()
                 path = request.url.path
                 if path != "/completion" and not path.startswith("/slots/"):
                     return
@@ -277,16 +277,16 @@ class Proof:
 
         if self.job["dry"] or self.children:
             raise RuntimeError("dry host or unexpected second model launch")
+        if "--offline" not in command or not Path(cwd).resolve().is_relative_to(self.job["root"]):
+            raise RuntimeError("unisolated native argv or working directory")
         env = _managed_process_environment()
         try:
-            if self.job["model"] == "gemma26b":
-                await self.gate_26b_device(command, cwd, env)
-            prelaunch(self.job["model"], self.emit)
+            if self.job["backend"] == "vulkan":
+                await self.gate_device(command, cwd, env)
+            prelaunch(self.track, self.emit)
         except SafetyRefusal:
             self.launch_refused = True
             raise
-        if "--offline" not in command or not Path(cwd).resolve().is_relative_to(self.job["root"]):
-            raise RuntimeError("unisolated native argv or working directory")
         port = int(command[command.index("--port") + 1])
         logfile = Path(self.job["root"]) / f"native-{self.job['cycle']}.log"
         with logfile.open("wb") as stream:
@@ -295,46 +295,16 @@ class Proof:
                 stdout=stream, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW,
             )
         self.children.append((process, logfile, cwd))
-        observer = psutil.Process(process.pid)
-        effective = [str(arg).replace(str(self.job["root"]), "<scratch>").replace(str(self.exe.parent), "<package>") for arg in command]
-        self.emit("native_spawn", pid=process.pid, created=observer.create_time(), port=port, argv=effective)
-        self.watches.append(asyncio.create_task(self.watch(process, observer)))
-        return process
-
-    async def watch(self, process, observer):
-        low_ram = low_commit = None
-        minimum_ram = minimum_commit = None
-        max_ws = max_private = 0
-        samples = 0
-        cpu_seconds = None
         try:
-            while process.returncode is None:
-                now = time.perf_counter()
-                state = memory()
-                samples += 1
-                minimum_ram = min(minimum_ram, state["ram"]) if minimum_ram is not None else state["ram"]
-                minimum_commit = min(minimum_commit, state["commit_headroom"]) if minimum_commit is not None else state["commit_headroom"]
-                low_ram = (low_ram or now) if state["ram"] < LOW_RAM_MIB * MIB else None
-                low_commit = (low_commit or now) if state["commit_headroom"] < LOW_COMMIT_MIB * MIB else None
-                if any(start is not None and now - start >= PRESSURE_SECONDS for start in (low_ram, low_commit)):
-                    self.pressure = True
-                    self.emit("memory_cutoff", pid=process.pid, step=self.phase, **state)
-                    if process.returncode is None:
-                        try:
-                            process.terminate()
-                        except ProcessLookupError:
-                            pass
-                    return
-                measured = observer.memory_info()
-                max_ws, max_private = max(max_ws, measured.rss), max(max_private, measured.private)
-                cpu = observer.cpu_times()
-                cpu_seconds = cpu.user + cpu.system
-                await asyncio.sleep(0.25)
-        except psutil.NoSuchProcess:
-            if process.returncode is None:
-                await process.wait()
-        finally:
-            self.emit("sampled_resources", samples=samples, nominal_interval_ms=250, min_available_ram_bytes=minimum_ram, min_commit_headroom_bytes=minimum_commit, peak_working_set_bytes=max_ws, peak_private_commit_bytes=max_private, last_cpu_user_plus_kernel_s=cpu_seconds, gpu_memory="not included in lifecycle peaks; readiness observations separate")
+            observer = psutil.Process(process.pid)
+            effective = [str(arg).replace(str(self.job["root"]), "<scratch>").replace(str(self.exe.parent), "<package>") for arg in command]
+            self.emit("native_spawn", pid=process.pid, created=observer.create_time(), port=port, argv=effective)
+            self.guard = ResourceGuard(self.track, process, observer, self.emit, lambda: self.phase)
+            self.watches.append(asyncio.create_task(self.guard.watch()))
+        except BaseException:
+            await settle_child(process)
+            raise
+        return process
 
     async def bind(self, host, record):
         from puripuly_heart.cli.transport import follow, request
@@ -363,7 +333,7 @@ class Proof:
         receipt = await self.request(self.record, "wait", {"operation_id": admitted["operation_id"], "timeout": timeout}, timeout=timeout + 3)
         self.emit("terminal_operation", command=name, admitted=admitted.get("status"), receipt=receipt)
         if self.pressure:
-            raise SafetyRefusal("owned server terminated under memory cutoff")
+            raise SafetyRefusal(self.pressure)
         if not receipt.get("terminal") or receipt.get("status") != "applied":
             raise RuntimeError(f"{name} did not finish applied")
         return receipt
@@ -372,7 +342,7 @@ class Proof:
         async with asyncio.timeout(timeout):
             while True:
                 if self.pressure:
-                    raise SafetyRefusal("owned server terminated under memory cutoff")
+                    raise SafetyRefusal(self.pressure)
                 if self.stream.done():
                     self.stream.result()
                     raise RuntimeError("control translation stream ended")
@@ -507,7 +477,7 @@ class Proof:
             async with asyncio.timeout(15):
                 while slot not in (active := await self.active_slots(client)):
                     if self.pressure:
-                        raise SafetyRefusal("owned server terminated under memory cutoff")
+                        raise SafetyRefusal(self.pressure)
                     if any(row["turn"] == native["turn"] for row in self.http):
                         raise RuntimeError("request completed before cancellation could be exercised")
                     await asyncio.sleep(0.015)
@@ -539,7 +509,9 @@ class Proof:
                 stream.cancel()
                 await asyncio.gather(stream, return_exceptions=True)
             if self.watches:
-                await asyncio.wait_for(asyncio.gather(*self.watches), timeout=5)
+                await asyncio.wait_for(asyncio.gather(*self.watches), timeout=10)
+            if self.guard and self.guard.stop:
+                await asyncio.wait_for(asyncio.shield(self.guard.stop), timeout=10)
             for process, logfile, cwd in self.children:
                 signals = {
                     "offloaded_layers": r"\boffloaded (\d+/\d+)",
@@ -580,7 +552,7 @@ async def lifecycle(job, emit):
             sink_port_file.write_text(str(sink_port), encoding="ascii")
         sink.setblocking(False)
         model_id = stage(job, config, sink_port, emit)
-        emit("host_isolation", source_import="src/puripuly_heart/__init__.py", secrets="isolated encrypted file with unused synthetic STT token", python=sys.version.split()[0], captures="off", discovery="empty controlled", telemetry=False, osc="off; owned loopback sink for manual output", osc_sink_port=sink_port, network="Python non-loopback denied; native offline")
+        emit("host_isolation", source_import="src/puripuly_heart/__init__.py", secrets="isolated encrypted file with unused synthetic STT token", python=sys.version.split()[0], captures="off", discovery="empty controlled", telemetry=False, osc="off; owned loopback sink for manual output", osc_sink_port=sink_port, network="Python hooks: getaddrinfo, socket.connect, connect_ex and sendto only; native offline and bound loopback")
         addresses, chatbox = [], []
 
         def receive(data):
@@ -606,10 +578,12 @@ async def lifecycle(job, emit):
             await asyncio.wait_for(host.wait_for_stop(), timeout=10)
         except Exception:
             if proof.launch_refused or proof.pressure:
-                raise SafetyRefusal("source lifecycle stopped under memory admission or watchdog policy") from None
+                raise SafetyRefusal(proof.pressure or "source lifecycle declined native launch under safety policy") from None
             raise
         finally:
             await proof.end(host)
+        if proof.pressure:
+            raise SafetyRefusal(proof.pressure)
         while True:
             try:
                 data = sink.recv(65535)

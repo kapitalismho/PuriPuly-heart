@@ -1,0 +1,10 @@
+{
+  "track": "cpu",
+  "build": "b12774",
+  "profile": "stock",
+  "cohort": "default",
+  "scenario": "preflight",
+  "status": "skipped",
+  "reason": "not started: default-guard-mismatch ended veto",
+  "cycles": []
+}
