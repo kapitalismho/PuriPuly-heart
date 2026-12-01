@@ -1084,6 +1084,7 @@ async def test_integrated_peer_context_is_four_recent_turns_with_frozen_preview_
         harness.peer_runtime.translation_history.append(
             ContextEntry("Exactly outside TTL.", "en", "ko", 6, "peer")
         )
+        peer_id = uuid4()
         for index in range(7):
             harness.peer_runtime.translation_history.append(
                 ContextEntry(
@@ -1092,18 +1093,32 @@ async def test_integrated_peer_context_is_four_recent_turns_with_frozen_preview_
                     "ko",
                     7,
                     "peer",
-                    utterance_id=uuid4(),
-                    translations_by_target=(("ko", "Ready Peer wording"),) if index == 6 else (),
+                    utterance_id=peer_id if index == 6 else None,
                 )
             )
+        harness.peer_runtime.remember_translation(
+            utterance_id=peer_id,
+            generation=None,
+            revision=0,
+            target_language="ko",
+            text="Ready Peer wording",
+        )
+        self_id = uuid4()
         harness.self_runtime.translation_history.append(
             ContextEntry(
                 "Other target source.",
                 "en",
                 "ja",
                 60,
-                translations_by_target=(("ja", "Wrong target wording"),),
+                utterance_id=self_id,
             )
+        )
+        harness.self_runtime.remember_translation(
+            utterance_id=self_id,
+            generation=None,
+            revision=0,
+            target_language="ja",
+            text="Wrong target wording",
         )
         await harness.self_owner.submit_text("Self final.")
         await asyncio.gather(*harness.self_runtime.translation_tasks.values())
@@ -1160,6 +1175,36 @@ async def test_integrated_peer_context_is_four_recent_turns_with_frozen_preview_
             '- [peer] "Later context."',
             '- [peer] "Authoritative final." => "translated:Authoritative final."',
         ]
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.asyncio
+async def test_peer_final_keeps_frozen_self_target_after_live_history_eviction():
+    harness, backend, _, clock = setup()
+    try:
+        await harness.start()
+        await harness.self_owner.submit_text("Earlier Self turn.")
+        await asyncio.gather(*harness.self_runtime.translation_tasks.values())
+        item = transcript("Provisional Peer source", 1)
+        await partial(harness, item)
+        clock.advance(5)
+        await harness.peer_owner.cloud_captions.check_previews()
+        await idle(harness)
+        frozen = '- [self] "Earlier Self turn." => "translated:Earlier Self turn."'
+        assert backend.calls[-1].context == frozen
+
+        for index in range(4):
+            clock.advance(0.1)
+            await harness.self_owner.submit_text(f"Newer Self turn {index}.")
+            await asyncio.gather(*harness.self_runtime.translation_tasks.values())
+        await final(harness, replace(item, text="Authoritative Peer source."))
+        await idle(harness)
+        assert backend.calls[-1].context == frozen
+
+        await final(harness, transcript("Another Peer turn.", 2))
+        await idle(harness)
+        assert "Earlier Self turn." not in backend.calls[-1].context
     finally:
         await harness.stop()
 

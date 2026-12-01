@@ -368,42 +368,23 @@ class PeerCaptionOwner:
         if text is not None and not self.output.output_runtime.peer_caption_translation_is_shown(
             previous.utterance_id, previous.generation, previous.revision, target, text
         ):
-            entry = replace(entry, translations_by_target=())
+            entry = entry.without_translations()
             return (*context[:index], entry, *context[index + 1 :])
         return context
 
     def _revalidate_frozen_context(
         self,
-        caption: _Caption,
         context: tuple[ContextEntry, ...],
         config: TranslationRuntimeConfigSnapshot,
     ) -> tuple[ContextEntry, ...]:
         target = self.requests.target_language_for("peer", config.value)
-        if not any(entry.translation_for(target) is not None for entry in context):
-            return context
-
-        def identity(entry: ContextEntry) -> tuple[object, ...]:
-            return (
-                entry.channel,
-                entry.utterance_id,
-                entry.source_index,
-                entry.generation,
-                entry.revision,
-                entry.text,
-            )
-
-        current = {
-            identity(entry): entry.translation_for(target)
-            for entry in self._snapshot_context(caption, config, all_eligible=True)
-            if entry.utterance_id is not None
-        }
+        cutoff = self.clock.now() - config.value.integrated_context_time_window_s
         updated: list[ContextEntry] | None = None
         for index, entry in enumerate(context):
-            translation = entry.translation_for(target)
-            if translation is not None and current.get(identity(entry)) != translation:
+            if entry.timestamp <= cutoff and entry.translation_for(target) is not None:
                 if updated is None:
                     updated = list(context)
-                updated[index] = replace(entry, translations_by_target=())
+                updated[index] = entry.without_translations()
         return tuple(updated) if updated is not None else context
 
     def _history_entry(
@@ -440,7 +421,7 @@ class PeerCaptionOwner:
         if context is None:
             context = caption.context = self._snapshot_context(caption, config)
         elif kind != "continuation":
-            context = self._revalidate_frozen_context(caption, context, config)
+            context = self._revalidate_frozen_context(context, config)
         try:
             prepared = self.requests.prepare(
                 source,
@@ -1020,6 +1001,7 @@ class PeerCaptionOwner:
             caption.required_lineage_members = ()
             self._cancel_scribe_translation(caption)
         self._last = caption
+        self.runtime.invalidate_context_translation(caption.utterance_id)
         prepared = self._prepare(caption, source, kind, config)
         self.runtime.translation_history[:] = [
             entry
@@ -1219,6 +1201,7 @@ class PeerCaptionOwner:
             layout.append((caption, fragment, overlaps, content_changed))
         removed = tuple(caption for caption in old if caption not in reused)
         for caption in removed:
+            self.runtime.invalidate_context_translation(caption.utterance_id)
             caption.revision += 1
             for replacement, _fragment, overlaps, _changed in layout:
                 if caption in overlaps:
@@ -1267,6 +1250,7 @@ class PeerCaptionOwner:
             caption.source_runs = fragment.final_speaker_runs
             caption.continuity_key = assignment.attribution.key
             if content_changed:
+                self.runtime.invalidate_context_translation(caption.utterance_id)
                 caption.scribe_continues = overlaps[0].scribe_continues
                 caption.revision += 1
                 caption.source = fragment.text
