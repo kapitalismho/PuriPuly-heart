@@ -325,8 +325,14 @@ class PeerCaptionOwner:
         return caption
 
     def _snapshot_context(
-        self, caption: _Caption, config: TranslationRuntimeConfigSnapshot
+        self,
+        caption: _Caption,
+        config: TranslationRuntimeConfigSnapshot,
+        *,
+        all_eligible: bool = False,
     ) -> tuple[ContextEntry, ...]:
+        if all_eligible:
+            config = replace(config, value=replace(config.value, integrated_context_max_entries=0))
         return self.requests.snapshot_context(
             channel="peer",
             config_snapshot=config,
@@ -338,21 +344,67 @@ class PeerCaptionOwner:
         self, caption: _Caption, previous: _Caption, config: TranslationRuntimeConfigSnapshot
     ) -> tuple[ContextEntry, ...] | None:
         context = self._snapshot_context(caption, config)
-        for index in range(len(context) - 1, -1, -1):
-            entry = context[index]
-            if entry.channel != "peer":
-                continue
-            if (
-                entry.utterance_id != previous.utterance_id
-                or entry.generation != previous.generation
-                or entry.revision != previous.revision
-            ):
+        index = next(
+            (i for i in range(len(context) - 1, -1, -1) if context[i].channel == "peer"), -1
+        )
+        if index < 0:
+            if not context:
                 return None
-            if entry.translations_by_target and previous.published_revision != entry.revision:
-                entry = replace(entry, translations_by_target=())
-                return (*context[:index], entry, *context[index + 1 :])
+            eligible = self._snapshot_context(caption, config, all_eligible=True)
+            entry = next((entry for entry in reversed(eligible) if entry.channel == "peer"), None)
+            if entry is None:
+                return None
+            context = (entry, *context[1:])
+            index = 0
+        entry = context[index]
+        if (
+            entry.utterance_id != previous.utterance_id
+            or entry.generation != previous.generation
+            or entry.revision != previous.revision
+        ):
+            return None
+        target = self.requests.target_language_for("peer", config.value)
+        text = entry.translation_for(target)
+        if text is not None and not self.output.output_runtime.peer_caption_translation_is_shown(
+            previous.utterance_id, previous.generation, previous.revision, target, text
+        ):
+            entry = replace(entry, translations_by_target=())
+            return (*context[:index], entry, *context[index + 1 :])
+        return context
+
+    def _revalidate_frozen_context(
+        self,
+        caption: _Caption,
+        context: tuple[ContextEntry, ...],
+        config: TranslationRuntimeConfigSnapshot,
+    ) -> tuple[ContextEntry, ...]:
+        target = self.requests.target_language_for("peer", config.value)
+        if not any(entry.translation_for(target) is not None for entry in context):
             return context
-        return None
+
+        def identity(entry: ContextEntry) -> tuple[object, ...]:
+            return (
+                entry.channel,
+                entry.utterance_id,
+                entry.source_index,
+                entry.generation,
+                entry.revision,
+                entry.text,
+            )
+
+        current = {
+            identity(entry): entry.translation_for(target)
+            for entry in self._snapshot_context(caption, config, all_eligible=True)
+            if entry.utterance_id is not None
+        }
+        updated: list[ContextEntry] | None = None
+        for index, entry in enumerate(context):
+            translation = entry.translation_for(target)
+            if translation is not None and current.get(identity(entry)) != translation:
+                if updated is None:
+                    updated = list(context)
+                updated[index] = replace(entry, translations_by_target=())
+        return tuple(updated) if updated is not None else context
 
     def _history_entry(
         self,
@@ -384,8 +436,11 @@ class PeerCaptionOwner:
         kind: PeerRequestKind,
         config: TranslationRuntimeConfigSnapshot,
     ) -> PreparedTranslationRequest | None:
-        if caption.context is None:
-            caption.context = self._snapshot_context(caption, config)
+        context = caption.context
+        if context is None:
+            context = caption.context = self._snapshot_context(caption, config)
+        elif kind != "continuation":
+            context = self._revalidate_frozen_context(caption, context, config)
         try:
             prepared = self.requests.prepare(
                 source,
@@ -393,7 +448,7 @@ class PeerCaptionOwner:
                 config_snapshot=config,
                 detected_language=caption.source_language,
                 peer_request_kind=kind,
-                frozen_context_entries=caption.context,
+                frozen_context_entries=context,
             )
         except _UnmappedDetectedLanguage:
             return None
@@ -1180,7 +1235,7 @@ class PeerCaptionOwner:
         )
         repairs: list[tuple[_Caption, PreparedTranslationRequest | None, asyncio.Event]] = []
         patches: list[_Caption] = []
-        root_context = root.context or ()
+        original_contexts = {caption: caption.context or () for caption in old}
         old_ids = {caption.utterance_id for caption in old}
         previous_entries = {
             entry.utterance_id: entry
@@ -1188,6 +1243,7 @@ class PeerCaptionOwner:
             if entry.utterance_id in old_ids
         }
         revised_entries: list[ContextEntry] = []
+        changed_history_ids: set[UUID] = set()
         context_limit = family.config.value.integrated_context_max_entries
         predecessor = root.predecessor
         previous: _Caption | None = None
@@ -1230,13 +1286,27 @@ class PeerCaptionOwner:
                         if uid != caption.utterance_id
                     )
                 )
-                original_context = caption.context if caption.context is not None else root_context
+                original_context = original_contexts.get(caption, original_contexts[overlaps[0]])
+                original_members = {
+                    entry.utterance_id: entry
+                    for entry in original_context
+                    if entry.channel == "peer" and entry.utterance_id in old_ids
+                }
                 context = [
                     entry
                     for entry in original_context
                     if entry.channel != "peer" or entry.utterance_id not in old_ids
                 ]
-                context.extend(revised_entries)
+                for prior in revised_entries:
+                    frozen = original_members.get(prior.utterance_id)
+                    if (
+                        frozen is not None
+                        and frozen.generation == prior.generation
+                        and frozen.revision == prior.revision
+                    ):
+                        context.append(frozen)
+                    elif prior.utterance_id in changed_history_ids:
+                        context.append(prior)
                 context.sort(key=lambda entry: entry.timestamp)
                 caption.context = tuple(context[-context_limit:] if context_limit > 0 else context)
                 caption.predecessor = predecessor
@@ -1259,6 +1329,7 @@ class PeerCaptionOwner:
                 )
                 prepared = self._prepare(caption, caption.source, "repair", family.config)
                 history_entry = self._history_entry(caption, family.config, prepared)
+                changed_history_ids.add(caption.utterance_id)
                 admission = asyncio.Event()
                 caption.final_admissions.add(admission)
                 repairs.append((caption, prepared, admission))

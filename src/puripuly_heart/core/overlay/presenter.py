@@ -271,6 +271,52 @@ class OverlayPresenter(OverlaySink):
         )
         return None if entry is None else self._fragment_state(entry)
 
+    def peer_caption_translation_is_shown(
+        self,
+        utterance_id: UUID,
+        publication_generation: int,
+        revision: int,
+        target_language: str,
+        text: str,
+    ) -> bool:
+        parent = self._entries.get(("peer", utterance_id))
+        if (
+            parent is None
+            or parent.peer_publication_generation != publication_generation
+            or parent.peer_caption_revision != revision
+            or not parent.peer_caption_final
+            or not self._peer_parent_is_current(parent)
+            or parent.peer_partition_is_source
+            or parent.translation_language != target_language
+            or parent.translation_text != text
+            or not parent.translation_update_id
+        ):
+            return False
+        fragments = parent.peer_fragments
+        blocks = self.snapshot().blocks
+        if not fragments or len(fragments) > len(blocks):
+            return False
+        visible: set[int] = set()
+        for block in blocks:
+            if (
+                block.update_id != parent.translation_update_id
+                or block.primary_language != target_language
+            ):
+                continue
+            entry = self._entry_for_block(block.id)
+            if entry is not parent and not (
+                isinstance(entry, PeerFragmentRegistration) and entry.parent is parent
+            ):
+                continue
+            index = entry.peer_translation_index
+            if (
+                index is not None
+                and index < len(fragments)
+                and block.primary_text == fragments[index]
+            ):
+                visible.add(index)
+        return len(visible) == len(fragments)
+
     def _fragment_state(self, entry: OverlayPresentationEntry) -> PeerFragmentState:
         return PeerFragmentState(
             logical_id=entry.peer_parent_id or entry.utterance_id,
