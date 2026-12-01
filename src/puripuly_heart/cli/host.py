@@ -6,6 +6,7 @@ import logging
 import os
 import secrets
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from puripuly_heart.core.diagnostics import (
     serialize_diagnostics,
 )
 from puripuly_heart.core.messages import ErrorDiagnostics
-from puripuly_heart.core.owned_thread import run_owned_thread_call
+from puripuly_heart.core.owned_thread import run_owned_thread_call, wait_for_owned_future
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,7 @@ class HostedApplication:
         self.server = ControlServer(self.control, instance_id=self.instance_id, token=self.token)
         self._endpoint_lock = asyncio.Lock()
         self._closing = False
+        self._failed_start_cleanup: asyncio.Task[None] | None = None
         from puripuly_heart.app.services.application_shutdown import application_shutdown_callback
         from puripuly_heart.core.lifecycle import (
             SHUTDOWN_PHASE_CLOSE_LOGGING_DIAGNOSTICS,
@@ -92,9 +94,11 @@ class HostedApplication:
         self._closing = True
         self.server.freeze()
 
-    async def _close_endpoint(self) -> None:
+    async def _close_endpoint(self, *, release_lease: bool = True) -> None:
         self._freeze_ingress()
         async with self._endpoint_lock:
+            if release_lease and self._failed_start_cleanup is not None:
+                return
             primary: BaseException | None = None
             try:
                 await self.server.close()
@@ -104,18 +108,51 @@ class HostedApplication:
                 raise
             finally:
                 try:
-                    self.lease.close()
+                    if not release_lease:
+                        self.lease.unpublish()
+                    elif self._failed_start_cleanup is None:
+                        self.lease.close()
                 except BaseException as exc:
                     if primary is None:
                         _record_failure(exc, "endpoint_close")
                         raise
                     _retain_secondary(primary, exc, "endpoint_close")
 
-    async def start(self) -> None:
+    async def _drain_failed_start(
+        self,
+        primary: BaseException,
+        report_failure: Callable[[BaseException], None] | None,
+    ) -> None:
+        try:
+            await self._close_endpoint(release_lease=False)
+        except BaseException as cleanup:
+            _retain_secondary(primary, cleanup, "endpoint_close")
+        if report_failure is not None:
+            try:
+                report_failure(primary)
+            except BaseException as cleanup:
+                _retain_secondary(primary, cleanup, "readiness")
+        try:
+            lifecycle = self.boundary.application_lifecycle()
+            lifecycle.set_primary_failure(primary.failure_diagnostics.diagnostic_id)
+            await lifecycle.shutdown()
+        except BaseException as cleanup:
+            _retain_secondary(primary, cleanup, "host_close")
+        finally:
+            try:
+                self.lease.close()
+            except BaseException as cleanup:
+                _retain_secondary(primary, cleanup, "endpoint_close")
+
+    async def start(self, *, report_failure: Callable[[BaseException], None] | None = None) -> None:
+        runtime_started = False
         try:
             if self._closing:
                 raise asyncio.CancelledError
             await self.boundary.start()
+            runtime_started = True
+            lifecycle = self.boundary.application_lifecycle()
+            lifecycle.set_cleanup_settlement_required(True)
             async with self._endpoint_lock:
                 if self._closing:
                     raise asyncio.CancelledError
@@ -129,12 +166,24 @@ class HostedApplication:
                 )
                 if self._closing:
                     raise asyncio.CancelledError
+                lifecycle.set_cleanup_settlement_required(False)
         except BaseException as exc:
             _record_failure(exc, "host_start")
-            try:
-                await self._close_endpoint()
-            except BaseException as cleanup:
-                _retain_secondary(exc, cleanup, "endpoint_close")
+            if runtime_started:
+                self._freeze_ingress()
+                self._failed_start_cleanup = asyncio.create_task(
+                    self._drain_failed_start(exc, report_failure),
+                    name="control-host-startup-cleanup",
+                )
+                try:
+                    await wait_for_owned_future(self._failed_start_cleanup)
+                except asyncio.CancelledError:
+                    pass
+            else:
+                try:
+                    await self._close_endpoint()
+                except BaseException as cleanup:
+                    _retain_secondary(exc, cleanup, "endpoint_close")
             raise
 
     async def wait_for_stop(self) -> None:
@@ -144,6 +193,9 @@ class HostedApplication:
         await self.server.wait_for_idle()
 
     async def close(self) -> None:
+        if self._failed_start_cleanup is not None:
+            await wait_for_owned_future(self._failed_start_cleanup)
+            return
         self._freeze_ingress()
         self.control.freeze_ingress()
         primary: BaseException | None = None
@@ -174,29 +226,37 @@ async def run_headless(config_path: Path, *, ready_file: Path | None = None) -> 
     lease = acquire(config_path)
     host: HostedApplication | None = None
     primary: BaseException | None = None
+    failure_reported = False
+
+    def report_failure(exc: BaseException) -> None:
+        nonlocal failure_reported
+        diagnostics = _record_failure(exc, "host_start")
+        if ready_file is None or failure_reported:
+            return
+        failure_reported = True
+        try:
+            _write_ready(
+                ready_file,
+                {
+                    "state": "failed",
+                    "reason": type(exc).__name__,
+                    "diagnostics": serialize_diagnostics(diagnostics),
+                },
+            )
+        except BaseException as cleanup:
+            _retain_secondary(exc, cleanup, "readiness")
+
     try:
         boundary = compose_headless_application(config_path)
         host = HostedApplication(boundary, lease)
-        await host.start()
+        await host.start(report_failure=report_failure)
         if ready_file is not None:
             _write_ready(ready_file, {"state": "ready", "instance_id": host.instance_id})
         await host.wait_for_stop()
         return 0
     except BaseException as exc:
         primary = exc
-        diagnostics = _record_failure(exc, "host_start")
-        if ready_file is not None:
-            try:
-                _write_ready(
-                    ready_file,
-                    {
-                        "state": "failed",
-                        "reason": type(exc).__name__,
-                        "diagnostics": serialize_diagnostics(diagnostics),
-                    },
-                )
-            except BaseException as cleanup:
-                _retain_secondary(exc, cleanup, "readiness")
+        report_failure(exc)
         raise
     finally:
         try:
