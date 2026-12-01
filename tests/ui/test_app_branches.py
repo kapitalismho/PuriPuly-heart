@@ -1171,10 +1171,16 @@ async def test_window_close_settles_visible_theme_write_before_destroy(
     monkeypatch.setattr(app_module, "WINDOWS_THEME_SUPPORTED", True)
 
     default_shutdown_deadline = 0.01
+    theme_settlement_has_deadline = False
+    shutdown_progress = asyncio.Event()
 
     def register_ui_shutdown_callback(**kwargs):
+        nonlocal theme_settlement_has_deadline
         kwargs.setdefault("timeout_seconds", default_shutdown_deadline)
-        return application_shutdown_callback(**kwargs)
+        callback = application_shutdown_callback(**kwargs)
+        if callback.callback_name == "settle_window_theme_write":
+            theme_settlement_has_deadline = callback.timeout_seconds is not None
+        return callback
 
     monkeypatch.setattr(app_module, "application_shutdown_callback", register_ui_shutdown_callback)
 
@@ -1210,6 +1216,7 @@ async def test_window_close_settles_visible_theme_write_before_destroy(
         nonlocal logging_closed
         theme_diagnostic_session.close_terminal_owner()
         logging_closed = True
+        shutdown_progress.set()
 
     app.application.register_application_shutdown_callbacks(
         (
@@ -1230,6 +1237,12 @@ async def test_window_close_settles_visible_theme_write_before_destroy(
     release_replace = Event()
     loop = asyncio.get_running_loop()
     replace_file = Path.replace
+    wait_for_owned_future = app_module.wait_for_owned_future
+
+    async def observe_theme_settlement(write):
+        if write is app._theme_preference_write and not theme_settlement_has_deadline:
+            shutdown_progress.set()
+        return await wait_for_owned_future(write)
 
     def hold_theme_replace(path: Path, target: Path) -> Path:
         if target == preference:
@@ -1247,16 +1260,20 @@ async def test_window_close_settles_visible_theme_write_before_destroy(
         await asyncio.wait_for(entered_replace.wait(), timeout=2)
         assert page.theme_mode == ft.ThemeMode(selected)
         assert preference.read_text(encoding="utf-8").strip() == previous
+        monkeypatch.setattr(app_module, "wait_for_owned_future", observe_theme_settlement)
         if close_from_title_bar:
             close.on_click(None)
         else:
             page.window.on_event(SimpleNamespace(type=ft.WindowEventType.CLOSE))
         close_request = asyncio.wrap_future(page.tasks[-1])
-        await asyncio.wait({close_request}, timeout=0.15)
+        await asyncio.wait_for(shutdown_progress.wait(), timeout=2)
+        lifecycle = app._get_application_lifecycle()
+        assert (
+            not logging_closed
+        ), f"logging closed with the theme write still held: {lifecycle.snapshot.failures}"
         assert not close_request.done()
         assert not closing_preferences
-        assert app._get_application_lifecycle().snapshot.state == "shutting_down"
-        assert not logging_closed
+        assert lifecycle.snapshot.state == "shutting_down"
     finally:
         release_replace.set()
         await asyncio.wait_for(
