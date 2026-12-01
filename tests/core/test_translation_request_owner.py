@@ -1151,10 +1151,8 @@ async def test_index_prestarted_failure_is_consumed_once_at_final_admission(
     assert diagnostics == [final.failure_diagnostics]
     assert "secret terminal Index request" not in caplog.text
     runtime = fixture.owner.runtime_for_channel(channel)
-    assert [entry.text for entry in runtime.translation_history] == [
-        "request",
-        "request",
-    ]
+    assert [entry.text for entry in runtime.translation_history] == [request.text]
+    assert runtime.translation_history[0].translation_for(request.target_language) is None
 
 
 @pytest.mark.asyncio
