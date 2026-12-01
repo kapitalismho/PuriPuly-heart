@@ -20,6 +20,11 @@ from puripuly_heart.runtime_layout import current_runtime_layout
 TRANSLATION_PROMPT_NAME = "translation_prompt"
 LUNA_TRANSLATION_PROMPT_NAME = "translation_prompt_luna"
 UNSPECIFIED_SOURCE_TEXT_REF = "<input>"
+_PROMPTS_DIR_ENV = "PURIPULY_HEART_PROMPTS_DIR"
+_PEER_TURN_REFERENCE_INSTRUCTION = (
+    "Current peer turn is reference only. Translate only <input>, returning only "
+    "the translation of that segment."
+)
 _LLM_PROVIDER_PROMPT_KEYS = {
     "index_translate",
     "qwen",
@@ -42,6 +47,7 @@ class PromptAssemblyCache:
     fallback_examples: str
     peer_provisional_instruction: str | None
     peer_continuation_instruction: str | None
+    uses_custom_resources: bool
 
 
 _PROMPT_CACHE: PromptAssemblyCache | None = None
@@ -80,7 +86,7 @@ _CHINESE_TRADITIONAL_MARKERS = {
 
 def get_prompts_dir() -> Path:
     """Get the prompts directory path."""
-    env_dir = os.getenv("PURIPULY_HEART_PROMPTS_DIR")
+    env_dir = os.getenv(_PROMPTS_DIR_ENV)
     if env_dir:
         return Path(env_dir).resolve()
     return current_runtime_layout().package_resource("data", "prompts")
@@ -173,6 +179,7 @@ def _load_prompt_cache() -> PromptAssemblyCache:
         peer_continuation_instruction=(
             _read_prompt_text(continuation_path) if continuation_path.exists() else None
         ),
+        uses_custom_resources=bool(os.getenv(_PROMPTS_DIR_ENV)),
     )
 
 
@@ -290,6 +297,7 @@ def build_translation_prompt_variables(
     input_channel: str = "self",
     source_specified: bool = True,
     peer_request_kind: Literal["normal", "preview", "continuation"] = "normal",
+    template: str | None = None,
 ) -> dict[str, str]:
     """Build dynamic variables for rendering the shared translation prompt."""
     if input_channel not in {"self", "peer"}:
@@ -305,10 +313,18 @@ def build_translation_prompt_variables(
     )
     resolved_source_name = source_name if source_specified else UNSPECIFIED_SOURCE_TEXT_REF
     source_text_ref = f"the {source_name} text" if source_specified else UNSPECIFIED_SOURCE_TEXT_REF
-    translation_examples = (
-        _select_translation_examples(cache, source_name, target_name) if source_specified else ""
+    use_examples = source_specified and (
+        cache.uses_custom_resources
+        or template is None
+        or (template != cache.template and template != cache.luna_template)
     )
-    translation_examples = translation_examples.replace("${inputChannel}", input_channel)
+    translation_examples = (
+        _select_translation_examples(cache, source_name, target_name).replace(
+            "${inputChannel}", input_channel
+        )
+        if use_examples and cache.language_pair_examples
+        else ""
+    )
 
     return {
         "sourceName": resolved_source_name,
@@ -326,7 +342,7 @@ def build_translation_prompt_variables(
             "## Examples",
             translation_examples,
         ),
-        "completeSourceOnly": "" if is_preview else "true",
+        "completeSourceOnly": "" if (is_preview or is_continuation) else "true",
         "endCompleteSourceOnly": "",
         "peerProvisionalSection": (
             f"\n\n{cache.peer_provisional_instruction}"
@@ -348,7 +364,8 @@ def render_translation_prompt_template(
     target_name: str,
     input_channel: str = "self",
     source_specified: bool = True,
-    peer_request_kind: Literal["normal", "preview", "continuation"] = "normal",
+    peer_request_kind: Literal["normal", "final", "repair", "preview", "continuation"] = "normal",
+    has_peer_turn_reference: bool = False,
 ) -> str:
     """Render the shared translation prompt template with dynamic variables."""
     cache = _PROMPT_CACHE
@@ -358,7 +375,13 @@ def render_translation_prompt_template(
         else _render_template
     )
     return render(
-        template, source_name, target_name, input_channel, source_specified, peer_request_kind
+        template,
+        source_name,
+        target_name,
+        input_channel,
+        source_specified,
+        "normal" if peer_request_kind in {"final", "repair"} else peer_request_kind,
+        has_peer_turn_reference,
     )
 
 
@@ -369,6 +392,7 @@ def _render_template(
     input_channel: str,
     source_specified: bool,
     peer_request_kind: Literal["normal", "preview", "continuation"],
+    has_peer_turn_reference: bool,
 ) -> str:
     rendered = template
     variables = build_translation_prompt_variables(
@@ -377,6 +401,7 @@ def _render_template(
         input_channel=input_channel,
         source_specified=source_specified,
         peer_request_kind=peer_request_kind,
+        template=template,
     )
     peer_section = {
         "preview": "peerProvisionalSection",
@@ -400,7 +425,10 @@ def _render_template(
     rendered = _render_template_conditionals(rendered, variables)
     for key, value in sorted(variables.items(), key=lambda item: len(item[0]), reverse=True):
         rendered = rendered.replace(f"${{{key}}}", value)
-    return _collapse_extra_blank_lines(rendered)
+    rendered = _collapse_extra_blank_lines(rendered)
+    if input_channel == "peer" and has_peer_turn_reference:
+        return f"{rendered.rstrip()}\n\n{_PEER_TURN_REFERENCE_INSTRUCTION}"
+    return rendered
 
 
 _render_cached_template = lru_cache(maxsize=16)(_render_template)

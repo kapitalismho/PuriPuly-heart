@@ -51,6 +51,7 @@ from puripuly_heart.core.overlay.sink import (
     PeerCaptionLayoutPort,
     PeerCaptionLineage,
     PeerCaptionLineagePort,
+    PeerCaptionPresentationPort,
     SelfActiveUpdate,
     TranslationFinal,
     TranslationStreamUpdate,
@@ -595,6 +596,23 @@ class OutputRuntime:
             publication_generation is not None
             and source_order is not None
             and publication_generation == self._peer_generation
+        )
+
+    def peer_caption_translation_is_shown(
+        self,
+        utterance_id: UUID,
+        publication_generation: int,
+        revision: int,
+        target_language: str,
+        text: str,
+    ) -> bool:
+        sink = self.overlay_sink
+        return (
+            publication_generation == self._peer_generation
+            and isinstance(sink, PeerCaptionPresentationPort)
+            and sink.peer_caption_translation_is_shown(
+                utterance_id, publication_generation, revision, target_language, text
+            )
         )
 
     def open_peer_caption_lineage(self) -> PeerCaptionLineage | None:

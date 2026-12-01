@@ -366,6 +366,7 @@ async def test_peer_scribe_factory_commit_progress_late_identity_then_split_and_
         "Alpha. ",
         "Beta.",
     ]
+    assert [call.context for call in backend.calls[2:]] == ["", '- [peer] "Alpha. "']
     assert [entry.text for entry in harness.peer_runtime.translation_history] == [
         "Alpha. ",
         "Beta.",
@@ -381,12 +382,54 @@ async def test_peer_scribe_factory_commit_progress_late_identity_then_split_and_
     await wait_until(lambda: len(backend.calls) == 5, timeout_s=2)
     await _idle(harness)
     assert backend.calls[-1].text == "Alpha. Beta."
+    assert backend.calls[-1].context == ""
     assert [record.source_text for record in history.conversation_records] == [
         "Alpha. Beta.",
         "An independent line.",
     ]
     assert [block.id for block in presenter.snapshot().blocks] == [first_id, second_id]
     assert harness.osc.messages == []
+
+
+@pytest.mark.asyncio
+async def test_late_scribe_repair_does_not_reuse_a_superseded_target_from_another_family(route):
+    harness, backend, _, timeline, _, _, committed, diarized, _, _ = route
+    await committed("Alpha. Beta.")
+    await _idle(harness)
+    await timeline.advance(0.2)
+    await committed("Gamma. Delta.")
+    await _idle(harness)
+    assert backend.calls[-1].context == '- [peer] "Alpha. Beta." => "translated:Alpha. Beta."'
+
+    await diarized(0, ("Alpha. ", "a"), ("Beta.", "b"))
+    await _idle(harness)
+    await diarized(1, ("Gamma. ", "c"), ("Delta.", "d"))
+    await _idle(harness)
+
+    assert [(call.text, call.context) for call in backend.calls[-2:]] == [
+        ("Gamma. ", '- [peer] "Alpha. Beta."'),
+        ("Delta.", '- [peer] "Alpha. Beta."\n- [peer] "Gamma. "'),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_scribe_regroup_keeps_the_unchanged_predecessor_frozen_source_only(route):
+    harness, backend, _, _, _, _, committed, diarized, socket, _ = route
+    await committed("Start. Middle. End.")
+    await _idle(harness)
+    backend.block = True
+    await diarized(0, ("Start. ", "a"), ("Middle. ", "b"), ("End.", "c"))
+    await wait_until(lambda: len(backend.completions) == 3, timeout_s=2)
+    assert backend.calls[-2].context == '- [peer] "Start. "'
+    for completion in backend.completions:
+        completion.set_result(None)
+    await _idle(harness)
+    backend.block = False
+    socket.push("speakers_merged", from_speaker_id="c", to_speaker_id="b")
+    await wait_until(lambda: len(backend.calls) == 5, timeout_s=2)
+    await _idle(harness)
+    assert backend.calls[-1].text == "Middle. End."
+    assert backend.calls[-1].context == '- [peer] "Start. "'
 
 
 @pytest.mark.asyncio

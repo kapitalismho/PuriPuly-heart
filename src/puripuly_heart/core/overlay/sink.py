@@ -257,6 +257,18 @@ class PeerCaptionLineagePort(Protocol):
 
 
 @runtime_checkable
+class PeerCaptionPresentationPort(Protocol):
+    def peer_caption_translation_is_shown(
+        self,
+        utterance_id: UUID,
+        publication_generation: int,
+        revision: int,
+        target_language: str,
+        text: str,
+    ) -> bool: ...
+
+
+@runtime_checkable
 class PeerCaptionLayoutPort(Protocol):
     @property
     def peer_caption_text_scale(self) -> float: ...
