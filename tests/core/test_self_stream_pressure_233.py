@@ -131,7 +131,7 @@ async def test_existing_generic_final_fallback_once_keeps_target_obligations(tar
         assert all(target.status == "ready" for target in final.targets)
         assert [entry.text for entry in harness.self_runtime.translation_history] == [
             "failure recovery"
-        ] * len(targets)
+        ]
     finally:
         await harness.stop()
 

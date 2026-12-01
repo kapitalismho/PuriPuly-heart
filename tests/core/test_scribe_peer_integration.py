@@ -366,6 +366,7 @@ async def test_peer_scribe_factory_commit_progress_late_identity_then_split_and_
         "Alpha. ",
         "Beta.",
     ]
+    assert [call.context for call in backend.calls[2:]] == ["", '- [peer] "Alpha. "']
     assert [entry.text for entry in harness.peer_runtime.translation_history] == [
         "Alpha. ",
         "Beta.",
@@ -381,6 +382,7 @@ async def test_peer_scribe_factory_commit_progress_late_identity_then_split_and_
     await wait_until(lambda: len(backend.calls) == 5, timeout_s=2)
     await _idle(harness)
     assert backend.calls[-1].text == "Alpha. Beta."
+    assert backend.calls[-1].context == ""
     assert [record.source_text for record in history.conversation_records] == [
         "Alpha. Beta.",
         "An independent line.",

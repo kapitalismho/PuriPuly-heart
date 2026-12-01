@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 from puripuly_heart.domain.models import ChannelId, UtteranceBundle
@@ -25,11 +25,21 @@ class ContextEntry:
     channel: ChannelId = "self"
     origin: str = ""
     utterance_id: UUID | None = None
+    revision: int = 0
+    generation: int | None = None
+    translations_by_target: tuple[tuple[str, str], ...] = ()
+    source_index: int = 0
 
     def __post_init__(self) -> None:
         _validate_channel(self.channel)
         if not self.origin:
             object.__setattr__(self, "origin", self.channel)
+
+    def translation_for(self, target_language: str) -> str | None:
+        for language, text in self.translations_by_target:
+            if language == target_language:
+                return text
+        return None
 
 
 @dataclass(slots=True)
@@ -105,12 +115,28 @@ class ChannelRuntime:
         target_language: str = "",
         max_entries: int | None = None,
         origin: str | None = None,
+        utterance_id: UUID | None = None,
+        revision: int = 0,
+        generation: int | None = None,
+        source_index: int = 0,
     ) -> None:
         text_clean = text.strip()
         if len(text_clean) < 2:
             return
 
-        self.translation_history.append(
+        history = self.translation_history
+        if utterance_id is not None:
+            for index, entry in enumerate(history):
+                if entry.utterance_id != utterance_id or entry.source_index != source_index:
+                    continue
+                previous_generation = -1 if entry.generation is None else entry.generation
+                incoming_generation = -1 if generation is None else generation
+                if (incoming_generation, revision) <= (previous_generation, entry.revision):
+                    return
+                del history[index]
+                break
+
+        history.append(
             ContextEntry(
                 text=text_clean,
                 source_language=source_language,
@@ -118,32 +144,71 @@ class ChannelRuntime:
                 timestamp=timestamp,
                 channel=self.channel,
                 origin=origin or self.channel,
+                utterance_id=utterance_id,
+                revision=revision,
+                generation=generation,
+                source_index=source_index,
             )
         )
         if max_entries is not None and max_entries > 0:
-            while len(self.translation_history) > max_entries:
-                self.translation_history.pop(0)
+            del history[:-max_entries]
+
+    def remember_translation(
+        self,
+        *,
+        utterance_id: UUID,
+        revision: int,
+        generation: int | None,
+        target_language: str,
+        text: str,
+        source_index: int = 0,
+        source_text: str | None = None,
+    ) -> None:
+        if not text.strip():
+            return
+        source_text = None if source_text is None else source_text.strip()
+        for index, entry in enumerate(self.translation_history):
+            if (
+                entry.utterance_id == utterance_id
+                and entry.source_index == source_index
+                and entry.generation == generation
+                and entry.revision == revision
+                and (source_text is None or entry.text == source_text)
+            ):
+                if entry.translation_for(target_language) == text:
+                    return
+                translations = tuple(
+                    item for item in entry.translations_by_target if item[0] != target_language
+                )
+                self.translation_history[index] = replace(
+                    entry, translations_by_target=(*translations, (target_language, text))
+                )
+                return
 
     def get_valid_context(
         self,
         *,
         now: float,
         source_language: str,
-        target_language: str,
         time_window_s: float,
         max_entries: int,
+        exclude_utterance_ids: frozenset[UUID] = frozenset(),
     ) -> list[ContextEntry]:
-        history = (
-            self.translation_history[-max_entries:] if max_entries > 0 else self.translation_history
-        )
-        return [
+        eligible = [
             entry
-            for entry in history
-            if (now - entry.timestamp) < time_window_s
-            and (not entry.source_language or entry.source_language == source_language)
-            and (not entry.target_language or entry.target_language == target_language)
-            and len(entry.text) >= 2
+            for entry in self.translation_history
+            if entry.utterance_id not in exclude_utterance_ids
+            and 0 <= now - entry.timestamp < time_window_s
+            and (
+                source_language == "auto"
+                or not entry.source_language
+                or entry.source_language == source_language
+            )
+            and len(entry.text.strip()) >= (1 if self.channel == "peer" and entry.revision else 2)
         ]
+        if max_entries > 0 and len(eligible) > max_entries:
+            return eligible[-max_entries:]
+        return eligible
 
     async def clear_self_speech_state(self) -> None:
         if self.channel != "self":

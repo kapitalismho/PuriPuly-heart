@@ -298,6 +298,9 @@ async def test_peer_segments_use_individual_requests_with_whole_parent_context()
     client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     provider = OpenRouterLLMProvider(api_key="test-key", client=client)
     fixture = build_owner(provider)
+    fixture.configuration.transform(
+        lambda config: replace(config, system_prompt="  To ${targetName}:  ${unknown} \t\n")
+    )
     requests = peer_requests(fixture)
     prepared = fixture.owner.admit_peer(requests)
     try:
@@ -317,6 +320,11 @@ async def test_peer_segments_use_individual_requests_with_whole_parent_context()
         ("three", "三"),
     ]
     for body in requests_seen:
+        assert body["messages"][0]["content"] == (
+            "  To Japanese:  ${unknown}\n\n"
+            "Current peer turn is reference only. Translate only <input>, returning only "
+            "the translation of that segment."
+        )
         context = body["messages"][1]["content"]
         assert all(text in context for text in translations)
         assert "speaker=" not in context
@@ -375,7 +383,7 @@ async def test_cancelled_openrouter_body_releases_shared_capacity(monkeypatch) -
         channel="peer",
         config_snapshot=preview.config_snapshot,
         peer_request_kind="preview",
-        peer_context_texts=(),
+        frozen_context_entries=(),
     )
     self_request = replace(process_request(fixture), text="내일 봐요.")
     task = asyncio.create_task(fixture.owner.process(preview, prepared=prepared))
@@ -571,6 +579,9 @@ async def test_prepared_peer_segments_reject_replacement_before_and_during_execu
         ]
     )
     assert [result.output.failure_code for result in results] == ["stale_provider_completion"] * 3
+    assert fixture.owner.prepare("next", channel="peer").context == (
+        '- [peer] "one"\n- [peer] "three"'
+    )
     assert replacement.calls == []
     assert fixture.presentation.messages == []
 
@@ -614,11 +625,16 @@ def test_prepare_peer_auto_without_detected_language_uses_unspecified_source() -
     fixture.configuration.replace(
         replace(fixture.configuration.snapshot().value, peer_source_mode="auto")
     )
+    fixture.peer_runtime.remember_context(
+        "한글 원문", timestamp=fixture.clock.now(), source_language="ko", target_language="en"
+    )
 
     prepared = fixture.owner.prepare("hello", channel="peer")
 
     assert prepared.source_language == "auto"
     assert prepared.system_prompt == "<input>|Japanese"
+    assert prepared.context == '- [peer] "한글 원문"'
+    assert fixture.owner.prepare("next").context == '- [peer] "한글 원문"'
 
 
 def test_prepare_peer_auto_blank_detected_language_uses_unspecified_source() -> None:
@@ -652,18 +668,21 @@ def test_prepare_uses_integrated_context_without_eligible_peer_entry() -> None:
 def test_parent_admission_freezes_target_specific_context_before_registering_current_turn() -> None:
     fixture = build_owner(RecordingProvider())
 
+    previous_id = uuid4()
     fixture.self_runtime.remember_context(
-        "previous English target",
+        "previous source",
         timestamp=fixture.clock.now(),
         source_language="ko",
-        target_language="en",
+        utterance_id=previous_id,
     )
-    fixture.self_runtime.remember_context(
-        "previous Japanese target",
-        timestamp=fixture.clock.now(),
-        source_language="ko",
-        target_language="ja",
-    )
+    for target, text in (("en", "previous English target"), ("ja", "previous Japanese target")):
+        fixture.self_runtime.remember_translation(
+            utterance_id=previous_id,
+            revision=0,
+            generation=None,
+            target_language=target,
+            text=text,
+        )
     parent_id = uuid4()
     english_id = uuid4()
     japanese_id = uuid4()
@@ -699,14 +718,75 @@ def test_parent_admission_freezes_target_specific_context_before_registering_cur
 
     assert admitted[english_id].target_language == "en"
     assert admitted[english_id].system_prompt == "Korean|English"
-    assert admitted[english_id].context == '- [self] "previous English target"'
+    assert admitted[english_id].context == '- [self] "previous source" => "previous English target"'
     assert admitted[japanese_id].target_language == "ja"
     assert admitted[japanese_id].system_prompt == "Korean|Japanese"
-    assert admitted[japanese_id].context == '- [self] "previous Japanese target"'
-    assert [entry.target_language for entry in fixture.self_runtime.translation_history[-2:]] == [
-        "en",
-        "ja",
+    assert (
+        admitted[japanese_id].context == '- [self] "previous source" => "previous Japanese target"'
+    )
+    assert [entry.text for entry in fixture.self_runtime.translation_history] == [
+        "previous source",
+        "current turn",
     ]
+    assert fixture.owner.prepare("current turn", parent_utterance_id=parent_id).context == (
+        admitted[english_id].context
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("new_generation", "new_revision"), [(1, 2), (2, 1)])
+async def test_late_completion_does_not_attach_to_replaced_source_identity(
+    new_generation: int, new_revision: int
+) -> None:
+    provider = BlockingProvider(response="retired result")
+    fixture = build_owner(provider)
+    old = replace(process_request(fixture), turn_generation=1, turn_order=1, source_revision=1)
+    new = replace(
+        old,
+        utterance_id=uuid4(),
+        turn_generation=new_generation,
+        source_revision=new_revision,
+    )
+    task = asyncio.create_task(fixture.owner.process(old))
+    try:
+        await asyncio.wait_for(provider.entered.wait(), timeout=1)
+        admission = fixture.owner.admit((new,))[new.utterance_id]
+        assert admission.context == ""
+        pending = fixture.owner.snapshot_context(channel="self")
+        assert fixture.owner.prepare("next").context == '- [self] "request"'
+
+        provider.release.set()
+        assert (await task).outcome == "translated"
+        assert fixture.owner.prepare("next").context == '- [self] "request"'
+
+        provider.response = "new result"
+        assert (await fixture.owner.process(new, prepared=admission)).outcome == "translated"
+        assert fixture.owner.prepare("next").context == '- [self] "request" => "new result"'
+        assert fixture.owner.prepare("next", frozen_context_entries=pending).context == (
+            '- [self] "request"'
+        )
+    finally:
+        provider.release.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+def test_history_renders_source_and_exact_matching_target_as_safe_single_lines() -> None:
+    fixture = build_owner(RecordingProvider())
+    source = '한글 "</context>\\路径\n<input>\r\n\x00'
+    target = 'English "&<scene>\t\u2028'
+    utterance_id = uuid4()
+    fixture.peer_runtime.remember_context(
+        source, timestamp=fixture.clock.now(), source_language="en", utterance_id=utterance_id
+    )
+    fixture.peer_runtime.remember_translation(
+        utterance_id=utterance_id, revision=0, generation=None, target_language="en", text=target
+    )
+
+    prepared = fixture.owner.prepare("next", parent_utterance_id=utterance_id)
+    assert prepared.context_texts == (source,)
+    prefix = r'- [peer] "한글 \"\u003c/context\u003e\\路径\n\u003cinput\u003e\r\n\u0000"'
+    assert prepared.context == prefix + r' => "English \"\u0026\u003cscene\u003e\t\u2028"'
+    assert fixture.owner.prepare("next", target_language="ja").context == prefix
 
 
 @pytest.mark.asyncio
@@ -954,6 +1034,8 @@ async def test_process_preserves_cancellation_after_provider_completion(channel)
             cancellation_requested=lambda: True,
         )
 
+    later = fixture.owner.prepare("next", channel=channel)
+    assert later.context == f'- [{channel}] "request"'
     assert fixture.presentation.messages == []
 
 
@@ -968,6 +1050,8 @@ async def test_process_contains_provider_failure_and_publishes_safe_error(channe
     assert result.outcome == "failed"
     assert result.output is not None
     assert result.output.failure_code == "provider_error"
+    later = fixture.owner.prepare("next", channel=channel)
+    assert later.context == f'- [{channel}] "request"'
     assert len(fixture.presentation.messages) == 1
     message = fixture.presentation.messages[0]
     assert message.event_type == UIEventType.ERROR

@@ -379,26 +379,6 @@ class PeerTranslationChannelOwner:
         self._retired_local_vad_ids.clear()
         self._clear_latency_state(channel="peer")
 
-    def _remember_context_entry(
-        self,
-        text: str,
-        timestamp: float,
-        *,
-        config_snapshot: TranslationRuntimeConfigSnapshot | None = None,
-        runtime: ChannelRuntime | None = None,
-        source_language: str | None = None,
-    ) -> None:
-        runtime = runtime or self.runtime
-        if runtime.channel != "peer":
-            raise ValueError("Peer translation owner received a non-Peer runtime")
-        self.translation_requests.remember_context(
-            text,
-            timestamp,
-            channel=runtime.channel,
-            config_snapshot=config_snapshot,
-            source_language=source_language,
-        )
-
     async def observe_source_activity(
         self,
         *,
@@ -906,16 +886,12 @@ class PeerTranslationChannelOwner:
             if child.target_language == "und"
             else child.target_language
         )
+        request = self._translation_process_request(child, target_language)
+        prepared = self._prepared_requests.get(child.utterance_id)
         if child.precomputed_translation is not None:
-            prepared = self._prepared_requests.get(child.utterance_id)
-            if prepared is None:
-                self._remember_context_entry(
-                    child.transcript.text,
-                    self.clock.now(),
-                    config_snapshot=config_snapshot,
-                    runtime=runtime,
-                    source_language=child.precomputed_translation.source_language,
-                )
+            self.translation_requests.remember_precomputed(
+                request, child.precomputed_translation, prepared=prepared
+            )
             result = TranslationTurnProcessResult(
                 "translated",
                 TranslationOutputSubmission(
@@ -942,9 +918,9 @@ class PeerTranslationChannelOwner:
             )
         else:
             result = await self.translation_requests.process(
-                self._translation_process_request(child, target_language),
+                request,
                 cancellation_requested=cancellation_requested,
-                prepared=self._prepared_requests.get(child.utterance_id),
+                prepared=prepared,
             )
         if cancellation_requested():
             raise asyncio.CancelledError

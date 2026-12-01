@@ -57,7 +57,7 @@ def test_luna_connections_share_the_same_default_profile() -> None:
     ("source", "target", "specified"),
     [("Korean", "English", True), ("English", "French", True), ("English", "Japanese", False)],
 )
-@pytest.mark.parametrize("kind", ["normal", "preview", "continuation"])
+@pytest.mark.parametrize("kind", ["normal", "final", "repair", "preview", "continuation"])
 def test_peer_request_kind_selects_rendered_instruction(
     model: str | None, source: str, target: str, specified: bool, kind: str
 ) -> None:
@@ -68,7 +68,6 @@ def test_peer_request_kind_selects_rendered_instruction(
         input_channel="peer",
         source_specified=specified,
     )
-    normal = render_translation_prompt_template(template, **options)
     rendered = render_translation_prompt_template(template, **options, peer_request_kind=kind)
     provisional = (
         (get_prompts_dir() / "peer_provisional_instruction.md").read_text(encoding="utf-8").strip()
@@ -76,17 +75,19 @@ def test_peer_request_kind_selects_rendered_instruction(
     continuation = (
         (get_prompts_dir() / "peer_continuation_instruction.md").read_text(encoding="utf-8").strip()
     )
-    expected = normal
+    complete_marker = "\n\n## Complete-Turn Omissions\n"
+    normal = render_translation_prompt_template(template, **options)
+    common, marker, complete_instruction = normal.partition(complete_marker)
+    assert marker and complete_instruction
+    source_setting = source if specified else "Unspecified"
+    assert f"Source: {source_setting}\nTarget: {target}\nChannel: peer" in common
     if kind == "preview":
-        expected = "".join(
-            line for line in normal.splitlines(keepends=True) if not line.startswith("* Ellipsis:")
-        )
-        expected += f"\n\n{provisional}"
+        assert rendered == f"{common}\n\n{provisional}"
     elif kind == "continuation":
-        expected += f"\n\n{continuation}"
-    while "\n\n\n" in expected:
-        expected = expected.replace("\n\n\n", "\n\n")
-    assert rendered == expected
+        assert rendered == f"{common}\n\n{continuation}"
+    else:
+        assert rendered == normal
+    assert (complete_marker in rendered) == (kind in {"normal", "final", "repair"})
     assert (provisional in rendered) == (kind == "preview")
     assert (continuation in rendered) == (kind == "continuation")
     assert "${" not in rendered
@@ -138,9 +139,18 @@ def test_custom_template_conditionals_render_without_depending_on_prose() -> Non
         input_channel="peer",
         peer_request_kind="preview",
     )
+    continuation = render_translation_prompt_template(
+        custom,
+        source_name="English",
+        target_name="French",
+        input_channel="peer",
+        peer_request_kind="continuation",
+    )
     assert normal == "Start\nCustom complete source policy\nEnd"
     assert preview.startswith("Start\nEnd\n\n")
     assert "Custom complete source policy" not in preview
+    assert continuation.startswith("Start\nEnd\n\n## Peer Continuation")
+    assert "Custom complete source policy" not in continuation
 
 
 def test_editable_peer_instructions_follow_prompt_cache_lifecycle(
