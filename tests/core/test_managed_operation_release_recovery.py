@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -13,6 +15,7 @@ from puripuly_heart.app.services.managed.managed_operation import (
     new_managed_operation_id,
     new_managed_operation_resume_token,
 )
+from puripuly_heart.core import managed_credential
 from puripuly_heart.core.managed_identity import ensure_managed_identity_bundle
 from puripuly_heart.core.openrouter.managed_openrouter_release import (
     ManagedOpenRouterReleaseBehavior,
@@ -166,7 +169,9 @@ async def test_prepare_resumes_retry_authorized_operation_to_ready() -> None:
     service, settings, secrets, _client, _harness = _make_discord_service(client=client)
     operation_id, _token = _seed_operation(service, secrets)
 
-    result = await service.prepare_for_translation()
+    with patch.object(managed_credential, "datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2026, 11, 30, tzinfo=UTC)
+        result = await service.prepare_for_translation()
 
     assert result.behavior == ManagedOpenRouterReleaseBehavior.READY
     assert result.local_key_available is True
