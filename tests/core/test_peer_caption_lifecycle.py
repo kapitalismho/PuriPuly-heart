@@ -1000,6 +1000,8 @@ async def test_continuation_caption_can_merge_and_continue_with_its_original_con
         await final(harness, second)
         await idle(harness)
         assert "## Peer Continuation" in backend.calls[-1].system_prompt
+        original_context = backend.calls[-1].context
+        assert original_context == f'- [peer] "{first.text}"'
         estimate[0] = 2.0
         third = transcript("and more,", 3)
         await partial(harness, third)
@@ -1008,7 +1010,7 @@ async def test_continuation_caption_can_merge_and_continue_with_its_original_con
         assert events[-1].utterance_id == second.utterance_id
         assert backend.calls[-1].text == "the middle, and more,"
         assert "## Peer Continuation" not in backend.calls[-1].system_prompt
-        assert backend.calls[-1].context == f'- [peer] "{first.text}" => "translated:{first.text}"'
+        assert backend.calls[-1].context == original_context
         estimate[0] = 3.0
         fourth = transcript("the end.", 4)
         await partial(harness, fourth)
