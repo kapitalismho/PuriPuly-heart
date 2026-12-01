@@ -23,6 +23,7 @@ from puripuly_heart.ui.theme import (
 
 _CENTER_ALIGNMENT = ft.Alignment(0, 0)
 _SPECIAL_THANKS_AVATAR_SIZE = 96
+_SPECIAL_THANKS_HOVER = ft.Animation(200, ft.AnimationCurve.EASE_OUT_BACK)
 
 
 def _load_third_party_notices() -> str:
@@ -150,6 +151,7 @@ class AboutView(ft.Column):
 
     def __init__(self):
         super().__init__(expand=True, scroll=ft.ScrollMode.AUTO, spacing=16)
+        self._hovered_thanks: set[ft.Container] = set()
 
         self._build_ui()
 
@@ -365,6 +367,8 @@ class AboutView(ft.Column):
             bgcolor=COLOR_SURFACE_BRIGHT,
             alignment=_CENTER_ALIGNMENT,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            animate_scale=_SPECIAL_THANKS_HOVER,
+            scale=1.0,
         )
         name = ft.Text(
             display_name,
@@ -447,11 +451,30 @@ class AboutView(ft.Column):
 
     def _on_thanks_hover(self, e):
         """Handle hover on a Special Thanks person."""
-        text = e.control.data
-        text.color = COLOR_PRIMARY if is_hover_active(e) else COLOR_ON_BACKGROUND
-        text.update()
+        person = e.control
+        hovered = is_hover_active(e)
+        if hovered:
+            self._hovered_thanks.add(person)
+        else:
+            self._hovered_thanks.discard(person)
+        self._set_thanks_hover(person, hovered)
+        person.update()
+
+    @staticmethod
+    def _set_thanks_hover(person: ft.Container, hovered: bool) -> None:
+        person.data.color = COLOR_PRIMARY if hovered else COLOR_ON_BACKGROUND
+        person.content.controls[0].scale = 1.08 if hovered else 1.0
+
+    def _reset_thanks_hover(self) -> None:
+        for person in self._hovered_thanks:
+            self._set_thanks_hover(person, False)
+        self._hovered_thanks.clear()
+
+    def will_unmount(self) -> None:
+        self._reset_thanks_hover()
 
     def apply_locale(self) -> None:
         """Refresh UI text when locale changes."""
+        self._reset_thanks_hover()
         self._build_ui()
         self.update()

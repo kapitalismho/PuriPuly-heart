@@ -4,6 +4,7 @@ import asyncio
 import logging
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from puripuly_heart.app.ports.ui_application import UiApplicationPort
 from puripuly_heart.app.ports.ui_presentation import SettingsRenderResult
@@ -31,13 +32,23 @@ class _HeadlessDashboard:
         self.issue: str | None = None
 
     def publish_transcript(
-        self, text: str, *, language_code: str | None = None, debug_prefix: str | None = None
+        self,
+        text: str,
+        *,
+        language_code: str | None = None,
+        debug_prefix: str | None = None,
+        utterance_id: UUID | None = None,
     ) -> bool:
         self.transcript = text
         return True
 
     def publish_translation(
-        self, text: str, *, language_code: str | None = None, debug_prefix: str | None = None
+        self,
+        text: str,
+        *,
+        language_code: str | None = None,
+        debug_prefix: str | None = None,
+        utterance_id: UUID | None = None,
     ) -> bool:
         self.translation = text
         return True

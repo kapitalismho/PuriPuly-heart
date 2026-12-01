@@ -16,6 +16,7 @@ from puripuly_heart.ui.theme import (
     COLOR_PRIMARY,
     COLOR_SECONDARY,
 )
+from tests.ui.test_motion import LoopPage, Mount
 
 
 def _build_language_card(clicks: dict[str, int] | None = None) -> LanguageCard:
@@ -154,13 +155,16 @@ def test_an_empty_secondary_target_hides_the_add_placeholder_until_the_target_ar
     assert secondary._text.visible is False
     assert secondary._placeholder_icon.visible is True
     assert secondary._placeholder_icon.opacity == 0.0
+    assert secondary._placeholder_icon.scale == 0.84
     assert secondary._placeholder_icon.icon == language_card_module.SECONDARY_TARGET_ADD_ICON
 
     card._self_row._on_target_area_hover(SimpleNamespace(data="true"))
     assert secondary._placeholder_icon.opacity == 1.0
+    assert secondary._placeholder_icon.scale == 1.0
 
     card._self_row._on_target_area_hover(SimpleNamespace(data="false"))
     assert secondary._placeholder_icon.opacity == 0.0
+    assert secondary._placeholder_icon.scale == 0.84
 
 
 def test_the_placeholder_fades_instead_of_toggling_layout() -> None:
@@ -379,3 +383,22 @@ def test_rows_have_no_inner_chrome(row_attr: str) -> None:
 
     assert row.bgcolor is None
     assert row.border is None
+
+
+def test_language_slot_press_settles_after_card_leaves(monkeypatch: pytest.MonkeyPatch) -> None:
+    card = _build_language_card()
+    slot = card._self_row._source_slot
+    page = LoopPage()
+    try:
+        mount = Mount(monkeypatch, slot, page)
+        slot.on_tap_down(None)
+        assert slot.scale == 0.96
+
+        card.will_unmount()
+        settled_updates = mount.updates
+        page.drain()
+
+        assert slot.scale == 1.0
+        assert mount.updates == settled_updates
+    finally:
+        page.loop.close()

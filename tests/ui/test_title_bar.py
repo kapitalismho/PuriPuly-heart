@@ -4,10 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
-pytest.importorskip("flet")
+ft = pytest.importorskip("flet")
 
 from puripuly_heart.ui.components.title_bar import TitleBar
-from puripuly_heart.ui.theme import COLOR_NEUTRAL_DARK, COLOR_SECONDARY
+from puripuly_heart.ui.theme import COLOR_ERROR, COLOR_NEUTRAL_DARK, COLOR_ON_ACCENT
+from tests.ui.test_motion import LoopPage, Mount
 
 
 class DummyWindow:
@@ -41,18 +42,59 @@ def test_title_bar_window_controls_and_hover() -> None:
     assert close_calls == ["close"]
     assert page.updated == 1
 
-    icon = SimpleNamespace(color=COLOR_SECONDARY, update=lambda: None)
-    bar._on_btn_hover(SimpleNamespace(control=SimpleNamespace(content=icon), data="true"))
-    assert icon.color == COLOR_NEUTRAL_DARK
-    bar._on_btn_hover(SimpleNamespace(control=SimpleNamespace(content=icon), data="false"))
-    assert icon.color == COLOR_SECONDARY
+    minimize, close = bar.content.controls[1].controls
+    for button, color, background in (
+        (minimize, COLOR_NEUTRAL_DARK, None),
+        (close, COLOR_ON_ACCENT, COLOR_ERROR),
+    ):
+        highlight, resting = button.content.controls
+        assert highlight.bgcolor == background
+        assert highlight.content.color == color
+        assert highlight.animate is None
+        button.on_hover(SimpleNamespace(control=button, data=True))
+        assert highlight.opacity == 1.0
+        assert resting.content.opacity == 0.0
+        assert highlight.animate_opacity == ft.Animation(150, ft.AnimationCurve.EASE_OUT)
+        button.on_hover(SimpleNamespace(control=button, data=False))
+        assert highlight.opacity == 0.0
+        assert resting.content.opacity == 1.0
 
-    close_container = SimpleNamespace(
-        content=SimpleNamespace(color=COLOR_SECONDARY, update=lambda: None),
-        bgcolor=None,
-        update=lambda: None,
-    )
-    bar._on_close_hover(SimpleNamespace(control=close_container, data="true"))
-    assert close_container.content.color != COLOR_SECONDARY
-    bar._on_close_hover(SimpleNamespace(control=close_container, data="false"))
-    assert close_container.content.color == COLOR_SECONDARY
+
+def test_theme_button_press_and_rapid_glyph_swap_never_rotate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = LoopPage()
+    page.theme_mode = ft.ThemeMode.LIGHT
+    try:
+
+        def toggle() -> None:
+            page.theme_mode = (
+                ft.ThemeMode.LIGHT if page.theme_mode == ft.ThemeMode.DARK else ft.ThemeMode.DARK
+            )
+            bar.apply_theme(page.theme_mode, animate=True)
+
+        bar = TitleBar(page, on_close=lambda: None, on_toggle_theme=toggle)
+        button = bar.content.controls[1].controls[0]
+        icon = button.icon
+        Mount(monkeypatch, button, page)
+        Mount(monkeypatch, icon, page)
+        assert icon.opacity == 1.0
+
+        button.on_click(None)
+        assert button.scale == 0.92
+        assert icon.icon == ft.Icons.LIGHT_MODE_OUTLINED
+        assert icon.offset.y * icon.size == pytest.approx(4.5)
+        assert icon.opacity == 0.0
+        assert icon.rotate is None
+
+        button.on_click(None)
+        assert button.icon is icon
+        assert icon.icon == ft.Icons.DARK_MODE_OUTLINED
+        assert icon.rotate is None
+        page.drain(0.12)
+        assert button.scale == 1.0
+        assert icon.offset == ft.Offset(0, 0)
+        assert icon.opacity == 1.0
+        assert icon.animate_opacity == ft.Animation(190, ft.AnimationCurve.EASE_OUT_CUBIC)
+    finally:
+        page.loop.close()

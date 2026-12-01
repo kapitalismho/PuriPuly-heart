@@ -268,11 +268,34 @@ def test_about_view_special_thanks_person_highlights_name_and_opens_url_when_set
 
     for person in (linked, unlinked):
         name = person.data
-        name.update = lambda: None
+        avatar = person.content.controls[0]
+        person.update = lambda: None
         person.on_hover(types.SimpleNamespace(control=person, data="true"))
         assert name.color == about_module.COLOR_PRIMARY
+        assert avatar.scale == 1.08
         person.on_hover(types.SimpleNamespace(control=person, data="false"))
         assert name.color == about_module.COLOR_ON_BACKGROUND
+        assert avatar.scale == 1.0
+        assert avatar.animate_scale == ft.Animation(200, ft.AnimationCurve.EASE_OUT_BACK)
+
+
+def test_about_view_unmount_clears_special_thanks_hover_without_a_pointer_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(about_module, "_get_profile_image_path", lambda: "")
+    monkeypatch.setattr(about_module, "_load_third_party_notices", lambda: "licenses")
+    view = AboutView()
+    person = _special_thanks_people(view)[0]
+    avatar = person.content.controls[0]
+    person.update = lambda: None
+    person.on_hover(types.SimpleNamespace(control=person, data="true"))
+    assert person.data.color == about_module.COLOR_PRIMARY
+    assert avatar.scale == 1.08
+
+    view.will_unmount()
+
+    assert person.data.color == about_module.COLOR_ON_BACKGROUND
+    assert avatar.scale == 1.0
 
 
 def test_about_view_special_thanks_avatar_uses_bundled_image_or_initial(

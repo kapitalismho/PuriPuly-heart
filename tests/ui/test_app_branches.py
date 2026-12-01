@@ -66,12 +66,12 @@ from puripuly_heart.core.openrouter_routing import OpenRouterProviderRouting
 from puripuly_heart.core.runtime_logging import SessionRuntimeLoggingService, configure_main_logging
 from puripuly_heart.ui import i18n as i18n_module
 from puripuly_heart.ui.app import TranslatorApp, _check_and_notify_update
+from puripuly_heart.ui.components.power_button import PowerButton
 from puripuly_heart.ui.components.title_bar import TitleBar
-from puripuly_heart.ui.foundation.tokens import WINDOWS_DARK_PALETTE
 from puripuly_heart.ui.foundation.window_appearance import load_dark_mode
 from puripuly_heart.ui.i18n import set_locale, t, t_for_locale
 from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
-from puripuly_heart.ui.theme import WINDOWS_THEME_SUPPORTED
+from puripuly_heart.ui.theme import COLOR_WINDOW_BACKGROUND, WINDOWS_THEME_SUPPORTED
 from tests.helpers.ui_application import compose_test_ui_application_boundary
 
 
@@ -1000,22 +1000,31 @@ async def test_title_bar_theme_changes_active_window_and_restores_on_startup(
     light_page, light_app = open_window(config)
     assert light_page.theme_mode == ft.ThemeMode.LIGHT
     button = theme_button(light_page)
-    assert button.icon == ft.Icons.DARK_MODE_OUTLINED
+    assert button.icon.icon == ft.Icons.DARK_MODE_OUTLINED
     assert button.tooltip == t("theme.switch_to_dark")
+    assert light_page.bgcolor == COLOR_WINDOW_BACKGROUND
+    assert light_page.theme_animation_style == ft.AnimationStyle(
+        duration=220, curve=ft.AnimationCurve.EASE_OUT
+    )
     dashboard = light_app.content_area.content
     draft = next(node for node in _iter_control_tree(dashboard) if isinstance(node, ft.TextField))
     draft.value = "Draft text"
+    power_buttons = [
+        node for node in _iter_control_tree(dashboard) if isinstance(node, PowerButton)
+    ]
+    assert len(power_buttons) == 4
     updates = light_page.updated
 
     await click(light_page, button)
     assert light_page.theme_mode == ft.ThemeMode.DARK, "Title-bar click did not switch to dark"
     assert light_page.updated == updates + 1
-    assert light_page.bgcolor == WINDOWS_DARK_PALETTE.background
-    assert button.icon == ft.Icons.LIGHT_MODE_OUTLINED
+    assert light_page.bgcolor == COLOR_WINDOW_BACKGROUND
+    assert button.icon.icon == ft.Icons.LIGHT_MODE_OUTLINED
     assert button.tooltip == t("theme.switch_to_light")
     assert light_app.content_area.content is dashboard
     assert any(node is draft for node in _iter_control_tree(dashboard))
     assert draft.value == "Draft text"
+    assert all(power_button.animate is None for power_button in power_buttons)
     assert config.read_bytes() == existing_settings
 
     dark_page, _ = open_window(config)
@@ -1024,19 +1033,57 @@ async def test_title_bar_theme_changes_active_window_and_restores_on_startup(
     other_page, _ = open_window(tmp_path / "other-settings.json")
     assert other_page.theme_mode == ft.ThemeMode.LIGHT
     button = theme_button(dark_page)
-    assert button.icon == ft.Icons.LIGHT_MODE_OUTLINED
+    assert button.icon.icon == ft.Icons.LIGHT_MODE_OUTLINED
     updates = dark_page.updated
 
     await click(dark_page, button)
     assert dark_page.theme_mode == ft.ThemeMode.LIGHT
     assert dark_page.updated == updates + 1
-    assert button.icon == ft.Icons.DARK_MODE_OUTLINED
+    assert button.icon.icon == ft.Icons.DARK_MODE_OUTLINED
     assert config.read_bytes() == existing_settings
 
     restored_page, _ = open_window(config)
     assert restored_page.theme_mode == ft.ThemeMode.LIGHT
     assert load_dark_mode(config) is False
     assert config.read_bytes() == existing_settings
+
+
+async def test_rapid_theme_reversal_does_not_wait_for_the_preference_write() -> None:
+    app = TranslatorApp.__new__(TranslatorApp)
+    app.page = DummyPage()
+    app.page.theme_mode = ft.ThemeMode.LIGHT
+    app._window_close_requested = False
+    app._shutting_down = False
+    app._theme_preference_pending = None
+    app._theme_preference_write = None
+    app.title_bar = TitleBar(app.page, on_close=lambda: None)
+    scheduled = []
+    app._run_page_task = scheduled.append
+    started = asyncio.Event()
+    allow_write = asyncio.Event()
+    persisted: list[bool] = []
+
+    async def save(dark: bool) -> None:
+        started.set()
+        await allow_write.wait()
+        persisted.append(dark)
+
+    app._save_window_theme = save
+    app._on_window_theme_toggle()
+    assert app.page.theme_mode == ft.ThemeMode.DARK
+    write = asyncio.create_task(scheduled[0]())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        app._on_window_theme_toggle()
+        assert app.page.theme_mode == ft.ThemeMode.LIGHT
+        assert persisted == []
+        assert len(scheduled) == 1
+    finally:
+        allow_write.set()
+        await write
+
+    assert persisted == [True, False]
+    assert app.page.theme_mode == ft.ThemeMode.LIGHT
 
 
 def test_translator_app_consumes_production_application_factory_without_controller_reach_through(
@@ -1533,7 +1580,7 @@ async def test_desktop_gui_state_actions_refresh_settings_view_after_runtime_upd
             ),
         )
 
-    async def fake_reset_desktop_overlay_position() -> None:
+    async def fake_reset_desktop_overlay_position() -> dict[str, str]:
         overlay = backend.settings.intent.overlay
         backend.settings = replace(
             backend.settings,
@@ -1549,6 +1596,7 @@ async def test_desktop_gui_state_actions_refresh_settings_view_after_runtime_upd
             ),
         )
         backend.desktop_overlay_captions_locked = False
+        return {"status": "applied"}
 
     backend.set_desktop_overlay_captions_locked = fake_set_locked
     backend.set_desktop_overlay_size_preset = fake_set_desktop_overlay_size_preset
@@ -1556,7 +1604,8 @@ async def test_desktop_gui_state_actions_refresh_settings_view_after_runtime_upd
 
     app._on_desktop_overlay_lock_change(True)
     app._on_desktop_overlay_size_change("xlarge")
-    app._on_desktop_overlay_position_reset()
+    completed: list[bool] = []
+    app._on_desktop_overlay_position_reset(completed.append)
 
     assert len(page.tasks) == 3
     await page.tasks[0]()
@@ -1570,6 +1619,7 @@ async def test_desktop_gui_state_actions_refresh_settings_view_after_runtime_upd
     assert backend.settings.intent.overlay.desktop_flet.position.x is None
     assert backend.settings.intent.overlay.desktop_flet.position.y is None
     assert getattr(backend, "desktop_overlay_captions_locked", False) is False
+    assert completed == [True]
 
 
 def test_translator_app_does_not_mount_debug_preview_by_default(

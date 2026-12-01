@@ -81,7 +81,7 @@ class SettingsOverlayIntents:
     desktop_overlay_lock_change: Callable[[bool], None]
     desktop_overlay_size_change: Callable[[str], None]
     desktop_overlay_recovery_action: Callable[[str], None]
-    desktop_overlay_position_reset: Callable[[], None]
+    desktop_overlay_position_reset: Callable[[Callable[[bool], None]], None]
     open_agent: Callable[[], None]
     calibration_begin: Callable[[], object] | None = None
     calibration_change: Callable[[str, object], object] | None = None

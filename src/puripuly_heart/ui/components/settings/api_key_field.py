@@ -12,6 +12,7 @@ import flet as ft
 from flet import Colors as colors
 from flet import Icons as icons
 
+from puripuly_heart.ui import motion
 from puripuly_heart.ui.components.settings.api_key_verification_controller import (
     ApiKeyVerificationController,
     CompletionHandler,
@@ -49,6 +50,41 @@ _STATUS_ICONS = {
     "error": (icons.WARNING_ROUNDED, COLOR_WARNING),
 }
 
+_VERIFIED_POP = ft.Animation(260, ft.AnimationCurve.EASE_OUT_BACK)
+_REVEAL_POP = ft.Animation(180, ft.AnimationCurve.EASE_OUT_BACK)
+
+
+def set_credential_visibility(
+    surface: ft.Control, visible: bool, *, scope: motion.MotionScope
+) -> None:
+    if surface.visible and not visible:
+        scope.reset(update=False)
+    surface.visible = visible
+
+
+class PasswordRevealButton(ft.IconButton):
+    def __init__(self, field: ft.TextField, *, scope: motion.MotionScope) -> None:
+        self._field = field
+        self._motion = scope
+        super().__init__(
+            icon=icons.VISIBILITY_OFF_ROUNDED,
+            icon_color=COLOR_DIVIDER,
+            icon_size=24,
+            on_click=self._toggle,
+            animate_scale=motion.INSTANT,
+            scale=1.0,
+        )
+
+    def _toggle(self, _event: ft.ControlEvent) -> None:
+        field = self._field
+        field.password = not field.password
+        self.icon = icons.VISIBILITY_OFF_ROUNDED if field.password else icons.VISIBILITY_ROUNDED
+        motion.pop(self, animation=_REVEAL_POP, scope=self._motion)
+        update_control_if_mounted(field)
+
+    def will_unmount(self) -> None:
+        motion.cancel(self, update=False)
+
 
 class ApiKeyField(ft.Row):
     """API key input field with auto-verification on blur and status indicator."""
@@ -69,13 +105,8 @@ class ApiKeyField(ft.Row):
         self._provider = provider
         self._show_snackbar_cb = show_snackbar
         self._show_status = show_status
-
-        self._reveal_button = ft.IconButton(
-            icon=icons.VISIBILITY_OFF_ROUNDED,
-            icon_color=COLOR_DIVIDER,
-            icon_size=24,
-            on_click=self._toggle_password_visibility,
-        )
+        self._motion = motion.MotionScope()
+        self._verification_revision = 0
 
         self._text_field = ft.TextField(
             label=t(label_key),
@@ -88,8 +119,9 @@ class ApiKeyField(ft.Row):
             text_size=28,
             color=COLOR_NEUTRAL_DARK,
             label_style=ft.TextStyle(size=20, weight=ft.FontWeight.BOLD, color=COLOR_NEUTRAL_DARK),
-            suffix=self._reveal_button,
         )
+        self._reveal_button = PasswordRevealButton(self._text_field, scope=self._motion)
+        self._text_field.suffix = self._reveal_button
 
         self._current_status = "idle"
         self._status_icon = ft.Icon(
@@ -97,6 +129,8 @@ class ApiKeyField(ft.Row):
             color=COLOR_SECONDARY,
             size=36,
             tooltip=t("api_key.status.idle"),
+            animate_scale=motion.INSTANT,
+            scale=1.0,
         )
 
         controls: list[ft.Control] = [self._text_field]
@@ -106,6 +140,8 @@ class ApiKeyField(ft.Row):
         super().__init__(
             controls=controls,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            animate_offset=motion.INSTANT,
+            offset=ft.Offset(0, 0),
         )
 
         self._controller = ApiKeyVerificationController(
@@ -114,6 +150,7 @@ class ApiKeyField(ft.Row):
             on_verify=on_verify,
             on_save=on_save,
             on_status=self._apply_status,
+            capture_result_handler=self._capture_verification_feedback,
             on_message=self._show_controller_message,
             show_status=show_status,
             on_complete=on_complete,
@@ -128,6 +165,8 @@ class ApiKeyField(ft.Row):
     @value.setter
     def value(self, val: str) -> None:
         """Set field value."""
+        if val != self.value:
+            self._invalidate_verification_feedback()
         self._text_field.value = val
         self._controller.replace_value()
         update_control_if_mounted(self._text_field)
@@ -155,21 +194,24 @@ class ApiKeyField(ft.Row):
     def _set_status(self, status: str) -> None:
         self._controller.force_status(status)
 
-    def _toggle_password_visibility(self, e) -> None:
-        """Toggle password visibility and update eye icon."""
-        self._text_field.password = not self._text_field.password
-        self._reveal_button.icon = (
-            icons.VISIBILITY_OFF_ROUNDED if self._text_field.password else icons.VISIBILITY_ROUNDED
-        )
-        update_control_if_mounted(self._text_field)
-        update_control_if_mounted(self._reveal_button)
-
     def _handle_change(self, e) -> None:
         """Mark the field dirty after user edits."""
         _ = e
+        self._invalidate_verification_feedback()
         self._controller.notify_edit()
 
+    def _invalidate_verification_feedback(self) -> None:
+        self._verification_revision += 1
+        self._cancel_verification_feedback()
+
+    def _cancel_verification_feedback(self) -> None:
+        motion.cancel(self)
+        motion.cancel(self._status_icon)
+
     def _apply_status(self, status: str) -> None:
+        if status == self._current_status:
+            return
+        self._cancel_verification_feedback()
         self._current_status = status
         if not self._show_status:
             return
@@ -178,6 +220,37 @@ class ApiKeyField(ft.Row):
         self._status_icon.color = color
         self._status_icon.tooltip = t(_STATUS_KEYS.get(status, "api_key.status.idle"))
         update_control_if_mounted(self._status_icon)
+
+    def _capture_verification_feedback(self) -> Callable[[str], None]:
+        self._verification_revision += 1
+        revision = self._verification_revision
+        epoch = self._motion.epoch
+
+        def show(status: str) -> None:
+            if epoch == self._motion.epoch and revision == self._verification_revision:
+                self._show_verification_feedback(status)
+
+        return show
+
+    def _show_verification_feedback(self, status: str) -> None:
+        control = self
+        while isinstance(control, ft.Control):
+            if not control.visible:
+                return
+            control = control.parent
+        if status == "success":
+            motion.pop(self._status_icon, animation=_VERIFIED_POP, scope=self._motion)
+        else:
+            motion.shake(self, scope=self._motion)
+
+    def set_visible(self, visible: bool, *, surface: ft.Control | None = None) -> None:
+        set_credential_visibility(self if surface is None else surface, visible, scope=self._motion)
+
+    def cancel_motion(self, *, update: bool = True) -> None:
+        self._motion.reset(update=update)
+
+    def will_unmount(self) -> None:
+        self.cancel_motion(update=False)
 
     def _handle_blur(self, e) -> None:
         """Handle blur event - save and verify via the controller."""
@@ -255,6 +328,7 @@ class ApiKeyField(ft.Row):
 
     def apply_locale(self) -> None:
         """Update labels and tooltips when locale changes."""
+        self.cancel_motion()
         self._text_field.label = t(self._label_key)
         if self._show_status:
             tooltip_key = _STATUS_KEYS.get(self._current_status, "api_key.status.idle")
