@@ -132,6 +132,11 @@ TASK_CREATION_REVIEWS = (
     ),
     *_reviews(
         "cli/host.py",
+        {"HostedApplication.start": 1},
+        "HostedApplication retains and drains failed-start cleanup before releasing settings ownership, even when its caller is cancelled",
+    ),
+    *_reviews(
+        "cli/host.py",
         {"GuiControlBoundary._close_host": 1},
         "GuiControlBoundary retains the host close task and shield-awaits it from stop and the stop-request watcher",
     ),

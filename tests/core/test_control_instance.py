@@ -261,6 +261,28 @@ def test_record_reader_preserves_owner_cleanup_and_failed_republication(
         assert discover(settings).port == 23458
 
 
+def test_retiring_a_record_with_incompatible_reader_keeps_lease_but_hides_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    settings = tmp_path / "settings.json"
+    first = str(uuid.uuid4())
+    with acquire(settings) as lease:
+        lease.publish(port=23456, token="a" * 43, instance_id=first)
+        with lease._path.open("r", encoding="utf-8") as reader:
+            with pytest.raises(PermissionError):
+                lease.unpublish()
+            assert json.load(reader)["instance_id"] == first
+            assert discover(settings) is None
+            assert discover_instances() == []
+            with pytest.raises(InstanceAlreadyRunning):
+                acquire(settings)
+    assert not list(lease._path.parent.glob("*.retired"))
+    with acquire(settings) as successor:
+        successor.publish(port=23457, token="b" * 43, instance_id=str(uuid.uuid4()))
+        assert discover(settings).port == 23457
+
+
 @pytest.mark.parametrize(
     ("query", "pause_on_read"),
     [(discover, 1), (discover, 2), (discover_instances, 1), (discover_instances, 2)],

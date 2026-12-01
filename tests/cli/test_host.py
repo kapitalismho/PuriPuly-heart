@@ -7,8 +7,13 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from puripuly_heart.app.services.application_shutdown import (
+    ApplicationShutdownCoordinator,
+    application_shutdown_callback,
+)
 from puripuly_heart.cli.host import GuiControlBoundary, HostedApplication
 from puripuly_heart.cli.transport import request
+from puripuly_heart.core.lifecycle import SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL
 
 
 @pytest.mark.asyncio
@@ -60,6 +65,9 @@ async def test_remote_gui_stop_closes_presentation_after_ordered_runtime_shutdow
     class Boundary:
         def control(self):
             return control
+
+        def application_lifecycle(self):
+            return SimpleNamespace(set_cleanup_settlement_required=Mock())
 
         def register_application_shutdown_callbacks(self, callbacks):
             self.callbacks = callbacks
@@ -115,13 +123,19 @@ async def test_remote_gui_stop_closes_presentation_after_ordered_runtime_shutdow
 @pytest.fixture
 def controlled_host():
     control = SimpleNamespace(bind_instance=Mock(), freeze_ingress=Mock())
+    lifecycle = SimpleNamespace(
+        set_primary_failure=Mock(),
+        set_cleanup_settlement_required=Mock(),
+        shutdown=AsyncMock(),
+    )
     boundary = SimpleNamespace(
         control=lambda: control,
+        application_lifecycle=lambda: lifecycle,
         register_application_shutdown_callbacks=Mock(),
         start=AsyncMock(),
         stop=AsyncMock(),
     )
-    lease = SimpleNamespace(publish=Mock(), close=Mock())
+    lease = SimpleNamespace(publish=Mock(), unpublish=Mock(), close=Mock())
     host = HostedApplication(boundary, lease)
     host.server = SimpleNamespace(
         start=AsyncMock(return_value=32123),
@@ -195,6 +209,7 @@ async def test_control_publication_keeps_loop_responsive_and_owns_lease_until_dr
             assert events.index("publication-finished") < events.index("lease-closed")
             host.server.close.assert_awaited()
             host.lease.close.assert_called()
+            host.lease.unpublish.assert_called_once()
     finally:
         release.set()
         await asyncio.gather(start, return_exceptions=True)
@@ -250,29 +265,93 @@ async def test_close_before_publication_never_advertises_or_resurrects_endpoint(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", [False, True])
-async def test_interrupted_server_start_closes_endpoint_without_publication(
-    controlled_host, failure
+@pytest.mark.parametrize("outcome", ["bind_failure", "cancel", "concurrent_shutdown"])
+async def test_interrupted_server_start_retires_endpoint_and_holds_lease_through_drain(
+    controlled_host, outcome
 ):
     host = controlled_host
     entered = asyncio.Event()
+    deadline_reached = asyncio.Event()
+    release = asyncio.Event()
+    receiver_closed = asyncio.Event()
+    receiver_closed_at_unlock = []
+    host.lease.close.side_effect = lambda: receiver_closed_at_unlock.append(
+        receiver_closed.is_set()
+    )
+
+    async def drain():
+        await release.wait()
+        receiver_closed.set()
+
+    callbacks = host.boundary.register_application_shutdown_callbacks.call_args.args[0]
+    lifecycle = ApplicationShutdownCoordinator(
+        (
+            *callbacks,
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL,
+                owner_name="Receiver",
+                callback_name="close",
+                callback=drain,
+                timeout_seconds=0.001,
+            ),
+        ),
+        task_settle_timeout_seconds=0.001,
+    )
+    host.boundary.application_lifecycle = lambda: lifecycle
+    capture_stall = lifecycle.capture_stall_diagnostic
+
+    def capture_deadline():
+        deadline_reached.set()
+        return capture_stall()
+
+    lifecycle.capture_stall_diagnostic = capture_deadline
+    original = OSError(98, "private server startup error")
 
     async def interrupted():
         entered.set()
-        if failure:
-            raise OSError("synthetic server startup failure")
+        if outcome == "bind_failure":
+            raise original
         await asyncio.Event().wait()
 
     host.server.start.side_effect = interrupted
     start = asyncio.create_task(host.start())
-    await asyncio.wait_for(entered.wait(), 1)
-    if not failure:
+    shutdown = None
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        if outcome == "concurrent_shutdown":
+            shutdown = asyncio.create_task(lifecycle.shutdown())
+        elif outcome == "cancel":
+            start.cancel()
+        await asyncio.wait_for(deadline_reached.wait(), 1)
+        if outcome == "concurrent_shutdown":
+            assert not shutdown.done()
         start.cancel()
-    with pytest.raises(OSError if failure else asyncio.CancelledError):
-        await start
-    host.lease.publish.assert_not_called()
-    host.server.close.assert_awaited_once()
-    host.lease.close.assert_called_once()
+        await asyncio.sleep(0)
+        start.cancel()
+        await asyncio.sleep(0)
+        assert not lifecycle.is_terminal
+        assert not start.done()
+        host.lease.publish.assert_not_called()
+        host.server.close.assert_awaited_once()
+        host.lease.unpublish.assert_called_once()
+        host.lease.close.assert_not_called()
+    finally:
+        release.set()
+        if outcome == "concurrent_shutdown" and not start.cancelling():
+            start.cancel()
+        (result,) = await asyncio.gather(start, return_exceptions=True)
+        if shutdown is not None:
+            with pytest.raises(TimeoutError):
+                await shutdown
+    if outcome == "bind_failure":
+        assert result is original
+        diagnostics = original.failure_diagnostics
+        assert diagnostics.fields["errno"] == 98
+        assert diagnostics.causes[-1].fields["exception_class"] == "TimeoutError"
+        assert "private" not in repr(diagnostics)
+    else:
+        assert isinstance(result, asyncio.CancelledError)
+    assert receiver_closed_at_unlock == [True]
 
 
 @pytest.mark.asyncio
