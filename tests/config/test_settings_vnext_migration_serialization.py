@@ -2353,6 +2353,47 @@ def test_load_backs_up_custom_prompt_override_and_resets_it(tmp_path: Path) -> N
     assert result.backup_path.read_bytes() == original_bytes
 
 
+def test_v59_custom_prompt_is_backed_up_and_reset_once(tmp_path: Path) -> None:
+    from puripuly_heart.config.prompts import get_default_prompt, resolve_system_prompt
+
+    compat = _compat()
+    serialization = _serialization()
+    fixed_now = datetime(2026, 6, 9, 1, 2, 3, tzinfo=timezone.utc)
+    path = tmp_path / "settings.json"
+    raw = serialization.to_dict(AppSettingsVNext())
+    raw["settings_version"] = 59
+    raw["intent"]["prompts"]["system_prompt_override"] = "  custom prompt\n한국어  "
+    original = _write_json_bytes(path, raw)
+
+    result = compat.load_vnext_settings(path, now=fixed_now)
+
+    assert result.status == compat.SettingsPersistenceStatus.SUCCESS
+    assert result.settings is not None
+    assert (
+        resolve_system_prompt(result.settings.intent.prompts.system_prompt_override)
+        == get_default_prompt()
+    )
+    assert (tmp_path / "system_prompt.pre-v59.20260609T010203Z.txt").read_text(
+        encoding="utf-8"
+    ) == "  custom prompt\n한국어  "
+    assert result.backup_path is not None
+    assert result.backup_path.read_bytes() == original
+    reloaded = compat.load_vnext_settings(path, now=fixed_now)
+    assert reloaded.status == compat.SettingsPersistenceStatus.SUCCESS
+    assert reloaded.migrated is False
+    assert reloaded.settings is not None
+    assert reloaded.settings.intent.prompts.system_prompt_override is None
+
+    updated = json.loads(path.read_text(encoding="utf-8"))
+    updated["intent"]["prompts"]["system_prompt_override"] = "new custom prompt"
+    _write_json_bytes(path, updated)
+    reloaded = compat.load_vnext_settings(path, now=fixed_now)
+    assert reloaded.status == compat.SettingsPersistenceStatus.SUCCESS
+    assert reloaded.settings is not None
+    assert reloaded.settings.intent.prompts.system_prompt_override == "new custom prompt"
+    assert len(list(tmp_path.glob("system_prompt*.txt"))) == 1
+
+
 def test_load_skips_system_prompt_backup_without_prompt_override(tmp_path: Path) -> None:
     compat = _compat()
     serialization = _serialization()
@@ -2473,10 +2514,10 @@ def test_system_prompt_backup_failure_aborts_without_overwriting_settings(
     fixed_now = datetime(2026, 6, 9, 1, 2, 3, tzinfo=timezone.utc)
     path = tmp_path / "settings.json"
     raw = serialization.to_dict(AppSettingsVNext())
-    raw["settings_version"] = 38
-    raw["intent"]["prompts"]["system_prompt"] = "keep this custom prompt"
+    raw["settings_version"] = 59
+    raw["intent"]["prompts"]["system_prompt_override"] = "keep this custom prompt"
     original_bytes = _write_json_bytes(path, raw)
-    colliding = tmp_path / "system_prompt.pre-v38.20260609T010203Z.txt"
+    colliding = tmp_path / "system_prompt.pre-v59.20260609T010203Z.txt"
     colliding.write_text("collision", encoding="utf-8")
 
     result = compat.load_vnext_settings(path, now=fixed_now, max_backup_attempts=1)
