@@ -1513,6 +1513,8 @@ class TestSpecFinalReconciliation:
             if ready:
                 llm.release.set()
                 await _eventually(lambda: any("reused" in message.text for message in osc.messages))
+            requests = harness.translation_requests
+            assert requests.prepare("next").context == ""
             await _source_revision(harness, source_id, revised)
             await harness.self_owner.handle_vad_event(SpeechEnd(source_id))
             assert harness.self_owner.merge_buffer is None
@@ -1523,6 +1525,10 @@ class TestSpecFinalReconciliation:
             assert osc.messages[-1].utterance_id == turn_id
             assert osc.messages[-1].text == f"{revised} (reused)"
             assert [entry.text for entry in harness.self_runtime.translation_history] == [revised]
+            expected = f'- [self] "{revised}"'
+            if initial == revised:
+                expected += ' => "reused"'
+            assert requests.prepare("next").context == expected
             snapshots = [
                 event.payload
                 for event in _drain_ui(harness)
@@ -1580,6 +1586,9 @@ class TestSpecFinalReconciliation:
             assert translated
             assert all(event.text == revised for event in translated)
             assert [entry.text for entry in harness.self_runtime.translation_history] == [revised]
+            assert harness.translation_requests.prepare("next").context == (
+                f'- [self] "{revised}" => "translated"'
+            )
         finally:
             llm.release.set()
             await harness.stop()
@@ -1636,6 +1645,9 @@ class TestSpecFinalReconciliation:
             assert [call["text"] for call in llm.calls] == ["hello", "hello"]
             assert [message.text for message in osc.messages] == ["hello (fallback)"]
             assert [entry.text for entry in harness.self_runtime.translation_history] == ["hello"]
+            assert harness.translation_requests.prepare("next").context == (
+                '- [self] "hello" => "fallback"'
+            )
         finally:
             await harness.stop()
 
@@ -1678,13 +1690,13 @@ class TestSpecCommitPaths:
             await asyncio.wait_for(harness.translation_turns.wait_for_idle(), timeout=1.0)
             assert osc.messages[-1].text == "translated zh-CN\ntranslated ja"
             assert len({message.utterance_id for message in osc.messages}) == 1
-            assert [
-                (entry.text, entry.target_language)
-                for entry in harness.self_runtime.translation_history
-            ] == [
-                ("hello", "zh-CN"),
-                ("hello", "ja"),
-            ]
+            requests = harness.translation_requests
+            assert requests.prepare("next", target_language="zh-CN").context == (
+                '- [self] "hello" => "translated zh-CN"'
+            )
+            assert requests.prepare("next", target_language="ja").context == (
+                '- [self] "hello" => "translated ja"'
+            )
             assert not any(
                 getattr(event, "secondary_text", "") == "translated ja" for event in sink.events
             )
@@ -1816,13 +1828,13 @@ class TestSpecCommitPaths:
             await asyncio.wait_for(harness.translation_turns.wait_for_idle(), timeout=1.0)
             assert [call["target_language"] for call in new.calls] == ["zh-CN", "ja"]
             assert osc.messages[-1].text == "new\nnew"
-            assert [
-                (entry.text, entry.target_language)
-                for entry in harness.self_runtime.translation_history
-            ] == [
-                ("hello", "zh-CN"),
-                ("hello", "ja"),
-            ]
+            requests = harness.translation_requests
+            assert requests.prepare("next", target_language="zh-CN").context == (
+                '- [self] "hello" => "new"'
+            )
+            assert requests.prepare("next", target_language="ja").context == (
+                '- [self] "hello" => "new"'
+            )
         finally:
             for release in old.releases.values():
                 release.set()
@@ -1848,6 +1860,7 @@ class TestSpecCommitPaths:
             manual = await harness.self_owner.submit_text("manual")
             await _eventually(lambda: len(llm.calls) == 2)
             assert [call["text"] for call in llm.calls] == ["hello", "manual"]
+            assert llm.calls[1]["context"] == '- [self] "hello"'
             assert manual.turn_id != llm.calls[0]["utterance_id"]
             assert osc.messages == []
             llm.release.set()

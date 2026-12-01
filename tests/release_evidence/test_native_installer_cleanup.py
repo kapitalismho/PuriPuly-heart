@@ -1017,7 +1017,7 @@ def test_prompt_relocation_cleanup_preserves_customizations_and_usable_package_r
         target_name="English",
     )
     assert "Use contractions" in rendered
-    assert "아까 그분 목소리" in rendered
+    assert "## Examples" not in rendered
     assert "${" not in rendered
 
 

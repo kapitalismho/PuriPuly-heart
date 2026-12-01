@@ -2373,18 +2373,33 @@ def test_load_skips_system_prompt_backup_without_prompt_override(tmp_path: Path)
 
 
 def test_load_keeps_custom_prompt_override_on_current_version(tmp_path: Path) -> None:
+    from puripuly_heart.config.prompts import resolve_system_prompt
+    from puripuly_heart.core.orchestrator.translation_request import (
+        render_translation_system_prompt,
+    )
+
     compat = _compat()
     serialization = _serialization()
     path = tmp_path / "settings.json"
     raw = serialization.to_dict(AppSettingsVNext())
-    raw["intent"]["prompts"] = {"system_prompt_override": "keep this custom override"}
+    override = "Translate ${sourceTextRef} to ${targetName}.\n${translationExamplesSection}"
+    raw["intent"]["prompts"] = {"system_prompt_override": override}
     _write_json_bytes(path, raw)
 
     result = compat.load_vnext_settings(path)
 
     assert result.status == compat.SettingsPersistenceStatus.SUCCESS
     assert result.settings is not None
-    assert result.settings.intent.prompts.system_prompt_override == "keep this custom override"
+    saved_override = result.settings.intent.prompts.system_prompt_override
+    assert saved_override == override
+    prompt = render_translation_system_prompt(
+        resolve_system_prompt(saved_override, model="gpt-6-luna"),
+        source_language="ko",
+        target_language="en",
+        input_channel="peer",
+    )
+    assert prompt.startswith("Translate the Korean text to English.\n")
+    assert "[peer] 아까 그분 목소리 진짜 좋았는데." in prompt
     assert not list(tmp_path.glob("system_prompt*.txt"))
 
 

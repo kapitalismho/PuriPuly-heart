@@ -189,7 +189,7 @@ async def test_known_constraint_survives_unknown_join_without_borrowing_color(mo
             assert joined.source_text == "and unassigned"
             assert joined.speaker_assignment.attribution.state == "missing"
             assert joined.speaker_assignment.palette_index is None
-            assert "## Peer continuation" in backend.calls[-1].system_prompt
+            assert "## Peer Continuation" in backend.calls[-1].system_prompt
         clock.advance(0.2)
         other = native((("but another speaker", "B"),), 3)
         await partial(
@@ -199,7 +199,7 @@ async def test_known_constraint_survives_unknown_join_without_borrowing_color(mo
         await idle(harness)
         assert events[-1].utterance_id == other.utterance_id
         assert events[-1].source_text == other.text
-        assert "## Peer continuation" not in backend.calls[-1].system_prompt
+        assert "## Peer Continuation" not in backend.calls[-1].system_prompt
         assert backend.calls[-1].text == other.text
         assert events[-1].speaker_assignment.attribution.key.local_speaker_id == "B"
         assert [entry.text for entry in harness.peer_runtime.translation_history] == (
@@ -252,8 +252,8 @@ async def test_independent_unknown_resets_constraint_and_first_known_join_establ
             joined_source,
             "but original speaker",
         ]
-        assert ("## Peer continuation" in backend.calls[-2].system_prompt) == (lines == 3)
-        assert "## Peer continuation" not in backend.calls[-1].system_prompt
+        assert ("## Peer Continuation" in backend.calls[-2].system_prompt) == (lines == 3)
+        assert "## Peer Continuation" not in backend.calls[-1].system_prompt
         assert events[-2].speaker_assignment.attribution.key.local_speaker_id == "B"
         assert events[-2].speaker_assignment.palette_index == 1
         assert events[-1].speaker_assignment.attribution.key.local_speaker_id == "A"
@@ -312,7 +312,7 @@ async def test_unsafe_final_or_actual_session_change_cannot_join(monkeypatch, bo
         assert events[-1].speaker_assignment.attribution.speaker_scope_id == (
             "new" if boundary.startswith("session") else "session"
         )
-        assert "## Peer continuation" not in backend.calls[-1].system_prompt
+        assert "## Peer Continuation" not in backend.calls[-1].system_prompt
     finally:
         await harness.stop()
 
