@@ -358,6 +358,7 @@ pub struct PendingPresentationDiagnostics {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresentationDiagnostics {
     records: VecDeque<PresentationDiagnosticRecord>,
+    retention_limit: usize,
     acknowledged_through_sequence: u64,
     next_sequence: u64,
     next_logical_revision: u64,
@@ -384,6 +385,7 @@ impl PresentationDiagnostics {
     pub fn new() -> Self {
         Self {
             records: VecDeque::with_capacity(MAX_PRESENTATION_DIAGNOSTIC_RECORDS),
+            retention_limit: MAX_PRESENTATION_DIAGNOSTIC_RECORDS,
             acknowledged_through_sequence: 0,
             next_sequence: 1,
             next_logical_revision: 1,
@@ -722,13 +724,29 @@ impl PresentationDiagnostics {
         &self.records
     }
 
+    pub(crate) fn retain_for_shutdown_trace(&mut self) {
+        self.retention_limit = 512;
+        self.records
+            .reserve(self.retention_limit - self.records.len());
+    }
+
+    pub(crate) fn take_shutdown_trace(&mut self) -> (VecDeque<PresentationDiagnosticRecord>, u64) {
+        let dropped = self
+            .next_sequence
+            .saturating_sub(1)
+            .saturating_sub(self.records.len() as u64);
+        (std::mem::take(&mut self.records), dropped)
+    }
+
     #[doc(hidden)]
     pub fn render_count_for_test(&self) -> u64 {
         self.next_render_generation.saturating_sub(1)
     }
 
     pub fn shutdown(&mut self) {
-        self.records.clear();
+        if self.retention_limit == MAX_PRESENTATION_DIAGNOSTIC_RECORDS {
+            self.records.clear();
+        }
         self.stopped = true;
     }
 
@@ -771,7 +789,7 @@ impl PresentationDiagnostics {
         if self.stopped {
             return;
         }
-        if self.records.len() == MAX_PRESENTATION_DIAGNOSTIC_RECORDS {
+        if self.records.len() == self.retention_limit {
             if self
                 .records
                 .front()
@@ -1044,6 +1062,25 @@ mod tests {
                 .dropped_unacknowledged_records,
             1
         );
+    }
+
+    #[test]
+    fn caption_motion_trace_retains_last_512_records_and_exact_overflow() {
+        let mut diagnostics = PresentationDiagnostics::new();
+        diagnostics.retain_for_shutdown_trace();
+        for revision in 1..=520 {
+            diagnostics.accept_logical_revision(
+                PresentationBackend::Test,
+                revision,
+                PresentationCauses::default(),
+            );
+        }
+        diagnostics.shutdown();
+        let (records, dropped) = diagnostics.take_shutdown_trace();
+        assert_eq!(dropped, 8);
+        assert_eq!(records.len(), 512);
+        assert_eq!(records.front().unwrap().scene_generation, 9);
+        assert_eq!(records.back().unwrap().scene_generation, 520);
     }
 
     #[test]

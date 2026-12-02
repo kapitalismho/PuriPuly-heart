@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from asyncio import TimerHandle, get_running_loop
 from dataclasses import dataclass
 from typing import Any
@@ -14,6 +15,7 @@ from puripuly_heart.ui.desktop_overlay_surface.contract import (
 _SLIDE_PX = 4.5
 _SLIDE_MS = 200
 _STAGE_S = 0.030
+_MAX_LAUNCH_LAG_S = 1 / 60
 
 
 type _CaptionIdentity = tuple[str, str, int]
@@ -161,12 +163,14 @@ class DesktopCaptionMotion:
         now = get_running_loop().time()
         regions = []
         for index, when in tuple(self._staged.items()):
-            if when > now:
+            lag = now - when
+            if lag < 0:
                 continue
             region = model.primary_regions[index]
-            if now < when + _SLIDE_MS / 1000:
+            if lag <= _MAX_LAUNCH_LAG_S:
                 self._staged.pop(index)
-                region.animate_offset = ft.Animation(_SLIDE_MS, ft.AnimationCurve.EASE_OUT_CUBIC)
+                remaining_ms = _SLIDE_MS - math.ceil(lag * 1000)
+                region.animate_offset = ft.Animation(remaining_ms, ft.AnimationCurve.EASE_OUT_CUBIC)
                 region.offset = ft.Offset(0, 0, transform_hit_tests=False)
             else:
                 self._settle(index, region)

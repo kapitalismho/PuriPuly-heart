@@ -45,6 +45,7 @@ use crate::state::{
     OverlayPresentationSnapshot, OverlaySlot, OverlayState,
 };
 
+mod caption_motion_trace;
 mod caption_slide;
 use caption_slide::CaptionSlide;
 
@@ -456,6 +457,11 @@ impl PresentationRuntime {
                 channel: None,
                 trigger_generation: Some(snapshot.revision),
             });
+        }
+        if self.first_texture_submitted && !self.redraw_requested {
+            if let Some(slide) = &mut self.caption_slide {
+                slide.accept_unchanged_pixels(&self.state);
+            }
         }
 
         SnapshotApplyOutcome::Applied {
@@ -1425,6 +1431,7 @@ pub struct NativePresentationOwner<S: OverlayFrameSubmitter> {
     next_status_due: Instant,
     last_retry_diagnostic_sequence: u64,
     runtime_stop_reason: Option<RuntimeStopReason>,
+    caption_motion_trace_dir: Option<std::path::PathBuf>,
 }
 
 impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
@@ -1466,6 +1473,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             next_status_due: Instant::now(),
             last_retry_diagnostic_sequence: 0,
             runtime_stop_reason: None,
+            caption_motion_trace_dir: None,
         }
     }
 
@@ -1479,6 +1487,15 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         let mut owner = Self::new_with_profile(snapshot, renderer, openvr, profile);
         owner.runtime.configure_handoff_experiment(experiment);
         owner
+    }
+
+    fn configure_caption_motion_trace(&mut self, log_dir: &Path, option: Option<&std::ffi::OsStr>) {
+        if caption_motion_trace::requested(option) {
+            self.caption_motion_trace_dir = Some(log_dir.to_path_buf());
+            self.runtime
+                .presentation_diagnostics
+                .retain_for_shutdown_trace();
+        }
     }
 
     #[doc(hidden)]
@@ -1967,6 +1984,35 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                     .map_err(|error| RuntimeFailure::Bridge(error.to_string())),
             },
         };
+        if let Some(directory) = self.caption_motion_trace_dir.take() {
+            let (records, dropped_records) =
+                self.runtime.presentation_diagnostics.take_shutdown_trace();
+            let primary_failure_reason = primary_failure_reason.or_else(|| {
+                if cleanup_failure_reason.is_none() {
+                    outcome.as_ref().err().map(RuntimeFailure::failure_reason)
+                } else {
+                    None
+                }
+            });
+            let trace = caption_motion_trace::ShutdownTrace {
+                schema_version: 1,
+                records,
+                dropped_records,
+                logger_dropped_records: logger.dropped_records(),
+                reliable_delivery_failures: logger.reliable_delivery_failures(),
+                completed: outcome.is_ok(),
+                primary_failure_reason,
+                cleanup_failure_reason,
+            };
+            if let Err(error) = trace.write_to(&directory) {
+                let _ = logger
+                    .warn(format!(
+                        "caption_motion_trace_write_failed kind={:?}",
+                        error.kind()
+                    ))
+                    .await;
+            }
+        }
         outcome
     }
 
@@ -2575,24 +2621,18 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                     Ok(BridgeIncoming::Snapshot(snapshot))
                         if snapshot.revision > self.runtime.state().snapshot().revision
                 );
-                let accepted_due_message = match &message {
-                    Ok(BridgeIncoming::Snapshot(snapshot)) => {
-                        snapshot.revision > self.runtime.state().snapshot().revision
-                    }
-                    _ => false,
-                };
-                if accepted_due_message {
-                    self.arm_due_deadline();
-                }
-                self.sync_runtime_readiness_status_context();
                 let message = match message {
                     Ok(BridgeIncoming::Snapshot(snapshot)) => {
                         self.runtime.apply_snapshot(snapshot);
+                        if current_handoff_due && self.runtime.has_accepted_due_work() {
+                            self.arm_due_deadline();
+                        }
                         self.reconcile_fresh_schedules(logger).await?;
                         None
                     }
                     other => Some(other),
                 };
+                self.sync_runtime_readiness_status_context();
                 let previous_submission = self.runtime.frame_progress().correlation;
                 let captured_schedules =
                     self.submission_eligible_fresh_schedules(Instant::now(), current_handoff_due);
@@ -2794,6 +2834,10 @@ async fn run_with_manifest_and_profile(
         if caption_slide::enabled_from_env() {
             owner.runtime.caption_slide = Some(CaptionSlide::default());
         }
+        owner.configure_caption_motion_trace(
+            Path::new(&manifest.log_dir),
+            std::env::var_os("PURIPULY_CAPTION_MOTION_TRACE").as_deref(),
+        );
         let runtime_result = owner.run(&mut bridge, &logger).await;
         let reached_ready = owner.runtime().ready_sent();
         let _ = bridge.close().await;
@@ -3068,6 +3112,7 @@ mod tests {
     };
     use futures_util::{SinkExt, StreamExt};
     use serde_json::json;
+    use std::future::Future;
     use std::io;
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
@@ -4038,6 +4083,21 @@ mod tests {
 
     impl MotionHarness {
         async fn new(renderer: CaptionRenderer, profile: QuietTailProfile, enabled: bool) -> Self {
+            Self::with_initial(
+                renderer,
+                profile,
+                enabled,
+                block("self:hydration", "self", "quiet", "", true),
+            )
+            .await
+        }
+
+        async fn with_initial(
+            renderer: CaptionRenderer,
+            profile: QuietTailProfile,
+            enabled: bool,
+            initial: OverlayPresentationBlock,
+        ) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let manifest = controlled_manifest(listener.local_addr().unwrap());
             let server = async {
@@ -4048,7 +4108,7 @@ mod tests {
                     &mut ws,
                     json!({"type": "snapshot", "payload": {
                         "revision": 1,
-                        "blocks": [block("self:hydration", "self", "quiet", "", true)],
+                        "blocks": [initial],
                     }}),
                 )
                 .await;
@@ -4137,6 +4197,7 @@ mod tests {
             }
             let report = json!({
                 "window": label,
+                "measurement_complete": true,
                 "snapshot_inputs": inputs,
                 "elapsed_us": elapsed.as_micros() as u64,
                 "render_returns": render_returns,
@@ -4156,6 +4217,19 @@ mod tests {
             inputs: &[(u64, serde_json::Value)],
             dwell_ms: u64,
         ) -> serde_json::Value {
+            self.capture_window(label, inputs, |started| {
+                tokio::time::sleep_until(started + Duration::from_millis(dwell_ms))
+            })
+            .await
+            .unwrap_or_else(|reason| panic!("incomplete measurement window {label}: {reason}"))
+        }
+
+        async fn capture_window<F: Future<Output = ()>>(
+            &mut self,
+            label: &str,
+            inputs: &[(u64, serde_json::Value)],
+            stop: impl FnOnce(Instant) -> F,
+        ) -> Result<serde_json::Value, &'static str> {
             let started = Instant::now();
             let drive = async {
                 for (offset_ms, payload) in inputs {
@@ -4166,34 +4240,158 @@ mod tests {
                     )
                     .await;
                 }
-                tokio::time::sleep_until(started + Duration::from_millis(dwell_ms)).await;
+                stop(started).await;
             };
             tokio::select! {
-                result = self.owner.run_owned_event_loop(&mut self.bridge, &self.logger) => {
-                    panic!("native owner left measurement window {label}: {result:?}");
+                _ = self.owner.run_owned_event_loop(&mut self.bridge, &self.logger) => {
+                    return Err("owner left measurement window");
                 }
                 _ = drive => {}
             }
-            self.collect(label, inputs.len(), started.elapsed())
+            let elapsed = started.elapsed();
+            self.require_complete_window(
+                inputs
+                    .last()
+                    .and_then(|(_, snapshot)| snapshot["revision"].as_u64()),
+            )?;
+            Ok(self.collect(label, inputs.len(), elapsed))
         }
 
-        async fn shutdown(mut self) {
-            send_motion_socket(&mut self.ws, json!({"type": "shutdown"})).await;
+        fn require_complete_window(&self, final_revision: Option<u64>) -> Result<(), &'static str> {
+            use crate::presentation::{PresentationOutcome as Outcome, PresentationStage as Stage};
+            let runtime = &self.owner.runtime;
+            let records = runtime.presentation_diagnostics().records();
+            let mut sequence = self.last_sequence;
+            let mut pending = None;
+            for record in records
+                .iter()
+                .filter(|record| record.sequence > self.last_sequence)
+            {
+                if record.sequence != sequence + 1 {
+                    return Err("diagnostic ring lost window records");
+                }
+                sequence = record.sequence;
+                let handoff = (
+                    record.scene_generation,
+                    record.render_generation,
+                    record.submission_attempt,
+                );
+                match record.stage {
+                    Stage::RenderReturned
+                        if pending.is_none() && record.outcome == Outcome::Success =>
+                    {
+                        pending = Some((handoff, Stage::RenderReturned));
+                    }
+                    Stage::ReadinessObserved
+                        if pending == Some((handoff, Stage::RenderReturned)) =>
+                    {
+                        match record.outcome {
+                            Outcome::Ready => pending = Some((handoff, Stage::ReadinessObserved)),
+                            Outcome::Cancelled | Outcome::TimedOut => pending = None,
+                            _ => return Err("producer readiness failed"),
+                        }
+                    }
+                    Stage::SubmissionAttempted
+                        if pending == Some((handoff, Stage::ReadinessObserved)) =>
+                    {
+                        pending = Some((handoff, Stage::SubmissionAttempted));
+                    }
+                    Stage::SubmissionReturned
+                        if pending == Some((handoff, Stage::SubmissionAttempted))
+                            && record.outcome == Outcome::Success =>
+                    {
+                        pending = None;
+                    }
+                    Stage::RenderReturned
+                    | Stage::ReadinessObserved
+                    | Stage::SubmissionAttempted
+                    | Stage::SubmissionReturned => {
+                        return Err("uncorrelated render, readiness or submission");
+                    }
+                    _ => {}
+                }
+            }
+            if pending.is_some()
+                || self
+                    .owner
+                    .renderer
+                    .as_ref()
+                    .unwrap()
+                    .has_incomplete_producer()
+            {
+                return Err("frame cycle incomplete");
+            }
+            if final_revision.is_some_and(|revision| runtime.state.snapshot().revision != revision)
+            {
+                return Err("final input was not applied");
+            }
+            if runtime.redraw_requested
+                || runtime
+                    .caption_slide
+                    .as_ref()
+                    .and_then(super::CaptionSlide::next_due)
+                    .is_some()
+                || self.owner.readiness_retry_due.is_some()
+                || self.owner.readiness_no_progress_deadline.is_some()
+                || self.owner.retry_episodes.schedules().next().is_some()
+            {
+                return Err("render-causing deadline still active");
+            }
+            Ok(())
+        }
+
+        async fn shutdown(self) {
+            self.finish(true).await.unwrap();
+        }
+
+        async fn finish(mut self, orderly: bool) -> Result<(), RuntimeFailure> {
+            let interrupted_revision = self.owner.runtime.state.snapshot().revision + 1;
+            let pending_readiness = (!orderly).then(|| {
+                let renderer = self.owner.renderer.as_ref().unwrap();
+                let call = self
+                    .owner
+                    .runtime
+                    .presentation_diagnostics
+                    .render_count_for_test() as usize
+                    + 1;
+                let started = Arc::new(tokio::sync::Notify::new());
+                renderer.set_test_readiness_pending_yields_on_call(call, usize::MAX);
+                renderer.set_test_readiness_started_notify_on_call(call, started.clone());
+                started
+            });
+            let driver =
+                async {
+                    if let Some(started) = pending_readiness {
+                        send_motion_socket(&mut self.ws, json!({"type": "snapshot", "payload": {
+                        "revision": interrupted_revision,
+                        "blocks": [block("self:cancel", "self", "will be cancelled", "", true)],
+                    }})).await;
+                    started.notified().await;
+                    self.ws.close(None).await.unwrap();
+                } else {
+                    send_motion_socket(&mut self.ws, json!({"type": "shutdown"})).await;
+                }
+            };
             let result = tokio::time::timeout(
                 Duration::from_secs(2),
-                self.owner
-                    .run_owned_event_loop(&mut self.bridge, &self.logger),
+                async {
+                    tokio::join!(
+                        self.owner.run_owned_event_loop(&mut self.bridge, &self.logger),
+                        driver,
+                    ).0
+                },
             )
             .await
             .unwrap();
-            self.owner
+            let result = self
+                .owner
                 .finish_run(&mut self.bridge, &self.logger, result)
-                .await
-                .unwrap();
+                .await;
             assert!(self.owner.resources_released());
             assert!(self.owner.runtime.caption_slide.is_none());
-            self.bridge.close().await.unwrap();
+            let _ = self.bridge.close().await;
             self.logger.shutdown().unwrap();
+            result
         }
     }
 
@@ -4253,7 +4451,7 @@ mod tests {
             );
             let fresh = harness.window("fresh", &[(0, json!({
                 "revision": 5, "blocks": [block("self:fresh", "self", "fresh after clear", "", true)]
-            }))], 65).await;
+            }))], 280).await;
             assert!(fresh["motion_submissions"].as_u64().unwrap() >= 1);
             harness.shutdown().await;
         }
@@ -4305,6 +4503,201 @@ mod tests {
             0
         );
         harness.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn caption_motion_consumes_equal_text_promotion_only_if_displayed() {
+        let mut source = block("peer:captured", "peer", "identical source", "", false);
+        source.peer_primary_is_source = true;
+        let mut equal = source.clone();
+        equal.peer_primary_is_source = false;
+        let mut changed = equal.clone();
+        changed.primary_text = "changed translation".into();
+        let profile = QuietTailProfile::default();
+        let mut quiet = MotionHarness::with_initial(
+            CaptionRenderer::new_for_test().unwrap(),
+            profile,
+            true,
+            source.clone(),
+        )
+        .await;
+        quiet.collect("startup", 1, Duration::ZERO);
+        let role_only = quiet
+            .window(
+                "role_only",
+                &[(0, json!({"revision": 2, "blocks": [equal]}))],
+                70,
+            )
+            .await;
+        assert_eq!(role_only["submissions"], 0);
+        let corrected = quiet
+            .window(
+                "correction",
+                &[(0, json!({"revision": 3, "blocks": [changed]}))],
+                280,
+            )
+            .await;
+        assert_eq!(corrected["submissions"], 1);
+        assert_eq!(corrected["motion_submissions"], 0);
+        quiet.shutdown().await;
+
+        let renderer = CaptionRenderer::new_for_test().unwrap();
+        let readiness_started = Arc::new(tokio::sync::Notify::new());
+        renderer.set_test_readiness_pending_yields_on_call(2, usize::MAX);
+        renderer.set_test_readiness_started_notify_on_call(2, readiness_started.clone());
+        let mut preempted = MotionHarness::with_initial(renderer, profile, true, source).await;
+        preempted.collect("startup", 1, Duration::ZERO);
+        equal.speaker_style = Some("gold".into());
+        let drive = async {
+            send_motion_socket(
+                &mut preempted.ws,
+                json!({"type": "snapshot", "payload": {
+                    "revision": 2, "blocks": [equal]
+                }}),
+            )
+            .await;
+            readiness_started.notified().await;
+            send_motion_socket(
+                &mut preempted.ws,
+                json!({"type": "snapshot", "payload": {
+                    "revision": 3, "blocks": [changed]
+                }}),
+            )
+            .await;
+            tokio::time::sleep(Duration::from_millis(280)).await;
+        };
+        tokio::select! {
+            result = preempted.owner.run_owned_event_loop(&mut preempted.bridge, &preempted.logger) => {
+                panic!("owner exited before the settled snapshot: {result:?}");
+            }
+            driven = tokio::time::timeout(Duration::from_secs(2), drive) => { driven.unwrap(); }
+        }
+        preempted.require_complete_window(Some(3)).unwrap();
+        let report = preempted.collect("preempted_promotion", 2, Duration::ZERO);
+        let stages = report["stages"].as_array().unwrap();
+        assert!(stages
+            .iter()
+            .any(|r| r["scene_generation"] == 2 && r["outcome"] == "cancelled"));
+        assert!(!stages
+            .iter()
+            .any(|r| r["scene_generation"] == 2 && r["stage"] == "submission_returned"));
+        assert!(report["motion_submissions"].as_u64().unwrap() >= 2);
+        preempted.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn caption_motion_probe_rejects_interrupted_window_and_accepts_settled_input() {
+        let input = [(
+            0,
+            json!({
+                "revision": 2, "blocks": [block("self:new", "self", "new", "", true)]
+            }),
+        )];
+        let renderer = CaptionRenderer::new_for_test().unwrap();
+        let readiness_started = Arc::new(tokio::sync::Notify::new());
+        renderer.set_test_readiness_pending_yields_on_call(2, usize::MAX);
+        renderer.set_test_readiness_started_notify_on_call(2, readiness_started.clone());
+        let mut interrupted = MotionHarness::new(renderer, QuietTailProfile::default(), true).await;
+        interrupted.collect("startup", 1, Duration::ZERO);
+        let rejected = interrupted
+            .capture_window("interrupted", &input, |_| async {
+                tokio::time::timeout(Duration::from_secs(1), readiness_started.notified())
+                    .await
+                    .unwrap();
+            })
+            .await;
+        assert_eq!(rejected.unwrap_err(), "frame cycle incomplete");
+        interrupted.shutdown().await;
+
+        let mut settled = MotionHarness::new(
+            CaptionRenderer::new_for_test().unwrap(),
+            QuietTailProfile::default(),
+            true,
+        )
+        .await;
+        settled.collect("startup", 1, Duration::ZERO);
+        let report = settled.window("settled_input", &input, 280).await;
+        assert_eq!(report["measurement_complete"], true);
+        assert_eq!(report["render_returns"], report["submissions"]);
+        assert!(report["submissions"].as_u64().unwrap() >= 2);
+        settled.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn caption_motion_trace_exports_only_after_owner_shutdown_or_disconnect() {
+        let root = std::env::temp_dir().join(format!(
+            "caption-motion-trace-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        std::fs::create_dir(&root).unwrap();
+        for (name, opt_in, orderly) in [
+            ("off", None, true),
+            ("normal", Some("1"), true),
+            ("cancel", Some("1"), false),
+        ] {
+            let dir = root.join(name);
+            std::fs::create_dir(&dir).unwrap();
+            let output = dir.join(super::caption_motion_trace::FILE_NAME);
+            let mut harness = MotionHarness::new(
+                CaptionRenderer::new_for_test().unwrap(),
+                QuietTailProfile::default(),
+                true,
+            )
+            .await;
+            harness
+                .owner
+                .configure_caption_motion_trace(&dir, opt_in.map(std::ffi::OsStr::new));
+            harness.collect("startup", 1, Duration::ZERO);
+            let active = harness.window("active", &[(0, json!({
+                "revision": 2, "blocks": [block("self:trace", "self", "synthetic-private-caption-sentinel", "", true)]
+            }))], 280).await;
+            assert!(active["submissions"].as_u64().unwrap() >= 2);
+            assert_eq!(harness.window("idle", &[], 70).await["submissions"], 0);
+            assert!(!output.exists());
+            let terminal = harness.finish(orderly).await;
+            if orderly {
+                terminal.unwrap();
+            } else {
+                assert_eq!(terminal.unwrap_err(), RuntimeFailure::RuntimeDisconnected);
+            }
+            if opt_in.is_none() {
+                assert!(!output.exists());
+                continue;
+            }
+            let bytes = std::fs::read(&output).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("synthetic-private-caption-sentinel"));
+            let trace: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(trace["schema_version"], 1);
+            assert_eq!(trace["completed"], orderly);
+            assert_eq!(trace["dropped_records"], 0);
+            assert_eq!(trace["logger_dropped_records"], 0);
+            assert_eq!(trace["reliable_delivery_failures"], 0);
+            assert_eq!(trace["cleanup_failure_reason"], serde_json::Value::Null);
+            if orderly {
+                assert_eq!(trace["primary_failure_reason"], serde_json::Value::Null);
+                println!("CAPTION_MOTION_TRACE_FIXTURE {trace}");
+            } else {
+                assert_eq!(trace["primary_failure_reason"], "runtime_disconnected");
+            }
+            let records = trace["records"].as_array().unwrap();
+            if !orderly {
+                assert!(records
+                    .iter()
+                    .any(|r| r["scene_generation"] == 3 && r["outcome"] == "cancelled"));
+                assert!(!records
+                    .iter()
+                    .any(|r| r["scene_generation"] == 3 && r["stage"] == "submission_returned"));
+            }
+            assert!(records
+                .iter()
+                .any(|r| r["scene_generation"] == 2 && r["stage"] == "submission_returned"));
+            assert!(records.iter().all(|r| r["content_identity"].is_null()));
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(windows)]

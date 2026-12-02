@@ -6431,7 +6431,7 @@ async def test_desktop_caption_slide_batches_main_text_without_changing_tiny_geo
         geometry = [(control.width, control.height) for control in static]
         assert all(control.offset is None for control in static)
 
-        caption_slide.advance(0.031)
+        caption_slide.advance(0.030)
         assert app.page.control_updates == [(model.slot_column,)]
         assert [(control.width, control.height) for control in static] == geometry
         for region in model.primary_regions:
@@ -6441,6 +6441,53 @@ async def test_desktop_caption_slide_batches_main_text_without_changing_tiny_geo
         caption_slide.advance(10)
         assert app.page.update_calls == before + 2
         assert caption_slide.timers == []
+    finally:
+        await window.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("elapsed", "remaining_ms"),
+    [(0.0345, 195), (0.210, None), (0.250, None)],
+    ids=["minor-jitter", "late-before-deadline", "overdue"],
+)
+async def test_desktop_caption_slide_does_not_restart_an_elapsed_tween(
+    caption_slide: _CaptionMotionClock, elapsed: float, remaining_ms: int | None
+) -> None:
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    try:
+        await window.start(OverlayPresentationSnapshot())
+        model = window._retained_caption_surface
+        assert model is not None
+        region = model.primary_regions[0]
+        old = _scheduled_snapshot(1, "staged then delayed")
+        await window.dispatch_snapshot(old)
+        assert region.offset.y < 0
+
+        caption_slide.advance(elapsed)
+        assert model.primary_texts[0].value == "staged then delayed"
+        if remaining_ms is None:
+            assert region.offset is None
+            assert region.animate_offset is None
+        else:
+            assert region.offset.y == 0
+            assert region.animate_offset.duration == remaining_ms
+            assert elapsed + remaining_ms / 1000 <= 0.230
+        assert app.page.control_updates == [(region,)]
+        caption_slide.advance(0.300)
+        assert app.page.control_updates == [(region,)]
+
+        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=2))
+        fresh = replace(
+            old.blocks[0], occupant_key="self:fresh", appearance_seq=2, primary_text="fresh"
+        )
+        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=3, blocks=[fresh]))
+        assert model.primary_texts[0].value == "fresh"
+        assert region.offset.y < 0
+        caption_slide.advance(0.030)
+        assert region.animate_offset.duration == 200
+        assert app.page.control_updates == [(region,), (region,)]
     finally:
         await window.close()
 

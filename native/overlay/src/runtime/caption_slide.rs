@@ -1,4 +1,6 @@
+use std::collections::VecDeque;
 use std::ffi::OsStr;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -6,7 +8,8 @@ use tokio::time::Instant;
 use crate::state::{OverlayPresentationBlockVariant, OverlaySlot, OverlayState, SLOT_COUNT};
 
 const DURATION: Duration = Duration::from_millis(200);
-const CADENCE: Duration = Duration::from_millis(20);
+const CADENCE: Duration = Duration::from_millis(33);
+const HIDDEN_PEER_LIMIT: usize = 64;
 
 pub(super) fn enabled_from_env() -> bool {
     enabled(std::env::var_os("PURIPULY_CAPTION_MOTION").as_deref())
@@ -19,20 +22,49 @@ fn enabled(value: Option<&OsStr>) -> bool {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct CaptionSlide {
     displayed: [Option<DisplayedMain>; SLOT_COUNT],
+    hidden_peers: VecDeque<HiddenPeer>,
     next_sample: Option<Instant>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct DisplayedMain {
     occupant: u64,
+    peer: Option<PeerRegistration>,
     source_text: Option<String>,
     shown_translation: bool,
     started_at: Option<Instant>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PeerRegistration {
+    key: String,
+    appearance: u64,
+}
+
+impl PeerRegistration {
+    fn matches(&self, slot: &OverlaySlot) -> bool {
+        slot.channel == "peer"
+            && self.key == slot.occupant_key
+            && self.appearance == slot.appearance_seq
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HiddenPeer {
+    registration: PeerRegistration,
+    source_fingerprint: Option<u64>,
+    shown_translation: bool,
+}
+
+fn main_fingerprint(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct SlideSample<'a> {
-    occupant: u64,
+    slot: &'a OverlaySlot,
     source_text: Option<&'a str>,
     shown_translation: bool,
     started_at: Option<Instant>,
@@ -73,24 +105,27 @@ impl CaptionSlide {
     }
 
     pub(super) fn prune(&mut self, state: &OverlayState) {
-        for displayed in &mut self.displayed {
-            let Some(old) = displayed else { continue };
-            let current = state
+        for entry in &mut self.displayed {
+            let Some(old) = entry.as_ref() else { continue };
+            if state
                 .scene()
                 .slots()
                 .iter()
                 .flatten()
-                .find(|slot| slot.slot_entry_order == old.occupant)
-                .and_then(|slot| main_text(slot).map(|text| (slot, text)));
-            match current {
-                None => *displayed = None,
-                Some((slot, text)) => {
-                    if old.source_text.as_deref() == Some(text) && main_is_translation(state, slot)
-                    {
-                        old.shown_translation = true;
-                        old.source_text = None;
-                    }
+                .any(|slot| slot.slot_entry_order == old.occupant && main_text(slot).is_some())
+            {
+                continue;
+            }
+            let old = entry.take().expect("displayed row was present");
+            if let Some(registration) = old.peer {
+                if self.hidden_peers.len() == HIDDEN_PEER_LIMIT {
+                    self.hidden_peers.pop_front();
                 }
+                self.hidden_peers.push_back(HiddenPeer {
+                    registration,
+                    source_fingerprint: old.source_text.as_deref().map(main_fingerprint),
+                    shown_translation: old.shown_translation,
+                });
             }
         }
         if !self
@@ -100,6 +135,23 @@ impl CaptionSlide {
             .any(|main| main.started_at.is_some())
         {
             self.next_sample = None;
+        }
+    }
+
+    pub(super) fn accept_unchanged_pixels(&mut self, state: &OverlayState) {
+        for slot in state.scene().slots().iter().flatten() {
+            let Some(old) = self
+                .displayed
+                .iter_mut()
+                .flatten()
+                .find(|old| old.occupant == slot.slot_entry_order && old.source_text.is_some())
+            else {
+                continue;
+            };
+            if old.source_text.as_deref() == main_text(slot) && main_is_translation(state, slot) {
+                old.shown_translation = true;
+                old.source_text = None;
+            }
         }
     }
 
@@ -119,18 +171,34 @@ impl CaptionSlide {
                 .iter()
                 .flatten()
                 .find(|old| old.occupant == occupant);
-            let triggered = old.is_none_or(|old| {
-                is_translation && !old.shown_translation && old.source_text.as_deref() != Some(text)
-            });
+            let hidden = if old.is_none() && slot.channel == "peer" {
+                self.hidden_peers
+                    .iter()
+                    .rev()
+                    .find(|old| old.registration.matches(slot))
+            } else {
+                None
+            };
+            let has_seen_translation = old.is_some_and(|old| old.shown_translation)
+                || hidden.is_some_and(|old| old.shown_translation);
+            let triggered = if let Some(old) = old {
+                is_translation && !has_seen_translation && old.source_text.as_deref() != Some(text)
+            } else if let Some(hidden) = hidden {
+                is_translation
+                    && !has_seen_translation
+                    && hidden.source_fingerprint != Some(main_fingerprint(text))
+            } else {
+                true
+            };
             let started_at = if allow_entrances && triggered {
                 Some(now)
             } else {
                 old.and_then(|old| old.started_at)
                     .filter(|start| now < *start + DURATION)
             };
-            let shown_translation = is_translation || old.is_some_and(|old| old.shown_translation);
+            let shown_translation = is_translation || has_seen_translation;
             Some(SlideSample {
-                occupant,
+                slot,
                 source_text: (slot.channel == "peer" && !shown_translation).then_some(text),
                 shown_translation,
                 started_at,
@@ -154,20 +222,35 @@ impl CaptionSlide {
         let mut previous = std::mem::take(&mut self.displayed);
         self.displayed = samples.map(|sample| {
             let sample = sample?;
+            let slot = sample.slot;
             let mut displayed = previous
                 .iter_mut()
                 .find(|entry| {
                     entry
                         .as_ref()
-                        .is_some_and(|old| old.occupant == sample.occupant)
+                        .is_some_and(|old| old.occupant == slot.slot_entry_order)
                 })
                 .and_then(Option::take)
                 .unwrap_or_else(|| DisplayedMain {
-                    occupant: sample.occupant,
+                    occupant: slot.slot_entry_order,
+                    peer: None,
                     source_text: None,
                     shown_translation: false,
                     started_at: None,
                 });
+            if slot.channel == "peer"
+                && !displayed
+                    .peer
+                    .as_ref()
+                    .is_some_and(|peer| peer.matches(slot))
+            {
+                self.hidden_peers
+                    .retain(|old| !old.registration.matches(slot));
+                displayed.peer = Some(PeerRegistration {
+                    key: slot.occupant_key.clone(),
+                    appearance: slot.appearance_seq,
+                });
+            }
             if let Some(text) = sample.source_text {
                 let source = displayed.source_text.get_or_insert_with(String::new);
                 if source != text {
@@ -250,7 +333,7 @@ mod tests {
         scene(&mut state, &mut slide, vec![source_final.clone()]);
         assert_eq!(progress(&state, &slide, start), 1.0);
         slide.submitted(&state, start, true);
-        assert_eq!(slide.next_due(), Some(at(20)));
+        assert_eq!(slide.next_due(), Some(start + CADENCE));
         assert!((progress(&state, &slide, at(100)) - 0.125).abs() < 1e-6);
 
         let mut interim = peer(ActivePeer, "", "日本");
@@ -306,6 +389,7 @@ mod tests {
         finalized.peer_primary_is_source = false;
         scene(&mut state, &mut slide, vec![finalized]);
         assert_eq!(progress(&state, &slide, now), 0.0);
+        slide.accept_unchanged_pixels(&state);
         let translation = peer(Finalized, "corrected", "same");
         let later = OverlayPresentationBlock {
             id: "self:later".into(),
@@ -322,8 +406,54 @@ mod tests {
         slide.submitted(&state, now, true);
         scene(&mut state, &mut slide, vec![]);
         assert_eq!(slide.next_due(), None);
-        scene(&mut state, &mut slide, vec![translation]);
+        scene(&mut state, &mut slide, vec![translation.clone()]);
+        assert_eq!(progress(&state, &slide, now), 0.0);
+        scene(&mut state, &mut slide, vec![]);
+        scene(
+            &mut state,
+            &mut slide,
+            vec![OverlayPresentationBlock {
+                appearance_seq: 3,
+                ..translation
+            }],
+        );
         assert_eq!(progress(&state, &slide, now), 1.0);
+    }
+
+    #[test]
+    fn caption_motion_restores_registered_tail_without_replaying_its_entrance() {
+        use OverlayPresentationBlockVariant::Finalized;
+        let mut state = OverlayState::default();
+        let mut slide = CaptionSlide::default();
+        let now = Instant::now();
+        let mut tail = peer(Finalized, "translated tail", "");
+        tail.appearance_seq = 2;
+        let head = OverlayPresentationBlock {
+            id: "peer:head".into(),
+            occupant_key: "peer:head".into(),
+            appearance_seq: 1,
+            ..tail.clone()
+        };
+        scene(&mut state, &mut slide, vec![head.clone(), tail.clone()]);
+        slide.submitted(&state, now, true);
+        scene(&mut state, &mut slide, vec![head.clone()]);
+        let replacement = OverlayPresentationBlock {
+            id: "peer:source-view-only".into(),
+            occupant_key: "peer:source-view-only".into(),
+            appearance_seq: 3,
+            ..tail.clone()
+        };
+        scene(&mut state, &mut slide, vec![head, replacement.clone()]);
+        assert_eq!(progress(&state, &slide, now), 1.0);
+        slide.submitted(&state, now, true);
+        let later = now + DURATION;
+        scene(&mut state, &mut slide, vec![tail, replacement]);
+        assert_eq!(
+            slide.sample(&state, later, true)[0]
+                .unwrap()
+                .remaining(later),
+            0.0
+        );
     }
 
     #[test]
