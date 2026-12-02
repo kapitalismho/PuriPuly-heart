@@ -291,6 +291,7 @@ def hover_lift(
 def press(
     control: ft.Control,
     *,
+    depth: float = PRESS_SCALE,
     rest: Callable[[], float] | None = None,
     animation: ft.Animation = PRESS,
     scope: MotionScope | None = None,
@@ -300,7 +301,7 @@ def press(
 
     def dip() -> None:
         control.animate_scale = PRESS
-        control.scale = PRESS_SCALE
+        control.scale = depth
 
     def settle() -> None:
         control.animate_scale = animation
