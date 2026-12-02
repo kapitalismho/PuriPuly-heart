@@ -26,6 +26,7 @@ from puripuly_heart.core.audio.format import (
     AudioFrameF32,
 )
 from puripuly_heart.core.audio.listen_delivery import ListenDeliveryController
+from puripuly_heart.core.audio.ownership import OwnedStreamInput, OwnedVadEvent
 from puripuly_heart.core.audio.smart_turn import (
     SMART_TURN_COMPLETE_THRESHOLD,
     SmartTurnInferenceOwner,
@@ -62,6 +63,7 @@ from puripuly_heart.core.stt.backend import (
 )
 from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine, STTRecognitionWatchdogs
 from puripuly_heart.core.vad.gating import (
+    SpeechChunk,
     SpeechEnd,
     SpeechStart,
     VadGating,
@@ -1876,17 +1878,20 @@ async def test_peer_dispatch_reserves_capacity_for_eight_wholly_unsent_segments(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("provider_id", ["soniox", "gemini_transcribe"])
 async def test_peer_dispatch_expires_oldest_wholly_unsent_segment_on_overflow(
     caplog: pytest.LogCaptureFixture,
+    provider_id: str,
 ) -> None:
     blocked = asyncio.Event()
     release = asyncio.Event()
+    backlog_ready = asyncio.Event()
 
     class TenSegmentSource:
         terminal_reason = None
 
         async def frames(self):
-            for probability in [0.9, 0.0] * 10:
+            for probability in [0.9, 0.0] * 10 + [0.0] * 2:
                 yield AudioFrameF32(
                     samples=np.full((512,), probability, dtype=np.float32),
                     sample_rate_hz=16000,
@@ -1895,15 +1900,33 @@ async def test_peer_dispatch_expires_oldest_wholly_unsent_segment_on_overflow(
         async def close(self) -> None:
             return None
 
-    class SlowSink:
+    class SlowSink(FakeVadSink):
         def __init__(self) -> None:
-            self.events = 0
+            self.delivered: list[tuple[type, int | str]] = []
+            self.pending = False
 
-        async def handle_owned_vad_event(self, _event: object) -> None:
-            self.events += 1
-            if self.events == 1:
+        async def handle_owned_vad_event(self, event: OwnedVadEvent) -> None:
+            self.delivered.append((type(event.event), event.segment.identity.segment_order))
+            if isinstance(event.event, SpeechStart) and event.segment.identity.segment_order == 1:
                 blocked.set()
                 await release.wait()
+
+        async def handle_stream_input(self, owned: OwnedStreamInput) -> None:
+            if (boundary := owned.event.boundary_reason) is not None:
+                assert self.pending is False
+                self.delivered.append((OwnedStreamInput, boundary))
+                return
+            frame = owned.event.capture[0].source_start_sample // 512
+            if frame == 0 or frame >= 20:
+                assert self.pending is False
+            self.delivered.append((OwnedStreamInput, frame))
+
+        async def observe_pending_source_work(self, *, pending: bool) -> None:
+            self.pending = pending
+
+    async def run_loop(**kwargs) -> None:
+        await run_audio_vad_loop(**kwargs)
+        backlog_ready.set()
 
     sink = SlowSink()
     owner, *_ = make_owner(
@@ -1915,53 +1938,76 @@ async def test_peer_dispatch_expires_oldest_wholly_unsent_segment_on_overflow(
             ring_buffer_ms=500,
             hangover_ms=0,
         ),
-        run_audio_loop=run_audio_vad_loop,
+        run_audio_loop=run_loop,
         sink=sink,
     )
 
     caplog.set_level(logging.INFO, logger="puripuly_heart.core.runtime.peer_channel")
-    await owner.apply_intent(make_config(), enabled=True)
-    await asyncio.wait_for(blocked.wait(), timeout=0.5)
-    ledger = owner.segment_ledgers[-1]
-    await wait_until(
-        lambda: len(ledger.snapshots) == 10 and ledger.snapshots[1].state == "terminal"
-    )
-    assert ledger.snapshots[1].identity.segment_order == 2
-    assert ledger.snapshots[1].seal_reason == "silence"
-    assert ledger.terminal_receipts[0].outcome == "expired"
+    try:
+        await owner.apply_intent(make_config(provider_id=provider_id), enabled=True)
+        await asyncio.wait_for(blocked.wait(), timeout=0.5)
+        await asyncio.wait_for(backlog_ready.wait(), timeout=0.5)
+        ledger = owner.segment_ledgers[-1]
+        assert sink.pending is True
+        assert len(ledger.snapshots) == 10
+        assert ledger.snapshots[1].state == "terminal"
+        assert ledger.snapshots[1].identity.segment_order == 2
+        assert ledger.snapshots[1].seal_reason == "silence"
+        assert ledger.terminal_receipts[0].outcome == "expired"
 
-    release.set()
-    await wait_until(lambda: owner.snapshot.state is PeerCaptureSessionState.STOPPED)
-    assert sink.events == 27
-    assert [receipt.outcome for receipt in ledger.terminal_receipts[:2]] == [
-        "failed",
-        "expired",
-    ]
-    assert ledger.terminal_receipts[0].failure_reason == "provider_drain_without_scoped_terminal"
-    assert ledger.terminal_receipts[1].failure_reason == "overload"
-    assert (
-        owner.record_segment_terminal(
-            ledger.terminal_receipts[1].identity.segment_id,
-            outcome="expired",
-            failure_reason="overload",
+        release.set()
+        await wait_until(lambda: owner.snapshot.state is PeerCaptureSessionState.STOPPED)
+        expected: list[tuple[type, int | str]] = []
+        for index in range(10):
+            segment_order = index + 1
+            if provider_id == "gemini_transcribe":
+                expected.append((OwnedStreamInput, index * 2))
+            if segment_order != 2:
+                expected.append((SpeechStart, segment_order))
+            if provider_id == "gemini_transcribe":
+                expected.append((OwnedStreamInput, index * 2 + 1))
+            if segment_order != 2:
+                expected.extend(((SpeechChunk, segment_order), (SpeechEnd, segment_order)))
+        if provider_id == "gemini_transcribe":
+            expected.extend(
+                ((OwnedStreamInput, 20), (OwnedStreamInput, 21), (OwnedStreamInput, "source_eof"))
+            )
+        assert sink.delivered == expected
+        assert sink.pending is False
+        assert [
+            (receipt.identity.segment_order, receipt.outcome, receipt.failure_reason)
+            for receipt in ledger.terminal_receipts
+        ] == [
+            (order, "expired", "overload")
+            if order == 2
+            else (order, "failed", "provider_drain_without_scoped_terminal")
+            for order in range(1, 11)
+        ]
+        assert (
+            owner.record_segment_terminal(
+                ledger.terminal_receipts[1].identity.segment_id,
+                outcome="expired",
+                failure_reason="overload",
+            )
+            is ledger.terminal_receipts[1]
         )
-        is ledger.terminal_receipts[1]
-    )
-    evidence = [
-        record.getMessage()
-        for record in caplog.records
-        if record.name == "puripuly_heart.core.runtime.peer_channel"
-        and record.getMessage().startswith("[Recognition] terminal ")
-    ]
-    assert len(evidence) == 1
-    fields = dict(token.split("=", 1) for token in evidence[0].split()[2:])
-    assert fields["utterance_id"] == str(ledger.terminal_receipts[1].identity.segment_id)
-    assert fields["outcome"] == "expired"
-    assert fields["cause"] == "overload"
-    assert fields["successful_payloads"] == fields["content_bytes"] == "0"
-    assert "sealed_wait_ms" not in fields
-    assert "ttl_ms" not in fields
-    await owner.close()
+        evidence = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "puripuly_heart.core.runtime.peer_channel"
+            and record.getMessage().startswith("[Recognition] terminal ")
+        ]
+        assert len(evidence) == 1
+        fields = dict(token.split("=", 1) for token in evidence[0].split()[2:])
+        assert fields["utterance_id"] == str(ledger.terminal_receipts[1].identity.segment_id)
+        assert fields["outcome"] == "expired"
+        assert fields["cause"] == "overload"
+        assert fields["successful_payloads"] == fields["content_bytes"] == "0"
+        assert "sealed_wait_ms" not in fields
+        assert "ttl_ms" not in fields
+    finally:
+        release.set()
+        await owner.close()
 
 
 @pytest.mark.asyncio
