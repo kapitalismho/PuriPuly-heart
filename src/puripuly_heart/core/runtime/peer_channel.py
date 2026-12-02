@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
+from bisect import insort
 from collections import deque
 from dataclasses import dataclass, replace
 from typing import Awaitable, Callable, Literal, Protocol, cast
@@ -204,7 +205,6 @@ class _QueuedVadEvent:
     context_pcm_samples: int
     opens_segment: bool
     closes_segment: bool
-    sealed_at_dispatch_s: float | None
 
 
 class _GenerationGuardedVadSink:
@@ -229,6 +229,9 @@ class _GenerationGuardedVadSink:
         )
         self.provider_ingress_ready = provider_ingress_ready
         self._queue: deque[_QueuedVadEvent] = deque()
+        self._queued_segment_starts: set[UUID] = set()
+        self._sealed_segments: list[tuple[float, int, UUID]] = []
+        self._queued_vad_events = 0
         self._wake = asyncio.Event()
         self._worker: asyncio.Task[None] | None = None
         self._expiry_task: asyncio.Task[None] | None = None
@@ -354,6 +357,9 @@ class _GenerationGuardedVadSink:
                     self._release_event_accounting(self._queue.popleft())
                 except Exception as exc:
                     failures.append(exc)
+            self._queued_segment_starts.clear()
+            self._sealed_segments.clear()
+            self._queued_vad_events = 0
             self._started_segment_ids.clear()
         PeerCaptureSessionOwner._raise_cleanup_failures("peer VAD dispatch abort failed", failures)
 
@@ -423,16 +429,28 @@ class _GenerationGuardedVadSink:
         if queued.pcm_samples == 0:
             self._queued_control_events += 1
 
-        now = asyncio.get_running_loop().time()
-        self._retire_expired_whole_segments(now)
-        self._enforce_segment_budget()
+        if not isinstance(event, OwnedStreamInput):
+            self._queued_vad_events += 1
+        segment_id = queued.segment_id
+        if segment_id is not None and queued.segment_order is not None:
+            if queued.opens_segment:
+                self._queued_segment_starts.add(segment_id)
+            elif queued.closes_segment and segment_id in self._queued_segment_starts:
+                insort(
+                    self._sealed_segments,
+                    (asyncio.get_running_loop().time(), queued.segment_order, segment_id),
+                )
+        if self._sealed_segments:
+            now = asyncio.get_running_loop().time()
+            self._retire_expired_whole_segments(now)
+            if len(self._sealed_segments) > self._MAX_WHOLE_UNSENT_SEGMENTS:
+                self._retire_oldest_segment(failure_reason="overload")
         self._validate_pcm_accounting()
         if self._queued_control_events > self._MAX_RESERVED_CONTROL_EVENTS:
             raise RuntimeError("peer VAD dispatch exceeded the control event budget")
-        self._arm_expiry_timer()
-        await self._observe_pending_source_work(
-            any(not isinstance(item.event, OwnedStreamInput) for item in self._queue)
-        )
+        if self._sealed_segments or self._expiry_task is not None:
+            self._arm_expiry_timer()
+        await self._observe_pending_source_work(self._queued_vad_events > 0)
         self._wake.set()
         await asyncio.sleep(0)
 
@@ -448,13 +466,24 @@ class _GenerationGuardedVadSink:
                 await self._wake.wait()
                 continue
             queued = self._queue.popleft()
+            is_stream_input = isinstance(queued.event, OwnedStreamInput)
+            if not is_stream_input:
+                self._queued_vad_events -= 1
             ledger = None
             try:
+                if queued.opens_segment and queued.segment_id is not None:
+                    self._queued_segment_starts.discard(queued.segment_id)
+                    for index, (_, _, segment_id) in enumerate(self._sealed_segments):
+                        if segment_id == queued.segment_id:
+                            del self._sealed_segments[index]
+                            if not self._sealed_segments:
+                                self._arm_expiry_timer()
+                            break
                 if not self.runtime.is_current_generation(self.capture_generation.value):
                     continue
                 ledger = self.runtime.segment_ledger
                 if (
-                    not isinstance(queued.event, OwnedStreamInput)
+                    not is_stream_input
                     and ledger is not None
                     and queued.segment_id is not None
                     and ledger.is_segment_terminal(queued.segment_id)
@@ -465,8 +494,10 @@ class _GenerationGuardedVadSink:
                     continue
                 if queued.opens_segment and queued.segment_id is not None:
                     self._started_segment_ids.add(queued.segment_id)
-                if isinstance(queued.event, OwnedStreamInput):
-                    await cast(_VadSink, self.sink).handle_stream_input(queued.event)
+                if is_stream_input:
+                    await cast(_VadSink, self.sink).handle_stream_input(
+                        cast(OwnedStreamInput, queued.event)
+                    )
                 else:
                     await cast(_VadSink, self.sink).handle_owned_vad_event(queued.event)
             except Exception as exc:
@@ -486,72 +517,27 @@ class _GenerationGuardedVadSink:
                 self._release_event_accounting(queued)
                 if queued.closes_segment and queued.segment_id is not None:
                     self._started_segment_ids.discard(queued.segment_id)
-                await self._observe_pending_source_work(
-                    any(not isinstance(item.event, OwnedStreamInput) for item in self._queue)
-                )
-
-    def _enforce_segment_budget(self) -> None:
-        candidates = self._whole_unsent_sealed_segments()
-        while len(candidates) > self._MAX_WHOLE_UNSENT_SEGMENTS:
-            self._retire_segment(candidates[0][2], failure_reason="overload")
-            candidates = self._whole_unsent_sealed_segments()
+                await self._observe_pending_source_work(self._queued_vad_events > 0)
 
     def _validate_pcm_accounting(self) -> None:
         if self._queued_pcm_samples > self._queued_content_samples + self._queued_context_samples:
             raise RuntimeError("peer VAD dispatch received PCM without owned range accounting")
 
-    def _whole_unsent_sealed_segments(self) -> list[tuple[float, int, UUID]]:
-        opened: dict[UUID, int] = {}
-        sealed: dict[UUID, tuple[float, int]] = {}
-        for queued in self._queue:
-            segment_id = queued.segment_id
-            segment_order = queued.segment_order
-            if segment_id is None or segment_order is None:
-                continue
-            if queued.opens_segment:
-                opened[segment_id] = segment_order
-            if queued.closes_segment and queued.sealed_at_dispatch_s is not None:
-                sealed[segment_id] = (queued.sealed_at_dispatch_s, segment_order)
-        return sorted(
-            (
-                sealed_at,
-                segment_order,
-                segment_id,
-            )
-            for segment_id, segment_order in opened.items()
-            if segment_id not in self._started_segment_ids
-            and (sealed_entry := sealed.get(segment_id)) is not None
-            for sealed_at, _ in (sealed_entry,)
-        )
-
     def _retire_expired_whole_segments(self, now: float) -> None:
-        for sealed_at, _segment_order, segment_id in self._whole_unsent_sealed_segments():
-            if now - sealed_at >= self._SEALED_SEGMENT_TTL_S:
-                self._retire_segment(
-                    segment_id,
-                    failure_reason="expired_before_recognition",
-                    sealed_at=sealed_at,
-                    now=now,
-                )
+        ttl_s = self._SEALED_SEGMENT_TTL_S
+        while self._sealed_segments and now - self._sealed_segments[0][0] >= ttl_s:
+            self._retire_oldest_segment(failure_reason="expired_before_recognition", now=now)
 
-    def _retire_segment(
-        self,
-        segment_id: UUID,
-        *,
-        failure_reason: str,
-        sealed_at: float | None = None,
-        now: float | None = None,
-    ) -> None:
+    def _retire_oldest_segment(self, *, failure_reason: str, now: float | None = None) -> None:
+        sealed_at, _, segment_id = self._sealed_segments.pop(0)
+        self._queued_segment_starts.remove(segment_id)
         retained: deque[_QueuedVadEvent] = deque()
-        removed = False
         for queued in self._queue:
             if queued.segment_id == segment_id:
-                removed = True
+                self._queued_vad_events -= 1
                 self._release_event_accounting(queued)
             else:
                 retained.append(queued)
-        if not removed:
-            return
         self._queue = retained
         receipt = self.runtime.record_segment_terminal(
             segment_id,
@@ -559,11 +545,7 @@ class _GenerationGuardedVadSink:
             text_authority="none",
             failure_reason=failure_reason,
         )
-        sealed_wait_ms = (
-            max(0, int((now - sealed_at) * 1000))
-            if sealed_at is not None and now is not None
-            else None
-        )
+        sealed_wait_ms = max(0, int((now - sealed_at) * 1000)) if now is not None else None
         with contextlib.suppress(Exception):
             logger.info(
                 "[Recognition] terminal channel=peer utterance_id=%s generation=%s provider=%s "
@@ -583,9 +565,10 @@ class _GenerationGuardedVadSink:
             )
 
     def _arm_expiry_timer(self) -> None:
-        candidates = self._whole_unsent_sealed_segments()
         deadline = (
-            min(item[0] for item in candidates) + self._SEALED_SEGMENT_TTL_S if candidates else None
+            self._sealed_segments[0][0] + self._SEALED_SEGMENT_TTL_S
+            if self._sealed_segments
+            else None
         )
         expiry_task = self._expiry_task
         if (
@@ -652,7 +635,6 @@ class _GenerationGuardedVadSink:
                 context_pcm_samples=context_samples,
                 opens_segment=False,
                 closes_segment=False,
-                sealed_at_dispatch_s=None,
             )
         raw_event = getattr(event, "event")
         segment = getattr(event, "segment")
@@ -687,7 +669,6 @@ class _GenerationGuardedVadSink:
             context_pcm_samples=context_pcm_samples,
             opens_segment=opens_segment,
             closes_segment=closes_segment,
-            sealed_at_dispatch_s=(asyncio.get_running_loop().time() if closes_segment else None),
         )
 
 

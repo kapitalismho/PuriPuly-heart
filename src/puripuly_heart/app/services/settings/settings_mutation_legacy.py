@@ -92,6 +92,7 @@ ORDER22_STT_LANGUAGE_AUDIO_SETTINGS_PATHS: Final[tuple[str, ...]] = (
     "intent.stt.soniox.enable_speaker_diarization",
     "intent.stt.custom.mode",
     "intent.stt.custom.compatibility",
+    "intent.stt.custom.realtime_profile",
     "intent.stt.custom.endpoint",
     "intent.stt.custom.model",
     "intent.stt.custom.extra",

@@ -3,11 +3,15 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import math
+import struct
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import httpx
 import pytest
+from websockets.asyncio.server import serve
 
 from puripuly_heart.core.audio.ownership import (
     AudioSegmentIdentity,
@@ -19,6 +23,7 @@ from puripuly_heart.core.stt.backend import (
     STTProviderTurnRequest,
     STTProviderTurnTerminal,
     STTScopedTurnSession,
+    STTScopedWriteFailure,
     STTSessionProjection,
 )
 from puripuly_heart.core.stt.custom import (
@@ -1095,6 +1100,329 @@ async def test_realtime_validation_handshake_is_not_ready() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("profile", ["legacy", "official"])
+async def test_realtime_wire_parity_and_native_final_order_on_loopback(profile: str) -> None:
+    exchanges = []
+    first_final_sent = asyncio.Event()
+    acknowledge_first = asyncio.Event()
+    model = "gpt-live-transcribe" if profile == "official" else "synthetic-legacy-model"
+
+    def completed(item: str, transcript: str) -> dict:
+        return {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "item_id": item,
+            "event_id": f"final-{item}",
+            "content_index": 0,
+            "transcript": transcript,
+        }
+
+    def committed(item: str) -> dict:
+        return {"type": "input_audio_buffer.committed", "item_id": item}
+
+    async def handler(ws):
+        await ws.send(json.dumps({"type": "session.created"}))
+        update = json.loads(await ws.recv())
+        turns = []
+        headers = {name: ws.request.headers.get(name) for name in ("Authorization", "OpenAI-Beta")}
+        exchanges.append((urlsplit(ws.request.path), headers, update, turns))
+        is_validation = len(exchanges) == 1
+        await ws.send(json.dumps({"type": "session.updated"}))
+        audio = bytearray()
+        async for raw in ws:
+            event = json.loads(raw)
+            if event["type"] == "input_audio_buffer.append":
+                audio.extend(base64.b64decode(event["audio"]))
+                continue
+            assert event["type"] == "input_audio_buffer.commit"
+            turns.append(bytes(audio))
+            audio.clear()
+            turn = len(turns)
+            if is_validation:
+                response = (completed("probe", "contract response"), committed("probe"))
+            elif turn == 1:
+                await ws.send(json.dumps(completed("wrong", "not this turn")))
+                await ws.send(json.dumps(completed("one", "first final")))
+                first_final_sent.set()
+                await acknowledge_first.wait()
+                response = (committed("one"), completed("one", "duplicate"))
+            else:
+                response = (
+                    completed("one", "old on second turn"),
+                    committed("two"),
+                    completed("two", " "),
+                )
+            for message in response:
+                await ws.send(json.dumps(message))
+
+    async with serve(handler, "127.0.0.1", 0) as server:
+        settings = {
+            "mode": "realtime",
+            "compatibility": "openai_realtime",
+            "endpoint": f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}",
+            "model": model,
+            "api_key": "synthetic-only",
+            "source_language": "en-US",
+            "realtime_profile": profile,
+            "extra": (
+                {"tenant": "synthetic", "model": "legacy-override"}
+                if profile == "legacy"
+                else {"Model": "ignored-url-model", "intent": "conversation"}
+            ),
+        }
+        validation = await validate_custom_stt_connection(**settings)
+        assert validation.status == CUSTOM_STT_VALIDATION_READY
+        session = await CustomSTTBackend(**settings).open_session(projection=SCOPED_PROJECTION)
+        stream = session.turn_events()
+
+        def tone(amplitude):
+            return struct.pack(
+                "<3200h",
+                *(
+                    round(amplitude * math.sin(index * math.tau * 400 / 16000))
+                    for index in range(3200)
+                ),
+            )
+
+        async def submit(order, pcm):
+            request = _scoped_request(order)
+            await session.begin_turn(request)
+            for sequence, (start, stop) in enumerate(((0, 62), (62, 3146), (3146, len(pcm))), 1):
+                await session.send_turn_audio(
+                    request.identity,
+                    pcm[start:stop],
+                    payload_sequence=sequence,
+                    source_ranges=(),
+                    context_only=False,
+                )
+            await session.seal_turn(
+                request.identity,
+                sealed_content_ranges=(),
+                seal_reason="silence",
+                observed_trailing_silence_ms=800,
+            )
+            return request.identity
+
+        try:
+            first_pcm = tone(12000)
+            second_pcm = tone(4000)
+            first_id = await submit(1, first_pcm)
+            await asyncio.wait_for(first_final_sent.wait(), timeout=1)
+            receive_first = asyncio.create_task(anext(stream))
+            try:
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(asyncio.shield(receive_first), timeout=0.03)
+            finally:
+                acknowledge_first.set()
+            first = await asyncio.wait_for(receive_first, timeout=1)
+            assert isinstance(first, STTProviderTurnTerminal)
+            assert (first.identity, first.outcome, first.text) == (first_id, "final", "first final")
+            assert first.provenance[0].native_item_id == "one"
+            second_id = await submit(2, second_pcm)
+            second = await asyncio.wait_for(anext(stream), timeout=1)
+            assert isinstance(second, STTProviderTurnTerminal)
+            assert (second.identity, second.outcome, second.text) == (second_id, "empty", "")
+            assert second.provenance[0].native_item_id == "two"
+        finally:
+            acknowledge_first.set()
+            await session.close()
+
+    probe_wire, runtime_wire = exchanges
+    assert probe_wire[:3] == runtime_wire[:3]
+    path, headers, update, turns = runtime_wire
+    assert path.path == "/v1/realtime"
+    assert headers["Authorization"] == "Bearer synthetic-only"
+    assert update["type"] == "session.update"
+    assert len(turns) == 2
+    if profile == "legacy":
+        assert headers["OpenAI-Beta"] == "realtime=v1"
+        assert parse_qs(path.query) == {"tenant": ["synthetic"], "model": ["legacy-override"]}
+        assert update["session"] == {
+            "input_audio_transcription": {"model": model, "language": "en"},
+            "turn_detection": None,
+        }
+        assert probe_wire[3] == [bytes(6400)]
+        assert turns == [first_pcm, second_pcm]
+    else:
+        assert headers["OpenAI-Beta"] is None
+        assert parse_qs(path.query) == {"intent": ["transcription"]}
+        assert update["session"] == {
+            "type": "transcription",
+            "audio": {
+                "input": {
+                    "format": {"type": "audio/pcm", "rate": 24000},
+                    "transcription": {"model": model, "languages": ["en"]},
+                    "turn_detection": None,
+                }
+            },
+        }
+        assert probe_wire[3] == [bytes(9600)]
+        for pcm, amplitude in zip(turns, (12000, 4000), strict=True):
+            samples = struct.unpack("<4800h", pcm)
+            assert max(samples) == pytest.approx(amplitude, rel=0.02)
+            rising_crossings = sum(a < 0 <= b for a, b in zip(samples, samples[1:]))
+            assert rising_crossings == pytest.approx(80, abs=1)
+
+
+@pytest.mark.parametrize(
+    ("response", "status"),
+    [
+        (
+            {"type": "conversation.item.input_audio_transcription.completed", "transcript": ""},
+            CUSTOM_STT_VALIDATION_TRANSCRIPTION_UNVERIFIED,
+        ),
+        (
+            {
+                "type": "conversation.item.input_audio_transcription.failed",
+                "error": {"code": "model_not_found", "message": "sensitive-synthetic-text"},
+            },
+            CUSTOM_STT_VALIDATION_MODEL_UNAVAILABLE,
+        ),
+        (
+            {
+                "type": "conversation.item.input_audio_transcription.completed",
+                "text": "legacy only",
+            },
+            CUSTOM_STT_VALIDATION_COMPATIBILITY_MISMATCH,
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_official_validation_requires_text_and_preserves_failure_privacy(response, status):
+    ws = _FakeWebSocket(
+        [
+            json.dumps({"type": "session.created"}),
+            json.dumps({"type": "session.updated"}),
+            json.dumps({"type": "input_audio_buffer.committed", "item_id": "accepted"}),
+            json.dumps(
+                {
+                    "type": "conversation.item.input_audio_transcription.completed",
+                    "item_id": "accepted",
+                    "content_index": 1,
+                    "transcript": "not the audio content part",
+                }
+            ),
+            json.dumps({**response, "item_id": "accepted"}),
+        ]
+    )
+
+    async def connect(*_args, **_kwargs):
+        return ws
+
+    observed = await validate_custom_stt_connection(
+        mode="realtime",
+        compatibility="openai_realtime",
+        realtime_profile="official",
+        endpoint="wss://custom.invalid/v1",
+        model="gpt-transcribe",
+        api_key="sensitive-synthetic-token",
+        websocket_connect=connect,
+    )
+    assert observed.status == status
+    assert "sensitive-synthetic" not in str(observed)
+    assert ws.closed
+
+
+@pytest.mark.asyncio
+async def test_official_abort_keeps_unacknowledged_final_out_of_replacement() -> None:
+    old_final_sent = asyncio.Event()
+    old_socket_closed = asyncio.Event()
+    connections = 0
+
+    async def handler(ws):
+        nonlocal connections
+        connections += 1
+        original = connections == 1
+        assert json.loads(await ws.recv())["type"] == "session.update"
+        await ws.send('{"type":"session.updated"}')
+        async for raw in ws:
+            event = json.loads(raw)
+            if event["type"] != "input_audio_buffer.commit":
+                continue
+            item_id = "retired" if original else "fresh"
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "conversation.item.input_audio_transcription.completed",
+                        "item_id": item_id,
+                        "transcript": item_id,
+                    }
+                )
+            )
+            if original:
+                old_final_sent.set()
+                await ws.wait_closed()
+                old_socket_closed.set()
+            else:
+                await ws.send(
+                    json.dumps({"type": "input_audio_buffer.committed", "item_id": item_id})
+                )
+
+    async with serve(handler, "127.0.0.1", 0) as server:
+        backend = _backend(
+            mode="realtime",
+            compatibility="openai_realtime",
+            realtime_profile="official",
+            model="gpt-live-transcribe",
+            endpoint=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}",
+        )
+
+        async def submit(session, epoch_id):
+            request = _scoped_request(provider_epoch_id=epoch_id)
+            await session.begin_turn(request)
+            await session.send_turn_audio(
+                request.identity,
+                b"\x01\x02" * 3200,
+                payload_sequence=1,
+                source_ranges=(),
+                context_only=False,
+            )
+            await session.seal_turn(
+                request.identity,
+                sealed_content_ranges=(),
+                seal_reason="silence",
+                observed_trailing_silence_ms=800,
+            )
+            return request.identity
+
+        old = await backend.open_session(projection=SCOPED_PROJECTION)
+        try:
+            old_identity = await submit(old, "epoch-1")
+            await asyncio.wait_for(old_final_sent.wait(), timeout=1)
+            await old.abort_turn(old_identity, reason="channel_disabled")
+            await asyncio.wait_for(old_socket_closed.wait(), timeout=1)
+            stream = old.turn_events()
+            old_terminal = await asyncio.wait_for(anext(stream), timeout=1)
+            assert isinstance(old_terminal, STTProviderTurnTerminal)
+            assert (old_terminal.identity, old_terminal.outcome, old_terminal.text) == (
+                old_identity,
+                "cancelled",
+                "",
+            )
+            assert isinstance(
+                await asyncio.wait_for(anext(stream), timeout=1), STTProviderEpochEnded
+            )
+            with pytest.raises(StopAsyncIteration):
+                await asyncio.wait_for(anext(stream), timeout=1)
+        finally:
+            await old.close()
+
+        fresh = await backend.open_session(
+            projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch-2")
+        )
+        try:
+            fresh_identity = await submit(fresh, "epoch-2")
+            terminal = await asyncio.wait_for(anext(fresh.turn_events()), timeout=1)
+            assert isinstance(terminal, STTProviderTurnTerminal)
+            assert (terminal.identity, terminal.outcome, terminal.text) == (
+                fresh_identity,
+                "final",
+                "fresh",
+            )
+        finally:
+            await fresh.close()
+
+
+@pytest.mark.asyncio
 async def test_realtime_connect_auth_failure_is_not_unreachable() -> None:
     async def connect(*args: object, **kwargs: object) -> _FakeWebSocket:
         _ = args, kwargs
@@ -1309,13 +1637,15 @@ async def test_commit_failure_retains_transport_cause_and_known_reason() -> None
     request = _scoped_request()
     try:
         await session.begin_turn(request)
-        await session.seal_turn(
-            request.identity,
-            sealed_content_ranges=(),
-            seal_reason="speech_end",
-            observed_trailing_silence_ms=None,
-        )
+        with pytest.raises(STTScopedWriteFailure) as caught:
+            await session.seal_turn(
+                request.identity,
+                sealed_content_ranges=(),
+                seal_reason="speech_end",
+                observed_trailing_silence_ms=None,
+            )
         terminal = await asyncio.wait_for(anext(session.turn_events()), timeout=1)
+        assert caught.value.terminal == terminal
         assert terminal.outcome == "failed"
         assert terminal.failure_reason == "commit_write_failed"
         assert terminal.failure_diagnostics.fields["recognition_cause"] == "commit_write_failed"

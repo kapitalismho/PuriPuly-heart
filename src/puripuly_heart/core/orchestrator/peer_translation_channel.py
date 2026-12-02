@@ -602,6 +602,9 @@ class PeerTranslationChannelOwner:
         self._require_ingress()
         if receipt.identity != terminal.identity.segment:
             raise ValueError("provider terminal receipt identity mismatch")
+        if terminal.is_current is not None and not terminal.is_current():
+            await self.cloud_captions.retire(receipt.identity.segment_id)
+            return None
         if terminal.outcome not in {"final", "degraded"} or not terminal.text:
             await self.cloud_captions.retire(receipt.identity.segment_id)
             self.diagnostics.emit(
@@ -753,7 +756,7 @@ class PeerTranslationChannelOwner:
                     native_segment=native_segment,
                 )
                 return
-            await self.cloud_captions.withdraw(event.transcript.utterance_id)
+            await self.cloud_captions.retire(event.transcript.utterance_id)
             configuration = self.translation_runtime_config_snapshot().value
             self.diagnostics.emit(
                 RuntimeDiagnostic(
@@ -794,7 +797,7 @@ class PeerTranslationChannelOwner:
         return is_cloud_final_stt_provider(provider_id) and self._cloud_translation_enabled()
 
     async def handle_provider_update(self, event: STTProviderTurnUpdate) -> None:
-        if event.is_current is not None and not event.is_current():
+        if not self._accepting_events or (event.is_current is not None and not event.is_current()):
             return
         identity = event.identity
         provider_id = identity.recognizer_id or (
@@ -832,6 +835,7 @@ class PeerTranslationChannelOwner:
                 identity.provider_epoch_id,
             ),
             config=self.translation_runtime_config_snapshot(),
+            source_is_current=event.is_current,
         )
 
     def _require_ingress(self) -> None:

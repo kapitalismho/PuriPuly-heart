@@ -14,7 +14,8 @@ from puripuly_heart.core.stt.backend import (
     STTSessionProjection,
 )
 from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine
-from puripuly_heart.providers.stt.qwen_audio import QwenAudioStreamingSTTBackend
+from puripuly_heart.providers.stt.qwen_audio import QwenAudioStreamingSTTBackend, _QwenAudioSession
+from tests.core.test_self_translation_low_latency import FakeLLMProvider
 from tests.core.test_stt_scoped_engine import (
     ControlledMonotonicClock,
     segment_events,
@@ -199,6 +200,112 @@ async def test_peer_completed_segments_only_reach_real_owner_in_source_order_wit
         )
         assert all(len(transcript.recognition_origins) == 2 for transcript in admitted)
         assert harness.osc.messages == [] and harness.osc.immediate_messages == []
+    finally:
+        await engine.close()
+        await harness.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ordered", [False, True], ids=["session-queue", "ordered-successor"])
+async def test_wss_blank_preserves_growing_preview_after_confirmed_prefix(ordered, monkeypatch):
+    provider_updates = []
+    turn_events = _QwenAudioSession.turn_events
+
+    async def observe_delivery(session):
+        async for event in turn_events(session):
+            yield event
+            if isinstance(event, STTProviderTurnUpdate):
+                provider_updates.append(event)
+
+    monkeypatch.setattr(_QwenAudioSession, "turn_events", observe_delivery)
+    clock = FakeClock(asyncio.get_running_loop().time())
+    translator = FakeLLMProvider(delay_s=0)
+    harness = compose_translation_test_harness(
+        stt=None,
+        llm=translator,
+        osc=RecordingOscQueue(),
+        clock=clock,
+        source_language="en",
+        target_language="ko",
+        peer_source_language="en",
+        peer_target_language="ko",
+        peer_translation_enabled=True,
+    )
+    ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings("qwen_audio"))
+    updates, terminals = [], []
+
+    async def consume(event):
+        if isinstance(event, STTProviderTurnUpdate):
+            updates.append(event)
+            await harness.peer_owner.handle_provider_update(event)
+        elif isinstance(event, STTProviderTurnTerminal):
+            receipt = ledger.terminalize(
+                event.identity.segment.segment_id,
+                outcome=event.outcome,
+                now_monotonic_s=clock.now(),
+                provider_epoch_id=event.identity.provider_epoch_id,
+                provider_turn_id=event.identity.provider_turn_id,
+                text_authority=event.text_authority,
+            )
+            await harness.peer_owner.handle_provider_turn_terminal(receipt, event)
+            terminals.append(event)
+
+    engine, factory, _ = await make_engine("peer")
+    engine.bind_event_sink(consume)
+    try:
+        await harness.start()
+        harness.output_runtime.activate_peer_generation(1)
+        if ordered:
+            a_start, _, a_end = segment_events(ledger, start_sample=0, now=clock.now())
+            await engine.handle_owned_vad_event(a_start)
+            await engine.handle_owned_vad_event(a_end)
+            a = factory.sockets[0]
+        start, _, end = segment_events(ledger, start_sample=100, now=clock.now() + 1)
+        await engine.handle_owned_vad_event(start)
+        socket = factory.sockets[-1]
+        task_id = socket.task_ids[-1]
+        confirmed = "Known!"
+        growing = "a longer hypothesis that is not confirmed"
+        latest = f"{confirmed} {growing}"
+        for packet in (
+            native(task_id, text=confirmed, begin_time=0, end_time=0.25),
+            native(task_id, 2, "older guess", sentence_end=False),
+            native(task_id, 2, growing, sentence_end=False),
+            native(task_id, 2, "", sentence_end=False),
+            native(task_id, 2, " \t", sentence_end=False),
+        ):
+            await socket.push(packet)
+
+        await wait_until(lambda: len(provider_updates) >= 3)
+        assert [event.text for event in provider_updates] == [confirmed, latest, ""]
+        first_at = provider_updates[0].observed_at
+        assert first_at is not None
+        assert all(event.first_nonempty_at == first_at for event in provider_updates)
+        if ordered:
+            assert socket is not a
+            assert not updates and not terminals
+            await a.push(control(a.task_ids[0], "task-finished"))
+
+        await wait_until(lambda: any(event.text == latest for event in updates))
+        if not ordered:
+            await wait_until(lambda: any(event.text == "" for event in updates))
+            assert not updates[-1].recognition_origins
+        clock.advance(first_at + 4.99 - clock.now())
+        await harness.peer_owner.cloud_captions.check_previews()
+        assert translator.calls == []
+        clock.advance(0.02)
+        await harness.peer_owner.cloud_captions.check_previews()
+        await harness.peer_owner.cloud_captions.wait_for_idle()
+        assert [call["text"] for call in translator.calls] == [latest]
+        assert harness.peer_runtime.translation_history == []
+
+        await engine.handle_owned_vad_event(end)
+        await socket.push(control(task_id, "task-finished"))
+        await wait_until(lambda: any(event.outcome == "final" for event in terminals))
+        await harness.peer_owner.cloud_captions.wait_for_idle()
+        assert [event.text for event in terminals] == (["", confirmed] if ordered else [confirmed])
+        assert [call["text"] for call in translator.calls] == [latest, confirmed]
+        assert [entry.text for entry in harness.peer_runtime.translation_history] == [confirmed]
     finally:
         await engine.close()
         await harness.stop()
@@ -530,10 +637,11 @@ async def test_idle_close_cancellation_requires_confirmed_release_before_fresh_r
     ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings("qwen_audio"))
     try:
         await engine.observe_source_activity(speech_observed=True, observed_at_monotonic_s=0)
-        for index, socket in enumerate(sockets):
+        for index in range(2):
             start, _, end = segment_events(ledger, start_sample=index * 100, now=0)
             await engine.handle_owned_vad_event(start)
             await engine.handle_owned_vad_event(end)
+        for index, socket in enumerate(sockets):
             await socket.push(native(socket.task_ids[0], text=f"Before {index}."))
             await socket.push(control(socket.task_ids[0], "task-finished"))
         await wait_until(lambda: len(events) >= 2 and not engine._turns)

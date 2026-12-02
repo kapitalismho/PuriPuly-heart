@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
 import json
 import logging
@@ -12,9 +11,10 @@ from typing import Any
 
 import httpx
 
+from puripuly_heart.config.provider_values import CUSTOM_STT_REALTIME_LEGACY
 from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.audio.ownership import SegmentTerminalOutcome
-from puripuly_heart.core.diagnostics import emit_failure, sanitize_diagnostic_fields
+from puripuly_heart.core.diagnostics import emit_failure
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.speech_boundary import SpeechBoundaryReason
@@ -28,6 +28,7 @@ from puripuly_heart.core.stt.backend import (
     STTProviderTurnRequest,
     STTProviderTurnTerminal,
     STTProviderTurnUpdate,
+    STTScopedWriteFailure,
     STTSessionProjection,
 )
 from puripuly_heart.core.stt.custom import (
@@ -46,18 +47,29 @@ from puripuly_heart.core.stt.custom import (
     compatibility_supports,
     language_hint_for_source,
     normalize_custom_stt_extra,
-    resolve_openai_realtime_url,
     resolve_openai_transcription_url,
     sanitize_custom_stt_text,
     sanitize_endpoint_for_display,
     validate_mode_compatibility,
 )
 from puripuly_heart.core.stt.custom_connection import (
+    REALTIME_FINAL_EVENT_TYPES,
+    CustomRealtimeProtocolError,
+    CustomRealtimeRequest,
+    RealtimeCommit,
+    RealtimeFinal,
+    RealtimePCM,
     authorization_headers,
+    connect_custom_realtime,
+    custom_realtime_request,
     extract_transcript_text,
     parse_realtime_event,
     pcm16le_to_wav,
+    realtime_audio_append,
+    realtime_error_diagnostic_fields,
+    realtime_event_error,
     safe_body_excerpt,
+    wait_for_realtime_update,
 )
 from puripuly_heart.core.stt.diagnostics import (
     recognition_cleanup_failure,
@@ -83,16 +95,8 @@ def _retryable_request_failure(exception: BaseException | None, reason: str | No
 
 _OFFLINE_TIMEOUT = httpx.Timeout(connect=5.0, read=30.0, write=10.0, pool=5.0)
 _OFFLINE_TOTAL_TIMEOUT_S = 50.0
-_STREAM_CONNECT_TIMEOUT_S = 5.0
+_STREAM_UPDATE_TIMEOUT_S = 5.0
 _STREAM_FINAL_TIMEOUT_S = 20.0
-_FINAL_EVENT_TYPES = frozenset(
-    {
-        "conversation.item.input_audio_transcription.completed",
-        "conversation.item.input_audio_transcription.failed",
-        "input_audio_transcription.completed",
-        "input_audio_transcription.failed",
-    }
-)
 _PARTIAL_EVENT_TYPES = frozenset(
     {
         "conversation.item.input_audio_transcription.delta",
@@ -128,6 +132,7 @@ class CustomSTTBackend(STTBackend):
     extra: Mapping[str, object] = field(default_factory=dict)
     http_client_factory: Callable[..., httpx.AsyncClient] = httpx.AsyncClient
     websocket_connect: Callable[..., Any] | None = None
+    realtime_profile: str = CUSTOM_STT_REALTIME_LEGACY
     _starting_sessions: list[STTBackendSession] = field(
         init=False, default_factory=list, repr=False
     )
@@ -176,6 +181,7 @@ class CustomSTTBackend(STTBackend):
                 extra=self.extra,
                 websocket_connect=self.websocket_connect,
                 projection=projection,
+                realtime_profile=self.realtime_profile,
             )
             self._starting_sessions.append(session)
             try:
@@ -560,13 +566,15 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
     websocket_connect: Callable[..., Any] | None = None
     extra: Mapping[str, object] = field(default_factory=dict)
     projection: STTSessionProjection = LEGACY_STT_SESSION_PROJECTION
+    realtime_profile: str = CUSTOM_STT_REALTIME_LEGACY
 
     _event_projection: STTSessionEventProjection = field(init=False, repr=False)
     _ws: Any = field(init=False, default=None, repr=False)
     _recv_task: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
     _stopped: bool = field(init=False, default=False)
     failure_diagnostics: ErrorDiagnostics | None = field(init=False, default=None, repr=False)
-    _url: str = field(init=False, default="", repr=False)
+    _request: CustomRealtimeRequest = field(init=False, repr=False)
+    _pcm: RealtimePCM = field(init=False, repr=False)
     _pending_finals: int = field(init=False, default=0)
     _held_audio: bytearray = field(init=False, repr=False)
     _final_ready: asyncio.Event = field(init=False, repr=False)
@@ -576,7 +584,7 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
     _terminal_native_order: deque[tuple[str | None, str | None]] = field(
         init=False, default_factory=deque, repr=False
     )
-    _scoped_native_item_id: str | None = field(init=False, default=None, repr=False)
+    _commit: RealtimeCommit = field(init=False, default_factory=RealtimeCommit, repr=False)
     _scoped_completed_turns: int = field(init=False, default=0, repr=False)
     _scoped_final_timeout_task: asyncio.Task[None] | None = field(
         init=False, default=None, repr=False
@@ -588,52 +596,40 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
         self._final_ready = asyncio.Event()
         self._final_ready.set()
         self._send_lock = asyncio.Lock()
-        self._url = append_custom_stt_query(resolve_openai_realtime_url(self.endpoint), self.extra)
-        if self.model and "model" not in self.extra:
-            self._url = append_custom_stt_query(self._url, {"model": self.model})
+        self._request = custom_realtime_request(
+            profile=self.realtime_profile,
+            endpoint=self.endpoint,
+            model=self.model,
+            api_key=self.api_key,
+            source_language=self.source_language,
+            source_rate_hz=self.sample_rate_hz,
+            extra=self.extra,
+        )
+        self._pcm = self._request.audio(self.sample_rate_hz)
 
     async def start(self) -> None:
-        connect = self.websocket_connect
-        if connect is None:
-            import websockets
-
-            connect = websockets.connect
-        headers = {
-            **authorization_headers(self.api_key),
-            "OpenAI-Beta": "realtime=v1",
-        }
         try:
-            self._ws = await asyncio.wait_for(
-                connect(
-                    self._url,
-                    additional_headers=headers,
-                    open_timeout=_STREAM_CONNECT_TIMEOUT_S,
-                    proxy=None,
-                    ping_interval=None,
-                ),
-                timeout=_STREAM_CONNECT_TIMEOUT_S,
+            self._ws = await connect_custom_realtime(
+                self._request, websocket_connect=self.websocket_connect
             )
-        except TypeError:
-            self._ws = await asyncio.wait_for(
-                connect(
-                    self._url,
-                    extra_headers=headers,
-                    open_timeout=_STREAM_CONNECT_TIMEOUT_S,
-                    proxy=None,
-                    ping_interval=None,
-                ),
-                timeout=_STREAM_CONNECT_TIMEOUT_S,
-            )
-        except Exception as exc:
+            await self._send_json(self._request.session_update)
+            if self._request.official:
+                async with asyncio.timeout(_STREAM_UPDATE_TIMEOUT_S):
+                    event = await wait_for_realtime_update(self._ws)
+                category = realtime_event_error(event)
+                if category is not None:
+                    raise _native_request_failure(
+                        event.get("error"), category=category, reason="session_update_failed"
+                    )
+        except CustomRealtimeProtocolError as exc:
             raise CustomSTTRequestError(
-                f"Custom STT endpoint unreachable ({sanitize_endpoint_for_display(self._url)})",
-                category=CUSTOM_STT_VALIDATION_UNREACHABLE,
+                str(exc), category=CUSTOM_STT_VALIDATION_COMPATIBILITY_MISMATCH
             ) from exc
-        try:
-            await self._send_json(self._session_update_payload())
+        except CustomSTTRequestError:
+            raise
         except Exception as exc:
             raise CustomSTTRequestError(
-                f"Custom STT endpoint unreachable ({sanitize_endpoint_for_display(self._url)})",
+                f"Custom STT endpoint unreachable ({sanitize_endpoint_for_display(self._request.url)})",
                 category=CUSTOM_STT_VALIDATION_UNREACHABLE,
             ) from exc
         self._recv_task = asyncio.create_task(self._receive_loop())
@@ -655,7 +651,6 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
         if not self._final_ready.is_set() or self._pending_finals:
             raise RuntimeError("Custom realtime commit barrier is unresolved")
         self._event_projection.begin(request)
-        self._scoped_native_item_id = None
         self._held_audio.clear()
 
     async def send_turn_audio(
@@ -676,7 +671,7 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
             async with self._send_lock:
                 await self._append_audio(pcm16le)
         except Exception as exc:
-            self._terminalize_scoped(
+            failure = self._terminalize_scoped(
                 identity,
                 outcome="failed",
                 failure_reason="audio_write_failed",
@@ -684,6 +679,9 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
                 retire=True,
                 provenance=STTNativeProvenance(barrier="audio_write"),
             )
+            if failure is None:
+                raise
+            raise STTScopedWriteFailure(failure, exc) from exc
         else:
             self._event_projection.payload_written(identity, payload_sequence)
 
@@ -698,14 +696,13 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
         _ = sealed_content_ranges, seal_reason, observed_trailing_silence_ms
         self._event_projection.seal(identity)
         self._final_ready.clear()
-        self._pending_finals = 1
         try:
             async with self._send_lock:
-                await self._send_json({"type": "input_audio_buffer.commit"})
+                await self._commit_audio()
         except Exception as exc:
             self._pending_finals = 0
             self._final_ready.set()
-            self._terminalize_scoped(
+            failure = self._terminalize_scoped(
                 identity,
                 outcome="failed",
                 failure_reason="commit_write_failed",
@@ -713,11 +710,14 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
                 retire=True,
                 provenance=STTNativeProvenance(barrier="commit_write"),
             )
-            return
-        self._scoped_final_timeout_task = asyncio.create_task(
-            self._wait_scoped_final(identity),
-            name="custom-realtime-scoped-final-timeout",
-        )
+            if failure is None:
+                raise
+            raise STTScopedWriteFailure(failure, exc) from exc
+        if self._event_projection.is_current(identity):
+            self._scoped_final_timeout_task = asyncio.create_task(
+                self._wait_scoped_final(identity),
+                name="custom-realtime-scoped-final-timeout",
+            )
 
     async def _wait_scoped_final(self, identity: STTProviderTurnIdentity) -> None:
         try:
@@ -762,9 +762,9 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
         retire: bool = False,
         provenance: STTNativeProvenance,
         exception: BaseException | None = None,
-    ) -> None:
+    ) -> STTProviderTurnTerminal | None:
         if not self._event_projection.is_current(identity):
-            return
+            return None
         timeout_task = self._scoped_final_timeout_task
         self._scoped_final_timeout_task = None
         if timeout_task is not None and timeout_task is not asyncio.current_task():
@@ -782,20 +782,19 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
             else None
         )
         self.failure_diagnostics = diagnostics or self.failure_diagnostics
-        self._event_projection.terminal(
-            STTProviderTurnTerminal(
-                identity=identity,
-                outcome=outcome,
-                text=text,
-                text_authority="authoritative" if outcome in ("final", "empty") else "none",
-                failure_reason=failure_reason,
-                epoch_disposition="retire" if retire else "reuse",
-                failure_retryable=_retryable_request_failure(exception, failure_reason),
-                provenance=(provenance,),
-                failure_diagnostics=diagnostics,
-            )
+        terminal = STTProviderTurnTerminal(
+            identity=identity,
+            outcome=outcome,
+            text=text,
+            text_authority="authoritative" if outcome in ("final", "empty") else "none",
+            failure_reason=failure_reason,
+            epoch_disposition="retire" if retire else "reuse",
+            failure_retryable=_retryable_request_failure(exception, failure_reason),
+            provenance=(provenance,),
+            failure_diagnostics=diagnostics,
         )
-        self._scoped_native_item_id = None
+        self._event_projection.terminal(terminal)
+        self._commit.reset()
         if retire:
             self._event_projection.end_epoch(
                 orderly=False,
@@ -804,6 +803,7 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
                 failure_retryable=_retryable_request_failure(exception, failure_reason),
                 failure_diagnostics=diagnostics,
             )
+        return terminal
 
     async def on_speech_end(
         self,
@@ -825,9 +825,8 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
             if self._stopped:
                 return
         self._final_ready.clear()
-        self._pending_finals += 1
         try:
-            await self._send_json({"type": "input_audio_buffer.commit"})
+            await self._commit_audio()
         except Exception:
             if self._pending_finals > 0:
                 self._pending_finals -= 1
@@ -850,6 +849,10 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
         if self._stopped and self._ws is None and self._recv_task is None:
             return
         self._stopped = True
+        self._pcm.reset()
+        self._commit.reset()
+        self._final_ready.set()
+        self._held_audio.clear()
         recv_task = self._recv_task
         self._recv_task = None
         if recv_task is not None:
@@ -895,30 +898,14 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
         )
         return any(token in lowered for token in fatal_tokens)
 
-    def _session_update_payload(self) -> dict[str, Any]:
-        transcription: dict[str, Any] = {}
-        if self.model:
-            transcription["model"] = self.model
-        if compatibility_supports(
-            CUSTOM_STT_COMPAT_OPENAI_REALTIME,
-            CUSTOM_STT_CAPABILITY_LANGUAGE_HINT,
-        ):
-            language = language_hint_for_source(self.source_language)
-            if language:
-                transcription["language"] = language
-        session: dict[str, Any] = {
-            "input_audio_transcription": transcription,
-            "turn_detection": self.extra.get("turn_detection"),
-        }
-        return {
-            "type": "session.update",
-            "session": session,
-        }
-
     async def _append_audio(self, pcm16le: bytes) -> None:
-        await self._send_json(
-            b'{"type": "input_audio_buffer.append", "audio": "%s"}' % base64.b64encode(pcm16le)
-        )
+        await self._send_json(realtime_audio_append(self._pcm.convert(pcm16le)))
+
+    async def _commit_audio(self) -> None:
+        self._pcm.reset()
+        self._commit.reset()
+        self._pending_finals = 1
+        await self._send_json({"type": "input_audio_buffer.commit"})
 
     async def _wait_for_previous_final(self) -> None:
         if self._final_ready.is_set():
@@ -930,6 +917,8 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
                 self._pending_finals -= 1
             self._final_ready.set()
             self._event_projection.put_legacy(STTBackendTranscriptEvent(text="", is_final=True))
+            if self._request.official:
+                await self.close()
 
     async def _send_json(self, payload: dict[str, Any] | bytes) -> None:
         ws = self._ws
@@ -946,14 +935,6 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
             self._event_projection.put_legacy(_sanitized_error(exc, secret=self.api_key))
             raise
 
-    @staticmethod
-    def _native_item_id(event: Mapping[str, object]) -> str | None:
-        native_item_id = str(event.get("item_id") or "").strip() or None
-        item = event.get("item")
-        if native_item_id is None and isinstance(item, Mapping):
-            native_item_id = str(item.get("id") or "").strip() or None
-        return native_item_id
-
     async def _receive_loop(self) -> None:
         ws = self._ws
         if ws is None:
@@ -961,40 +942,38 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
         try:
             async for raw in ws:
                 event = parse_realtime_event(raw)
+                del raw
                 if event is None:
                     continue
                 event_type = str(event.get("type") or "")
-                native_item_id = self._native_item_id(event)
-                native_event_id = str(event.get("event_id") or "").strip() or None
+                native_item_id = self._request.native_item_id(event)
+                native_event_id = self._request.native_id(event.get("event_id"))
                 if event_type == "input_audio_buffer.committed":
-                    identity = self._event_projection.active_identity
                     if (
-                        identity is not None
-                        and self._event_projection.sealed
-                        and self._pending_finals > 0
+                        self._pending_finals
+                        and (self._request.official or self._event_projection.is_scoped)
                         and native_item_id is not None
+                        and native_item_id not in self._terminal_native_item_ids
                     ):
-                        if native_item_id in self._terminal_native_item_ids:
-                            continue
-                        if self._scoped_native_item_id is None:
-                            self._scoped_native_item_id = native_item_id
-                        elif self._scoped_native_item_id != native_item_id:
-                            self._pending_finals = 0
-                            self._final_ready.set()
-                            raise CustomSTTRequestError(
-                                "Custom STT realtime commit correlation failed",
-                                category="provider_protocol_error",
-                            )
+                        early_final = self._commit.acknowledge(native_item_id)
+                        if early_final is not None:
+                            self._publish_final(early_final, native_item_id)
                     continue
-                if event_type in _PARTIAL_EVENT_TYPES or event_type.endswith(".delta"):
+                if event_type in _PARTIAL_EVENT_TYPES or (
+                    not self._request.official and event_type.endswith(".delta")
+                ):
                     identity = self._event_projection.active_identity
                     if (
                         identity is not None
                         and native_item_id is not None
-                        and native_item_id == self._scoped_native_item_id
+                        and native_item_id == self._commit.item_id
+                        and self._request.accepts_transcription_event(event)
                     ):
-                        delta = str(event.get("delta") or event.get("text") or "").strip()
-                        if delta:
+                        if self._request.official:
+                            delta = event.get("delta")
+                        else:
+                            delta = str(event.get("delta") or event.get("text") or "").strip()
+                        if isinstance(delta, str) and delta:
                             sequence = self._event_projection.next_update_sequence(identity)
                             if sequence is not None:
                                 self._event_projection.put_update(
@@ -1014,7 +993,9 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
                     continue
                 if event_type in {"session.created", "session.updated"}:
                     continue
-                if event_type == "error" or event.get("error"):
+                if event_type not in REALTIME_FINAL_EVENT_TYPES and (
+                    event_type == "error" or event.get("error")
+                ):
                     error = event.get("error")
                     message = ""
                     if isinstance(error, dict):
@@ -1038,7 +1019,7 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
                             reason="provider_task_failed",
                         )
                     continue
-                if event_type not in _FINAL_EVENT_TYPES:
+                if event_type not in REALTIME_FINAL_EVENT_TYPES:
                     continue
                 if (
                     native_item_id is not None and native_item_id in self._terminal_native_item_ids
@@ -1049,84 +1030,47 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
                     continue
                 identity = self._event_projection.active_identity
                 if self._pending_finals <= 0:
-                    if identity is None and native_item_id is None:
+                    if not self._request.official and identity is None and native_item_id is None:
                         self._event_projection.end_epoch(
                             orderly=False,
                             reason="ambiguous_unkeyed_terminal",
                         )
                     continue
-                text = extract_transcript_text(event) or ""
-                normalized_text = text.strip()
-                if identity is not None and self._event_projection.sealed:
-                    if native_item_id is not None:
-                        if self._scoped_native_item_id is None:
-                            self._pending_finals = 0
-                            self._final_ready.set()
-                            raise CustomSTTRequestError(
-                                "Custom STT realtime completion preceded its commit barrier",
-                                category="provider_protocol_error",
-                            )
-                        if native_item_id != self._scoped_native_item_id:
-                            continue
-                    elif self._scoped_completed_turns:
-                        self._pending_finals = 0
-                        self._final_ready.set()
-                        raise CustomSTTRequestError(
-                            "Custom STT realtime unkeyed completion is ambiguous after reuse",
-                            category="ambiguous_unkeyed_terminal",
-                        )
-                    self._remember_native_terminal(native_item_id, native_event_id)
-                    failed = event_type.endswith(".failed")
-                    retire = failed or native_item_id is None
-                    self._terminalize_scoped(
-                        identity,
-                        outcome="failed" if failed else ("final" if normalized_text else "empty"),
-                        text="" if failed else normalized_text,
-                        failure_reason="native_transcription_failed" if failed else None,
-                        exception=(
-                            _native_request_failure(
-                                event.get("error"),
-                                category="provider_error",
-                                reason="native_transcription_failed",
-                            )
-                            if failed
-                            else None
-                        ),
-                        retire=retire,
-                        provenance=STTNativeProvenance(
-                            native_event_id=native_event_id,
-                            native_item_id=native_item_id,
-                            barrier=event_type,
-                        ),
+                if not self._request.accepts_transcription_event(event):
+                    continue
+                if self._request.official and native_item_id is None:
+                    continue
+                if native_item_id is not None and (self._request.official or identity is not None):
+                    final = self._commit.correlate_final(
+                        self._request, native_item_id, event, native_event_id
                     )
-                    self._scoped_completed_turns += 1
-                    if retire:
-                        self._event_projection.end_epoch(
-                            orderly=False,
-                            reason=(
-                                "unkeyed_terminal"
-                                if native_item_id is None and not failed
-                                else "native_transcription_failed"
-                            ),
-                            provider_turn_id=identity.provider_turn_id,
-                        )
-                self._pending_finals -= 1
-                self._final_ready.set()
-                self._event_projection.put_legacy(
-                    STTBackendTranscriptEvent(text=normalized_text, is_final=True)
-                )
+                    del event
+                    if final is None:
+                        continue
+                elif identity is not None and self._scoped_completed_turns:
+                    raise CustomSTTRequestError(
+                        "Custom STT realtime unkeyed completion is ambiguous after reuse",
+                        category="ambiguous_unkeyed_terminal",
+                    )
+                else:
+                    final = self._request.decode_final(event, native_event_id)
+                self._publish_final(final, native_item_id)
 
         except asyncio.CancelledError:
             return
         except Exception as exc:
-            self._event_projection.put_legacy(_sanitized_error(exc, secret=self.api_key))
+            failure = (
+                CustomSTTRequestError(str(exc), category="provider_protocol_error")
+                if isinstance(exc, CustomRealtimeProtocolError)
+                else exc
+            )
+            self._event_projection.put_legacy(_sanitized_error(failure, secret=self.api_key))
             identity = self._event_projection.active_identity
             if identity is not None:
-                sanitized = _sanitized_error(exc, secret=self.api_key)
                 reason = (
-                    sanitized.category
-                    if isinstance(sanitized, CustomSTTRequestError)
-                    else type(sanitized).__name__
+                    failure.category
+                    if isinstance(failure, CustomSTTRequestError)
+                    else type(failure).__name__
                 )
                 self._terminalize_scoped(
                     identity,
@@ -1134,13 +1078,10 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
                     failure_reason=reason,
                     retire=True,
                     provenance=STTNativeProvenance(barrier="receive_error"),
-                    exception=exc,
+                    exception=failure,
                 )
-                self._event_projection.end_epoch(
-                    orderly=False,
-                    reason=reason,
-                    provider_turn_id=identity.provider_turn_id,
-                )
+            else:
+                self._event_projection.end_epoch(orderly=False, reason="receive_error")
         else:
             self._event_projection.put_legacy(
                 CustomSTTRequestError(
@@ -1157,16 +1098,46 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
                     retire=True,
                     provenance=STTNativeProvenance(barrier="connection_eof"),
                 )
-                self._event_projection.end_epoch(
-                    orderly=False,
-                    reason="connection_eof",
-                    provider_turn_id=identity.provider_turn_id,
-                )
             else:
                 self._event_projection.end_epoch(
                     orderly=False,
                     reason="connection_eof",
                 )
+
+    def _publish_final(self, final: RealtimeFinal, native_item_id: str | None) -> None:
+        failed = final.failure_category is not None
+        normalized_text = "" if failed else final.transcript()
+        self._remember_native_terminal(native_item_id, final.event_id)
+        self._pending_finals = 0
+        self._final_ready.set()
+        identity = self._event_projection.active_identity
+        if identity is not None:
+            self._terminalize_scoped(
+                identity,
+                outcome="failed" if failed else ("final" if normalized_text else "empty"),
+                text=normalized_text,
+                failure_reason="native_transcription_failed" if failed else None,
+                exception=(
+                    _native_request_failure_with_fields(
+                        final.error_fields or {},
+                        final.rejected_error_fields,
+                        category="provider_error",
+                        reason="native_transcription_failed",
+                    )
+                    if failed
+                    else None
+                ),
+                retire=failed or native_item_id is None,
+                provenance=STTNativeProvenance(
+                    native_event_id=final.event_id,
+                    native_item_id=native_item_id,
+                    barrier=final.event_type,
+                ),
+            )
+            self._scoped_completed_turns += 1
+        self._event_projection.put_legacy(
+            STTBackendTranscriptEvent(text=normalized_text, is_final=True)
+        )
 
     def _remember_native_terminal(
         self,
@@ -1187,13 +1158,16 @@ class _StreamingOpenAIRealtimeSession(STTBackendSession):
 
 
 def _native_request_failure(native: object, *, category: str, reason: str) -> CustomSTTRequestError:
+    fields, rejected = realtime_error_diagnostic_fields(native)
+    return _native_request_failure_with_fields(fields, rejected, category=category, reason=reason)
+
+
+def _native_request_failure_with_fields(
+    fields: dict[str, object], rejected: int, *, category: str, reason: str
+) -> CustomSTTRequestError:
     failure = CustomSTTRequestError("Custom STT realtime provider failed", category=category)
     diagnostics = recognition_failure_diagnostics(
         failure, provider="custom", channel=None, operation="receive", reason=reason
-    )
-    values = native if isinstance(native, Mapping) else {}
-    fields, rejected = sanitize_diagnostic_fields(
-        {f"openai_error_{key}": values[key] for key in ("code", "type", "param") if key in values}
     )
     failure.failure_diagnostics = replace(
         diagnostics,

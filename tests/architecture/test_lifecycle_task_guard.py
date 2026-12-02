@@ -522,8 +522,17 @@ TASK_CREATION_REVIEWS = (
     *_reviews(
         "providers/stt/soniox.py",
         {"_SonioxSession.start": 3},
-        "Soniox session owns send/receive/keepalive tasks under provider session close semantics",
-        classification="legacy_exception",
+        "The Soniox session retains its writer, reader and protocol liveness tasks; close cancels and joins all three before confirming release",
+    ),
+    *_reviews(
+        "providers/stt/soniox.py",
+        {"_SonioxSession._try_recover": 1},
+        "The Soniox session shares one bounded recovery task across transport faults; revocation cancels it and close joins it before releasing any late socket",
+    ),
+    *_reviews(
+        "providers/stt/soniox.py",
+        {"_SonioxSession._close_socket": 1},
+        "The Soniox session retains one shielded close task and the associated socket through caller cancellation; recovery cannot dial until close succeeds",
     ),
     *_reviews(
         "release_evidence/local_asr_production_composition.py",

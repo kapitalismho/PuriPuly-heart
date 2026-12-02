@@ -29,6 +29,7 @@ from puripuly_heart.core.stt.backend import (
     STTSessionProjection,
 )
 from puripuly_heart.core.stt.diagnostics import (
+    gemini_daily_quota_error,
     recognition_cleanup_failure,
     recognition_failure_diagnostics,
 )
@@ -115,9 +116,10 @@ def _build_http_options_sync(sync_transport: Any, async_transport: Any) -> Any:
     from google.genai import types
 
     return types.HttpOptions(
+        api_version="v1beta",
         **network_clients.genai_http_options(
             sync_transport=sync_transport, async_transport=async_transport
-        )
+        ),
     )
 
 
@@ -126,7 +128,7 @@ def _create_genai_client_sync(api_key: str, http_options: Any) -> Any:
 
     from .genai_network import configure_live_network
 
-    client = genai.Client(api_key=api_key, http_options=http_options)
+    client = genai.Client(enterprise=False, api_key=api_key, http_options=http_options)
     configure_live_network(client, http_options)
     return client
 
@@ -927,6 +929,8 @@ class _GeminiTranscribeLiveSession(STTBackendSession):
                         )
                     )
                 )
+            if gemini_daily_quota_error(exception):
+                category = "quota"
             diagnostics = replace(diagnostics, category=category, status_code=status_code)
         diagnostics = replace(
             diagnostics,

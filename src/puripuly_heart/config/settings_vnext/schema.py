@@ -14,6 +14,8 @@ from puripuly_heart.config.audio_host_api import WINDOWS_WASAPI_COMPATIBILITY_HO
 from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.config.prompts import normalize_system_prompt_override
 from puripuly_heart.config.provider_values import (
+    CUSTOM_STT_REALTIME_LEGACY,
+    CUSTOM_STT_REALTIME_PROFILES,
     ELEVENLABS_SCRIBE_STT_MODEL,
     normalize_cloud_free_tier_providers,
     normalize_stt_provider,
@@ -392,6 +394,11 @@ class CustomSTTIntent:
     endpoint: str = ""
     model: str = ""
     extra: dict[str, object] = field(default_factory=dict)
+    realtime_profile: str = CUSTOM_STT_REALTIME_LEGACY
+
+    def __post_init__(self) -> None:
+        if self.realtime_profile not in CUSTOM_STT_REALTIME_PROFILES:
+            raise ValueError("Unsupported Custom Realtime profile")
 
 
 @dataclass(frozen=True, slots=True)

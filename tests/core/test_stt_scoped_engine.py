@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import socket
@@ -11,9 +12,11 @@ from uuid import uuid4
 
 import numpy as np
 import pytest
-from websockets.asyncio.client import ClientConnection
+from websockets.asyncio.client import ClientConnection, connect
 from websockets.asyncio.server import serve
+from websockets.frames import Frame, Opcode
 
+from puripuly_heart.core import network_clients
 from puripuly_heart.core.audio.format import AudioCaptureSpan, float32_to_pcm16le_bytes
 from puripuly_heart.core.audio.ownership import (
     AudioRetentionBinding,
@@ -57,7 +60,10 @@ from puripuly_heart.core.stt.scoped_normalizer import (
 from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart
 from puripuly_heart.domain.models import FinalLanguageRun
 from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionUnitIdentity
+from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
+from puripuly_heart.providers.stt.elevenlabs_scribe import ElevenLabsScribeSTTBackend
 from puripuly_heart.providers.stt.soniox import SonioxRealtimeSTTBackend
+from tests.helpers.scoped_provider_sessions import _deepgram_result, _request
 
 
 @dataclass(slots=True)
@@ -741,6 +747,83 @@ def test_event_buffer_coalesces_provisional_and_fails_stable_overflow() -> None:
     assert failed.epoch_disposition == "retire"
 
 
+@pytest.mark.parametrize("replace_matching", [True, False], ids=["coalesce", "evict-oldest"])
+async def test_provisional_removal_preserves_fifo_and_exact_byte_capacity(replace_matching):
+    turn, other, finished = (_request("deepgram", i).identity for i in range(3))
+    buffer = STTProviderEventBuffer(max_events=5)
+    old = STTProviderTurnUpdate(
+        turn,
+        1,
+        "provisional",
+        "replace",
+        "이전",
+        provenance=STTNativeProvenance(native_item_id="구"),
+    )
+    final = STTProviderTurnTerminal(finished, "final", "끝", text_authority="authoritative")
+    unrelated = STTProviderTurnUpdate(other, 1, "provisional", "replace", "별도")
+    later = replace(old, sequence=2, text="수정")
+    stable = STTProviderTurnUpdate(turn, 3, "stable", "append", "확정")
+    for event in (old, final, unrelated, later, stable):
+        assert buffer.put(event, preserve_observations=True)
+    assert buffer.depth == 5
+
+    if replace_matching:
+        incoming = STTProviderTurnUpdate(turn, 4, "provisional", "replace", "말")
+        survivors = [final, unrelated, stable]
+    else:
+        incoming = STTProviderTurnUpdate(turn, 4, "stable", "append", "말")
+        survivors = [final, unrelated, later, stable]
+    assert buffer.put(incoming)
+    assert buffer.depth == len(survivors) + 1
+    assert [await buffer.get() for _ in survivors] == survivors
+
+    remaining = buffer.MAX_RECOGNITION_BYTES - len(incoming.text.encode("utf-8"))
+    filler = STTProviderTurnUpdate(other, 2, "stable", "append", "x" * remaining)
+    assert buffer.put(filler)
+    assert not buffer.put(STTProviderTurnUpdate(turn, 5, "provisional", "replace", "!"))
+    assert buffer.depth == 2
+    assert await buffer.get() == filler
+    assert await buffer.get() == STTProviderEpochEnded(
+        turn.provider_epoch_id, orderly=False, reason="provider_event_buffer_overflow"
+    )
+
+
+@pytest.mark.parametrize("non_retracting", [False, True], ids=["retraction", "non-retracting"])
+@pytest.mark.parametrize("capacity", [1, 2])
+async def test_queued_empty_snapshot_respects_retraction_semantics(non_retracting, capacity):
+    identity = _request("qwen_audio" if non_retracting else "deepgram").identity
+    buffer = STTProviderEventBuffer(max_events=capacity)
+    growth = STTProviderTurnUpdate(identity, 1, "provisional", "replace", "The path is clear")
+    empty = replace(growth, sequence=2, text="", non_retracting_empty=non_retracting)
+    assert buffer.put(growth)
+    admitted = buffer.put(empty)
+    if not non_retracting:
+        assert admitted and buffer.depth == 1
+        assert await buffer.get() == empty
+    else:
+        assert await buffer.get() == growth
+        if capacity == 2:
+            assert admitted
+            assert await buffer.get() == empty
+        else:
+            assert not admitted
+    assert buffer.depth == 0
+
+
+async def test_buffer_evicts_non_retracting_empty_before_meaningful_growth():
+    identity = _request("qwen_audio", 1).identity
+    other = _request("qwen_audio", 2).identity
+    buffer = STTProviderEventBuffer(max_events=2)
+    growth = STTProviderTurnUpdate(identity, 1, "provisional", "replace", "The path is clear")
+    empty = replace(growth, sequence=2, text="", non_retracting_empty=True)
+    final = STTProviderTurnTerminal(other, "final", "Done", text_authority="authoritative")
+
+    assert buffer.put(growth)
+    assert buffer.put(empty)
+    assert buffer.put(final)
+    assert [await buffer.get(), await buffer.get()] == [growth, final]
+
+
 def test_independent_final_byte_pressure_is_explicit_and_releases_on_consumption() -> None:
     from puripuly_heart.core.stt.backend import STTRecognitionUnit, STTRecognitionUnitTerminal
     from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionUnitIdentity
@@ -1268,6 +1351,187 @@ async def test_idle_epoch_end_forces_fresh_session_without_replaying_audio(
     assert first_identities == {first_terminal.identity}
     assert second_identities == {second_terminal.identity}
     await engine.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_id", ["deepgram", "elevenlabs_scribe"])
+@pytest.mark.parametrize("hold_confirmation", [False, True], ids=["stop", "watchdog-quarantine"])
+async def test_cloud_cleanup_interrupts_blocked_websocket_write(
+    monkeypatch, provider_id: str, hold_confirmation: bool
+) -> None:
+    is_scribe = provider_id == "elevenlabs_scribe"
+    clients = []
+    received = []
+    emitted = []
+    blocked = asyncio.Event()
+    send_settled = asyncio.Event()
+    physical_loss = asyncio.Event()
+    confirm_loss = asyncio.get_running_loop().create_future()
+    provider_settings = settings(provider_id)
+    ledger = PeerAudioSegmentLedger(activation_generation=1, settings=provider_settings)
+    first, denied, fresh = [
+        segment_events(ledger, start_sample=600 + index * 100, now=6.0 + index)
+        for index in range(3)
+    ]
+    fresh_start = fresh[0].event
+    assert isinstance(fresh_start, SpeechStart)
+    fresh_start.pre_roll[:] = 0.4
+    fresh_start.chunk[:] = 0.5
+
+    def result(text: str, *, final: bool) -> str:
+        if is_scribe:
+            kind = "committed_transcript" if final else "partial_transcript"
+            return json.dumps({"message_type": kind, "text": text})
+        return _deepgram_result(text, from_finalize=final, is_final=final).model_dump_json()
+
+    late_frames = b"".join(
+        Frame(Opcode.TEXT, result("retired speech", final=final).encode()).serialize(mask=False)
+        for final in (False, True)
+    )
+
+    async def handler(connection) -> None:
+        audio = []
+        received.append(audio)
+        if is_scribe:
+            await connection.send(
+                json.dumps({"message_type": "session_started", "session_id": "s"})
+            )
+        async for message in connection:
+            if not is_scribe and isinstance(message, bytes):
+                audio.append(message)
+                continue
+            frame = json.loads(message)
+            if is_scribe and frame["audio_base_64"]:
+                audio.append(base64.b64decode(frame["audio_base_64"]))
+            if (is_scribe and frame["commit"]) or frame.get("type") == "Finalize":
+                await connection.send(result("fresh speech", final=True))
+
+    async with serve(handler, "127.0.0.1", 0, ping_interval=None, close_timeout=0.2) as server:
+        port = server.sockets[0].getsockname()[1]
+
+        def redirect(_url, *, create_connection=ClientConnection, **kwargs):
+            class ObservedConnection(create_connection):
+                def connection_made(self, transport) -> None:
+                    super().connection_made(transport)
+                    clients.append(self)
+
+                async def send(self, message, *args, **options):
+                    if self is clients[0] and not blocked.is_set():
+                        self.pause_writing()
+                        blocked.set()
+                        try:
+                            await super().send(message, *args, **options)
+                        finally:
+                            send_settled.set()
+                    else:
+                        await super().send(message, *args, **options)
+
+                def connection_lost(self, exc) -> None:
+                    if (
+                        self is clients[0]
+                        and blocked.is_set()
+                        and hold_confirmation
+                        and not confirm_loss.done()
+                    ):
+                        self.data_received(late_frames)
+                        parent = super()
+                        confirm_loss.add_done_callback(lambda _: parent.connection_lost(exc))
+                        physical_loss.set()
+                        return
+                    super().connection_lost(exc)
+                    if self is clients[0]:
+                        physical_loss.set()
+
+            return connect(
+                f"ws://127.0.0.1:{port}",
+                create_connection=ObservedConnection,
+                proxy=None,
+                ping_interval=None,
+                close_timeout=0.2,
+                **kwargs,
+            )
+
+        monkeypatch.setattr(network_clients, "external_websocket_connect", redirect)
+        backend: DeepgramRealtimeSTTBackend | ElevenLabsScribeSTTBackend = (
+            ElevenLabsScribeSTTBackend(api_key="controlled")
+            if is_scribe
+            else DeepgramRealtimeSTTBackend(
+                api_key="controlled", language="en", stream_label="peer"
+            )
+        )
+
+        async def factory(_settings, epoch):
+            return await backend.open_session(
+                projection=STTSessionProjection(mode="scoped", provider_epoch_id=epoch)
+            )
+
+        engine = ScopedRecognitionEngine(
+            session_factory=factory,
+            event_sink=emitted.append,
+            watchdog_resolver=lambda _: watchdogs(
+                readiness_timeout_s=0.5, write_timeout_s=0.1, final_timeout_s=0.3
+            ),
+        )
+        first_dispatch = asyncio.create_task(engine.handle_owned_vad_event(first[0]))
+        try:
+            await asyncio.wait_for(blocked.wait(), 1)
+            assert not send_settled.is_set()
+            if not hold_confirmation:
+                await engine.stop()
+            await asyncio.wait_for(first_dispatch, 1)
+            await asyncio.wait_for(physical_loss.wait(), 1)
+            await engine.handle_owned_vad_event(first[2])
+
+            if hold_confirmation:
+                await engine.handle_owned_vad_event(denied[0])
+                await engine.handle_owned_vad_event(denied[2])
+                assert len(clients) == 1 and engine.cleanup_debt == 1
+                confirm_loss.set_result(None)
+                await engine.stop()
+
+            await asyncio.wait_for(send_settled.wait(), 1)
+            await wait_until(lambda: engine.cleanup_debt == 0)
+            await engine.handle_owned_vad_event(fresh[0])
+            await engine.handle_owned_vad_event(fresh[2])
+            await wait_until(
+                lambda: any(
+                    isinstance(event, STTProviderTurnTerminal) and event.outcome == "final"
+                    for event in emitted
+                )
+            )
+            assert len(received) == 2
+            assert received[1] == [
+                float32_to_pcm16le_bytes(fresh_start.pre_roll),
+                float32_to_pcm16le_bytes(fresh_start.chunk),
+            ]
+            terminals = [event for event in emitted if isinstance(event, STTProviderTurnTerminal)]
+            expected = (
+                [
+                    (first, "failed", "provider_send_timeout"),
+                    (denied, "failed", "provider_not_ready"),
+                ]
+                if hold_confirmation
+                else [(first, "cancelled", "stopped")]
+            )
+            assert [
+                (event.identity.segment, event.outcome, event.failure_reason)
+                for event in terminals[:-1]
+            ] == [(turn[0].segment.identity, outcome, reason) for turn, outcome, reason in expected]
+            assert (terminals[-1].identity.segment, terminals[-1].text) == (
+                fresh[0].segment.identity,
+                "fresh speech",
+            )
+            assert (
+                terminals[-1].identity.provider_epoch_id != terminals[0].identity.provider_epoch_id
+            )
+            assert not any("retired speech" in getattr(event, "text", "") for event in emitted)
+        finally:
+            if not confirm_loss.done():
+                confirm_loss.set_result(None)
+            if clients and not clients[0].transport.is_closing():
+                clients[0].transport.abort()
+            await first_dispatch
+            await engine.close()
 
 
 @pytest.mark.asyncio

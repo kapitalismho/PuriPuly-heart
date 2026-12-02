@@ -9,6 +9,7 @@ import pytest
 from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.core.audio.ownership import AudioSegmentIdentity, AudioSegmentSettingsSnapshot
 from puripuly_heart.core.clock import FakeClock
+from puripuly_heart.core.error_messages import stt_failure_report
 from puripuly_heart.core.stt.backend import (
     LEGACY_STT_SESSION_PROJECTION,
     STTBackendTranscriptEvent,
@@ -19,6 +20,8 @@ from puripuly_heart.core.stt.backend import (
     STTSessionProjection,
 )
 from puripuly_heart.core.stt.rolling import (
+    RollingAmbiguousPaymentError,
+    RollingMemberBinding,
     RollingProviderDefinition,
     RollingProviderState,
     RollingQuotaObservability,
@@ -151,6 +154,246 @@ async def test_gemini_rpm_429_is_transient_not_daily_exhaustion() -> None:
     assert classify_gemini_error(RuntimeError("429 RESOURCE_EXHAUSTED RPM limit")) == "transient"
     assert classify_gemini_error(RuntimeError("quota exceeded per day (RPD)")) == "quota_day"
     assert classify_gemini_error(RuntimeError("401 API key not valid")) == "auth"
+
+
+@pytest.mark.parametrize(
+    "code,status,quota_id,expected",
+    [
+        (403, "PERMISSION_DENIED", None, "auth"),
+        (402, "PAYMENT_REQUIRED", None, "transient"),
+        (429, "RESOURCE_EXHAUSTED", "RequestsPerDayPerProject", "quota_day"),
+        (429, "RESOURCE_EXHAUSTED", "RequestsPerMinutePerProject", "transient"),
+        (429, "RESOURCE_EXHAUSTED", None, "transient"),
+        (503, "UNAVAILABLE", None, "transient"),
+    ],
+)
+def test_gemini_sdk_classifies_quota_violations_not_arbitrary_error_details(
+    code, status, quota_id, expected
+):
+    from google.genai.errors import APIError
+
+    details = [
+        {
+            "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+            "violations": [{"quotaId": quota_id}],
+        }
+    ]
+    exc = APIError(code, {"error": {"status": status, "details": details, "request_id": "401abcd"}})
+    assert classify_gemini_error(exc) == expected
+    assert classify_gemini_error(APIError(1008, "unknown close 401abcd")) == "transient"
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [(401, "auth"), (403, "auth"), (402, "transient"), (429, "transient"), (503, "transient")],
+)
+def test_deepgram_sdk_status_takes_precedence_over_unrelated_metadata(status, expected):
+    from deepgram.core.api_error import ApiError
+
+    exc = ApiError(status_code=status, body={"request_id": "abc401", "service": "credit-monitor"})
+    assert classify_deepgram_error(exc) == expected
+    assert classify_deepgram_error(RuntimeError("unknown upstream request abc401")) == "transient"
+
+
+@pytest.mark.parametrize(
+    "native,state",
+    [
+        ("ASR_PAYMENT_REQUIRED", RollingProviderState.FREE_QUOTA_EXHAUSTED),
+        ("INVALID_AUTH", RollingProviderState.AUTH_FAILED),
+        ("FUTURE_ERROR", RollingProviderState.AVAILABLE),
+        ("402", RollingProviderState.AVAILABLE),
+    ],
+)
+async def test_deepgram_service_error_without_http_status_updates_legacy_member(native, state):
+    from puripuly_heart.providers.stt.deepgram import _sdk_failure
+
+    error = _sdk_failure(
+        {"status_code": 402, "variant": "ServiceError"} if native == "402" else {"err_code": native}
+    )
+    name = STTProviderName.DEEPGRAM
+    definition, _ = _definition(name, _ScriptedSession(error=error))
+    rolling = _make(definition)
+    session = await rolling.open_session()
+    with pytest.raises(type(error)):
+        await anext(session.events())
+    assert rolling.status(name).state is state
+    await session.close()
+
+
+@pytest.mark.parametrize(
+    "signal,state",
+    [
+        ("quota_exceeded", RollingProviderState.FREE_QUOTA_EXHAUSTED),
+        ("auth_error", RollingProviderState.AUTH_FAILED),
+        ("rate_limited", RollingProviderState.AVAILABLE),
+    ],
+)
+async def test_scoped_scribe_failure_before_first_turn_affects_only_future_selection(signal, state):
+    from tests.helpers.scoped_provider_sessions import _scribe_session
+
+    inner, socket = await _scribe_session()
+    name = STTProviderName.ELEVENLABS_SCRIBE
+    scribe, backend = _definition(name, inner)
+    standby, fallback = _definition(STTProviderName.DEEPGRAM, _ScriptedSession())
+    rolling = _make(scribe, standby)
+    projection = STTSessionProjection(mode="scoped", provider_epoch_id="epoch-1")
+    session = await rolling.open_session(projection=projection)
+    try:
+        socket.push(signal)
+        ended = await asyncio.wait_for(anext(session.turn_events()), 1)
+        assert ended.reason == f"scribe_{signal}" and not ended.orderly
+        assert rolling.status(name).state is state
+        assert fallback.open_count == 0
+    finally:
+        await session.close()
+    fresh = await rolling.open_session(projection=projection)
+    assert fresh.provider_name == (
+        name if state is RollingProviderState.AVAILABLE else standby.name
+    )
+    assert backend.open_count == (2 if state is RollingProviderState.AVAILABLE else 1)
+    await fresh.close()
+
+
+async def test_old_credential_failure_cannot_exclude_rebound_member():
+    from tests.helpers.scoped_provider_sessions import _scribe_session
+
+    inner, socket = await _scribe_session()
+    name = STTProviderName.ELEVENLABS_SCRIBE
+    definition, backend = _definition(name, inner)
+    replacement = _ScriptedSession()
+    definition = replace(definition, rebind=lambda _: setattr(backend, "_session", replacement))
+    rolling = _make(definition)
+    session = await rolling.open_session(
+        projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch-1")
+    )
+    try:
+        assert rolling.rebind_member(name, "replacement")
+        socket.push("auth_error")
+        ended = await asyncio.wait_for(anext(session.turn_events()), 1)
+        assert ended.reason == "scribe_auth_error"
+        assert rolling.status(name).state is RollingProviderState.AVAILABLE
+    finally:
+        await session.close()
+    fresh = await rolling.open_session()
+    assert [result.text async for result in fresh.events()] == ["ok"]
+    await fresh.close()
+
+
+@pytest.mark.parametrize("interruption", ["higher_handshake", "member_prepare", "member_handshake"])
+async def test_rebind_couples_opened_credential_to_its_exclusion_authority(interruption):
+    paused = asyncio.Event()
+    resume = asyncio.Event()
+    attempted = []
+
+    async def block():
+        paused.set()
+        await resume.wait()
+
+    class Backend:
+        def __init__(self, key):
+            self.key = key
+
+        async def open_session(self, *, projection):
+            attempted.append(self.key)
+            if (interruption, self.key) in {
+                ("higher_handshake", "higher"),
+                ("member_handshake", "old"),
+            }:
+                await block()
+            raise RuntimeError(f"401 {self.key}")
+
+    async def prepare():
+        if interruption == "member_prepare":
+            await block()
+        await binding.prepare_backend()
+
+    member = STTProviderName.DEEPGRAM
+    binding = RollingMemberBinding(member, Backend)
+    binding.apply_key("old")
+    rolling = _make(
+        RollingProviderDefinition(
+            STTProviderName.ELEVENLABS_SCRIBE,
+            lambda: Backend("higher"),
+            lambda: interruption == "higher_handshake",
+        ),
+        RollingProviderDefinition(
+            member,
+            binding.build_backend,
+            binding.is_configured,
+            rebind=binding.apply_key,
+            prepare_backend=prepare,
+            close_backend=binding.close,
+        ),
+    )
+    opening = asyncio.create_task(rolling.open_session())
+    try:
+        await asyncio.wait_for(paused.wait(), 1)
+        assert rolling.rebind_member(member, "new")
+        resume.set()
+        if interruption == "member_handshake":
+            with pytest.raises(ConnectionError) as obsolete:
+                await asyncio.wait_for(opening, 1)
+            assert obsolete.value.failure_diagnostics.causes == ()
+            assert rolling.status(member).state is RollingProviderState.AVAILABLE
+            assert rolling.status(member).last_failure_diagnostics is None
+            with pytest.raises(RuntimeError, match="401 new"):
+                await rolling.open_session()
+        else:
+            with pytest.raises(RuntimeError, match="401 new"):
+                await asyncio.wait_for(opening, 1)
+        assert rolling.status(member).state is RollingProviderState.AUTH_FAILED
+        with pytest.raises(RuntimeError, match="All rolling ASR providers are excluded"):
+            await rolling.open_session()
+        assert (
+            attempted
+            == {
+                "higher_handshake": ["higher", "new"],
+                "member_prepare": ["new"],
+                "member_handshake": ["old", "new"],
+            }[interruption]
+        )
+    finally:
+        if not opening.done():
+            opening.cancel()
+            await asyncio.gather(opening, return_exceptions=True)
+        await rolling.close()
+
+
+@pytest.mark.parametrize("member", [STTProviderName.GEMINI_TRANSCRIBE, STTProviderName.DEEPGRAM])
+async def test_ambiguous_sdk_payment_open_is_transient_on_a_fresh_selection(member):
+    from deepgram.core.api_error import ApiError
+    from google.genai.errors import APIError
+
+    exc = (
+        ApiError(status_code=402, body={"err_msg": "PRIVATE_PAYMENT_DETAIL"})
+        if member is STTProviderName.DEEPGRAM
+        else APIError(402, {"error": {"message": "PRIVATE_PAYMENT_DETAIL"}})
+    )
+    definition, backend = _definition(member, _ScriptedSession(error=exc), fail_times=1)
+    rolling = _make(definition)
+    with pytest.raises(RollingAmbiguousPaymentError) as rejected:
+        await rolling.open_session()
+    status = rolling.status(member)
+    assert status.state is RollingProviderState.AVAILABLE
+    diagnostics = status.last_failure_diagnostics
+    assert (diagnostics.status_code, diagnostics.category) == (402, "unknown")
+    assert diagnostics.fields["policy_disposition"] == "transient"
+    assert "PRIVATE_PAYMENT_DETAIL" not in repr(diagnostics)
+    wrapper = RuntimeError("scoped readiness failed")
+    wrapper.status_code = 402
+    wrapper.__cause__ = rejected.value
+    aggregate = stt_failure_report(
+        wrapper, provider="rolling_free", operation="readiness", channel="self"
+    ).diagnostics
+    assert (aggregate.status_code, aggregate.category) == (None, "unknown")
+    assert aggregate.causes == (diagnostics,)
+    backend._session = _ScriptedSession(texts=("fresh recognition",))
+    session = await rolling.open_session()
+    try:
+        assert [result.text async for result in session.events()] == ["fresh recognition"]
+        assert backend.open_count == 2
+    finally:
+        await session.close()
 
 
 @pytest.mark.asyncio
@@ -387,6 +630,7 @@ def test_scribe_error_classification() -> None:
 def test_deepgram_error_classification() -> None:
     assert classify_deepgram_error(RuntimeError("HTTP 401 Unauthorized")) == "auth"
     assert classify_deepgram_error(RuntimeError("payment required: no balance")) == "quota"
+    assert classify_deepgram_error(RuntimeError("payment required")) == "transient"
     assert classify_deepgram_error(RuntimeError("connection reset")) == "transient"
     assert classify_deepgram_error(RuntimeError("429 Too Many Requests")) == "transient"
 

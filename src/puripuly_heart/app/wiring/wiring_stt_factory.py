@@ -16,6 +16,7 @@ from puripuly_heart.config.capture_target_resolution import (
     resolve_desktop_audio_capture_target,
 )
 from puripuly_heart.config.provider_values import (
+    CUSTOM_STT_REALTIME_LEGACY,
     STT_INTERNAL_SAMPLE_RATE_HZ,
     QwenRegion,
     STTProviderName,
@@ -295,6 +296,7 @@ def self_stt_runtime_intent_from_vnext(settings: AppSettingsVNext) -> STTRuntime
         soniox_language_hints_strict=soniox_language_hints_strict,
         custom_stt_mode=custom_mode,
         custom_stt_compatibility=custom_compatibility,
+        custom_stt_realtime_profile=intent.stt.custom.realtime_profile,
         custom_stt_endpoint=intent.stt.custom.endpoint,
         custom_stt_model=intent.stt.custom.model,
         custom_stt_extra=dict(intent.stt.custom.extra),
@@ -423,6 +425,7 @@ def peer_stt_runtime_intent_from_vnext(settings: AppSettingsVNext) -> STTRuntime
         qwen_audio_language_hints=qwen_audio_language_hints,
         custom_stt_mode=custom_mode,
         custom_stt_compatibility=custom_compatibility,
+        custom_stt_realtime_profile=intent.stt.custom.realtime_profile,
         custom_stt_endpoint=intent.stt.custom.endpoint,
         custom_stt_model=intent.stt.custom.model,
         custom_stt_extra=dict(intent.stt.custom.extra),
@@ -640,6 +643,17 @@ def _rolling_member_models_signature(intent: AppSettingsVNext) -> tuple[object, 
     )
 
 
+def _self_custom_realtime_profile(settings: AppSettingsVNext) -> str | None:
+    provider = settings.intent.stt.provider
+    custom = settings.intent.stt.custom
+    mode, _ = custom_stt_selection_for_provider(
+        provider, stored_mode=custom.mode, stored_compatibility=custom.compatibility
+    )
+    return (
+        custom.realtime_profile if is_custom_stt_provider(provider) and mode == "realtime" else None
+    )
+
+
 def build_self_stt_runtime_signature_from_vnext(settings: AppSettingsVNext) -> tuple[object, ...]:
     intent = settings.intent
     provider = intent.stt.provider
@@ -705,6 +719,7 @@ def build_self_stt_runtime_signature_from_vnext(settings: AppSettingsVNext) -> t
         ),
         intent.stt.custom.mode if is_custom_stt_provider(provider) else None,
         intent.stt.custom.compatibility if is_custom_stt_provider(provider) else None,
+        _self_custom_realtime_profile(settings),
         intent.stt.custom.endpoint if is_custom_stt_provider(provider) else None,
         intent.stt.custom.model if is_custom_stt_provider(provider) else None,
         custom_vocab_enabled,
@@ -786,6 +801,7 @@ def build_self_stt_provider_signature_from_vnext(settings: AppSettingsVNext) -> 
         ),
         intent.stt.custom.mode if is_custom_stt_provider(provider) else None,
         intent.stt.custom.compatibility if is_custom_stt_provider(provider) else None,
+        _self_custom_realtime_profile(settings),
         intent.stt.custom.endpoint if is_custom_stt_provider(provider) else None,
         intent.stt.custom.model if is_custom_stt_provider(provider) else None,
         custom_extra_signature,
@@ -1284,6 +1300,9 @@ def create_stt_backend_from_resolved_config(
             api_key=api_key,
             source_language=config.source_language,
             sample_rate_hz=config.sample_rate_hz,
+            realtime_profile=str(
+                config.provider_options.get("realtime_profile") or CUSTOM_STT_REALTIME_LEGACY
+            ),
             extra=dict(extra_mapping),
         )
 
@@ -1448,6 +1467,7 @@ def build_peer_stt_provider_signature_from_vnext(settings: AppSettingsVNext) -> 
         resolved.provider_options.get("language_hints_strict", False),
         resolved.provider_options.get("mode"),
         resolved.provider_options.get("compatibility"),
+        resolved.provider_options.get("realtime_profile"),
         resolved.source_mode,
         (
             _rolling_member_models_signature(settings.intent)

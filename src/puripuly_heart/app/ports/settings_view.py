@@ -117,6 +117,7 @@ class ProviderSettingsSnapshot:
     custom_stt_endpoint: str
     custom_stt_model: str
     custom_stt_extra_json: str
+    custom_stt_realtime_profile: str
     openrouter_llm_model: OpenRouterLLMModel
     openrouter_selected_source: OpenRouterCredentialSource
     openrouter_selection_alias: OpenRouterSelectionAlias | None
@@ -454,6 +455,11 @@ class CustomSttExtraEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class CustomSttRealtimeProfileEdit:
+    profile: str
+
+
+@dataclass(frozen=True, slots=True)
 class SystemPromptEdit:
     value: str
 
@@ -477,6 +483,7 @@ ProviderSettingsEdit: TypeAlias = (
     | CustomSttEndpointEdit
     | CustomSttModelEdit
     | CustomSttExtraEdit
+    | CustomSttRealtimeProfileEdit
     | SystemPromptEdit
 )
 
@@ -514,6 +521,7 @@ __all__ = [
     "CustomSttEndpointEdit",
     "CustomSttExtraEdit",
     "CustomSttModelEdit",
+    "CustomSttRealtimeProfileEdit",
     "CustomVocabularySettingsIntent",
     "DesktopAudioOutputSettingsIntent",
     "DesktopOverlayBackgroundAlphaIntent",

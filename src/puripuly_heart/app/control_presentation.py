@@ -69,6 +69,11 @@ _DEFINITIONS = {
     "stt.custom.endpoint": ("settings.custom_stt.endpoint", "private", "api"),
     "stt.custom.model": ("settings.custom_stt.model", "private", "api"),
     "stt.custom.extra_json": ("settings.custom_stt.extra", "private", "api"),
+    "stt.custom.realtime_profile": (
+        "settings.custom_stt.realtime_profile",
+        "realtime_profile",
+        "api",
+    ),
     "stt.elevenlabs_scribe.enable_speaker_diarization": (
         "settings.speaker_diarization",
         "boolean",
@@ -153,6 +158,7 @@ for _field in (
     "local_llm.model",
     "stt.custom.endpoint",
     "stt.custom.model",
+    "stt.custom.realtime_profile",
     "stt.provider",
     "peer_stt.provider",
     "stt.cloud_free_tier_providers",
@@ -344,6 +350,7 @@ def setting_value_text(
         "size": "settings.overlay.desktop.size.option",
         "connection": "settings.translation_connection",
         "region": "region",
+        "realtime_profile": "settings.custom_stt.realtime_profile",
     }
     if kind in prefixes:
         return _translated(f"{prefixes[kind]}.{text}", text, localize)

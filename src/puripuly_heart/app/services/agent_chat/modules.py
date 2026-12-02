@@ -48,6 +48,7 @@ MODULE_FIELDS = {
         "stt.gpu_device_id",
         "stt.custom.endpoint",
         "stt.custom.model",
+        "stt.custom.realtime_profile",
         "stt.custom.extra_json",
         "custom_vocabulary",
     ),

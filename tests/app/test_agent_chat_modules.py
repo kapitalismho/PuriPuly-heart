@@ -23,6 +23,7 @@ from puripuly_heart.app.services.agent_chat.tools import (
 )
 from puripuly_heart.app.services.application_audio_devices import safe_audio_device_label
 from puripuly_heart.ui.agent_chat_model import tool_label
+from puripuly_heart.ui.i18n import t_for_locale
 from tests.app.test_agent_chat import Records, answer, context_of, setting
 from tests.app.test_agent_chat_lifecycle import call, notices_done, watch
 from tests.app.test_agent_chat_routing import selected_decision
@@ -109,6 +110,28 @@ async def test_topic_read_returns_core_and_requested_module_only():
     assert view["modules"] == ["core", "output"]
     assert view["output"]["osc"]["remote_delivery"] == "unacknowledged"
     assert setting(view, "overlay.background_alpha")["value"] == 0.6
+
+
+@pytest.mark.asyncio
+async def test_recognition_context_shows_custom_realtime_profile_with_localized_choices(catalog):
+    records = Records()
+    records.values["settings.choices"] = catalog
+    stt = records.values["settings.current"]["settings"]["intent"]["stt"]
+    stt["provider"] = "custom_realtime"
+    stt["custom"]["realtime_profile"] = "official"
+
+    def localize(key):
+        return t_for_locale("en", key)
+
+    snapshot = await collect_agent_context(
+        records, activity=AgentActivity(), topic="recognition", localize=localize
+    )
+    view = model_context(snapshot, "recognition", localize)
+    field = "stt.custom.realtime_profile"
+    assert view["recognition"]["settings"][field] == "official"
+    entry = view["catalogs"]["recognition"]["API"][field]
+    assert entry["label"] == "Realtime protocol"
+    assert entry["options"] == {"legacy": "Legacy compatibility", "official": "Official OpenAI"}
 
 
 def test_model_receipt_reports_settings_by_tool_field():

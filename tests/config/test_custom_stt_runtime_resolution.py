@@ -118,12 +118,16 @@ def test_custom_realtime_provider_uses_realtime_even_if_stored_mode_differs() ->
             custom_stt_compatibility="openai_transcription",
             custom_stt_endpoint="wss://127.0.0.1:8080/v1/realtime",
             custom_stt_model="gpt-4o-realtime",
+            custom_stt_realtime_profile="official",
         )
     )
 
     assert config.provider == STT_PROVIDER_CUSTOM_REALTIME
     assert config.provider_options["mode"] == "realtime"
     assert config.provider_options["compatibility"] == "openai_realtime"
+    backend = create_stt_backend_from_resolved_config(config, secrets=_MemorySecrets())
+    assert backend.realtime_profile == "official"
+    assert backend.model == "gpt-4o-realtime"
 
 
 def test_custom_stt_runtime_extra_flows_to_backend() -> None:

@@ -1076,6 +1076,10 @@ async def test_soniox_session_start_send_recv_and_close(
 
         async def send(self, payload):
             self.sent.append(payload)
+            if isinstance(payload, str) and payload:
+                control = json.loads(payload)
+                if control.get("type") == "ping":
+                    recv_queue.put_nowait(json.dumps({"type": "pong", "id": control["id"]}))
 
         async def recv(self):
             return await recv_queue.get()
@@ -1110,13 +1114,25 @@ async def test_soniox_session_start_send_recv_and_close(
     )
 
     await session.start()
+    await recv_queue.put(
+        json.dumps(
+            {
+                "type": "reconnect",
+                "reconnect_token": "initial-synthetic-token",
+                "reconnect_url": "wss://example/resume",
+            }
+        )
+    )
 
     await session.send_audio(b"abc")
     await session.on_speech_end()
 
     await recv_queue.put(
         json.dumps(
-            {"tokens": [{"text": "Hi", "is_final": True}, {"text": "<fin>", "is_final": True}]}
+            {
+                "seq": 1,
+                "tokens": [{"text": "Hi", "is_final": True}, {"text": "<fin>", "is_final": True}],
+            }
         )
     )
 
@@ -1131,6 +1147,7 @@ async def test_soniox_session_start_send_recv_and_close(
     assert config["context"]["terms"] == ["Puripuly", "VRChat"]
     assert config["language_hints"] == ["en"]
     assert config["language_hints_strict"] is True
+    assert config["enable_reconnect"] is True
     assert config["enable_speaker_diarization"] is speaker_diarization
 
     payloads = [
@@ -1139,7 +1156,7 @@ async def test_soniox_session_start_send_recv_and_close(
         if isinstance(payload, str) and payload.strip().startswith("{")
     ]
     assert any(json.loads(p).get("type") == "finalize" for p in payloads)
-    assert any(json.loads(p).get("type") == "keepalive" for p in payloads)
+    assert any(json.loads(p).get("type") == "ping" for p in payloads)
     assert b"abc" in ws.sent
     assert ws.closed is True
 
@@ -1149,7 +1166,7 @@ async def test_soniox_session_local_server_preserves_finalize_and_remote_close()
     wire_events: list[object] = []
     authenticated: list[bool] = []
     sessions = []
-    keepalive_seen = asyncio.Event()
+    ping_seen = asyncio.Event()
 
     async def handler(connection) -> None:
         authenticated.append(
@@ -1157,6 +1174,15 @@ async def test_soniox_session_local_server_preserves_finalize_and_remote_close()
             and "Sec-WebSocket-Protocol" not in connection.request.headers
         )
         wire_events.append(json.loads(await connection.recv()))
+        await connection.send(
+            json.dumps(
+                {
+                    "type": "reconnect",
+                    "reconnect_token": "local-wire-token",
+                    "reconnect_url": f"ws://{host}:{port}/resume",
+                }
+            )
+        )
         while True:
             message = await connection.recv()
             if isinstance(message, bytes):
@@ -1164,16 +1190,19 @@ async def test_soniox_session_local_server_preserves_finalize_and_remote_close()
                 continue
             payload = json.loads(message)
             wire_events.append(payload)
-            if payload.get("type") == "keepalive":
-                keepalive_seen.set()
+            if payload.get("type") == "ping":
+                await connection.send(json.dumps({"type": "pong", "id": payload["id"]}))
+                ping_seen.set()
             if payload.get("type") == "finalize":
                 await connection.send(
                     json.dumps(
                         {
+                            "seq": 1,
+                            "finished": True,
                             "tokens": [
                                 {"text": "hello", "is_final": True, "end_ms": 100},
                                 {"text": "<fin>", "is_final": True},
-                            ]
+                            ],
                         }
                     )
                 )
@@ -1192,11 +1221,11 @@ async def test_soniox_session_local_server_preserves_finalize_and_remote_close()
             connect_timeout_s=2,
         )
         for _ in range(2):
-            keepalive_seen.clear()
+            ping_seen.clear()
             session = await backend.open_session()
             sessions.append(session)
             try:
-                await asyncio.wait_for(keepalive_seen.wait(), timeout=1)
+                await asyncio.wait_for(ping_seen.wait(), timeout=1)
                 await session.send_audio(b"abc")
                 await session.on_speech_end(trailing_silence_ms=0)
                 event = await asyncio.wait_for(anext(session.events()), timeout=1)
@@ -1216,6 +1245,7 @@ async def test_soniox_session_local_server_preserves_finalize_and_remote_close()
         assert config["sample_rate"] == 16000
         assert config["num_channels"] == 1
         assert config["enable_endpoint_detection"] is False
+        assert config["enable_reconnect"] is True
         assert config["language_hints"] == ["en"]
         assert config["context"] == {"terms": ["PuriPuly"]}
     assert wire_events.count(("audio", 3)) == 2

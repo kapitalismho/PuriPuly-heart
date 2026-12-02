@@ -332,7 +332,7 @@ wheels = [
 
 [[package]]
 name = "deepgram-sdk"
-version = "7.8.1"
+version = "7.21.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -341,9 +341,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/97/0e/6b40d046c7dfce6c08700e5081292e95f52e33289136302573cc80f3c8df/deepgram_sdk-7.8.1.tar.gz", hash = "sha256:03491d1616c387725b8cc984f4cba68042fd81141a7b7d4de1bc29c2a9cbd301", size = 247679, upload-time = "2026-09-03T12:45:14.292Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d8/f8/8ceb5c6ed61318ac06c933e0aa3bf9ed7aaaf146c7ba7036e97197685a1d/deepgram_sdk-7.21.0.tar.gz", hash = "sha256:ba28d12c5cc2d7ee88be86815ab28ce351eaa2f116d1fe47b1feb5747f7dbbc7", size = 269507, upload-time = "2026-12-02T10:24:54.906Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fa/1b/e84c3dec2e2c445dea225ef1444cd6c94abcc40bf2497ba375a1005d18b2/deepgram_sdk-7.8.1-py3-none-any.whl", hash = "sha256:50bd8e1a9d8b762b53adb9226af876cad7f242898d97ed1c3c3f6fea11067e3a", size = 644467, upload-time = "2026-09-03T12:45:12.993Z" },
+    { url = "https://files.pythonhosted.org/packages/25/51/64edff0b242c698ee09eb3875f65b0a60235db4fbb202f52b4d088c53a49/deepgram_sdk-7.21.0-py3-none-any.whl", hash = "sha256:3061faba884bc2f3b91d5a0d341d41d3d7fe8ec3f6076dc2faa11ddae4a2e329", size = 691147, upload-time = "2026-12-02T10:24:53.53Z" },
 ]
 
 [[package]]
@@ -471,13 +471,13 @@ requests = [
 
 [[package]]
 name = "google-genai"
-version = "2.34.0"
+version = "3.6.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "distro" },
     { name = "google-auth", extra = ["requests"] },
-    { name = "httpx" },
+    { name = "httpx2" },
     { name = "pydantic" },
     { name = "requests" },
     { name = "sniffio" },
@@ -485,9 +485,14 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/22/89/4621aee9cb183efa5b8a187f0e315c49fddcfb8cd7f238b4a3bf4946dcd0/google_genai-2.34.0.tar.gz", hash = "sha256:8e182cf3f73384167b96861cf0aef5102b5070f2db1ea11002879e913806ef37", size = 791853, upload-time = "2026-10-29T06:43:23.706Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0f/15/ecebc770eb7edec0e588498d6b872aff6091ce1af1a9c503bd70b5a1ea7a/google_genai-3.6.1.tar.gz", hash = "sha256:dfd4120a15ba5aff6a3de8a85d76e1d5d0af65c70a54c459b1c5e76f503e46e7", size = 885277, upload-time = "2026-11-18T22:18:48.819Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2e/42/c24db865d9231b1c672ea26242a4dcf340e200bb1a9823dce4aa9c4c07a4/google_genai-2.34.0-py3-none-any.whl", hash = "sha256:a4cb02aebc4c357f863d2938132f0e3f7967fc5e00b8a4078673f68aad340665", size = 1258155, upload-time = "2026-10-29T06:43:21.121Z" },
+    { url = "https://files.pythonhosted.org/packages/c0/1a/576adc030b48c7491b33ab94b96521151ef5b956552c0057628ef39c69bb/google_genai-3.6.1-py3-none-any.whl", hash = "sha256:4b35064da644f61d7e5f6c0e9406bf63b945e7e96b4af18cadb3371cbc3acf74", size = 1472097, upload-time = "2026-11-18T22:18:46.803Z" },
+]
+
+[package.optional-dependencies]
+httpx = [
+    { name = "httpx" },
 ]
 
 [[package]]
@@ -1046,7 +1051,7 @@ dependencies = [
     { name = "deepgram-sdk" },
     { name = "flet" },
     { name = "flet-desktop" },
-    { name = "google-genai" },
+    { name = "google-genai", extra = ["httpx"] },
     { name = "hf-xet" },
     { name = "httpx", extra = ["socks"] },
     { name = "httpx2", extra = ["socks"] },
@@ -1106,11 +1111,11 @@ requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = ">=26.10.1" },
     { name = "cmake", marker = "extra == 'build'", specifier = ">=3.31" },
     { name = "cryptography", specifier = "==50.0.2" },
-    { name = "deepgram-sdk", specifier = "==7.8.1" },
+    { name = "deepgram-sdk", specifier = "==7.21.0" },
     { name = "flet", specifier = "==1.1.4" },
     { name = "flet-cli", marker = "extra == 'build'", specifier = "==1.1.4" },
     { name = "flet-desktop", specifier = "==1.1.4" },
-    { name = "google-genai", specifier = ">=2.34.0,<3.0.0" },
+    { name = "google-genai", extras = ["httpx"], specifier = ">=3.6.1,<4.0.0" },
     { name = "hf-xet", specifier = "==1.7.1" },
     { name = "httpx", extras = ["socks"], specifier = ">=0.27" },
     { name = "httpx2", extras = ["socks"], specifier = ">=2.16.0,<3" },
