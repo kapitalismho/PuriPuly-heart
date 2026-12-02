@@ -15,19 +15,19 @@ from puripuly_heart.core.local_translation.assets import (
 )
 from puripuly_heart.runtime_layout import current_runtime_layout
 
-LLAMA_CPP_BUILD = "b11537"
-LLAMA_CPP_COMMIT = "8e2d31e0eb658d0382d3106a61369dff81f0c080"
-LLAMA_CPP_CPU_ARCHIVE = "llama-b11537-bin-win-cpu-x64.zip"
-LLAMA_CPP_CPU_ARCHIVE_SIZE = 19_513_247
-LLAMA_CPP_CPU_ARCHIVE_SHA256 = "a05c2d35ebe9787489277d6e039b391fd006384a6c49d069395f3a7b47186fd2"
-LLAMA_CPP_VULKAN_ARCHIVE = "llama-b11537-bin-win-vulkan-x64.zip"
-LLAMA_CPP_VULKAN_ARCHIVE_SIZE = 33_458_882
-LLAMA_CPP_VULKAN_ARCHIVE_SHA256 = "ae34d6a850c5d362cdfc0ef8f88f31fc499dab6df8853cec7887a32891aa5bbe"
-LLAMA_CPP_RUNTIME_DIRNAME = "llama.cpp-b11537"
+LLAMA_CPP_BUILD = "b12774"
+LLAMA_CPP_COMMIT = "171527522610996f5f0acf12334e185156ca8f44"
+LLAMA_CPP_CPU_ARCHIVE = f"llama-{LLAMA_CPP_BUILD}-bin-win-cpu-x64.zip"
+LLAMA_CPP_CPU_ARCHIVE_SIZE = 25_288_075
+LLAMA_CPP_CPU_ARCHIVE_SHA256 = "44b70b20f3374eec3d16a002beceefef33cc3565678caeb3eea5f6cacba61836"
+LLAMA_CPP_VULKAN_ARCHIVE = f"llama-{LLAMA_CPP_BUILD}-bin-win-vulkan-x64.zip"
+LLAMA_CPP_VULKAN_ARCHIVE_SIZE = 39_160_850
+LLAMA_CPP_VULKAN_ARCHIVE_SHA256 = "d29a16265d26ef7598209caaf1a544cbfa6abe2858c24b0ce4ae6bff87a76f22"
+LLAMA_CPP_RUNTIME_DIRNAME = f"llama.cpp-{LLAMA_CPP_BUILD}"
 LLAMA_CPP_SOURCE_RELATIVE_DIR = Path("llama.cpp") / LLAMA_CPP_RUNTIME_DIRNAME
 MANAGED_GEMMA_MODEL_ALIAS = "puripuly-gemma-4-e4b-q4"
 MANAGED_GEMMA_26B_MODEL_ALIAS = "puripuly-gemma-4-26b-a4b-q4"
-GEMMA_RUNTIME_PROFILE_VERSION = "managed-gemma-v2"
+GEMMA_RUNTIME_PROFILE_VERSION = "managed-gemma-v3"
 THREADS_PROFILE_FILENAME = "llama_cpp_threads.json"
 
 # Generalization rule from benchmark (Stage 10):
@@ -167,6 +167,7 @@ def build_gemma_server_command(
         raise ValueError("Gemma 4 26B requires a working Vulkan GPU; select E4B for CPU inference")
     if backend == "cpu" and threads_profile is None:
         threads_profile = load_or_detect_thread_profile()
+    cache_type = "q8_0" if is_26b else "f16"
     common = (
         str(executable),
         "--offline",
@@ -185,9 +186,9 @@ def build_gemma_server_command(
         "--ubatch-size",
         "512",
         "--cache-type-k",
-        "f16",
+        cache_type,
         "--cache-type-v",
-        "f16",
+        cache_type,
         "--cache-prompt",
         "--reasoning",
         "off",
@@ -220,16 +221,16 @@ def build_gemma_server_command(
             "99",
             "--flash-attn",
             "on",
+            "--cache-ram",
+            "0",
         )
         if is_26b:
             command += (
                 "--n-cpu-moe",
-                "22",
+                "21",
                 "--moe-cache-mib",
-                "2132",
+                "2135",
                 "--swa-full",
-                "--cache-ram",
-                "0",
                 "--fit",
                 "off",
             )

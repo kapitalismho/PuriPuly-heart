@@ -1,8 +1,6 @@
 from pathlib import Path
 
 from puripuly_heart.core.local_translation.runtime_profile import (
-    LLAMA_CPP_BUILD,
-    LLAMA_CPP_COMMIT,
     LlamaCppThreadProfile,
     build_gemma_server_command,
 )
@@ -23,8 +21,6 @@ def test_cpu_profile_preserves_fixed_common_and_mtp_contract(tmp_path: Path) -> 
         threads_profile=CPU_PROFILE,
     )
 
-    assert LLAMA_CPP_BUILD == "b11537"
-    assert LLAMA_CPP_COMMIT == "8e2d31e0eb658d0382d3106a61369dff81f0c080"
     assert _values(command, "--load-mode") == ["mmap"]
     assert _values(command, "--threads") == ["4"]
     assert _values(command, "--threads-batch") == ["12"]
@@ -59,6 +55,7 @@ def test_cpu_profile_preserves_fixed_common_and_mtp_contract(tmp_path: Path) -> 
     assert _values(command, "--flash-attn") == ["off"]
     assert _values(command, "--prio") == ["-1"]
     assert "--slot-save-path" not in command
+    assert "--cache-ram" not in command
     assert "--swa-full" not in command
 
 
@@ -76,7 +73,9 @@ def test_slot_save_path_is_opt_in(tmp_path: Path) -> None:
     assert _values(command, "--slot-save-path") == [str(cache_dir)]
 
 
-def test_gpu_profile_is_vulkan_full_offload_without_mtp(tmp_path: Path) -> None:
+def test_e4b_vulkan_profile_disables_ram_cache_without_changing_f16_or_offload(
+    tmp_path: Path,
+) -> None:
     command = build_gemma_server_command(
         executable=Path("llama-server.exe"),
         install_dir=tmp_path,
@@ -96,6 +95,7 @@ def test_gpu_profile_is_vulkan_full_offload_without_mtp(tmp_path: Path) -> None:
     assert _values(command, "--prio") == ["-1"]
     assert _values(command, "--cache-type-k") == ["f16"]
     assert _values(command, "--cache-type-v") == ["f16"]
+    assert _values(command, "--cache-ram") == ["0"]
     assert _values(command, "--ctx-size") == ["4608"]
     assert _values(command, "--parallel") == ["3"]
     assert "--swa-full" not in command
@@ -160,8 +160,8 @@ def test_26b_fixed_vulkan_profile_uses_exact_artifact_and_no_drafter(tmp_path):
         "--alias": "puripuly-gemma-4-26b-a4b-q4",
         "--device": "Vulkan2",
         "--n-gpu-layers": "99",
-        "--n-cpu-moe": "22",
-        "--moe-cache-mib": "2132",
+        "--n-cpu-moe": "21",
+        "--moe-cache-mib": "2135",
         "--load-mode": "none",
         "--cache-ram": "0",
         "--fit": "off",
@@ -171,8 +171,8 @@ def test_26b_fixed_vulkan_profile_uses_exact_artifact_and_no_drafter(tmp_path):
         "--parallel": "3",
         "--batch-size": "512",
         "--ubatch-size": "512",
-        "--cache-type-k": "f16",
-        "--cache-type-v": "f16",
+        "--cache-type-k": "q8_0",
+        "--cache-type-v": "q8_0",
         "--flash-attn": "on",
         "--reasoning": "off",
         "--reasoning-budget": "0",

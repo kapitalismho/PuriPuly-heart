@@ -134,10 +134,13 @@ class FakeTransport:
     async def wait_until_ready(self, *, timeout_s: float) -> None:
         self.ready_calls.append(timeout_s)
 
-    async def wait_slot_idle(self, *, slot_id: int) -> None:
+    async def wait_slot_processing(self, *, slot_id: int) -> int | None:
         return None
 
-    async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+    async def wait_slot_idle(self, *, slot_id: int, task_id: int | None = None) -> None:
+        return None
+
+    async def prepare_prefix(self, *, system_prompt: str, slot_id: int, completion=None) -> None:
         if self.prefix_failure is not None:
             raise self.prefix_failure
         self.prefixes.append(system_prompt)
@@ -152,7 +155,7 @@ class FakeTransport:
         self.saves.append(filename)
         self.save_slots.append(slot_id)
 
-    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int):
+    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int, completion):
         self.translations.append((system_prompt, user_message))
         self.translation_slots.append(slot_id)
         return self.response
@@ -178,7 +181,7 @@ class HangingTransport(FakeTransport):
         super().__init__(base_url)
         self.translation_started = asyncio.Event()
 
-    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int):
+    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int, completion):
         self.translation_started.set()
         await asyncio.Event().wait()
 
@@ -189,7 +192,7 @@ class UncooperativeTranslationTransport(FakeTransport):
         self.translation_started = asyncio.Event()
         self.allow_finish = asyncio.Event()
 
-    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int):
+    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int, completion):
         self.translation_started.set()
         try:
             await asyncio.Event().wait()
@@ -204,7 +207,7 @@ class BlockingSecondPrefixTransport(FakeTransport):
         self.second_prefix_started = asyncio.Event()
         self.allow_second_prefix = asyncio.Event()
 
-    async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+    async def prepare_prefix(self, *, system_prompt: str, slot_id: int, completion=None) -> None:
         if self.prefixes:
             self.second_prefix_started.set()
             await self.allow_second_prefix.wait()
@@ -216,7 +219,7 @@ class DyingPrefixTransport(FakeTransport):
         super().__init__(base_url)
         self.process = process
 
-    async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+    async def prepare_prefix(self, *, system_prompt: str, slot_id: int, completion=None) -> None:
         await super().prepare_prefix(system_prompt=system_prompt, slot_id=slot_id)
         self.process.returncode = 1
 
@@ -603,7 +606,9 @@ async def test_cancel_exclusive_warmup_stops_process_without_finishing_load(
                 await finish_loading.wait()
             await super().wait_until_ready(timeout_s=timeout_s)
 
-        async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+        async def prepare_prefix(
+            self, *, system_prompt: str, slot_id: int, completion=None
+        ) -> None:
             if block_loading and phase == "prefix":
                 started.set()
                 await finish_loading.wait()
@@ -647,7 +652,9 @@ async def test_cancel_exclusive_prefix_retains_cleanup_failure_until_release_ret
     started = asyncio.Event()
 
     class LoadingTransport(FailOnceCloseTransport):
-        async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+        async def prepare_prefix(
+            self, *, system_prompt: str, slot_id: int, completion=None
+        ) -> None:
             started.set()
             await asyncio.Event().wait()
 
@@ -734,27 +741,6 @@ async def test_model_spec_change_restarts_runtime_without_mtp(tmp_path: Path) ->
     assert processes[0].terminated
     assert str(tmp_path / "models" / drafter_less_spec.model_filename) in commands[1]
     assert not any(item.startswith("--spec-") for item in commands[1])
-
-
-@pytest.mark.asyncio
-async def test_runtime_commit_change_rebuilds_prefix(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    owner, _commands, _processes, transports, _provision_calls, _logs = _runtime(tmp_path)
-    arguments = {
-        "backend": "cpu",
-        "source_language": "ko",
-        "target_language": "en",
-        "system_prompt": "translate",
-    }
-
-    first = await owner.prepare(**arguments)
-    monkeypatch.setattr(runtime_module, "LLAMA_CPP_COMMIT", "replacement-commit")
-    second = await owner.prepare(**arguments)
-
-    assert first.prefix_identity != second.prefix_identity
-    assert transports[0].prefixes == ["translate", "translate"]
 
 
 @pytest.mark.asyncio
@@ -949,10 +935,32 @@ async def test_failed_cleanup_retains_resources_for_retry(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("backend", ["cpu", "gpu"])
-async def test_prefix_cache_restore_skips_prefill_after_process_restart(
+@pytest.mark.parametrize(
+    "backend,spec",
+    [
+        pytest.param("cpu", e4b_gemma_spec(), id="e4b-cpu"),
+        pytest.param("gpu", e4b_gemma_spec(), id="e4b-vulkan"),
+        pytest.param("gpu", gemma_26b_spec(), id="26b-vulkan"),
+    ],
+)
+@pytest.mark.parametrize(
+    "legacy_field,legacy_value",
+    [
+        pytest.param(None, None, id="same-profile"),
+        pytest.param("LLAMA_CPP_BUILD", "b11537", id="old-build"),
+        pytest.param(
+            "LLAMA_CPP_COMMIT", "8e2d31e0eb658d0382d3106a61369dff81f0c080", id="old-commit"
+        ),
+        pytest.param("GEMMA_RUNTIME_PROFILE_VERSION", "managed-gemma-v2", id="old-profile"),
+    ],
+)
+async def test_prefix_cache_only_restores_a_matching_runtime_after_restart(
     tmp_path: Path,
-    backend: str,
+    monkeypatch: pytest.MonkeyPatch,
+    backend,
+    spec: GemmaModelSpec,
+    legacy_field: str | None,
+    legacy_value: str | None,
 ) -> None:
     from puripuly_heart.core.local_translation.prefix_cache import GemmaPrefixCache
 
@@ -969,31 +977,38 @@ async def test_prefix_cache_restore_skips_prefill_after_process_restart(
         transport_builder=transport_builder,
         prefix_cache=cache,
     )
-    first = await owner.prepare(
+    arguments = dict(
         backend=backend,
+        spec=spec,
         source_language="ko",
         target_language="en",
         system_prompt="translate",
     )
+    try:
+        with monkeypatch.context() as legacy:
+            if legacy_field is not None:
+                legacy.setattr(runtime_module, legacy_field, legacy_value)
+            first = await owner.prepare(**arguments)
+        filename = transports[0].saves[0]
+        (cache.cache_dir / filename).write_bytes(b"kv")
+        restore_hits.add(filename)
+        await owner.release()
 
-    assert transports[0].prefixes
-    assert transports[0].saves
-    filename = transports[0].saves[0]
-    (cache.cache_dir / filename).write_bytes(b"kv")
-    restore_hits.add(filename)
-    await owner.release()
-
-    second = await owner.prepare(
-        backend=backend,
-        source_language="ko",
-        target_language="en",
-        system_prompt="translate",
-    )
-
-    assert first.prefix_identity == second.prefix_identity
-    assert transports[-1].restores == [filename]
-    assert transports[-1].restore_slots == [0]
-    assert transports[-1].prefixes == []
+        second = await owner.prepare(**arguments)
+        if legacy_field is None:
+            assert first.prefix_identity == second.prefix_identity
+            assert transports[1].restores == [filename]
+            assert transports[1].restore_slots == [0]
+            assert transports[1].prefixes == []
+        else:
+            assert first.prefix_identity != second.prefix_identity
+            assert transports[1].restores == []
+            assert transports[1].prefixes == ["translate"]
+            assert transports[1].saves == [
+                cache.filename_for(second.prefix_identity, second.effective_backend)
+            ]
+    finally:
+        await owner.close()
 
 
 @pytest.mark.asyncio
@@ -1095,7 +1110,7 @@ class ControlledTransport(FakeTransport):
         self.settling = asyncio.Event()
         self.fail_prompt: str | None = None
 
-    async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+    async def prepare_prefix(self, *, system_prompt: str, slot_id: int, completion=None) -> None:
         assert slot_id not in self.active
         if system_prompt == self.fail_prompt:
             raise RuntimeError("prefix backend failure")
@@ -1109,7 +1124,7 @@ class ControlledTransport(FakeTransport):
         assert slot_id not in self.active
         await super().save_prefix(filename=filename, slot_id=slot_id)
 
-    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int):
+    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int, completion):
         assert slot_id not in self.active
         self.active[slot_id] = user_message
         self.peak_active = max(self.peak_active, len(self.active))
@@ -1121,7 +1136,7 @@ class ControlledTransport(FakeTransport):
         del self.active[slot_id]
         return ManagedGemmaResponse(user_message, self.response.metrics)
 
-    async def wait_slot_idle(self, *, slot_id: int) -> None:
+    async def wait_slot_idle(self, *, slot_id: int, task_id: int | None = None) -> None:
         self.settling.set()
         gate = self.settlements.get(slot_id)
         if gate is not None:
@@ -1392,20 +1407,28 @@ async def test_26b_prefix_failure_never_substitutes_cpu_or_e4b(tmp_path):
 @pytest.mark.parametrize(
     "version,returncode,valid",
     [
-        ("version: 0.6.0-dev (build 11537, commit 8e2d31e0e)", 0, True),
         (
-            "version: 0.6.0-dev (build 11537, commit 8e2d31e0eb658d0382d3106a61369dff81f0c080)",
+            "version: 1.1.0-dev (build 12774, commit 171527522)\r\n"
+            "built with Clang 22.1.8 for Windows x86_64\r\n",
             0,
             True,
         ),
-        ("version: 0.6.0-dev (build 10423, commit a94d563ed)", 0, False),
-        ("version: 0.6.0-dev (build 11537, commit a94d563ed)", 0, False),
-        ("version: 0.6.0-dev (build 11537, commit 8e2d31e0e)", 1, False),
+        (
+            "version: 1.1.0-dev (build 12774, commit 171527522610996f5f0acf12334e185156ca8f44)",
+            0,
+            True,
+        ),
+        ("version: 0.6.0-dev (build 11537, commit 8e2d31e0e)", 0, False),
+        ("version: 1.1.0-dev (build 12775, commit 171527522)", 0, False),
+        ("version: 1.1.0-dev (build 12774, commit a94d563ed)", 0, False),
+        ("version: 1.1.0-dev (build 12774, commit 17152752)", 0, False),
+        ("version: 1.1.0-dev (build 12774, commit 171527522-dirty)", 0, False),
+        ("version: 1.1.0-dev (build 12774, commit 171527522)", 1, False),
         ("unknown", 0, False),
-        ("version: build " + "9" * 5000 + ", commit 8e2d31e0e", 0, False),
+        ("version: 1.1.0-dev (build " + "9" * 5000 + ", commit 171527522)", 0, False),
     ],
 )
-async def test_executable_version_rejects_unpinned_build_or_commit(
+async def test_runtime_gate_rejects_unpinned_executable_without_fallback(
     tmp_path,
     monkeypatch,
     version,
@@ -1425,38 +1448,32 @@ async def test_executable_version_rejects_unpinned_build_or_commit(
         return process
 
     monkeypatch.setattr(runtime_module.asyncio, "create_subprocess_exec", execute)
-    executable = tmp_path / "override" / "llama-server.exe"
-    if valid:
-        await runtime_module.validate_gemma_runtime_version(executable)
-    else:
-        with pytest.raises(
-            ManagedGemmaRuntimeError, match="Incompatible llama.cpp executable"
-        ) as caught:
-            await runtime_module.validate_gemma_runtime_version(executable)
-        diagnostics = caught.value.failure_diagnostics
-        assert diagnostics.operation == "runtime_version"
-        assert diagnostics.fields["exit_code"] == returncode
-        assert str(executable) not in repr(diagnostics)
-    assert calls == [(str(executable), "--version")]
-
-
-@pytest.mark.asyncio
-async def test_incompatible_runtime_override_is_rejected_without_cpu_substitution(tmp_path):
-    owner, commands, _processes, _transports, _calls, _logs = _runtime(tmp_path)
-
-    async def reject(_executable):
-        raise runtime_module.ManagedGemmaRuntimeVersionError("Use b11537; remove override")
-
-    owner._version_validator = reject
-    with pytest.raises(ManagedGemmaRuntimeError, match="remove override"):
-        await owner.prepare(
-            backend="gpu",
-            source_language="ko",
-            target_language="en",
-            system_prompt="translate",
-        )
-    assert commands == []
-    assert owner.readiness is None
+    owner, commands, _processes, transports, _calls, _logs = _runtime(tmp_path)
+    owner._version_validator = runtime_module.validate_gemma_runtime_version
+    executable = tmp_path / "gpu" / "llama-server.exe"
+    arguments = dict(
+        backend="gpu", source_language="ko", target_language="en", system_prompt="translate"
+    )
+    try:
+        if valid:
+            readiness = await owner.prepare(**arguments)
+            assert readiness.effective_backend == "vulkan"
+        else:
+            with pytest.raises(
+                runtime_module.ManagedGemmaRuntimeVersionError,
+                match="Incompatible llama.cpp executable",
+            ) as caught:
+                await owner.prepare(**arguments)
+            diagnostics = caught.value.failure_diagnostics
+            assert diagnostics.operation == "runtime_version"
+            assert diagnostics.fields["exit_code"] == returncode
+            assert str(executable) not in repr(diagnostics)
+            assert commands == []
+            assert transports == []
+            assert owner.readiness is None
+        assert calls == [(str(executable), "--version")]
+    finally:
+        await owner.close()
 
 
 @pytest.mark.asyncio
@@ -1478,15 +1495,12 @@ async def test_missing_runtime_executable_fails_before_launch_with_distinct_erro
 
 
 @pytest.mark.asyncio
-async def test_prefix_identity_separates_effective_backend_and_fixed_profile(tmp_path, monkeypatch):
+async def test_prefix_identity_separates_effective_backends(tmp_path):
     owner, _commands, _processes, _transports, _calls, _logs = _runtime(tmp_path)
     arguments = dict(source_language="ko", target_language="en", system_prompt="translate")
     cpu = await owner.prepare(backend="cpu", **arguments)
     gpu = await owner.prepare(backend="gpu", **arguments)
     assert cpu.prefix_identity != gpu.prefix_identity
-    monkeypatch.setattr(runtime_module, "GEMMA_RUNTIME_PROFILE_VERSION", "replacement-profile")
-    upgraded = await owner.prepare(backend="gpu", **arguments)
-    assert upgraded.prefix_identity != gpu.prefix_identity
     await owner.close()
 
 
@@ -1568,7 +1582,7 @@ async def test_shutdown_drains_both_gpu_requests_and_rejects_waiting_manual_requ
 @pytest.mark.asyncio
 async def test_unobservable_failed_slot_is_not_reused_before_other_result_and_restart(tmp_path):
     class UnobservableTransport(ControlledTransport):
-        async def wait_slot_idle(self, *, slot_id: int) -> None:
+        async def wait_slot_idle(self, *, slot_id: int, task_id: int | None = None) -> None:
             self.settling.set()
             raise TimeoutError("slot state unavailable")
 
@@ -1618,7 +1632,7 @@ async def test_cancelled_prefix_drain_does_not_block_other_completed_result(tmp_
             self.prefix_started = asyncio.Event()
             self.finish_prefix = asyncio.Event()
 
-        async def prepare_prefix(self, *, system_prompt, slot_id):
+        async def prepare_prefix(self, *, system_prompt, slot_id, completion=None):
             if system_prompt == "blocked prefix":
                 self.prefix_started.set()
                 await self.finish_prefix.wait()

@@ -132,6 +132,7 @@ try {
 }
 
 $layoutPath = Join-Path $repoRoot "native\windows_host\artifact-layout.json"
+$llamaRelativeRoot = (Get-Content -LiteralPath $layoutPath -Raw -Encoding utf8 | ConvertFrom-Json).llama_runtime_root
 $inputSpecPath = Join-Path $repoRoot "native\windows_host\upstream-inputs.json"
 $spec = Get-Content -LiteralPath $inputSpecPath -Raw -Encoding utf8 | ConvertFrom-Json
 $overlayRoot = Join-Path $repoRoot "native\windows_host\template"
@@ -146,7 +147,7 @@ $pythonRuntimeRoot = Join-Path $BuildRoot "official-python-runtime"
 $requirementsPath = Join-Path $BuildRoot "requirements-native.txt"
 $requirementsExportPath = Join-Path $BuildRoot "requirements-export.txt"
 $soxrRoot = Join-Path $BuildRoot "soxr-release-inputs"
-$llamaRoot = Join-Path $BuildRoot "llama.cpp-b11537"
+$llamaRoot = Join-Path $BuildRoot (Split-Path -Leaf $llamaRelativeRoot)
 $llamaCache = Join-Path $BuildRoot "llama-cache"
 $artifactRoot = Join-Path $BuildRoot "artifact"
 $evidenceRoot = Join-Path $BuildRoot "evidence"
@@ -363,8 +364,10 @@ company = "salee"
         "-m", "puripuly_heart.release_evidence.managed_gemma_distribution", "prepare",
         "--repo-root", $repoRoot, "--cache-dir", $llamaCache, "--output-root", $llamaRoot
     ) -WorkingDirectory $repoRoot
-    Copy-Tree -Source $llamaRoot -Destination (Join-Path $artifactRoot "_runtime\llama.cpp-b11537")
-    Copy-Tree -Source (Join-Path $repoRoot "third_party\llama.cpp") -Destination (Join-Path $artifactRoot "third_party\llama.cpp")
+    Copy-Tree -Source $llamaRoot -Destination (Join-Path $artifactRoot $llamaRelativeRoot)
+    $llamaLicense = Join-Path $artifactRoot "third_party\llama.cpp"
+    New-Item -ItemType Directory -Path $llamaLicense -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repoRoot "third_party\llama.cpp\LICENSE") -Destination $llamaLicense
 
     Copy-Tree -Source (Join-Path $soxrRoot "source-bundle") -Destination (Join-Path $artifactRoot "third_party\soxr")
     Copy-Item -LiteralPath (Join-Path $soxrRoot "PuriPulyHeart-soxr-third-party-source-bundle.zip") -Destination (Join-Path $artifactRoot "third_party\soxr") -Force

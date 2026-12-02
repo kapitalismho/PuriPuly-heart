@@ -76,7 +76,11 @@ async def validate_gemma_runtime_version(executable: Path) -> None:
             ) from primary
         raise
     version = output.decode("utf-8", errors="replace")
-    match = re.search(r"\bbuild\s+([0-9]{1,9}),\s+commit\s+([0-9a-f]{9,40})\b", version)
+    match = re.search(
+        r"^version: \S+ \(build ([0-9]{1,9}), commit ([0-9a-f]{9,40})\)\r?$",
+        version,
+        re.MULTILINE,
+    )
     if (
         process.returncode != 0
         or match is None
@@ -128,12 +132,24 @@ class ManagedGemmaRuntimeProcess(Protocol):
     async def wait(self) -> int: ...
 
 
+@dataclass(slots=True)
+class ManagedGemmaCompletion:
+    retiring: bool = False
+    templating: bool = False
+    posting: bool = False
+    unconfirmed: bool = False
+
+
 class ManagedGemmaTransport(Protocol):
     async def wait_until_ready(self, *, timeout_s: float) -> None: ...
 
-    async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None: ...
+    async def prepare_prefix(
+        self, *, system_prompt: str, slot_id: int, completion: ManagedGemmaCompletion | None = None
+    ) -> None: ...
 
-    async def wait_slot_idle(self, *, slot_id: int) -> None: ...
+    async def wait_slot_processing(self, *, slot_id: int) -> int | None: ...
+
+    async def wait_slot_idle(self, *, slot_id: int, task_id: int | None = None) -> None: ...
 
     async def restore_prefix(self, *, filename: str, slot_id: int) -> bool: ...
 
@@ -146,6 +162,7 @@ class ManagedGemmaTransport(Protocol):
         user_message: str,
         slot_id: int,
         max_output_tokens: int | None = None,
+        completion: ManagedGemmaCompletion | None = None,
     ) -> ManagedGemmaResponse: ...
 
     async def close(self) -> None: ...
@@ -460,9 +477,7 @@ class ManagedGemmaRuntimeOwner:
             }
             if max_output_tokens is not None:
                 transport_kwargs["max_output_tokens"] = max_output_tokens
-            response = await self._await_server_work(
-                self._translate_settled(transport, transport_kwargs, slot_id)
-            )
+            response = await self._translate_settled(transport, transport_kwargs, slot_id)
             self._ensure_accepting()
             if generation != self._generation:
                 raise ManagedGemmaRuntimeError("managed Gemma result superseded by runtime change")
@@ -507,35 +522,55 @@ class ManagedGemmaRuntimeOwner:
             await self._wait_slot_change_locked()
 
     async def _await_server_work(
-        self, work: Awaitable[_ServerResult], *, abort_on_cancel: bool = False
+        self,
+        work: Awaitable[_ServerResult],
+        *,
+        abort_on_cancel: bool = False,
+        retire_on_cancel: (
+            Callable[[asyncio.Future[_ServerResult]], Awaitable[None] | None] | None
+        ) = None,
     ) -> _ServerResult:
         task = asyncio.ensure_future(work)
         self._server_tasks.add(task)
+        retirement: asyncio.Task[None] | None = None
         cancellation: asyncio.CancelledError | None = None
-        abort_requested = False
         try:
-            while not task.done():
-                try:
-                    await asyncio.shield(task)
-                except asyncio.CancelledError as exc:
-                    cancellation = exc
-                    if abort_on_cancel and not abort_requested and not task.done():
-                        abort_requested = True
-                        task.cancel()
-                except BaseException:
+            while True:
+                pending = retirement if retirement is not None and not retirement.done() else task
+                if pending.done():
                     break
+                try:
+                    await asyncio.shield(pending)
+                except asyncio.CancelledError as exc:
+                    if cancellation is None and not task.done():
+                        if abort_on_cancel:
+                            task.cancel()
+                        elif retire_on_cancel is not None:
+                            retire = retire_on_cancel(task)
+                            if retire is not None:
+                                retirement = asyncio.create_task(retire)
+                                self._server_tasks.add(retirement)
+                    cancellation = exc
+                except BaseException:
+                    pass
             if cancellation is not None:
-                if not task.cancelled():
-                    failure = task.exception()
-                    if failure is not None:
-                        raise BaseExceptionGroup(
-                            "managed Gemma preparation cancellation cleanup failed",
-                            [cancellation, failure],
-                        )
+                failures = [
+                    failure
+                    for future in (task, retirement)
+                    if future is not None
+                    and not future.cancelled()
+                    and (failure := future.exception()) is not None
+                ]
+                if failures:
+                    raise BaseExceptionGroup(
+                        "managed Gemma cancellation cleanup failed", [cancellation, *failures]
+                    )
                 raise cancellation
             return task.result()
         finally:
             self._server_tasks.discard(task)
+            if retirement is not None:
+                self._server_tasks.discard(retirement)
 
     async def _translate_settled(
         self,
@@ -543,9 +578,34 @@ class ManagedGemmaRuntimeOwner:
         arguments: dict[str, object],
         slot_id: int,
     ) -> ManagedGemmaResponse:
+        completion = ManagedGemmaCompletion()
+
+        def retire(task: asyncio.Future[ManagedGemmaResponse]) -> Awaitable[None] | None:
+            completion.retiring = True
+            if completion.templating:
+                task.cancel()
+            if completion.posting:
+                return self._retire_completion(transport, slot_id, completion, task)
+            return None
+
+        return await self._await_server_work(
+            self._run_translation(transport, arguments, slot_id, completion),
+            retire_on_cancel=retire,
+        )
+
+    async def _run_translation(
+        self,
+        transport: ManagedGemmaTransport,
+        arguments: dict[str, object],
+        slot_id: int,
+        completion: ManagedGemmaCompletion,
+    ) -> ManagedGemmaResponse:
         try:
-            return await transport.translate(**arguments)  # type: ignore[arg-type]
+            return await transport.translate(completion=completion, **arguments)  # type: ignore[arg-type]
         except Exception as primary:
+            if completion.unconfirmed:
+                self._unsettled = True
+                raise
             try:
                 await transport.wait_slot_idle(slot_id=slot_id)
             except Exception as cleanup:
@@ -554,6 +614,57 @@ class ManagedGemmaRuntimeOwner:
                 raise primary from cleanup
             self._slot_identities[slot_id] = None
             raise
+
+    async def _retire_completion(
+        self,
+        transport: ManagedGemmaTransport,
+        slot_id: int,
+        completion: ManagedGemmaCompletion,
+        work: asyncio.Future[ManagedGemmaResponse],
+    ) -> None:
+        process = self._process
+
+        def same_child() -> bool:
+            return (
+                process is not None
+                and process is self._process
+                and process.returncode is None
+                and transport is self._transport
+            )
+
+        if work.done() or not completion.posting or not same_child():
+            return
+        observer = asyncio.current_task()
+        assert observer is not None
+
+        def stop_observing(_work: asyncio.Future[ManagedGemmaResponse]) -> None:
+            observer.cancel()
+
+        work.add_done_callback(stop_observing)
+        try:
+            task_id = await transport.wait_slot_processing(slot_id=slot_id)
+        except asyncio.CancelledError:
+            if work.done():
+                return
+            raise
+        except Exception as exc:
+            if same_child():
+                self._record_failure(exc, operation="slot_retirement_probe")
+            return
+        finally:
+            work.remove_done_callback(stop_observing)
+        if task_id is None or work.done() or not completion.posting or not same_child():
+            return
+
+        work.cancel()
+        await asyncio.wait((work,))
+        if same_child():
+            try:
+                await transport.wait_slot_idle(slot_id=slot_id, task_id=task_id)
+            except Exception as exc:
+                if same_child():
+                    self._unsettled = True
+                    self._record_failure(exc, operation="slot_cleanup")
 
     def _register_operation(self) -> asyncio.Task[object]:
         if self._closed:
@@ -606,18 +717,17 @@ class ManagedGemmaRuntimeOwner:
             await self._condition.wait_for(lambda: not self._transitioning)
             self._ensure_accepting()
             process_alive = self._process is not None and self._process.returncode is None
-            runtime_changed = (
+            invalidate_results = (
                 not process_alive
                 or self._requested_backend != backend
                 or self._requested_vulkan_device != requested_vulkan_device
                 or self._active_spec != resolved_spec
                 or self._install_dir != install_dir
-                or self._unsettled
             )
-            if runtime_changed:
+            if invalidate_results or self._unsettled:
                 require_translation_preparation_allowed()
                 self._transitioning = True
-                if not self._unsettled:
+                if invalidate_results:
                     self._generation += 1
                 self._readiness = None
                 self._recoveries.clear()
@@ -806,10 +916,14 @@ class ManagedGemmaRuntimeOwner:
         slot_id: int,
         prompt: str,
     ) -> None:
+        completion: ManagedGemmaCompletion | None = None
         try:
             restored = await self._restore_prefix_locked(transport, identity, slot_id)
             if not restored:
-                await transport.prepare_prefix(system_prompt=prompt, slot_id=slot_id)
+                completion = ManagedGemmaCompletion()
+                await transport.prepare_prefix(
+                    system_prompt=prompt, slot_id=slot_id, completion=completion
+                )
                 self._ensure_process_alive()
                 await self._save_prefix_locked(transport, identity, slot_id)
         except asyncio.CancelledError:
@@ -818,6 +932,9 @@ class ManagedGemmaRuntimeOwner:
                 await self._stop_locked()
             raise
         except Exception as primary:
+            if completion is not None and completion.unconfirmed:
+                self._unsettled = True
+                raise
             try:
                 await transport.wait_slot_idle(slot_id=slot_id)
             except Exception as cleanup:

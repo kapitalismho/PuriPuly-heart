@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import hashlib
 import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import zipfile
 from dataclasses import dataclass
@@ -16,9 +17,13 @@ from puripuly_heart.core.local_translation.runtime_profile import (
     LLAMA_CPP_BUILD,
     LLAMA_CPP_COMMIT,
     LLAMA_CPP_CPU_ARCHIVE,
+    LLAMA_CPP_CPU_ARCHIVE_SHA256,
+    LLAMA_CPP_CPU_ARCHIVE_SIZE,
     LLAMA_CPP_RUNTIME_DIRNAME,
     LLAMA_CPP_SOURCE_RELATIVE_DIR,
     LLAMA_CPP_VULKAN_ARCHIVE,
+    LLAMA_CPP_VULKAN_ARCHIVE_SHA256,
+    LLAMA_CPP_VULKAN_ARCHIVE_SIZE,
 )
 from puripuly_heart.core.network_clients import external_client
 
@@ -27,7 +32,8 @@ RELEASE_URL = f"https://github.com/ggml-org/llama.cpp/releases/tag/{LLAMA_CPP_BU
 DOWNLOAD_BASE_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_CPP_BUILD}"
 PACKAGED_RUNTIME_RELATIVE_DIR = Path("_runtime") / LLAMA_CPP_RUNTIME_DIRNAME
 PROVENANCE_RELATIVE_DIR = Path("third_party") / "llama.cpp"
-PROVENANCE_FILENAMES = ("LICENSE", "README.md")
+PROVENANCE_FILENAMES = ("LICENSE",)
+NOTICE_RELATIVE_PATH = Path("puripuly_heart") / "data" / "THIRD_PARTY_NOTICES.txt"
 KNOWN_MODEL_FILENAMES = {
     "gemma-4-e4b-it-qat-ud-q4_k_xl.gguf",
     "mtp-gemma-4-e4b-it.gguf",
@@ -58,33 +64,66 @@ FIXED_RUNTIME_FILES = COMMON_REQUIRED_FILES - {"ggml-cpu-x64.dll"}
 class ArchiveContract:
     backend: str
     filename: str
+    size_bytes: int
+    sha256: str
     required_files: frozenset[str]
 
     @property
     def url(self) -> str:
         return f"{DOWNLOAD_BASE_URL}/{self.filename}"
 
+    def identity(self) -> dict[str, int | str]:
+        return {
+            "filename": self.filename,
+            "url": self.url,
+            "size_bytes": self.size_bytes,
+            "sha256": self.sha256,
+        }
+
 
 ARCHIVES = (
     ArchiveContract(
         backend="cpu",
         filename=LLAMA_CPP_CPU_ARCHIVE,
+        size_bytes=LLAMA_CPP_CPU_ARCHIVE_SIZE,
+        sha256=LLAMA_CPP_CPU_ARCHIVE_SHA256,
         required_files=frozenset(COMMON_REQUIRED_FILES),
     ),
     ArchiveContract(
         backend="vulkan",
         filename=LLAMA_CPP_VULKAN_ARCHIVE,
+        size_bytes=LLAMA_CPP_VULKAN_ARCHIVE_SIZE,
+        sha256=LLAMA_CPP_VULKAN_ARCHIVE_SHA256,
         required_files=frozenset(COMMON_REQUIRED_FILES | {"ggml-vulkan.dll"}),
     ),
 )
 
 
+def _validate_archive_size(path: Path, size_bytes: int, contract: ArchiveContract) -> None:
+    if size_bytes != contract.size_bytes:
+        raise RuntimeError(
+            f"llama.cpp archive size mismatch for {path}: "
+            f"expected {contract.size_bytes}, found {size_bytes}"
+        )
+
+
+def _validate_archive_hash(path: Path, sha256: str, contract: ArchiveContract) -> None:
+    if sha256 != contract.sha256:
+        raise RuntimeError(f"llama.cpp archive SHA-256 mismatch for {path}")
+
+
 def _download(contract: ArchiveContract, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.is_file():
+        with destination.open("rb") as cached:
+            _validate_archive_size(destination, os.fstat(cached.fileno()).st_size, contract)
+            _validate_archive_hash(
+                destination, hashlib.file_digest(cached, "sha256").hexdigest(), contract
+            )
         return
     partial = destination.with_name(f"{destination.name}.partial")
     partial.unlink(missing_ok=True)
+    digest = hashlib.sha256()
     try:
         with (
             external_client(follow_redirects=True, timeout=None) as client,
@@ -96,6 +135,9 @@ def _download(contract: ArchiveContract, destination: Path) -> None:
             response.raise_for_status()
             for chunk in response.iter_bytes(chunk_size=1024 * 1024):
                 output.write(chunk)
+                digest.update(chunk)
+            _validate_archive_size(destination, output.tell(), contract)
+            _validate_archive_hash(destination, digest.hexdigest(), contract)
             output.flush()
             os.fsync(output.fileno())
         os.replace(partial, destination)
@@ -191,10 +233,7 @@ def _validate_manifest_identity(manifest: dict[str, object]) -> dict[str, dict[s
         entry = archives.get(backend)
         if not isinstance(entry, dict):
             raise RuntimeError(f"invalid {backend} llama.cpp runtime manifest entry")
-        expected_identity = {
-            "filename": contract.filename,
-            "url": contract.url,
-        }
+        expected_identity = contract.identity()
         if {key: entry.get(key) for key in expected_identity} != expected_identity:
             raise RuntimeError(f"{backend} llama.cpp archive identity mismatch")
         files = entry.get("files")
@@ -271,9 +310,19 @@ def _validate_packaged_provenance(provenance_root: Path) -> None:
         _read_provenance_text(provenance_root / name, label=f"llama.cpp {name}")
 
 
+def _validate_release_notice(path: Path) -> None:
+    notice = _read_provenance_text(path, label="third-party notices")
+    pins = [RELEASE_URL, LLAMA_CPP_COMMIT]
+    for contract in ARCHIVES:
+        pins.extend((contract.filename, str(contract.size_bytes), contract.sha256))
+    if any(pin not in notice for pin in pins):
+        raise RuntimeError(f"third-party notices lack the pinned llama.cpp distribution: {path}")
+
+
 def _validate_provenance(repo_root: Path) -> list[str]:
     provenance_root = repo_root / PROVENANCE_RELATIVE_DIR
     _validate_packaged_provenance(provenance_root)
+    _validate_release_notice(repo_root / "src" / NOTICE_RELATIVE_PATH)
     return list(PROVENANCE_FILENAMES)
 
 
@@ -303,11 +352,7 @@ def prepare_runtime(repo_root: Path, cache_dir: Path, output_root: Path) -> dict
                 temporary_root / contract.backend,
                 contract,
             )
-            archive_manifest[contract.backend] = {
-                "filename": contract.filename,
-                "url": contract.url,
-                "files": records,
-            }
+            archive_manifest[contract.backend] = {**contract.identity(), "files": records}
         manifest: dict[str, object] = {
             "schema": MANIFEST_SCHEMA,
             "release": {
@@ -340,12 +385,30 @@ def validate_runtime_root(runtime_root: Path) -> dict[str, object]:
     return _validate_runtime_tree(runtime_root / "manifest.json", runtime_root)
 
 
+async def _verify_packaged_runtime_versions(runtime_root: Path, backends: Sequence[str]) -> None:
+    from puripuly_heart.core.local_translation.runtime import (
+        ManagedGemmaRuntimeVersionError,
+        validate_gemma_runtime_version,
+    )
+
+    for backend in backends:
+        executable = runtime_root / backend / "llama-server.exe"
+        try:
+            await validate_gemma_runtime_version(executable)
+        except (ManagedGemmaRuntimeVersionError, OSError, ExceptionGroup) as exc:
+            raise RuntimeError(
+                f"{backend} packaged llama.cpp server version check failed "
+                f"({type(exc).__name__}): {exc}"
+            ) from exc
+
+
 def verify_package(package_root: Path, *, launch: bool = False) -> dict[str, object]:
     package_root = package_root.resolve()
     runtime_root = package_root / PACKAGED_RUNTIME_RELATIVE_DIR
     manifest = _validate_runtime_tree(runtime_root / "manifest.json", runtime_root)
     provenance_root = package_root / PROVENANCE_RELATIVE_DIR
     _validate_packaged_provenance(provenance_root)
+    _validate_release_notice(package_root / "app" / NOTICE_RELATIVE_PATH)
     forbidden = [
         path.relative_to(package_root).as_posix()
         for path in package_root.rglob("*")
@@ -353,36 +416,16 @@ def verify_package(package_root: Path, *, launch: bool = False) -> dict[str, obj
     ]
     if forbidden:
         raise RuntimeError(f"managed Gemma model artifacts found in package: {sorted(forbidden)}")
-    launched_backends: list[str] = []
+    backends = sorted(manifest["archives"])
     if launch:
-        for backend in sorted(manifest["archives"]):
-            executable = runtime_root / backend / "llama-server.exe"
-            completed = subprocess.run(
-                [str(executable), "--version"],
-                cwd=executable.parent,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-            output = f"{completed.stdout}\n{completed.stderr}"
-            if completed.returncode != 0:
-                raise RuntimeError(
-                    f"{backend} packaged llama.cpp server failed with exit code "
-                    f"{completed.returncode}: {output.strip()}"
-                )
-            if re.search(rf"\bbuild {LLAMA_CPP_BUILD.removeprefix('b')}\b", output) is None:
-                raise RuntimeError(f"{backend} packaged llama.cpp server build identity mismatch")
-            if re.search(rf"\bcommit {LLAMA_CPP_COMMIT[:9]}\b", output) is None:
-                raise RuntimeError(f"{backend} packaged llama.cpp server commit identity mismatch")
-            launched_backends.append(backend)
+        asyncio.run(_verify_packaged_runtime_versions(runtime_root, backends))
     return {
         "schema": MANIFEST_SCHEMA,
         "package_root": str(package_root),
         "build": LLAMA_CPP_BUILD,
         "commit": LLAMA_CPP_COMMIT,
-        "backends": sorted(manifest["archives"]),
-        "launched_backends": launched_backends,
+        "backends": backends,
+        "launched_backends": backends if launch else [],
         "model_artifacts": [],
     }
 
