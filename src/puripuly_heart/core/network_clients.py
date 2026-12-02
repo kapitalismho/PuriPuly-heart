@@ -5,6 +5,8 @@ from typing import Any
 
 import httpx
 from websockets.asyncio.client import connect
+from websockets.exceptions import SecurityError
+from websockets.uri import parse_uri
 
 from puripuly_heart import __version__
 
@@ -205,12 +207,29 @@ def external_client(
 
 
 class _PolicyWebSocketConnect(connect):
-    def __init__(self, url: str, tls: TLSSelection, policy: ProxyPolicy, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        url: str,
+        tls: TLSSelection,
+        policy: ProxyPolicy,
+        *,
+        same_origin_only: bool,
+        **kwargs: Any,
+    ) -> None:
         self.tls = tls
         self.policy = policy
         self.route = policy.route(url)
+        self.same_origin_only = same_origin_only
         kwargs["proxy"] = self.route.url
         super().__init__(url, **kwargs)
+
+    def process_redirect(self, exc: Exception) -> Exception | str:
+        redirected = super().process_redirect(exc)
+        if self.same_origin_only and isinstance(redirected, str):
+            old, new = parse_uri(self.uri), parse_uri(redirected)
+            if (old.secure, old.host, old.port) != (new.secure, new.host, new.port):
+                return SecurityError("cross-origin WebSocket redirect refused")
+        return redirected
 
     async def open_tcp_connection(self) -> Any:
         self.route = self.policy.route(self.uri)
@@ -225,9 +244,11 @@ class _PolicyWebSocketConnect(connect):
 
 
 class ExternalWebSocketConnect:
-    def __init__(self, url: str, **kwargs: Any) -> None:
+    def __init__(self, url: str, *, same_origin_only: bool = False, **kwargs: Any) -> None:
         self.tls = select_tls()
-        self.connect = _PolicyWebSocketConnect(url, self.tls, ProxyPolicy(), **kwargs)
+        self.connect = _PolicyWebSocketConnect(
+            url, self.tls, ProxyPolicy(), same_origin_only=same_origin_only, **kwargs
+        )
 
     async def _open(self) -> Any:
         try:

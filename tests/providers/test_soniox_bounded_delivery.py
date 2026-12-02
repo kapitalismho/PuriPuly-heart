@@ -909,7 +909,6 @@ async def transport_failure_scenario(operation, *, cancel=None, channel="peer"):
             work = asyncio.create_task(engine.handle_owned_vad_event(end))
         elif operation == "ping":
             session.keepalive_interval_s = 0.01
-            session._reconnect_ready.set()
             session._keepalive_task = asyncio.create_task(session._ping_loop())
         else:
             await session.send_audio(b"controlled transport write")
@@ -1252,7 +1251,6 @@ async def fin_failure_race_scenario(winner, *, cancel=None):
                 assert session._scoped_provenance[-1].barrier == "manual_finalize"
             socket.send = fail_send
             session.keepalive_interval_s = 0.01
-            session._reconnect_ready.set()
             session._keepalive_task = asyncio.create_task(session._ping_loop())
             await wait_until(lambda: session._failure_terminal is not None)
             assert not session._keepalive_task.done()

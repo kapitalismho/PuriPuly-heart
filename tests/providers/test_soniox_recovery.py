@@ -5,6 +5,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from http import HTTPStatus
 
 import pytest
 from websockets.asyncio.client import ClientConnection
@@ -13,6 +14,7 @@ from websockets.exceptions import ConnectionClosed
 
 from puripuly_heart.core.audio.ownership import PeerAudioSegmentLedger
 from puripuly_heart.core.stt.backend import (
+    PermanentSTTScopedSessionError,
     STTProviderEpochEnded,
     STTProviderTurnTerminal,
     STTScopedWriteFailure,
@@ -20,6 +22,11 @@ from puripuly_heart.core.stt.backend import (
 )
 from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine
 from puripuly_heart.providers.stt import soniox
+from tests.core.test_external_network import certificates as certificates
+from tests.core.test_external_network import (
+    isolated_network_environment as isolated_network_environment,
+)
+from tests.core.test_external_network import loopback_websocket_server
 from tests.core.test_stt_scoped_engine import segment_events, settings, wait_until
 from tests.providers.test_soniox_reuse import _next, _request, _seal
 
@@ -28,12 +35,16 @@ _FIN = {"text": "<fin>", "is_final": True}
 
 
 @asynccontextmanager
-async def _server(handler, *, ping_interval=1.0) -> AsyncIterator[soniox.SonioxRealtimeSTTBackend]:
+async def _server(
+    handler, *, ping_interval=1.0, process_request=None
+) -> AsyncIterator[soniox.SonioxRealtimeSTTBackend]:
     async def route(connection):
         assert connection.request.headers["Authorization"] == f"Bearer {_KEY}"
         await handler(connection, endpoint)
 
-    async with serve(route, "127.0.0.1", 0, ping_interval=None) as server:
+    async with serve(
+        route, "127.0.0.1", 0, ping_interval=None, process_request=process_request
+    ) as server:
         port = server.sockets[0].getsockname()[1]
         endpoint = f"ws://127.0.0.1:{port}"
         yield soniox.SonioxRealtimeSTTBackend(
@@ -266,6 +277,8 @@ async def test_lost_finalize_retries_attempt_then_recovers_with_rotating_token(a
     ("interruption", "attempt_count", "outcome", "reason"),
     [
         ("expired", 1, "failed", "soniox_reconnect_refused"),
+        ("404", 1, "failed", "soniox_reconnect_refused"),
+        ("410", 1, "failed", "soniox_reconnect_refused"),
         ("silence", 2, "failed", "soniox_reconnect_timeout"),
         ("replacement", 1, "cancelled", "provider_replaced"),
         ("flap", 2, "failed", "soniox_reconnect_exhausted"),
@@ -283,6 +296,15 @@ async def test_soniox_engine_settles_native_failure_before_fresh_recognition(
     release_reply = asyncio.Event()
     original_audio = []
     fresh_audio = []
+    http_refusals = []
+
+    def process_request(ws, request):
+        if interruption in {"404", "410"} and request.path.startswith("/resume"):
+            status = HTTPStatus(int(interruption))
+            http_refusals.append(status.value)
+            settling.set()
+            return ws.respond(status, "Controlled missing resume route")
+        return None
 
     async def handler(ws, endpoint):
         sockets.append(ws)
@@ -320,7 +342,7 @@ async def test_soniox_engine_settles_native_failure_before_fresh_recognition(
         await _result(ws, 1, _token("fresh phrase", 0, 210, "7"), _FIN)
         await ws.wait_closed()
 
-    async with _server(handler) as backend:
+    async with _server(handler, process_request=process_request) as backend:
 
         async def factory(_settings, epoch):
             return await backend.open_session(
@@ -361,6 +383,8 @@ async def test_soniox_engine_settles_native_failure_before_fresh_recognition(
                 ("final", "fresh phrase"),
             ]
             assert terminals[0].failure_reason == reason
+            if http_refusals:
+                assert terminals[0].failure_diagnostics.status_code == http_refusals[0]
             assert (
                 terminals[0].identity.provider_epoch_id != terminals[1].identity.provider_epoch_id
             )
@@ -371,8 +395,8 @@ async def test_soniox_engine_settles_native_failure_before_fresh_recognition(
                 ending.cancel()
                 await asyncio.gather(ending, return_exceptions=True)
             await engine.close()
-    assert len(requests) == attempt_count
-    assert [frame["last_seq"] for frame in requests] == [0] * attempt_count
+    assert len(requests) + len(http_refusals) == attempt_count
+    assert all(frame["last_seq"] == 0 for frame in requests)
     original_pcm, fresh_pcm = b"".join(original_audio), b"".join(fresh_audio)
     assert len(original_pcm) == len(fresh_pcm) > 0
     assert all(
@@ -538,7 +562,7 @@ async def test_failed_audio_receipt_waits_for_physical_replay(monkeypatch):
         )
         work = None
         try:
-            await asyncio.wait_for(session._reconnect_ready.wait(), timeout=1)
+            await wait_until(lambda: session._reconnect_token is not None)
             request = _request(1)
             await session.begin_turn(request)
             work = asyncio.create_task(_send_audio(session, request, b"not-written", 1))
@@ -593,54 +617,85 @@ async def test_stream_replaced_notification_does_not_reconnect_or_publish_later_
 
 
 @pytest.mark.asyncio
-async def test_consumer_backpressure_does_not_mistake_queued_pong_for_connection_loss(monkeypatch):
+@pytest.mark.parametrize("pong_received", [True, False], ids=["pong-queued", "pong-missing"])
+async def test_stalled_projection_handles_pong_or_recovers_without_losing_the_response(
+    monkeypatch, pong_received
+):
     blocked = asyncio.Event()
     drain = asyncio.Event()
-    pong_queued = asyncio.Event()
+    pong_sent = asyncio.Event()
+    resumed = asyncio.Event()
     sockets = []
-    handle = soniox._SonioxSession._handle_message
+    emit = soniox._SonioxSession._emit_scoped_token
 
-    async def block_result(session, message):
-        if json.loads(message).get("seq") == 1:
+    async def block_result(session, final_token, *args, **kwargs):
+        if final_token.text == "backpressured":
             blocked.set()
             await drain.wait()
-        await handle(session, message)
+        return await emit(session, final_token, *args, **kwargs)
 
     async def handler(ws, endpoint):
         sockets.append(ws)
-        await _start(ws, endpoint)
-        await _result(ws, 1, _token("backpressured result", 0, 130, "3"))
-        async for frame in ws:
-            if frame == "":
-                return
-            payload = json.loads(frame)
-            if payload["type"] == "ping":
-                await ws.send(json.dumps({"type": "pong", "id": payload["id"]}))
-                pong_queued.set()
-            elif payload["type"] == "finalize":
-                await _result(ws, 2, _FIN)
+        if ws.request.path != "/":
+            assert not pong_received
+            assert json.loads(await ws.recv()) == {
+                "type": "reconnect",
+                "reconnect_token": "original",
+                "last_seq": 1,
+            }
+            await _resumed(ws, 1, token="new")
+            await _result(ws, 2, _token(" queued", 130, 210, "3"))
+            resumed.set()
+            assert await _request_frame(ws) == {"type": "finalize"}
+            await _result(ws, 3, _FIN)
+            await ws.wait_closed()
+            return
 
-    monkeypatch.setattr(soniox._SonioxSession, "_handle_message", block_result)
-    async with _server(handler, ping_interval=0.08) as backend:
+        await _start(ws, endpoint)
+        assert await _request_frame(ws) == b"speech"
+        await _result(ws, 1, _token("backpressured", 0, 130, "3"))
+        try:
+            async for frame in ws:
+                if frame == "":
+                    return
+                payload = json.loads(frame)
+                if payload["type"] == "ping":
+                    if not pong_sent.is_set():
+                        await _result(ws, 2, _token(" queued", 130, 210, "3"))
+                        pong_sent.set()
+                    if pong_received:
+                        await ws.send(json.dumps({"type": "pong", "id": payload["id"]}))
+                elif payload["type"] == "finalize":
+                    await _result(ws, 3, _FIN)
+        except ConnectionClosed:
+            pass
+
+    monkeypatch.setattr(soniox._SonioxSession, "_emit_scoped_token", block_result)
+    async with _server(handler, ping_interval=0.10) as backend:
         session = await backend.open_session(
             projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch-1")
         )
         try:
             request = _request(1)
             await session.begin_turn(request)
+            await _send_audio(session, request, b"speech", 1)
             await asyncio.wait_for(blocked.wait(), timeout=1)
-            await asyncio.wait_for(pong_queued.wait(), timeout=1)
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(sockets[0].wait_closed(), timeout=0.20)
+            await asyncio.wait_for(pong_sent.wait(), timeout=1)
+            if pong_received:
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(sockets[0].wait_closed(), timeout=0.30)
+            else:
+                await asyncio.wait_for(resumed.wait(), timeout=1)
+            assert not drain.is_set()
             drain.set()
             await _seal(session, request)
-            assert (await _next(session)).text == "backpressured result"
+            assert [(await _next(session)).text for _ in range(2)] == ["backpressured", " queued"]
             terminal = await _next(session)
-            assert (terminal.identity, terminal.text) == (request.identity, "backpressured result")
+            assert (terminal.identity, terminal.text) == (request.identity, "backpressured queued")
         finally:
             drain.set()
             await session.close()
-    assert len(sockets) == 1
+    assert [ws.close_code for ws in sockets] == ([1000] if pong_received else [4000, 1000])
 
 
 @pytest.mark.asyncio
@@ -693,3 +748,277 @@ async def test_stop_retains_socket_acquired_after_dial_cancellation(monkeypatch)
             await asyncio.wait_for(session.close(), timeout=1)
     assert resume_close_codes == [4000]
     assert resume_frames == []
+
+
+@pytest.mark.asyncio
+async def test_unsequenced_stream_stays_live_during_audio_and_silence_without_replay_limits():
+    heartbeat_during_audio = asyncio.Event()
+    heartbeat_after_final = asyncio.Event()
+    audio_counts = [0]
+    sockets = []
+
+    async def handler(ws, _endpoint):
+        sockets.append(ws)
+        config = json.loads(await ws.recv())
+        assert config["enable_reconnect"] is True
+        async for frame in ws:
+            if isinstance(frame, bytes):
+                audio_counts[-1] += 1
+                if audio_counts == [1]:
+                    await ws.send(json.dumps({"tokens": [_token("first", 0, 80, "1")]}))
+                continue
+            if frame == "":
+                return
+            data = json.loads(frame)
+            if data["type"] == "ping":
+                if audio_counts == [1]:
+                    heartbeat_during_audio.set()
+                if len(audio_counts) == 2:
+                    heartbeat_after_final.set()
+                await ws.send(json.dumps({"type": "pong", "id": data["id"]}))
+            else:
+                assert data["type"] == "finalize"
+                tokens = [_FIN] if len(audio_counts) == 1 else [_token("fresh", 80, 150, "1"), _FIN]
+                await ws.send(json.dumps({"tokens": tokens}))
+                audio_counts.append(0)
+
+    async with _server(handler, ping_interval=0.08) as backend:
+        session = await backend.open_session(
+            projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch-1")
+        )
+        try:
+            first = _request(1)
+            await session.begin_turn(first)
+            await _send_audio(session, first, b"first", 1)
+            assert (await _next(session)).text == "first"
+            await asyncio.wait_for(heartbeat_during_audio.wait(), timeout=1)
+            for request in range(2, 521):
+                await _send_audio(session, first, b"pcm", request)
+            await _seal(session, first)
+            terminal = await _next(session)
+            assert (terminal.identity, terminal.text) == (first.identity, "first")
+            await asyncio.wait_for(heartbeat_after_final.wait(), timeout=1)
+            second = _request(2)
+            await session.begin_turn(second)
+            await _send_audio(session, second, b"fresh-pcm", 1)
+            await _seal(session, second)
+            assert (await _next(session)).text == "fresh"
+            terminal = await _next(session)
+            assert (terminal.identity, terminal.text) == (second.identity, "fresh")
+        finally:
+            await session.close()
+    assert audio_counts == [520, 1, 0]
+    assert [ws.close_code for ws in sockets] == [1000]
+
+
+@pytest.mark.asyncio
+async def test_stop_during_confirmed_takeover_ends_stream_with_normal_close(monkeypatch):
+    replay_held = asyncio.Event()
+    old_closed = asyncio.Event()
+    arrivals = []
+    close_codes = []
+    send = ClientConnection.send
+
+    async def hold_replay(connection, message, **kwargs):
+        if connection.request.path.startswith("/resume") and message == b"second":
+            replay_held.set()
+            await asyncio.Future()
+        await send(connection, message, **kwargs)
+
+    async def handler(ws, endpoint):
+        if ws.request.path == "/":
+            await _start(ws, endpoint)
+            assert await _request_frame(ws) == b"first"
+            assert await _request_frame(ws) == b"second"
+            await old_closed.wait()
+            await ws.close(code=1012)
+            return
+        assert json.loads(await ws.recv())["type"] == "reconnect"
+        await _resumed(ws, 0, token="new")
+        async for frame in ws:
+            arrivals.append(frame)
+        close_codes.append(ws.close_code)
+
+    monkeypatch.setattr(ClientConnection, "send", hold_replay)
+    async with _server(handler) as backend:
+        session = await backend.open_session(
+            projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch-1")
+        )
+        try:
+            request = _request(1)
+            await session.begin_turn(request)
+            await _send_audio(session, request, b"first", 1)
+            await _send_audio(session, request, b"second", 2)
+            old_closed.set()
+            await asyncio.wait_for(replay_held.wait(), timeout=1)
+            await session.stop()
+        finally:
+            old_closed.set()
+            await session.close()
+    assert arrivals == [b"first"]
+    assert close_codes == [1000]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN])
+async def test_resume_only_auth_rejection_still_retires_nonretryably(status):
+    denied = []
+
+    def process_request(ws, request):
+        if request.path.startswith("/resume"):
+            denied.append(request.path)
+            return ws.respond(status, "Controlled auth refusal")
+        return None
+
+    async def handler(ws, endpoint):
+        await _start(ws, endpoint)
+        assert await _request_frame(ws) == b"audio"
+        await ws.close(code=1012)
+
+    async with _server(handler, process_request=process_request) as backend:
+        session = await backend.open_session(
+            projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch-1")
+        )
+        try:
+            request = _request(1)
+            await session.begin_turn(request)
+            await _send_audio(session, request, b"audio", 1)
+            terminal = await _next(session)
+            assert terminal.failure_reason == "soniox_reconnect_refused"
+            assert terminal.failure_diagnostics.status_code == status
+            assert terminal.failure_diagnostics.category == "auth"
+            assert not terminal.failure_retryable
+        finally:
+            await session.close()
+    assert denied == ["/resume?opaque=fixture"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["start", "verify", "resume", "same-origin"])
+async def test_soniox_redirect_policy_at_verified_tls_boundary(certificates, monkeypatch, stage):
+    root, _, contexts = certificates
+    monkeypatch.setenv("SSL_CERT_FILE", str(root))
+    monkeypatch.setenv("NO_PROXY", "localhost")
+    options = {"ssl": contexts["valid"], "ping_interval": None}
+    target_upgrades = []
+    target_frames = []
+    redirects = []
+    primary = []
+
+    async def target(ws):
+        target_upgrades.append(ws.request.headers.get("Authorization"))
+        async for frame in ws:
+            target_frames.append(frame)
+
+    async def source(ws):
+        primary.append(ws.request.path)
+        assert ws.request.headers["Authorization"] == f"Bearer {_KEY}"
+        await _start(ws, endpoint)
+        if stage == "resume":
+            assert await _request_frame(ws) == b"possibly-accepted"
+            await ws.close(code=1012)
+        else:
+            assert await _request_frame(ws) == b"healthy"
+            await ws.wait_closed()
+
+    def process_request(ws, request):
+        is_resume = request.path.startswith("/resume")
+        if (is_resume and stage != "resume") or (not is_resume and request.path != "/redirect"):
+            return None
+        redirects.append(request.path)
+        response = ws.respond(HTTPStatus.TEMPORARY_REDIRECT, "Controlled redirect")
+        response.headers["Location"] = "/direct" if stage == "same-origin" else target_url
+        return response
+
+    async with loopback_websocket_server(target, **options) as sink:
+        target_url = f"wss://localhost:{sink.sockets[0].getsockname()[1]}/sink"
+        async with loopback_websocket_server(
+            source, process_request=process_request, **options
+        ) as server:
+            endpoint = f"wss://localhost:{server.sockets[0].getsockname()[1]}"
+            backend = soniox.SonioxRealtimeSTTBackend(
+                api_key=_KEY,
+                language_hints=(),
+                endpoint=endpoint if stage == "resume" else endpoint + "/redirect",
+            )
+            if stage == "start":
+                with pytest.raises(PermanentSTTScopedSessionError):
+                    await backend.open_session()
+            elif stage == "verify":
+                with pytest.raises(soniox.InvalidHandshake):
+                    await backend.verify_api_key(_KEY, endpoint=backend.endpoint)
+            else:
+                session = await backend.open_session(
+                    projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch-1")
+                )
+                try:
+                    request = _request(1)
+                    await session.begin_turn(request)
+                    payload = b"possibly-accepted" if stage == "resume" else b"healthy"
+                    await _send_audio(session, request, payload, 1)
+                    if stage == "resume":
+                        terminal = await _next(session)
+                        assert terminal.failure_reason == "soniox_protocol_ambiguity"
+                        assert not terminal.failure_retryable
+                finally:
+                    await session.close()
+            assert target_upgrades == target_frames == []
+
+            if stage == "start":
+                async with soniox.network_clients.external_websocket_connect(
+                    backend.endpoint, additional_headers={"Authorization": f"Bearer {_KEY}"}
+                ) as unrestricted:
+                    await unrestricted.send("control proves the target accepts verified TLS")
+                assert target_upgrades == [None]
+
+    expected_redirect = "/resume?opaque=fixture" if stage == "resume" else "/redirect"
+    assert redirects == [expected_redirect] * (2 if stage == "start" else 1)
+    assert primary == {"resume": ["/"], "same-origin": ["/direct"]}.get(stage, [])
+    assert target_frames == (
+        ["control proves the target accepts verified TLS"] if stage == "start" else []
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "limit"),
+    [("_MAX_DEFERRED_RESPONSES", 1), ("_MAX_DEFERRED_RESPONSE_BYTES", 210)],
+)
+async def test_pong_read_ahead_overflow_is_not_a_transport_reconnect(monkeypatch, name, limit):
+    monkeypatch.setattr(soniox, name, limit)
+    emit = soniox._SonioxSession._emit_scoped_token
+    sockets = []
+
+    async def hold(session, final_token, *args, **kwargs):
+        if final_token.text == "hold":
+            await asyncio.Future()
+        return await emit(session, final_token, *args, **kwargs)
+
+    async def handler(ws, endpoint):
+        sockets.append(ws)
+        assert ws.request.path == "/"
+        await _start(ws, endpoint)
+        assert await _request_frame(ws) == b"audio"
+        await _result(ws, 1, _token("hold", 0, 100, "1"))
+        ping = json.loads(await ws.recv())
+        await _result(ws, 2, _token("buffered", 100, 200, "1"))
+        await _result(ws, 3, _token("over limit", 200, 300, "1"))
+        await ws.send(json.dumps({"type": "pong", "id": ping["id"]}))
+        await ws.wait_closed()
+
+    monkeypatch.setattr(soniox._SonioxSession, "_emit_scoped_token", hold)
+    async with _server(handler, ping_interval=0.10) as backend:
+        session = await backend.open_session(
+            projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch-1")
+        )
+        try:
+            request = _request(1)
+            await session.begin_turn(request)
+            await _send_audio(session, request, b"audio", 1)
+            terminal, epoch = await _next(session), await _next(session)
+            assert terminal.failure_reason == "soniox_token_buffer_overflow"
+            assert terminal.failure_retryable
+            assert epoch.reason == terminal.failure_reason
+        finally:
+            await session.close()
+    assert [ws.close_code for ws in sockets] == [1000]

@@ -60,6 +60,9 @@ _SELECTIVE_PAUSE_MAX_MS = 7000
 _MAX_TURN_FINAL_TOKENS = 16384
 SONIOX_MAX_SESSION_AGE_S = 299.0 * 60.0
 _PING_INTERVAL_CAP_S = 1.0
+_PONG_READAHEAD_CAP_S = 0.25
+_MAX_DEFERRED_RESPONSES = 64
+_MAX_DEFERRED_RESPONSE_BYTES = 4 * 1024 * 1024
 _RECOVERY_TIMEOUT_S = 2.5
 _RECOVERY_ATTEMPT_TIMEOUT_S = 1.0
 _RECOVERY_ATTEMPTS = 2
@@ -330,6 +333,7 @@ class SonioxRealtimeSTTBackend(STTBackend):
                     additional_headers={"Authorization": f"Bearer {api_key}"},
                     ping_interval=None,
                     open_timeout=5,
+                    same_origin_only=True,
                 ) as ws:
                     config = {
                         "model": "stt-rt-v6",
@@ -438,16 +442,19 @@ class _SonioxSession(STTBackendSession):
     _temporary_socket: bool = field(init=False, default=False)
     _reconnect_url: str | None = field(init=False, default=None, repr=False)
     _reconnect_token: str | None = field(init=False, default=None, repr=False)
-    _reconnect_ready: asyncio.Event = field(init=False, default_factory=asyncio.Event, repr=False)
+    _unsequenced_stream: bool = field(init=False, default=False)
     _last_response_seq: int = field(init=False, default=0)
     _sent_request: int = field(init=False, default=0)
     _acked_request: int = field(init=False, default=0)
     _unacked: deque[str | bytes] = field(init=False, default_factory=deque, repr=False)
     _unacked_bytes: int = field(init=False, default=0)
     _pong: tuple[int, int, asyncio.Event] | None = field(init=False, default=None, repr=False)
-    _response_projected: asyncio.Event = field(
-        init=False, default_factory=asyncio.Event, repr=False
+    _recv_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock, repr=False)
+    _deferred_responses: deque[tuple[float, int, str | bytes | dict[str, Any]]] = field(
+        init=False, default_factory=deque, repr=False
     )
+    _deferred_response_bytes: int = field(init=False, default=0)
+    _terminal_queued: bool = field(init=False, default=False)
     _stream_ended: bool = field(init=False, default=False)
     _send_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock, repr=False)
     _stopped: bool = field(init=False, default=False)
@@ -471,7 +478,6 @@ class _SonioxSession(STTBackendSession):
     def __post_init__(self) -> None:
         self._event_projection = STTSessionEventProjection(self.projection)
         self._audio_q = asyncio.Queue(maxsize=258)
-        self._response_projected.set()
 
     async def _open_socket(self, url: str) -> Any:
         return await network_clients.external_websocket_connect(
@@ -480,6 +486,7 @@ class _SonioxSession(STTBackendSession):
             ping_interval=None,
             open_timeout=self.connect_timeout_s,
             close_timeout=0.4,
+            same_origin_only=True,
         )
 
     async def _close_socket(self) -> None:
@@ -591,7 +598,13 @@ class _SonioxSession(STTBackendSession):
     async def _try_recover(
         self, ws: Any, reason: str, exception: BaseException | None = None
     ) -> bool:
-        if self._stopped or self._stream_ended or self._event_projection.retired:
+        if (
+            self._stopped
+            or self._stream_ended
+            or self._terminal_queued
+            or isinstance(exception, _StreamFailure)
+            or self._event_projection.retired
+        ):
             return False
         if self._recovery_task is None:
             if ws is not self._ws:
@@ -637,7 +650,7 @@ class _SonioxSession(STTBackendSession):
                         code = _safe_code(exc.response.status_code, maximum=599)
                         if code not in _RETRYABLE_SERVER_ERRORS and code not in (502, 504):
                             raise _StreamFailure(
-                                "soniox_reconnect_refused", code=code, retryable=False
+                                "soniox_reconnect_refused", code=code, retryable=code in (404, 410)
                             ) from None
                     except OSError, ConnectionClosed:
                         continue
@@ -689,12 +702,12 @@ class _SonioxSession(STTBackendSession):
         ):
             raise ValueError("Invalid Soniox reconnect acknowledgment")
         self._reconnect_token = token
+        self._temporary_socket = False
         self._last_wire_response_at = time.monotonic()
         self._pong = None
         self._acknowledge(request)
         for payload in self._unacked:
             await ws.send(payload)
-        self._temporary_socket = False
 
     async def _write_request(self, payload: str | bytes) -> None:
         async with self._send_lock:
@@ -702,14 +715,15 @@ class _SonioxSession(STTBackendSession):
             ws = self._ws
             if self._stream_ended or ws is None:
                 raise RuntimeError("Soniox stream ended")
-            if (
-                len(self._unacked) >= _MAX_REPLAY_REQUESTS
-                or self._unacked_bytes + len(payload) > _MAX_REPLAY_BYTES
-            ):
-                raise _StreamFailure("soniox_replay_buffer_overflow")
-            self._sent_request += 1
-            self._unacked.append(payload)
-            self._unacked_bytes += len(payload)
+            if not self._unsequenced_stream:
+                if (
+                    len(self._unacked) >= _MAX_REPLAY_REQUESTS
+                    or self._unacked_bytes + len(payload) > _MAX_REPLAY_BYTES
+                ):
+                    raise _StreamFailure("soniox_replay_buffer_overflow")
+                self._sent_request += 1
+                self._unacked.append(payload)
+                self._unacked_bytes += len(payload)
             try:
                 await ws.send(payload)
             except Exception as exc:
@@ -784,7 +798,15 @@ class _SonioxSession(STTBackendSession):
                 if ws is None:
                     return
                 try:
-                    message = await ws.recv()
+                    async with self._recv_lock:
+                        if ws is not self._ws or self._recovery_task is not None:
+                            continue
+                        observed_at = None
+                        if self._deferred_responses:
+                            observed_at, size, message = self._deferred_responses.popleft()
+                            self._deferred_response_bytes -= size
+                        else:
+                            message = await ws.recv()
                 except Exception as exc:
                     if await self._try_recover(ws, "soniox_receive_failed", exc):
                         continue
@@ -798,12 +820,9 @@ class _SonioxSession(STTBackendSession):
                         continue
                     await self._scoped_transport_failure("soniox_connection_ended", orderly=True)
                     return
-                self._last_wire_response_at = time.monotonic()
-                self._response_projected.clear()
-                try:
-                    await self._handle_message(message)
-                finally:
-                    self._response_projected.set()
+                if observed_at is None:
+                    observed_at = self._last_wire_response_at = time.monotonic()
+                await self._handle_message(message, observed_at=observed_at)
                 await asyncio.sleep(0)
         except Exception as exc:
             await self._transport_failed("soniox_receive_failed", exc)
@@ -812,28 +831,20 @@ class _SonioxSession(STTBackendSession):
             self._put_event(None)
 
     async def _ping_loop(self) -> None:
-        try:
-            async with asyncio.timeout(self.connect_timeout_s):
-                await self._reconnect_ready.wait()
-        except TimeoutError:
-            if self._last_wire_response_at is None and not self._stream_ended and not self._stopped:
-                await self._transport_failed(
-                    "soniox_keepalive_failed", _StreamFailure("soniox_reconnect_offer_timeout")
-                )
-            return
         interval = min(self.keepalive_interval_s, _PING_INTERVAL_CAP_S)
         loop = asyncio.get_running_loop()
         due = loop.time() + interval
         ping_id = 0
         try:
-            while not self._stream_ended:
+            while not (self._stream_ended or self._terminal_queued or self._stopped):
                 await asyncio.sleep(max(0, due - loop.time()))
                 await self._await_recovery()
                 ws = self._ws
-                if ws is None or self._stream_ended:
+                if ws is None or self._stream_ended or self._terminal_queued or self._stopped:
                     return
                 ping_id += 1
                 due = loop.time() + interval
+                received = None
                 try:
                     async with asyncio.timeout_at(due):
                         async with self._send_lock:
@@ -842,27 +853,72 @@ class _SonioxSession(STTBackendSession):
                             received = asyncio.Event()
                             self._pong = (ping_id, self._sent_request, received)
                             await ws.send(json.dumps({"type": "ping", "id": ping_id}))
-                    while not received.is_set():
-                        try:
-                            async with asyncio.timeout_at(due):
-                                await received.wait()
-                        except TimeoutError:
-                            if self._response_projected.is_set():
-                                raise
-                            await self._response_projected.wait()
-                            due = loop.time() + interval
+                    try:
+                        startup = self._last_wire_response_at is None
+                        wait_until = loop.time() + self.connect_timeout_s if startup else due
+                        async with asyncio.timeout_at(wait_until):
+                            await received.wait()
+                    except TimeoutError:
+                        if received.is_set():
+                            continue
+                        if startup and self._last_wire_response_at is None:
+                            raise _StreamFailure("soniox_reconnect_offer_timeout") from None
+                        await self._read_ahead_for_pong(ws, received, interval)
                 except Exception as exc:
+                    if self._stopped or self._terminal_queued:
+                        return
+                    if isinstance(exc, TimeoutError) and received is not None and received.is_set():
+                        continue
                     if not await self._try_recover(ws, "soniox_keepalive_failed", exc):
                         raise
         except Exception as exc:
             await self._transport_failed("soniox_keepalive_failed", exc)
+
+    async def _read_ahead_for_pong(self, ws: Any, received: asyncio.Event, interval: float) -> None:
+        async with asyncio.timeout(min(interval, _PONG_READAHEAD_CAP_S)):
+            async with self._recv_lock:
+                while not received.is_set() and ws is self._ws and self._recovery_task is None:
+                    message = await ws.recv()
+                    if ws is not self._ws or self._recovery_task is not None:
+                        return
+                    if message is None:
+                        raise ConnectionError("Soniox connection ended")
+                    observed_at = self._last_wire_response_at = time.monotonic()
+                    try:
+                        data = _message_object(message)
+                    except ValueError:
+                        data = None
+                    if data is not None and data.get("type") == "pong":
+                        self._apply_stream_control(data)
+                        continue
+                    size = len(message)
+                    if isinstance(message, str) and not message.isascii():
+                        size *= 4
+                    if (
+                        len(self._deferred_responses) >= _MAX_DEFERRED_RESPONSES
+                        or self._deferred_response_bytes + size > _MAX_DEFERRED_RESPONSE_BYTES
+                    ):
+                        raise _StreamFailure(
+                            "soniox_token_buffer_overflow", detail="response_backlog_full"
+                        )
+                    self._deferred_responses.append(
+                        (observed_at, size, data if data is not None else message)
+                    )
+                    self._deferred_response_bytes += size
+                    if data is not None and (
+                        data.get("finished") is True
+                        or any(key in data for key in ("error", "error_code", "error_type"))
+                    ):
+                        self._terminal_queued = True
+                        return
 
     def _apply_stream_control(self, data: dict[str, Any]) -> bool:
         match data.get("type"):
             case "reconnect":
                 token, url = data.get("reconnect_token"), data.get("reconnect_url")
                 if (
-                    self._reconnect_token is not None
+                    self._unsequenced_stream
+                    or self._reconnect_token is not None
                     or not isinstance(token, str)
                     or not token
                     or not isinstance(url, str)
@@ -874,7 +930,6 @@ class _SonioxSession(STTBackendSession):
                         detail="invalid_reconnect_offer",
                     )
                 self._reconnect_token, self._reconnect_url = token, url
-                self._reconnect_ready.set()
                 return True
             case "pong":
                 pong = self._pong
@@ -886,8 +941,12 @@ class _SonioxSession(STTBackendSession):
                 return True
         return False
 
-    async def _handle_message(self, message: str | bytes) -> None:
-        observed_at = self._last_rx_at = time.monotonic()
+    async def _handle_message(
+        self, message: str | bytes | dict[str, Any], *, observed_at: float | None = None
+    ) -> None:
+        if observed_at is None:
+            observed_at = time.monotonic()
+        self._last_rx_at = observed_at
         expected_identity = self._event_projection.active_identity
         fin_detail = (
             "fin_without_turn"
@@ -899,7 +958,7 @@ class _SonioxSession(STTBackendSession):
             )
         )
         try:
-            data = _message_object(message)
+            data = message if isinstance(message, dict) else _message_object(message)
         except json.JSONDecodeError, UnicodeDecodeError:
             if self._event_projection.is_scoped:
                 await self._scoped_transport_failure(
@@ -947,6 +1006,15 @@ class _SonioxSession(STTBackendSession):
                 failure_retryable=_retryable_server_error(data, server_error_code),
             )
             return
+
+        if (
+            self._reconnect_token is None
+            and not self._unsequenced_stream
+            and "seq" not in data
+            and "tokens" in data
+        ):
+            self._unsequenced_stream = True
+            self._acknowledge(self._sent_request)
 
         tokens = data.get("tokens", [])
         if tokens is None:
@@ -1705,6 +1773,8 @@ class _SonioxSession(STTBackendSession):
             raise
         self._unacked.clear()
         self._unacked_bytes = 0
+        self._deferred_responses.clear()
+        self._deferred_response_bytes = 0
         self._event_projection.close()
 
     async def events(self) -> AsyncIterator[STTBackendTranscriptEvent]:
