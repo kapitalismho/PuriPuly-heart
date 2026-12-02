@@ -16,7 +16,9 @@ param(
     [string]$BuildRoot = "C:\d177\native-integration",
 
     [Parameter()]
-    [string]$OutputDir = "dist\native\PuriPulyHeart"
+    [string]$OutputDir = "dist\native\PuriPulyHeart",
+
+    [switch]$DevelopmentClient
 )
 
 $ErrorActionPreference = "Stop"
@@ -108,14 +110,22 @@ $OutputDir = if ([System.IO.Path]::IsPathRooted($OutputDir)) {
 }
 $allowedBuildRoot = [System.IO.Path]::GetFullPath("C:\d177\native-integration")
 $allowedScratchRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot ".tmp\issue-177-native-integration"))
+if ($DevelopmentClient -and (Test-PathWithin -Candidate $BuildRoot -Root ([IO.Path]::GetTempPath()))) {
+    $allowedScratchRoot = [IO.Path]::GetTempPath()
+}
 $allowedOutputRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot "dist\native"))
+if ($DevelopmentClient) {
+    $allowedOutputRoot = Join-Path $repoRoot "build\flet-dev"
+}
 if (-not ((Test-PathWithin -Candidate $BuildRoot -Root $allowedBuildRoot) -or (Test-PathWithin -Candidate $BuildRoot -Root $allowedScratchRoot))) {
     throw "BuildRoot must be below $allowedBuildRoot or $allowedScratchRoot"
 }
 if (-not ((Test-PathWithin -Candidate $OutputDir -Root $allowedOutputRoot) -or (Test-PathWithin -Candidate $OutputDir -Root $allowedBuildRoot))) {
     throw "OutputDir must be below $allowedOutputRoot or $allowedBuildRoot"
 }
-foreach ($required in @($ToolPython, $PinnedInputRoot, $PythonEmbedArchive, $SoxrBuildEnvironmentPath)) {
+$requiredInputs = @($ToolPython, $PinnedInputRoot, $PythonEmbedArchive)
+if (-not $DevelopmentClient) { $requiredInputs += $SoxrBuildEnvironmentPath }
+foreach ($required in $requiredInputs) {
     if (-not (Test-Path -LiteralPath $required)) {
         throw "Required native build input not found: $required"
     }
@@ -123,6 +133,8 @@ foreach ($required in @($ToolPython, $PinnedInputRoot, $PythonEmbedArchive, $Sox
 
 Push-Location $repoRoot
 try {
+    Invoke-Checked -FilePath $ToolPython -ArgumentList @(Join-Path $repoRoot "extensions\puri_scroll\build_wheel.py") `
+        -WorkingDirectory $repoRoot
     $appVersion = (& $ToolPython (Join-Path $PSScriptRoot "read-project-version.py") | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($appVersion)) {
         throw "Could not read the project version."
@@ -142,7 +154,8 @@ $templateRoot = Join-Path $BuildRoot "template"
 $fixtureRoot = Join-Path $BuildRoot "fixture"
 $fletOutput = Join-Path $BuildRoot "flet-output"
 $fletCache = Join-Path $BuildRoot "flet-cache"
-$flutterSdkRoot = Join-Path $BuildRoot "flutter-sdk"
+$sdkHome = Join-Path $BuildRoot "sdk-home"
+$flutterSdkRoot = Join-Path $sdkHome "flutter\$($spec.versions.flutter)"
 $pythonRuntimeRoot = Join-Path $BuildRoot "official-python-runtime"
 $requirementsPath = Join-Path $BuildRoot "requirements-native.txt"
 $requirementsExportPath = Join-Path $BuildRoot "requirements-export.txt"
@@ -173,6 +186,10 @@ New-Item -ItemType Directory -Path $inputIndex, $evidenceRoot -Force | Out-Null
 foreach ($property in $spec.inputs.PSObject.Properties) {
     $filename = $property.Name
     $source = if ($filename -eq "python-$($spec.versions.python)-embed-amd64.zip") { $PythonEmbedArchive } else { Resolve-OneFile -Root $PinnedInputRoot -Name $filename }
+    $digest = $property.Value.PSObject.Properties["sha256"]
+    if ($null -ne $digest -and (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $digest.Value) {
+        throw "Pinned native input SHA-256 mismatch: $filename"
+    }
     try {
         New-Item -ItemType HardLink -Path (Join-Path $inputIndex $filename) -Target $source | Out-Null
     } catch {
@@ -185,21 +202,28 @@ $env:PYTHONPATH = Join-Path $repoRoot "src"
 try {
     Expand-Archive -LiteralPath (Join-Path $inputIndex "flet-build-template.zip") -DestinationPath $templateRoot
     $cookiecutterTemplateRoot = Join-Path $templateRoot "build"
-    Invoke-Checked -FilePath $ToolPython -ArgumentList @(
-        "-m", "puripuly_heart.release_evidence.native_distribution", "render-template",
-        "--template-root", $cookiecutterTemplateRoot,
-        "--overlay-root", $overlayRoot,
-        "--layout", $layoutPath,
-        "--python-bootstrap", $pythonBootstrapPath,
-        "--output", (Join-Path $evidenceRoot "template-render.json")
-    ) -WorkingDirectory $repoRoot
+    if (-not $DevelopmentClient) {
+        Invoke-Checked -FilePath $ToolPython -ArgumentList @(
+            "-m", "puripuly_heart.release_evidence.native_distribution", "render-template",
+            "--template-root", $cookiecutterTemplateRoot,
+            "--overlay-root", $overlayRoot,
+            "--layout", $layoutPath,
+            "--python-bootstrap", $pythonBootstrapPath,
+            "--output", (Join-Path $evidenceRoot "template-render.json")
+        ) -WorkingDirectory $repoRoot
+    }
     Copy-Item -LiteralPath (Join-Path $repoRoot "src\puripuly_heart\data\icons\icon.ico") `
         -Destination (Join-Path $cookiecutterTemplateRoot "{{cookiecutter.out_dir}}\windows\runner\resources\app_icon.ico") -Force
 
-    $flutterCommand = Join-Path $flutterSdkRoot "flutter\bin\flutter.bat"
+    $flutterCommand = Join-Path $flutterSdkRoot "bin\flutter.bat"
+    if (-not (Test-Path -LiteralPath $flutterSdkRoot -PathType Container)) {
+        $unpack = Join-Path $templateRoot "flutter-unpack"
+        Expand-Archive -LiteralPath (Join-Path $inputIndex "flutter_windows_$($spec.versions.flutter)-stable.zip") -DestinationPath $unpack
+        New-Item -ItemType Directory -Path (Split-Path -Parent $flutterSdkRoot) -Force | Out-Null
+        Move-Item -LiteralPath (Join-Path $unpack "flutter") -Destination $flutterSdkRoot
+    }
     if (-not (Test-Path -LiteralPath $flutterCommand -PathType Leaf)) {
-        Remove-Item -LiteralPath $flutterSdkRoot -Recurse -Force -ErrorAction SilentlyContinue
-        Expand-Archive -LiteralPath (Join-Path $inputIndex "flutter_windows_$($spec.versions.flutter)-stable.zip") -DestinationPath $flutterSdkRoot
+        throw "Pinned Flutter SDK is incomplete: $flutterSdkRoot"
     }
     $flutterVersionOutput = (& $flutterCommand --version --machine | Out-String)
     $flutterJsonOffset = $flutterVersionOutput.IndexOf("{")
@@ -207,15 +231,22 @@ try {
         throw "Pinned Flutter version output did not contain JSON"
     }
     $flutterVersion = $flutterVersionOutput.Substring($flutterJsonOffset) | ConvertFrom-Json
-    if ($flutterVersion.frameworkVersion -ne $spec.versions.flutter -or $flutterVersion.dartSdkVersion -notlike "$($spec.versions.dart)*") {
+    if ($flutterVersion.frameworkVersion -ne $spec.versions.flutter -or
+        $flutterVersion.frameworkRevision -ne $spec.versions.flutter_framework_revision -or
+        $flutterVersion.dartSdkVersion -ne $spec.versions.dart) {
         throw "Pinned Flutter/Dart identity mismatch"
     }
+    $flutterVersionOutput.Substring($flutterJsonOffset) |
+        Set-Content -LiteralPath (Join-Path $evidenceRoot "flutter-version.json") -Encoding utf8
 
-    $sourceCache = Join-Path $PinnedInputRoot "cache"
-    if (-not (Test-Path -LiteralPath $sourceCache -PathType Container)) {
-        throw "Pinned Flet cache not found: $sourceCache"
+    foreach ($property in $spec.inputs.PSObject.Properties) {
+        $cache = $property.Value.PSObject.Properties["cache_path"]
+        if ($null -ne $cache) {
+            $destination = Join-Path $fletCache $cache.Value
+            New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $inputIndex $property.Name) -Destination $destination -Force
+        }
     }
-    Copy-Tree -Source $sourceCache -Destination $fletCache
     $pythonInputEvidence = Join-Path $evidenceRoot "python-runtime.json"
     Invoke-Checked -FilePath $ToolPython -ArgumentList @(
         "-m", "puripuly_heart.release_evidence.native_distribution", "prepare-python-inputs",
@@ -223,7 +254,9 @@ try {
         "--output", $pythonInputEvidence
     ) -WorkingDirectory $repoRoot
     $pythonInputs = Get-Content -LiteralPath $pythonInputEvidence -Raw -Encoding utf8 | ConvertFrom-Json
-    Expand-Archive -LiteralPath $pythonInputs.runtime_archive -DestinationPath $pythonRuntimeRoot
+    if (-not $DevelopmentClient) {
+        Expand-Archive -LiteralPath $pythonInputs.runtime_archive -DestinationPath $pythonRuntimeRoot
+    }
     New-Item -ItemType Directory -Path $fixtureRoot -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $repoRoot "native\windows_host\product_bootstrap.py") -Destination (Join-Path $fixtureRoot "product_bootstrap.py") -Force
     @"
@@ -236,7 +269,32 @@ requires-python = ">=3.14,<3.15"
 org = "com.salee"
 product = "PuriPuly <3"
 company = "salee"
+
+[tool.flet.flutter.pubspec.dependencies]
+serious_python = "$($spec.versions.serious_python)"
+serious_python_android = "$($spec.versions.serious_python)"
+serious_python_darwin = "$($spec.versions.serious_python)"
+serious_python_linux = "$($spec.versions.serious_python)"
+serious_python_platform_interface = "$($spec.versions.serious_python)"
+serious_python_windows = "$($spec.versions.serious_python)"
 "@ | Set-Content -LiteralPath (Join-Path $fixtureRoot "pyproject.toml") -Encoding utf8
+
+    $uvCommand = (Get-Command uv -ErrorAction Stop).Source
+    $fixtureExport = Join-Path $evidenceRoot "flet-fixture-export.txt"
+    $wheelEvidence = Join-Path $evidenceRoot "puri-scroll-wheel.json"
+    Invoke-Checked -FilePath $uvCommand -ArgumentList @(
+        "export", "--locked", "--only-group", "flet-fixture", "--no-emit-project",
+        "--format", "requirements-txt", "--output-file", $fixtureExport
+    ) -WorkingDirectory $repoRoot
+    Invoke-Checked -FilePath $ToolPython -ArgumentList @(
+        "-m", "puripuly_heart.release_evidence.native_distribution", "filter-requirements",
+        $fixtureExport, (Join-Path $fixtureRoot "requirements.txt"),
+        "--repo-root", $repoRoot, "--for-flet-fixture", "--output", $wheelEvidence
+    ) -WorkingDirectory $repoRoot
+    Invoke-Checked -FilePath $ToolPython -ArgumentList @(
+        "-c", "from importlib.metadata import version; import sys; sys.exit(any(version(pkg) != sys.argv[1] for pkg in ('flet', 'flet-cli')))",
+        $spec.versions.flet
+    ) -WorkingDirectory $repoRoot
 
     $env:FLET_CACHE_DIR = $fletCache
     $env:FLET_PYTHON_BUILD_MANIFEST = $pythonInputs.manifest
@@ -244,30 +302,71 @@ company = "salee"
     $env:SERIOUS_PYTHON_DIST_RELEASE = $spec.versions.python_dist_release
     $env:SERIOUS_PYTHON_BUILD_DATE = $spec.versions.python_build_release
     $env:DART_BRIDGE_VERSION = $spec.versions.dart_bridge
-    $env:PATH = "$(Join-Path $flutterSdkRoot "flutter\bin");$env:PATH"
+    $env:PATH = "$(Join-Path $flutterSdkRoot "bin");$env:PATH"
     $env:PIP_CACHE_DIR = Join-Path $BuildRoot "pip-cache"
     $env:PYTHONDONTWRITEBYTECODE = "1"
     $env:PYTHONOPTIMIZE = "0"
-    Invoke-Checked -FilePath $ToolPython -ArgumentList @(
-        "-m", "flet.cli",
-        "build", "windows", $fixtureRoot,
-        "--output", $fletOutput,
-        "--project", "puripuly-heart",
-        "--artifact", "PuriPulyHeart",
-        "--product", "PuriPuly <3",
-        "--company", "salee",
-        "--org", "com.salee",
-        "--description", "Real-time multilingual speech translation",
-        "--build-version", $appVersion,
-        "--build-number", "0",
-        "--module-name", "product_bootstrap",
-        "--template", $cookiecutterTemplateRoot,
-        "--python-version", "3.14",
-        "--no-compile-app",
-        "--no-compile-packages",
-        "--no-rich-output",
-        "--yes"
-    ) -WorkingDirectory $repoRoot
+    $artifactName = if ($DevelopmentClient) { "flet" } else { "PuriPulyHeart" }
+    $originalUserProfile = $env:USERPROFILE
+    try {
+        $env:USERPROFILE = $sdkHome
+        Invoke-Checked -FilePath $ToolPython -ArgumentList @(
+            "-m", "flet.cli",
+            "build", "windows", $fixtureRoot,
+            "--output", $fletOutput,
+            "--project", "puripuly-heart",
+            "--artifact", $artifactName,
+            "--product", "PuriPuly <3",
+            "--company", "salee",
+            "--org", "com.salee",
+            "--description", "Real-time multilingual speech translation",
+            "--build-version", $appVersion,
+            "--build-number", "0",
+            "--module-name", "product_bootstrap",
+            "--template", $cookiecutterTemplateRoot,
+            "--python-version", "3.14",
+            "--no-compile-app",
+            "--no-compile-packages",
+            "--no-rich-output",
+            "--yes"
+        ) -WorkingDirectory $repoRoot
+    } finally {
+        [Environment]::SetEnvironmentVariable("USERPROFILE", $originalUserProfile, "Process")
+    }
+    $flutterProject = Join-Path $fixtureRoot "build\flutter"
+    $generatedConfig = Join-Path $flutterProject "windows\flutter\ephemeral\generated_config.cmake"
+    $expectedSdkLine = 'file(TO_CMAKE_PATH "{0}" FLUTTER_ROOT)' -f $flutterSdkRoot.Replace('\', '\\')
+    if ((Get-Content -LiteralPath $generatedConfig) -notcontains $expectedSdkLine) {
+        throw "Flet configured the Windows build with a Flutter SDK other than $flutterSdkRoot"
+    }
+    $registeredExtensions = Get-Content -LiteralPath (Join-Path $flutterProject "lib\flet_generated.dart") -Raw
+    if (-not $registeredExtensions.Contains("package:puri_scroll/")) {
+        throw "Flet did not register the locked puri-scroll extension."
+    }
+    Copy-Item -LiteralPath (Join-Path $flutterProject "pubspec.lock"), $generatedConfig -Destination $evidenceRoot
+    $bridgeInput = $spec.inputs.'dart_bridge-windows-x86_64.dll'.sha256
+    $bridgeOutput = Join-Path $fletOutput "dart_bridge.dll"
+    if ((Get-FileHash -LiteralPath $bridgeOutput -Algorithm SHA256).Hash -ne $bridgeInput) {
+        throw "Built dart_bridge.dll differs from the pinned Windows input."
+    }
+
+    if ($DevelopmentClient) {
+        $wheelIdentity = Get-Content -LiteralPath $wheelEvidence -Raw | ConvertFrom-Json
+        $clientIdentity = [ordered]@{
+            schema = 1
+            flet = $spec.versions.flet
+            puri_scroll = $wheelIdentity.puri_scroll
+            wheel_sha256 = $wheelIdentity.wheel_sha256
+            app_sha256 = (Get-FileHash -LiteralPath (Join-Path $fletOutput "data\app.so") -Algorithm SHA256).Hash.ToLowerInvariant()
+            exe_sha256 = (Get-FileHash -LiteralPath (Join-Path $fletOutput "flet.exe") -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        Remove-Item -LiteralPath $OutputDir -Recurse -Force -ErrorAction SilentlyContinue
+        Copy-Tree -Source $fletOutput -Destination $OutputDir
+        $clientIdentity | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDir "puripuly-flet-client.json") -Encoding utf8
+        Write-Host "Flet development client: $OutputDir"
+        Write-Host "Build evidence: $evidenceRoot"
+        return
+    }
 
     Copy-Tree -Source $fletOutput -Destination $artifactRoot
     Remove-Item -LiteralPath (Join-Path $artifactRoot "DLLs"), (Join-Path $artifactRoot "Lib") -Recurse -Force
@@ -276,12 +375,12 @@ company = "salee"
     Remove-Item -LiteralPath (Join-Path $artifactRoot "site-packages") -Recurse -Force
     New-Item -ItemType Directory -Path (Join-Path $artifactRoot "app"), (Join-Path $artifactRoot "site-packages") | Out-Null
 
-    $uvCommand = (Get-Command uv -ErrorAction Stop).Source
     Invoke-Checked -FilePath $uvCommand -ArgumentList @(
         "export", "--locked", "--no-dev", "--no-emit-project", "--format", "requirements-txt", "--output-file", $requirementsExportPath
     ) -WorkingDirectory $repoRoot
     Invoke-Checked -FilePath $ToolPython -ArgumentList @(
-        "-m", "puripuly_heart.release_evidence.native_distribution", "filter-requirements", $requirementsExportPath, $requirementsPath
+        "-m", "puripuly_heart.release_evidence.native_distribution", "filter-requirements",
+        $requirementsExportPath, $requirementsPath, "--repo-root", $repoRoot
     ) -WorkingDirectory $repoRoot
     Invoke-Checked -FilePath $uvCommand -ArgumentList @(
         "--no-config", "pip", "install",

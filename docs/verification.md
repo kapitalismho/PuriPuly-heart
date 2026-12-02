@@ -10,6 +10,12 @@ Use observed results in the running application as the main completion evidence 
 - Follow the **same concrete input/result** across affected connections, using channel/turn, operation, photo/attempt, or conversation identities. Separate passing component checks do not establish a connected flow. Prepared inputs may bypass unchanged upstream stages when they enter the affected production path.
 - Presentation and interaction claims require the actual GUI, desktop overlay, game, or headset surface. Producer logs, renderer readiness, component probes, offline artifacts, and simulator results establish only their own scopes. Use [diagnostics](cli.md#retained-diagnostics-and-delivery-health) to investigate missing results, not to infer success from absent errors. Unavailable essential observations remain explicit gaps.
 
+**Windows source GUI:** From the checkout root, run `uv sync --locked --extra dev --extra build`, then `pwsh -File scripts/ci/build-flet-dev-client.ps1` to build the client that knows PuriPuly's scroll controls. Start the normal `uv run --locked python -m puripuly_heart.main run-gui` command. Reuse the client for Python-only edits. Rebuild it after changing the extension wheel or its Flutter dependencies. The stock Flet desktop client lacks these controls; the packaged product executable starts embedded Python rather than connecting to a development session.
+
+`python extensions/puri_scroll/build_wheel.py` checks that the locked wheel matches the maintained sources. After changing the extension, run it with `--write`, then `uv lock --upgrade-package puri-scroll` and `uv sync --locked --extra dev --extra build`. Rebuild the development client before relaunching; the release build compiles the same wheel.
+
+For a Flet upgrade, run `flutter pub get --enforce-lockfile` and `flutter test --no-pub` in `extensions/puri_scroll/src/flutter/puri_scroll` with the pinned SDK. The adapter reuses Flet's scroll notifications, scrollbar and key helpers. In addition to the mounted tests, check the picker, keyed Model Assets scroll, chat follow and History restore in the assembled client.
+
 ## Settings and application management
 
 **Inputs and observations:** GUI settings/application controls; CLI `app`, `settings current`, `settings choices`, and `settings apply`; terminal operations and owner status. [Settings/runtime semantics](cli.md#settings-and-runtime-state) distinguish committed intent from applied resources. Use [account controls](cli.md#credentials-authorization-and-consent) and model/provider readiness when relevant.
@@ -35,6 +41,12 @@ Use observed results in the running application as the main completion evidence 
 **Windows clipboard listener:** Never use the workstation clipboard as a fixture. Run the real message window with its text reader replaced by a synthetic source. Cancel activation after registration but before startup returns, or hold a read beyond the stop timeout. Check that retired text cannot submit and no replacement listener starts before retirement. On recovery, send one fresh notification. To check diagnostics end to end, route that input to an isolated translation provider, return a controlled failure, and query its retained diagnostic by ID from the CLI. The record must exclude the input text; a succeeding turn should reach the dashboard.
 
 **Prerequisites:** Runnable candidate and isolated writable roots. No account/model is needed for an unrelated setting. GUI editing claims require the actual settings UI; visible caption effects also need [captions/output](#captions-and-output).
+
+**Windows wheel scrolling:** On a populated Settings tab, follow a distinctive card through one notch, a burst, a reversal and an extent boundary. Compare the final position as well as the intermediate movement. Change subtabs and return: the offset should restore without animation. Try dragging the scrollbar and scrolling inside a multiline editor; neither should jump back to an old wheel target. In a long selection dialog, scroll to an offscreen language and select it. For chat and History, repeat a scroll-away while new content is arriving, then return to the end. Check the visible anchor separately from scroll callback counts; extra position notifications must not mean extra list projections.
+
+For Settings scroll cost, compare the same Python host and client over matching wheel gestures. Count position notifications separately from automatic page updates: the offset should still be recorded without a page diff on each notification. Switch subtabs while the wheel is moving and return; compare the visible card with the last recorded offset, then operate a setting to confirm ordinary updates still work. Pair CPU samples only when both windows actually moved the intended distance; report missed inputs separately.
+
+In Model Assets, select a model outside the initial viewport and check that the requested card comes into view. Open a short document and then one long enough to scroll; the short dialog should fit its content, and the long one should retain selectable text and reachable actions. In About and the Settings pickers, scroll and then interact with the visible content to check that it still receives input.
 
 ## Speech recognition and translation
 
@@ -147,6 +159,10 @@ With normal production defaults and no diagnostic override, leave a caption unch
 Use the [Native Release workflow](../.github/workflows/release-native.yml), [artifact builder](../scripts/ci/build-native-release-artifacts.ps1), and [release-evidence checks](../tests/release_evidence/) for packaging changes. Native Release is explicitly dispatched on `dev` for an existing version tag; it builds the validated tag commit and stages a draft, not a published release. Publication remains a separate maintainer action after staging completes.
 
 Choose affected build/startup/metadata checks in isolated short target directories. Compiler reuse must still assemble fresh final artifacts. Synthetic installer compression/extraction establishes only that boundary; extensive installer lifecycle verification remains opt-in for relevant changes. Hosted cache transfer, complete installer qualification, and speed/size claims require their own observed evidence, not local reuse or a component smoke pass.
+
+**Windows GUI renderer:** Check both the desktop client launched by `run-gui` and the staged `PuriPulyHeart.exe`. Launch each with isolated state, no renderer override, and a fresh stderr capture from the GUI process itself (the Flet child in a source run). Match its executable and loaded `flutter_windows.dll` to the intended build. Look for `Using the Impeller rendering backend` in that process's startup output and confirm that the same process displays the Dashboard. A Python package version, the SDK default, or a successful headless startup does not identify the renderer of a visible window.
+
+For a packaged GUI probe, point `FLET_APP_STORAGE_DATA`, `FLET_APP_STORAGE_CACHE`, and `FLET_APP_STORAGE_TEMP` to disposable directories as well as isolating product settings. To exercise default data lookup, leave only the data override unset and create `AppData\Roaming` under the synthetic `USERPROFILE` before launch. Setting `APPDATA` alone does not provide that Windows known folder; setting `LOCALAPPDATA` alone does not isolate the cache.
 
 ## Compose, maintain, report
 

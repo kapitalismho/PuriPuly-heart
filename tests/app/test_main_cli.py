@@ -148,8 +148,9 @@ def test_main_gui_wraps_viewer_in_owned_job_boundary(monkeypatch, tmp_path) -> N
             events.append("owner-closed")
 
     @contextlib.contextmanager
-    def fake_patch(*, process_owner):
+    def fake_patch(*, process_owner, dev_source_root):
         assert isinstance(process_owner, FakeOwner)
+        assert dev_source_root == Path(main_module.__file__).resolve().parents[2]
         events.append("patch-entered")
         try:
             yield

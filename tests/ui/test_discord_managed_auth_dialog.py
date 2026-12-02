@@ -37,7 +37,7 @@ def _dialog(
 
 
 def _modal_content(page: DummyPage):
-    return page.dialog.content
+    return page.dialog.content.content
 
 
 def _content_column(page: DummyPage):

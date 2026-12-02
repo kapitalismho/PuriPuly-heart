@@ -123,7 +123,7 @@ def test_production_export_includes_locked_httpx_socks_transport(tmp_path: Path)
         text=True,
     )
     filtered = tmp_path / "native-requirements.txt"
-    filter_requirements(exported, filtered)
+    filter_requirements(exported, filtered, ROOT)
     requirements = {
         Requirement(line.split(" \\", 1)[0]).name: Requirement(line.split(" \\", 1)[0])
         for line in filtered.read_text(encoding="utf-8").splitlines()

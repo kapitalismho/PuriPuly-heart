@@ -3,12 +3,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ctypes
+import hashlib
+import json
 import logging
 import os
 import subprocess
+import tempfile
 import time
+import tomllib
+import uuid
 from collections.abc import Callable, Iterator
 from ctypes import wintypes
+from functools import partial
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Protocol
 
@@ -694,8 +701,6 @@ class FletDesktopViewProcessOwner:
 
 
 def _installed_flet_desktop_version() -> str:
-    from importlib.metadata import PackageNotFoundError, version
-
     try:
         return version("flet-desktop")
     except PackageNotFoundError:
@@ -716,16 +721,80 @@ def require_flet_desktop_hooks(module: object) -> None:
     )
 
 
+def _file_sha256(path: Path) -> str:
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def _source_dev_client(source_root: Path) -> Path:
+    configured = os.environ.get("FLET_VIEW_PATH")
+    client = (
+        Path(configured).expanduser().resolve()
+        if configured
+        else source_root / "build" / "flet-dev" / "windows"
+    )
+    executable = client / "flet.exe"
+    try:
+        manifest = json.loads(
+            (client / "puripuly-flet-client.json").read_text(encoding="utf-8-sig")
+        )
+        with (source_root / "uv.lock").open("rb") as file:
+            packages = {
+                package["name"]: package
+                for package in tomllib.load(file)["package"]
+                if package["name"] in {"flet", "puri-scroll"}
+            }
+        wheel = packages["puri-scroll"]
+        flet_version = version("flet")
+        expected = {
+            "schema": 1,
+            "flet": flet_version,
+            "puri_scroll": wheel["version"],
+            "wheel_sha256": wheel["wheels"][0]["hash"].removeprefix("sha256:"),
+        }
+        if (
+            flet_version != packages["flet"]["version"]
+            or flet_version != version("flet-desktop")
+            or version("puri-scroll") != wheel["version"]
+            or any(manifest[key] != value for key, value in expected.items())
+        ):
+            raise ValueError("client and locked Python packages do not match")
+        if manifest["exe_sha256"] != _file_sha256(executable) or manifest[
+            "app_sha256"
+        ] != _file_sha256(client / "data" / "app.so"):
+            raise ValueError("client executable or Dart payload has changed")
+    except (OSError, KeyError, IndexError, TypeError, ValueError, PackageNotFoundError) as exc:
+        raise UnsupportedFletDesktopRuntimeError(
+            f"Missing or stale PuriPuly Flet development client at {client}: {exc}. "
+            "Run `uv sync --locked --extra build` and "
+            "`pwsh -File scripts/ci/build-flet-dev-client.ps1`, then unset FLET_VIEW_PATH "
+            "or point it to the matching development client directory."
+        ) from exc
+    return executable
+
+
 async def open_hidden_view(
     page_url: str,
     assets_dir: str | None,
     hidden: bool,
+    *,
+    dev_source_root: Path | None = None,
 ) -> tuple[asyncio.subprocess.Process, str | None]:
-    import flet_desktop
+    if dev_source_root is None:
+        import flet_desktop
 
-    require_flet_desktop_hooks(flet_desktop)
-    locate_view = getattr(flet_desktop, "__locate_and_unpack_flet_view")
-    args, flet_env, pid_file = locate_view(page_url, assets_dir, hidden)
+        require_flet_desktop_hooks(flet_desktop)
+        locate_view = getattr(flet_desktop, "__locate_and_unpack_flet_view")
+        args, flet_env, pid_file = locate_view(page_url, assets_dir, hidden)
+    else:
+        executable = _source_dev_client(dev_source_root)
+        pid_file = str(Path(tempfile.gettempdir()) / uuid.uuid4().hex)
+        args = [str(executable), page_url, pid_file]
+        if assets_dir:
+            args.append(assets_dir)
+        flet_env = os.environ.copy()
+        if hidden:
+            flet_env["FLET_HIDE_WINDOW_ON_START"] = "true"
     kwargs: dict[str, object] = {"env": flet_env}
     if os.name == "nt":
         kwargs["creationflags"] = (
@@ -743,10 +812,16 @@ def patch_hidden_view_launcher(
     *,
     on_process_started: Callable[[int, str | None], None] | None = None,
     process_owner: FletDesktopViewProcessOwner | None = None,
+    dev_source_root: Path | None = None,
 ) -> Iterator[None]:
     import flet_desktop
 
     require_flet_desktop_hooks(flet_desktop)
+    open_view = (
+        open_hidden_view
+        if dev_source_root is None
+        else partial(open_hidden_view, dev_source_root=dev_source_root)
+    )
 
     async def launch(
         page_url: str,
@@ -754,7 +829,7 @@ def patch_hidden_view_launcher(
         hidden: bool,
     ) -> tuple[asyncio.subprocess.Process, str | None]:
         if process_owner is None:
-            process, pid_file = await open_hidden_view(page_url, assets_dir, hidden)
+            process, pid_file = await open_view(page_url, assets_dir, hidden)
             if on_process_started is not None and process.pid is not None:
                 on_process_started(int(process.pid), pid_file)
             return process, pid_file
@@ -763,7 +838,7 @@ def patch_hidden_view_launcher(
         process: asyncio.subprocess.Process | None = None
         pid_file: str | None = None
         attached = False
-        spawn_task = asyncio.create_task(open_hidden_view(page_url, assets_dir, hidden))
+        spawn_task = asyncio.create_task(open_view(page_url, assets_dir, hidden))
         try:
             try:
                 process, pid_file = await asyncio.shield(spawn_task)

@@ -19,8 +19,9 @@ Runtime/bundled notice-sensitive components:
 - huggingface-hub 2.3.0: Apache-2.0.
 - hf-xet 1.7.0 and its Windows native extension: Apache-2.0.
 - httpx2 2.16.0 and httpcore2 2.16.0: BSD-3-Clause. Their upstream license payloads remain in the packaged distribution metadata.
-- Flet 1.0.5 and serious_python 5.0.0: Apache-2.0. Native Windows releases retain Flutter's generated dependency notices under data\flutter_assets\NOTICES.Z; the locked Python Flet wheel retains its upstream license metadata.
-- dart-bridge 1.10.0: MIT. The unmodified upstream license is packaged under puripuly_heart\data\licenses\DART-BRIDGE-1.10.0-LICENSE.txt. Source: https://github.com/flet-dev/dart-bridge/tree/v1.10.0 .
+- Flet 1.1.4 and serious_python 6.1.3: Apache-2.0. Native Windows releases retain Flutter's generated dependency notices under data\flutter_assets\NOTICES.Z; the locked Python Flet wheel retains its upstream license metadata.
+- dart-bridge 1.11.0: MIT. The unmodified upstream license is packaged under puripuly_heart\data\licenses\DART-BRIDGE-1.11.0-LICENSE.txt. Source: https://github.com/flet-dev/dart-bridge/tree/v1.11.0 .
+- flutter_smooth_wheel_scroll 0.1.7: MIT, Copyright (c) 2026 Ki Hyun Park. The Windows client uses this library through PuriPuly's scroll extension. Flutter's dependency notices include the license. Source: https://pub.dev/packages/flutter_smooth_wheel_scroll/versions/0.1.7 .
 - soxr / libsoxr: LGPL-2.1-or-later. Windows releases include the LGPL compliance bundle described below. The source-tree license text is `src/puripuly_heart/data/licenses/COPYING.LGPL-2.1.txt`; installed releases stage it under the soxr compliance bundle.
 - python-zeroconf 0.150.0 and its Windows native extension modules: LGPL-2.1-or-later. The exact PyPI source distribution is included in the installed LGPL source bundle described below.
 - certifi: MPL-2.0.

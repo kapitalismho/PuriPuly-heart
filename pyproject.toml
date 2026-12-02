@@ -32,8 +32,9 @@ dependencies = [
   "sherpa-onnx==1.13.8",
   "sherpa-onnx-core==1.13.8",
   "keyring>=25.0",
-  "flet==1.0.5",
-  "flet-desktop==1.0.5",
+  "flet==1.1.4",
+  "flet-desktop==1.1.4",
+  "puri-scroll==0.2.0",
   "httpx[socks]>=0.27",
   "httpx2[socks]>=2.16.0,<3",
   "truststore==0.10.4",
@@ -61,7 +62,7 @@ dev = [
 ]
 build = [
   "cmake>=3.31",
-  "flet-cli==1.0.5",
+  "flet-cli==1.1.4",
   "libclang>=18.1",
   "pefile==2024.8.26",
   "scikit-build-core>=0.10",
@@ -70,6 +71,9 @@ build = [
   "setuptools==84.2.1",
   "wheel==0.48.0",
 ]
+
+[dependency-groups]
+flet-fixture = ["puri-scroll"]
 
 [tool.uv]
 constraint-dependencies = [
@@ -86,6 +90,9 @@ constraint-dependencies = [
   "pygments>=2.20.0",
   "urllib3>=2.8.0,<3",
 ]
+
+[tool.uv.sources]
+puri-scroll = { path = "extensions/puri_scroll/wheels/puri_scroll-0.2.0-py3-none-any.whl" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
