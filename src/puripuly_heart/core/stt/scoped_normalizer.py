@@ -48,6 +48,7 @@ class STTScopedTurnNormalizer:
         self._stable_runs: tuple[FinalLanguageRun, ...] = ()
         self._stable_raw_speaker_runs: tuple[FinalSpeakerRun, ...] = ()
         self._stable_speaker_runs: tuple[FinalSpeakerRun, ...] = ()
+        self._stable_size: int | None = 0
         self._provisional_text = ""
         self._provisional_runs: tuple[FinalLanguageRun, ...] = ()
         self._provisional_speaker_runs: tuple[FinalSpeakerRun, ...] = ()
@@ -93,31 +94,29 @@ class STTScopedTurnNormalizer:
                 self._stable_raw_speaker_runs,
                 update,
             )
-            text, runs = self._normalize_text_and_runs(raw_text, raw_runs)
-            speaker_runs = self._normalize_speaker_runs(raw_text, raw_speaker_runs)
-            if (
-                update.assembly == "replace"
-                and self._stable_text
-                and not text.startswith(self._stable_text)
-            ):
-                raise STTNormalizationError("provider_stable_prefix_inconsistent")
-            self._ensure_bounded(
-                stable_text=text,
-                stable_runs=runs,
-                stable_raw_text=raw_text,
-                stable_raw_runs=raw_runs,
-                stable_raw_speaker_runs=raw_speaker_runs,
-                stable_speaker_runs=speaker_runs,
-            )
+            extended = self._extend_stable(update, raw_text, raw_runs, raw_speaker_runs)
+            if extended is None:
+                text, runs = self._normalize_text_and_runs(raw_text, raw_runs)
+                speaker_runs = self._normalize_speaker_runs(raw_text, raw_speaker_runs)
+                if (
+                    update.assembly == "replace"
+                    and self._stable_text
+                    and not text.startswith(self._stable_text)
+                ):
+                    raise STTNormalizationError("provider_stable_prefix_inconsistent")
+                stable_size = _stable_bytes(
+                    text, runs, speaker_runs, raw_text, raw_runs, raw_speaker_runs
+                )
+            else:
+                text, runs, speaker_runs, stable_size = extended
+            self._ensure_bounded(stable_size=stable_size)
             self._stable_raw_text = raw_text
             self._stable_raw_runs = raw_runs
             self._stable_raw_speaker_runs = raw_speaker_runs
             self._stable_text = text
             self._stable_runs = runs
             self._stable_speaker_runs = speaker_runs
-            text = self._stable_text
-            runs = self._stable_runs
-            speaker_runs = self._stable_speaker_runs
+            self._stable_size = stable_size
             if len(text) > previous_length:
                 contribution = STTTextContribution(
                     contribution_id=f"{self.identity.provider_turn_id}:{update.sequence}",
@@ -212,6 +211,7 @@ class STTScopedTurnNormalizer:
         self._stable_text = text
         self._stable_runs = runs
         self._stable_speaker_runs = speaker_runs
+        self._stable_size = None
         self._ensure_bounded()
         self._terminal = STTProviderTurnTerminal(
             identity=terminal.identity,
@@ -267,6 +267,63 @@ class STTScopedTurnNormalizer:
             )
         )
 
+    def _extend_stable(
+        self,
+        update: STTProviderTurnUpdate,
+        raw_text: str,
+        raw_runs: tuple[FinalLanguageRun, ...],
+        raw_speaker_runs: tuple[FinalSpeakerRun, ...],
+    ) -> tuple[str, tuple[FinalLanguageRun, ...], tuple[FinalSpeakerRun, ...], int] | None:
+        size = self._stable_size
+        if (
+            update.assembly != "append"
+            or self._preserve_text
+            or size is None
+            or not self._stable_text
+            or self._stable_raw_text[-1].isspace()
+            or not update.text
+            or update.text[-1].isspace()
+            or bool(raw_runs) != bool(self._stable_raw_runs)
+            or len(raw_runs) != len(self._stable_raw_runs) + bool(raw_runs)
+            or bool(raw_speaker_runs) != bool(self._stable_raw_speaker_runs)
+            or len(raw_speaker_runs) != len(self._stable_raw_speaker_runs) + bool(raw_speaker_runs)
+            or len(raw_speaker_runs) > self.MAX_SPEAKER_RUNS
+        ):
+            return None
+
+        text = (
+            raw_text
+            if self._stable_text is self._stable_raw_text
+            else self._stable_text + update.text
+        )
+        runs = self._stable_runs
+        speaker_runs = self._stable_speaker_runs
+        size += (2 + bool(raw_runs) + 2 * bool(raw_speaker_runs)) * len(update.text.encode("utf-8"))
+        if raw_runs:
+            incoming = raw_runs[-1]
+            language_bytes = len(incoming.language.encode("utf-8"))
+            size += language_bytes
+            if runs[-1].language == incoming.language:
+                joined = text if len(runs) == 1 else runs[-1].text + incoming.text
+                runs = runs[:-1] + (FinalLanguageRun(joined, incoming.language),)
+            else:
+                runs += (incoming,)
+                size += language_bytes
+        if raw_speaker_runs:
+            incoming_speaker = raw_speaker_runs[-1]
+            key_bytes = _speaker_key_bytes(incoming_speaker)
+            size += key_bytes
+            previous = speaker_runs[-1]
+            if _same_speaker(previous, incoming_speaker):
+                joined = text if len(speaker_runs) == 1 else previous.text + incoming_speaker.text
+                speaker_runs = speaker_runs[:-1] + (
+                    _merge_speaker_runs(previous, incoming_speaker, joined),
+                )
+            else:
+                speaker_runs += (incoming_speaker,)
+                size += key_bytes
+        return text, runs, speaker_runs, size
+
     def _assemble(
         self,
         current_text: str,
@@ -305,7 +362,9 @@ class STTScopedTurnNormalizer:
             return "", (), ()
         if len(runs) > self.MAX_LANGUAGE_RUNS:
             runs = self._fallback_language_run(text, "language_run_limit_fallback")
-        if speaker_runs and "".join(item.text for item in speaker_runs) != text:
+        if speaker_runs and "".join(item.text for item in update.final_speaker_runs) != (
+            update.text if update.assembly != "replace" and current_speaker_runs else text
+        ):
             self._diagnose("speaker_run_conservation_fallback")
             speaker_runs = (FinalSpeakerRun(text, None, "", attribution_state="malformed"),)
         return text, runs, speaker_runs
@@ -374,11 +433,11 @@ class STTScopedTurnNormalizer:
     ) -> tuple[FinalSpeakerRun, ...]:
         if not runs:
             return ()
-        if self._preserve_text and "".join(item.text for item in runs) == text:
-            return runs
         if "".join(item.text for item in runs) != text:
             self._diagnose("speaker_run_conservation_fallback")
             return (FinalSpeakerRun(text.strip(), None, "", attribution_state="malformed"),)
+        if self._preserve_text:
+            return runs
         if len(runs) > self.MAX_SPEAKER_RUNS:
             self._diagnose("speaker_run_limit_fallback")
             return (FinalSpeakerRun(text.strip(), None, "", attribution_state="malformed"),)
@@ -407,24 +466,9 @@ class STTScopedTurnNormalizer:
         for item in trimmed:
             if not item.text:
                 continue
-            if (
-                merged
-                and merged[-1].speaker_id == item.speaker_id
-                and merged[-1].session_scope == item.session_scope
-                and merged[-1].source == item.source
-                and merged[-1].attribution_state == item.attribution_state
-            ):
+            if merged and _same_speaker(merged[-1], item):
                 previous = merged[-1]
-                merged[-1] = FinalSpeakerRun(
-                    previous.text + item.text,
-                    item.speaker_id,
-                    item.session_scope,
-                    source_start_ms=previous.source_start_ms,
-                    source_end_ms=item.source_end_ms,
-                    overlaps_previous=previous.overlaps_previous or item.overlaps_previous,
-                    source=previous.source,
-                    attribution_state=previous.attribution_state,
-                )
+                merged[-1] = _merge_speaker_runs(previous, item, previous.text + item.text)
             else:
                 merged.append(item)
         normalized = text.strip()
@@ -437,48 +481,22 @@ class STTScopedTurnNormalizer:
         self._diagnose(reason)
         return (FinalLanguageRun(text=text, language=""),)
 
-    def _ensure_bounded(
-        self,
-        *,
-        stable_text: str | None = None,
-        stable_runs: tuple[FinalLanguageRun, ...] | None = None,
-        stable_raw_text: str | None = None,
-        stable_raw_runs: tuple[FinalLanguageRun, ...] | None = None,
-        stable_speaker_runs: tuple[FinalSpeakerRun, ...] | None = None,
-        stable_raw_speaker_runs: tuple[FinalSpeakerRun, ...] | None = None,
-    ) -> None:
-        bounded_stable_text = self._stable_text if stable_text is None else stable_text
-        bounded_stable_runs = self._stable_runs if stable_runs is None else stable_runs
-        bounded_raw_text = self._stable_raw_text if stable_raw_text is None else stable_raw_text
-        bounded_raw_runs = self._stable_raw_runs if stable_raw_runs is None else stable_raw_runs
-        bounded_speaker_runs = (
-            self._stable_speaker_runs if stable_speaker_runs is None else stable_speaker_runs
-        )
-        bounded_raw_speaker_runs = (
-            self._stable_raw_speaker_runs
-            if stable_raw_speaker_runs is None
-            else stable_raw_speaker_runs
-        )
-        size = sum(
-            len(text.encode("utf-8"))
-            for text in (
-                bounded_stable_text,
-                bounded_raw_text,
-                self._provisional_text,
+    def _ensure_bounded(self, *, stable_size: int | None = None) -> None:
+        if stable_size is None:
+            stable_size = self._stable_size
+        if stable_size is None:
+            stable_size = _stable_bytes(
+                self._stable_text,
+                self._stable_runs,
+                self._stable_speaker_runs,
+                self._stable_raw_text,
+                self._stable_raw_runs,
+                self._stable_raw_speaker_runs,
             )
-        )
-        for run in bounded_stable_runs + self._provisional_runs:
+        size = stable_size + len(self._provisional_text.encode("utf-8"))
+        for run in self._provisional_runs:
             size += len(run.language.encode("utf-8"))
-        for run in bounded_raw_runs:
-            size += len(run.text.encode("utf-8")) + len(run.language.encode("utf-8"))
-        for run in bounded_speaker_runs + self._provisional_speaker_runs:
-            size += len(run.text.encode("utf-8")) + len(run.session_scope.encode("utf-8"))
-            if run.speaker_id is not None:
-                size += len(run.speaker_id.encode("utf-8"))
-        for run in bounded_raw_speaker_runs:
-            size += len(run.text.encode("utf-8")) + len(run.session_scope.encode("utf-8"))
-            if run.speaker_id is not None:
-                size += len(run.speaker_id.encode("utf-8"))
+        size += _speaker_runs_bytes(self._provisional_speaker_runs)
         for provenance in self._provenance:
             size += sum(
                 len(value.encode("utf-8"))
@@ -520,6 +538,58 @@ class STTScopedTurnNormalizer:
     def _diagnose(self, reason: str) -> None:
         if self._diagnostic_sink is not None:
             self._diagnostic_sink(STTNormalizationDiagnostic(identity=self.identity, reason=reason))
+
+
+def _speaker_key_bytes(run: FinalSpeakerRun) -> int:
+    return len(run.session_scope.encode("utf-8")) + (
+        len(run.speaker_id.encode("utf-8")) if run.speaker_id is not None else 0
+    )
+
+
+def _speaker_runs_bytes(runs: tuple[FinalSpeakerRun, ...]) -> int:
+    return sum(len(run.text.encode("utf-8")) + _speaker_key_bytes(run) for run in runs)
+
+
+def _stable_bytes(
+    text: str,
+    runs: tuple[FinalLanguageRun, ...],
+    speaker_runs: tuple[FinalSpeakerRun, ...],
+    raw_text: str,
+    raw_runs: tuple[FinalLanguageRun, ...],
+    raw_speaker_runs: tuple[FinalSpeakerRun, ...],
+) -> int:
+    return (
+        len(text.encode("utf-8"))
+        + len(raw_text.encode("utf-8"))
+        + sum(len(run.language.encode("utf-8")) for run in runs)
+        + sum(len(run.text.encode("utf-8")) + len(run.language.encode("utf-8")) for run in raw_runs)
+        + _speaker_runs_bytes(speaker_runs)
+        + _speaker_runs_bytes(raw_speaker_runs)
+    )
+
+
+def _same_speaker(left: FinalSpeakerRun, right: FinalSpeakerRun) -> bool:
+    return (
+        left.speaker_id == right.speaker_id
+        and left.session_scope == right.session_scope
+        and left.source == right.source
+        and left.attribution_state == right.attribution_state
+    )
+
+
+def _merge_speaker_runs(
+    previous: FinalSpeakerRun, current: FinalSpeakerRun, text: str
+) -> FinalSpeakerRun:
+    return FinalSpeakerRun(
+        text,
+        current.speaker_id,
+        current.session_scope,
+        source_start_ms=previous.source_start_ms,
+        source_end_ms=current.source_end_ms,
+        overlaps_previous=previous.overlaps_previous or current.overlaps_previous,
+        source=previous.source,
+        attribution_state=previous.attribution_state,
+    )
 
 
 __all__ = [
