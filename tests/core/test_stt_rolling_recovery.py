@@ -15,9 +15,11 @@ from google.genai.errors import ClientError
 from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.core.audio.format import float32_to_pcm16le_bytes
 from puripuly_heart.core.audio.ownership import PeerAudioSegmentLedger
+from puripuly_heart.core.diagnostics import DIAGNOSTIC_RECORD_ATTRIBUTE
 from puripuly_heart.core.stt.backend import (
     STTChannelAvailability,
     STTProviderEpochEnded,
+    STTProviderInputTerminal,
     STTProviderTurnTerminal,
     STTRecognitionUnitTerminal,
     STTSessionProjection,
@@ -29,9 +31,16 @@ from puripuly_heart.core.stt.rolling import (
 )
 from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine
 from puripuly_heart.core.vad.gating import SpeechEnd, SpeechStart
-from puripuly_heart.providers.stt import sdk_network
+from puripuly_heart.providers.stt import gemini_transcribe, sdk_network
 from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
 from puripuly_heart.providers.stt.elevenlabs_scribe import ElevenLabsScribeSTTBackend
+from tests.core.test_external_network import (
+    certificates as certificates,
+)
+from tests.core.test_external_network import (
+    isolated_network_environment as isolated_network_environment,
+)
+from tests.core.test_external_network import loopback_websocket_server
 from tests.core.test_stt_scoped_engine import settings, span, stream_input, wait_until, watchdogs
 from tests.helpers.scoped_provider_sessions import (
     FakeScribeWebSocket,
@@ -173,7 +182,7 @@ class _CloudWires:
             )
 
 
-def _engine(rolling, attempted_turns, failures, channel):
+def _engine(rolling, attempted_turns, failures, channel, **options):
     async def open_session(_settings, epoch):
         return await rolling.open_session(projection=STTSessionProjection("scoped", epoch))
 
@@ -184,6 +193,7 @@ def _engine(rolling, attempted_turns, failures, channel):
         event_sink=attempted_turns.append,
         terminal_failure_sink=failures.append,
         watchdog_resolver=lambda _: watchdogs(readiness_timeout_s=0.5, final_timeout_s=0.5),
+        **options,
     )
 
 
@@ -400,3 +410,188 @@ async def test_independent_rolling_failure_keeps_turn_standby_and_rejects_old_st
             fresh_task.cancel()
             await asyncio.gather(fresh_task, return_exceptions=True)
         await engine.close()
+
+
+@pytest.mark.parametrize(
+    "member, standby_status, standby_state",
+    [
+        (_DEEPGRAM, None, None),
+        (_GEMINI, None, None),
+        (_GEMINI, 402, RollingProviderState.FREE_QUOTA_EXHAUSTED),
+        (_DEEPGRAM, 401, RollingProviderState.AUTH_FAILED),
+    ],
+    ids=["deepgram-only", "gemini-only", "deepgram-credit-excluded", "gemini-auth-excluded"],
+)
+async def test_rolling_ambiguous_payment_readiness_recovers_after_bounded_attempts(
+    member, standby_status, standby_state, certificates, monkeypatch, caplog
+):
+    root, _, contexts = certificates
+    monkeypatch.setenv("SSL_CERT_FILE", str(root))
+    standby = _GEMINI if member is _DEEPGRAM else _DEEPGRAM
+    attempts = []
+    wire = []
+    rejected = True
+
+    def provider(request):
+        return _DEEPGRAM if request.path.startswith("/v1/listen?") else _GEMINI
+
+    def process_request(connection, request):
+        selected = provider(request)
+        attempts.append(selected)
+        if selected is standby:
+            body = (
+                {"err_code": "ASR_PAYMENT_REQUIRED"}
+                if selected is _DEEPGRAM
+                else {"error": {"status": "UNAUTHENTICATED"}}
+            )
+            return connection.respond(standby_status, json.dumps(body))
+        if rejected:
+            return connection.respond(
+                402, json.dumps({"err_code": "unknown-origin", "detail": "PRIVATE_PAYMENT_BODY"})
+            )
+        return None
+
+    async def handler(socket):
+        assert provider(socket.request) is member
+        if member is _DEEPGRAM:
+            wire.append(await socket.recv())
+            wire.append(json.loads(await socket.recv()))
+            await socket.send(
+                _installed_callback_payload(
+                    {
+                        "alternatives": [
+                            {"transcript": "fresh recovery", "confidence": 1, "words": []}
+                        ]
+                    },
+                    finalize=True,
+                )
+            )
+        else:
+            setup = json.loads(await socket.recv())["setup"]
+            assert setup["model"] == "models/gemini-3.5-transcribe-live"
+            await socket.send(json.dumps({"setupComplete": {}}))
+            audio = json.loads(await socket.recv())["realtime_input"]["audio"]["data"]
+            wire.append(base64.b64decode(audio))
+            wire.append(json.loads(await socket.recv())["realtime_input"])
+            await socket.send(
+                json.dumps(
+                    {
+                        "serverContent": {
+                            "inputTranscription": {"text": "fresh recovery", "finished": True}
+                        }
+                    }
+                )
+            )
+        await socket.wait_closed()
+
+    def member_definition(selected, backend):
+        return RollingProviderDefinition(selected, lambda: backend, lambda: True)
+
+    definitions = {
+        _DEEPGRAM: member_definition(
+            _DEEPGRAM, DeepgramRealtimeSTTBackend(api_key="controlled-key", language="en")
+        ),
+        _GEMINI: member_definition(
+            _GEMINI, gemini_transcribe.GeminiTranscribeSTTBackend(api_key="controlled-key")
+        ),
+    }
+    selected = (member,) if standby_status is None else (member, standby)
+    rolling = RollingSTTBackend(tuple(definitions[name] for name in selected), channel="peer")
+    events = []
+    failures = []
+    clock = 0.0
+    engine = _engine(rolling, events, failures, "peer", monotonic_clock=lambda: clock)
+    ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings("rolling_free"))
+    async with loopback_websocket_server(
+        handler, ssl=contexts["valid"], process_request=process_request
+    ) as server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(
+            sdk_network, "_DEEPGRAM_LISTEN_URL", f"wss://localhost:{port}/v1/listen"
+        )
+        create_client = gemini_transcribe._create_genai_client_sync
+
+        def local_client(api_key, options):
+            options.base_url = f"https://localhost:{port}"
+            return create_client(api_key, options)
+
+        monkeypatch.setattr(gemini_transcribe, "_create_genai_client_sync", local_client)
+        try:
+            first = _new_turn(ledger, first_sample=100, content=(0.2,) * 4)
+            await _deliver(engine, first)
+            expected_attempts = [member] * 3
+            if standby_status is not None:
+                expected_attempts.insert(int(member is _GEMINI), standby)
+                assert rolling.status(standby).state is standby_state
+            assert attempts == expected_attempts
+            assert not wire
+            response = rolling.status(member)
+            assert response.state is RollingProviderState.AVAILABLE
+            assert (
+                response.last_failure_diagnostics.status_code,
+                response.last_failure_diagnostics.category,
+            ) == (402, "unknown")
+            failure = next(event for event in events if isinstance(event, STTProviderTurnTerminal))
+            assert failure.identity.segment == first[0].segment.identity
+            assert failure.outcome == "failed"
+            assert failure.channel_availability is STTChannelAvailability.RECOVERING
+            assert failure.failure_diagnostics.category == "unknown"
+            readiness = [
+                record[0]
+                for log in caplog.records
+                if (record := getattr(log, DIAGNOSTIC_RECORD_ATTRIBUTE, None))
+                and record[0].fields.get("provider") == "rolling_free"
+                and record[0].operation == "readiness"
+                and record[0].causes
+            ]
+            assert len(readiness) >= 3
+            assert all(
+                payload.category == "unknown"
+                and payload.status_code is None
+                and any(
+                    cause.category == "unknown"
+                    and cause.status_code == 402
+                    and cause.fields.get("provider") == member.value
+                    for cause in payload.causes
+                )
+                for payload in readiness
+            )
+            assert "PRIVATE_PAYMENT_BODY" not in repr(readiness) + caplog.text
+
+            rejected = False
+            during_cooldown = _new_turn(ledger, first_sample=110, content=(0.3,) * 4)
+            await _deliver(engine, during_cooldown)
+            assert attempts == expected_attempts and not wire and not failures
+            clock = 1.0
+            fresh = _new_turn(ledger, first_sample=120, content=(0.6,) * 4)
+            await _deliver(engine, fresh)
+            await wait_until(
+                lambda: (
+                    any(isinstance(event, STTRecognitionUnitTerminal) for event in events)
+                    if member is _GEMINI
+                    else bool(_finals(events))
+                )
+            )
+            assert attempts == [*expected_attempts, member]
+            if member is _GEMINI:
+                assert wire == [_pcm(*(0.6,) * 4), {"audioStreamEnd": True}]
+                submitted = [
+                    event for event in events if isinstance(event, STTProviderInputTerminal)
+                ]
+                assert [(event.identity.segment, event.outcome) for event in submitted] == [
+                    (fresh[0].segment.identity, "submitted")
+                ]
+                final = [
+                    event.unit for event in events if isinstance(event, STTRecognitionUnitTerminal)
+                ]
+                assert [(event.text, event.identity.stream.recognizer_id) for event in final] == [
+                    ("fresh recovery", member.value)
+                ]
+            else:
+                assert wire == [_pcm(*(0.6,) * 4), {"type": "Finalize"}]
+                assert [(event.text, event.identity.segment) for event in _finals(events)] == [
+                    ("fresh recovery", fresh[0].segment.identity)
+                ]
+            assert not failures
+        finally:
+            await engine.close()

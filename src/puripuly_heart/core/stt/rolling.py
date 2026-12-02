@@ -84,6 +84,21 @@ _ROLLING_PRIORITY_ORDER: tuple[STTProviderName, ...] = (
 )
 
 
+class RollingAmbiguousPaymentError(RuntimeError):
+    def __init__(self, diagnostics: ErrorDiagnostics) -> None:
+        super().__init__("Rolling ASR readiness rejected with an unattributed payment status")
+        self.failure_diagnostics = diagnostics
+
+
+def _ambiguous_payment(name: STTProviderName, diagnostics: ErrorDiagnostics | None) -> bool:
+    return (
+        name in {STTProviderName.DEEPGRAM, STTProviderName.GEMINI_TRANSCRIBE}
+        and diagnostics is not None
+        and diagnostics.status_code == 402
+        and diagnostics.category not in {"auth", "quota"}
+    )
+
+
 class RollingProviderState(str, Enum):
     NOT_CONFIGURED = "not_configured"
     AVAILABLE = "available"
@@ -411,6 +426,7 @@ class RollingSTTBackend(STTBackend):
     ) -> STTBackendSession:
         last_error: BaseException | None = None
         superseded: tuple[STTProviderName, ...] = ()
+        ambiguous: tuple[RollingProviderDefinition, ...] = ()
         for member in self.providers:
             definition = self._definition(member.name)
             if not self._is_eligible(definition):
@@ -426,7 +442,13 @@ class RollingSTTBackend(STTBackend):
                     superseded += (definition.name,)
                     continue
                 kind = definition.classifier()(exc)
-                self._handle_open_error(definition, exc, kind, projection.provider_epoch_id)
+                diagnostics = self._handle_open_error(
+                    definition, exc, kind, projection.provider_epoch_id
+                )
+                if kind == _ERROR_KIND_TRANSIENT and _ambiguous_payment(
+                    definition.name, diagnostics
+                ):
+                    ambiguous += (definition,)
                 last_error = exc
                 continue
             return _RollingSession(
@@ -436,6 +458,11 @@ class RollingSTTBackend(STTBackend):
                 on_terminal_observed=self._observe_terminal,
                 _channel=self.channel,
             )
+        if any(
+            definition is self._definition(definition.name) and self._is_eligible(definition)
+            for definition in ambiguous
+        ):
+            raise RollingAmbiguousPaymentError(self._aggregate_failure())
         if any(self._is_eligible(self._definition(name)) for name in superseded):
             last_error = ConnectionError("Rolling member credentials changed during readiness")
         if last_error is not None:
@@ -476,7 +503,7 @@ class RollingSTTBackend(STTBackend):
         exc: Exception,
         kind: str,
         provider_epoch_id: str | None = None,
-    ) -> None:
+    ) -> ErrorDiagnostics:
         diagnostics = stt_failure_report(
             exc, provider=definition.name.value, channel=self.channel, operation="readiness"
         ).diagnostics
@@ -496,10 +523,9 @@ class RollingSTTBackend(STTBackend):
         )
         if kind == _ERROR_KIND_AUTH:
             self._mark(definition.name, RollingProviderState.AUTH_FAILED)
-            return
-        if kind in _PERSISTENT_EXHAUSTION_STATES:
+        elif kind in _PERSISTENT_EXHAUSTION_STATES:
             self._mark(definition.name, RollingProviderState.FREE_QUOTA_EXHAUSTED)
-            return
+        return diagnostics
 
     def _handle_session_error(
         self,
@@ -554,11 +580,7 @@ class RollingSTTBackend(STTBackend):
                 elif diagnostics.category == "quota":
                     self._mark(definition.name, RollingProviderState.FREE_QUOTA_EXHAUSTED)
                     excluded = True
-            ambiguous_payment = (
-                definition.name in {STTProviderName.DEEPGRAM, STTProviderName.GEMINI_TRANSCRIBE}
-                and diagnostics is not None
-                and diagnostics.status_code == 402
-            )
+            ambiguous_payment = _ambiguous_payment(definition.name, diagnostics)
             if (
                 isinstance(event, STTProviderTurnTerminal | STTProviderEpochEnded)
                 and (excluded or ambiguous_payment or not current)

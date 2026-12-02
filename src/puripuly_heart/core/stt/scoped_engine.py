@@ -52,6 +52,7 @@ from puripuly_heart.core.stt.diagnostics import (
     recognition_failure_diagnostics,
     retryable_transport_failure,
 )
+from puripuly_heart.core.stt.rolling import RollingAmbiguousPaymentError
 from puripuly_heart.core.stt.scoped_event_buffer import STTProviderEventBuffer
 from puripuly_heart.core.stt.scoped_normalizer import (
     STTNormalizationDiagnostic,
@@ -1803,6 +1804,8 @@ class ScopedRecognitionEngine:
         raise failure from last_error
 
     def _retryable_connection_error(self, error: BaseException, provider_id: str) -> bool:
+        if provider_id == "rolling_free" and isinstance(error, RollingAmbiguousPaymentError):
+            return True
         diagnostics = recognition_failure_diagnostics(
             error,
             provider=provider_id,
@@ -1838,6 +1841,8 @@ class ScopedRecognitionEngine:
         error: BaseException,
     ) -> bool:
         cooldown_s = watchdogs.connect_recovery_cooldown_s
+        if cooldown_s is None and isinstance(error, RollingAmbiguousPaymentError):
+            cooldown_s = watchdogs.connect_retry_max_s
         if cooldown_s is None or not self._retryable_connection_error(error, settings.provider_id):
             return False
         diagnostics = recognition_failure_diagnostics(

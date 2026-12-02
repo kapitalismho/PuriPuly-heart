@@ -328,13 +328,19 @@ def _failure_report(
     extra_fields: Mapping[str, DiagnosticFieldValue],
     depth: int = 0,
 ) -> UserErrorReport:
-    infer_payment_quota = surface != "stt" or provider not in {"deepgram", "gemini_transcribe"}
     preserved = _preserved_diagnostics(exc)
     if isinstance(preserved, ErrorDiagnostics):
-        if isinstance(exc, BaseException):
+        provider_label = _diagnostic_provider(None, str(preserved.fields.get("provider", provider)))
+        if isinstance(exc, BaseException) and not (
+            surface == "stt" and provider_label == "rolling_free"
+        ):
             status = preserved.status_code or provider_http_status(exc)
             category = (
-                _classify_failure(exc, status_code=status, infer_payment_quota=infer_payment_quota)
+                _classify_failure(
+                    exc,
+                    status_code=status,
+                    infer_payment_quota=_infer_payment_quota(surface, provider_label),
+                )
                 if preserved.category == DIAGNOSTIC_CATEGORY_UNKNOWN
                 else preserved.category
             )
@@ -355,7 +361,6 @@ def _failure_report(
                 },
             )
         preserved = sanitize_diagnostics(preserved)
-        provider_label = _diagnostic_provider(None, str(preserved.fields.get("provider", provider)))
         if preserved.status_code == 402 and provider_label == "openrouter":
             message_key = _openrouter_402_message_key(preserved.fields)
         if provider_label == "chatgpt" and isinstance(exc, BaseException):
@@ -451,7 +456,9 @@ def _failure_report(
         provider_label = _diagnostic_provider(exc, provider)
         status_code = provider_http_status(exc)
         category = _classify_failure(
-            exc, status_code=status_code, infer_payment_quota=infer_payment_quota
+            exc,
+            status_code=status_code,
+            infer_payment_quota=_infer_payment_quota(surface, provider_label),
         )
         retry_after_ms = _retry_after_ms(exc)
         shared_fields = _openrouter_limit_fields(exc) if status_code == 402 else {}
@@ -550,6 +557,10 @@ def _openrouter_402_message_key(fields: Mapping[str, DiagnosticFieldValue]) -> s
     if source == "openrouter_credits":
         return "provider.openrouter.insufficient_credits"
     return "provider.openrouter.payment_required"
+
+
+def _infer_payment_quota(surface: str, provider: str) -> bool:
+    return surface != "stt" or provider not in {"deepgram", "gemini_transcribe", "rolling_free"}
 
 
 def _classify_failure(
