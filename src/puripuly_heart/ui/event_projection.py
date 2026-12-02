@@ -21,6 +21,7 @@ class DashboardTranscriptProjection:
     text: str
     language_code: str | None
     debug_prefix: str | None
+    utterance_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +29,7 @@ class DashboardTranslationProjection:
     text: str
     language_code: str | None
     debug_prefix: str | None
+    utterance_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +172,7 @@ class EventProjectionService:
                 text=transcript.text,
                 language_code=context.source_language,
                 debug_prefix=None,
+                utterance_id=mapped.parent_utterance_id or transcript.utterance_id,
             ),
             history=history,
         )
@@ -186,6 +189,7 @@ class EventProjectionService:
                 text=translation.text,
                 language_code=context.target_language,
                 debug_prefix=None,
+                utterance_id=mapped.parent_utterance_id or translation.utterance_id,
             ),
             history=(
                 HistoryProjection(

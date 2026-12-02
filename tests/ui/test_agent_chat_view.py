@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+from contextvars import Context
 from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
 import flet as ft
 import pytest
+from flet.messaging.session import Session
 
 from puripuly_heart.app.ports.agent_chat import (
     AgentChatSnapshot,
@@ -27,12 +29,14 @@ from puripuly_heart.domain.events import (
     UIEventType,
 )
 from puripuly_heart.domain.models import Translation
+from puripuly_heart.ui import motion
 from puripuly_heart.ui.fonts import font_for_language
 from puripuly_heart.ui.i18n import get_locale, provider_label, set_locale
 from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
 from puripuly_heart.ui.views import agent_chat
 from puripuly_heart.ui.views.agent_chat import AgentChatHooks, AgentChatView
 from tests.helpers.flet_page import attach_dummy_page
+from tests.ui.test_motion import Mount
 
 
 @pytest.fixture(autouse=True)
@@ -328,10 +332,12 @@ def test_card_hover_and_press_leave_the_switched_child_untouched():
     assert (switched.content, switched.key, switched.scale, switched.opacity) == before
 
 
-def test_chat_list_pins_to_the_end_without_animation():
+def test_chat_uses_native_pin_to_end_animation():
     view, _ = view_for(Owner(snapshot()))
     assert view._messages.auto_scroll is True
-    assert view._messages.auto_scroll_animation == 0
+    assert view._messages.auto_scroll_animation == ft.Animation(
+        240, ft.AnimationCurve.EASE_OUT_CUBIC
+    )
 
 
 def test_chat_transcript_is_one_continuous_selection():
@@ -392,6 +398,247 @@ def test_chat_preserves_history_while_provisional_reply_is_replaced_and_archived
     assert texts(rows[1]) == ["First sentence.", "Second sentence!"]
     assert texts(rows[-2]) == ["Authoritative reply."]
     assert texts(rows[-1]) == [agent_chat.t("agent_chat.reset_line")]
+
+
+@pytest.fixture
+def timed_chat(monkeypatch):
+    loop = asyncio.new_event_loop()
+    page = SimpleNamespace(loop=loop)
+    milliseconds = 0
+    monkeypatch.setattr(loop, "time", lambda: milliseconds / 1000)
+    mounted = []
+
+    def make(owner, *, run_tasks=False, **hooks):
+        if run_tasks:
+            hooks["run_task"] = lambda factory: loop.create_task(factory())
+        view = AgentChatView(owner, AgentChatHooks(**hooks))
+        mount = Mount(monkeypatch, view, page)
+        view.did_mount()
+        mounted.append(view)
+        return view, page, mount
+
+    def advance(ms):
+        nonlocal milliseconds
+        loop.run_until_complete(asyncio.sleep(0))
+        milliseconds += ms
+        loop.run_until_complete(asyncio.sleep(0))
+
+    yield make, advance
+    for view in mounted:
+        if view._mounted:
+            view.will_unmount()
+    loop.close()
+
+
+def test_sentences_reveal_on_fixed_cadence_across_live_final_handoff(timed_chat, monkeypatch):
+    make, advance = timed_chat
+    prompt = AgentMessage("user", "Prompt")
+    owner = Owner(snapshot(messages=(prompt,)))
+    view, page, _ = make(owner)
+    live = AgentPresentation(1, 1, ("Draft.", "Second."))
+    owner.publish(replace(owner.snapshot, busy=True, phase="responding", presentation=live))
+    reply = view._messages.controls[-1]
+    (first,) = reply.content.controls
+    mounted_bubble = Mount(monkeypatch, first, page)
+    assert texts(reply) == ["Draft."]
+    assert first.opacity == 0
+    assert first.padding.top == 7
+
+    advance(31)
+    assert first.animate_opacity == ft.Animation(260, ft.AnimationCurve.EASE_OUT_CUBIC)
+    assert first.opacity == 1
+    assert first.padding.bottom == 7
+    advance(118)
+    assert texts(reply) == ["Draft."]
+    final = AgentMessage("assistant", "Authoritative. Second. Third.")
+    owner.publish(snapshot(messages=(prompt, final), presentation=replace(live, completed=True)))
+    assert view._messages.controls[-1] is reply
+    assert reply.content.controls[0] is first
+    assert texts(reply) == ["Authoritative."]
+    assert first.opacity == 1
+
+    advance(1)
+    assert texts(reply) == ["Authoritative.", "Second."]
+    advance(149)
+    assert texts(reply) == ["Authoritative.", "Second."]
+    advance(1)
+    assert texts(reply) == ["Authoritative.", "Second.", "Third."]
+    assert reply.content.controls[0] is first
+    assert mounted_bubble.updates == 1
+
+
+def test_replaced_and_cancelled_responses_cannot_reveal_stale_sentences(timed_chat, monkeypatch):
+    make, advance = timed_chat
+    owner = Owner(snapshot())
+    view, page, _ = make(owner)
+    prompt = AgentMessage("user", "First prompt")
+    owner.publish(snapshot(messages=(prompt,)))
+    user_bubble = view._messages.controls[-1]
+    Mount(monkeypatch, user_bubble, page)
+    assert texts(user_bubble) == ["First prompt"]
+    assert user_bubble.opacity == 0
+    advance(31)
+    assert user_bubble.animate_opacity.duration == 220
+
+    first = AgentPresentation(1, 1, ("Repeated.", "Obsolete."))
+    owner.publish(replace(owner.snapshot, presentation=first))
+    first_row = view._messages.controls[-1]
+    advance(80)
+    replacement = AgentPresentation(1, 2, ("Repeated.", "Cancelled."))
+    owner.publish(replace(owner.snapshot, presentation=replacement))
+    replacement_row = view._messages.controls[-1]
+    assert replacement_row is not first_row
+    assert texts(replacement_row) == texts(first_row) == ["Repeated."]
+
+    advance(80)
+    owner.publish(replace(owner.snapshot, presentation=None))
+    advance(500)
+    assert view._messages.controls[-1] is user_bubble
+    assert texts(first_row) == ["Repeated."]
+    assert texts(replacement_row) == ["Repeated."]
+
+
+@pytest.mark.parametrize("wheel_away", [False, True], ids=["pinned", "wheel-away"])
+def test_chat_cancel_corrects_shorter_transcript_without_losing_follow(
+    timed_chat, monkeypatch, wheel_away
+):
+    make, advance = timed_chat
+    calls = []
+
+    async def scroll_to(_column, *, offset, duration, curve):
+        calls.append((offset, duration, curve))
+
+    monkeypatch.setattr(ft.Column, "scroll_to", scroll_to)
+    prompt = AgentMessage("user", "Prompt")
+    owner = Owner(snapshot(messages=(prompt,)))
+    view, _, _ = make(owner, run_tasks=True)
+
+    def native(kind, pixels, extent, *, delta=None, direction=None):
+        def dispatch():
+            ft.context.reset_auto_update()
+            view._messages.on_scroll(
+                SimpleNamespace(
+                    event_type=kind,
+                    pixels=pixels,
+                    max_scroll_extent=extent,
+                    scroll_delta=delta,
+                    direction=direction,
+                )
+            )
+
+        Context().run(dispatch)
+
+    live = AgentPresentation(1, 1, ("Tall reply\n" * 40,))
+    owner.publish(replace(owner.snapshot, presentation=live))
+    native(ft.ScrollType.UPDATE, 720, 900, delta=620)
+    advance(51)
+    assert calls == []
+    owner.publish(replace(owner.snapshot, presentation=None))
+    if wheel_away:
+        native(ft.ScrollType.USER, 720, 900, direction=ft.ScrollDirection.FORWARD)
+    advance(51)
+    advance(0)
+    expected = [] if wheel_away else [(-1, 0, ft.AnimationCurve.EASE_OUT_CUBIC)]
+    assert calls == expected
+
+    native(ft.ScrollType.UPDATE, 420, 420, delta=-300)
+    multiline = AgentMessage("user", "More context\n" * 40)
+    owner.publish(snapshot(messages=(prompt, multiline)))
+    advance(51)
+    advance(0)
+    if not wheel_away:
+        expected.append((-1, 240, ft.AnimationCurve.EASE_OUT_CUBIC))
+    assert calls == expected
+
+    if not wheel_away:
+        native(ft.ScrollType.UPDATE, 800, 800, delta=380)
+        owner.publish(replace(owner.snapshot, presentation=AgentPresentation(2, 1, ("Next.",))))
+        advance(51)
+        assert calls == expected
+
+
+def test_spaced_arrival_is_immediate_and_new_submission_retires_previous_queue(timed_chat):
+    make, advance = timed_chat
+    owner = Owner(snapshot())
+    view, _, _ = make(owner)
+    prompt = AgentMessage("user", "Prompt")
+    owner.publish(snapshot(messages=(prompt,)))
+    live = AgentPresentation(1, 1, ("Repeated.",))
+    owner.publish(replace(owner.snapshot, presentation=live))
+    first = view._messages.controls[-1]
+    advance(200)
+    live = replace(live, sentences=("Repeated.", "Spaced."))
+    owner.publish(replace(owner.snapshot, presentation=live))
+    assert texts(first) == ["Repeated.", "Spaced."]
+
+    reply = AgentMessage("assistant", "Repeated. Spaced. Pending.")
+    owner.publish(snapshot(messages=(prompt, reply)))
+    assert texts(first) == ["Repeated.", "Spaced."]
+    next_prompt = AgentMessage("user", "Next prompt")
+    owner.publish(snapshot(messages=(prompt, reply, next_prompt)))
+    assert texts(first) == ["Repeated.", "Spaced.", "Pending."]
+    assert first.content.controls[-1].opacity == 1
+    assert texts(view._messages.controls[-1]) == ["Next prompt"]
+    new = AgentPresentation(2, 1, ("Repeated.",))
+    owner.publish(replace(owner.snapshot, presentation=new))
+    second = view._messages.controls[-1]
+    assert second is not first
+    assert texts(second) == ["Repeated."]
+
+
+def test_automatic_responses_share_one_view_cadence_after_their_first_sentence(timed_chat):
+    make, advance = timed_chat
+    owner = Owner(snapshot())
+    view, _, _ = make(owner)
+    live = AgentPresentation(1, 1, ("First.", "Second.", "Third."))
+    owner.publish(snapshot(presentation=live))
+    first = view._messages.controls[-1]
+    assert texts(first) == ["First."]
+
+    advance(50)
+    message = AgentMessage("assistant", " ".join(live.sentences))
+    owner.publish(snapshot(messages=(message,), presentation=replace(live, completed=True)))
+    advance(10)
+    follow_up = AgentPresentation(2, 1, ("Follow-up.", "Another."))
+    owner.publish(snapshot(messages=(message,), presentation=follow_up))
+    second = view._messages.controls[-1]
+    assert texts(second) == ["Follow-up."]
+
+    advance(149)
+    assert texts(first) == ["First."]
+    advance(1)
+    assert texts(first) == ["First.", "Second."]
+    assert texts(second) == ["Follow-up."]
+    advance(150)
+    assert texts(first) == ["First.", "Second.", "Third."]
+    assert texts(second) == ["Follow-up."]
+    advance(149)
+    assert texts(second) == ["Follow-up."]
+    advance(1)
+    assert texts(second) == ["Follow-up.", "Another."]
+
+
+def test_chat_tab_leave_retires_queue_and_remount_hydrates_without_replay(timed_chat):
+    make, advance = timed_chat
+    owner = Owner(snapshot())
+    view, _, _ = make(owner)
+    live = AgentPresentation(1, 1, ("Immediate.", "Pending."))
+    owner.publish(replace(owner.snapshot, presentation=live))
+    reply = view._messages.controls[-1]
+    assert texts(reply) == ["Immediate."]
+    view.will_unmount()
+    advance(500)
+    assert texts(reply) == ["Immediate."]
+
+    owner.publish(
+        replace(owner.snapshot, presentation=replace(live, sentences=(*live.sentences, "New.")))
+    )
+    view.did_mount()
+    assert view._messages.controls[-1] is reply
+    assert texts(reply) == ["Immediate.", "Pending.", "New."]
+    assert all(bubble.opacity == 1 for bubble in reply.content.controls)
+    advance(500)
+    assert texts(reply) == ["Immediate.", "Pending.", "New."]
 
 
 class Dictation:
@@ -540,6 +787,358 @@ def row_time(row):
     return agent_chat._texts(row)[-1].value
 
 
+def scroll_event(view, pixels, extent, delta, *, viewport=600, user=True):
+    Context().run(_scroll_event, view, pixels, extent, delta, viewport, user)
+
+
+def _scroll_event(view, pixels, extent, delta, viewport, user):
+    ft.context.reset_auto_update()
+    on_scroll = view._history_list.on_scroll
+    metrics = dict(pixels=pixels, max_scroll_extent=extent, viewport_dimension=viewport)
+    if user and delta is not None:
+        direction = ft.ScrollDirection.REVERSE if delta > 0 else ft.ScrollDirection.FORWARD
+        on_scroll(
+            SimpleNamespace(
+                event_type=ft.ScrollType.USER, direction=direction, scroll_delta=None, **metrics
+            )
+        )
+    on_scroll(SimpleNamespace(event_type=ft.ScrollType.UPDATE, scroll_delta=delta, **metrics))
+    if user and delta is not None:
+        on_scroll(SimpleNamespace(event_type=ft.ScrollType.END, scroll_delta=None, **metrics))
+
+
+def add_history_record(history, identity, *, source=None, translation=None, revision=1):
+    history.append_conversation_record(
+        source="Listen",
+        channel="peer",
+        utterance_id=identity,
+        source_text=source,
+        translated_text=translation,
+        source_language="en",
+        target_language="ko",
+        peer_caption_revision=revision,
+    )
+
+
+def test_history_entrances_only_when_following_live_and_preserve_source(timed_chat, monkeypatch):
+    make, advance = timed_chat
+    history = ConversationHistory()
+    add_history_record(history, "first", source="First")
+    view, page, _ = make(Owner(snapshot()), conversation_history=history)
+    view._open_history()
+    (first,) = view._history_content.controls
+    source = agent_chat._texts(first)[0]
+    assert first.opacity == 1
+
+    add_history_record(history, "first", source="First", translation="처음", revision=2)
+    add_history_record(history, "second", source="Second")
+    add_history_record(history, "third", source="Third")
+    view._refresh_history()
+    retained, second, third = view._history_content.controls
+    assert retained is first
+    assert agent_chat._texts(retained)[0] is source
+    (translation,) = view._history_rows[first.key].translations.values()
+    assert first.opacity == 1
+    assert translation.opacity == second.opacity == third.opacity == 0
+    for control in (translation, second, third):
+        Mount(monkeypatch, control, page)
+    advance(31)
+    assert translation.opacity == 1
+    assert translation.animate_opacity == ft.Animation(240, ft.AnimationCurve.EASE_OUT_CUBIC)
+    assert second.opacity == third.opacity == 0
+    advance(125)
+    assert second.opacity == 1 and third.opacity == 0
+
+    scroll_event(view, 450, 850, -400)
+    assert third.opacity == 1
+    assert third.animate_opacity == motion.INSTANT
+    advance(200)
+    assert third.animate_opacity == motion.INSTANT
+    add_history_record(history, "fourth", source="Fourth")
+    view._refresh_history()
+    assert view._history_content.controls[-1].opacity == 1
+    assert texts(view._history_content.controls[-1])[0] == "Fourth"
+    view._close_history()
+    add_history_record(history, "fifth", source="Fifth")
+    view._open_history()
+    assert view._history_content.controls[-1].opacity == 1
+    assert texts(view._history_content.controls[-1])[0] == "Fifth"
+
+
+def test_history_animates_new_target_not_existing_revision_in_same_batch(timed_chat):
+    make, _ = timed_chat
+    history = ConversationHistory()
+    utterance = uuid4()
+    source = "こんにちは"
+    primary = SelfTurnTargetPresentation(
+        "en", 1, "ready", Translation(utterance, "Hi", source_text=source, target_language="en")
+    )
+    secondary = SelfTurnTargetPresentation("ko", 1, "pending")
+    turn = SelfTurnPresentation(
+        utterance_id=utterance,
+        turn_generation=1,
+        turn_order=1,
+        revision=1,
+        source_revision=1,
+        source_text=source,
+        source_language="ja",
+        source_closed=True,
+        status="active",
+        targets=(primary, secondary),
+        created_at=0.0,
+    )
+    history.update_self_turn(turn, source="Mic")
+    view, _, _ = make(Owner(snapshot()), conversation_history=history)
+    view._open_history()
+    (row,) = view._history_content.controls
+    (old_primary,) = view._history_rows[row.key].translations.values()
+
+    revised = replace(
+        primary,
+        translation=Translation(utterance, "Hello", source_text=source, target_language="en"),
+    )
+    attached = replace(
+        secondary,
+        status="ready",
+        translation=Translation(utterance, "안녕하세요", source_text=source, target_language="ko"),
+    )
+    history.update_self_turn(replace(turn, revision=2, targets=(revised, attached)), source="Mic")
+    view._refresh_history()
+    current_primary, new_secondary = view._history_rows[row.key].translations.values()
+    assert view._history_content.controls[0] is row
+    assert current_primary is old_primary
+    assert texts(current_primary) == ["Hello"] and current_primary.opacity == 1
+    assert texts(new_secondary) == ["안녕하세요"] and new_secondary.opacity == 0
+
+
+@pytest.mark.parametrize("first_language", ["en", "ko"], ids=["primary-first", "secondary-first"])
+def test_history_keeps_visible_representative_across_duplicate_and_split(
+    timed_chat, first_language
+):
+    make, _ = timed_chat
+    history = ConversationHistory()
+    utterance = uuid4()
+    primary = SelfTurnTargetPresentation("en", 1, "ready", Translation(utterance, "42"))
+    secondary = SelfTurnTargetPresentation("ko", 1, "ready", Translation(utterance, "42"))
+    initial = tuple(
+        (
+            target
+            if target.target_language == first_language
+            else replace(target, status="pending", translation=None)
+        )
+        for target in (primary, secondary)
+    )
+    turn = SelfTurnPresentation(
+        utterance_id=utterance,
+        turn_generation=1,
+        turn_order=1,
+        revision=1,
+        source_revision=1,
+        source_text="42",
+        source_language="ja",
+        source_closed=True,
+        status="active",
+        targets=initial,
+        created_at=0.0,
+    )
+    history.update_self_turn(turn, source="Mic")
+    view, _, _ = make(Owner(snapshot()), conversation_history=history)
+    view._open_history()
+    (row,) = view._history_content.controls
+    (existing,) = view._history_rows[row.key].translations.values()
+
+    history.update_self_turn(replace(turn, revision=2, targets=(primary, secondary)), source="Mic")
+    view._refresh_history()
+    (retained,) = view._history_rows[row.key].translations.values()
+    assert retained is existing and retained.opacity == 1
+    assert retained.content.font_family == font_for_language(first_language)
+
+    distinct = replace(primary, translation=Translation(utterance, "Forty-two"))
+    history.update_self_turn(replace(turn, revision=3, targets=(distinct, secondary)), source="Mic")
+    view._refresh_history()
+    attached, still_retained = view._history_rows[row.key].translations.values()
+    assert texts(attached) == ["Forty-two"] and attached.opacity == 0
+    assert texts(still_retained) == ["42"]
+    assert still_retained is existing and still_retained.opacity == 1
+    assert still_retained.content.font_family == font_for_language("ko")
+
+
+@pytest.mark.parametrize("reading_older", [False, True], ids=["at-latest", "reading-older"])
+def test_history_keeps_reopen_restore_when_translation_arrives_before_native_jump(
+    timed_chat, monkeypatch, reading_older
+):
+    make, advance = timed_chat
+    history = ConversationHistory()
+    add_history_record(history, "first", source="First")
+    calls = []
+
+    async def scroll_to(_listing, *, offset, duration, curve):
+        calls.append((offset, duration))
+
+    monkeypatch.setattr(ft.ListView, "scroll_to", scroll_to)
+    view, _, _ = make(Owner(snapshot()), conversation_history=history, run_tasks=True)
+    view._open_history()
+    view._history_list.on_size_change(SimpleNamespace(height=200))
+    view._history_content.on_size_change(SimpleNamespace(height=700))
+    advance(51)
+    advance(0)
+    assert calls == [(-1, 0)]
+    if reading_older:
+        scroll_event(view, 230, 500, -270, viewport=200)
+    view._close_history()
+    view._open_history()
+    advance(0)
+
+    add_history_record(history, "first", source="First", translation="처음", revision=2)
+    advance(0)
+    assert "처음" in texts(view._history_content.controls[0])
+    assert calls == [(-1, 0)]
+    advance(51)
+    advance(0)
+    assert calls == [(-1, 0), (230 if reading_older else -1, 0)]
+
+
+@pytest.mark.asyncio
+async def test_history_follow_does_not_unpin_or_page_until_real_input(monkeypatch):
+    monkeypatch.setattr(agent_chat, "HISTORY_PAGE_ROWS", 3)
+    history = ConversationHistory()
+    for i in range(7):
+        add_history_record(history, str(i), source=f"Turn {i}")
+    calls = []
+
+    async def scroll_to(_listing, *, offset, duration, curve):
+        calls.append((offset, duration, curve))
+
+    monkeypatch.setattr(ft.ListView, "scroll_to", scroll_to)
+    view, tasks = view_for(Owner(snapshot()), conversation_history=history)
+    view._open_history()
+    await asyncio.gather(*tasks)
+    assert calls[-1][0:2] == (0, 0)
+    add_history_record(history, "7", source="Turn 7")
+    await asyncio.gather(*tasks)
+    await asyncio.gather(*tasks)
+    assert calls[-1] == (0, 220, ft.AnimationCurve.EASE_OUT_CUBIC)
+
+    listing = view._history_list
+    automatic_updates = []
+
+    class EventSession:
+        components_mode = False
+        index = {listing._i: listing}
+        page = SimpleNamespace(_services=SimpleNamespace(unregister_services=lambda: None))
+        after_event = Session.after_event
+
+        async def _Session__auto_update(self, control):
+            automatic_updates.append(control)
+
+    mounted_list = Mount(monkeypatch, listing, SimpleNamespace(session=EventSession()))
+    for kind, pixels, delta in (("start", 210, None), ("update", 180, -30)):
+        await asyncio.create_task(
+            listing._trigger_event(
+                "scroll",
+                {
+                    "event_type": kind,
+                    "pixels": pixels,
+                    "min_scroll_extent": 0,
+                    "max_scroll_extent": 240,
+                    "viewport_dimension": 80,
+                    "scroll_delta": delta,
+                },
+            )
+        )
+    assert not automatic_updates
+    assert not mounted_list.updates
+    assert view._history_scroll.at_end
+    assert view._history_scroll.offset == 0
+    assert len(view._history_content.controls) == 3
+
+    scroll_event(view, 210, 240, 30, viewport=80)
+    assert not view._history_scroll.at_end
+    assert view._history_scroll.offset == 210
+    assert len(view._history_content.controls) == 6
+    assert mounted_list.updates == 1
+    view.will_unmount()
+
+
+@pytest.mark.parametrize(
+    "scenario", ["after_follow", "away", "toward", "toward_unended", "retarget", "resized"]
+)
+@pytest.mark.asyncio
+async def test_history_recognizes_native_track_scroll_without_user_notification(scenario):
+    tasks = []
+
+    class Listing:
+        reverse = False
+
+        async def scroll_to(self, *, offset, duration, curve):
+            assert (offset, duration) == (-1, 220)
+
+    def run(factory):
+        tasks.append(asyncio.create_task(factory()))
+
+    memory = agent_chat._ScrollMemory(Listing(), run)
+
+    def native(kind, pixels, delta=None, *, viewport=80, extent=500):
+        return memory.observe(
+            SimpleNamespace(
+                event_type=kind,
+                pixels=pixels,
+                max_scroll_extent=extent,
+                viewport_dimension=viewport,
+                scroll_delta=delta,
+            )
+        )
+
+    memory.follow()
+    await asyncio.gather(*tasks)
+    native(ft.ScrollType.START, 400)
+    assert not native(ft.ScrollType.UPDATE, 450, 50)
+    assert memory.at_end and memory.offset == 0
+    if scenario in {"toward_unended", "retarget"}:
+        assert not native(ft.ScrollType.UPDATE, 470, 20)
+        memory.follow()
+        assert len(tasks) == 1
+        if scenario == "toward_unended":
+            assert native(ft.ScrollType.UPDATE, 520, 50, extent=660)
+            assert not memory.at_end
+            assert memory.restore_offset == 520
+            memory.follow()
+            assert len(tasks) == 1
+        else:
+            assert not native(ft.ScrollType.UPDATE, 500, 30, extent=660)
+            assert not native(ft.ScrollType.END, 500, extent=660)
+            assert memory.at_end
+            assert len(tasks) == 2
+            await asyncio.gather(*tasks)
+        return
+    if scenario == "resized":
+        assert not native(ft.ScrollType.UPDATE, 470, 20, viewport=60)
+        assert not native(ft.ScrollType.END, 470, viewport=60)
+        assert memory.at_end and memory.offset == 0
+        return
+    if scenario == "toward":
+        assert not native(ft.ScrollType.UPDATE, 490, 40)
+        assert native(ft.ScrollType.END, 490)
+        reader_offset = 490
+    else:
+        origin = 450
+        if scenario == "after_follow":
+            assert not native(ft.ScrollType.UPDATE, 500, 50)
+            native(ft.ScrollType.END, 500)
+            native(ft.ScrollType.START, 500)
+            origin = 500
+        reader_offset = 350
+        assert native(ft.ScrollType.UPDATE, reader_offset, reader_offset - origin)
+        native(ft.ScrollType.END, reader_offset)
+    assert not memory.at_end
+    assert memory.restore_offset == reader_offset
+    memory.follow()
+    assert len(tasks) == 1
+    native(ft.ScrollType.START, reader_offset)
+    assert native(ft.ScrollType.UPDATE, 500, 500 - reader_offset)
+    assert memory.at_end
+
+
 @pytest.mark.asyncio
 async def test_lists_return_to_the_end_or_to_the_last_read_position():
     calls = []
@@ -548,8 +1147,8 @@ async def test_lists_return_to_the_end_or_to_the_last_read_position():
     class Listing:
         reverse = False
 
-        async def scroll_to(self, offset):
-            calls.append(offset)
+        async def scroll_to(self, *, offset, duration, curve):
+            calls.append((offset, duration))
 
     def run(factory):
         assert inspect.iscoroutinefunction(factory)
@@ -561,16 +1160,46 @@ async def test_lists_return_to_the_end_or_to_the_last_read_position():
     memory.follow()
     memory.restore()
     await asyncio.gather(*tasks)
-    assert calls == [-1, -1]
+    assert calls == [(-1, 0)]
     memory.remember(SimpleNamespace(pixels=120.0, max_scroll_extent=600.0))
     memory.follow()
     memory.restore()
     await asyncio.gather(*tasks)
-    assert calls == [-1, -1, 120.0]
+    assert calls == [(-1, 0), (120.0, 0)]
     memory.remember(SimpleNamespace(pixels=590.0, max_scroll_extent=600.0))
     memory.follow()
     await asyncio.gather(*tasks)
-    assert calls[-1] == -1
+    assert calls[-1] == (-1, 220)
+
+
+@pytest.mark.asyncio
+async def test_history_user_input_supersedes_an_inflight_restore():
+    calls = []
+    tasks = []
+
+    class Listing:
+        reverse = False
+
+        async def scroll_to(self, *, offset, duration, curve):
+            calls.append((offset, duration))
+
+    def run(factory):
+        tasks.append(asyncio.create_task(factory()))
+
+    memory = agent_chat._ScrollMemory(Listing(), run)
+    memory.restore(offset=150)
+    await asyncio.sleep(0)
+    memory.observe(
+        SimpleNamespace(event_type=ft.ScrollType.USER, direction=ft.ScrollDirection.FORWARD)
+    )
+    memory.observe(
+        SimpleNamespace(
+            event_type=ft.ScrollType.UPDATE, pixels=200, max_scroll_extent=500, scroll_delta=-20
+        )
+    )
+    await asyncio.gather(*tasks)
+    assert calls == []
+    assert memory.restore_offset == 200
 
 
 def test_history_back_label_follows_current_locale_and_drops_stale_hover():
@@ -739,9 +1368,12 @@ async def test_small_history_stays_paged_when_live_turns_arrive_while_reading(
     monkeypatch.setattr(agent_chat, "HISTORY_REFRESH_S", 0)
     history = ConversationHistory()
     offsets = []
+    axis_applied = asyncio.Event()
 
-    async def scroll_to(_listing, *, offset):
+    async def scroll_to(listing, *, offset, duration, curve):
         offsets.append(offset)
+        if listing.reverse and offset == 0:
+            await axis_applied.wait()
 
     monkeypatch.setattr(ft.ListView, "scroll_to", scroll_to)
 
@@ -759,14 +1391,7 @@ async def test_small_history_stays_paged_when_live_turns_arrive_while_reading(
         return [texts(row)[0] for row in view._history_content.controls]
 
     def scroll(pixels, extent, delta):
-        view._history_list.on_scroll(
-            SimpleNamespace(
-                pixels=pixels,
-                max_scroll_extent=extent,
-                viewport_dimension=600,
-                scroll_delta=delta,
-            )
-        )
+        scroll_event(view, pixels, extent, delta)
 
     for i in range(20):
         add(i)
@@ -805,6 +1430,8 @@ async def test_small_history_stays_paged_when_live_turns_arrive_while_reading(
         assert numbers() == [f"turn {i}" for i in range(24)]
         scroll(930, 950, 580)
         scroll(950, 950, 20)
+        await asyncio.sleep(0)
+        scroll(950, 950, 10)
         scroll(950, 950, None)
     else:
         view._history_content.on_size_change(SimpleNamespace(height=2100))
@@ -813,9 +1440,11 @@ async def test_small_history_stays_paged_when_live_turns_arrive_while_reading(
         await asyncio.gather(*tasks)
         assert numbers() == [f"turn {i}" for i in range(24)]
         view._history_content.on_size_change(SimpleNamespace(height=1550))
+    axis_applied.set()
     await asyncio.gather(*tasks)
     assert numbers() == [f"turn {i}" for i in range(1226, 1250)]
     assert "corrected under the same turn" in texts(view._history_content.controls[-2])
+    assert view._history_scroll.at_end
     assert offsets[-1] == 0
     scroll(900, 950, 900)
     assert numbers() == [f"turn {i}" for i in range(1202, 1250)]
@@ -831,7 +1460,7 @@ async def test_history_keeps_older_position_after_paging_and_newer_growth(monkey
     extent = 0
     offsets = []
 
-    async def scroll_to(_listing, *, offset):
+    async def scroll_to(_listing, *, offset, duration, curve):
         pixels = extent + offset + 1 if offset < 0 else offset
         offsets.append(pixels)
 
@@ -860,14 +1489,7 @@ async def test_history_keeps_older_position_after_paging_and_newer_growth(monkey
         view._history_content.on_size_change(SimpleNamespace(height=height))
 
     def scroll(pixels, delta):
-        view._history_list.on_scroll(
-            SimpleNamespace(
-                pixels=pixels,
-                max_scroll_extent=extent,
-                viewport_dimension=viewport,
-                scroll_delta=delta,
-            )
-        )
+        scroll_event(view, pixels, extent, delta, viewport=viewport)
 
     view._open_history()
     view._history_list.on_size_change(SimpleNamespace(height=viewport))
@@ -930,7 +1552,7 @@ async def test_history_keeps_surviving_reader_position_when_older_rows_are_prune
     history = ConversationHistory(max_entries=4, cleanup_batch=2)
     offsets = []
 
-    async def scroll_to(_listing, *, offset):
+    async def scroll_to(_listing, *, offset, duration, curve):
         offsets.append(offset)
 
     monkeypatch.setattr(ft.ListView, "scroll_to", scroll_to)
@@ -945,14 +1567,7 @@ async def test_history_keeps_surviving_reader_position_when_older_rows_are_prune
         )
 
     def scroll(pixels, extent, delta):
-        view._history_list.on_scroll(
-            SimpleNamespace(
-                pixels=pixels,
-                max_scroll_extent=extent,
-                viewport_dimension=80,
-                scroll_delta=delta,
-            )
-        )
+        scroll_event(view, pixels, extent, delta, viewport=80)
 
     for i in range(5):
         add(i)
@@ -1004,9 +1619,7 @@ async def test_pruned_history_backfills_a_scrollable_window_and_can_reach_latest
     view._open_history()
     await asyncio.gather(*tasks)
     assert attached() == [f"turn {i}" for i in range(482, 506)]
-    view._history_list.on_scroll(
-        SimpleNamespace(pixels=150, max_scroll_extent=900, viewport_dimension=600, scroll_delta=150)
-    )
+    scroll_event(view, 150, 900, 150)
 
     tasks.clear()
     for i in range(506, 1502):
@@ -1015,9 +1628,7 @@ async def test_pruned_history_backfills_a_scrollable_window_and_can_reach_latest
     assert len(history.conversation_records) == 1001
     assert attached() == [f"turn {i}" for i in range(501, 525)]
 
-    view._history_list.on_scroll(
-        SimpleNamespace(pixels=0, max_scroll_extent=900, viewport_dimension=600, scroll_delta=-150)
-    )
+    scroll_event(view, 0, 900, -150)
     assert attached() == [f"turn {i}" for i in range(1478, 1502)]
     await asyncio.gather(*tasks)
     view.will_unmount()

@@ -132,6 +132,11 @@ TASK_CREATION_REVIEWS = (
     ),
     *_reviews(
         "cli/host.py",
+        {"HostedApplication.start": 1},
+        "HostedApplication retains and drains failed-start cleanup before releasing settings ownership, even when its caller is cancelled",
+    ),
+    *_reviews(
+        "cli/host.py",
         {"GuiControlBoundary._close_host": 1},
         "GuiControlBoundary retains the host close task and shield-awaits it from stop and the stop-request watcher",
     ),
@@ -548,7 +553,7 @@ TASK_CREATION_REVIEWS = (
     ),
     *_reviews(
         "ui/app.py",
-        {"TranslatorApp._toggle_window_theme": 1},
+        {"TranslatorApp._settle_window_theme_write": 1},
         "The main window owns the serialized theme write until settlement, including during shutdown and before window destruction",
     ),
     *_reviews(

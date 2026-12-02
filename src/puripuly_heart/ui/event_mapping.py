@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Literal
+from uuid import UUID
 
 from puripuly_heart.domain.events import SelfTurnPresentation, UIEvent, UIEventType
 from puripuly_heart.domain.models import OSCMessage, Transcript, Translation
@@ -17,6 +18,7 @@ class MappedEvent:
     transcript_kind: Literal["partial", "final"] | None = None
     runtime_log_handled: bool = False
     peer_caption_revision: int = 0
+    parent_utterance_id: UUID | None = None
 
 
 def map_ui_event(event: UIEvent) -> MappedEvent | None:
@@ -36,6 +38,7 @@ def map_ui_event(event: UIEvent) -> MappedEvent | None:
             source=event.source,
             transcript_kind=transcript_kind,
             peer_caption_revision=event.peer_caption_revision,
+            parent_utterance_id=event.parent_utterance_id,
         )
     if event.type == UIEventType.TRANSLATION_DONE:
         if not isinstance(event.payload, Translation):
@@ -46,6 +49,7 @@ def map_ui_event(event: UIEvent) -> MappedEvent | None:
             source=event.source,
             runtime_log_handled=event.runtime_log_handled,
             peer_caption_revision=event.peer_caption_revision,
+            parent_utterance_id=event.parent_utterance_id,
         )
     if event.type == UIEventType.OSC_SENT:
         if not isinstance(event.payload, OSCMessage):

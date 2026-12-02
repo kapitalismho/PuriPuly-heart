@@ -173,6 +173,7 @@ class ApplicationShutdownCoordinator:
         self._shutdown_phases_completed = False
         self._active_callback: ApplicationShutdownCallback | None = None
         self._primary_failure_id: str | None = None
+        self._cleanup_settlement_required = False
 
     @property
     def accepting_intents(self) -> bool:
@@ -223,6 +224,9 @@ class ApplicationShutdownCoordinator:
         else:
             self._callbacks.extend(callbacks)
 
+    def set_cleanup_settlement_required(self, required: bool) -> None:
+        self._cleanup_settlement_required = required
+
     async def shutdown(self) -> ApplicationLifecycleSnapshot:
         task = self._shutdown_task
         if task is None:
@@ -235,6 +239,9 @@ class ApplicationShutdownCoordinator:
             snapshot = await asyncio.shield(task)
         except asyncio.CancelledError:
             raise
+        if self._cleanup_settlement_required and self._timed_out_callback_tasks:
+            await asyncio.wait(self._timed_out_callback_tasks)
+            snapshot = self.snapshot
         if self._terminal_exception is not None:
             raise self._terminal_exception
         return snapshot
@@ -323,11 +330,15 @@ class ApplicationShutdownCoordinator:
                 )
                 if task not in done:
                     stall_diagnostic = self.capture_stall_diagnostic()
-                    settled_failure = await self._cancel_and_settle_timed_out_task(
-                        task,
-                        timeout_seconds=callback.timeout_seconds,
-                        owner=callback,
-                    )
+                    if self._cleanup_settlement_required:
+                        await asyncio.wait({task})
+                        settled_failure = self._task_exception(task)
+                    else:
+                        settled_failure = await self._cancel_and_settle_timed_out_task(
+                            task,
+                            timeout_seconds=callback.timeout_seconds,
+                            owner=callback,
+                        )
                     raise TimeoutError(
                         "Application shutdown callback exceeded its coordinator deadline"
                     ) from settled_failure

@@ -1743,6 +1743,7 @@ class TranslationOutputProjectionOwner:
             request_id=message.request_id,
             peer_caption_revision=message.peer_caption_revision,
             transcript_language=message.transcript_language,
+            parent_utterance_id=message.parent_utterance_id,
         )
         if (
             scoped_peer_event
@@ -2872,6 +2873,7 @@ class TranslationOutputProjectionOwner:
                             utterance_id=utterance_id,
                             payload=translation,
                             source=submission.source,
+                            parent_utterance_id=submission.parent_utterance_id,
                             operation_id=submission.operation_id,
                             request_id=submission.request_id,
                             presentation_is_current=lambda: self._self_presentation_is_current(
@@ -2909,6 +2911,7 @@ class TranslationOutputProjectionOwner:
                     utterance_id=utterance_id,
                     payload=translation,
                     source=submission.source,
+                    parent_utterance_id=submission.parent_utterance_id,
                     operation_id=submission.operation_id,
                     request_id=submission.request_id,
                     presentation_is_current=lambda: self._self_presentation_is_current(

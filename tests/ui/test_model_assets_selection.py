@@ -8,6 +8,7 @@ import pytest
 
 from puripuly_heart.ui.components.model_assets_dialog import ModelAssetsDialog
 from puripuly_heart.ui.i18n import t
+from tests.ui.test_motion import Mount
 
 
 @dataclass(frozen=True)
@@ -117,7 +118,7 @@ def _dialog(app: Application, tasks: list, **kwargs) -> ModelAssetsDialog:
 async def _run(tasks: list) -> None:
     while tasks:
         task = tasks.pop(0)
-        if task.__name__ == "_refresh_and_watch":
+        if task.__name__ == "refresh_and_watch":
             continue
         await task()
 
@@ -144,6 +145,37 @@ async def test_modal_lists_models_by_purpose_and_shows_actions_for_the_selection
     actions = _texts(dialog._actions)
     assert t("model_assets.action.import") in actions
     assert "model.gguf" not in " ".join(actions)
+
+
+@pytest.mark.asyncio
+async def test_superseded_model_reveal_never_dispatches_the_old_target(monkeypatch) -> None:
+    app = Application()
+    app.entries.append(Entry("third", "Third", "model.third", "translation", 0))
+    tasks: list = []
+    dialog = _dialog(app, tasks)
+    dialog.open()
+    model_list = dialog._model_list
+    Mount(monkeypatch, model_list, dialog.page)
+    commands: list[dict] = []
+
+    async def scroll_to(**kwargs):
+        commands.append(kwargs)
+        if len(commands) == 1:
+            dialog.select("third")
+
+    monkeypatch.setattr(model_list, "scroll_to", scroll_to)
+    dialog.select("gemma")
+    await tasks.pop(0)()
+
+    assert commands == [
+        {"delta": 0, "duration": 0},
+        {"delta": 0, "duration": 0},
+        {
+            "scroll_key": ft.ScrollKey("third"),
+            "duration": 220,
+            "curve": ft.AnimationCurve.EASE_OUT_CUBIC,
+        },
+    ]
 
 
 @pytest.mark.asyncio

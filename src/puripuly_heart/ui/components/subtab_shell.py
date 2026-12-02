@@ -104,7 +104,6 @@ class _BottomDockedTextTab(ft.Container):
     def set_active(self, active: bool) -> None:
         self._active = active
         self.label.color = COLOR_PRIMARY if active else COLOR_SECONDARY
-        self._refresh()
 
     def set_font_family(self, font_family: str | None) -> None:
         self.label.font_family = font_family

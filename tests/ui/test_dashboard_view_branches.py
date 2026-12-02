@@ -8,6 +8,7 @@ import pytest
 
 ft = pytest.importorskip("flet")
 
+from puripuly_heart.app.ports.ui_models import ManagedGemmaDashboardNotice
 from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.domain.events import SelfTurnPresentation, SelfTurnTargetPresentation
@@ -26,6 +27,7 @@ from puripuly_heart.ui.overlay_peer_contract import (
 from puripuly_heart.ui.views import dashboard as dashboard_module
 from tests.helpers.flet_page import attach_dummy_page
 from tests.helpers.osc_presentation import osc_control_presentation_state
+from tests.ui.test_motion import LoopPage, Mount
 
 
 class FakePowerButton:
@@ -60,7 +62,9 @@ class FakePowerButton:
 
 
 class FakeDisplayCard:
-    def __init__(self, on_submit, on_input_focus_change=None, on_input_activity=None):
+    def __init__(
+        self, on_submit, on_input_focus_change=None, on_input_activity=None, *, motion_scope=None
+    ):
         self._on_submit = on_submit
         self._on_input_focus_change = on_input_focus_change
         self._on_input_activity = on_input_activity
@@ -101,6 +105,8 @@ class FakeDisplayCard:
         letter_spacing: float | None = None,
         debug_prefix: str | None = None,
         as_translation: bool = False,
+        utterance_id=None,
+        animate: bool = True,
     ) -> None:
         _ = letter_spacing
         self._showing_status = False
@@ -116,6 +122,7 @@ class FakeDisplayCard:
         *,
         letter_spacing: float | None = None,
         debug_prefix: str | None = None,
+        utterance_id=None,
     ) -> None:
         _ = letter_spacing
         self._showing_status = False
@@ -129,6 +136,8 @@ class FakeDisplayCard:
         action_label: str | None = None,
         on_action=None,
         yields_to_content: bool = False,
+        identity: tuple[str, ...] | None = None,
+        animate: bool = True,
     ) -> None:
         self.notice_calls.append((text, tone))
         self.notice_actions.append((action_label, on_action))
@@ -177,6 +186,8 @@ class FakeLanguageCard:
         on_peer_target_click,
         on_peer_swap_click,
         on_self_secondary_target_click=lambda: None,
+        *,
+        motion_scope=None,
     ):
         self.on_self_source_click = on_self_source_click
         self.on_self_target_click = on_self_target_click
@@ -196,6 +207,9 @@ class FakeLanguageCard:
         peer_source: str,
         peer_target: str,
         self_secondary_target: str = "",
+        *,
+        swap: str | None = None,
+        animate_change: bool = False,
     ) -> None:
         self.languages.append((self_source, self_target, peer_source, peer_target))
         self.secondary_targets.append(self_secondary_target)
@@ -419,6 +433,113 @@ def test_dashboard_tab_in_focused_message_input_swaps_self_languages_only(
     assert view.display_card.focus_calls == 1
 
 
+def test_dashboard_arrow_and_tab_run_the_same_cancellable_cross_snap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view = dashboard_module.DashboardView()
+    row = view.language_card._self_row
+    source, target = row._source_slot._slot_content, row._target_slot._slot_content
+    page = LoopPage()
+    try:
+        source_mount = Mount(monkeypatch, source, page)
+        target_mount = Mount(monkeypatch, target, page)
+        source_name = row._source_slot._text.value
+        target_name = row._target_slot._text.value
+
+        row._arrow.on_click(None)
+        assert (row._source_slot._text.value, row._target_slot._text.value) == (
+            target_name,
+            source_name,
+        )
+        arrow_snap = (source.padding, target.padding, source.opacity, target.opacity)
+        assert source.padding.left - source.padding.right == 24
+        assert target.padding.left - target.padding.right == -24
+        assert source.opacity == target.opacity == 0.0
+
+        view._set_message_input_focused(True)
+        assert view.handle_message_input_tab_key()
+        assert (row._source_slot._text.value, row._target_slot._text.value) == (
+            source_name,
+            target_name,
+        )
+        assert (source.padding, target.padding, source.opacity, target.opacity) == arrow_snap
+        assert row._arrow.rotate is None
+        page.drain(0.05)
+        assert source.opacity == target.opacity == 1.0
+        for holder in (source, target):
+            assert holder.padding.left == holder.padding.right
+            assert holder.animate.duration == 200
+            assert holder.animate.curve == ft.AnimationCurve.EASE_OUT_CUBIC
+        assert source_mount.updates == target_mount.updates == 3
+
+        row._arrow.on_click(None)
+        assert source.opacity == target.opacity == 0.0
+        view.will_unmount()
+        updates = source_mount.updates, target_mount.updates
+        page.drain(0.05)
+        assert source.opacity == target.opacity == 1.0
+        assert (source_mount.updates, target_mount.updates) == updates
+        assert not view.handle_message_input_tab_key()
+    finally:
+        page.loop.close()
+
+
+def test_dashboard_language_selection_animates_only_on_user_picker_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view = dashboard_module.DashboardView()
+    self_row = view.language_card._self_row
+    peer_row = view.language_card._peer_row
+    holders = {
+        "self_source": self_row._source_slot._slot_content,
+        "self_target": self_row._target_slot._slot_content,
+        "self_secondary": self_row._secondary_slot._slot_content,
+        "peer_source": peer_row._source_slot._slot_content,
+        "peer_target": peer_row._target_slot._slot_content,
+    }
+    page = LoopPage()
+    try:
+        for holder in holders.values():
+            Mount(monkeypatch, holder, page)
+
+        view.set_languages_from_codes("ko", "en", "en", "ko", "manual", "")
+        assert all(holder.opacity == 1.0 and holder.scale == 1.0 for holder in holders.values())
+
+        view._on_secondary_target_select("ja")
+        assert holders["self_secondary"].opacity == 0.0
+        assert holders["self_secondary"].scale == 0.90
+        assert holders["self_target"].opacity == 1.0
+        page.drain(0.10)
+        assert holders["self_secondary"].opacity == 1.0
+        assert holders["self_secondary"].scale == 1.0
+
+        view._on_secondary_target_select("fr")
+        assert holders["self_secondary"].opacity == 0.0
+        assert holders["self_secondary"].scale == 1.0
+        page.drain(0.10)
+        assert holders["self_secondary"].opacity == 1.0
+
+        view._on_source_select("de")
+        assert holders["self_source"].opacity == 0.0
+        assert holders["self_source"].scale == 1.0
+        page.drain(0.10)
+        assert holders["self_source"].opacity == 1.0
+
+        view._on_peer_target_select("es")
+        assert holders["peer_target"].opacity == 0.0
+        assert holders["peer_target"].scale == 1.0
+        page.drain(0.10)
+        assert holders["peer_target"].opacity == 1.0
+
+        view.set_languages_from_codes("ko", "en", "en", "ko", "manual", "ja")
+        assert all(holder.opacity == 1.0 and holder.scale == 1.0 for holder in holders.values())
+
+        view.apply_locale()
+        assert all(holder.opacity == 1.0 and holder.scale == 1.0 for holder in holders.values())
+    finally:
+        page.loop.close()
+
+
 def test_dashboard_tab_ignored_when_message_input_is_not_focused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -513,6 +634,278 @@ def test_hint_editor_remembers_a_language_without_saving_the_language_selection(
         ("remember", "en"),
         ("add", "en"),
     ]
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+@pytest.mark.parametrize("revision_delay", [0.0, 0.05])
+def test_dashboard_only_enters_for_new_turn_and_first_translation(
+    monkeypatch: pytest.MonkeyPatch, scoped: bool, revision_delay: float
+) -> None:
+    view = dashboard_module.DashboardView()
+    card = view.display_card
+    holder = card._display_content
+    page = LoopPage()
+    turn_id = uuid4()
+    order = revision = 1
+
+    def present(source: str, translated: str | None = None) -> None:
+        nonlocal revision
+        if scoped:
+            translation = Translation(turn_id, translated) if translated is not None else None
+            view.set_self_turn(
+                SelfTurnPresentation(
+                    utterance_id=turn_id,
+                    turn_generation=1,
+                    turn_order=order,
+                    revision=revision,
+                    source_revision=revision,
+                    source_text=source,
+                    source_language="ko",
+                    source_closed=translation is not None,
+                    status="active",
+                    targets=(
+                        SelfTurnTargetPresentation(
+                            target_language="en",
+                            source_revision=revision,
+                            status="ready" if translation is not None else "pending",
+                            translation=translation,
+                        ),
+                    ),
+                    created_at=0.0,
+                )
+            )
+        elif translated is None:
+            view.set_display_text(source, language_code="ko", utterance_id=turn_id)
+        else:
+            view.set_display_translation_text(translated, language_code="en", utterance_id=turn_id)
+        revision += 1
+
+    try:
+        mount = Mount(monkeypatch, holder, page)
+        card.did_mount()
+        present("first")
+        assert holder.opacity == 0.0
+        if revision_delay:
+            page.drain(revision_delay)
+            assert holder.animate.duration > 0
+            assert holder.animate_opacity.duration > 0
+        present("first interim revision")
+        assert holder.opacity == 1.0
+        assert holder.padding.top == 0
+        assert holder.padding.bottom == 5
+        assert holder.animate.duration == holder.animate_opacity.duration == 0
+        assert card._display_text.value == "first interim revision"
+        updates = mount.updates
+        page.drain(0.05)
+        assert mount.updates == updates
+
+        turn_id = uuid4()
+        order += 1
+        present("first interim revision")
+        assert holder.opacity == 0.0
+        updates = mount.updates
+        present("first interim revision")
+        assert mount.updates == updates
+        page.drain(0.05)
+        assert holder.opacity == 1.0
+
+        present("first interim revision", "translation")
+        assert card._display_text.value == "translation"
+        assert holder.opacity == 0.0
+        page.drain(0.25)
+        updates = mount.updates
+        present("revised source")
+        present("revised source", "revised translation")
+        assert holder.opacity == 1.0
+        assert mount.updates == updates
+        assert card._display_text.value == "revised translation"
+    finally:
+        page.loop.close()
+
+
+def test_dashboard_legacy_interleaving_enters_first_translation_for_each_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view = dashboard_module.DashboardView()
+    card = view.display_card
+    holder = card._display_content
+    self_turn, peer_turn = uuid4(), uuid4()
+    page = LoopPage()
+    try:
+        Mount(monkeypatch, holder, page)
+        card.did_mount()
+        view.set_display_text("Self source", language_code="ko", utterance_id=self_turn)
+        view.set_display_text("Peer source", language_code="ko", utterance_id=peer_turn)
+
+        view.set_display_translation_text(
+            "Same translation", language_code="en", utterance_id=peer_turn
+        )
+        assert holder.opacity == 0.0
+        page.drain(0.05)
+        assert holder.opacity == 1.0
+
+        view.set_display_translation_text(
+            "Same translation", language_code="en", utterance_id=self_turn
+        )
+        assert card._display_text.value == "Same translation"
+        assert holder.opacity == 0.0
+        page.drain(0.05)
+
+        view.set_display_translation_text(
+            "Updated peer", language_code="en", utterance_id=peer_turn
+        )
+        assert card._display_text.value == "Updated peer"
+        assert holder.opacity == 1.0
+        assert holder.animate_opacity.duration == 0
+    finally:
+        page.loop.close()
+
+
+def test_dashboard_self_seal_does_not_replay_preview_after_peer_transcript(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view = dashboard_module.DashboardView()
+    card = view.display_card
+    holder = card._display_content
+    utterance_id = uuid4()
+    preview = SelfTurnPresentation(
+        utterance_id=utterance_id,
+        turn_generation=1,
+        turn_order=1,
+        revision=1,
+        source_revision=1,
+        source_text="짧은 발화",
+        source_language="ko",
+        source_closed=False,
+        status="active",
+        targets=(
+            SelfTurnTargetPresentation(
+                target_language="en",
+                source_revision=1,
+                status="ready",
+                translation=Translation(utterance_id, "Short turn"),
+            ),
+        ),
+        created_at=0.0,
+    )
+    page = LoopPage()
+    try:
+        Mount(monkeypatch, holder, page)
+        card.did_mount()
+        view.set_self_turn(preview)
+        assert card._display_text.value == "Short turn"
+        assert holder.opacity == 0.0
+        preview_size = card._display_text.size
+        page.drain(0.25)
+
+        peer_source = "Peer transcript " * 50
+        view.set_display_text(peer_source, language_code="en", utterance_id=uuid4())
+        assert card._display_text.value == peer_source
+        assert card._display_text.size < preview_size
+        assert holder.opacity == 0.0
+
+        view.set_self_turn(replace(preview, revision=2, source_closed=True, status="complete"))
+        assert card._display_text.value == "Short turn"
+        assert card._display_text.size == preview_size
+        assert holder.opacity == 1.0
+        assert holder.padding.top == 0
+        assert holder.animate_opacity.duration == 0
+    finally:
+        page.loop.close()
+
+
+@pytest.mark.parametrize("source", ["local_stt", "managed_gemma", "gpu"])
+def test_dashboard_download_progress_updates_text_without_replaying_notice(
+    monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    view = dashboard_module.DashboardView()
+    card = view.display_card
+    holder = card._display_content
+    page = LoopPage()
+
+    def present(percent: int | None) -> None:
+        if source == "local_stt":
+            view.set_local_stt_notice(
+                "downloading" if percent is not None else "download_failed", percent
+            )
+        elif source == "managed_gemma":
+            view.set_managed_gemma_notice(
+                ManagedGemmaDashboardNotice(
+                    status="downloading" if percent is not None else "preparing",
+                    progress_percent=percent,
+                )
+            )
+        else:
+            view.set_gpu_notice(
+                GpuDashboardNotice(
+                    status="installing" if percent is not None else "install_failed",
+                    progress_percent=percent,
+                )
+            )
+
+    try:
+        mount = Mount(monkeypatch, holder, page)
+        card.did_mount()
+        present(15)
+        assert "15" in card._display_text.value
+        assert holder.opacity == 0.0
+        updates = mount.updates
+        present(23)
+        assert "23" in card._display_text.value
+        assert holder.opacity == 0.0
+        assert mount.updates == updates
+        page.drain(0.05)
+        assert holder.opacity == 1.0
+        assert holder.animate_opacity.duration > 0
+
+        present(46)
+        assert "46" in card._display_text.value
+        assert holder.opacity == 1.0
+        assert holder.animate_opacity.duration > 0
+        present(89)
+        assert "89" in card._display_text.value
+        assert holder.opacity == 1.0
+        assert holder.padding.top == 0
+
+        present(None)
+        assert holder.opacity == 0.0
+    finally:
+        page.loop.close()
+
+
+@pytest.mark.parametrize("superseded", [False, True])
+def test_dashboard_manual_echo_does_not_reenter_optimistically_displayed_text(
+    monkeypatch: pytest.MonkeyPatch, superseded: bool
+) -> None:
+    view = dashboard_module.DashboardView()
+    submissions: list[tuple[str, str]] = []
+    view.on_send_message = lambda source, text: submissions.append((source, text))
+    card = view.display_card
+    holder = card._display_content
+    page = LoopPage()
+    try:
+        Mount(monkeypatch, holder, page)
+        card.did_mount()
+        view._on_submit("typed message")
+        assert submissions == [("You", "typed message")]
+        assert card._display_text.value == "typed message"
+        assert holder.opacity == 1.0
+
+        if superseded:
+            view.set_display_text("a newer notice", is_error=True, animate=False)
+
+        echo_id = uuid4()
+        view.set_display_text("typed message", language_code="ko", utterance_id=echo_id)
+        assert card._display_text.value == "typed message"
+        assert holder.opacity == (0.0 if superseded else 1.0)
+        page.drain(0.05)
+
+        view.set_display_text("typed message, revised", language_code="ko", utterance_id=echo_id)
+        assert holder.opacity == 1.0
+        view.set_display_text("typed message", language_code="ko", utterance_id=uuid4())
+        assert holder.opacity == 0.0
+    finally:
+        page.loop.close()
 
 
 @pytest.mark.parametrize(
@@ -1968,6 +2361,18 @@ def test_dashboard_peer_toggle_blocked_with_warning_when_peer_needs_key(
     assert view._current_display_text == warn_stt
     assert view._peer_showing_warning is True
     assert view.peer_button.states[-1]["needs_key"] is True
+
+    previous = len(view.peer_button.states)
+    view.set_overlay_peer_contract(
+        _make_overlay_peer_contract(
+            overlay_intent_enabled=False,
+            overlay_state="off",
+            peer_intent_enabled=False,
+            peer_effective_enabled=False,
+        )
+    )
+    view.apply_locale()
+    assert all(state["needs_key"] for state in view.peer_button.states[previous:])
 
     view._toggle_peer_translation()
     assert seen == []

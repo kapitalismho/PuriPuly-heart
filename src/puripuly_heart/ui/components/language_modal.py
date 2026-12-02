@@ -12,7 +12,7 @@ import flet as ft
 from puripuly_heart.app.language_selection import RECENT_LANGUAGE_QUEUE_LIMIT
 from puripuly_heart.ui.flet_runtime import is_hover_active
 from puripuly_heart.ui.i18n import language_name, t
-from puripuly_heart.ui.motion import PRESS, close_modal, press_event, show_modal
+from puripuly_heart.ui.motion import PRESS, MotionScope, close_modal, press, show_modal
 from puripuly_heart.ui.theme import (
     COLOR_ACTIVE_CONTROL,
     COLOR_NEUTRAL_DARK,
@@ -38,6 +38,7 @@ RECENT_CHIP_HEIGHT = (
     _FORMER_RECENT_ROWS * _FORMER_RECENT_CHIP_HEIGHT
     + (_FORMER_RECENT_ROWS - 1) * _FORMER_RECENT_RUN_SPACING
 )
+_DISABLED_LANGUAGE_TEXT = ft.Colors.with_opacity(0.35, COLOR_NEUTRAL_DARK)
 
 
 def build_recent_language_chip(
@@ -45,17 +46,25 @@ def build_recent_language_chip(
     *,
     on_click: Callable,
     on_hover: Callable | None = None,
+    on_tap_down: Callable | None = None,
     selected: bool = False,
+    disabled: bool = False,
     data: str | None = None,
 ) -> ft.Container:
     """One recent-language chip. Three of these fill the old six-chip block."""
+    selected = selected and not disabled
+    text_color = (
+        _DISABLED_LANGUAGE_TEXT
+        if disabled
+        else COLOR_ON_ACTIVE_CONTROL if selected else COLOR_NEUTRAL_DARK
+    )
     return ft.Container(
         data=data,
         content=ft.Text(
             label,
             size=RECENT_CHIP_TEXT_SIZE,
             weight=ft.FontWeight.BOLD,
-            color=COLOR_ON_ACTIVE_CONTROL if selected else COLOR_NEUTRAL_DARK,
+            color=text_color,
             text_align=ft.TextAlign.CENTER,
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
@@ -64,9 +73,12 @@ def build_recent_language_chip(
         border_radius=RECENT_CHIP_RADIUS,
         padding=ft.Padding.symmetric(horizontal=8, vertical=16),
         alignment=ft.Alignment.CENTER,
-        on_click=on_click,
-        on_hover=on_hover,
+        on_click=None if disabled else on_click,
+        on_hover=None if disabled else on_hover,
+        on_tap_down=None if disabled else on_tap_down,
         animate=ft.Animation(200, ft.AnimationCurve.EASE_OUT),
+        animate_scale=PRESS,
+        scale=1.0,
         width=RECENT_CHIP_WIDTH,
         height=RECENT_CHIP_HEIGHT,
     )
@@ -120,6 +132,7 @@ class LanguageModal:
         self._description_for_code = description_for_code
         self._disabled_codes = disabled_codes or set()
         self._dialog: ft.AlertDialog | None = None
+        self._motion = MotionScope()
 
     def open(
         self,
@@ -133,6 +146,7 @@ class LanguageModal:
             recent: Recently selected language codes, newest first. The queue
                 holds three codes, and the dialog shows them in that order.
         """
+        self._motion.reset(update=False)
         recent_grid = self._build_recent_grid(recent, current)
 
         # Build language list (1-column grid style)
@@ -187,6 +201,7 @@ class LanguageModal:
             content=modal_content,
             content_padding=0,
             bgcolor=ft.Colors.TRANSPARENT,
+            on_dismiss=self._handle_dismiss,
         )
 
         show_modal(self._page, self._dialog)
@@ -206,7 +221,9 @@ class LanguageModal:
                 self._label_for_code(lang_code),
                 on_click=lambda e, code=lang_code: self._select(code),
                 on_hover=self._on_chip_hover,
+                on_tap_down=self._on_item_tap_down,
                 selected=lang_code == current,
+                disabled=lang_code in self._disabled_codes,
             )
             items.append(chip)
 
@@ -227,8 +244,8 @@ class LanguageModal:
             # Colors
             if is_disabled:
                 bg_color = COLOR_WINDOW_BACKGROUND
-                text_color = ft.Colors.with_opacity(0.35, COLOR_NEUTRAL_DARK)
-                desc_color = ft.Colors.with_opacity(0.35, COLOR_NEUTRAL_DARK)
+                text_color = _DISABLED_LANGUAGE_TEXT
+                desc_color = _DISABLED_LANGUAGE_TEXT
                 border = None
             else:
                 bg_color = COLOR_ACTIVE_CONTROL if is_selected else COLOR_WINDOW_BACKGROUND
@@ -283,7 +300,7 @@ class LanguageModal:
                 alignment=ft.Alignment.CENTER,
                 on_click=None if is_disabled else lambda e, selected=code: self._select(selected),
                 on_hover=None if is_disabled else self._on_item_hover,
-                on_tap_down=None if is_disabled else press_event,
+                on_tap_down=None if is_disabled else self._on_item_tap_down,
                 animate=ft.Animation(150, ft.AnimationCurve.EASE_OUT),
                 animate_scale=PRESS,
                 scale=1.0,
@@ -330,9 +347,18 @@ class LanguageModal:
 
             container.update()
 
+    def _on_item_tap_down(self, event: ft.ControlEvent) -> None:
+        press(event.control, scope=self._motion)
+
+    def _handle_dismiss(self, event: ft.ControlEvent) -> None:
+        if event.control is self._dialog:
+            self._motion.reset(update=False)
+            self._dialog = None
+
     def _select(self, name: str) -> None:
         """Handle language selection."""
         logger.info("[LanguageModal] Selection requested: %s", name)
         if self._dialog:
+            self._motion.reset(update=False)
             close_modal(self._page, self._dialog)
         self._on_select(name)

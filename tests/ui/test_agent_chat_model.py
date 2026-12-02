@@ -22,6 +22,7 @@ from puripuly_heart.ui.agent_chat_model import (
     chat_items,
     done_status,
     history_rows,
+    response_handoff,
     select_left,
 )
 from puripuly_heart.ui.i18n import get_locale, language_name, set_locale, t
@@ -245,6 +246,27 @@ def test_manual_reset_dims_the_old_greeting_without_repeating_it():
         ("reset", False),
         ("user", False),
     ]
+
+
+def test_reply_handoff_uses_the_committed_message_transition_not_sentences():
+    repeat = AgentMessage("assistant", "Same sentence.")
+    prompt = AgentMessage("user", "Next")
+    presentation = AgentPresentation(4, 2, ("Same sentence.",))
+    live = snapshot(messages=(repeat, prompt), presentation=presentation)
+    notice = AgentMessage("notice", "[app notice] accepted")
+    final = AgentMessage("assistant", "Different authoritative text.")
+    settled = snapshot(
+        messages=(repeat, prompt, notice, final), presentation=replace(presentation, completed=True)
+    )
+    assert response_handoff(live, settled) == ("assistant:live:4:2", "assistant:3")
+    assert response_handoff(live, snapshot(messages=(repeat, prompt, notice))) is None
+    assert response_handoff(live, snapshot(messages=(repeat, prompt, prompt, repeat))) is None
+    assert (
+        response_handoff(
+            live, replace(settled, presentation=AgentPresentation(5, 2, ("Same sentence.",), True))
+        )
+        is None
+    )
 
 
 def record(channel, utterance, source, translation, **fields):

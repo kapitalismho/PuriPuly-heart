@@ -140,6 +140,7 @@ class UIEvent:
     request_id: str | None = None
     peer_caption_revision: int = 0
     transcript_language: str | None = None
+    parent_utterance_id: UUID | None = None
 
     def __post_init__(self) -> None:
         resolved_channel = self.channel
