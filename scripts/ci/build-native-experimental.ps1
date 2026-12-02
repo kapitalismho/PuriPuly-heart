@@ -412,7 +412,8 @@ serious_python_windows = "$($spec.versions.serious_python)"
             $env:UV_PROJECT_ENVIRONMENT = $previousProjectEnvironment
         }
     }
-    $soxrWheel = Resolve-OneFile -Root (Join-Path $soxrRoot "wheel") -Name "soxr-1.1.0-*.whl"
+    $soxrInputs = Get-Content -LiteralPath (Join-Path $soxrRoot "manifest.json") -Raw -Encoding utf8 | ConvertFrom-Json
+    $soxrWheel = Resolve-OneFile -Root (Join-Path $soxrRoot "wheel") -Name (Split-Path -Leaf $soxrInputs.wheel_path)
     Invoke-Checked -FilePath $uvCommand -ArgumentList @(
         "pip", "install",
         "--python", $ToolPython,

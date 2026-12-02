@@ -227,9 +227,9 @@ def _selected_plan(
             _manifest(NATIVE_SCHEMA, *(_row(path, payload) for path, payload in current.items()))
         ).encode(),
         json.dumps(evidence).encode(),
-        retired_python_bytes=json.dumps(_manifest(RETIRED_PYTHON_SCHEMA, *retired)).encode()
-        if retired
-        else None,
+        retired_python_bytes=(
+            json.dumps(_manifest(RETIRED_PYTHON_SCHEMA, *retired)).encode() if retired else None
+        ),
     )
 
 

@@ -17,7 +17,7 @@ Notable shipped/runtime license families include MIT, Apache-2.0, BSD-3-Clause, 
 
 Runtime/bundled notice-sensitive components:
 - huggingface-hub 2.3.0: Apache-2.0.
-- hf-xet 1.7.0 and its Windows native extension: Apache-2.0.
+- hf-xet 1.7.1: Apache-2.0 for Xet itself. See the license, notices and source materials for the embedded Windows native components below.
 - httpx2 2.16.0 and httpcore2 2.16.0: BSD-3-Clause. Their upstream license payloads remain in the packaged distribution metadata.
 - Flet 1.1.4 and serious_python 6.1.3: Apache-2.0. Native Windows releases retain Flutter's generated dependency notices under data\flutter_assets\NOTICES.Z; the locked Python Flet wheel retains its upstream license metadata.
 - dart-bridge 1.11.0: MIT. The unmodified upstream license is packaged under puripuly_heart\data\licenses\DART-BRIDGE-1.11.0-LICENSE.txt. Source: https://github.com/flet-dev/dart-bridge/tree/v1.11.0 .
@@ -32,22 +32,24 @@ Runtime/bundled notice-sensitive components:
 - sounddevice 0.5.5: releases retain its standard PortAudio runtime and upstream license metadata, but intentionally omit the ASIO-only DLL. `SD_ENABLE_ASIO=1` is unsupported in this distribution.
 - OpenVR runtime DLL: BSD-3-Clause.
 - llama.cpp CPU and Vulkan runtime: MIT.
-- Native Rust overlay/ASR worker dependencies and the Rust standard library retain their upstream licenses. Supplemental aggregate notices are not bundled.
+- Native Rust overlay/ASR worker dependencies and the Rust standard library retain their upstream licenses. The selected ort, ort-sys, libloading and Tokio license texts are in puripuly_heart\data\licenses\NATIVE-RUST-RUNTIME-LICENSES.txt.
 - Noto Sans CJK Medium TTC: SIL Open Font License 1.1.
 - Silero VAD ONNX model: MIT.
 - Smart Turn v3.2 CPU ONNX model: BSD-2-Clause.
 - Bundled fonts: SIL Open Font License 1.1.
 
 Broker runtime direct dependency:
-- Hono: MIT.
+- Hono 4.13.23: MIT (Broker Worker; not part of the Windows installer runtime).
 
 ----
 
 Native photo image processing
 
-The native photo process uses the Rust ort/ort-sys 2.0.0-rc.10 bindings
-(MIT OR Apache-2.0) to load the ONNX Runtime 1.32.0 DLL dynamically. The
-runtime's MIT license is included at onnxruntime\LICENSE in the packaged
+The native photo process uses the Rust ort/ort-sys 2.0.0-rc.15 bindings
+(MIT OR Apache-2.0) with dynamic loading through libloading 0.9.1 (ISC).
+The bindings request API 28 from the unchanged ONNX Runtime 1.32.0 DLL.
+The runtime's MIT license and third-party notices are included at
+onnxruntime\LICENSE and onnxruntime\ThirdPartyNotices.txt in the packaged
 Python distribution: https://pypi.org/project/onnxruntime/1.32.0/ .
 The photo implementation does not link or distribute OpenCV.
 
@@ -259,15 +261,16 @@ requirements as the E4B assets.
 
 Hugging Face Hub and Xet download runtime
 Sources: https://github.com/huggingface/huggingface_hub , https://github.com/huggingface/xet-core
-Pinned packages: huggingface-hub 2.3.0 ; hf-xet 1.7.0
+Pinned packages: huggingface-hub 2.3.0 ; hf-xet 1.7.1
 License: Apache-2.0
 Bundled native runtime: hf_xet\hf_xet.pyd on Windows
 
-Embedded native dependencies retain their own licenses. The original upstream
-wheel, parent license and CycloneDX inventory are preserved without modification.
-They do not provide complete embedded-native attribution. Supply the applicable
-copyright, license, NOTICE and source-access materials before redistributing
-native builds.
+Embedded native components retain their individual upstream licenses. The
+Windows x64 distribution preserves the upstream extension, parent license,
+and CycloneDX inventory. Its upstream licenses, copyright notices, source
+references, and unmodified MPL 2.0 source for colored 3.1.1 and option-ext
+0.2.0 are included under puripuly_heart\data\licenses\hf-xet-1.7.1\.
+See NOTICE.txt there for the component inventory and source access.
 
 Native Xet transfers are enabled where compatible with the inherited transfer
 preference and application TLS/proxy policy. Explicit custom CAs, incompatible
@@ -277,8 +280,9 @@ HF_XET_TELEMETRY_ENABLED=0 to prevent Hub agent-harness discovery and native
 transfer telemetry. These opt-outs do not disable native Xet; the inherited
 HF_HUB_DISABLE_XET transfer preference remains independent. Downloads remain
 staged and checked against pinned size/SHA-256 before installation.
-These package updates do not fix all bundled native TLS advisories; see
-https://github.com/kapitalismho/PuriPuly-heart/issues/307 for remaining risks.
+This Xet wheel identifies rustls 0.23.46 and rustls-webpki 0.103.16 in
+its native dependency inventory. This is not a claim that all TLS
+advisories are fixed; see https://github.com/kapitalismho/PuriPuly-heart/issues/307 .
 File-integrity checks do not repair TLS validation.
 
 ----
@@ -502,14 +506,21 @@ Windows packaging retains the complete metadata directories for the exact
 locked distributions below. This preserves their upstream LICENSE, COPYING,
 NOTICE, and AUTHORS payloads at the original `.dist-info` paths:
 
-
 - cffi 2.0.0, including LICENSE and AUTHORS.
 - charset-normalizer 3.4.4.
-- msgpack 1.2.1.
-
+- msgpack 1.2.3: Apache-2.0.
+- OAuthLib 4.0.1: BSD-3-Clause.
+- pyasn1 0.6.5: BSD-2-Clause.
+- Pydantic 2.14.4 and pydantic-core 2.50.5: MIT. The core wheel's
+  CycloneDX dependency inventory is retained alongside its license. The
+  upstream license texts for Rust crates added or updated in that wheel are
+  packaged in puripuly_heart\data\licenses\PYDANTIC-CORE-2.50.5-CHANGED-CRATES-LICENSES.txt.
 - psutil 7.2.2.
 - PyAudioWPatch 0.2.12.8.
-- PyYAML 6.0.3.
+- python-osc 1.10.3: public domain (Unlicense); the complete text is in the
+  wheel's METADATA rather than a separate license file.
+- PyYAML 6.0.4: MIT. Its native extension includes LibYAML 0.2.6 (MIT);
+  the LibYAML license is reproduced below.
 - sherpa-onnx 2.0.3 and sherpa-onnx-core 2.0.3. The core wheel contains no
   license-file member; both same-version wheels are from the sherpa-onnx
   project, and the complete LICENSE supplied by the sherpa-onnx wheel is
@@ -517,6 +528,7 @@ NOTICE, and AUTHORS payloads at the original `.dist-info` paths:
 - sounddevice 0.5.5.
 
 - python-zeroconf 0.154.0.
+- truststore 0.10.5: MIT.
 
 ONNX Runtime 1.32.0 supplies its license payloads in the package directory
 rather than `.dist-info`. Packaging therefore also retains
@@ -529,6 +541,30 @@ distributed. This preserves normal non-ASIO PortAudio host APIs while making
 `SD_ENABLE_ASIO=1` an intentionally unsupported environment option; packaging
 does not unset or special-case that variable at runtime.
 
+LibYAML 0.2.6
+Source: https://github.com/yaml/libyaml/tree/0.2.6
+
+Copyright (c) 2017-2020 Ingy döt Net
+Copyright (c) 2006-2016 Kirill Simonov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ----
 
 Python-SoXR / libsoxr runtime pair
@@ -538,20 +574,25 @@ Bundled runtime: soxr.dll
 Installed compliance bundle: third_party\soxr\
 Installed compliance files: COPYING.LGPL-2.1.txt ; PuriPulyHeart-soxr-third-party-source-bundle.zip
 
-Windows release packaging stages a custom system-linked Python-SoXR 1.1.0 extension
+Windows release packaging stages a custom system-linked Python-SoXR 1.2.0 extension
 module together with a matching soxr.dll runtime under soxr/.
 
 Installed releases include an LGPL compliance bundle under third_party\soxr\ in the installed app tree.
 That installed bundle includes COPYING.LGPL-2.1.txt and the
 PuriPulyHeart-soxr-third-party-source-bundle.zip source bundle.
 
-The bundled source bundle provides the pristine python-soxr 1.1.0 and libsoxr
-0.1.3 source archives used to build the packaged soxr.dll runtime pair. It also
-contains the applied python-soxr build patch, the exact build-tool versions and
-arguments, and the pristine python-zeroconf 0.154.0 source distribution
-supplied as corresponding source for the redistributed upstream wheel binaries.
-The manifest records every source URL and SHA-256 so recipients can verify the
-preserved upstream bytes and reconstruct the modified python-soxr source tree.
+The bundle provides the pristine Python-SoXR 1.2.0 and libsoxr 0.1.3 sources
+and records build-tool versions and flags. It also includes the
+pristine python-zeroconf 0.154.0 source distribution as corresponding source
+for the redistributed wheel binaries. The manifest records the source URLs
+and SHA-256 hashes. No Python-SoXR source patch is needed.
+
+To relink, configure, build and install libsoxr in Release mode with the
+manifest's CMake flags. Build the Python-SoXR wheel with the recorded pip
+arguments, using USE_SYSTEM_LIBSOXR=ON and PYSOXR_STUB_GEN=OFF and pointing
+SOXR_LIBRARY, SOXR_INCLUDE_DIR, CMAKE_PREFIX_PATH and nanobind_DIR at the
+matching build inputs. With the application stopped, place the rebuilt
+soxr.dll next to soxr_ext.pyd in site-packages\soxr\.
 
 ----
 

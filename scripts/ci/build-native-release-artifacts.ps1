@@ -10,7 +10,7 @@ param(
     [string]$PythonEmbedArchive,
 
     [Parameter()]
-    [string]$InnoSetupVersion = "7.1.0",
+    [string]$InnoSetupVersion = "7.1.1",
 
     [Parameter()]
     [string]$InnoSetupCompiler = "",

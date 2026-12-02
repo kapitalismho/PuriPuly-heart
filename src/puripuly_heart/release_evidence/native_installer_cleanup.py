@@ -201,7 +201,9 @@ def cleanup_plan(
     for key, row in new.items():
         if not key.startswith(prompt_prefix):
             continue
-        add_identity(OwnedFile("app/prompts/" + row.path[len(prompt_prefix) :], row.bytes, row.sha256))
+        add_identity(
+            OwnedFile("app/prompts/" + row.path[len(prompt_prefix) :], row.bytes, row.sha256)
+        )
     merged = {"schema": LEGACY_SCHEMA, "inventory": [row.as_dict() for row in old.values()]}
     owned = obsolete_owned_files(merged, native)
     preserved = [
@@ -273,7 +275,9 @@ def generate_include(
     retired_python: Path | None = None,
 ) -> dict[str, Any]:
     inputs = {legacy_manifest.resolve(), native_manifest.resolve()}
-    inputs.update(path.resolve() for path in (packaging_pruning, retired_python) if path is not None)
+    inputs.update(
+        path.resolve() for path in (packaging_pruning, retired_python) if path is not None
+    )
     if output.resolve() in inputs:
         raise ValueError("cleanup output must not overwrite an input manifest or evidence")
     plan = cleanup_plan(
