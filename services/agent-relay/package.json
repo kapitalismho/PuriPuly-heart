@@ -11,6 +11,6 @@
     "context:export": "node operations/export-context.mjs"
   },
   "devDependencies": {
-    "wrangler": "^4.153.0"
+    "wrangler": "^4.170.0"
   }
 }

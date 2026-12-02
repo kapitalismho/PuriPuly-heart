@@ -9,9 +9,9 @@
     "verify:config": "wrangler types --config wrangler.jsonc"
   },
   "dependencies": {
-    "hono": "^4.13.14"
+    "hono": "^4.13.23"
   },
   "devDependencies": {
-    "wrangler": "^4.153.0"
+    "wrangler": "^4.170.0"
   }
 }

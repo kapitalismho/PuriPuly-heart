@@ -1,0 +1,254 @@
+Package	Embedded version	Container(s)	Version evidence	npm latest	Availability	License (npm)	OSV advisory IDs	Disposition	Reason	Exact npm source
+pac-proxy-agent	7.2.0	miniflare	bundle path	9.1.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/pac-proxy-agent/7.2.0
+pac-resolver	7.0.1	miniflare	bundle path	9.0.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/pac-resolver/7.0.1
+package-json-from-dist	1.0.1	pnpm	nested manifest	1.0.1	exact verified	BlueOak-1.0.0	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/package-json-from-dist/1.0.1
+parse-json	5.2.0	pnpm	bundle path	8.3.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/parse-json/5.2.0
+parse-ms	2.1.0	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/parse-ms/2.1.0
+parse-npm-tarball-url	4.0.0	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/parse-npm-tarball-url/4.0.0
+parse5	8.0.1	vite	bundle path	8.1.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/parse5/8.0.1
+parseurl	1.3.3	vite	bundle path	1.3.3	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/parseurl/1.3.3
+path-absolute	1.0.1	pnpm	bundle path	2.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/path-absolute/1.0.1
+path-exists	4.0.0	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/path-exists/4.0.0
+path-exists	5.0.0	wrangler	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/path-exists/5.0.0
+path-is-absolute	1.0.1	pnpm	bundle path	2.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/path-is-absolute/1.0.1
+path-key	3.1.1	pnpm,wrangler	bundle path,nested manifest	4.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/path-key/3.1.1
+path-name	1.0.0	pnpm	bundle path	1.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/path-name/1.0.0
+path-parse	1.0.7	wrangler	bundle path	1.0.7	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/path-parse/1.0.7
+path-scurry	1.11.1	pnpm	nested manifest	4.1.0	exact verified	BlueOak-1.0.0	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/path-scurry/1.11.1
+path-temp	2.0.0	pnpm	bundle path	3.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/path-temp/2.0.0
+path-temp	2.1.1	pnpm	bundle path	3.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/path-temp/2.1.1
+path-type	4.0.0	pnpm	bundle path	6.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/path-type/4.0.0
+pathe	2.0.3	vite	bundle path	2.0.3	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/pathe/2.0.3
+pend	1.2.0	miniflare	bundle path	1.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/pend/1.2.0
+periscopic	4.0.3	vite	bundle path	4.0.3	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/periscopic/4.0.3
+picocolors	1.1.1	pnpm,vite	bundle path	1.1.1	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/picocolors/1.1.1
+picomatch	2.3.2	pnpm	bundle path	4.0.7	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/picomatch/2.3.2
+picomatch	4.0.4	pnpm	bundle path	4.0.7	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/picomatch/4.0.4
+picomatch	4.0.7	pnpm	nested manifest	4.0.7	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/picomatch/4.0.7
+pidtree	0.6.0	pnpm	bundle path	1.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/pidtree/0.6.0
+pify	4.0.1	pnpm	bundle path	6.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/pify/4.0.1
+pkg-dir	4.2.0	pnpm	bundle path	9.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/pkg-dir/4.2.0
+postal-mime	2.4.3	miniflare	bundle path	4.2.1	exact verified	MIT-0	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/postal-mime/2.4.3
+postcss-import	16.2.0	vite	bundle path	17.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/postcss-import/16.2.0
+postcss-load-config	6.0.1	vite	bundle path	6.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/postcss-load-config/6.0.1
+postcss-modules	9.0.1	vite	bundle path	9.1.4	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/postcss-modules/9.0.1
+postcss-modules-extract-imports	3.1.0	vite	bundle path	3.1.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/postcss-modules-extract-imports/3.1.0
+postcss-modules-local-by-default	4.2.0	vite	bundle path	4.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/postcss-modules-local-by-default/4.2.0
+postcss-modules-scope	3.2.1	vite	bundle path	3.2.1	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/postcss-modules-scope/3.2.1
+postcss-modules-values	4.0.0	vite	bundle path	4.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/postcss-modules-values/4.0.0
+postcss-selector-parser	7.1.6	vite	bundle path	7.2.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/postcss-selector-parser/7.1.6
+postcss-value-parser	4.2.0	vite	bundle path	4.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/postcss-value-parser/4.2.0
+powershell-utils	0.1.0	wrangler	bundle path	0.2.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/powershell-utils/0.1.0
+preferred-pm	3.1.4	pnpm	bundle path	5.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/preferred-pm/3.1.4
+pretty-bytes	5.6.0	pnpm	bundle path	7.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/pretty-bytes/5.6.0
+pretty-bytes	6.1.1	miniflare,wrangler	bundle path	7.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/pretty-bytes/6.1.1
+pretty-ms	7.0.1	pnpm	bundle path	10.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/pretty-ms/7.0.1
+printable-characters	1.0.42	pnpm	bundle path	1.0.42	exact verified	Unlicense	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/printable-characters/1.0.42
+proc-log	5.0.0	pnpm	nested manifest	7.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/proc-log/5.0.0
+proc-output	1.0.9	pnpm	bundle path	2.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/proc-output/1.0.9
+process-ancestry	0.1.0	wrangler	bundle path	0.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/process-ancestry/0.1.0
+process-exists	4.1.0	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/process-exists/4.1.0
+progress	2.0.3	miniflare	bundle path	2.0.3	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/progress/2.0.3
+promise-retry	2.0.1	pnpm	nested manifest	2.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/promise-retry/2.0.1
+promise-share	1.0.0	pnpm	bundle path	2.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/promise-share/1.0.0
+prompts	2.4.2	wrangler	bundle path	2.4.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/prompts/2.4.2
+proto-list	1.2.4	pnpm	bundle path	1.2.4	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/proto-list/1.2.4
+proxy-agent	6.5.0	miniflare	bundle path	8.0.3	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/proxy-agent/6.5.0
+proxy-from-env	1.1.0	miniflare	bundle path	2.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/proxy-from-env/1.1.0
+ps-list	6.3.0	pnpm	bundle path	9.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/ps-list/6.3.0
+pump	3.0.0	miniflare,wrangler	bundle path	3.0.4	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/pump/3.0.0
+qr	0.6.0	wrangler	bundle path	0.7.2	exact verified	(MIT OR Apache-2.0)	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/qr/0.6.0
+queue-microtask	1.2.3	pnpm	bundle path	1.2.3	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/queue-microtask/1.2.3
+queue-tick	1.0.1	miniflare	bundle path	1.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/queue-tick/1.0.1
+quick-lru	4.0.1	pnpm	bundle path	8.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/quick-lru/4.0.1
+read-ini-file	4.0.0	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/read-ini-file/4.0.0
+read-yaml-file	2.1.0	pnpm	bundle path	3.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/read-yaml-file/2.1.0
+readable-stream	3.6.2	pnpm	bundle path	4.8.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/readable-stream/3.6.2
+readdirp	3.6.0	vite	bundle path	5.1.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/readdirp/3.6.0
+readdirp	4.0.1	miniflare,wrangler	bundle path	5.1.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/readdirp/4.0.1
+realpath-missing	1.1.0	pnpm	bundle path	2.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/realpath-missing/1.1.0
+recast	0.23.11	wrangler	bundle path	0.24.3	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/recast/0.23.11
+regexp.prototype.flags	1.5.4	pnpm	bundle path	1.5.4	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/regexp.prototype.flags/1.5.4
+remeda	2.50.0	rolldown	bundle path	2.62.4	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/remeda/2.50.0
+rename-overwrite	6.0.6	pnpm	bundle path	7.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/rename-overwrite/6.0.6
+render-help	1.0.3	pnpm	bundle path	2.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/render-help/1.0.3
+resolve	1.22.8	wrangler	bundle path	1.22.14	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/resolve/1.22.8
+resolve-from	5.0.0	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/resolve-from/5.0.0
+resolve-link-target	2.0.0	pnpm	bundle path	3.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/resolve-link-target/2.0.0
+resolve.exports	2.0.4	vite	bundle path	2.0.4	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/resolve.exports/2.0.4
+restore-cursor	4.0.0	miniflare,wrangler	bundle path	5.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/restore-cursor/4.0.0
+retry	0.12.0	pnpm	nested manifest	0.13.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/retry/0.12.0
+retry	0.13.1	pnpm	bundle path	0.13.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/retry/0.13.1
+reusify	1.1.0	pnpm	bundle path	1.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/reusify/1.1.0
+rimraf	3.0.2	pnpm	bundle path	6.1.4	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/rimraf/3.0.2
+root-link-target	3.1.0	pnpm	bundle path	4.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/root-link-target/3.1.0
+rosie-skills	0.8.1	wrangler	bundle path	0.8.5	exact verified	BSD-3-Clause	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/rosie-skills/0.8.1
+rotated-array-set	1.0.0	pnpm	bundle path	3.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/rotated-array-set/1.0.0
+run-applescript	7.1.0	vite,wrangler	bundle path	7.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/run-applescript/7.1.0
+run-groups	3.0.1	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/run-groups/3.0.1
+run-parallel	1.2.0	pnpm	bundle path	1.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/run-parallel/1.2.0
+rxjs	7.8.2	pnpm	bundle path	7.8.2	exact verified	Apache-2.0	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/rxjs/7.8.2
+safe-buffer	5.2.1	pnpm	bundle path	5.2.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/safe-buffer/5.2.1
+safe-execa	0.1.2	pnpm	bundle path	0.3.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/safe-execa/0.1.2
+safe-execa	0.1.4	pnpm	bundle path	0.3.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/safe-execa/0.1.4
+safe-regex-test	1.1.0	pnpm	bundle path	1.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/safe-regex-test/1.1.0
+safer-buffer	2.1.2	pnpm,wrangler	bundle path,nested manifest	2.1.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/safer-buffer/2.1.2
+sanitize-filename	1.6.4	pnpm	bundle path	1.6.5	exact verified	WTFPL OR ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/sanitize-filename/1.6.4
+semiver	1.1.0	wrangler	bundle path	1.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/semiver/1.1.0
+semver	7.7.3	miniflare	bundle path	7.8.6	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/semver/7.7.3
+semver	7.7.4	pnpm	bundle path	7.8.6	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/semver/7.7.4
+semver	7.8.5	pnpm,wrangler	bundle path,nested manifest	7.8.6	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/semver/7.8.5
+semver-range-intersect	0.3.1	pnpm	bundle path	0.3.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/semver-range-intersect/0.3.1
+semver-utils	1.1.4	pnpm	bundle path	1.1.4	exact verified	APACHEv2	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/semver-utils/1.1.4
+set-function-length	1.2.2	pnpm	bundle path	1.2.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/set-function-length/1.2.2
+set-function-name	2.0.2	pnpm	bundle path	2.0.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/set-function-name/2.0.2
+shebang-command	2.0.0	pnpm,wrangler	bundle path,nested manifest	2.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/shebang-command/2.0.0
+shebang-regex	3.0.0	pnpm,wrangler	bundle path,nested manifest	4.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/shebang-regex/3.0.0
+shell-quote	1.10.0	wrangler	bundle path	1.12.0	exact verified	MIT	GHSA-pqg4-j6r4-53mv	evaluate patched parent JS-03	Embedded; lock override cannot replace it; prioritize known parent remedies	https://registry.npmjs.org/shell-quote/1.10.0
+shell-quote	1.12.0	vite	bundle path	1.12.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/shell-quote/1.12.0
+shlex	2.1.2	pnpm	bundle path	3.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/shlex/2.1.2
+short-tree	1.0.0	pnpm	bundle path	3.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/short-tree/1.0.0
+side-channel	1.1.0	pnpm	bundle path	1.1.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/side-channel/1.1.0
+side-channel-list	1.0.1	pnpm	bundle path	1.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/side-channel-list/1.0.1
+side-channel-map	1.0.1	pnpm	bundle path	1.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/side-channel-map/1.0.1
+side-channel-weakmap	1.0.2	pnpm	bundle path	1.0.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/side-channel-weakmap/1.0.2
+signal-exit	3.0.7	miniflare,pnpm,wrangler	bundle path	4.1.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/signal-exit/3.0.7
+signal-exit	4.1.0	pnpm,rolldown,wrangler	bundle path,nested manifest	4.1.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/signal-exit/4.1.0
+sirv	3.0.2	vite	bundle path	3.0.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/sirv/3.0.2
+sisteransi	1.0.5	miniflare,wrangler	bundle path	2.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/sisteransi/1.0.5
+slash	2.0.0	pnpm	bundle path	5.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/slash/2.0.0
+slash	3.0.0	pnpm	bundle path	5.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/slash/3.0.0
+slice-ansi	3.0.0	pnpm	bundle path	10.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/slice-ansi/3.0.0
+slice-ansi	4.0.0	pnpm	bundle path	10.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/slice-ansi/4.0.0
+slice-ansi	5.0.0	miniflare,wrangler	bundle path	10.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/slice-ansi/5.0.0
+slide	1.1.6	pnpm	bundle path	1.1.6	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/slide/1.1.6
+smart-buffer	4.2.0	miniflare,pnpm	bundle path,nested manifest	4.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/smart-buffer/4.2.0
+smol-toml	1.9.0	wrangler	bundle path	1.9.1	exact verified	BSD-3-Clause	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/smol-toml/1.9.0
+socks	2.8.10	pnpm	nested manifest	2.8.11	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/socks/2.8.10
+socks	2.8.5	miniflare	bundle path	2.8.11	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/socks/2.8.5
+socks	2.8.8	pnpm	bundle path	2.8.11	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/socks/2.8.8
+socks-proxy-agent	8.0.5	miniflare,pnpm	bundle path,nested manifest	10.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/socks-proxy-agent/8.0.5
+sort-keys	4.2.0	pnpm	bundle path	6.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/sort-keys/4.2.0
+source-map	0.6.1	miniflare,pnpm,wrangler	bundle path	0.8.0	exact verified	BSD-3-Clause	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/source-map/0.6.1
+spawno	2.1.2	pnpm	bundle path	3.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/spawno/2.1.2
+spdx-correct	3.2.0	pnpm	bundle path	4.0.0	exact verified	Apache-2.0	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/spdx-correct/3.2.0
+spdx-exceptions	2.5.0	pnpm	bundle path	2.5.0	exact verified	CC-BY-3.0	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/spdx-exceptions/2.5.0
+spdx-expression-parse	3.0.1	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/spdx-expression-parse/3.0.1
+spdx-license-ids	3.0.23	pnpm	bundle path	3.0.24	exact verified	CC0-1.0	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/spdx-license-ids/3.0.23
+split-cmd	1.1.0	pnpm	bundle path	1.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/split-cmd/1.1.0
+split2	4.2.0	pnpm	bundle path	4.2.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/split2/4.2.0
+sprintf-js	1.1.3	miniflare	bundle path	1.1.3	exact verified	BSD-3-Clause	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/sprintf-js/1.1.3
+ssri	10.0.5	pnpm	bundle path	14.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/ssri/10.0.5
+ssri	12.0.0	pnpm	nested manifest	14.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/ssri/12.0.0
+ssri	8.0.1	pnpm	bundle path	14.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/ssri/8.0.1
+stack-generator	2.0.10	wrangler	bundle path	2.0.10	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/stack-generator/2.0.10
+stackframe	1.3.4	wrangler	bundle path	1.3.4	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/stackframe/1.3.4
+stacktracey	2.2.0	pnpm	bundle path	2.2.0	exact verified	Unlicense	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/stacktracey/2.2.0
+statuses	1.5.0	vite	bundle path	3.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/statuses/1.5.0
+std-env	4.3.0	vite	bundle path	4.3.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/std-env/4.3.0
+stoppable	1.1.0	miniflare	bundle path	1.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/stoppable/1.1.0
+streamx	2.21.1	miniflare	bundle path	2.28.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/streamx/2.21.1
+string-hash	1.1.3	vite	bundle path	1.1.3	exact verified	CC0-1.0	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/string-hash/1.1.3
+string-length	4.0.2	pnpm	bundle path	7.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/string-length/4.0.2
+string-width	4.2.3	pnpm,wrangler	bundle path,nested manifest	9.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/string-width/4.2.3
+string-width	5.1.2	miniflare,pnpm,wrangler	bundle path,nested manifest	9.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/string-width/5.1.2
+string.prototype.matchall	4.0.12	pnpm	bundle path	4.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/string.prototype.matchall/4.0.12
+string.prototype.trim	1.2.10	pnpm	bundle path	1.2.11	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/string.prototype.trim/1.2.10
+string_decoder	1.3.0	pnpm	bundle path	1.4.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/string_decoder/1.3.0
+strip-ansi	6.0.1	pnpm,wrangler	bundle path,nested manifest	7.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/strip-ansi/6.0.1
+strip-ansi	7.1.0	miniflare,wrangler	bundle path	7.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/strip-ansi/7.1.0
+strip-ansi	7.2.0	miniflare,pnpm,wrangler	bundle path,nested manifest	7.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/strip-ansi/7.2.0
+strip-bom	3.0.0	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/strip-bom/3.0.0
+strip-bom	4.0.0	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/strip-bom/4.0.0
+strip-comments-strings	1.2.0	pnpm	bundle path	1.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/strip-comments-strings/1.2.0
+strip-final-newline	2.0.0	pnpm	bundle path	4.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/strip-final-newline/2.0.0
+strip-literal	4.0.0	vite	bundle path	4.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/strip-literal/4.0.0
+strip-outer	1.0.1	pnpm	bundle path	2.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/strip-outer/1.0.1
+strnum	1.0.5	miniflare,wrangler	bundle path	2.5.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/strnum/1.0.5
+supports-color	7.2.0	pnpm	bundle path	11.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/supports-color/7.2.0
+supports-color	8.1.1	pnpm	bundle path	11.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/supports-color/8.1.1
+supports-color	9.2.2	miniflare,wrangler	bundle path	11.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/supports-color/9.2.2
+supports-hyperlinks	2.3.0	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/supports-hyperlinks/2.3.0
+symlink-dir	6.0.5	pnpm	bundle path	10.0.3	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/symlink-dir/6.0.5
+table	6.9.0	pnpm	bundle path	6.10.2	exact verified	BSD-3-Clause	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/table/6.9.0
+tar	7.5.22	pnpm	nested manifest	8.0.5	exact verified	BlueOak-1.0.0	GHSA-25mm-r35j-6hgm,GHSA-3wwj-8j6r-q339,GHSA-4pf9-5fpx-xmr6,GHSA-6wwr-g865-f46r,GHSA-72fp-85cc-g945,GHSA-7c32-79xj-j3jp,GHSA-98v3-7xjr-fg83,GHSA-ffhw-4r4q-5cwv,GHSA-gvrf-jx37-rjv5,GHSA-hqgx-p3r3-2cfg,GHSA-jmj2-9c5q-vw73,GHSA-mhqm-9wj8-w7r4,GHSA-mpg7-vg3p-wc3m,GHSA-p96f-8xj2-g85p,GHSA-ph3c-p786-j4rp,GHSA-qv2w-fc3h-pm27,GHSA-rgjp-p5j7-w36x,GHSA-wpwg-r92p-fjjh	evaluate patched parent JS-06	Embedded; lock override cannot replace it; prioritize known parent remedies	https://registry.npmjs.org/tar/7.5.22
+tar-fs	3.1.0	miniflare	bundle path	3.1.4	exact verified	MIT	GHSA-vj76-c3g6-qr5v	evaluate patched parent JS-03	Embedded; lock override cannot replace it; prioritize known parent remedies	https://registry.npmjs.org/tar-fs/3.1.0
+tar-stream	2.2.0	pnpm	bundle path	3.3.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/tar-stream/2.2.0
+tar-stream	3.1.7	miniflare	bundle path	3.3.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/tar-stream/3.1.7
+temp-dir	2.0.0	pnpm	bundle path	3.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/temp-dir/2.0.0
+tempy	1.0.1	pnpm	bundle path	3.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/tempy/1.0.1
+terminal-link	2.1.1	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/terminal-link/2.1.1
+text-decoder	1.2.3	miniflare	bundle path	1.2.7	exact verified	Apache-2.0	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/text-decoder/1.2.3
+timeago.js	4.0.2	wrangler	bundle path	4.3.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/timeago.js/4.0.2
+tiny-invariant	1.3.3	wrangler	bundle path	1.3.3	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/tiny-invariant/1.3.3
+tinyexec	1.2.4	wrangler	bundle path	1.4.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/tinyexec/1.2.4
+tinyexec	1.3.1	vite	bundle path	1.4.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/tinyexec/1.3.1
+tinyglobby	0.2.16	pnpm	bundle path	0.2.17	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/tinyglobby/0.2.16
+tinyglobby	0.2.17	pnpm	nested manifest	0.2.17	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/tinyglobby/0.2.17
+tinylogic	2.0.0	pnpm	bundle path	2.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/tinylogic/2.0.0
+to-regex-range	5.0.1	pnpm,vite	bundle path	5.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/to-regex-range/5.0.1
+totalist	3.0.1	vite	bundle path	3.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/totalist/3.0.1
+touch	3.1.0	pnpm	bundle path	3.1.1	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/touch/3.1.0
+tr46	0.0.3	wrangler	bundle path	7.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/tr46/0.0.3
+tree-kill	1.2.2	pnpm,wrangler	bundle path	1.2.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/tree-kill/1.2.2
+trim-repeated	1.0.0	pnpm	bundle path	2.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/trim-repeated/1.0.0
+truncate-utf8-bytes	1.0.2	pnpm	bundle path	1.0.2	exact verified	WTFPL	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/truncate-utf8-bytes/1.0.2
+ts-dedent	2.2.0	miniflare,wrangler	bundle path	2.3.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/ts-dedent/2.2.0
+tslib	2.8.1	miniflare,pnpm,wrangler	bundle path	2.9.1	exact verified	0BSD	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/tslib/2.8.1
+typanion	3.14.0	pnpm	bundle path	3.14.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/typanion/3.14.0
+typedarray-to-buffer	3.1.5	pnpm	bundle path	4.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/typedarray-to-buffer/3.1.5
+ufo	1.6.4	vite	bundle path	1.6.4	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/ufo/1.6.4
+uid-number	0.0.6	pnpm	bundle path	0.0.6	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/uid-number/0.0.6
+umask	1.1.0	pnpm	bundle path	1.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/umask/1.1.0
+undici	7.30.1	wrangler	bundle path	8.14.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/undici/7.30.1
+unicorn-magic	0.1.0	wrangler	bundle path	0.4.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/unicorn-magic/0.1.0
+unique-filename	4.0.0	pnpm	nested manifest	6.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/unique-filename/4.0.0
+unique-slug	5.0.0	pnpm	nested manifest	7.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/unique-slug/5.0.0
+unique-string	2.0.0	pnpm	bundle path	3.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/unique-string/2.0.0
+universalify	2.0.1	pnpm	bundle path	2.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/universalify/2.0.1
+unpipe	1.0.0	vite	bundle path	1.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/unpipe/1.0.0
+untildify	4.0.0	pnpm	bundle path	6.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/untildify/4.0.0
+util-deprecate	1.0.2	pnpm,vite	bundle path	1.0.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/util-deprecate/1.0.2
+utils-merge	1.0.1	vite	bundle path	1.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/utils-merge/1.0.1
+uuid	9.0.1	pnpm,wrangler	bundle path	14.0.3	exact verified	MIT	GHSA-w5hq-g745-h8pq	evaluate patched parent JS-03,JS-06	Embedded; lock override cannot replace it; prioritize known parent remedies	https://registry.npmjs.org/uuid/9.0.1
+v8-compile-cache	2.4.0	pnpm	nested manifest	2.4.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/v8-compile-cache/2.4.0
+validate-npm-package-license	3.0.4	pnpm	bundle path	4.0.0	exact verified	Apache-2.0	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/validate-npm-package-license/3.0.4
+validate-npm-package-name	4.0.0	pnpm	bundle path	8.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/validate-npm-package-name/4.0.0
+validate-npm-package-name	5.0.0	pnpm	bundle path	8.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/validate-npm-package-name/5.0.0
+vary	1.1.2	vite	bundle path	2.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/vary/1.1.2
+version-selector-type	3.0.0	pnpm	bundle path	3.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/version-selector-type/3.0.0
+wcwidth	1.0.1	pnpm	bundle path	1.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/wcwidth/1.0.1
+web-streams-polyfill	4.0.0-beta.3	wrangler	bundle path	4.5.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/web-streams-polyfill/4.0.0-beta.3
+webidl-conversions	3.0.1	wrangler	bundle path	8.0.1	exact verified	BSD-2-Clause	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/webidl-conversions/3.0.1
+whatwg-url	5.0.0	wrangler	bundle path	17.3.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/whatwg-url/5.0.0
+which	2.0.2	pnpm,wrangler	bundle path,nested manifest	7.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/which/2.0.2
+which	4.0.0	pnpm	bundle path	7.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/which/4.0.0
+which	5.0.0	pnpm	nested manifest	7.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/which/5.0.0
+which-pm	2.2.0	pnpm	bundle path	4.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/which-pm/2.2.0
+widest-line	3.1.0	pnpm	bundle path	6.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/widest-line/3.1.0
+wrap-ansi	7.0.0	pnpm	bundle path,nested manifest	10.0.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/wrap-ansi/7.0.0
+wrap-ansi	8.1.0	miniflare,pnpm,wrangler	bundle path,nested manifest	10.0.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/wrap-ansi/8.1.0
+wrappy	1.0.2	miniflare,pnpm,wrangler	bundle path	1.0.2	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/wrappy/1.0.2
+write-file-atomic	3.0.3	pnpm	bundle path	8.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/write-file-atomic/3.0.3
+write-file-atomic	5.0.1	pnpm	bundle path	8.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/write-file-atomic/5.0.1
+write-ini-file	4.0.1	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/write-ini-file/4.0.1
+write-json-file	4.3.0	pnpm	bundle path	7.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/write-json-file/4.3.0
+write-yaml-file	5.0.0	pnpm	bundle path	6.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/write-yaml-file/5.0.0
+ws	8.21.0	miniflare,wrangler	bundle path	8.23.1	exact verified	MIT	GHSA-37g9-w4hg-h9qr	evaluate patched parent JS-03	Embedded; lock override cannot replace it; prioritize known parent remedies	https://registry.npmjs.org/ws/8.21.0
+ws	8.22.0	vite	bundle path	8.23.1	exact verified	MIT	GHSA-37g9-w4hg-h9qr	upgrade parent JS-10	Vite 8.4.1 embeds 8.23.1; separate from JS-02 Miniflare override and retained Wrangler embedded copy	https://registry.npmjs.org/ws/8.22.0
+wsl-utils	0.1.0	vite	bundle path	1.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/wsl-utils/0.1.0
+wsl-utils	0.3.1	wrangler	bundle path	1.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/wsl-utils/0.3.1
+xxhash-wasm	1.0.1	wrangler	bundle path	1.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/xxhash-wasm/1.0.1
+y18n	5.0.8	wrangler	bundle path	5.0.8	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/y18n/5.0.8
+yallist	4.0.0	pnpm	bundle path,nested manifest	5.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/yallist/4.0.0
+yallist	5.0.0	pnpm	nested manifest	5.0.0	exact verified	BlueOak-1.0.0	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/yallist/5.0.0
+yaml	2.8.1	wrangler	bundle path	2.9.1	exact verified	ISC	GHSA-48c2-rrv3-qjmp	evaluate patched parent JS-03	Embedded; lock override cannot replace it; prioritize known parent remedies	https://registry.npmjs.org/yaml/2.8.1
+yaml	2.8.4	pnpm	bundle path	2.9.1	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/yaml/2.8.4
+yaml	2.9.0	wrangler	bundle path	2.9.1	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/yaml/2.9.0
+yargs	17.7.2	wrangler	bundle path	18.2.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/yargs/17.7.2
+yargs-parser	21.1.1	wrangler	bundle path	22.0.0	exact verified	ISC	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/yargs-parser/21.1.1
+yauzl	2.10.0	miniflare	bundle path	3.4.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/yauzl/2.10.0
+yocto-queue	0.1.0	pnpm	bundle path	1.2.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/yocto-queue/0.1.0
+yocto-queue	1.0.0	wrangler	bundle path	1.2.2	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/yocto-queue/1.0.0
+zimmerframe	1.1.5	vite	bundle path	1.1.5	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/zimmerframe/1.1.5
+zod	4.6.6	miniflare,wrangler	bundle path	4.6.7	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/zod/4.6.6

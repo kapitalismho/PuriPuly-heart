@@ -112,7 +112,7 @@ def test_requirement_filter_removes_viewer_and_replaces_soxr_as_whole_stanzas(
         "psutil==7.2.2 ; sys_platform == 'win32' \\\n    --hash=sha256:psutil\n"
         "scipy==1.18.0 ; platform_machine == 'AMD64' \\\n    --hash=sha256:scipy\n"
         "jeepney==0.9.0 ; sys_platform == 'linux' \\\n    --hash=sha256:jeepney\n"
-        "soxr==1.1.0 \\\n    --hash=sha256:soxr\n"
+        "soxr==1.2.0 \\\n    --hash=sha256:soxr\n"
         "    # via product\n",
         encoding="utf-8",
     )
@@ -164,15 +164,15 @@ def test_fixture_installs_hash_pinned_wheel_and_dependency_closure(
 
 def test_finalized_soxr_wheel_owns_both_native_runtime_files(tmp_path: Path) -> None:
     source = tmp_path / "source.whl"
-    destination = tmp_path / "soxr-1.1.0-cp312-abi3-win_amd64.whl"
+    destination = tmp_path / "soxr-1.2.0-cp312-abi3-win_amd64.whl"
     dll = tmp_path / "soxr.dll"
     pyd = b"native-extension"
     dll.write_bytes(b"runtime-dll")
-    record_name = "soxr-1.1.0.dist-info/RECORD"
+    record_name = "soxr-1.2.0.dist-info/RECORD"
     members = {
         "soxr/__init__.py": b"",
         "soxr/soxr_ext.pyd": pyd,
-        "soxr-1.1.0.dist-info/METADATA": b"Name: soxr\nVersion: 1.1.0\n",
+        "soxr-1.2.0.dist-info/METADATA": b"Name: soxr\nVersion: 1.2.0\n",
     }
     rows = [[name, _record_digest(data), str(len(data))] for name, data in members.items()]
     rows.append([record_name, "", ""])

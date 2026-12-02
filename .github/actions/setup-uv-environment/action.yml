@@ -24,7 +24,7 @@ runs:
         python-version: ${{ inputs.python-version }}
 
     - name: Install pinned uv
-      uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e
+      uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e
       with:
         version: ${{ inputs.uv-version }}
         python-version: ${{ inputs.python-version }}
