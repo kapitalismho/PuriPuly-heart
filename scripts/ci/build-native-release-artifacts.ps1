@@ -493,6 +493,7 @@ try {
         "--legacy-manifest", (Join-Path $repoRoot "native\windows_host\legacy-pyinstaller-v2.7.0.json"),
         "--native-manifest", (Join-Path $OutputDir "native-artifact-manifest.json"),
         "--packaging-pruning", $packagingPruning,
+        "--retired-python-ownership", (Join-Path $repoRoot "native\windows_host\retired-native-python.json"),
         "--output", $cleanupInclude
     )
     Invoke-Checked -FilePath $ToolPython -ArgumentList @(

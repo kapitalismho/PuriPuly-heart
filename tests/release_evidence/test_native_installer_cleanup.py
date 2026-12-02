@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import importlib.metadata
 import json
 import os
 import shutil
@@ -16,6 +17,7 @@ from puripuly_heart.release_evidence.native_installer_cleanup import (
     LEGACY_SCHEMA,
     NATIVE_SCHEMA,
     PRUNING_SCHEMA,
+    RETIRED_PYTHON_SCHEMA,
     cleanup_plan,
     generate_include,
     main,
@@ -216,13 +218,18 @@ def _selected_packaging() -> tuple[dict[str, bytes], dict[str, bytes], dict]:
     return obsolete, current, evidence
 
 
-def _selected_plan(current: dict[str, bytes], evidence: dict, *legacy_rows: dict) -> dict:
+def _selected_plan(
+    current: dict[str, bytes], evidence: dict, *legacy_rows: dict, retired: tuple[dict, ...] = ()
+) -> dict:
     return cleanup_plan(
         json.dumps(_manifest(LEGACY_SCHEMA, _row("legacy-only.dll"), *legacy_rows)).encode(),
         json.dumps(
             _manifest(NATIVE_SCHEMA, *(_row(path, payload) for path, payload in current.items()))
         ).encode(),
         json.dumps(evidence).encode(),
+        retired_python_bytes=json.dumps(_manifest(RETIRED_PYTHON_SCHEMA, *retired)).encode()
+        if retired
+        else None,
     )
 
 
@@ -330,18 +337,22 @@ def test_packaging_cleanup_rejects_current_path_and_ancestor_conflicts(defect: s
         _selected_plan(current, evidence)
 
 
-def test_packaging_cleanup_preserves_independent_exact_legacy_identity_alternatives() -> None:
+def test_packaging_cleanup_preserves_independent_exact_ownership_alternatives() -> None:
     _, current, evidence = _selected_packaging()
     path = "_runtime/local_qwen/onnxruntime.dll"
     legacy = _row(path, b"legacy-onnx")
     selected = next(row for row in evidence["obsolete_files"] if row["path"] == path)
-    plan = _selected_plan(current, evidence, legacy)
+    retired = _row(path, b"native-2.10-onnx")
+    plan = _selected_plan(current, evidence, legacy, retired=(retired,))
     item = next(row for row in plan["inventory"] if row["path"] == path)
 
     assert plan["schema"] == "puripuly-heart/native-installer-cleanup/v2"
     assert item == {
         **legacy,
-        "alternative_identities": [{"bytes": selected["bytes"], "sha256": selected["sha256"]}],
+        "alternative_identities": [
+            {"bytes": selected["bytes"], "sha256": selected["sha256"]},
+            {"bytes": retired["bytes"], "sha256": retired["sha256"]},
+        ],
     }
 
 
@@ -360,8 +371,13 @@ def test_packaging_cleanup_requires_matching_retained_native_counterparts(
         del current[path]
     else:
         current[path] = b"different-build"
+    old_path = (
+        "site-packages/Scripts/onnxruntime.dll"
+        if counterpart == "sherpa"
+        else "_runtime/local_qwen/onnxruntime.dll"
+    )
     with pytest.raises(ValueError):
-        _selected_plan(current, evidence)
+        _selected_plan(current, evidence, retired=(_row(old_path, b"old-wheel-counterpart"),))
 
 
 def test_generator_cli_accepts_optional_pruning_evidence_and_never_overwrites_it(
@@ -552,7 +568,7 @@ def test_selected_native_upgrade_makes_partial_progress_and_safely_retries(
 
 
 @WINDOWS
-@pytest.mark.parametrize("identity", ["legacy", "selected", "unrelated"])
+@pytest.mark.parametrize("identity", ["legacy", "selected", "retired", "unrelated"])
 @pytest.mark.parametrize("same_size", [False, True])
 def test_selected_upgrade_accepts_only_complete_independent_identities_without_false_failure(
     tmp_path: Path, identity: str, same_size: bool
@@ -564,8 +580,16 @@ def test_selected_upgrade_accepts_only_complete_independent_identities_without_f
     selected = obsolete[relative]
     legacy = b"l" * len(selected) if same_size else b"legacy-onnx"
     _, _, evidence = _selected_packaging()
-    plan = _selected_plan(current, evidence, _row(relative, legacy))
-    payload = {"legacy": legacy, "selected": selected, "unrelated": b"x" * len(legacy)}[identity]
+    retired = b"r" * (len(selected) if same_size else len(selected) + 1)
+    plan = _selected_plan(
+        current, evidence, _row(relative, legacy), retired=(_row(relative, retired),)
+    )
+    payload = {
+        "legacy": legacy,
+        "selected": selected,
+        "retired": retired,
+        "unrelated": b"x" * len(retired),
+    }[identity]
     path.write_bytes(payload)
 
     process, detail = _invoke(tmp_path, root, plan)
@@ -579,6 +603,73 @@ def test_selected_upgrade_accepts_only_complete_independent_identities_without_f
     assert all(not (root / name).exists() for name in obsolete if name != relative)
     assert all((root / name).read_bytes() == data for name, data in current.items())
     assert all((root / name).read_bytes() == data for name, data in protected.items())
+
+
+@WINDOWS
+def test_native_python_upgrade_removes_old_distributions_and_loose_source(tmp_path: Path) -> None:
+    root = tmp_path / "installed"
+    site = root / "site-packages"
+    packages = {
+        "onnxruntime": ("1.28.0", "1.32.0"),
+        "sherpa_onnx": ("1.13.4", "1.13.8", "2.0.3"),
+        "sherpa_onnx_core": ("1.13.4", "1.13.8", "2.0.3"),
+        "zeroconf": ("0.150.0", "0.154.0"),
+    }
+    old = {"third_party/soxr/zeroconf-0.150.0.tar.gz": b"old licensed source"}
+    shared = "site-packages/zeroconf/__init__.py"
+    prior_shared = {shared: b"old zeroconf module"}
+    current = {
+        "third_party/soxr/zeroconf-0.154.0.tar.gz": b"new licensed source",
+        shared: b"new zeroconf module",
+    }
+    protected = {
+        "site-packages/flet-1.0.5.dist-info/METADATA": b"not owned by this migration",
+        "third_party/soxr/custom-source.tar.gz": b"user-supplied archive",
+    }
+    for name, versions in packages.items():
+        for version in versions:
+            files = current if version == versions[-1] else old
+            prefix = f"site-packages/{name}-{version}.dist-info"
+            files[f"{prefix}/METADATA"] = f"Name: {name}\nVersion: {version}\n".encode()
+            files[f"{prefix}/WHEEL"] = b"Wheel-Version: 1.0\n"
+    for path, content in (old | current | protected).items():
+        file = root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content)
+
+    def versions(name: str) -> set[str]:
+        return {
+            dist.version
+            for dist in importlib.metadata.Distribution.discover(name=name, path=[str(site)])
+        }
+
+    assert {name: versions(name) for name in packages} == {
+        name: set(versions_) for name, versions_ in packages.items()
+    }
+    retired = tmp_path / "retired.json"
+    retired.write_text(
+        json.dumps(
+            _manifest(
+                RETIRED_PYTHON_SCHEMA,
+                *(_row(path, content) for path, content in (old | prior_shared).items()),
+            )
+        )
+    )
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text(json.dumps(_manifest(LEGACY_SCHEMA, _row("already-absent.dll"))))
+    native = tmp_path / "native.json"
+    native.write_text(
+        json.dumps(_manifest(NATIVE_SCHEMA, *(_row(path, data) for path, data in current.items())))
+    )
+    plan = generate_include(legacy, native, tmp_path / "cleanup.iss", retired_python=retired)
+    process, detail = _invoke(tmp_path, root, plan)
+
+    assert process.returncode == 0, detail
+    assert {name: versions(name) for name in packages} == {
+        name: {pins[-1]} for name, pins in packages.items()
+    }
+    assert all(not (root / path).exists() for path in old)
+    assert all((root / path).read_bytes() == data for path, data in (current | protected).items())
 
 
 @WINDOWS
