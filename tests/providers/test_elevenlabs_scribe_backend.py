@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from puripuly_heart.providers.stt import elevenlabs_scribe
 from puripuly_heart.providers.stt.elevenlabs_scribe import (
     ElevenLabsScribeSTTBackend,
     scribe_keyterms,
     scribe_language_code,
 )
+from tests.core.test_stt_scoped_engine import ControlledMonotonicClock
 from tests.helpers.scoped_provider_sessions import FakeScribeWebSocket
 
 
@@ -123,34 +127,80 @@ async def test_partial_and_final_transcripts_are_not_authoritative() -> None:
 
 
 @pytest.mark.asyncio
-async def test_keepalive_sends_empty_audio_when_idle() -> None:
-    connection = FakeScribeWebSocket()
-    backend, _ = _backend(connection, keepalive_interval_s=0.01)
+@pytest.mark.parametrize("fail_idle_send", [False, True])
+async def test_keepalive_tracks_last_successful_send_without_committing(
+    monkeypatch, fail_idle_send: bool
+) -> None:
+    clock = ControlledMonotonicClock()
+    monkeypatch.setattr(elevenlabs_scribe, "time", SimpleNamespace(monotonic=clock.now))
+    monkeypatch.setattr(elevenlabs_scribe, "asyncio", Mock(wraps=asyncio, sleep=clock.sleep))
+    wire: list[tuple[float, str, bool]] = []
+    fail_next = False
+
+    class TimedConnection(FakeScribeWebSocket):
+        async def send(self, payload: str | bytes, *, text: bool | None = None) -> None:
+            if fail_next:
+                raise ConnectionError("controlled idle send failure")
+            await super().send(payload, text=text)
+            wire.append((clock.now(), self.sent[-1]["audio_base_64"], self.sent[-1]["commit"]))
+
+    connection = TimedConnection()
+    backend, _ = _backend(connection)
     session = await backend.open_session()
     try:
-        task = session._keepalive_task
-        assert session.keepalive_interval_s == 0.01
-        assert task is not None
-        session._last_send_at = 0.0
-        deadline = asyncio.get_running_loop().time() + 1.0
-        while asyncio.get_running_loop().time() < deadline:
-            if connection.sent:
-                break
-            if task.done():
-                task.result()
-                break
-            await asyncio.sleep(0.01)
-        assert connection.sent == [
-            {
-                "message_type": "input_audio_chunk",
-                "audio_base_64": "",
-                "sample_rate": 16000,
-                "commit": False,
-            }
-        ]
+        await clock.advance_to(0)
+        await clock.advance_to(10)
+        assert wire == [(10, "", False)]
+
+        await clock.advance_to(10.25)
+        await session.send_audio(b"\x01\x00")
+        await session.on_speech_end()
+        connection.push("committed_transcript", text="first", segment_index=0)
+        results = await asyncio.wait_for(_collect(session, 1), 0.5)
+        assert [result.text for result in results] == ["first"]
+        await clock.advance_to(20)
+        assert wire == [(10, "", False), (10.25, "AQA=", False), (10.25, "", True)]
+        await clock.advance_to(20.25)
+        assert wire[-1] == (20.25, "", False)
+
+        await clock.advance_to(20.5)
+        connection.send_gate.clear()
+        speech = asyncio.create_task(session.send_audio(b"\x02\x00"))
+        await asyncio.sleep(0)
+        await clock.advance_to(30.25)
+        connection.send_gate.set()
+        await speech
+        await clock.advance_to(30.25)
+        assert wire[-1] == (30.25, "AgA=", False)
+
+        fail_next = fail_idle_send
+        await clock.advance_to(40.25)
+        if fail_idle_send:
+            assert await asyncio.wait_for(_collect(session, 1), 0.5) == []
+            assert wire[-1] == (30.25, "AgA=", False)
+        else:
+            assert wire[-1] == (40.25, "", False)
+        await session.stop()
+        before = list(wire)
+        await clock.advance_to(60.25)
+        assert wire == before
+        assert connection.commits == 1
+    finally:
+        connection.send_gate.set()
+        await session.close()
+    assert connection.closed
+
+    fail_next = False
+    replacement = TimedConnection()
+    backend, _ = _backend(replacement)
+    session = await backend.open_session()
+    try:
+        await clock.advance_to(60.25)
+        await clock.advance_to(70.25)
+        assert wire == [*before, (70.25, "", False)]
+        assert replacement.commits == 0
     finally:
         await session.close()
-    assert connection.closed is True
 
 
 @pytest.mark.asyncio

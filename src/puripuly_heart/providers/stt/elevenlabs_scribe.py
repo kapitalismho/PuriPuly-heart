@@ -412,10 +412,10 @@ class _ElevenLabsScribeSession(STTBackendSession):
             ),
             timeout=self.connect_timeout_s,
         )
+        self._last_send_at = time.monotonic()
         self._session_id = await asyncio.wait_for(
             _read_session_id(self._connection), timeout=self.connect_timeout_s
         )
-        self._last_send_at = time.monotonic()
         self._receive_task = asyncio.create_task(self._receive())
         self._keepalive_task = asyncio.create_task(self._keepalive_loop())
 
@@ -758,10 +758,14 @@ class _ElevenLabsScribeSession(STTBackendSession):
             failure_diagnostics=diagnostics,
         )
 
-    async def _send(self, pcm16le: bytes, *, commit: _Commit | None = None) -> None:
+    async def _send(
+        self, pcm16le: bytes, *, commit: _Commit | None = None, idle_only: bool = False
+    ) -> None:
         async with self._send_lock:
             if self._stopped or self._connection is None:
                 raise RuntimeError("Scribe session is closed")
+            if idle_only and time.monotonic() < self._last_send_at + self.keepalive_interval_s:
+                return
             if len(pcm16le) + self._uncommitted_bytes > _MAX_UNCOMMITTED_BYTES:
                 self._protocol_failure("scribe_manual_commit_audio_limit")
                 raise RuntimeError("Scribe manual commit audio limit")
@@ -783,24 +787,20 @@ class _ElevenLabsScribeSession(STTBackendSession):
             self._last_send_at = time.monotonic()
 
     async def _keepalive_loop(self) -> None:
-        interval_s = self.keepalive_interval_s
-        try:
-            while not self._stopped:
-                await asyncio.sleep(interval_s)
-                if self._stopped or self._connection is None:
-                    return
-                if time.monotonic() - self._last_send_at < interval_s:
-                    continue
-                try:
-                    await self._send(b"")
-                except Exception as exc:
+        while not self._stopped:
+            deadline = self._last_send_at + self.keepalive_interval_s
+            await asyncio.sleep(max(0.0, deadline - time.monotonic()))
+            if self._stopped:
+                return
+            try:
+                await self._send(b"", idle_only=True)
+            except Exception as exc:
+                if not self._stopped:
                     self._scoped_transport_failure(
                         "scribe_keepalive_failed", orderly=False, exception=exc
                     )
                     self._end_connection_stream()
-                    return
-        except asyncio.CancelledError:
-            raise
+                return
 
     async def begin_turn(self, request: STTProviderTurnRequest) -> None:
         if self._stopped or self._connection is None:
@@ -909,14 +909,25 @@ class _ElevenLabsScribeSession(STTBackendSession):
         except Exception:
             return
 
-    async def stop(self) -> None:
+    def _stop(self) -> None:
         if self._stopped:
             return
         self._scoped_transport_failure("scribe_connection_ended", orderly=True)
         self._end_connection_stream()
 
+    def interrupt_pending_writes(self) -> None:
+        self._stop()
+        connection = self._connection
+        if connection is not None:
+            connection.transport.abort()
+
+    async def stop(self) -> None:
+        self._stop()
+
     async def close(self) -> None:
-        await self.stop()
+        self._stop()
+        if self._send_lock.locked():
+            self.interrupt_pending_writes()
         tasks = tuple(
             task for task in (self._receive_task, self._keepalive_task) if task is not None
         )

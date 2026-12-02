@@ -1,30 +1,57 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Any
+from uuid import uuid4
 
 import httpx
 from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import InvalidStatus
+from websockets.http11 import Response
 
 from puripuly_heart.core import network_clients
+
+_DEEPGRAM_LISTEN_URL = "wss://api.deepgram.com/v1/listen"
+_DEEPGRAM_HANDSHAKE_ERROR_CODES = frozenset(
+    {"ASR_PAYMENT_REQUIRED", "INVALID_AUTH", "INSUFFICIENT_PERMISSIONS"}
+)
+
+
+def _deepgram_handshake_error(response: Response) -> Exception:
+    from deepgram.core.api_error import ApiError
+
+    status = response.status_code
+    body: Any = (
+        "Websocket initialized with invalid credentials."
+        if status == 401
+        else "Unexpected error when initializing websocket connection."
+    )
+    if response.body and len(response.body) <= 4096:
+        try:
+            payload = json.loads(response.body)
+        except ValueError, RecursionError:
+            pass
+        else:
+            code = payload.get("err_code") if isinstance(payload, dict) else None
+            if isinstance(code, str) and code in _DEEPGRAM_HANDSHAKE_ERROR_CODES:
+                body = {"err_code": code}
+    return ApiError(status_code=status, body=body)
 
 
 @asynccontextmanager
 async def deepgram_listen_connect(
-    client: Any,
+    api_key: str,
     *,
     _close_deadline: Callable[[], float] | None = None,
     _cleanup_callback: Callable[[Exception], None] | None = None,
+    _bind_abort: Callable[[Callable[[], None]], None] | None = None,
     **options: Any,
 ):
-    from deepgram.core.api_error import ApiError
     from deepgram.listen.v1.socket_client import AsyncV1SocketClient
 
-    wrapper = client.listen.v1._client_wrapper
-    url = wrapper.get_environment().production + "/v1/listen"
     query = httpx.QueryParams()
     for name, value in options.items():
         if value is None:
@@ -34,23 +61,14 @@ async def deepgram_listen_connect(
                 query = query.add(name, term)
         else:
             query = query.add(name, value)
-    headers = wrapper.get_headers()
+    headers = {"Authorization": f"Token {api_key}", "X-Deepgram-Session-ID": str(uuid4())}
 
     class DeepgramConnection(ClientConnection):
         async def handshake(self, *args: Any, **kwargs: Any) -> None:
             try:
                 await super().handshake(*args, **kwargs)
             except InvalidStatus as exc:
-                status = exc.response.status_code
-                raise ApiError(
-                    status_code=status,
-                    headers=dict(headers),
-                    body=(
-                        "Websocket initialized with invalid credentials."
-                        if status == 401
-                        else "Unexpected error when initializing websocket connection."
-                    ),
-                ) from exc
+                raise _deepgram_handshake_error(exc.response) from exc
 
         async def close(self, *args: Any, **kwargs: Any) -> None:
             graceful_failure: Exception | None = None
@@ -74,6 +92,10 @@ async def deepgram_listen_connect(
                 _cleanup_callback(graceful_failure)
 
     async with network_clients.external_websocket_connect(
-        url + f"?{query}", additional_headers=headers, create_connection=DeepgramConnection
+        f"{_DEEPGRAM_LISTEN_URL}?{query}",
+        additional_headers=headers,
+        create_connection=DeepgramConnection,
     ) as protocol:
+        if _bind_abort is not None:
+            _bind_abort(protocol.transport.abort)
         yield AsyncV1SocketClient(websocket=protocol)

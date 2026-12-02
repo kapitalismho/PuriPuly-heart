@@ -44,6 +44,7 @@ from puripuly_heart.core.stt.backend import (
     STTRecognitionUnitTerminal,
     STTScopedTurnSession,
     STTScopedWriteFailure,
+    STTWriteInterruptibleSession,
     scoped_event_for_delivery,
 )
 from puripuly_heart.core.stt.diagnostics import (
@@ -2156,6 +2157,8 @@ class ScopedRecognitionEngine:
                 if turn is None:
                     continue
                 if isinstance(event, STTProviderTurnUpdate):
+                    if turn.write_failed:
+                        continue
                     if (
                         turn.settings.provider_id == "qwen_audio"
                         and self._turn_order
@@ -3378,6 +3381,10 @@ class ScopedRecognitionEngine:
     ) -> None:
         operations = tuple(self._operation_tasks.pop(id(session), ()))
         if operations:
+            if isinstance(session, STTWriteInterruptibleSession) and any(
+                not operation.done() for operation in operations
+            ):
+                session.interrupt_pending_writes()
             await asyncio.gather(*operations, return_exceptions=True)
         await self._bounded_cleanup_call(session.stop(), watchdogs.drain_timeout_s)
         if retiring_epoch_id is not None:

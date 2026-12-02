@@ -643,3 +643,43 @@ async def test_installed_sdk_valid_callbacks_preserve_empty_and_cancellation_sem
     finally:
         await wire.close()
         await session.close()
+
+
+@pytest.mark.parametrize(
+    ("native", "status", "category", "retryable"),
+    [
+        ("ASR_PAYMENT_REQUIRED", None, "quota", False),
+        ("INVALID_AUTH", None, "auth", False),
+        ("FUTURE_ERROR", None, "unknown", False),
+        ("RATE_LIMITED", 429, "rate_limit", True),
+    ],
+)
+async def test_installed_sdk_terminal_service_error_preserves_known_attribution(
+    monkeypatch, native, status, category, retryable
+):
+    session, wire, observations, request = await _installed_callback_session(monkeypatch)
+    try:
+        await session.begin_turn(request)
+        wire.messages.put_nowait(
+            json.dumps(
+                {
+                    "type": "Error",
+                    "variant": "ServiceError",
+                    "description": "PRIVATE_SERVICE_RESPONSE",
+                    "err_code": native,
+                    "status_code": status,
+                }
+            )
+        )
+        terminal = await _next(session)
+        ended = await _next(session)
+        assert observations["callbacks"] == ["ListenV1Error"]
+        assert terminal.failure_reason == ended.reason == "deepgram_service_error"
+        assert terminal.identity == request.identity
+        assert terminal.epoch_disposition == "retire"
+        assert terminal.failure_retryable is retryable
+        assert terminal.failure_diagnostics.category == category
+        assert "PRIVATE_SERVICE_RESPONSE" not in repr(terminal.failure_diagnostics)
+    finally:
+        await wire.close()
+        await session.close()

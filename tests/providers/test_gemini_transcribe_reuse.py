@@ -937,3 +937,42 @@ async def test_repeated_receive_iterators_allow_late_native_final() -> None:
         assert live.receive_calls >= 2
     finally:
         await session.close()
+
+
+@pytest.mark.parametrize("quota_id", ["LiveAudioPerDay", "LiveAudioPerMinute"])
+async def test_sdk_429_distinguishes_daily_exhaustion_from_rate_limit(quota_id) -> None:
+    from google.genai.errors import ClientError
+
+    session, live = await _session()
+    request = _request(1)
+    try:
+        await session.begin_turn(request)
+        live.push(
+            ClientError(
+                429,
+                {
+                    "error": {
+                        "status": "RESOURCE_EXHAUSTED",
+                        "message": "PRIVATE_QUOTA_DETAIL",
+                        "details": [
+                            {
+                                "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                                "violations": [{"quotaId": quota_id}],
+                            }
+                        ],
+                    }
+                },
+            )
+        )
+        terminal = await _next(session)
+        ended = await _next(session)
+        assert terminal.identity == request.identity
+        assert terminal.outcome == "failed"
+        assert isinstance(ended, STTProviderEpochEnded)
+        diagnostics = terminal.failure_diagnostics
+        assert diagnostics.category == ("quota" if quota_id.endswith("PerDay") else "rate_limit")
+        assert diagnostics.status_code == 429
+        assert ended.failure_diagnostics == diagnostics
+        assert "PRIVATE_QUOTA_DETAIL" not in repr(diagnostics)
+    finally:
+        await session.close()

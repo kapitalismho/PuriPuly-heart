@@ -153,6 +153,125 @@ async def test_gemini_rpm_429_is_transient_not_daily_exhaustion() -> None:
     assert classify_gemini_error(RuntimeError("401 API key not valid")) == "auth"
 
 
+@pytest.mark.parametrize(
+    "code,status,quota_id,expected",
+    [
+        (403, "PERMISSION_DENIED", None, "auth"),
+        (429, "RESOURCE_EXHAUSTED", "RequestsPerDayPerProject", "quota_day"),
+        (429, "RESOURCE_EXHAUSTED", "RequestsPerMinutePerProject", "transient"),
+        (429, "RESOURCE_EXHAUSTED", None, "transient"),
+        (503, "UNAVAILABLE", None, "transient"),
+    ],
+)
+def test_gemini_sdk_classifies_quota_violations_not_arbitrary_error_details(
+    code, status, quota_id, expected
+):
+    from google.genai.errors import APIError
+
+    details = [
+        {
+            "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+            "violations": [{"quotaId": quota_id}],
+        }
+    ]
+    exc = APIError(code, {"error": {"status": status, "details": details, "request_id": "401abcd"}})
+    assert classify_gemini_error(exc) == expected
+    assert classify_gemini_error(APIError(1008, "unknown close 401abcd")) == "transient"
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [(401, "auth"), (403, "auth"), (402, "quota"), (429, "transient"), (503, "transient")],
+)
+def test_deepgram_sdk_status_takes_precedence_over_unrelated_metadata(status, expected):
+    from deepgram.core.api_error import ApiError
+
+    exc = ApiError(status_code=status, body={"request_id": "abc401", "service": "credit-monitor"})
+    assert classify_deepgram_error(exc) == expected
+    assert classify_deepgram_error(RuntimeError("unknown upstream request abc401")) == "transient"
+
+
+@pytest.mark.parametrize(
+    "native,state",
+    [
+        ("ASR_PAYMENT_REQUIRED", RollingProviderState.FREE_QUOTA_EXHAUSTED),
+        ("INVALID_AUTH", RollingProviderState.AUTH_FAILED),
+        ("FUTURE_ERROR", RollingProviderState.AVAILABLE),
+    ],
+)
+async def test_deepgram_service_error_without_http_status_updates_legacy_member(native, state):
+    from puripuly_heart.providers.stt.deepgram import _sdk_failure
+
+    error = _sdk_failure({"err_code": native})
+    name = STTProviderName.DEEPGRAM
+    definition, _ = _definition(name, _ScriptedSession(error=error))
+    rolling = _make(definition)
+    session = await rolling.open_session()
+    with pytest.raises(RuntimeError):
+        await anext(session.events())
+    assert rolling.status(name).state is state
+    await session.close()
+
+
+@pytest.mark.parametrize(
+    "signal,state",
+    [
+        ("quota_exceeded", RollingProviderState.FREE_QUOTA_EXHAUSTED),
+        ("auth_error", RollingProviderState.AUTH_FAILED),
+        ("rate_limited", RollingProviderState.AVAILABLE),
+    ],
+)
+async def test_scoped_scribe_failure_before_first_turn_affects_only_future_selection(signal, state):
+    from tests.helpers.scoped_provider_sessions import _scribe_session
+
+    inner, socket = await _scribe_session()
+    name = STTProviderName.ELEVENLABS_SCRIBE
+    scribe, backend = _definition(name, inner)
+    standby, fallback = _definition(STTProviderName.DEEPGRAM, _ScriptedSession())
+    rolling = _make(scribe, standby)
+    projection = STTSessionProjection(mode="scoped", provider_epoch_id="epoch-1")
+    session = await rolling.open_session(projection=projection)
+    try:
+        socket.push(signal)
+        ended = await asyncio.wait_for(anext(session.turn_events()), 1)
+        assert ended.reason == f"scribe_{signal}" and not ended.orderly
+        assert rolling.status(name).state is state
+        assert fallback.open_count == 0
+    finally:
+        await session.close()
+    fresh = await rolling.open_session(projection=projection)
+    assert fresh.provider_name == (
+        name if state is RollingProviderState.AVAILABLE else standby.name
+    )
+    assert backend.open_count == (2 if state is RollingProviderState.AVAILABLE else 1)
+    await fresh.close()
+
+
+async def test_old_credential_failure_cannot_exclude_rebound_member():
+    from tests.helpers.scoped_provider_sessions import _scribe_session
+
+    inner, socket = await _scribe_session()
+    name = STTProviderName.ELEVENLABS_SCRIBE
+    definition, backend = _definition(name, inner)
+    replacement = _ScriptedSession()
+    definition = replace(definition, rebind=lambda _: setattr(backend, "_session", replacement))
+    rolling = _make(definition)
+    session = await rolling.open_session(
+        projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch-1")
+    )
+    try:
+        assert rolling.rebind_member(name, "replacement")
+        socket.push("auth_error")
+        ended = await asyncio.wait_for(anext(session.turn_events()), 1)
+        assert ended.reason == "scribe_auth_error"
+        assert rolling.status(name).state is RollingProviderState.AVAILABLE
+    finally:
+        await session.close()
+    fresh = await rolling.open_session()
+    assert [result.text async for result in fresh.events()] == ["ok"]
+    await fresh.close()
+
+
 @pytest.mark.asyncio
 async def test_auth_failure_persists_until_credential_change() -> None:
     scribe_session = _ScriptedSession()

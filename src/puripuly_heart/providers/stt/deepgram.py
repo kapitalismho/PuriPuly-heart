@@ -11,7 +11,7 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass, field, replace
-from typing import Any, AsyncIterator, Sequence
+from typing import Any, AsyncIterator, Callable, Sequence
 
 from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.diagnostics import emit_failure, sanitize_diagnostic_fields
@@ -40,10 +40,22 @@ logger = logging.getLogger(__name__)
 _DEEPGRAM_KEYTERM_MODEL = "nova-3"
 
 
+def _field(value: Any, name: str) -> Any:
+    return value.get(name) if isinstance(value, dict) else getattr(value, name, None)
+
+
 def _sdk_failure(error: object, *, close: bool = False) -> BaseException:
-    failure = (
-        error if isinstance(error, BaseException) else RuntimeError("Deepgram transport failed")
-    )
+    status = _field(error, "status_code")
+    if type(status) is not int or not 100 <= status <= 599:
+        status = None
+    if isinstance(error, BaseException):
+        failure = error
+    elif status is not None:
+        from deepgram.core.api_error import ApiError
+
+        failure = ApiError(status_code=status, body="Deepgram transport failed")
+    else:
+        failure = RuntimeError("Deepgram transport failed")
     diagnostics = recognition_failure_diagnostics(
         failure,
         provider="deepgram",
@@ -59,26 +71,30 @@ def _sdk_failure(error: object, *, close: bool = False) -> BaseException:
             )
         ),
     )
-    get = error.get if isinstance(error, dict) else lambda key: getattr(error, key, None)
-    code = get("code")
-    native = get("err_code") or (get("reason") if close else code)
+    code = _field(error, "code") or _field(error, "variant")
+    native = _field(error, "err_code") or (_field(error, "reason") if close else code)
     fields, rejected = sanitize_diagnostic_fields(
         {
             key: value
             for key, value in {
                 "deepgram_code": native,
                 "ws_close_code" if close else "provider_code": code,
-                "provider_request_id": get("request_id"),
+                "provider_request_id": _field(error, "request_id"),
             }.items()
             if value is not None
         }
     )
-    status = get("status_code")
+    category = diagnostics.category
+    if isinstance(native, str):
+        category = {
+            "ASR_PAYMENT_REQUIRED": "quota",
+            "INVALID_AUTH": "auth",
+            "INSUFFICIENT_PERMISSIONS": "auth",
+        }.get(native, category)
     failure.failure_diagnostics = replace(
         diagnostics,
-        status_code=(
-            status if type(status) is int and 100 <= status <= 599 else diagnostics.status_code
-        ),
+        category=category,
+        status_code=status if status is not None else diagnostics.status_code,
         fields={**diagnostics.fields, **fields},
         rejected_fields=diagnostics.rejected_fields + rejected,
     )
@@ -175,6 +191,7 @@ class _DeepgramSDKSession(STTBackendSession):
     _send_task: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
     _recv_task: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
     _keepalive_task: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
+    _abort_transport: Callable[[], None] | None = field(init=False, default=None, repr=False)
     _send_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock, repr=False)
     _stopped: bool = field(init=False, default=False)
     _close_deadline: float | None = field(init=False, default=None, repr=False)
@@ -201,22 +218,22 @@ class _DeepgramSDKSession(STTBackendSession):
         return self.model.strip().lower() == _DEEPGRAM_KEYTERM_MODEL
 
     def _build_transcript_event(self, result: Any) -> STTBackendTranscriptEvent | None:
-        message_type = getattr(result, "type", None)
-        if message_type is not None and message_type != "Results":
+        message_type = _field(result, "type")
+        if message_type != "Results" and (message_type is not None or isinstance(result, dict)):
             return None
-        speech_final = getattr(result, "speech_final", False)
-        is_final = getattr(result, "is_final", False)
-        metadata = getattr(result, "metadata", None)
-        from_finalize = bool(
-            getattr(result, "from_finalize", False) or getattr(metadata, "from_finalize", False)
-        )
-        channel = getattr(result, "channel", None)
-        alternatives = getattr(channel, "alternatives", None)
+        speech_final = _field(result, "speech_final")
+        is_final = _field(result, "is_final")
+        metadata = _field(result, "metadata")
+        from_finalize = bool(_field(result, "from_finalize") or _field(metadata, "from_finalize"))
+        channel = _field(result, "channel")
+        alternatives = _field(channel, "alternatives")
         if message_type == "Results" and (channel is None or alternatives is None):
             raise ValueError("deepgram result shape invalid")
         if alternatives:
             alternative = alternatives[0]
-            raw_transcript = getattr(alternative, "transcript", "") or ""
+            raw_transcript = _field(alternative, "transcript")
+            if raw_transcript is None:
+                raw_transcript = ""
             if not isinstance(raw_transcript, str):
                 raise TypeError("deepgram transcript shape invalid")
         elif from_finalize:
@@ -224,7 +241,7 @@ class _DeepgramSDKSession(STTBackendSession):
         else:
             return None
         transcript = raw_transcript.strip()
-        request_id = getattr(metadata, "request_id", None)
+        request_id = _field(metadata, "request_id")
         provenance = STTNativeProvenance(
             native_request_id=str(request_id) if request_id is not None else None,
             barrier="finalize_ack" if from_finalize else None,
@@ -435,10 +452,7 @@ class _DeepgramSDKSession(STTBackendSession):
 
     async def _run(self) -> None:
         try:
-            from deepgram import AsyncDeepgramClient
             from deepgram.core.events import EventType
-
-            from puripuly_heart.core import network_clients
 
             from .sdk_network import deepgram_listen_connect
 
@@ -456,15 +470,13 @@ class _DeepgramSDKSession(STTBackendSession):
             if self.keyterms and self._supports_keyterms():
                 connect_kwargs["keyterm"] = self.keyterms
 
-            async with (
-                network_clients.external_async_client() as http_client,
-                deepgram_listen_connect(
-                    AsyncDeepgramClient(api_key=self.api_key, httpx_client=http_client),
-                    _close_deadline=self._begin_close,
-                    _cleanup_callback=self._record_recovered_cleanup,
-                    **connect_kwargs,
-                ) as connection,
-            ):
+            async with deepgram_listen_connect(
+                self.api_key,
+                _close_deadline=self._begin_close,
+                _cleanup_callback=self._record_recovered_cleanup,
+                _bind_abort=self._bind_transport_abort,
+                **connect_kwargs,
+            ) as connection:
 
                 def on_message(result: Any) -> None:
                     self._handle_message(result)
@@ -531,6 +543,7 @@ class _DeepgramSDKSession(STTBackendSession):
             self._report_error(exc)
             self._scoped_transport_end(False, "deepgram_transport_error", exc)
         finally:
+            self._abort_transport = None
             self._stopped = True
             self._startup_done.set()
             self._put_event(None)
@@ -602,6 +615,13 @@ class _DeepgramSDKSession(STTBackendSession):
         if self._stopped:
             return
         try:
+            if _field(result, "type") == "Error":
+                exc = _sdk_failure(result)
+                self._report_error(exc)
+                self._scoped_transport_end(False, "deepgram_service_error", exc)
+                self._stopped = True
+                self.interrupt_pending_writes()
+                return
             event = self._build_transcript_event(result)
             if event is not None:
                 self._put_event(event)
@@ -609,6 +629,7 @@ class _DeepgramSDKSession(STTBackendSession):
             self._report_error(exc)
             self._scoped_transport_end(False, "deepgram_protocol_failed", exc)
             self._stopped = True
+            self.interrupt_pending_writes()
 
     def _report_error(self, exc: BaseException) -> None:
         if self._error_reported:
@@ -768,6 +789,13 @@ class _DeepgramSDKSession(STTBackendSession):
         if self._close_deadline is None:
             self._close_deadline = asyncio.get_running_loop().time() + 5.0
         return self._close_deadline
+
+    def _bind_transport_abort(self, abort: Callable[[], None]) -> None:
+        self._abort_transport = abort
+
+    def interrupt_pending_writes(self) -> None:
+        if self._abort_transport is not None:
+            self._abort_transport()
 
     async def stop(self) -> None:
         self._begin_close()

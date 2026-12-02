@@ -331,7 +331,7 @@ def _failure_report(
     preserved = _preserved_diagnostics(exc)
     if isinstance(preserved, ErrorDiagnostics):
         if isinstance(exc, BaseException):
-            status = preserved.status_code or _status_code(exc)
+            status = preserved.status_code or provider_http_status(exc)
             category = (
                 _classify_failure(exc, status_code=status)
                 if preserved.category == DIAGNOSTIC_CATEGORY_UNKNOWN
@@ -448,7 +448,7 @@ def _failure_report(
                     shared_fields[key] = value
     else:
         provider_label = _diagnostic_provider(exc, provider)
-        status_code = _status_code(exc)
+        status_code = provider_http_status(exc)
         category = _classify_failure(exc, status_code=status_code)
         retry_after_ms = _retry_after_ms(exc)
         shared_fields = _openrouter_limit_fields(exc) if status_code == 402 else {}
@@ -598,7 +598,7 @@ def _diagnostic_provider(exc: BaseException | None, fallback: str) -> str:
     return str(fields.get("provider", "unknown"))
 
 
-def _status_code(exc: BaseException | None) -> int | None:
+def provider_http_status(exc: BaseException | None) -> int | None:
     for item in _exception_chain(exc):
         status = getattr(item, "status_code", None)
         if type(status) is int and 100 <= status <= 599:
