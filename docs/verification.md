@@ -44,6 +44,8 @@ For a Flet upgrade, run `flutter pub get --enforce-lockfile` and `flutter test -
 
 **Windows wheel scrolling:** On a populated Settings tab, follow a distinctive card through one notch, a burst, a reversal and an extent boundary. Compare the final position as well as the intermediate movement. Change subtabs and return: the offset should restore without animation. Try dragging the scrollbar and scrolling inside a multiline editor; neither should jump back to an old wheel target. In a long selection dialog, scroll to an offscreen language and select it. For chat and History, repeat a scroll-away while new content is arriving, then return to the end. Check the visible anchor separately from scroll callback counts; extra position notifications must not mean extra list projections.
 
+For Settings scroll cost, compare the same Python host and client over matching wheel gestures. Count position notifications separately from automatic page updates: the offset should still be recorded without a page diff on each notification. Switch subtabs while the wheel is moving and return; compare the visible card with the last recorded offset, then operate a setting to confirm ordinary updates still work. Pair CPU samples only when both windows actually moved the intended distance; report missed inputs separately.
+
 In Model Assets, select a model outside the initial viewport and check that the requested card comes into view. Open a short document and then one long enough to scroll; the short dialog should fit its content, and the long one should retain selectable text and reachable actions. In About and the Settings pickers, scroll and then interact with the visible content to check that it still receives input.
 
 ## Speech recognition and translation

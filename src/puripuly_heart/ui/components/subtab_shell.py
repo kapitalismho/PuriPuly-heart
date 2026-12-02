@@ -36,7 +36,11 @@ class TextSubtab:
 
 
 class _ScrollBody(PuriScrollView):
-    def __init__(self, tab_key: str, controls: Sequence[ft.Control], *, on_scroll) -> None:
+    def __init__(self, tab_key: str, controls: Sequence[ft.Control], *, record_scroll) -> None:
+        def on_scroll(e: ft.OnScrollEvent) -> None:
+            ft.context.disable_auto_update()
+            record_scroll(tab_key, e)
+
         super().__init__(
             content=ft.Column(controls=list(controls), spacing=16),
             expand=True,
@@ -176,11 +180,7 @@ class TextSubtabShell(ft.Column):
             ),
         )
         self.body_by_key = {
-            tab.key: _ScrollBody(
-                tab.key,
-                tab.controls,
-                on_scroll=lambda e, tab_key=tab.key: self.record_scroll(tab_key, e),
-            )
+            tab.key: _ScrollBody(tab.key, tab.controls, record_scroll=self.record_scroll)
             for tab in tabs
         }
         self.body_host = ft.Stack(controls=list(self.body_by_key.values()), expand=True)
