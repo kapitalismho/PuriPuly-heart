@@ -604,7 +604,7 @@ def _row_cards(container: ft.Container) -> list[ft.Control]:
 
 
 def _subtab_controls(view: settings_view.SettingsView, key: str) -> list[ft.Control]:
-    return list(view._settings_subtab_shell.body_by_key[key].controls)
+    return list(view._settings_subtab_shell.body_by_key[key].content.controls)
 
 
 def _layout_cards(control: ft.Control) -> list[ft.Control]:

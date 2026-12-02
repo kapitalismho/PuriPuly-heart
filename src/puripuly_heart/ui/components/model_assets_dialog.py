@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import flet as ft
+from puri_scroll import PuriScrollView
 
 from puripuly_heart.app.services.model_assets import ModelAssetsError
 from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
@@ -91,9 +92,9 @@ class ModelAssetsDialog:
         self._is_open = False
         self._dialog: ft.AlertDialog | None = None
         self._content: ft.Container | None = None
-        self._model_list: ft.Column | None = None
+        self._model_list: PuriScrollView | None = None
         self._pending_reveal: tuple[str, bool, int] | None = None
-        self._scroll_draining_for: ft.Column | None = None
+        self._scroll_draining_for: PuriScrollView | None = None
         self._cards: dict[str, ModalCard] = {}
         self._actions = ft.Column(
             spacing=CARD_SPACING,
@@ -287,20 +288,17 @@ class ModelAssetsDialog:
                 card.key = ft.ScrollKey(entry.model_id)
                 self._cards[entry.model_id] = card
                 items.append(card)
-        model_list = ft.Column(
-            controls=[
-                ft.Container(
-                    content=ft.Column(
-                        controls=items,
-                        spacing=CARD_SPACING,
-                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                    ),
-                    padding=ft.Padding.only(right=8, bottom=12),
-                )
-            ],
+        model_list = PuriScrollView(
+            content=ft.Container(
+                content=ft.Column(
+                    controls=items,
+                    spacing=CARD_SPACING,
+                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                ),
+                padding=ft.Padding.only(right=8, bottom=12),
+            ),
             scroll=ft.ScrollMode.AUTO,
             expand=True,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
         self._model_list = model_list
         actions = ft.Column(
@@ -368,7 +366,7 @@ class ModelAssetsDialog:
         self.run_task(drain_reveals)
 
     async def _reveal(
-        self, model_list: ft.Column, model_id: str, entering: bool, revision: int
+        self, model_list: PuriScrollView, model_id: str, entering: bool, revision: int
     ) -> None:
         def is_current() -> bool:
             return (

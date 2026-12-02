@@ -29,6 +29,7 @@ PACKAGED_LICENSE_PATHS = (
     "cffi-2.0.0.dist-info/licenses/LICENSE",
     "pyaudiowpatch-0.2.12.8.dist-info/licenses/LICENSE.txt",
     "msgpack-1.2.1.dist-info/licenses/COPYING",
+    "puri_scroll-0.2.0.dist-info/licenses/LICENSE",
     "psutil-7.2.2.dist-info/LICENSE",
     "pyyaml-6.0.3.dist-info/licenses/LICENSE",
 )

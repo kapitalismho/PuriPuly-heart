@@ -1023,6 +1023,20 @@ wheels = [
 ]
 
 [[package]]
+name = "puri-scroll"
+version = "0.2.0"
+source = { path = "extensions/puri_scroll/wheels/puri_scroll-0.2.0-py3-none-any.whl" }
+dependencies = [
+    { name = "flet" },
+]
+wheels = [
+    { filename = "puri_scroll-0.2.0-py3-none-any.whl", hash = "sha256:f745f5973f69a929bdc7b2ebbc1611a316197e70e42b9489f367a94f2cf551bd" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "flet", specifier = "==1.1.4" }]
+
+[[package]]
 name = "puripuly-heart"
 version = "2.13.0"
 source = { editable = "." }
@@ -1042,6 +1056,7 @@ dependencies = [
     { name = "onnxruntime" },
     { name = "proc-tap", marker = "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'" },
     { name = "psutil", marker = "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'" },
+    { name = "puri-scroll" },
     { name = "pyaudiowpatch", marker = "sys_platform == 'win32'" },
     { name = "python-osc" },
     { name = "python-socks" },
@@ -1080,6 +1095,11 @@ dev = [
     { name = "setuptools" },
 ]
 
+[package.dev-dependencies]
+flet-fixture = [
+    { name = "puri-scroll" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = ">=26.10.1" },
@@ -1104,6 +1124,7 @@ requires-dist = [
     { name = "pefile", marker = "extra == 'dev'", specifier = "==2024.8.26" },
     { name = "proc-tap", marker = "python_full_version == '3.14.*' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'", specifier = "==1.1.1" },
     { name = "psutil", marker = "python_full_version == '3.14.*' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'", specifier = ">=5.9" },
+    { name = "puri-scroll", path = "extensions/puri_scroll/wheels/puri_scroll-0.2.0-py3-none-any.whl" },
     { name = "pyaudiowpatch", marker = "sys_platform == 'win32'" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=1.3" },
@@ -1129,6 +1150,9 @@ requires-dist = [
     { name = "zeroconf", specifier = ">=0.148.0,<1.0.0" },
 ]
 provides-extras = ["dev", "build"]
+
+[package.metadata.requires-dev]
+flet-fixture = [{ name = "puri-scroll", path = "extensions/puri_scroll/wheels/puri_scroll-0.2.0-py3-none-any.whl" }]
 
 [[package]]
 name = "pyasn1"

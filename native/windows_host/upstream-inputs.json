@@ -14,17 +14,21 @@
   "inputs": {
     "flet-build-template.zip": {
       "url": "https://github.com/flet-dev/flet/releases/download/v1.1.4/flet-build-template.zip",
+      "sha256": "95b432e8408a0a279539c37c883cc602f9d6e856e0d2a768fb3ba5b53064de12",
       "cache_path": "build-template/v1.1.4/flet-build-template.zip"
     },
     "dart_bridge-windows-x86_64.dll": {
       "url": "https://github.com/flet-dev/dart-bridge/releases/download/v1.11.0/dart_bridge-windows-x86_64.dll",
+      "sha256": "b1c95717f99da62687e7ebe369b763cdda0f1a349b0cb6b7ddd872d92fda6c82",
       "cache_path": "dart-bridge/v1.11.0/dart_bridge-windows-x86_64.dll"
     },
     "flet-1.1.4-py3-none-any.whl": {
-      "url": "https://github.com/flet-dev/flet/releases/download/v1.1.4/flet-1.1.4-py3-none-any.whl"
+      "url": "https://github.com/flet-dev/flet/releases/download/v1.1.4/flet-1.1.4-py3-none-any.whl",
+      "sha256": "5b561830fe4170fca52868865f4f4206a0c57340ccdc1e5424bebcff5e7beca0"
     },
     "flutter_windows_3.47.9-stable.zip": {
-      "url": "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.47.9-stable.zip"
+      "url": "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.47.9-stable.zip",
+      "sha256": "d8e2b5977e09082c6440f89dc1aa887b94c8fbcc3b39222797046295a3f68a9e"
     },
     "cpython-3.14.10+20261026-x86_64-pc-windows-msvc-install_only_stripped.tar.gz": {
       "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.14.10%2B20261026-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
@@ -37,7 +41,8 @@
       "url": "https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip"
     },
     "manifest-20261027.json": {
-      "url": "https://github.com/flet-dev/python-build/releases/download/20261027/manifest.json"
+      "url": "https://github.com/flet-dev/python-build/releases/download/20261027/manifest.json",
+      "sha256": "2a11018ef86fa977846e945236d106e9d189d0da965216731a485d5646beaf3b"
     }
   }
 }

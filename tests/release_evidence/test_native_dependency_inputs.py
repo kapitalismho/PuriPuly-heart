@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
 import sys
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 import pytest
 
@@ -135,3 +138,75 @@ def test_native_input_preparation_reuses_pinned_cache_without_checksum_metadata(
     assert (inputs / "cache/runtime/v1/runtime-v1.zip").read_bytes() == payload
     assert not list(inputs.glob("*.download"))
     assert not (inputs / "verified-inputs.json").exists()
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or shutil.which("pwsh") is None,
+    reason="Windows PowerShell 7 is required",
+)
+def test_native_input_preparation_repairs_old_input_and_versioned_cache_then_reuses(
+    tmp_path: Path,
+) -> None:
+    source = Path(__file__).resolve().parents[2] / "scripts/ci/prepare-native-release-inputs.ps1"
+    script = tmp_path / "scripts/ci" / source.name
+    script.parent.mkdir(parents=True)
+    shutil.copy2(source, script)
+    spec = tmp_path / "native/windows_host/upstream-inputs.json"
+    spec.parent.mkdir(parents=True)
+    inputs = tmp_path / "inputs"
+    filename = "flet-build-template.zip"
+    flat = inputs / filename
+    relative = f"build-template/vNext/{filename}"
+    cached = inputs / "cache" / relative
+    cached.parent.mkdir(parents=True)
+    flat.write_bytes(b"old release")
+    cached.write_bytes(b"old release in new cache slot")
+    expected = b"downloaded selected release"
+    requests: list[str] = []
+
+    class AssetHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            requests.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(expected)
+
+        def log_message(self, *_args: str) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), AssetHandler) as server:
+        spec.write_text(
+            json.dumps(
+                {
+                    "inputs": {
+                        filename: {
+                            "url": f"http://127.0.0.1:{server.server_port}/{filename}",
+                            "sha256": hashlib.sha256(expected).hexdigest(),
+                            "cache_path": relative,
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            command = [
+                str(shutil.which("pwsh")),
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                str(script),
+                "-PinnedInputRoot",
+                str(inputs),
+            ]
+            for _ in range(2):
+                run = subprocess.run(command, capture_output=True, text=True, timeout=10)
+                assert run.returncode == 0, run.stderr
+                assert flat.read_bytes() == expected
+                assert cached.read_bytes() == expected
+                assert requests == [f"/{filename}"]
+        finally:
+            server.shutdown()
+            worker.join()

@@ -278,7 +278,8 @@ def _run_gui_with_lease(
     ft, vrchat_osc_presence_adapter, compose_ui_application, main_gui, assets_dir = (
         _load_gui_runtime()
     )
-    native_embedded = current_runtime_layout().host_kind == "native"
+    layout = current_runtime_layout()
+    native_embedded = layout.host_kind == "native"
     view_process_owner = None
     patch_hidden_view_launcher = None
     if not native_embedded:
@@ -318,7 +319,9 @@ def _run_gui_with_lease(
             )
         else:
             assert patch_hidden_view_launcher is not None
-            with patch_hidden_view_launcher(process_owner=view_process_owner):
+            with patch_hidden_view_launcher(
+                process_owner=view_process_owner, dev_source_root=layout.app_resource_root
+            ):
                 ft.run(
                     main=_target,
                     assets_dir=str(assets_dir()),

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Callable, Literal, Sequence
 
 import flet as ft
+from puri_scroll import PuriScrollView
 
 from puripuly_heart.ui.flet_runtime import (
     control_page,
@@ -34,12 +35,11 @@ class TextSubtab:
     controls: Sequence[ft.Control]
 
 
-class _ScrollBody(ft.Column):
+class _ScrollBody(PuriScrollView):
     def __init__(self, tab_key: str, controls: Sequence[ft.Control], *, on_scroll) -> None:
         super().__init__(
-            controls=list(controls),
+            content=ft.Column(controls=list(controls), spacing=16),
             expand=True,
-            spacing=16,
             scroll=ft.ScrollMode.AUTO,
             on_scroll=on_scroll,
             scroll_interval=0,
