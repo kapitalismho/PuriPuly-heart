@@ -45,6 +45,7 @@ class ApiKeyVerificationController:
         on_verify: VerifyHandler,
         on_save: SaveHandler | None = None,
         on_status: StatusHandler | None = None,
+        capture_result_handler: Callable[[], StatusHandler] | None = None,
         on_message: MessageHandler | None = None,
         on_complete: CompletionHandler | None = None,
         show_status: bool = True,
@@ -54,6 +55,7 @@ class ApiKeyVerificationController:
         self._on_verify = on_verify
         self._on_save = on_save
         self._on_status = on_status
+        self._capture_result_handler = capture_result_handler
         self._on_message = on_message
         self._on_complete = on_complete
         self._show_status = show_status
@@ -61,7 +63,7 @@ class ApiKeyVerificationController:
         self._value_dirty = False
         self._last_verified_hash = ""
         self._is_verifying = False
-        self._pending: tuple[str, str, bool] | None = None
+        self._pending: tuple[str, str, bool, StatusHandler | None] | None = None
         self._current_status = "idle"
         self._value_getter: Callable[[], str] = lambda: ""
 
@@ -121,7 +123,7 @@ class ApiKeyVerificationController:
         if not needs_save and key_hash == self._last_verified_hash:
             return
 
-        self._pending = (key, key_hash, needs_save)
+        self._pending = (key, key_hash, needs_save, self._result_handler())
 
     def run_pending(self) -> Awaitable[None] | None:
         """Start draining pending blur requests; returns the drain coroutine.
@@ -145,11 +147,11 @@ class ApiKeyVerificationController:
     async def verify_direct(self, key: str) -> None:
         """Verify one key directly, bypassing blur save/skip gating."""
         key_hash = self.key_hash(key)
-        await self._verify(key, key_hash)
+        await self._verify(key, key_hash, self._result_handler())
 
     async def _drain(self) -> None:
         while self._pending is not None:
-            key, key_hash, needs_save = self._pending
+            key, key_hash, needs_save, on_result = self._pending
             self._pending = None
             if not key_hash and not needs_save:
                 return
@@ -161,20 +163,20 @@ class ApiKeyVerificationController:
                         save_result = await save_result
                 except Exception as exc:
                     if self.current_value() == key:
-                        self._save_failed(exc)
+                        self._save_failed(on_result, exc)
                     continue
                 if self.current_value() != key:
                     continue
                 if save_result is False:
-                    self._save_failed()
+                    self._save_failed(on_result)
                     continue
             if not key:
                 self._set_status("idle")
                 self._last_verified_hash = ""
                 continue
-            await self._verify(key, key_hash)
+            await self._verify(key, key_hash, on_result)
 
-    async def _verify(self, key: str, key_hash: str) -> None:
+    async def _verify(self, key: str, key_hash: str, on_result: StatusHandler | None) -> None:
         self._set_status("verifying")
         try:
             result = self._on_verify(self._provider, key)
@@ -184,7 +186,7 @@ class ApiKeyVerificationController:
         except Exception as exc:
             if self.current_value() != key:
                 return
-            self._set_status("error")
+            self._set_result("error", on_result)
             self._last_verified_hash = ""
             report = (
                 openrouter_auth_failure_report(exc, stage="key_verification")
@@ -217,11 +219,11 @@ class ApiKeyVerificationController:
             return
 
         if success:
-            self._set_status("success")
+            self._set_result("success", on_result)
             self._last_verified_hash = key_hash
             self._emit_message("snackbar.verification_ok")
         else:
-            self._set_status("error")
+            self._set_result("error", on_result)
             self._last_verified_hash = ""
             self._emit_message(
                 "snackbar.verification_failed",
@@ -235,9 +237,9 @@ class ApiKeyVerificationController:
     def set_value_getter(self, getter: Callable[[], str]) -> None:
         self._value_getter = getter
 
-    def _save_failed(self, error: Exception | None = None) -> None:
+    def _save_failed(self, on_result: StatusHandler | None, error: Exception | None = None) -> None:
         self._value_dirty = True
-        self._set_status("error")
+        self._set_result("error", on_result)
         self._last_verified_hash = ""
         diagnostics = exception_diagnostics(
             error if error is not None else RuntimeError("secret_save_rejected"),
@@ -267,6 +269,16 @@ class ApiKeyVerificationController:
         self._current_status = status
         if self._show_status and self._on_status:
             self._on_status(status)
+
+    def _result_handler(self) -> StatusHandler | None:
+        if self._show_status and self._capture_result_handler:
+            return self._capture_result_handler()
+        return None
+
+    def _set_result(self, status: str, on_result: StatusHandler | None) -> None:
+        self._set_status(status)
+        if on_result:
+            on_result(status)
 
     def _emit_message(self, message_key: str, *, message: str = "") -> None:
         if self._on_message:

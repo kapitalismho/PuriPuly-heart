@@ -553,7 +553,7 @@ TASK_CREATION_REVIEWS = (
     ),
     *_reviews(
         "ui/app.py",
-        {"TranslatorApp._toggle_window_theme": 1},
+        {"TranslatorApp._settle_window_theme_write": 1},
         "The main window owns the serialized theme write until settlement, including during shutdown and before window destruction",
     ),
     *_reviews(

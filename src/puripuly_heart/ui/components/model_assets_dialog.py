@@ -22,9 +22,9 @@ from puripuly_heart.ui.components.modal_kit import (
     build_modal_surface,
     build_section_header,
 )
-from puripuly_heart.ui.flet_runtime import update_control_if_mounted
+from puripuly_heart.ui.flet_runtime import is_control_mounted, update_control_if_mounted
 from puripuly_heart.ui.i18n import t
-from puripuly_heart.ui.motion import close_modal, show_modal
+from puripuly_heart.ui.motion import ENTER_FRAME_S, close_modal, show_modal
 from puripuly_heart.ui.theme import COLOR_PRIMARY, COLOR_WARNING, COLOR_WINDOW_BACKGROUND
 
 logger = logging.getLogger(__name__)
@@ -87,10 +87,13 @@ class ModelAssetsDialog:
         self._picker = None
         self._selected: str | None = None
         self._confirm_delete: str | None = None
+        self._scroll_revision = 0
         self._is_open = False
         self._dialog: ft.AlertDialog | None = None
         self._content: ft.Container | None = None
         self._model_list: ft.Column | None = None
+        self._pending_reveal: tuple[str, bool, int] | None = None
+        self._scroll_draining_for: ft.Column | None = None
         self._cards: dict[str, ModalCard] = {}
         self._actions = ft.Column(
             spacing=CARD_SPACING,
@@ -150,23 +153,32 @@ class ModelAssetsDialog:
             self._selected = entries[0].model_id
         self._confirm_delete = None
         self._action_signature = None
-        self._dialog = self._build_dialog(entries)
+        dialog = self._build_dialog(entries)
+        self._dialog = dialog
         self._is_open = True
         self.render()
-        show_modal(self.page, self._dialog)
-        self.run_task(self._refresh_and_watch)
+        show_modal(self.page, dialog)
+        self._queue_reveal(entering=True)
+
+        async def refresh_and_watch() -> None:
+            await self._refresh_and_watch(dialog)
+
+        self.run_task(refresh_and_watch)
 
     def close(self) -> None:
         if not self._is_open:
             return
-        self._is_open = False
+        self._stop_watching()
         close_modal(self.page, self._dialog)
 
     def select(self, model_id: str) -> None:
-        if self._selected != model_id:
-            self._confirm_delete = None
+        if self._selected == model_id:
+            return
+        self._confirm_delete = None
         self._selected = model_id
         self.render()
+        if self._is_open:
+            self._queue_reveal()
 
     def render(self) -> None:
         entries = {entry.model_id: entry for entry in self.application.model_asset_entries()}
@@ -312,26 +324,76 @@ class ModelAssetsDialog:
             on_dismiss=self._handle_dismiss,
         )
 
-    def _handle_dismiss(self, _event) -> None:  # noqa: ANN001
-        self._is_open = False
+    def _handle_dismiss(self, event: ft.ControlEvent) -> None:
+        if event.control is self._dialog:
+            self._stop_watching()
 
-    async def _refresh_and_watch(self) -> None:
-        await self._reveal_selected()
+    def _stop_watching(self) -> None:
+        self._is_open = False
+        self._pending_reveal = None
+        self._scroll_draining_for = None
+
+    async def _refresh_and_watch(self, dialog: ft.AlertDialog) -> None:
+        if not self._is_open or self._dialog is not dialog:
+            return
         try:
             await self.application.refresh_model_assets()
         except Exception as exc:
             self._retain_failure("refresh", exc)
-        while self._is_open:
+        while self._is_open and self._dialog is dialog:
             self.render()
             await asyncio.sleep(RENDER_INTERVAL_S)
 
-    async def _reveal_selected(self) -> None:
-        if self._model_list is None or self._selected not in self._cards:
+    def _queue_reveal(self, *, entering: bool = False) -> None:
+        model_list = self._model_list
+        model_id = self._selected
+        if model_list is None or model_id is None or model_id not in self._cards:
+            return
+        self._scroll_revision += 1
+        self._pending_reveal = (model_id, entering, self._scroll_revision)
+        if self._scroll_draining_for is model_list:
+            return
+        self._scroll_draining_for = model_list
+
+        async def drain_reveals() -> None:
+            try:
+                while self._scroll_draining_for is model_list and self._pending_reveal:
+                    request = self._pending_reveal
+                    self._pending_reveal = None
+                    await self._reveal(model_list, *request)
+            finally:
+                if self._scroll_draining_for is model_list:
+                    self._scroll_draining_for = None
+
+        self.run_task(drain_reveals)
+
+    async def _reveal(
+        self, model_list: ft.Column, model_id: str, entering: bool, revision: int
+    ) -> None:
+        def is_current() -> bool:
+            return (
+                self._scroll_draining_for is model_list
+                and self._scroll_revision == revision
+                and is_control_mounted(model_list)
+            )
+
+        if entering:
+            await asyncio.sleep(ENTER_FRAME_S)
+        if not is_current():
             return
         try:
-            await self._model_list.scroll_to(scroll_key=ft.ScrollKey(self._selected))
+            if not entering:
+                await model_list.scroll_to(delta=0, duration=0)
+                if not is_current():
+                    return
+            await model_list.scroll_to(
+                scroll_key=ft.ScrollKey(model_id),
+                duration=220,
+                curve=ft.AnimationCurve.EASE_OUT_CUBIC,
+            )
         except Exception as exc:
-            self._retain_failure("model_list_scroll", exc)
+            if is_current():
+                self._retain_failure("model_list_scroll", exc)
 
     def _on_download(self) -> None:
         model_id = self._selected

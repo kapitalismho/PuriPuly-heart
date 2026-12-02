@@ -42,6 +42,8 @@ class DummyDashboard:
         self.display_debug_prefixes: list[str | None] = []
         self.translation_calls: list[tuple[str, str | None]] = []
         self.notice_calls: list[str | None] = []
+        self.display_utterance_ids: list[object | None] = []
+        self.translation_utterance_ids: list[object | None] = []
 
     def set_display_text(
         self,
@@ -50,9 +52,11 @@ class DummyDashboard:
         language_code: str | None = None,
         is_error: bool = False,
         debug_prefix: str | None = None,
+        utterance_id: object | None = None,
     ) -> None:
         self.display_calls.append((text, language_code, is_error))
         self.display_debug_prefixes.append(debug_prefix)
+        self.display_utterance_ids.append(utterance_id)
 
     def set_display_translation_text(
         self,
@@ -60,8 +64,10 @@ class DummyDashboard:
         *,
         language_code: str | None = None,
         debug_prefix: str | None = None,
+        utterance_id: object | None = None,
     ) -> None:
         self.translation_calls.append((text, language_code))
+        self.translation_utterance_ids.append(utterance_id)
 
     def set_local_stt_notice(self, status: str | None) -> None:
         self.notice_calls.append(status)
@@ -74,6 +80,7 @@ class FailingTranslationDashboard(DummyDashboard):
         *,
         language_code: str | None = None,
         debug_prefix: str | None = None,
+        utterance_id: object | None = None,
     ) -> None:
         _ = (text, language_code, debug_prefix)
         raise RuntimeError("dashboard setter failed")
@@ -462,8 +469,39 @@ async def test_event_bridge_delivers_partial_and_final_transcripts() -> None:
         ("partial", "ko", False),
         ("final", "ko", False),
     ]
+    assert app.view_dashboard.display_utterance_ids == [utterance_id, utterance_id]
     assert app.view_dashboard.notice_calls == []
     assert app.history == [("Mic", "final", False, "ko")]
+
+
+@pytest.mark.asyncio
+async def test_child_fragments_reach_dashboard_under_their_parent_turn() -> None:
+    app = DummyApp()
+    bridge = make_bridge(app, event_queue=asyncio.Queue())
+    parent = uuid4()
+    child = Transcript(utterance_id=uuid4(), text="segment", is_final=True)
+
+    await bridge._handle_event(
+        UIEvent(
+            type=UIEventType.TRANSCRIPT_FINAL,
+            payload=child,
+            source="Mic",
+            parent_utterance_id=parent,
+        )
+    )
+
+    assert app.view_dashboard.display_utterance_ids == [parent]
+
+    await bridge._handle_event(
+        UIEvent(
+            type=UIEventType.TRANSLATION_DONE,
+            payload=Translation(utterance_id=child.utterance_id, text="translated"),
+            source="Mic",
+            parent_utterance_id=parent,
+        )
+    )
+
+    assert app.view_dashboard.translation_utterance_ids == [parent]
 
 
 @pytest.mark.asyncio

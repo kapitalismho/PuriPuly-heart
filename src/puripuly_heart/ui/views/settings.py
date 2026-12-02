@@ -12,6 +12,7 @@ import math
 import re
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
+from time import monotonic
 from typing import Awaitable, Callable, Mapping
 
 import flet as ft
@@ -141,6 +142,7 @@ from puripuly_heart.core.stt.custom import (
     CustomSTTConfigurationError,
     normalize_custom_stt_extra,
 )
+from puripuly_heart.ui import motion
 from puripuly_heart.ui.components.managed_trial_usage_bar import ManagedTrialUsageBar
 from puripuly_heart.ui.components.settings import (
     ApiKeyField,
@@ -152,6 +154,10 @@ from puripuly_heart.ui.components.settings import (
     PromptEditor,
     SettingsModal,
     SettingsUnitCard,
+)
+from puripuly_heart.ui.components.settings.api_key_field import (
+    PasswordRevealButton,
+    set_credential_visibility,
 )
 from puripuly_heart.ui.components.settings.api_key_verification_controller import (
     CompletionHandler,
@@ -250,9 +256,10 @@ def _photo_model_for_route(route: str) -> str:
 _OVERLAY_MODE_STEAMVR_COMPATIBILITY = "steamvr_compatibility"
 _OVERLAY_DISTANCE_MIN = 0.5
 _OVERLAY_DISTANCE_MAX = 2.0
-_OVERLAY_DISTANCE_DIVISIONS = 30
 _OVERLAY_OFFSET_STEP = 0.05
 _DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP = 0.1
+_OVERLAY_RESET_STAGGER_S = 0.067
+_OVERLAY_RESET_CASCADE = "overlay_reset"
 _OVERLAY_TEXT_SCALE_PRESETS = (
     ("large", 1.2),
     ("normal", 1.0),
@@ -481,6 +488,12 @@ class SettingsView(ft.Column):
         http_extension_registry: HttpExtensionRegistryService | None = None,
     ):
         super().__init__(expand=True, spacing=16)
+        self._card_motion = motion.MotionScope()
+        self._cards_by_action: dict[ft.Container, SharedCardWrapper] = {}
+        self._hovered_cards: set[SharedCardWrapper] = set()
+        self._hovered_card_labels: set[ft.Control] = set()
+        self._overlay_motion_revision = 0
+        self._overlay_cascade_controls: set[ft.Control] = set()
 
         # Callbacks (assigned by App)
         self.on_settings_changed: Callable[[ImmediateSettingsIntent], None] | None = None
@@ -506,7 +519,9 @@ class SettingsView(ft.Column):
         self.on_desktop_overlay_lock_change: Callable[[bool], None] | None = None
         self.on_desktop_overlay_size_change: Callable[[str], None] | None = None
         self.on_desktop_overlay_recovery_action: Callable[[str], None] | None = None
-        self.on_desktop_overlay_position_reset: Callable[[], None] | None = None
+        self.on_desktop_overlay_position_reset: Callable[[Callable[[bool], None]], None] | None = (
+            None
+        )
         self.on_open_agent: Callable[[], None] | None = None
         self.on_start_audio_test: Callable[[], None] | None = None
         self.on_gpu_discovery_requested: Callable[[], object] | None = None
@@ -530,6 +545,7 @@ class SettingsView(ft.Column):
             else HttpExtensionRegistryService.from_default_directory()
         )
         self._http_extension_secret_fields: dict[str, ft.TextField] = {}
+        self._http_extension_reveal_motion = motion.MotionScope()
         self._http_extension_secret_dirty: set[str] = set()
         self._http_extension_selected_id: str | None = None
         self._http_extension_snapshot = self._http_extensions.snapshot
@@ -555,7 +571,7 @@ class SettingsView(ft.Column):
         self._desktop_overlay_pending_locked: bool | None = None
         self._desktop_overlay_primary_action_kind: str | None = None
         self._desktop_overlay_pending_size_preset: str | None = None
-        self._desktop_overlay_pending_position_reset = False
+        self._desktop_overlay_reset_revision: int | None = None
         self._overlay_calibration = OverlayCalibration()
         self._overlay_calibration_draft = self._overlay_calibration.copy()
         self._overlay_calibration_session_active = False
@@ -775,13 +791,90 @@ class SettingsView(ft.Column):
         value: ft.Control,
         extra_controls: tuple[ft.Control, ...] = (),
         height: float | int | None = SettingsUnitCard.DEFAULT_HEIGHT,
+        actions: tuple[ft.Container, ...] = (),
     ) -> SettingsUnitCard:
-        return SettingsUnitCard(
+        if not actions and isinstance(value, ft.Container) and value.on_click is not None:
+            actions = (value,)
+        card = SettingsUnitCard(
             title=title,
             value=value,
             extra_controls=extra_controls,
             height=height,
+            interactive=bool(actions),
         )
+        if actions:
+            self._bind_card_motion(card, actions)
+        return card
+
+    def _bind_card_motion(self, card: SharedCardWrapper, actions: tuple[ft.Container, ...]) -> None:
+        for action in actions:
+            self._cards_by_action[action] = card
+
+        def hover(event: ft.ControlEvent) -> None:
+            hovered = is_hover_active(event) and any(
+                action.visible and not action.disabled and action.on_click is not None
+                for action in actions
+            )
+            if hovered:
+                self._hovered_cards.add(card)
+            else:
+                self._hovered_cards.discard(card)
+            motion.hover_lift(card, hovered)
+
+        card.on_hover = hover
+
+    def _clear_card_hover(self) -> None:
+        for card in self._hovered_cards:
+            motion.hover_lift(card, False, animation=motion.INSTANT, update=False)
+        for label in self._hovered_card_labels:
+            label.color = COLOR_ON_BACKGROUND
+        self._hovered_cards.clear()
+        self._hovered_card_labels.clear()
+
+    def _reset_card_motion(self, *, update: bool = True) -> None:
+        self._overlay_motion_revision += 1
+        self._desktop_overlay_reset_revision = None
+        self._overlay_cascade_controls.clear()
+        self._card_motion.reset(update=update)
+
+    def will_unmount(self) -> None:
+        self._reset_card_motion(update=False)
+        self._clear_card_hover()
+        self._http_extension_reveal_motion.reset(update=False)
+
+    def _disable_card_hover(self, action: ft.Container) -> None:
+        card = self._cards_by_action[action]
+        motion.hover_lift(card, False, animation=motion.INSTANT, update=False)
+        motion.cancel(card, update=False)
+        self._hovered_cards.discard(card)
+        if isinstance(action.content, (ft.Text, ft.Icon)):
+            self._hovered_card_labels.discard(action.content)
+            action.content.color = COLOR_ON_BACKGROUND
+            motion.cancel(action.content, update=False)
+
+    def _invalidate_overlay_cascade(self) -> None:
+        self._overlay_motion_revision += 1
+        self._desktop_overlay_reset_revision = None
+        self._card_motion.cancel(_OVERLAY_RESET_CASCADE)
+        for control in self._overlay_cascade_controls:
+            motion.cancel(control)
+        self._overlay_cascade_controls.clear()
+
+    def _bounce_card(self, action: ft.Container) -> None:
+        if not action.disabled:
+            motion.bounce(self._cards_by_action[action], scope=self._card_motion)
+
+    def _animate_toggle(self, action: ft.Container, enabled: bool, *, bounce: bool = True) -> None:
+        if bounce:
+            self._bounce_card(action)
+        self._slide_card_label(
+            action.content, dy=motion.TEXT_SWAP_OFFSET if enabled else -motion.TEXT_SWAP_OFFSET
+        )
+
+    def _slide_card_label(self, label: ft.Text, *, dx: float = 0, dy: float = 0) -> None:
+        motion.slide_in(label, dx=dx, dy=dy, scope=self._card_motion)
+        if not motion.is_animating(label):
+            _update_control_if_mounted(label)
 
     def _wrap_empty_unit_card(
         self,
@@ -807,6 +900,7 @@ class SettingsView(ft.Column):
         width: float | int | None = None,
         height: float | int | None = None,
         expand: bool | int | None = True,
+        toggle: bool = False,
     ) -> ft.Container:
         """Build a clickable centered text with hover effect."""
         text_control = ft.Text(
@@ -818,6 +912,10 @@ class SettingsView(ft.Column):
             no_wrap=no_wrap,
             max_lines=max_lines,
             overflow=overflow,
+            offset=ft.Offset(0, 0) if toggle else None,
+            opacity=1.0,
+            animate_offset=motion.INSTANT if toggle else None,
+            animate_opacity=motion.INSTANT if toggle else None,
         )
         return ft.Container(
             content=text_control,
@@ -924,31 +1022,31 @@ class SettingsView(ft.Column):
 
     def _on_text_hover(self, e: ft.ControlEvent) -> None:
         """Handle hover effect on clickable text."""
-        container = e.control
-        text_control = container.content
-        next_color = COLOR_PRIMARY if is_hover_active(e) else COLOR_ON_BACKGROUND
-        if text_control.color == next_color:
-            return
-        text_control.color = next_color
-        container.update()
+        if not e.control.disabled:
+            self._set_card_hover_color(e.control.content, is_hover_active(e))
+
+    def _set_card_hover_color(self, label: ft.Control, hovered: bool) -> None:
+        if hovered:
+            self._hovered_card_labels.add(label)
+        else:
+            self._hovered_card_labels.discard(label)
+        next_color = COLOR_PRIMARY if hovered else COLOR_ON_BACKGROUND
+        if label.color != next_color:
+            label.color = next_color
+            _update_control_if_mounted(label)
 
     def _make_overlay_step_hover_handler(self, text_control: ft.Text):
         def _on_hover(e: ft.ControlEvent) -> None:
-            next_color = COLOR_PRIMARY if is_hover_active(e) else COLOR_ON_BACKGROUND
-            if text_control.color == next_color:
-                return
-            text_control.color = next_color
-            if is_control_mounted(text_control):
-                text_control.update()
+            if not e.control.disabled:
+                self._set_card_hover_color(text_control, is_hover_active(e))
 
         return _on_hover
 
-    def _build_overlay_step_hit_lane(self, on_click, *, on_hover=None) -> ft.Container:
+    def _build_overlay_step_hit_lane(self, glyph: ft.Text) -> ft.Container:
         return ft.Container(
             content=ft.Container(expand=True),
             expand=1,
-            on_click=on_click,
-            on_hover=on_hover,
+            on_hover=self._make_overlay_step_hover_handler(glyph),
         )
 
     def _build_overlay_step_visual_lane(
@@ -960,6 +1058,8 @@ class SettingsView(ft.Column):
             font_family=font_for_language(get_locale()),
             color=COLOR_ON_BACKGROUND,
             text_align=ft.TextAlign.CENTER,
+            offset=ft.Offset(0, 0),
+            animate_offset=motion.INSTANT,
         )
         return (
             ft.Container(
@@ -970,16 +1070,20 @@ class SettingsView(ft.Column):
             text_control,
         )
 
-    def _build_overlay_step_split_layout(
+    def _build_overlay_step_card(
         self,
         *,
         title: ft.Text,
         value_text: ft.Text,
         decrease_text: str,
         increase_text: str,
-        on_decrease,
-        on_increase,
-    ) -> tuple[ft.Stack, ft.Container, ft.Container, ft.Text, ft.Text]:
+        field: str,
+        step: float,
+    ) -> tuple[SharedCardWrapper, ft.Container, ft.Container, ft.Text, ft.Text]:
+        value_text.offset = ft.Offset(0, 0)
+        value_text.opacity = 1.0
+        value_text.animate_offset = motion.INSTANT
+        value_text.animate_opacity = motion.INSTANT
         decrease_visual, decrease_glyph = self._build_overlay_step_visual_lane(
             decrease_text,
             alignment=ft.Alignment.CENTER_RIGHT,
@@ -988,14 +1092,8 @@ class SettingsView(ft.Column):
             increase_text,
             alignment=ft.Alignment.CENTER_LEFT,
         )
-        decrease_lane = self._build_overlay_step_hit_lane(
-            on_decrease,
-            on_hover=self._make_overlay_step_hover_handler(decrease_glyph),
-        )
-        increase_lane = self._build_overlay_step_hit_lane(
-            on_increase,
-            on_hover=self._make_overlay_step_hover_handler(increase_glyph),
-        )
+        decrease_lane = self._build_overlay_step_hit_lane(decrease_glyph)
+        increase_lane = self._build_overlay_step_hit_lane(increase_glyph)
         visual_row = ft.Row(
             controls=[
                 decrease_visual,
@@ -1037,7 +1135,37 @@ class SettingsView(ft.Column):
             expand=True,
             alignment=ft.Alignment.CENTER,
         )
-        return stack, decrease_lane, increase_lane, decrease_glyph, increase_glyph
+        card = SharedCardWrapper(
+            stack,
+            expand=True,
+            height=SettingsUnitCard.DEFAULT_HEIGHT,
+            interactive=True,
+            stepper=True,
+        )
+
+        def bind(lane: ft.Container, glyph: ft.Text, delta: float) -> None:
+            def tap_down(_event) -> None:
+                if lane.disabled or self._overlay_snapshot is None:
+                    return
+                self._invalidate_overlay_cascade()
+                current, target = self._overlay_step_values(field, delta)
+                if current == target:
+                    self._shake_overlay_step(card, glyph, value_text)
+                else:
+                    motion.cancel(card, channels=("offset",), update=False)
+                    motion.bounce(card, scope=self._card_motion)
+
+            def click(_event) -> None:
+                if not lane.disabled and self._overlay_snapshot is not None:
+                    self._on_overlay_step(field, delta, card, glyph, value_text)
+
+            lane.on_tap_down = tap_down
+            lane.on_click = click
+
+        bind(decrease_lane, decrease_glyph, -step)
+        bind(increase_lane, increase_glyph, step)
+        self._bind_card_motion(card, (decrease_lane, increase_lane))
+        return card, decrease_lane, increase_lane, decrease_glyph, increase_glyph
 
     def _get_button_style(
         self,
@@ -1083,6 +1211,16 @@ class SettingsView(ft.Column):
         )
 
     def _on_settings_subtab_change(self, key: str) -> None:
+        self._reset_card_motion(update=False)
+        self._clear_card_hover()
+        if key != "api":
+            self._custom_vocab_tag_editor.cancel_motion(update=False)
+            self._peer_auto_languages_editor.cancel_motion(update=False)
+            self._http_extension_reveal_motion.reset(update=False)
+        for tab_key, key_fields in self._credential_fields_by_subtab.items():
+            if tab_key != key:
+                for field in key_fields:
+                    field.cancel_motion(update=False)
         if key == "photo":
             self.refresh_photo_status()
 
@@ -1430,6 +1568,7 @@ class SettingsView(ft.Column):
         self._chatbox_source_text = self._build_clickable_text(
             t("settings.chatbox_source.on"),
             self._on_chatbox_source_click,
+            toggle=True,
         )
         self._chatbox_source_title = ft.Text(
             t("settings.chatbox_include_source"),
@@ -1460,6 +1599,7 @@ class SettingsView(ft.Column):
         self._clipboard_auto_translate_text = self._build_clickable_text(
             t("settings.clipboard_auto_translate.off"),
             self._on_clipboard_auto_translate_click,
+            toggle=True,
         )
         self._clipboard_auto_translate_title = ft.Text(
             t("settings.clipboard_auto_translate"),
@@ -1475,6 +1615,7 @@ class SettingsView(ft.Column):
         self._telemetry_enabled_text = self._build_clickable_text(
             t("settings.telemetry.state.off"),
             self._on_telemetry_enabled_click,
+            toggle=True,
         )
         self._telemetry_enabled_title = ft.Text(
             t("settings.telemetry.title"),
@@ -1496,6 +1637,7 @@ class SettingsView(ft.Column):
         self._activation_notice_button = self._build_clickable_text(
             t("settings.option.on"),
             self._on_activation_notice_click,
+            toggle=True,
         )
         self._activation_notice_button.disabled = True
         self._activation_notice_card = self._wrap_unit_card(
@@ -1506,6 +1648,7 @@ class SettingsView(ft.Column):
         self._vrc_mic_text = self._build_clickable_text(
             t("settings.vrc_mic.on"),
             self._on_vrc_mic_click,
+            toggle=True,
         )
         self._vrc_mic_title = ft.Text(
             t("settings.vrc_mic_intercept"),
@@ -1766,6 +1909,7 @@ class SettingsView(ft.Column):
         self._overlay_translation_button = self._build_clickable_text(
             t("settings.option.on"),
             self._on_overlay_translation_click,
+            toggle=True,
         )
         self._overlay_translation_card = self._wrap_unit_card(
             title=self._overlay_translation_title,
@@ -1781,6 +1925,7 @@ class SettingsView(ft.Column):
         self._overlay_peer_original_button = self._build_clickable_text(
             t("settings.option.on"),
             self._on_overlay_peer_original_click,
+            toggle=True,
         )
         self._overlay_peer_original_card = self._wrap_unit_card(
             title=self._overlay_peer_original_title,
@@ -1833,23 +1978,18 @@ class SettingsView(ft.Column):
             text_align=ft.TextAlign.CENTER,
         )
         (
-            self._overlay_distance_card_content,
+            self._overlay_distance_card,
             self._overlay_distance_decrease_button,
             self._overlay_distance_increase_button,
             self._overlay_distance_decrease_glyph,
             self._overlay_distance_increase_glyph,
-        ) = self._build_overlay_step_split_layout(
+        ) = self._build_overlay_step_card(
             title=self._overlay_distance_title,
             value_text=self._overlay_distance_value_text,
             decrease_text="－",
             increase_text="＋",
-            on_decrease=lambda _e: self._on_overlay_distance_step(-_OVERLAY_OFFSET_STEP),
-            on_increase=lambda _e: self._on_overlay_distance_step(_OVERLAY_OFFSET_STEP),
-        )
-        self._overlay_distance_card = self._wrap_card(
-            self._overlay_distance_card_content,
-            expand=True,
-            height=SettingsUnitCard.DEFAULT_HEIGHT,
+            field="distance",
+            step=_OVERLAY_OFFSET_STEP,
         )
 
         self._overlay_offset_x_title = ft.Text(
@@ -1865,23 +2005,18 @@ class SettingsView(ft.Column):
             text_align=ft.TextAlign.CENTER,
         )
         (
-            self._overlay_offset_x_card_content,
+            self._overlay_offset_x_card,
             self._overlay_offset_x_decrease_button,
             self._overlay_offset_x_increase_button,
             self._overlay_offset_x_decrease_glyph,
             self._overlay_offset_x_increase_glyph,
-        ) = self._build_overlay_step_split_layout(
+        ) = self._build_overlay_step_card(
             title=self._overlay_offset_x_title,
             value_text=self._overlay_offset_x_value_text,
             decrease_text="◀",
             increase_text="▶",
-            on_decrease=lambda _e: self._on_overlay_offset_x_step(-_OVERLAY_OFFSET_STEP),
-            on_increase=lambda _e: self._on_overlay_offset_x_step(_OVERLAY_OFFSET_STEP),
-        )
-        self._overlay_offset_x_card = self._wrap_card(
-            self._overlay_offset_x_card_content,
-            expand=True,
-            height=SettingsUnitCard.DEFAULT_HEIGHT,
+            field="offset_x",
+            step=_OVERLAY_OFFSET_STEP,
         )
 
         self._overlay_offset_y_title = ft.Text(
@@ -1897,23 +2032,18 @@ class SettingsView(ft.Column):
             text_align=ft.TextAlign.CENTER,
         )
         (
-            self._overlay_offset_y_card_content,
+            self._overlay_offset_y_card,
             self._overlay_offset_y_decrease_button,
             self._overlay_offset_y_increase_button,
             self._overlay_offset_y_decrease_glyph,
             self._overlay_offset_y_increase_glyph,
-        ) = self._build_overlay_step_split_layout(
+        ) = self._build_overlay_step_card(
             title=self._overlay_offset_y_title,
             value_text=self._overlay_offset_y_value_text,
             decrease_text="▲",
             increase_text="▼",
-            on_decrease=lambda _e: self._on_overlay_offset_y_step(-_OVERLAY_OFFSET_STEP),
-            on_increase=lambda _e: self._on_overlay_offset_y_step(_OVERLAY_OFFSET_STEP),
-        )
-        self._overlay_offset_y_card = self._wrap_card(
-            self._overlay_offset_y_card_content,
-            expand=True,
-            height=SettingsUnitCard.DEFAULT_HEIGHT,
+            field="offset_y",
+            step=_OVERLAY_OFFSET_STEP,
         )
 
         self._overlay_text_scale_title = ft.Text(
@@ -1996,27 +2126,18 @@ class SettingsView(ft.Column):
             text_align=ft.TextAlign.CENTER,
         )
         (
-            self._desktop_overlay_background_alpha_card_content,
+            self._desktop_overlay_background_alpha_card,
             self._desktop_overlay_background_alpha_decrease_button,
             self._desktop_overlay_background_alpha_increase_button,
             self._desktop_overlay_background_alpha_decrease_glyph,
             self._desktop_overlay_background_alpha_increase_glyph,
-        ) = self._build_overlay_step_split_layout(
+        ) = self._build_overlay_step_card(
             title=self._desktop_overlay_background_alpha_title,
             value_text=self._desktop_overlay_background_alpha_value_text,
             decrease_text="－",
             increase_text="＋",
-            on_decrease=lambda _e: self._on_desktop_overlay_background_alpha_step(
-                -_DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP
-            ),
-            on_increase=lambda _e: self._on_desktop_overlay_background_alpha_step(
-                _DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP
-            ),
-        )
-        self._desktop_overlay_background_alpha_card = self._wrap_card(
-            self._desktop_overlay_background_alpha_card_content,
-            expand=True,
-            height=SettingsUnitCard.DEFAULT_HEIGHT,
+            field="background_alpha",
+            step=_DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP,
         )
 
         self._desktop_overlay_lock_title = ft.Text(
@@ -2028,6 +2149,7 @@ class SettingsView(ft.Column):
         self._desktop_overlay_lock_button = self._build_clickable_text(
             self._desktop_overlay_lock_label_for(False),
             self._on_desktop_overlay_lock_click,
+            toggle=True,
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
         )
@@ -2045,6 +2167,7 @@ class SettingsView(ft.Column):
         self._desktop_overlay_swap_caption_languages_button = self._build_clickable_text(
             t("settings.option.off"),
             self._on_desktop_overlay_swap_caption_languages_click,
+            toggle=True,
         )
         self._desktop_overlay_swap_caption_languages_card = self._wrap_unit_card(
             title=self._desktop_overlay_swap_caption_languages_title,
@@ -2106,6 +2229,7 @@ class SettingsView(ft.Column):
         self._desktop_overlay_status_card = self._wrap_unit_card(
             title=self._desktop_overlay_status_title,
             value=self._desktop_overlay_status_body,
+            actions=(self._desktop_overlay_primary_action, self._desktop_overlay_open_agent_action),
         )
         self._overlay_empty_card = self._wrap_empty_unit_card()
         self._overlay_desktop_reset_spacer = self._wrap_empty_unit_card()
@@ -2161,6 +2285,7 @@ class SettingsView(ft.Column):
         self._speaker_diarization_text = self._build_clickable_text(
             t("settings.speaker_diarization.inactive"),
             self._on_speaker_diarization_click,
+            toggle=True,
         )
         self._speaker_diarization_card = self._wrap_unit_card(
             title=self._speaker_diarization_title,
@@ -2486,6 +2611,22 @@ class SettingsView(ft.Column):
             self._build_photo_surface_slots(),
             placeholder_factory=self._wrap_empty_unit_card,
         )
+        self._credential_fields_by_subtab = {
+            "api": (
+                self._deepgram_key,
+                self._gemini_key,
+                self._elevenlabs_scribe_key,
+                self._soniox_key,
+                self._openrouter_key,
+                self._openai_key,
+                self._deepseek_key,
+                self._alibaba_key_beijing,
+                self._alibaba_key_singapore,
+                self._custom_stt_api_key,
+                self._local_llm_api_key,
+            ),
+            "photo": (self._photo_gemini_key, self._photo_openai_key),
+        }
 
         self._settings_subtab_shell = self._build_settings_subtab_shell(
             {
@@ -2541,6 +2682,7 @@ class SettingsView(ft.Column):
         self._photo_enabled_text = self._build_clickable_text(
             t("settings.photo.state.on"),
             self._on_photo_enabled_click,
+            toggle=True,
         )
         self._photo_model_title = self._unit_card_title(t("settings.photo.model.title"))
         self._photo_model_text = self._build_clickable_text(
@@ -2560,6 +2702,7 @@ class SettingsView(ft.Column):
         self._photo_delete_text = self._build_clickable_text(
             t("settings.photo.state.off"),
             self._on_photo_delete_translated_click,
+            toggle=True,
         )
         self._photo_chatgpt_view = self._build_chatgpt_account_view()
         self._chatgpt_account_views.append(self._photo_chatgpt_view)
@@ -2638,8 +2781,12 @@ class SettingsView(ft.Column):
             control.disabled = general is None
         route = self._photo_route()
         self._photo_chatgpt_view.card.visible = general is not None and route == "chatgpt"
-        self._photo_openai_card.visible = general is not None and route == "openai"
-        self._photo_gemini_card.visible = general is not None and route == "gemini"
+        self._photo_openai_key.set_visible(
+            general is not None and route == "openai", surface=self._photo_openai_card
+        )
+        self._photo_gemini_key.set_visible(
+            general is not None and route == "gemini", surface=self._photo_gemini_card
+        )
         if route == "chatgpt":
             self._sync_chatgpt_account_card()
         for card in (
@@ -2704,7 +2851,10 @@ class SettingsView(ft.Column):
         enabled = not self._general_snapshot.photo_enabled
         self._emit_runtime_basic(f"[Settings] Photo translation toggled: {enabled}")
         self._general_snapshot = replace(self._general_snapshot, photo_enabled=enabled)
-        self._sync_photo_setting_cards()
+        self._photo_enabled_text.content.value = t(
+            "settings.photo.state.on" if enabled else "settings.photo.state.off"
+        )
+        self._animate_toggle(self._photo_enabled_text, enabled)
         self._emit_settings_changed(PhotoEnabledSettingsIntent(enabled))
 
     def _on_photo_model_click(self, e) -> None:
@@ -2772,7 +2922,10 @@ class SettingsView(ft.Column):
         enabled = not self._general_snapshot.photo_delete_translated
         self._emit_runtime_basic(f"[Settings] Delete translated photos toggled: {enabled}")
         self._general_snapshot = replace(self._general_snapshot, photo_delete_translated=enabled)
-        self._sync_photo_setting_cards()
+        self._photo_delete_text.content.value = t(
+            "settings.photo.state.on" if enabled else "settings.photo.state.off"
+        )
+        self._animate_toggle(self._photo_delete_text, enabled)
         self._emit_settings_changed(PhotoDeleteTranslatedSettingsIntent(enabled))
 
     def _gpu_llm_selected(self, settings: ProviderSettingsSnapshot) -> bool:
@@ -2947,6 +3100,7 @@ class SettingsView(ft.Column):
         return options
 
     def _sync_http_extension_credentials(self, extension) -> None:
+        self._http_extension_reveal_motion.reset(update=False)
         self._http_extension_secret_fields = {}
         self._http_extension_secret_dirty.clear()
         secret_values: dict[str, str] = {}
@@ -2991,28 +3145,7 @@ class SettingsView(ft.Column):
                         secret_id
                     ),
                 )
-                reveal_button = ft.IconButton(
-                    icon=ft.Icons.VISIBILITY_OFF_ROUNDED,
-                    icon_color=COLOR_DIVIDER,
-                    icon_size=24,
-                )
-
-                def _on_toggle_secret_reveal(
-                    _event,
-                    field: ft.TextField = field,
-                    button: ft.IconButton = reveal_button,
-                ) -> None:
-                    field.password = not field.password
-                    button.icon = (
-                        ft.Icons.VISIBILITY_OFF_ROUNDED
-                        if field.password
-                        else ft.Icons.VISIBILITY_ROUNDED
-                    )
-                    update_control_if_mounted(field)
-                    update_control_if_mounted(button)
-
-                reveal_button.on_click = _on_toggle_secret_reveal
-                field.suffix = reveal_button
+                field.suffix = PasswordRevealButton(field, scope=self._http_extension_reveal_motion)
                 self._http_extension_secret_fields[secret.id] = field
                 controls.append(field)
         self._http_extension_credentials.controls = controls
@@ -3033,9 +3166,12 @@ class SettingsView(ft.Column):
         is_custom = settings.translation.model == TranslationModel.CUSTOM_HTTP
         self._http_extension_row.visible = is_custom
         self._http_extension_host.visible = is_custom
-        self._http_extension_credentials.visible = is_custom
+        set_credential_visibility(
+            self._http_extension_credentials, is_custom, scope=self._http_extension_reveal_motion
+        )
         if not is_custom:
             _update_control_if_mounted(self._http_extension_host)
+            _update_control_if_mounted(self._http_extension_credentials)
             return
         selected_id = settings.translation.http_extension_id
         loaded = self._http_extension_snapshot.get(selected_id)
@@ -3105,6 +3241,7 @@ class SettingsView(ft.Column):
             page.run_task(callback, *args)
 
     def _on_http_extension_open_folder(self, _event) -> None:
+        self._bounce_card(self._http_extension_path_text)
         try:
             self._http_extensions.open_directory()
         except Exception:
@@ -3115,6 +3252,7 @@ class SettingsView(ft.Column):
                 )
 
     def _on_http_extension_reload(self, _event) -> None:
+        self._bounce_card(self._http_extension_refresh_icon)
         settings = self._build_settings_with_provider_draft()
         previous_snapshot = self._http_extension_snapshot
         active_settings = self._provider_snapshot
@@ -3318,11 +3456,6 @@ class SettingsView(ft.Column):
         peer_auto_languages_title = getattr(self, "_peer_auto_languages_title", None)
         if peer_auto_languages_title is not None:
             peer_auto_languages_title.value = t("settings.peer_auto_languages.title")
-        peer_auto_languages_editor = getattr(self, "_peer_auto_languages_editor", None)
-        if peer_auto_languages_editor is not None and hasattr(
-            peer_auto_languages_editor, "apply_locale"
-        ):
-            peer_auto_languages_editor.apply_locale()
         if is_control_mounted(self):
             if peer_auto_languages_title is not None:
                 with contextlib.suppress(Exception):
@@ -3383,7 +3516,9 @@ class SettingsView(ft.Column):
             self._general_snapshot,
             peer_expected_languages=normalized,
         )
-        self._peer_auto_languages_editor.set_terms(list(normalized))
+        self._peer_auto_languages_editor.set_terms(
+            list(normalized), animate_new=self._settings_subtab_shell.active_key == "api"
+        )
         recent_languages = self._peer_auto_languages_editor.recent_language_codes()
         self._emit_settings_changed(PeerExpectedLanguagesIntent(normalized, recent_languages))
 
@@ -3883,6 +4018,12 @@ class SettingsView(ft.Column):
         preserve_custom_vocab_draft: bool = False,
     ) -> SettingsRenderResult:
         """Load current settings into the UI."""
+        if (
+            provider != self._provider_snapshot
+            or general != self._general_snapshot
+            or overlay != self._overlay_snapshot
+        ):
+            self._reset_card_motion()
         previous = self._build_settings_with_provider_draft()
         selection_changed = (
             self._provider_snapshot is not None
@@ -3916,9 +4057,9 @@ class SettingsView(ft.Column):
         self._http_extension_runtime_reload_pending = False
         display_provider = draft or provider
         self._desktop_overlay_pending_size_preset = None
-        self._desktop_overlay_pending_position_reset = False
-        self._desktop_overlay_pending_locked = None
-        self._desktop_overlay_captions_locked = False
+        if not self._desktop_overlay_runtime_lock_applies():
+            self._desktop_overlay_pending_locked = None
+            self._desktop_overlay_captions_locked = False
         if self._overlay_state == "off":
             self._overlay_runtime_target = self._current_overlay_target()
         self._sync_clickable_text_control_fonts(font_for_language(general.locale))
@@ -4042,6 +4183,8 @@ class SettingsView(ft.Column):
         prompt: PromptSettingsSnapshot,
         config_path: Path,
     ) -> SettingsRenderResult:
+        if provider != self._provider_snapshot:
+            self._reset_card_motion()
         self._provider_snapshot = provider
         self._provider_draft = None
         self._provider_edits.clear()
@@ -4050,7 +4193,6 @@ class SettingsView(ft.Column):
         self.has_provider_changes = False
         self.has_pending_prompt_changes = False
         self._desktop_overlay_pending_size_preset = None
-        self._desktop_overlay_pending_position_reset = False
         self._desktop_overlay_pending_locked = None
         self._desktop_overlay_captions_locked = False
 
@@ -4097,6 +4239,8 @@ class SettingsView(ft.Column):
         return self._secret_render_result(result)
 
     def sync_telemetry_settings(self, settings: GeneralSettingsSnapshot) -> None:
+        if settings != self._general_snapshot:
+            self._reset_card_motion()
         self._general_snapshot = settings
         self._sync_telemetry_enabled_card(settings)
         if is_control_mounted(self):
@@ -4118,6 +4262,16 @@ class SettingsView(ft.Column):
                 ),
             )
             self._custom_vocab_tag_editor.set_terms(list(state.custom_vocabulary_terms))
+        if control in {
+            "PuriPuly_SelfASR",
+            "PuriPuly_PeerASR",
+            "PuriPuly_Translator",
+            "PuriPuly_MuteSync",
+            "PuriPuly_ChatboxSource",
+            "PuriPuly_Listen",
+            "PuriPuly_Captions",
+        }:
+            self._reset_card_motion()
         if control in {"PuriPuly_PeerAuto", "PuriPuly_PeerSrcLang"}:
             if self._general_snapshot is not None:
                 self._general_snapshot = replace(
@@ -4488,6 +4642,9 @@ class SettingsView(ft.Column):
         if settings is None:
             return
 
+        def show_key(field: ApiKeyField, visible: bool) -> None:
+            field.set_visible(visible or field._provider == self._agent_settings_provider)
+
         stt = settings.stt_provider
         llm = settings.llm_provider
         is_custom_http = settings.translation.model == TranslationModel.CUSTOM_HTTP
@@ -4501,48 +4658,47 @@ class SettingsView(ft.Column):
         for provider in (stt, peer_stt):
             if provider in _ROLLING_MEMBER_STT_PROVIDERS:
                 visible_cloud_free_tier.add(provider)
-        self._deepgram_key.visible = STTProviderName.DEEPGRAM in visible_cloud_free_tier
+        show_key(self._deepgram_key, STTProviderName.DEEPGRAM in visible_cloud_free_tier)
         gemini_key = getattr(self, "_gemini_key", None)
         if gemini_key is not None:
-            gemini_key.visible = STTProviderName.GEMINI_TRANSCRIBE in visible_cloud_free_tier
+            show_key(gemini_key, STTProviderName.GEMINI_TRANSCRIBE in visible_cloud_free_tier)
         elevenlabs_scribe_key = getattr(self, "_elevenlabs_scribe_key", None)
         if elevenlabs_scribe_key is not None:
-            elevenlabs_scribe_key.visible = (
-                STTProviderName.ELEVENLABS_SCRIBE in visible_cloud_free_tier
+            show_key(
+                elevenlabs_scribe_key, STTProviderName.ELEVENLABS_SCRIBE in visible_cloud_free_tier
             )
-        self._soniox_key.visible = STTProviderName.SONIOX in active_stt_providers
+        show_key(self._soniox_key, STTProviderName.SONIOX in active_stt_providers)
         self._sync_managed_key_card(settings)
         if is_custom_http:
             self._managed_key_card.visible = False
             self._managed_trial_usage_bar.visible = False
-        if hasattr(self, "_http_extension_credentials"):
-            self._http_extension_credentials.visible = is_custom_http
-            _update_control_if_mounted(self._http_extension_credentials)
         openrouter_byok_selected = bool(
             not is_custom_http
             and llm == LLMProviderName.OPENROUTER
             and settings.openrouter_selected_source == OpenRouterCredentialSource.BYOK
         )
-        self._openrouter_key.visible = bool(not is_custom_http and openrouter_byok_selected)
+        show_key(self._openrouter_key, openrouter_byok_selected)
         self._openrouter_pkce_button_row.visible = openrouter_byok_selected
-        self._openai_key.visible = bool(not is_custom_http and llm == LLMProviderName.OPENAI)
+        show_key(self._openai_key, not is_custom_http and llm == LLMProviderName.OPENAI)
         chatgpt_account_card = getattr(self, "_chatgpt_account_card", None)
         if chatgpt_account_card is not None:
             chatgpt_account_card.visible = bool(
                 not is_custom_http and llm == LLMProviderName.CHATGPT
             )
             self._sync_chatgpt_account_card()
-        self._deepseek_key.visible = bool(not is_custom_http and llm == LLMProviderName.DEEPSEEK)
+        show_key(self._deepseek_key, not is_custom_http and llm == LLMProviderName.DEEPSEEK)
         self._sync_openrouter_pkce_button_state(settings)
         self._translation_connection_row.visible = not is_custom_http
-        self._local_llm_connection_card.visible = (
-            not is_custom_http and llm == LLMProviderName.LOCAL_LLM
+        self._local_llm_api_key.set_visible(
+            not is_custom_http and llm == LLMProviderName.LOCAL_LLM,
+            surface=self._local_llm_connection_card,
         )
         custom_stt_card = getattr(self, "_custom_stt_connection_card", None)
         if custom_stt_card is not None:
-            custom_stt_card.visible = any(
+            custom_stt_visible = any(
                 is_custom_stt_provider(provider) for provider in active_stt_providers
             )
+            self._custom_stt_api_key.set_visible(custom_stt_visible, surface=custom_stt_card)
             if custom_stt_card.visible:
                 self._sync_custom_stt_card(settings)
         self._sync_http_extension_card(settings)
@@ -4560,11 +4716,8 @@ class SettingsView(ft.Column):
         self._qwen_region_btn.visible = qwen_stt_selected or (
             not is_custom_http and llm == LLMProviderName.QWEN
         )
-        self._alibaba_key_beijing.visible = QwenRegion.BEIJING in qwen_regions
-        self._alibaba_key_singapore.visible = QwenRegion.SINGAPORE in qwen_regions
-        for field in self._api_keys_column.controls:
-            if isinstance(field, ApiKeyField) and field._provider == self._agent_settings_provider:
-                field.visible = True
+        show_key(self._alibaba_key_beijing, QwenRegion.BEIJING in qwen_regions)
+        show_key(self._alibaba_key_singapore, QwenRegion.SINGAPORE in qwen_regions)
         qwen_api_host_row = getattr(self, "_qwen_api_host_row", None)
         if qwen_api_host_row is not None:
             qwen_api_host_row.visible = self._qwen_region_btn.visible
@@ -4777,9 +4930,9 @@ class SettingsView(ft.Column):
         )
         self._cloud_free_tier_text.on_click = self._on_cloud_free_tier_click if active else None
         self._cloud_free_tier_text.on_hover = self._on_text_hover if active else None
-        if not active:
-            self._cloud_free_tier_text.content.color = COLOR_ON_BACKGROUND
         self._cloud_free_tier_card.ignore_interactions = not active
+        if not active:
+            self._disable_card_hover(self._cloud_free_tier_text)
         if is_control_mounted(self._cloud_free_tier_text):
             self._cloud_free_tier_text.update()
         if is_control_mounted(self._cloud_free_tier_card):
@@ -4813,9 +4966,9 @@ class SettingsView(ft.Column):
             self._on_speaker_diarization_click if active else None
         )
         self._speaker_diarization_text.on_hover = self._on_text_hover if active else None
-        if not active:
-            self._speaker_diarization_text.content.color = COLOR_ON_BACKGROUND
         self._speaker_diarization_card.ignore_interactions = not active
+        if not active:
+            self._disable_card_hover(self._speaker_diarization_text)
         _update_control_if_mounted(self._speaker_diarization_text)
         _update_control_if_mounted(self._speaker_diarization_card)
 
@@ -4838,7 +4991,11 @@ class SettingsView(ft.Column):
         for edit_type in _SPEAKER_DIARIZATION_EDITS.values():
             self._record_provider_edit(edit_type(enabled))
         self.has_provider_changes = True
-        self._sync_speaker_diarization_card(self._provider_draft)
+        self._set_unit_card_value_text(
+            self._speaker_diarization_text,
+            t("settings.option.on" if enabled else "settings.option.off"),
+        )
+        self._animate_toggle(self._speaker_diarization_text, enabled)
         if self.on_providers_changed is not None:
             self.on_providers_changed()
 
@@ -6041,8 +6198,6 @@ class SettingsView(ft.Column):
     def _current_desktop_overlay_locked(self) -> bool:
         if self._overlay_snapshot is None:
             return False
-        if getattr(self, "_desktop_overlay_pending_position_reset", False):
-            return False
         if not self._desktop_overlay_runtime_lock_applies():
             return False
         pending_locked = getattr(self, "_desktop_overlay_pending_locked", None)
@@ -6129,6 +6284,9 @@ class SettingsView(ft.Column):
         self._desktop_overlay_helper_text.value = ""
         self._desktop_overlay_open_agent_action.visible = False
         self._desktop_overlay_open_agent_action.disabled = False
+        if not desktop_status_visible:
+            self._disable_card_hover(self._desktop_overlay_primary_action)
+            self._disable_card_hover(self._desktop_overlay_open_agent_action)
 
         if state == "failed":
             self._desktop_overlay_status_title.value = t("settings.overlay.desktop.status.failed")
@@ -6200,6 +6358,8 @@ class SettingsView(ft.Column):
             and self._overlay_snapshot.vr_compatibility_mode == vr_compatibility_mode
         ):
             return
+        self._reset_card_motion(update=False)
+        self._clear_card_hover()
         self._overlay_snapshot = replace(
             self._overlay_snapshot,
             target=target,
@@ -6245,6 +6405,7 @@ class SettingsView(ft.Column):
         size_preset = self._normalize_desktop_overlay_size_preset(value)
         if self._current_desktop_overlay_size_preset() == size_preset:
             return
+        self._invalidate_overlay_cascade()
         if self.on_desktop_overlay_size_change:
             self._desktop_overlay_pending_size_preset = size_preset
             self._sync_desktop_overlay_main_controls()
@@ -6277,13 +6438,16 @@ class SettingsView(ft.Column):
             return
         enabled = value == "on"
         if self._current_desktop_overlay_swap_caption_languages() == enabled:
-            self._sync_desktop_overlay_main_controls()
             return
         self._overlay_snapshot = replace(
             self._overlay_snapshot,
             desktop_swap_caption_languages=enabled,
         )
-        self._sync_desktop_overlay_main_controls()
+        self._invalidate_overlay_cascade()
+        self._desktop_overlay_swap_caption_languages_button.content.value = t(
+            "settings.option.on" if enabled else "settings.option.off"
+        )
+        self._animate_toggle(self._desktop_overlay_swap_caption_languages_button, enabled)
         self._emit_settings_changed(DesktopOverlaySwapCaptionLanguagesIntent(enabled))
 
     def _on_desktop_overlay_lock_click(self, e) -> None:
@@ -6300,54 +6464,81 @@ class SettingsView(ft.Column):
         if self._current_desktop_overlay_locked() == locked:
             return
         if not self._desktop_overlay_runtime_lock_applies():
-            self._sync_desktop_overlay_main_controls()
             return
-        if self.on_desktop_overlay_lock_change:
-            self._desktop_overlay_pending_locked = locked
-            self._desktop_overlay_captions_locked = locked
-            self._sync_desktop_overlay_main_controls()
-            self.on_desktop_overlay_lock_change(locked)
-            return
+        self._invalidate_overlay_cascade()
         self._desktop_overlay_pending_locked = locked
         self._desktop_overlay_captions_locked = locked
-        self._sync_desktop_overlay_main_controls()
+        self._desktop_overlay_lock_button.content.value = self._desktop_overlay_lock_label_for(
+            locked
+        )
+        self._animate_toggle(self._desktop_overlay_lock_button, locked)
+        if self.on_desktop_overlay_lock_change:
+            self.on_desktop_overlay_lock_change(locked)
 
-    def _on_desktop_overlay_background_alpha_step(self, delta: float) -> None:
-        if (
-            self._overlay_snapshot is None
-            or self._desktop_overlay_background_alpha_decrease_button.disabled
-        ):
+    def _overlay_step_values(self, field: str, delta: float) -> tuple[float, float]:
+        if field == "background_alpha":
+            alpha = self._current_desktop_overlay_background_alpha()
+            transparency = max(0.0, min(1.0, round(1.0 - alpha + delta, 2)))
+            return alpha, round(1.0 - transparency, 2)
+        current = getattr(self._overlay_calibration, field)
+        target = current + delta
+        if field == "distance":
+            target = round(max(_OVERLAY_DISTANCE_MIN, min(_OVERLAY_DISTANCE_MAX, target)), 2)
+        return current, target
+
+    @staticmethod
+    def _step_displacement(field: str, amount: float) -> tuple[float, float]:
+        return (0.0, amount) if field == "offset_y" else (amount, 0.0)
+
+    def _shake_overlay_step(self, card: SharedCardWrapper, glyph: ft.Text, label: ft.Text) -> None:
+        motion.cancel(glyph)
+        motion.cancel(label)
+        motion.shake(card, scope=self._card_motion)
+
+    def _on_overlay_step(
+        self,
+        field: str,
+        delta: float,
+        card: SharedCardWrapper,
+        glyph: ft.Text,
+        label: ft.Text,
+    ) -> None:
+        self._invalidate_overlay_cascade()
+        current, next_value = self._overlay_step_values(field, delta)
+        if current == next_value:
+            if not card.offset.x:
+                self._shake_overlay_step(card, glyph, label)
             return
-        current = self._current_desktop_overlay_background_alpha()
-        current_transparency = 1.0 - current
-        next_transparency = self._normalize_desktop_overlay_background_alpha(
-            round(current_transparency + delta, 2)
-        )
-        next_alpha = self._normalize_desktop_overlay_background_alpha(
-            round(1.0 - next_transparency, 2)
-        )
-        if current == next_alpha:
-            self._sync_desktop_overlay_main_controls()
-            if is_control_mounted(self):
-                self.update()
-            return
-        self._overlay_snapshot = replace(
-            self._overlay_snapshot,
-            desktop_background_alpha=next_alpha,
-        )
-        self._sync_desktop_overlay_main_controls()
-        if is_control_mounted(self):
-            self.update()
-        self._emit_settings_changed(DesktopOverlayBackgroundAlphaIntent(next_alpha))
+
+        motion.cancel(card, channels=("offset",), update=False)
+        if card.scale != motion.BOUNCE_SCALE:
+            motion.bounce(card, scope=self._card_motion)
+        dx, dy = self._step_displacement(field, math.copysign(motion.NUDGE_DISTANCE, delta))
+        motion.nudge(glyph, dx, dy, scope=self._card_motion)
+
+        if field == "background_alpha":
+            self._overlay_snapshot = replace(
+                self._overlay_snapshot, desktop_background_alpha=next_value
+            )
+            value = self._desktop_overlay_background_alpha_label_for(next_value)
+            if label.value != value:
+                label.value = value
+                self._slide_card_label(label, dx=-math.copysign(motion.TEXT_SWAP_OFFSET, delta))
+            self._emit_settings_changed(DesktopOverlayBackgroundAlphaIntent(next_value))
+        else:
+            self._apply_overlay_calibration_field_immediately(field, next_value, roll_from=current)
 
     def _on_desktop_overlay_primary_action(self, e) -> None:
         _ = e
         action_kind = self._desktop_overlay_primary_action_kind
         if action_kind == "lock" and self.on_desktop_overlay_lock_change:
+            self._bounce_card(self._desktop_overlay_primary_action)
             self.on_desktop_overlay_lock_change(True)
         elif action_kind == "edit" and self.on_desktop_overlay_lock_change:
+            self._bounce_card(self._desktop_overlay_primary_action)
             self.on_desktop_overlay_lock_change(False)
         elif action_kind in {"retry", "reopen"} and self.on_desktop_overlay_recovery_action:
+            self._bounce_card(self._desktop_overlay_primary_action)
             self.on_desktop_overlay_recovery_action(action_kind)
 
     def _on_desktop_overlay_open_agent(self, e) -> None:
@@ -6362,6 +6553,10 @@ class SettingsView(ft.Column):
         preserve_draft: bool = False,
     ) -> None:
         calibration.validate()
+        if calibration != self._overlay_calibration or (
+            self._overlay_calibration_session_active and not preserve_draft
+        ):
+            self._reset_card_motion()
         self._overlay_calibration = calibration.copy()
         if self._overlay_snapshot is not None:
             self._overlay_snapshot = replace(
@@ -6386,23 +6581,39 @@ class SettingsView(ft.Column):
     def _sync_overlay_calibration_controls(
         self,
         calibration: OverlayCalibration | None = None,
+        *,
+        roll: tuple[str, float] | None = None,
     ) -> None:
-        current = (calibration or self._overlay_calibration).copy()
-        self._set_unit_card_value_text(
-            self._overlay_anchor_button,
-            self._overlay_anchor_label_for(current.anchor),
-        )
-        self._overlay_distance_value_text.value = self._format_overlay_calibration_number(
-            current.distance
-        )
-        self._overlay_offset_x_value_text.value = self._format_overlay_calibration_number(
-            current.offset_x
-        )
-        self._overlay_offset_y_value_text.value = self._format_overlay_calibration_number(
-            current.offset_y
-        )
-        self._overlay_text_scale_text.content.value = self._overlay_text_scale_label_for(
-            current.text_scale
+        current = calibration or self._overlay_calibration
+        for label, value in (
+            (self._overlay_anchor_button.content, self._overlay_anchor_label_for(current.anchor)),
+            (
+                self._overlay_text_scale_text.content,
+                self._overlay_text_scale_label_for(current.text_scale),
+            ),
+        ):
+            if label.value != value:
+                label.value = value
+                _update_control_if_mounted(label)
+        for field, _, label in self._vr_position_controls():
+            position = getattr(current, field)
+            value = self._format_overlay_calibration_number(position)
+            if label.value == value:
+                continue
+            label.value = value
+            if roll and roll[0] == field:
+                dx, dy = self._step_displacement(
+                    field, -math.copysign(motion.TEXT_SWAP_OFFSET, position - roll[1])
+                )
+                self._slide_card_label(label, dx=dx, dy=dy)
+            else:
+                _update_control_if_mounted(label)
+
+    def _vr_position_controls(self) -> tuple[tuple[str, SharedCardWrapper, ft.Text], ...]:
+        return (
+            ("distance", self._overlay_distance_card, self._overlay_distance_value_text),
+            ("offset_x", self._overlay_offset_x_card, self._overlay_offset_x_value_text),
+            ("offset_y", self._overlay_offset_y_card, self._overlay_offset_y_value_text),
         )
 
     def _begin_overlay_calibration_session(self) -> OverlayCalibration:
@@ -6417,7 +6628,6 @@ class SettingsView(ft.Column):
         calibration.validate()
         self._overlay_calibration_draft = calibration.copy()
         self._overlay_calibration_session_active = True
-        self._sync_overlay_calibration_controls(self._overlay_calibration_draft)
         return self._overlay_calibration_draft.copy()
 
     def _update_overlay_calibration_draft(
@@ -6438,10 +6648,11 @@ class SettingsView(ft.Column):
                 setattr(self._overlay_calibration_draft, field_name, float(value))
             self._overlay_calibration_draft.validate()
 
-        self._sync_overlay_calibration_controls(self._overlay_calibration_draft)
         return self._overlay_calibration_draft.copy()
 
-    def _commit_overlay_calibration_draft(self) -> OverlayCalibration:
+    def _commit_overlay_calibration_draft(
+        self, *, roll: tuple[str, float] | None = None
+    ) -> OverlayCalibration:
         if self.on_overlay_calibration_apply:
             calibration = self.on_overlay_calibration_apply()
             calibration.validate()
@@ -6465,10 +6676,7 @@ class SettingsView(ft.Column):
                 self._overlay_snapshot,
                 calibration=calibration_snapshot,
             )
-        self._sync_overlay_calibration_controls(self._overlay_calibration)
-
-        if is_control_mounted(self):
-            self.update()
+        self._sync_overlay_calibration_controls(self._overlay_calibration, roll=roll)
 
         if self.on_overlay_calibration_apply is None:
             self._emit_settings_changed(OverlayCalibrationSettingsIntent(calibration_snapshot))
@@ -6479,6 +6687,8 @@ class SettingsView(ft.Column):
         self,
         field_name: str,
         value: object,
+        *,
+        roll_from: float | None = None,
     ) -> OverlayCalibration | None:
         try:
             self._update_overlay_calibration_draft(field_name, value)
@@ -6486,12 +6696,9 @@ class SettingsView(ft.Column):
             self._sync_overlay_calibration_controls(self._overlay_calibration)
             return None
 
-        return self._commit_overlay_calibration_draft()
-
-    def _on_overlay_distance_step(self, delta: float) -> None:
-        current = self._overlay_calibration.distance
-        next_value = max(_OVERLAY_DISTANCE_MIN, min(_OVERLAY_DISTANCE_MAX, current + delta))
-        self._apply_overlay_calibration_field_immediately("distance", round(next_value, 2))
+        return self._commit_overlay_calibration_draft(
+            roll=(field_name, roll_from) if roll_from is not None else None
+        )
 
     def _on_overlay_anchor_click(self, e) -> None:
         if not is_control_mounted(self) or self._overlay_snapshot is None:
@@ -6517,15 +6724,8 @@ class SettingsView(ft.Column):
         modal.open(self._overlay_calibration.anchor)
 
     def _on_overlay_anchor_selected(self, value: str) -> None:
+        self._invalidate_overlay_cascade()
         self._apply_overlay_calibration_field_immediately("anchor", value)
-
-    def _on_overlay_offset_x_step(self, delta: float) -> None:
-        current = self._overlay_calibration.offset_x
-        self._apply_overlay_calibration_field_immediately("offset_x", current + delta)
-
-    def _on_overlay_offset_y_step(self, delta: float) -> None:
-        current = self._overlay_calibration.offset_y
-        self._apply_overlay_calibration_field_immediately("offset_y", current + delta)
 
     def _on_overlay_text_scale_click(self, e) -> None:
         if not is_control_mounted(self) or self._overlay_snapshot is None:
@@ -6547,40 +6747,142 @@ class SettingsView(ft.Column):
         modal.open(self._overlay_text_scale_preset_key_for(self._overlay_calibration.text_scale))
 
     def _on_overlay_text_scale_selected(self, value: str) -> None:
+        self._invalidate_overlay_cascade()
         self._apply_overlay_calibration_field_immediately(
             "text_scale", self._overlay_text_scale_value_for(value)
         )
 
     def _on_overlay_position_reset(self, e) -> None:
         _ = e
+        if self._overlay_vr_reset_button.disabled:
+            return
+        self._invalidate_overlay_cascade()
+        position_controls = self._vr_position_controls()
+        for _, card, label in position_controls:
+            motion.cancel(card)
+            motion.cancel(label)
+        for glyph in (
+            self._overlay_distance_decrease_glyph,
+            self._overlay_distance_increase_glyph,
+            self._overlay_offset_x_decrease_glyph,
+            self._overlay_offset_x_increase_glyph,
+            self._overlay_offset_y_decrease_glyph,
+            self._overlay_offset_y_increase_glyph,
+        ):
+            motion.cancel(glyph)
+        revision = self._overlay_motion_revision
+        before = self._overlay_calibration
+        self._bounce_card(self._overlay_vr_reset_button)
         defaults = OverlayCalibration()
         for field_name in OverlayCalibration.__dataclass_fields__:
             self._update_overlay_calibration_draft(field_name, getattr(defaults, field_name))
-        self._commit_overlay_calibration_draft()
+        result = self._commit_overlay_calibration_draft()
+        entries = []
+        for field, card, label in position_controls:
+            old_position = getattr(before, field)
+            new_position = getattr(result, field)
+            if self._format_overlay_calibration_number(old_position) != label.value:
+                dx, dy = self._step_displacement(
+                    field, -math.copysign(motion.TEXT_SWAP_OFFSET, new_position - old_position)
+                )
+                entries.append((card, label, dx, dy))
+        self._schedule_overlay_cascade(entries, revision)
 
     def _on_desktop_overlay_position_reset(self, e) -> None:
         _ = e
         if self._overlay_snapshot is None or self._overlay_desktop_reset_button.disabled:
             return
-        if self.on_desktop_overlay_position_reset:
-            self._desktop_overlay_pending_position_reset = True
-            self._desktop_overlay_captions_locked = False
-            self._sync_desktop_overlay_main_controls()
-            self.on_desktop_overlay_position_reset()
+        self._invalidate_overlay_cascade()
+        reset = self.on_desktop_overlay_position_reset
+        self._bounce_card(self._overlay_desktop_reset_button)
+        if reset is None:
+            self._emit_settings_changed(DesktopOverlayPositionResetIntent())
             return
-        self._desktop_overlay_captions_locked = False
-        self._desktop_overlay_pending_position_reset = False
-        self._sync_desktop_overlay_main_controls()
-        self._emit_settings_changed(DesktopOverlayPositionResetIntent())
+
+        revision = self._overlay_motion_revision
+        if self._current_desktop_overlay_locked():
+            self._desktop_overlay_reset_revision = revision
+        started_at = monotonic()
+
+        def complete(unlocked: bool) -> None:
+            if self._desktop_overlay_reset_revision != revision:
+                return
+            self._desktop_overlay_reset_revision = None
+            if (
+                not unlocked
+                or not self._desktop_overlay_runtime_lock_applies()
+                or self._current_desktop_overlay_locked()
+            ):
+                return
+            self._schedule_overlay_cascade(
+                [
+                    (
+                        self._desktop_overlay_lock_card,
+                        self._desktop_overlay_lock_button.content,
+                        0.0,
+                        -motion.TEXT_SWAP_OFFSET,
+                    )
+                ],
+                revision,
+                delay=motion.BOUNCE_HOLD_S - (monotonic() - started_at),
+            )
+
+        reset(complete)
+
+    def _schedule_overlay_cascade(
+        self,
+        entries: list[tuple[SharedCardWrapper, ft.Text, float, float]],
+        revision: int,
+        *,
+        delay: float = motion.BOUNCE_HOLD_S,
+    ) -> None:
+        if not entries or revision != self._overlay_motion_revision:
+            return
+
+        def play(index: int) -> None:
+            card, label, dx, dy = entries[index]
+            if (
+                revision != self._overlay_motion_revision
+                or not is_control_mounted(self)
+                or not is_control_mounted(card)
+                or not is_control_mounted(label)
+            ):
+                return
+            self._overlay_cascade_controls.update((card, label))
+            motion.bounce(card, scope=self._card_motion)
+            self._slide_card_label(label, dx=dx, dy=dy)
+            if index + 1 < len(entries):
+                self._card_motion.later(
+                    card,
+                    _OVERLAY_RESET_STAGGER_S,
+                    lambda: play(index + 1),
+                    key=_OVERLAY_RESET_CASCADE,
+                )
+
+        self._card_motion.later(self, delay, lambda: play(0), key=_OVERLAY_RESET_CASCADE)
 
     def sync_desktop_overlay_settings(self, settings: OverlaySettingsSnapshot) -> None:
+        changed = settings != self._overlay_snapshot
+        if changed:
+            self._reset_card_motion(update=False)
+        pending_size = self._desktop_overlay_pending_size_preset is not None
         self._overlay_snapshot = settings
         self._desktop_overlay_pending_size_preset = None
-        self._desktop_overlay_pending_position_reset = False
-        self._desktop_overlay_pending_locked = None
-        self._desktop_overlay_captions_locked = False
         if self._overlay_state == "off":
             self._overlay_runtime_target = self._current_overlay_target()
+        if not changed and not pending_size:
+            return
+        calibration = settings.calibration
+        self.set_overlay_calibration(
+            replace(
+                self._overlay_calibration,
+                anchor=calibration.anchor,
+                distance=calibration.distance,
+                offset_x=calibration.offset_x,
+                offset_y=calibration.offset_y,
+                text_scale=calibration.text_scale,
+            )
+        )
         self._sync_overlay_controls()
 
     def set_overlay_peer_contract(self, contract: OverlayPeerConsumerContract) -> None:
@@ -6612,20 +6914,22 @@ class SettingsView(ft.Column):
         self._sync_desktop_overlay_status_control()
 
         disabled = self._overlay_snapshot is None
-        self._overlay_translation_button.disabled = disabled
-        self._overlay_peer_original_button.disabled = disabled
-        self._overlay_target_button.disabled = disabled
-        self._overlay_anchor_button.disabled = disabled
-        self._overlay_distance_decrease_button.disabled = disabled
-        self._overlay_distance_increase_button.disabled = disabled
-        self._overlay_offset_x_decrease_button.disabled = disabled
-        self._overlay_offset_x_increase_button.disabled = disabled
-        self._overlay_offset_y_decrease_button.disabled = disabled
-        self._overlay_offset_y_increase_button.disabled = disabled
-        self._desktop_overlay_background_alpha_decrease_button.disabled = disabled
-        self._desktop_overlay_background_alpha_increase_button.disabled = disabled
-        self._overlay_vr_reset_button.disabled = disabled
-        self._overlay_desktop_reset_button.disabled = disabled
+        for action in (
+            self._overlay_translation_button,
+            self._overlay_peer_original_button,
+            self._overlay_target_button,
+            self._overlay_anchor_button,
+            self._overlay_text_scale_text,
+            self._overlay_distance_decrease_button,
+            self._overlay_distance_increase_button,
+            self._overlay_offset_x_decrease_button,
+            self._overlay_offset_x_increase_button,
+            self._overlay_offset_y_decrease_button,
+            self._overlay_offset_y_increase_button,
+        ):
+            action.disabled = disabled
+            if disabled:
+                self._disable_card_hover(action)
         if is_control_mounted(self):
             self.update()
 
@@ -6637,6 +6941,12 @@ class SettingsView(ft.Column):
         overlay_target: str | None = None,
         desktop_captions_locked: bool | None = None,
     ) -> None:
+        before = (
+            self._overlay_state,
+            self._overlay_failure_reason,
+            self._overlay_runtime_target,
+            self._current_desktop_overlay_locked(),
+        )
         self._overlay_state = state
         self._overlay_failure_reason = failure_reason
         if overlay_target is not None:
@@ -6650,6 +6960,22 @@ class SettingsView(ft.Column):
             else:
                 self._desktop_overlay_pending_locked = None
                 self._desktop_overlay_captions_locked = False
+        after = (
+            self._overlay_state,
+            self._overlay_failure_reason,
+            self._overlay_runtime_target,
+            self._current_desktop_overlay_locked(),
+        )
+        if after == before:
+            return
+        reset_unlock = (
+            self._desktop_overlay_reset_revision is not None
+            and before[:3] == after[:3]
+            and before[3]
+            and not after[3]
+        )
+        if not reset_unlock:
+            self._reset_card_motion(update=False)
         self._sync_overlay_controls()
 
     def _on_overlay_translation_click(self, e) -> None:
@@ -6659,16 +6985,16 @@ class SettingsView(ft.Column):
         self._on_overlay_translation_selected(next_value)
 
     def _on_overlay_translation_selected(self, value: str) -> None:
-        if self._overlay_snapshot is None:
+        enabled = value == "on"
+        if self._overlay_snapshot is None or self._overlay_snapshot.show_translation == enabled:
             return
-        self._overlay_snapshot = replace(
-            self._overlay_snapshot,
-            show_translation=value == "on",
+        self._invalidate_overlay_cascade()
+        self._overlay_snapshot = replace(self._overlay_snapshot, show_translation=enabled)
+        self._overlay_translation_button.content.value = t(
+            "settings.option.on" if enabled else "settings.option.off"
         )
-        self._sync_overlay_controls()
-        self._emit_settings_changed(
-            OverlayTranslationSettingsIntent(self._overlay_snapshot.show_translation)
-        )
+        self._animate_toggle(self._overlay_translation_button, enabled)
+        self._emit_settings_changed(OverlayTranslationSettingsIntent(enabled))
 
     def _on_overlay_peer_original_click(self, e) -> None:
         if self._overlay_snapshot is None or self._overlay_peer_original_button.disabled:
@@ -6677,16 +7003,16 @@ class SettingsView(ft.Column):
         self._on_overlay_peer_original_selected(next_value)
 
     def _on_overlay_peer_original_selected(self, value: str) -> None:
-        if self._overlay_snapshot is None:
+        enabled = value == "on"
+        if self._overlay_snapshot is None or self._overlay_snapshot.show_peer_original == enabled:
             return
-        self._overlay_snapshot = replace(
-            self._overlay_snapshot,
-            show_peer_original=value == "on",
+        self._invalidate_overlay_cascade()
+        self._overlay_snapshot = replace(self._overlay_snapshot, show_peer_original=enabled)
+        self._overlay_peer_original_button.content.value = t(
+            "settings.option.on" if enabled else "settings.option.off"
         )
-        self._sync_overlay_controls()
-        self._emit_settings_changed(
-            OverlayPeerOriginalSettingsIntent(self._overlay_snapshot.show_peer_original)
-        )
+        self._animate_toggle(self._overlay_peer_original_button, enabled)
+        self._emit_settings_changed(OverlayPeerOriginalSettingsIntent(enabled))
 
     def _handle_vad_visual_change(self, e) -> None:
         self._vad_slider.label = f"{float(e.control.value):.2f}"
@@ -6754,6 +7080,8 @@ class SettingsView(ft.Column):
         if self._general_snapshot is None:
             return
         new_value = value == "on"
+        if self._general_snapshot.vrc_mic_intercept == new_value:
+            return
         self._emit_runtime_basic(f"[Settings] VRC mic intercept toggled: {new_value}")
         self._general_snapshot = replace(
             self._general_snapshot,
@@ -6763,8 +7091,7 @@ class SettingsView(ft.Column):
         self._vrc_mic_text.content.value = t(
             "settings.vrc_mic.on" if new_value else "settings.vrc_mic.off"
         )
-        if is_control_mounted(self):
-            self._vrc_mic_text.update()
+        self._animate_toggle(self._vrc_mic_text, new_value)
         self._emit_settings_changed(VrcMicInterceptSettingsIntent(new_value))
 
     def _on_chatbox_source_click(self, e) -> None:
@@ -6792,6 +7119,8 @@ class SettingsView(ft.Column):
         if self._general_snapshot is None:
             return
         new_value = value == "on"
+        if self._general_snapshot.chatbox_include_source == new_value:
+            return
         self._emit_runtime_basic(f"[Settings] Chatbox include source toggled: {new_value}")
         self._general_snapshot = replace(
             self._general_snapshot,
@@ -6801,8 +7130,7 @@ class SettingsView(ft.Column):
         self._chatbox_source_text.content.value = t(
             "settings.chatbox_source.on" if new_value else "settings.chatbox_source.off"
         )
-        if is_control_mounted(self):
-            self._chatbox_source_text.update()
+        self._animate_toggle(self._chatbox_source_text, new_value, bounce=False)
         self._emit_settings_changed(ChatboxSourceSettingsIntent(new_value))
 
     def _on_osc_connection_click(self, e) -> None:
@@ -6861,6 +7189,8 @@ class SettingsView(ft.Column):
         if self._general_snapshot is None:
             return
         new_value = value == "on"
+        if self._general_snapshot.clipboard_auto_translate_enabled == new_value:
+            return
         self._emit_runtime_basic(f"[Settings] Clipboard auto translate toggled: {new_value}")
         self._general_snapshot = replace(
             self._general_snapshot,
@@ -6871,8 +7201,7 @@ class SettingsView(ft.Column):
             if new_value
             else "settings.clipboard_auto_translate.off"
         )
-        if is_control_mounted(self):
-            self._clipboard_auto_translate_text.update()
+        self._animate_toggle(self._clipboard_auto_translate_text, new_value)
         self._emit_settings_changed(ClipboardSettingsIntent(new_value))
 
     def _on_activation_notice_click(self, e) -> None:
@@ -6883,7 +7212,10 @@ class SettingsView(ft.Column):
             self._general_snapshot,
             activation_notice_enabled=enabled,
         )
-        self._sync_activation_notice_card()
+        self._activation_notice_button.content.value = t(
+            "settings.option.on" if enabled else "settings.option.off"
+        )
+        self._animate_toggle(self._activation_notice_button, enabled)
         self._emit_settings_changed(ActivationNoticeSettingsIntent(enabled))
 
     def _on_telemetry_enabled_click(self, e) -> None:
@@ -6897,6 +7229,7 @@ class SettingsView(ft.Column):
             telemetry_enabled=enabled,
         )
         self._sync_telemetry_enabled_card(self._general_snapshot)
+        self._animate_toggle(self._telemetry_enabled_text, enabled)
         if self.on_telemetry_enabled_change is not None:
             self.on_telemetry_enabled_change(enabled)
 
@@ -6952,7 +7285,9 @@ class SettingsView(ft.Column):
             custom_vocabulary_enabled=next_enabled,
             custom_vocabulary_terms=tuple(applied_terms),
         )
-        self._custom_vocab_tag_editor.set_terms(applied_terms)
+        self._custom_vocab_tag_editor.set_terms(
+            applied_terms, animate_new=self._settings_subtab_shell.active_key == "api"
+        )
         self._emit_settings_changed(
             CustomVocabularySettingsIntent(
                 source_language=source_language,
@@ -7036,6 +7371,9 @@ class SettingsView(ft.Column):
     # --- Locale ---
     def apply_locale(self) -> None:
         """Update all labels when locale changes."""
+        self._reset_card_motion()
+        self._custom_vocab_tag_editor.apply_locale()
+        self._peer_auto_languages_editor.apply_locale()
         self._settings_subtab_shell.set_font_family(font_for_language(get_locale()))
         for key in _SETTINGS_SUBTAB_ORDER:
             self._settings_subtab_shell.set_tab_label(key, self._settings_subtab_label(key))
@@ -7061,7 +7399,6 @@ class SettingsView(ft.Column):
         self._custom_stt_connection_title.value = t("settings.custom_stt.title")
         self._custom_stt_endpoint.label = t("settings.custom_stt.endpoint")
         self._custom_stt_model.label = t("settings.custom_stt.model")
-        self._custom_stt_api_key.apply_locale()
         self._sync_custom_stt_card()
         self._http_extension_title.value = t("settings.http_extension.title")
         self._http_extension_path_title.value = t("settings.http_extension.path")
@@ -7073,7 +7410,6 @@ class SettingsView(ft.Column):
         self._sync_http_extension_card()
         self._local_llm_base_url.label = t("settings.local_llm.base_url")
         self._local_llm_model.label = t("settings.local_llm.model")
-        self._local_llm_api_key.apply_locale()
         self._local_llm_extra_body.label = t("settings.local_llm.extra_body")
         self._local_llm_extra_body_helper.value = t("settings.local_llm.extra_body.description")
         if self._local_llm_base_url.error:
@@ -7229,18 +7565,10 @@ class SettingsView(ft.Column):
         self._set_qwen_api_host_status(self._qwen_api_host_status)
 
         # Components
-        self._deepgram_key.apply_locale()
-        self._gemini_key.apply_locale()
-        self._photo_gemini_key.apply_locale()
-        self._photo_openai_key.apply_locale()
-        self._elevenlabs_scribe_key.apply_locale()
-        self._soniox_key.apply_locale()
+        for key_fields in self._credential_fields_by_subtab.values():
+            for field in key_fields:
+                field.apply_locale()
         self._managed_trial_usage_bar.apply_locale()
-        self._openrouter_key.apply_locale()
-        self._openai_key.apply_locale()
-        self._deepseek_key.apply_locale()
-        self._alibaba_key_beijing.apply_locale()
-        self._alibaba_key_singapore.apply_locale()
         self._audio_settings.apply_locale()
         self._prompt_editor.apply_locale()
         self._sync_gpu_device_card()

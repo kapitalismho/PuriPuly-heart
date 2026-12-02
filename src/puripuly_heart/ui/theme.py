@@ -30,17 +30,18 @@ COLOR_PRIMARY_CONTAINER = _window_color(ft.Colors.PRIMARY_CONTAINER, _LIGHT.prim
 COLOR_ON_PRIMARY_CONTAINER = _window_color(
     ft.Colors.ON_PRIMARY_CONTAINER, _LIGHT.on_primary_container
 )
-COLOR_ON_SURFACE_VARIANT = _LIGHT.on_surface_variant
-COLOR_SURFACE_DIM = _LIGHT.surface_dim
+COLOR_ON_SURFACE_VARIANT = _window_color(ft.Colors.ON_SURFACE_VARIANT, _LIGHT.on_surface_variant)
+COLOR_SURFACE_DIM = _window_color(ft.Colors.SURFACE_DIM, _LIGHT.surface_dim)
 COLOR_SECONDARY = _window_color(ft.Colors.SECONDARY, _LIGHT.secondary)
-COLOR_TERTIARY = _LIGHT.tertiary
+COLOR_TERTIARY = _window_color(ft.Colors.TERTIARY, _LIGHT.tertiary)
 COLOR_TRANS_TONAL = _window_color(ft.Colors.TERTIARY_FIXED_DIM, _LIGHT.translation_tonal)
 COLOR_TRANS_ON = _window_color(ft.Colors.ON_TERTIARY_FIXED, _LIGHT.translation_on)
 COLOR_DISPLAY_SOURCE = _window_color(ft.Colors.ON_SECONDARY_FIXED, _LIGHT.display_source)
 COLOR_NEUTRAL = _window_color(ft.Colors.ON_SECONDARY_FIXED_VARIANT, _LIGHT.neutral)
 COLOR_NEUTRAL_DARK = _window_color(ft.Colors.ON_SURFACE, _LIGHT.neutral_dark)
-COLOR_SURFACE_TONAL = _LIGHT.surface_tonal
+COLOR_SURFACE_TONAL = _window_color(ft.Colors.SURFACE_CONTAINER, _LIGHT.surface_tonal)
 COLOR_SURFACE_BRIGHT = _window_color(ft.Colors.SURFACE_BRIGHT, ft.Colors.WHITE)
+COLOR_TITLE_HOVER = _window_color(ft.Colors.SURFACE_CONTAINER_HIGHEST, _LIGHT.primary_container)
 COLOR_ON_ACCENT = _window_color(ft.Colors.ON_PRIMARY, ft.Colors.WHITE)
 COLOR_ACTIVE_CONTROL = _window_color(ft.Colors.PRIMARY_FIXED, _LIGHT.primary)
 COLOR_ON_ACTIVE_CONTROL = _window_color(ft.Colors.ON_PRIMARY_FIXED, ft.Colors.WHITE)
@@ -170,6 +171,10 @@ def _app_color_scheme(palette: FoundationPaletteTokens, *, dark: bool) -> ft.Col
         scheme.on_primary_container = palette.on_primary_container
         scheme.secondary_fixed = palette.success
         scheme.tertiary_fixed = palette.warning
+        scheme.on_surface_variant = palette.on_surface_variant
+        scheme.surface_dim = palette.surface_dim
+        scheme.surface_container = palette.surface_tonal
+        scheme.surface_container_highest = "#504960" if dark else palette.primary_container
         scheme.tertiary_fixed_dim = palette.translation_tonal
         scheme.on_tertiary_fixed = palette.translation_on
         scheme.on_secondary_fixed = palette.display_source
@@ -184,12 +189,8 @@ def _app_color_scheme(palette: FoundationPaletteTokens, *, dark: bool) -> ft.Col
         scheme.on_secondary = scheme.on_primary
         scheme.on_tertiary = scheme.on_primary
         scheme.on_error = scheme.on_primary
-        scheme.on_surface_variant = palette.on_surface_variant
-        scheme.surface_dim = palette.surface_dim
         scheme.surface_container_low = palette.surface
-        scheme.surface_container = palette.surface_tonal
         scheme.surface_container_high = palette.surface_tonal
-        scheme.surface_container_highest = "#504960"
         scheme.outline_variant = palette.divider
         scheme.secondary_container = palette.surface_tonal
         scheme.on_secondary_container = palette.on_background
