@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import csv
 import ctypes as ct
 import hashlib
 import json
@@ -20,7 +21,7 @@ import shutil
 import subprocess
 import sys
 import time
-from contextlib import ExitStack, asynccontextmanager, suppress
+from contextlib import ExitStack, asynccontextmanager, contextmanager, suppress
 from ctypes import wintypes as win
 from dataclasses import asdict, replace
 from functools import wraps
@@ -145,6 +146,27 @@ def child_env(root, mode):
     return env
 
 
+@contextmanager
+def record_cleanup(errors, description):
+    try:
+        yield
+    except BaseException as error:
+        error.add_note(description)
+        errors.append(error)
+
+
+async def force_exit(proc, name, errors):
+    description = f"{name} PID {proc.pid}"
+    with record_cleanup(errors, f"Kill {description}"):
+        with suppress(ProcessLookupError):
+            proc.kill()
+    with record_cleanup(errors, f"Confirm exit of {description}"):
+        try:
+            await asyncio.wait_for(proc.wait(), 4)
+        except TimeoutError as error:
+            raise RuntimeError(f"{description} did not exit") from error
+
+
 @asynccontextmanager
 async def renderer(root, args, initial):
     root.mkdir()
@@ -156,25 +178,28 @@ async def renderer(root, args, initial):
         desktop_runtime_controls_enabled=True,
     )
     bridge.set_initial_desktop_runtime_controls(CONTROLS)
-    await bridge.start()
     manifest = root / "ephemeral-manifest.json"
-    launch = OverlayLaunchManifest(
-        OVERLAY_CONTRACT_VERSION,
-        "desktop-motion-measure",
-        instance,
-        bridge.url,
-        bridge.session_token,
-        os.getpid(),
-        12000,
-        str(root / "logs"),
-        "WARNING",
-        "en",
-    )
-    proc = None
-    owned = []
+    scratch = root / "isolated"
+    proc = renderer_process = None
+    owned = set()
     stack = ExitStack()
     trace = early_view = early_hwnd = None
+    primary = None
+    shutdown_requested = False
     try:
+        await bridge.start()
+        launch = OverlayLaunchManifest(
+            OVERLAY_CONTRACT_VERSION,
+            "desktop-motion-measure",
+            instance,
+            bridge.url,
+            bridge.session_token,
+            os.getpid(),
+            12000,
+            str(root / "logs"),
+            "WARNING",
+            "en",
+        )
         save_json(manifest, launch.to_dict())
         cmd = [sys.executable, "-m", MODULE, "--config", str(manifest)]
         if args.run == "stages":
@@ -183,13 +208,15 @@ async def renderer(root, args, initial):
             launched = now_ns()
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
-                env=child_env(root / "isolated", args.motion),
+                env=child_env(scratch, args.motion),
                 cwd=root,
                 stdout=log,
                 stderr=subprocess.STDOUT,
             )
+        renderer_process = psutil.Process(proc.pid)
         if args.presentmon or args.run == "visual":
-            early_view = await wait_for_view(proc.pid)
+            early_view = await wait_for_view(renderer_process)
+            owned.add(early_view)
             if args.presentmon:
                 trace = await start_trace(root, args.presentmon, early_view.pid)
             else:
@@ -206,7 +233,9 @@ async def renderer(root, args, initial):
                 if event["type"] == "overlay_ready":
                     break
         ready = now_ns()
-        endpoint = find_window(psutil.Process(proc.pid).children(recursive=True))
+        children = renderer_process.children(recursive=True)
+        owned.update(children)
+        endpoint = find_window(children)
         if endpoint is None:
             raise RuntimeError("renderer signaled ready without an owned visible Flet HWND")
         view, hwnd, bounds = endpoint
@@ -216,7 +245,6 @@ async def renderer(root, args, initial):
             raise RuntimeError("capture target differs from the ready window")
         locked = await lock_window(bridge)
         parent = view.parent()
-        owned = [view]
         exe = Path(view.exe())
         with exe.open("rb") as file:
             exe_digest = hashlib.file_digest(file, "sha256").hexdigest()
@@ -238,48 +266,63 @@ async def renderer(root, args, initial):
         )
         manifest.unlink()
         yield bridge, parent, view, hwnd
+        shutdown_requested = True
         await bridge.broadcast_shutdown()
         if await asyncio.wait_for(proc.wait(), 6):
             raise RuntimeError(f"renderer exit {proc.returncode}; inspect renderer.log")
         _, alive = await asyncio.to_thread(psutil.wait_procs, owned, timeout=3)
         if alive:
             raise RuntimeError(f"owned view did not exit: {[p.pid for p in alive]}")
+        owned.clear()
         save_json(root / "shutdown.json", {"exit_code": proc.returncode, "view_exited": True})
         if trace is not None:
-            await finish_trace(root, trace)
-            trace = None
+            await finish_trace(root, trace, view.pid)
+    except BaseException as error:
+        primary = error
+        raise
     finally:
-        manifest.unlink(missing_ok=True)
+        errors = []
         if proc is not None and proc.returncode is None:
-            with suppress(psutil.NoSuchProcess):
-                owned = psutil.Process(proc.pid).children(recursive=True)
-            await bridge.broadcast_shutdown()
-            try:
-                await asyncio.wait_for(proc.wait(), 4)
-            except TimeoutError:
-                with suppress(ProcessLookupError):
-                    proc.kill()
-                await proc.wait()
-        await bridge.stop()
+            if renderer_process is not None:
+                with record_cleanup(errors, "Find remaining owned descendants"):
+                    with suppress(psutil.NoSuchProcess):
+                        owned.update(renderer_process.children(recursive=True))
+            if not shutdown_requested:
+                with record_cleanup(errors, "Request renderer shutdown"):
+                    await bridge.broadcast_shutdown()
+                with record_cleanup(errors, "Wait for orderly renderer shutdown"):
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(proc.wait(), 4)
+            if proc.returncode is None:
+                await force_exit(proc, "Renderer", errors)
         for child in owned:
-            with suppress(psutil.NoSuchProcess):
-                child.kill()
+            with record_cleanup(errors, f"Kill owned descendant PID {child.pid}"):
+                with suppress(psutil.NoSuchProcess):
+                    child.kill()
         if owned:
-            await asyncio.to_thread(psutil.wait_procs, owned, timeout=2)
-        try:
-            if trace is not None and trace.returncode is None:
-                await finish_trace(root, trace)
-        finally:
-            try:
-                stack.close()
-            finally:
-                scratch = root / "isolated"
-                if scratch.exists():
-                    shutil.rmtree(scratch)
+            with record_cleanup(errors, "Confirm exit of owned descendants"):
+                _, alive = await asyncio.to_thread(psutil.wait_procs, owned, timeout=2)
+                if alive:
+                    raise RuntimeError(f"owned descendants did not exit: {[p.pid for p in alive]}")
+        with record_cleanup(errors, "Stop overlay bridge"):
+            await bridge.stop()
+        if trace is not None and trace.returncode is None:
+            await force_exit(trace, "PresentMon", errors)
+        with record_cleanup(errors, "Close Windows Graphics Capture"):
+            stack.close()
+        with record_cleanup(errors, "Delete ephemeral manifest"):
+            manifest.unlink(missing_ok=True)
+        with record_cleanup(errors, "Delete scratch profile"):
+            if scratch.exists():
+                shutil.rmtree(scratch)
+        if errors:
+            if primary is None:
+                raise BaseExceptionGroup("Desktop probe cleanup failed", errors)
+            for error in errors:
+                primary.add_note(f"Cleanup failed ({error.__notes__[-1]}): {error!r}")
 
 
-async def wait_for_view(renderer_pid):
-    renderer_process = psutil.Process(renderer_pid)
+async def wait_for_view(renderer_process):
     async with asyncio.timeout(12):
         while True:
             for child in renderer_process.children(recursive=True):
@@ -407,17 +450,17 @@ async def start_trace(root, exe, pid):
         )
 
 
-async def finish_trace(root, trace):
-    try:
-        status = await asyncio.wait_for(trace.wait(), 27)
-    except TimeoutError:
-        trace.terminate()
-        await trace.wait()
-        raise
-    if status or not (root / "presents.csv").is_file():
-        raise RuntimeError(
-            f"PresentMon did not capture owned PID (exit {status}); inspect presentmon.log"
-        )
+async def finish_trace(root, trace, pid):
+    status = await asyncio.wait_for(trace.wait(), 27)
+    if status:
+        raise RuntimeError(f"PresentMon exited with status {status}; inspect presentmon.log")
+    with suppress(FileNotFoundError):
+        with (root / "presents.csv").open(encoding="utf-8-sig", newline="") as file:
+            if any(row.get("ProcessID") == str(pid) for row in csv.DictReader(file)):
+                return
+    raise RuntimeError(
+        f"PresentMon CSV has no rows for owned Flet PID {pid}; inspect presentmon.log"
+    )
 
 
 async def play(root, args, bridge, parent, view, initial):

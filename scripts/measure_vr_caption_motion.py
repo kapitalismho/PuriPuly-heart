@@ -6,6 +6,8 @@ and the authorized workload separately. Output is JSON; no image readback, launc
 of SteamVR/VRChat, or changes to settings. HMD state is not physical observation.
 Native stage timings are read after child exit and matched by scene revision, not
 by compositor frame or wall-clock window.
+A separate post-input health check and owned shutdown receipt gate completion.
+The health check samples the owner; it does not prove continuous quiescence.
 """
 
 from __future__ import annotations
@@ -37,6 +39,9 @@ from puripuly_heart.core.overlay.protocol import (
 )
 
 WINDOW_SECONDS = 0.250
+FINAL_SETTLE_SECONDS = {"normal": 0.250, "compatibility": 0.550}
+SETTLEMENT_TIMEOUT_SECONDS = 4
+OPENVR_UNKNOWN_OVERLAY = 10
 ORIGIN = time.perf_counter()
 TRACE_NAME = "caption-motion-timing.json"
 TRACE_MAX_RECORDS = 512
@@ -46,8 +51,10 @@ TRACE_FAILURE_FIELDS = ("primary_failure_reason", "cleanup_failure_reason")
 TIMED_STAGES = {
     "render_returned": ("success", ("cpu_prepare_us", "cpu_render_us")),
     "readiness_observed": ("ready", ("readiness_us",)),
+    "submission_attempted": ("attempted", ()),
     "submission_returned": ("success", ("submission_return_us",)),
 }
+HANDOFF_STAGES = tuple(TIMED_STAGES)
 
 
 class TrackedPose(ct.Structure):
@@ -330,7 +337,7 @@ def workload():
     ]
 
 
-async def drain_lines(stream):
+async def drain_lines(stream, shutdown_events=None):
     records = []
     async for line in stream:
         text = line.decode(errors="replace").strip()
@@ -352,20 +359,125 @@ async def drain_lines(stream):
         else:
             if isinstance(parsed, dict):
                 records.append((kind, parsed))
+                if (
+                    shutdown_events is not None
+                    and text.startswith("EVENT ")
+                    and parsed.get("type") == "shutdown_complete"
+                ):
+                    shutdown_events.append((time.perf_counter(), parsed))
     return records
 
 
-async def drain_status(bridge, records, ready):
+async def drain_status(bridge, records, ready, status_changed):
     while True:
         event = await bridge.messages.get()
         if event.get("type") in {"overlay_ready", "owner_status", "startup_error", "runtime_error"}:
             records.append((time.perf_counter() - ORIGIN, event))
+            status_changed.set()
         if event.get("type") == "overlay_ready":
             ready.set()
 
 
+async def observe_settlement(bridge, statuses, status_changed, revision, minimum_seconds, index):
+    covered_at = None
+    while True:
+        while index < len(statuses):
+            _, status = statuses[index]
+            index += 1
+            if not (
+                status.get("health_challenge_validated") is True
+                and status.get("classification") == "healthy_idle"
+                and status.get("latest_applied_revision") == revision
+                and status.get("latest_handoff_revision") == revision
+                and status.get("current_covered_handoff") is True
+            ):
+                continue
+            if covered_at is None:
+                covered_at = bridge.clock.now()
+                first_challenge = status["health_challenge_id"]
+            else:
+                observed_seconds = status["health_challenge_issued_at"] - covered_at
+                if observed_seconds >= minimum_seconds:
+                    return {
+                        "final_revision": revision,
+                        "first_cover_challenge_id": first_challenge,
+                        "settled_challenge_id": status["health_challenge_id"],
+                        "minimum_seconds_after_cover": minimum_seconds,
+                        "challenged_seconds_after_cover_observed": observed_seconds,
+                    }
+        status_changed.clear()
+        await status_changed.wait()
+
+
+def parent_shutdown_receipt(shutdown_events, requested_at, instance, generation):
+    if requested_at is not None:
+        for observed_at, event in shutdown_events:
+            if (
+                observed_at >= requested_at
+                and event.get("overlay_instance_id") == instance
+                and event.get("runtime_generation") == generation
+                and event.get("stop_origin") == "parent"
+                and event.get("stop_reason") == "app_requested"
+                and event.get("cleanup_succeeded") is True
+            ):
+                return event
+    return None
+
+
 def nonnegative_int(value):
     return type(value) is int and value >= 0
+
+
+def ordered_handoff_revisions(records):
+    complete = set()
+    pending = None
+    next_stage = 0
+    last_generation = last_attempt = -1
+    preempted = stalled = -1
+    for record in records:
+        stage = record["stage"]
+        if stage not in TIMED_STAGES:
+            continue
+        revision = record["scene_generation"]
+        generation = record.get("render_generation")
+        attempt = record.get("submission_attempt")
+        identity = (revision, generation, attempt)
+        outcome, durations = TIMED_STAGES[stage]
+        if (
+            stage != HANDOFF_STAGES[next_stage]
+            or (pending is not None and identity != pending)
+            or not nonnegative_int(generation)
+            or not nonnegative_int(attempt)
+            or not all(nonnegative_int(record.get(key)) for key in durations)
+        ):
+            return complete, "unordered_or_uncorrelated_handoff"
+        if stage == "render_returned":
+            if generation <= last_generation or attempt <= last_attempt:
+                return complete, "reused_handoff_identity"
+            last_generation, last_attempt = generation, attempt
+        actual = record["outcome"]
+        if stage == "readiness_observed" and actual in {"cancelled", "timed_out"}:
+            if actual == "cancelled":
+                preempted = max(preempted, revision)
+            else:
+                stalled = max(stalled, revision)
+            pending, next_stage = None, 0
+        elif actual != outcome:
+            return complete, "handoff_stage_failed"
+        elif stage == "submission_returned":
+            complete.add(revision)
+            if revision > preempted:
+                preempted = -1
+            if revision >= stalled:
+                stalled = -1
+            pending, next_stage = None, 0
+        else:
+            pending, next_stage = identity, next_stage + 1
+    if pending is not None:
+        return complete, "unfinished_handoff"
+    if preempted >= 0 or stalled >= 0:
+        return complete, "unresolved_readiness_termination"
+    return complete, None
 
 
 def correlate_native_trace(records, windows):
@@ -374,30 +486,11 @@ def correlate_native_trace(records, windows):
         for window in windows
         for revision, _, _ in window["inputs"]
     }
-    timed_attempts = {}
+    complete_revisions, issue = ordered_handoff_revisions(records)
     for record in records:
-        stage = record["stage"]
-        if stage != "submission_attempted" and stage not in TIMED_STAGES:
-            continue
         revision = record["scene_generation"]
-        if revision in by_revision:
+        if record["stage"] in TIMED_STAGES and revision in by_revision:
             by_revision[revision]["record_sequences"].append(record["sequence"])
-        if stage in TIMED_STAGES:
-            outcome, durations = TIMED_STAGES[stage]
-            attempt = record.get("submission_attempt")
-            generation = record.get("render_generation")
-            if (
-                nonnegative_int(attempt)
-                and nonnegative_int(generation)
-                and record["outcome"] == outcome
-                and all(nonnegative_int(record.get(key)) for key in durations)
-            ):
-                timed_attempts.setdefault((revision, attempt, generation), set()).add(stage)
-    complete_revisions = {
-        revision
-        for (revision, _, _), stages in timed_attempts.items()
-        if len(stages) == len(TIMED_STAGES)
-    }
     for revision, correlation in by_revision.items():
         correlation["has_complete_handoff_timing"] = revision in complete_revisions
     missing = [
@@ -405,10 +498,10 @@ def correlate_native_trace(records, windows):
         for window in windows
         if window["inputs"] and window["inputs"][-1][0] not in complete_revisions
     ]
-    return list(by_revision.values()), missing
+    return list(by_revision.values()), missing, issue
 
 
-def read_native_trace(log_dir, reached_ready, exit_code, windows):
+def read_native_trace(log_dir, reached_ready, exit_code, windows, *, probe_completed=False):
     unavailable = {"status": "incomplete" if reached_ready else "init_failed", "records": []}
     try:
         with (log_dir / TRACE_NAME).open("rb") as file:
@@ -447,7 +540,7 @@ def read_native_trace(log_dir, reached_ready, exit_code, windows):
         for record in records
     ):
         return {**unavailable, "reason": "invalid_record"}
-    by_revision, missing = correlate_native_trace(records, windows)
+    by_revision, missing, handoff_issue = correlate_native_trace(records, windows)
     payload["input_revision_correlations"] = by_revision
     payload["final_input_revisions_without_complete_handoff_timing"] = missing
     if not reached_ready:
@@ -462,8 +555,12 @@ def read_native_trace(log_dir, reached_ready, exit_code, windows):
         or any(payload[key] is not None for key in TRACE_FAILURE_FIELDS)
     ):
         payload.update(status="incomplete", reason="owner_or_process_did_not_finish_cleanly")
+    elif handoff_issue is not None:
+        payload.update(status="incomplete", reason=handoff_issue)
     elif not records or not windows or missing:
         payload.update(status="incomplete", reason="missing_handoff_timing")
+    elif not probe_completed:
+        payload.update(status="incomplete", reason="missing_probe_completion_evidence")
     else:
         payload["status"] = "complete"
     return payload
@@ -488,10 +585,13 @@ async def run(vr, executable, version, mode, motion):
     failure = None
     trace = {"status": "not_started", "records": []}
     reached_ready = False
+    settlement = shutdown_requested_at = shutdown_receipt = after_exit_overlay = None
+    shutdown_events = []
     with tempfile.TemporaryDirectory(prefix="caption-motion-") as root:
         await bridge.start()
         ready = asyncio.Event()
-        status_task = asyncio.create_task(drain_status(bridge, statuses, ready))
+        status_changed = asyncio.Event()
+        status_task = asyncio.create_task(drain_status(bridge, statuses, ready, status_changed))
         child = None
         try:
             manifest = OverlayLaunchManifest(
@@ -518,7 +618,7 @@ async def run(vr, executable, version, mode, motion):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout = asyncio.create_task(drain_lines(child.stdout))
+            stdout = asyncio.create_task(drain_lines(child.stdout, shutdown_events))
             stderr = asyncio.create_task(drain_lines(child.stderr))
             exited = asyncio.create_task(child.wait())
             readiness = asyncio.create_task(ready.wait())
@@ -563,6 +663,31 @@ async def run(vr, executable, version, mode, motion):
                     )
                     if exited.done():
                         raise RuntimeError("owned production child exited during replay")
+            settling = asyncio.create_task(
+                observe_settlement(
+                    bridge,
+                    statuses,
+                    status_changed,
+                    revision,
+                    FINAL_SETTLE_SECONDS[mode],
+                    len(statuses),
+                )
+            )
+            try:
+                await asyncio.wait(
+                    (settling, exited),
+                    timeout=SETTLEMENT_TIMEOUT_SECONDS,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if exited.done():
+                    raise RuntimeError("owned production child exited before final settlement")
+                if not settling.done():
+                    raise RuntimeError("final revision settlement was not observed")
+                settlement = settling.result()
+            finally:
+                settling.cancel()
+                await asyncio.gather(settling, return_exceptions=True)
+            shutdown_requested_at = time.perf_counter()
             await bridge.broadcast_shutdown()
             await asyncio.wait_for(asyncio.shield(exited), timeout=3)
             if child.returncode:
@@ -575,6 +700,10 @@ async def run(vr, executable, version, mode, motion):
                     child.kill()
                     await child.wait()
                 child_records = (await stdout) + (await stderr)
+                shutdown_receipt = parent_shutdown_receipt(
+                    shutdown_events, shutdown_requested_at, instance, bridge.runtime_generation
+                )
+                after_exit_overlay = vr.overlay_state(instance, child.pid)
                 reached_ready = ready.is_set() or any(
                     kind == "lifecycle"
                     and record.get("type") == "overlay_ready"
@@ -582,7 +711,16 @@ async def run(vr, executable, version, mode, motion):
                     for kind, record in child_records
                 )
                 trace = read_native_trace(
-                    Path(manifest.log_dir), reached_ready, child.returncode, windows
+                    Path(manifest.log_dir),
+                    reached_ready,
+                    child.returncode,
+                    windows,
+                    probe_completed=(
+                        failure is None
+                        and settlement is not None
+                        and shutdown_receipt is not None
+                        and after_exit_overlay.get("lookup_error") == OPENVR_UNKNOWN_OVERLAY
+                    ),
                 )
             else:
                 child_records = []
@@ -602,7 +740,10 @@ async def run(vr, executable, version, mode, motion):
         "child_events": child_records,
         "owner_status": statuses,
         "bridge_receipts": [(r.scene_revision, r.outcome) for r in bridge.delivery_receipts],
-        "after_exit_overlay": vr.overlay_state(instance, child.pid) if child is not None else None,
+        "after_exit_overlay": after_exit_overlay,
+        "final_settlement": settlement,
+        "parent_shutdown_requested": shutdown_requested_at is not None,
+        "parent_shutdown_complete": shutdown_receipt,
     }
 
 
