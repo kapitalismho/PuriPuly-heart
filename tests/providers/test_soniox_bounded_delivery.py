@@ -907,16 +907,16 @@ async def transport_failure_scenario(operation, *, cancel=None, channel="peer"):
                 now_monotonic_s=100.2,
             )
             work = asyncio.create_task(engine.handle_owned_vad_event(end))
-        elif operation == "keepalive":
+        elif operation == "ping":
             session.keepalive_interval_s = 0.01
-            session._last_send_at = None
-            session._keepalive_task = asyncio.create_task(session._keepalive_loop())
+            session._reconnect_ready.set()
+            session._keepalive_task = asyncio.create_task(session._ping_loop())
         else:
             await session.send_audio(b"controlled transport write")
         await wait_until(lambda: session._failure_terminal is not None)
         captured = session._failure_terminal
         expected_reason = (
-            "soniox_keepalive_failed" if operation == "keepalive" else "soniox_write_failed"
+            "soniox_keepalive_failed" if operation == "ping" else "soniox_write_failed"
         )
         assert captured.text.strip() == expected
         assert captured.failure_reason == expected_reason
@@ -1039,7 +1039,7 @@ async def transport_failure_scenario(operation, *, cancel=None, channel="peer"):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["send", "seal", "keepalive"])
+@pytest.mark.parametrize("operation", ["send", "seal", "ping"])
 @pytest.mark.parametrize("channel", ["self", "peer"])
 async def test_transport_failure_under_both_queue_pressure_conserves_entire_parsed_prefix(
     operation,
@@ -1192,7 +1192,7 @@ async def fin_failure_race_scenario(winner, *, cancel=None):
     original_capacity = STTProviderEventBuffer.wait_for_capacity
     ending = successor_ending = None
     engine = None
-    original_error = OSError("controlled final race keepalive failure")
+    original_error = OSError("controlled final race ping failure")
 
     async def gated_events(session):
         if session is sessions[0]:
@@ -1252,8 +1252,8 @@ async def fin_failure_race_scenario(winner, *, cancel=None):
                 assert session._scoped_provenance[-1].barrier == "manual_finalize"
             socket.send = fail_send
             session.keepalive_interval_s = 0.01
-            session._last_send_at = None
-            session._keepalive_task = asyncio.create_task(session._keepalive_loop())
+            session._reconnect_ready.set()
+            session._keepalive_task = asyncio.create_task(session._ping_loop())
             await wait_until(lambda: session._failure_terminal is not None)
             assert not session._keepalive_task.done()
             assert session._event_projection.scoped_event_depth == 512

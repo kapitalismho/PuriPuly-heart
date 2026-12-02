@@ -476,13 +476,18 @@ async def test_soniox_documented_unkeyed_tokens_reuse_epoch_and_detect_idle_ambi
     assert ws.closed is True
 
     ambiguous, ambiguous_ws = _soniox_session()
-    ambiguous_ws.push(json.dumps({"tokens": [{"text": "<fin>", "is_final": True}]}))
-    ended = await _next(ambiguous)
-    assert isinstance(ended, STTProviderEpochEnded)
-    assert ended.reason == "soniox_protocol_ambiguity"
-    with pytest.raises(RuntimeError, match="epoch is retired"):
-        await ambiguous.begin_turn(_request("soniox"))
-    await ambiguous.close()
+    try:
+        ambiguous_ws.push(json.dumps({"tokens": [{"text": "<fin>", "is_final": True}]}))
+        ended = await _next(ambiguous)
+        assert isinstance(ended, STTProviderEpochEnded)
+        assert ended.reason == "soniox_protocol_ambiguity"
+        assert not ended.orderly
+        assert not ended.failure_retryable
+        with pytest.raises(RuntimeError):
+            await ambiguous.begin_turn(_request("soniox"))
+    finally:
+        await ambiguous.close()
+    assert ambiguous_ws.closed
 
 
 @pytest.mark.asyncio
