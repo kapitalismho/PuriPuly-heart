@@ -27,6 +27,7 @@ from puripuly_heart.app.ports.settings_view import (
     CustomSttEndpointEdit,
     CustomSttExtraEdit,
     CustomSttModelEdit,
+    CustomSttRealtimeProfileEdit,
     CustomVocabularySettingsIntent,
     DesktopAudioOutputSettingsIntent,
     DesktopOverlayBackgroundAlphaIntent,
@@ -83,6 +84,7 @@ from puripuly_heart.app.services.translation_probe import (
     translation_probe_direction,
 )
 from puripuly_heart.config.provider_values import (
+    CUSTOM_STT_REALTIME_PROFILES,
     QwenRegion,
     STTProviderName,
     normalize_stt_provider,
@@ -302,6 +304,7 @@ PROVIDER_EDITS = {
     "stt.custom.endpoint": CustomSttEndpointEdit,
     "stt.custom.model": CustomSttModelEdit,
     "stt.custom.extra_json": CustomSttExtraEdit,
+    "stt.custom.realtime_profile": CustomSttRealtimeProfileEdit,
     "stt.elevenlabs_scribe.enable_speaker_diarization": ScribeSpeakerDiarizationEdit,
     "stt.soniox.enable_speaker_diarization": SonioxSpeakerDiarizationEdit,
     "prompts.system_prompt_override": SystemPromptEdit,
@@ -1225,6 +1228,7 @@ class ApplicationControlOwner:
             "stt.provider": [item.value for item in STTProviderName],
             "peer_stt.provider": [item.value for item in STTProviderName],
             "stt.cloud_free_tier_providers": [item.value for item in CLOUD_FREE_TIER_STT_PROVIDERS],
+            "stt.custom.realtime_profile": list(CUSTOM_STT_REALTIME_PROFILES),
             "translation.model": [item.value for item in TranslationModel],
             "translation.connection": {
                 model.value: [
@@ -3946,6 +3950,8 @@ def _validate_settings_field(
     elif name == "stt.cloud_free_tier_providers":
         allowed = {item.value for item in CLOUD_FREE_TIER_STT_PROVIDERS}
         valid = bool(value) and len(value) == len(set(value)) and set(value) <= allowed
+    elif name == "stt.custom.realtime_profile":
+        valid = value in CUSTOM_STT_REALTIME_PROFILES
     elif name == "translation.model":
         valid = value in {item.value for item in TranslationModel}
     elif name == "translation.connection":

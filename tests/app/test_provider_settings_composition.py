@@ -183,3 +183,44 @@ async def test_shared_speaker_recognition_survives_overlapping_apply_and_provide
     reopened, *_ = settings_view_surface_snapshots(loaded.settings)
     assert reopened.scribe_speaker_diarization_enabled is False
     assert reopened.soniox_speaker_diarization_enabled is False
+
+
+async def test_custom_realtime_gui_profile_draft_is_committed_with_endpoint_and_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(SettingsView, "_load_secrets", lambda self, *args: None)
+    monkeypatch.setattr(SettingsView, "update", lambda self: None)
+    view = SettingsView()
+    presentation = FletUiPresentationAdapter(
+        SimpleNamespace(debug_ui_preview=False, view_settings=view)
+    )
+    path = tmp_path / "settings.json"
+    app = compose_application_runtime(presentation=presentation, config_path=path)
+    base = AppSettingsVNext()
+    initial = replace(
+        base,
+        intent=replace(base.intent, stt=replace(base.intent.stt, provider="custom_realtime")),
+    )
+    assert save_vnext_settings(path, initial).ok
+    app._settings.settings.canonical = initial
+    provider, general, prompt, overlay = settings_view_surface_snapshots(initial)
+    presentation.render_settings(
+        provider=provider, general=general, prompt=prompt, overlay=overlay, config_path=path
+    )
+    view._custom_stt_endpoint.value = "ws://127.0.0.1:8000/v1"
+    view._on_custom_stt_endpoint_change_end(None)
+    view._custom_stt_model.value = "gpt-live-transcribe"
+    view._on_custom_stt_model_change_end(None)
+    view._on_custom_stt_profile_selected("official")
+    intent = view.build_provider_apply_settings()
+    assert intent is not None
+    applied = await app.apply_settings_change(intent)
+    assert applied.saved
+    reloaded = load_vnext_settings(path).settings
+    assert reloaded is not None
+    assert reloaded.intent.stt.custom == replace(
+        initial.intent.stt.custom,
+        endpoint="ws://127.0.0.1:8000/v1",
+        model="gpt-live-transcribe",
+        realtime_profile="official",
+    )

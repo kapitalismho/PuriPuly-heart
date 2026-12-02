@@ -21,6 +21,7 @@ from puripuly_heart.app.ports.settings_view import (
     CustomSttEndpointEdit,
     CustomSttExtraEdit,
     CustomSttModelEdit,
+    CustomSttRealtimeProfileEdit,
     CustomVocabularySettingsIntent,
     DesktopAudioOutputSettingsIntent,
     DesktopOverlayBackgroundAlphaIntent,
@@ -275,6 +276,7 @@ def settings_view_surface_snapshots(
         ),
         custom_stt_mode=intent.stt.custom.mode,
         custom_stt_compatibility=intent.stt.custom.compatibility,
+        custom_stt_realtime_profile=intent.stt.custom.realtime_profile,
         custom_stt_endpoint=intent.stt.custom.endpoint,
         custom_stt_model=intent.stt.custom.model,
         custom_stt_extra_json=json.dumps(
@@ -857,6 +859,14 @@ def materialize_provider_apply_intent(
                         updated.intent.stt.custom,
                         extra=json.loads(edit.extra_json),
                     ),
+                ),
+            )
+        elif isinstance(edit, CustomSttRealtimeProfileEdit):
+            updated = _with_intent(
+                updated,
+                stt=replace(
+                    updated.intent.stt,
+                    custom=replace(updated.intent.stt.custom, realtime_profile=edit.profile),
                 ),
             )
         elif isinstance(edit, SystemPromptEdit):

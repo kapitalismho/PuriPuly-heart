@@ -24,6 +24,8 @@ from puripuly_heart.config.llm_profiles import (
     openrouter_alias_for_fields,
 )
 from puripuly_heart.config.provider_values import (
+    CUSTOM_STT_REALTIME_LEGACY,
+    CUSTOM_STT_REALTIME_PROFILES,
     ELEVENLABS_SCRIBE_STT_MODEL,
     normalize_stt_provider,
 )
@@ -753,6 +755,7 @@ class STTRuntimeIntent:
     custom_stt_endpoint: str = ""
     custom_stt_model: str = ""
     custom_stt_extra: Mapping[str, ResolvedOptionValue] = field(default_factory=_empty_options)
+    custom_stt_realtime_profile: str = CUSTOM_STT_REALTIME_LEGACY
     rolling_members: tuple[str, ...] = (STT_PROVIDER_GEMINI_TRANSCRIBE,)
 
     def __post_init__(self) -> None:
@@ -1381,6 +1384,10 @@ def resolve_stt_config(intent: STTRuntimeIntent) -> ResolvedSTTConfig:
             "compatibility": compatibility,
             "extra": _freeze_option_mapping(cast(Mapping[str, object], intent.custom_stt_extra)),
         }
+        if mode == "realtime":
+            if intent.custom_stt_realtime_profile not in CUSTOM_STT_REALTIME_PROFILES:
+                raise ValueError("Unsupported Custom Realtime profile")
+            provider_options["realtime_profile"] = intent.custom_stt_realtime_profile
 
     return ResolvedSTTConfig(
         channel=cast(str, intent.channel),

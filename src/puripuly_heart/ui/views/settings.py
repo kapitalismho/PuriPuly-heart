@@ -36,6 +36,7 @@ from puripuly_heart.app.ports.settings_view import (
     CustomSttEndpointEdit,
     CustomSttExtraEdit,
     CustomSttModelEdit,
+    CustomSttRealtimeProfileEdit,
     CustomVocabularySettingsIntent,
     DesktopAudioOutputSettingsIntent,
     DesktopOverlayBackgroundAlphaIntent,
@@ -105,6 +106,7 @@ from puripuly_heart.config.overlay_calibration import (
 from puripuly_heart.config.prompts import load_prompt_for_provider
 from puripuly_heart.config.provider_values import (
     CLOUD_FREE_TIER_STT_PROVIDERS,
+    CUSTOM_STT_REALTIME_PROFILES,
     LOCAL_LLM_RESERVED_EXTRA_BODY_KEYS,
     LOCAL_LLM_SENSITIVE_EXTRA_BODY_KEYS,
     MAX_CUSTOM_VOCAB_TERMS,
@@ -229,6 +231,7 @@ _DRAFT_PROVIDER_FIELDS: dict[type, str] = {
     CustomSttEndpointEdit: "custom_stt_endpoint",
     CustomSttModelEdit: "custom_stt_model",
     CustomSttExtraEdit: "custom_stt_extra_json",
+    CustomSttRealtimeProfileEdit: "custom_stt_realtime_profile",
     TranslationSelectionEdit: "translation",
 }
 _DRAFT_TRANSLATION_FIELDS: dict[type, str] = {
@@ -2415,6 +2418,11 @@ class SettingsView(ft.Column):
             weight=ft.FontWeight.BOLD,
             color=COLOR_SECONDARY,
         )
+        self._custom_stt_profile_btn = _make_text_button(
+            t("settings.custom_stt.realtime_profile"),
+            on_click=self._on_custom_stt_profile_click,
+            visible=False,
+        )
         self._custom_stt_endpoint = ft.TextField(
             label=t("settings.custom_stt.endpoint"),
             value="",
@@ -2484,6 +2492,7 @@ class SettingsView(ft.Column):
                 [
                     self._custom_stt_connection_title,
                     ft.Container(height=4),
+                    self._custom_stt_profile_btn,
                     self._custom_stt_endpoint,
                     self._custom_stt_model,
                     self._custom_stt_extra,
@@ -5790,6 +5799,12 @@ class SettingsView(ft.Column):
         current = settings or self._build_settings_with_provider_draft()
         if current is None:
             return
+        self._custom_stt_profile_btn.visible = any(
+            display_stt_provider(provider, custom_mode=current.custom_stt_mode)
+            is STTProviderName.CUSTOM_REALTIME
+            for provider in (current.stt_provider, self._effective_peer_stt_provider(current))
+        )
+        self._sync_custom_stt_profile_label(current.custom_stt_realtime_profile)
         self._custom_stt_endpoint.value = current.custom_stt_endpoint
         self._custom_stt_endpoint.error = None
         self._custom_stt_model.value = current.custom_stt_model
@@ -5797,6 +5812,40 @@ class SettingsView(ft.Column):
         self._clear_custom_stt_extra_error()
         if is_control_mounted(self):
             _update_control_if_mounted(self._custom_stt_connection_card)
+
+    def _sync_custom_stt_profile_label(self, profile: str) -> None:
+        title = t("settings.custom_stt.realtime_profile")
+        label = t(f"settings.custom_stt.realtime_profile.{profile}")
+        _set_text_button_label(self._custom_stt_profile_btn, f"{title}: {label}")
+
+    def _on_custom_stt_profile_click(self, _e) -> None:
+        if not is_control_mounted(self):
+            return
+        current = self._build_settings_with_provider_draft()
+        if current is None:
+            return
+        title = "settings.custom_stt.realtime_profile"
+        SettingsModal(
+            self.page,
+            t(title),
+            [
+                OptionItem(value=profile, label=t(f"{title}.{profile}"))
+                for profile in CUSTOM_STT_REALTIME_PROFILES
+            ],
+            self._on_custom_stt_profile_selected,
+            show_description=False,
+        ).open(current.custom_stt_realtime_profile)
+
+    def _on_custom_stt_profile_selected(self, profile: str) -> None:
+        current = self._build_settings_with_provider_draft()
+        if current is None or current.custom_stt_realtime_profile == profile:
+            return
+        draft = self._ensure_provider_settings_draft()
+        self._provider_draft = replace(draft, custom_stt_realtime_profile=profile)
+        self._record_provider_edit(CustomSttRealtimeProfileEdit(profile))
+        self.has_provider_changes = True
+        self._sync_custom_stt_profile_label(profile)
+        _update_control_if_mounted(self._custom_stt_profile_btn)
 
     def _on_custom_stt_field_change(self, e) -> None:
         _ = e
