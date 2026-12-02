@@ -18,7 +18,7 @@
       "name": "hf_mirror",
       "repo_id": "17slever17/granite-speech-5.0-470m-turboctc-multilingual-GGUF",
       "revision": "62f64d9d5ad35989b06caf199cafe7155944a22b",
-      "download_url_template": "https://hf-mirror.net/17slever17/granite-speech-5.0-470m-turboctc-multilingual-GGUF/resolve/62f64d9d5ad35989b06caf199cafe7155944a22b/{path}"
+      "download_url_template": "https://hf-mirror.com/17slever17/granite-speech-5.0-470m-turboctc-multilingual-GGUF/resolve/62f64d9d5ad35989b06caf199cafe7155944a22b/{path}"
     }
   },
   "files": [

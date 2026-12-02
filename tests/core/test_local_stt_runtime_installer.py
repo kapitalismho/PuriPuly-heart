@@ -874,7 +874,7 @@ class _MirrorDownloader:
 
     async def download(self, request, **kwargs):
         self.requests.append(request)
-        assert request.endpoint == "https://hf-mirror.net"
+        assert request.endpoint == "https://hf-mirror.com"
         assert request.repo_id == "example/repo"
         assert request.revision == "hf-rev-1"
         async with httpx.AsyncClient(trust_env=False) as client:
@@ -965,7 +965,7 @@ async def test_http_mirror_corruption_falls_back_to_verified_huggingface_assets(
                 name="hf_mirror",
                 revision="hf-rev-1",
                 repo_id="example/repo",
-                download_url_template="https://hf-mirror.net/example/repo/resolve/hf-rev-1/{path}",
+                download_url_template="https://hf-mirror.com/example/repo/resolve/hf-rev-1/{path}",
             ),
         },
     )

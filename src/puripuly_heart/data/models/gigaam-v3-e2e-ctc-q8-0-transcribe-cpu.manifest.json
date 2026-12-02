@@ -18,7 +18,7 @@
       "name": "hf_mirror",
       "repo_id": "handy-computer/gigaam-v3-e2e-ctc-gguf",
       "revision": "59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b",
-      "download_url_template": "https://hf-mirror.net/handy-computer/gigaam-v3-e2e-ctc-gguf/resolve/59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b/{path}"
+      "download_url_template": "https://hf-mirror.com/handy-computer/gigaam-v3-e2e-ctc-gguf/resolve/59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b/{path}"
     }
   },
   "files": [

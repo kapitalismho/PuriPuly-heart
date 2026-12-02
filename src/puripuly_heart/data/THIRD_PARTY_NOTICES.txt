@@ -315,7 +315,7 @@ fine-tuned. PuriPuly downloads the selected e2e-CTC export unchanged and uses
 the existing transcribe.cpp runtime pin recorded above.
 
 Both Q8_0 assets use weight quantization, not all-INT8 execution. Both have
-byte-identical alternate downloads through hf-mirror.net using their pinned
+byte-identical alternate downloads through hf-mirror.com using their pinned
 repository paths and unchanged size/SHA-256 integrity contracts.
 
 ----
@@ -343,7 +343,7 @@ these selected exports.
 
 The selected GGUF weights are not embedded in the installer. Setup downloads
 the required five-model CPU catalog; the app also supports managed repair or
-reinstall. The existing hf-mirror.net source uses the same pinned paths, file
+reinstall. The existing hf-mirror.com source uses the same pinned paths, file
 sizes and SHA-256 integrity contracts as the primary Hugging Face source.
 
 ----
@@ -351,7 +351,7 @@ sizes and SHA-256 integrity contracts as the primary Hugging Face source.
 Qwen3-ASR-1.7B GGUF model asset (optional GPU download)
 Official upstream source: https://huggingface.co/Qwen/Qwen3-ASR-1.7B
 Manifest mirror source used by the app: https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf
-Additional HTTPS distribution mirror: https://hf-mirror.net/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/92282af1610a2db19d66f2bef1e260f5deca782d/Qwen3-ASR-1.7B-Q6_K.gguf
+Additional HTTPS distribution mirror: https://hf-mirror.com/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/92282af1610a2db19d66f2bef1e260f5deca782d/Qwen3-ASR-1.7B-Q6_K.gguf
 License: Apache-2.0
 
 The local GPU Qwen ASR GGUF model is not committed directly to this repository. The app manifest identifies the pinned downloadable GGUF asset for GPU-based local ASR setup. The GGUF mirror is the official transcribe.cpp port of Qwen3-ASR-1.7B and its model card inherits Apache-2.0 from the upstream Qwen model (see https://github.com/handy-computer/transcribe.cpp/blob/main/docs/models/qwen3-asr-1.7b.md).
@@ -361,7 +361,7 @@ The local GPU Qwen ASR GGUF model is not committed directly to this repository. 
 NVIDIA Parakeet Japanese CTC model assets
 Official upstream source: https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja
 Manifest mirror source used by the app: https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8
-Additional HTTPS distribution mirror: https://hf-mirror.net/ . The application and Setup use the original pinned repository revisions and unchanged file size/SHA-256 contracts through this endpoint. Mirror downloads use direct HTTPS rather than the Hugging Face SDK.
+Additional HTTPS distribution mirror: https://hf-mirror.com/ . The application and Setup use the original pinned repository revisions and unchanged file size/SHA-256 contracts through this endpoint. Mirror downloads use direct HTTPS rather than the Hugging Face SDK.
 License: CC-BY-4.0
 
 The Japanese Parakeet CTC CPU path retains its pinned downloadable ONNX assets and CC BY 4.0 attribution to NVIDIA. Retired multilingual CPU bundles are no longer installed or used as fallbacks.

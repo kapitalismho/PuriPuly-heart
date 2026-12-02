@@ -173,6 +173,7 @@ from puripuly_heart.ui.i18n import (
     provider_label,
     t,
 )
+from puripuly_heart.ui.motion import PRESS, bounce
 from puripuly_heart.ui.overlay_peer_contract import OverlayPeerConsumerContract
 from puripuly_heart.ui.settings.contract import (
     SettingsApiSurfaceSlots,
@@ -775,13 +776,17 @@ class SettingsView(ft.Column):
         value: ft.Control,
         extra_controls: tuple[ft.Control, ...] = (),
         height: float | int | None = SettingsUnitCard.DEFAULT_HEIGHT,
+        bounce_on_press: bool = False,
     ) -> SettingsUnitCard:
-        return SettingsUnitCard(
+        card = SettingsUnitCard(
             title=title,
             value=value,
             extra_controls=extra_controls,
             height=height,
         )
+        if bounce_on_press:
+            self._bounce_card_on_press(card, value)
+        return card
 
     def _wrap_empty_unit_card(
         self,
@@ -790,6 +795,23 @@ class SettingsView(ft.Column):
     ) -> SharedCardWrapper:
         card = self._wrap_card(ft.Container(expand=True), expand=True, height=height)
         card.ignore_interactions = True
+        return card
+
+    @staticmethod
+    def _bounce_card_on_press(card: SharedCardWrapper, *triggers: ft.Control) -> SharedCardWrapper:
+        """Make cards whose taps act in place (no modal) spring like the power buttons."""
+        card.scale = 1.0
+        card.animate_scale = PRESS
+
+        def _wire(trigger: ft.Control) -> None:
+            def _on_tap_down(_event: object) -> None:
+                if not trigger.disabled:
+                    bounce(card)
+
+            trigger.on_tap_down = _on_tap_down
+
+        for trigger in triggers:
+            _wire(trigger)
         return card
 
     # --- Clickable Text Builders ---
@@ -1470,6 +1492,7 @@ class SettingsView(ft.Column):
         clipboard_auto_translate_card = self._wrap_unit_card(
             title=self._clipboard_auto_translate_title,
             value=self._clipboard_auto_translate_text,
+            bounce_on_press=True,
         )
 
         self._telemetry_enabled_text = self._build_clickable_text(
@@ -1485,6 +1508,7 @@ class SettingsView(ft.Column):
         self._telemetry_enabled_card = self._wrap_unit_card(
             title=self._telemetry_enabled_title,
             value=self._telemetry_enabled_text,
+            bounce_on_press=True,
         )
 
         self._activation_notice_title = ft.Text(
@@ -1501,6 +1525,7 @@ class SettingsView(ft.Column):
         self._activation_notice_card = self._wrap_unit_card(
             title=self._activation_notice_title,
             value=self._activation_notice_button,
+            bounce_on_press=True,
         )
 
         self._vrc_mic_text = self._build_clickable_text(
@@ -1516,6 +1541,7 @@ class SettingsView(ft.Column):
         vrc_mic_card = self._wrap_unit_card(
             title=self._vrc_mic_title,
             value=self._vrc_mic_text,
+            bounce_on_press=True,
         )
 
         self._audio_test_text = self._build_clickable_text(
@@ -1770,6 +1796,7 @@ class SettingsView(ft.Column):
         self._overlay_translation_card = self._wrap_unit_card(
             title=self._overlay_translation_title,
             value=self._overlay_translation_button,
+            bounce_on_press=True,
         )
 
         self._overlay_peer_original_title = ft.Text(
@@ -1785,6 +1812,7 @@ class SettingsView(ft.Column):
         self._overlay_peer_original_card = self._wrap_unit_card(
             title=self._overlay_peer_original_title,
             value=self._overlay_peer_original_button,
+            bounce_on_press=True,
         )
 
         self._overlay_target_title = ft.Text(
@@ -1846,10 +1874,14 @@ class SettingsView(ft.Column):
             on_decrease=lambda _e: self._on_overlay_distance_step(-_OVERLAY_OFFSET_STEP),
             on_increase=lambda _e: self._on_overlay_distance_step(_OVERLAY_OFFSET_STEP),
         )
-        self._overlay_distance_card = self._wrap_card(
-            self._overlay_distance_card_content,
-            expand=True,
-            height=SettingsUnitCard.DEFAULT_HEIGHT,
+        self._overlay_distance_card = self._bounce_card_on_press(
+            self._wrap_card(
+                self._overlay_distance_card_content,
+                expand=True,
+                height=SettingsUnitCard.DEFAULT_HEIGHT,
+            ),
+            self._overlay_distance_decrease_button,
+            self._overlay_distance_increase_button,
         )
 
         self._overlay_offset_x_title = ft.Text(
@@ -1878,10 +1910,14 @@ class SettingsView(ft.Column):
             on_decrease=lambda _e: self._on_overlay_offset_x_step(-_OVERLAY_OFFSET_STEP),
             on_increase=lambda _e: self._on_overlay_offset_x_step(_OVERLAY_OFFSET_STEP),
         )
-        self._overlay_offset_x_card = self._wrap_card(
-            self._overlay_offset_x_card_content,
-            expand=True,
-            height=SettingsUnitCard.DEFAULT_HEIGHT,
+        self._overlay_offset_x_card = self._bounce_card_on_press(
+            self._wrap_card(
+                self._overlay_offset_x_card_content,
+                expand=True,
+                height=SettingsUnitCard.DEFAULT_HEIGHT,
+            ),
+            self._overlay_offset_x_decrease_button,
+            self._overlay_offset_x_increase_button,
         )
 
         self._overlay_offset_y_title = ft.Text(
@@ -1910,10 +1946,14 @@ class SettingsView(ft.Column):
             on_decrease=lambda _e: self._on_overlay_offset_y_step(-_OVERLAY_OFFSET_STEP),
             on_increase=lambda _e: self._on_overlay_offset_y_step(_OVERLAY_OFFSET_STEP),
         )
-        self._overlay_offset_y_card = self._wrap_card(
-            self._overlay_offset_y_card_content,
-            expand=True,
-            height=SettingsUnitCard.DEFAULT_HEIGHT,
+        self._overlay_offset_y_card = self._bounce_card_on_press(
+            self._wrap_card(
+                self._overlay_offset_y_card_content,
+                expand=True,
+                height=SettingsUnitCard.DEFAULT_HEIGHT,
+            ),
+            self._overlay_offset_y_decrease_button,
+            self._overlay_offset_y_increase_button,
         )
 
         self._overlay_text_scale_title = ft.Text(
@@ -1946,6 +1986,7 @@ class SettingsView(ft.Column):
         self._overlay_vr_reset_card = self._wrap_unit_card(
             title=self._overlay_vr_reset_title,
             value=self._overlay_vr_reset_button,
+            bounce_on_press=True,
         )
 
         self._overlay_desktop_reset_title = ft.Text(
@@ -1963,6 +2004,7 @@ class SettingsView(ft.Column):
         self._overlay_desktop_reset_card = self._wrap_unit_card(
             title=self._overlay_desktop_reset_title,
             value=self._overlay_desktop_reset_button,
+            bounce_on_press=True,
         )
         self._overlay_reset_title = self._overlay_vr_reset_title
 
@@ -2013,10 +2055,14 @@ class SettingsView(ft.Column):
                 _DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP
             ),
         )
-        self._desktop_overlay_background_alpha_card = self._wrap_card(
-            self._desktop_overlay_background_alpha_card_content,
-            expand=True,
-            height=SettingsUnitCard.DEFAULT_HEIGHT,
+        self._desktop_overlay_background_alpha_card = self._bounce_card_on_press(
+            self._wrap_card(
+                self._desktop_overlay_background_alpha_card_content,
+                expand=True,
+                height=SettingsUnitCard.DEFAULT_HEIGHT,
+            ),
+            self._desktop_overlay_background_alpha_decrease_button,
+            self._desktop_overlay_background_alpha_increase_button,
         )
 
         self._desktop_overlay_lock_title = ft.Text(
@@ -2034,6 +2080,7 @@ class SettingsView(ft.Column):
         self._desktop_overlay_lock_card = self._wrap_unit_card(
             title=self._desktop_overlay_lock_title,
             value=self._desktop_overlay_lock_button,
+            bounce_on_press=True,
         )
 
         self._desktop_overlay_swap_caption_languages_title = ft.Text(
@@ -2049,6 +2096,7 @@ class SettingsView(ft.Column):
         self._desktop_overlay_swap_caption_languages_card = self._wrap_unit_card(
             title=self._desktop_overlay_swap_caption_languages_title,
             value=self._desktop_overlay_swap_caption_languages_button,
+            bounce_on_press=True,
         )
 
         self._desktop_overlay_status_title = ft.Text(
@@ -2165,6 +2213,7 @@ class SettingsView(ft.Column):
         self._speaker_diarization_card = self._wrap_unit_card(
             title=self._speaker_diarization_title,
             value=self._speaker_diarization_text,
+            bounce_on_press=True,
         )
         self._speaker_diarization_text.on_click = None
         self._speaker_diarization_text.on_hover = None
@@ -2602,6 +2651,7 @@ class SettingsView(ft.Column):
             enabled=self._wrap_unit_card(
                 title=self._photo_enabled_title,
                 value=self._photo_enabled_text,
+                bounce_on_press=True,
             ),
             model=self._wrap_unit_card(title=self._photo_model_title, value=self._photo_model_text),
             route=self._wrap_unit_card(title=self._photo_route_title, value=self._photo_route_text),
@@ -2609,6 +2659,7 @@ class SettingsView(ft.Column):
             delete_translated=self._wrap_unit_card(
                 title=self._photo_delete_title,
                 value=self._photo_delete_text,
+                bounce_on_press=True,
             ),
         )
 

@@ -11,6 +11,7 @@ import flet as ft
 from puripuly_heart.ui import motion
 from puripuly_heart.ui.components.language_modal import LanguageModal
 from puripuly_heart.ui.components.power_button import PowerButton
+from puripuly_heart.ui.views.settings import SettingsView
 from tests.helpers.flet_page import DummyPage, attach_dummy_page
 
 
@@ -107,3 +108,44 @@ def test_disabled_power_button_does_not_dip(
     button._on_tap_down(None)
 
     assert button.scale == 1.0
+
+
+@pytest.mark.parametrize(
+    ("card_name", "trigger_name"),
+    [
+        ("_overlay_distance_card", "_overlay_distance_increase_button"),
+        ("_telemetry_enabled_card", "_telemetry_enabled_text"),
+    ],
+)
+def test_in_place_settings_card_springs_back_from_squash_on_press(
+    monkeypatch: pytest.MonkeyPatch, page: LoopPage, card_name: str, trigger_name: str
+) -> None:
+    view = SettingsView()
+    card = getattr(view, card_name)
+    attach_dummy_page(monkeypatch, card, page)
+    monkeypatch.setattr(card, "update", lambda: None)
+
+    assert card.scale == 1.0
+    assert card.animate_scale == motion.PRESS
+
+    getattr(view, trigger_name).on_tap_down(None)
+
+    assert card.scale == motion.BOUNCE_SCALE
+    page.drain()
+    assert card.scale == 1.0
+    assert card.animate_scale == motion.BOUNCE
+
+
+def test_disabled_settings_toggle_card_does_not_squash(
+    monkeypatch: pytest.MonkeyPatch, page: LoopPage
+) -> None:
+    view = SettingsView()
+    card = view._activation_notice_card
+    attach_dummy_page(monkeypatch, card, page)
+    assert view._activation_notice_button.disabled
+
+    view._activation_notice_button.on_tap_down(None)
+
+    page.drain()
+    assert card.scale == 1.0
+    assert card.animate_scale == motion.PRESS

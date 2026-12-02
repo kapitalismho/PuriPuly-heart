@@ -51,7 +51,7 @@ SOURCE_ERRORS = (
 
 @pytest.mark.parametrize("model_id", ASR_IDS)
 @pytest.mark.parametrize("redirect", [False, True])
-async def test_every_asr_mirror_uses_guarded_range_and_preserves_registered_pins(
+async def test_every_asr_mirror_uses_range_redirects_and_preserves_registered_pins(
     tmp_path, monkeypatch, model_id, redirect
 ):
     original = load_local_stt_asset_manifest(model_id)
@@ -67,10 +67,10 @@ async def test_every_asr_mirror_uses_guarded_range_and_preserves_registered_pins
 
     def respond(request):
         requests.append(request)
-        if redirect:
-            if request.url.host == "hf-mirror.net":
-                return httpx.Response(302, headers={"location": "https://huggingface.co/external"})
-            return httpx.Response(200, content=data)
+        if redirect and request.url.host == "hf-mirror.com":
+            return httpx.Response(
+                302, headers={"location": f"https://cdn-lfs.hf-mirror.com{request.url.path}"}
+            )
         return httpx.Response(200, content=data)
 
     def factory(**kwargs):
@@ -96,35 +96,28 @@ async def test_every_asr_mirror_uses_guarded_range_and_preserves_registered_pins
                 client_factory=factory,
             )
 
-    arguments = dict(
+    installed = await installer.ensure_local_stt_installed(
         model_root=tmp_path,
         manifest=manifest,
         preferred_source="hf_mirror",
         huggingface_downloader=PublicDownloader(),
         on_status=updates.append,
     )
-    if redirect:
-        with pytest.raises(installer.LocalSTTRuntimeInstallError) as caught:
-            await installer.ensure_local_stt_installed(**arguments)
-        assert caught.value.failure_code == "mirror_redirect_external"
-        assert not (tmp_path / manifest.install_dirname).exists()
-        assert len(requests) == 1
-    else:
-        installed = await installer.ensure_local_stt_installed(**arguments)
-        source_name = "hf_mirror" if "hf_mirror" in original.sources else "huggingface"
-        source = original.sources[source_name]
-        assert installed.selected_revision == source.revision
-        assert installed.selected_source == "hf_mirror"
-        assert [str(request.url) for request in requests] == [
-            f"https://hf-mirror.net/{source.repo_id}/resolve/{source.revision}/"
-            f"{asset.remote_path_for_source(source_name)}"
-            for asset in original.files
-        ]
-        for asset in original.files:
-            assert (tmp_path / manifest.install_dirname / asset.relative_path).read_bytes() == data
-        assert updates[-1].status == "ready"
-        installer.validate_local_stt_install(tmp_path / manifest.install_dirname, manifest=manifest)
-    assert all(request.url.host == "hf-mirror.net" for request in requests)
+    source_name = "hf_mirror" if "hf_mirror" in original.sources else "huggingface"
+    source = original.sources[source_name]
+    assert installed.selected_revision == source.revision
+    assert installed.selected_source == "hf_mirror"
+    expected_urls = []
+    for asset in original.files:
+        path = f"/{source.repo_id}/resolve/{source.revision}/{asset.remote_path_for_source(source_name)}"
+        expected_urls.append(f"https://hf-mirror.com{path}")
+        if redirect:
+            expected_urls.append(f"https://cdn-lfs.hf-mirror.com{path}")
+    assert [str(request.url) for request in requests] == expected_urls
+    for asset in original.files:
+        assert (tmp_path / manifest.install_dirname / asset.relative_path).read_bytes() == data
+    assert updates[-1].status == "ready"
+    installer.validate_local_stt_install(tmp_path / manifest.install_dirname, manifest=manifest)
     assert all(request.headers.get("range") == "bytes=0-" for request in requests)
     assert all("authorization" not in request.headers for request in requests)
     assert not tuple(tmp_path.glob("*.staging-*"))

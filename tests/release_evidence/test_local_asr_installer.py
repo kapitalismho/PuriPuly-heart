@@ -286,7 +286,7 @@ def test_compiled_identity_and_current_schema_telemetry_reader(tmp_path, compile
             assert observed["path"].replace("\\", "/") == asset.relative_path
             assert observed["size_bytes"] == asset.size_bytes
             assert observed["primary"].startswith("https://huggingface.co/")
-            assert observed["mirror"].startswith("https://hf-mirror.net/")
+            assert observed["mirror"].startswith("https://hf-mirror.com/")
     first = REQUIRED_CPU_LOCAL_STT_MODEL_IDS[0]
     packaged_manifest = probe["package"] / f"app/puripuly_heart/data/models/{first}.manifest.json"
     packaged_manifest.write_bytes(packaged_manifest.read_bytes() + b"\n")

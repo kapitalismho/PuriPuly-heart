@@ -215,7 +215,6 @@ class HuggingFaceXetDownloadAdapter:
                 if request.endpoint is not None:
                     if request.endpoint not in {
                         "https://huggingface.co",
-                        "https://hf-mirror.net",
                         "https://hf-mirror.com",
                     }:
                         raise ValueError("Unsupported public model endpoint")
@@ -579,7 +578,7 @@ def run_huggingface_xet_worker(*, request_path: Path, event_path: Path) -> int:
                 os.environ.pop(name)
         os.environ.update(environment)
         failure_code = "worker_import_failed"
-        if payload.get("endpoint") in {"https://hf-mirror.net", "https://hf-mirror.com"}:
+        if payload.get("endpoint") == "https://hf-mirror.com":
             from puripuly_heart.core.local_translation.public_download import download_public_file
 
             downloaded_path = download_public_file(payload, on_progress=_write_worker_message)

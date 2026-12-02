@@ -7,7 +7,7 @@
   #define PhotoModelPrimaryUrl "https://huggingface.co/salee1233/mobilenetv4-text-seg-onnx/resolve/" + PhotoModelRevision + "/mbnv4_text_seg.onnx"
 #endif
 #ifndef PhotoModelMirrorUrl
-  #define PhotoModelMirrorUrl "https://hf-mirror.net/salee1233/mobilenetv4-text-seg-onnx/resolve/" + PhotoModelRevision + "/mbnv4_text_seg.onnx"
+  #define PhotoModelMirrorUrl "https://hf-mirror.com/salee1233/mobilenetv4-text-seg-onnx/resolve/" + PhotoModelRevision + "/mbnv4_text_seg.onnx"
 #endif
 #ifdef SkipPhotoModelProvisioning
   #ifndef InstallerSmokeAppDataRoot

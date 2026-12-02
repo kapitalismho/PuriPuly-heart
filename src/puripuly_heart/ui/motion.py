@@ -15,6 +15,8 @@ MODAL_OPEN_DELAY_S = 0.03
 PRESS_SCALE = 0.97
 PRESS = ft.Animation(100, ft.AnimationCurve.EASE_OUT)
 PRESS_HOLD_S = 0.1
+BOUNCE_SCALE = 0.94
+BOUNCE = ft.Animation(600, ft.AnimationCurve.ELASTIC_OUT)
 
 
 def show_modal(page: object, dialog: ft.AlertDialog) -> None:
@@ -44,15 +46,21 @@ def press(
     *,
     rest: Callable[[], float] = lambda: 1.0,
     animation: ft.Animation = PRESS,
+    depth: float = PRESS_SCALE,
 ) -> None:
-    """Dips a pressed control to 97% and lets it settle back to its rest scale."""
+    """Dips a pressed control to `depth` and lets it settle back to its rest scale."""
     page = control_page(control)
     if _loop(page) is None:
         return
     control.animate_scale = PRESS
-    control.scale = PRESS_SCALE
+    control.scale = depth
     update_control_if_mounted(control)
     _later(page, PRESS_HOLD_S, partial(_settle, control, animation, rest))
+
+
+def bounce(control: ft.Control) -> None:
+    """Squashes a pressed card and springs it back past full size with an elastic wobble."""
+    press(control, animation=BOUNCE, depth=BOUNCE_SCALE)
 
 
 def press_event(event: object) -> None:
@@ -84,11 +92,14 @@ def _settle(control: ft.Control, animation: ft.Animation, rest: Callable[[], flo
 
 
 __all__ = [
+    "BOUNCE",
+    "BOUNCE_SCALE",
     "MODAL_CLOSE",
     "MODAL_OPEN",
     "MODAL_START_SCALE",
     "PRESS",
     "PRESS_SCALE",
+    "bounce",
     "close_modal",
     "press",
     "press_event",
