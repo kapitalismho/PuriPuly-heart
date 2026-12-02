@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 _STARTUP_POLL_S = 0.15
 _RETIREMENT_POLL_S = 0.025
 _RETIREMENT_PROBE_S = 0.25
+_RETIREMENT_SETTLEMENT_S = 2.5
 
 
 def _number(value: object) -> float:
@@ -129,7 +130,9 @@ class HttpxManagedGemmaTransport:
                 )
         raise TimeoutError("managed llama.cpp server did not become ready") from last_error
 
-    async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+    async def prepare_prefix(
+        self, *, system_prompt: str, slot_id: int, completion: ManagedGemmaCompletion | None = None
+    ) -> None:
         await self._completion(
             messages=(
                 {"role": "system", "content": system_prompt},
@@ -137,6 +140,7 @@ class HttpxManagedGemmaTransport:
             ),
             max_tokens=1,
             slot_id=slot_id,
+            completion=completion,
         )
 
     async def wait_slot_processing(self, *, slot_id: int) -> int | None:
@@ -161,8 +165,13 @@ class HttpxManagedGemmaTransport:
 
     async def wait_slot_idle(self, *, slot_id: int, task_id: int | None = None) -> None:
         client = self._require_client()
-        timeout = self.timeout.read if isinstance(self.timeout, httpx.Timeout) else self.timeout
-        async with asyncio.timeout(timeout or 120.0):
+        read_timeout = (
+            self.timeout.read if isinstance(self.timeout, httpx.Timeout) else self.timeout
+        )
+        timeout = read_timeout or 120.0
+        if task_id is not None:
+            timeout = min(timeout, _RETIREMENT_SETTLEMENT_S)
+        async with asyncio.timeout(timeout):
             while True:
                 processing, observed_task = await self._slot_state(
                     client, slot_id, operation="slot_cleanup"

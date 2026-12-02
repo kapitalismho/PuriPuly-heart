@@ -9,7 +9,10 @@ from uuid import uuid4
 import pytest
 
 from puripuly_heart.core.local_translation.assets import e4b_gemma_spec, gemma_26b_spec
-from puripuly_heart.core.local_translation.runtime import ManagedGemmaRuntimeOwner
+from puripuly_heart.core.local_translation.runtime import (
+    ManagedGemmaRuntimeError,
+    ManagedGemmaRuntimeOwner,
+)
 from puripuly_heart.core.local_translation.runtime_profile import GemmaRuntimePaths
 from puripuly_heart.providers.llm.managed_gemma import (
     HttpxManagedGemmaTransport,
@@ -53,11 +56,18 @@ class CompletionServer:
     commands: list[tuple[str, ...]] = field(default_factory=list)
     peak_active: int = 0
     prefix_calls: int = 0
+    prefix_drop_gate: asyncio.Event | None = None
+    prefix_held: asyncio.Queue = field(default_factory=asyncio.Queue)
+    uncertain_prefix_slot: int | None = None
     failures: set[str] = field(default_factory=set)
     settlement_gates: dict[str, asyncio.Event] = field(default_factory=dict)
     settlement_observed: asyncio.Event = field(default_factory=asyncio.Event)
     slots_status: int = 200
     slots_gate: asyncio.Event | None = None
+    slots_gets: int = 0
+    block_slots_after: int = 0
+    slots_held: asyncio.Event = field(default_factory=asyncio.Event)
+    drop_slots: bool = False
     omit_task_ids: bool = False
     dropped: set[str] = field(default_factory=set)
 
@@ -89,7 +99,8 @@ class CompletionServer:
             if disconnect.done():
                 if gate := self.settlement_gates.get(text):
                     await gate.wait()
-                self.active.pop(slot)
+                if self.active.get(slot) == text:
+                    del self.active[slot]
                 self.released[text].set()
                 return None
             if text in self.dropped:
@@ -138,8 +149,12 @@ class CompletionServer:
                     await gate.wait()
             elif path == "/slots":
                 self.settlement_observed.set()
-                if self.slots_gate is not None:
+                self.slots_gets += 1
+                if self.slots_gate is not None and self.slots_gets > self.block_slots_after:
+                    self.slots_held.set()
                     await self.slots_gate.wait()
+                if self.drop_slots:
+                    return
                 status = self.slots_status
                 for slot, text in tuple(self.active.items()):
                     gate = self.settlement_gates.get(text)
@@ -153,6 +168,12 @@ class CompletionServer:
             elif path == "/completion" and body.get("n_predict") == 1:
                 self.prefix_calls += 1
                 assert body["id_slot"] not in self.active
+                if self.prefix_drop_gate is not None:
+                    self.uncertain_prefix_slot = body["id_slot"]
+                    self.prefix_held.put_nowait(body["id_slot"])
+                    await self.prefix_drop_gate.wait()
+                    self.prefix_drop_gate = None
+                    return
                 self.task_ids[body["id_slot"]] = self.next_task
                 self.next_task += 1
                 payload = {"content": "prefix", "timings": {}}
@@ -196,6 +217,7 @@ async def loopback_runtime(tmp_path):
         if len(boundary.commands) > 1:
             boundary.active.clear()
             boundary.task_ids.clear()
+            boundary.uncertain_prefix_slot = None
             return ProcessBoundary()
         return process
 
@@ -206,7 +228,7 @@ async def loopback_runtime(tmp_path):
         process_factory=launch,
         version_validator=version,
         transport_factory=lambda url: HttpxManagedGemmaTransport(
-            url, timeout=2, poll_interval_s=0.01
+            url, timeout=5, poll_interval_s=0.01
         ),
         port_allocator=lambda: port,
         shutdown_timeout_s=0.1,
@@ -221,6 +243,7 @@ async def loopback_runtime(tmp_path):
             *boundary.response_gates.values(),
             *boundary.template_gates.values(),
             boundary.slots_gate,
+            boundary.prefix_drop_gate,
         ):
             if gate is not None:
                 gate.set()
@@ -479,15 +502,27 @@ async def test_lifecycle_does_not_reuse_child_until_targeted_cancel_settles(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["idle-observer", "changed-id", "ambiguous-post"])
-async def test_unknown_completion_settlement_fences_native_reuse_but_preserves_neighbor(
-    loopback_runtime, failure
+@pytest.mark.parametrize(
+    ("failure", "next_backend"),
+    [
+        ("idle-observer", "gpu"),
+        ("changed-id", "gpu"),
+        ("ambiguous-post", "gpu"),
+        ("silent-observer", "gpu"),
+        ("idle-observer", "cpu"),
+    ],
+)
+async def test_uncertain_completion_fences_reuse_and_only_replacement_rejects_neighbor(
+    loopback_runtime, failure, next_backend
 ):
     import httpx
 
     server, owner, original = loopback_runtime
     provider = ManagedGemmaLLMProvider(runtime=owner, backend="gpu")
     server.settlement_gates["retired"] = asyncio.Event()
+    if failure == "silent-observer":
+        server.slots_gate = asyncio.Event()
+        server.block_slots_after = 1
     _, retired = translate(provider, "retired")
     _, retired_slot = await asyncio.wait_for(server.started.get(), 2)
     _, neighbor = translate(provider, "neighbor", reverse=True)
@@ -497,13 +532,17 @@ async def test_unknown_completion_settlement_fences_native_reuse_but_preserves_n
         await asyncio.wait_for(server.disconnects["retired"].wait(), 2)
         if failure == "changed-id":
             server.task_ids[retired_slot] += 100
+        elif failure == "silent-observer":
+            await asyncio.wait_for(server.slots_held.wait(), 2)
+            assert not retired.done()
         else:
             server.slots_status = 503
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(retired, 2)
-        assert any(item.operation == "slot_cleanup" for item in owner.diagnostics)
-        server.settlement_gates["retired"].set()
-        await asyncio.wait_for(server.released["retired"].wait(), 2)
+            await asyncio.wait_for(asyncio.shield(retired), 4)
+        cleanup = next(item for item in owner.diagnostics if item.operation == "slot_cleanup")
+        if failure == "silent-observer":
+            assert cleanup.fields["exception_class"] == "TimeoutError"
+        assert server.active[retired_slot] == "retired"
     else:
         server.dropped.add("retired")
         server.gates["retired"].set()
@@ -511,14 +550,121 @@ async def test_unknown_completion_settlement_fences_native_reuse_but_preserves_n
             await asyncio.wait_for(retired, 2)
         assert not server.settlement_observed.is_set()
 
-    _, fresh = translate(provider, "fresh")
+    replacement = asyncio.create_task(
+        owner.prepare(
+            backend=next_backend,
+            source_language="ko",
+            target_language="en",
+            system_prompt="translate",
+        )
+    )
     await asyncio.sleep(0)
     assert len(server.commands) == 1
-    assert not fresh.done()
+    assert original.returncode is None
+    assert owner.readiness is None
+    assert not replacement.done()
+    assert not server.disconnects["neighbor"].is_set()
     server.gates["neighbor"].set()
-    assert (await asyncio.wait_for(neighbor, 2)).text == "translated:neighbor"
+    if next_backend == "gpu":
+        assert (await asyncio.wait_for(neighbor, 2)).text == "translated:neighbor"
+    else:
+        with pytest.raises(ManagedGemmaRuntimeError, match="superseded by runtime change"):
+            await asyncio.wait_for(neighbor, 2)
+    readiness = await asyncio.wait_for(replacement, 2)
+    assert readiness.effective_backend == ("vulkan" if next_backend == "gpu" else "cpu")
+    provider = ManagedGemmaLLMProvider(runtime=owner, backend=next_backend)
+    _, fresh = translate(provider, "fresh")
     assert (await asyncio.wait_for(server.started.get(), 2))[0] == "fresh"
     server.gates["fresh"].set()
     assert (await asyncio.wait_for(fresh, 2)).text == "translated:fresh"
     assert original.returncode == 0
     assert len(server.commands) == 2
+
+
+@pytest.mark.asyncio
+async def test_child_exit_during_targeted_settlement_rejects_old_work_and_recovers(
+    loopback_runtime,
+):
+    import httpx
+
+    server, owner, original = loopback_runtime
+    provider = ManagedGemmaLLMProvider(runtime=owner, backend="gpu")
+    server.settlement_gates["retired"] = asyncio.Event()
+    server.slots_gate = asyncio.Event()
+    server.block_slots_after = 1
+    _, retired = translate(provider, "retired")
+    await asyncio.wait_for(server.started.get(), 2)
+    _, neighbor = translate(provider, "neighbor", reverse=True)
+    await asyncio.wait_for(server.started.get(), 2)
+    retired.cancel()
+    await asyncio.wait_for(server.disconnects["retired"].wait(), 2)
+    await asyncio.wait_for(server.slots_held.wait(), 2)
+    original.kill()
+    server.drop_slots = True
+    server.slots_gate.set()
+    server.dropped.add("neighbor")
+    server.gates["neighbor"].set()
+    assert owner.readiness is None
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(asyncio.shield(retired), 2)
+    with pytest.raises(httpx.RemoteProtocolError):
+        await asyncio.wait_for(neighbor, 2)
+
+    _, fresh = translate(provider, "fresh")
+    assert (await asyncio.wait_for(server.started.get(), 2))[0] == "fresh"
+    assert len(server.commands) == 2
+    server.gates["fresh"].set()
+    assert (await asyncio.wait_for(fresh, 2)).text == "translated:fresh"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("next_backend", ["gpu", "cpu"], ids=["recover", "replace"])
+async def test_cancelled_prefix_with_ambiguous_dispatch_cannot_share_child_with_new_translation(
+    loopback_runtime, next_backend
+):
+    import httpx
+
+    server, owner, original = loopback_runtime
+    provider = ManagedGemmaLLMProvider(runtime=owner, backend="gpu")
+    _, neighbor = translate(provider, "neighbor")
+    _, neighbor_slot = await asyncio.wait_for(server.started.get(), 2)
+    server.prefix_drop_gate = asyncio.Event()
+    _, retired = translate(provider, "retired", reverse=True)
+    prefix_slot = await asyncio.wait_for(server.prefix_held.get(), 2)
+    assert prefix_slot != neighbor_slot
+    retired.cancel()
+    await asyncio.sleep(0)
+    assert not retired.done()
+
+    (command,) = server.commands
+    port = command[command.index("--port") + 1]
+    async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
+        slots = (await client.get("/slots")).raise_for_status().json()
+    assert slots[neighbor_slot]["is_processing"]
+    assert not slots[prefix_slot]["is_processing"]
+    server.prefix_drop_gate.set()
+    with pytest.raises(BaseExceptionGroup) as cancellation:
+        await asyncio.wait_for(asyncio.shield(retired), 2)
+    assert any(isinstance(exc, asyncio.CancelledError) for exc in cancellation.value.exceptions)
+    assert any(isinstance(exc, httpx.RemoteProtocolError) for exc in cancellation.value.exceptions)
+    assert server.uncertain_prefix_slot == prefix_slot
+    assert server.slots_gets == 1
+
+    next_provider = ManagedGemmaLLMProvider(runtime=owner, backend=next_backend)
+    _, fresh = translate(next_provider, "fresh", reverse=True)
+    await asyncio.sleep(0)
+    assert owner.readiness is None
+    assert len(server.commands) == 1
+    assert not server.disconnects["neighbor"].is_set()
+    server.gates["neighbor"].set()
+    if next_backend == "gpu":
+        assert (await asyncio.wait_for(neighbor, 2)).text == "translated:neighbor"
+    else:
+        with pytest.raises(ManagedGemmaRuntimeError, match="superseded by runtime change"):
+            await asyncio.wait_for(neighbor, 2)
+    assert (await asyncio.wait_for(server.started.get(), 2))[0] == "fresh"
+    assert original.returncode == 0
+    assert len(server.commands) == 2
+    assert server.uncertain_prefix_slot is None
+    server.gates["fresh"].set()
+    assert (await asyncio.wait_for(fresh, 2)).text == "translated:fresh"

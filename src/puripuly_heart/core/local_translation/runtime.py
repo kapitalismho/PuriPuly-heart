@@ -143,7 +143,9 @@ class ManagedGemmaCompletion:
 class ManagedGemmaTransport(Protocol):
     async def wait_until_ready(self, *, timeout_s: float) -> None: ...
 
-    async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None: ...
+    async def prepare_prefix(
+        self, *, system_prompt: str, slot_id: int, completion: ManagedGemmaCompletion | None = None
+    ) -> None: ...
 
     async def wait_slot_processing(self, *, slot_id: int) -> int | None: ...
 
@@ -715,18 +717,17 @@ class ManagedGemmaRuntimeOwner:
             await self._condition.wait_for(lambda: not self._transitioning)
             self._ensure_accepting()
             process_alive = self._process is not None and self._process.returncode is None
-            runtime_changed = (
+            invalidate_results = (
                 not process_alive
                 or self._requested_backend != backend
                 or self._requested_vulkan_device != requested_vulkan_device
                 or self._active_spec != resolved_spec
                 or self._install_dir != install_dir
-                or self._unsettled
             )
-            if runtime_changed:
+            if invalidate_results or self._unsettled:
                 require_translation_preparation_allowed()
                 self._transitioning = True
-                if not self._unsettled:
+                if invalidate_results:
                     self._generation += 1
                 self._readiness = None
                 self._recoveries.clear()
@@ -915,10 +916,14 @@ class ManagedGemmaRuntimeOwner:
         slot_id: int,
         prompt: str,
     ) -> None:
+        completion: ManagedGemmaCompletion | None = None
         try:
             restored = await self._restore_prefix_locked(transport, identity, slot_id)
             if not restored:
-                await transport.prepare_prefix(system_prompt=prompt, slot_id=slot_id)
+                completion = ManagedGemmaCompletion()
+                await transport.prepare_prefix(
+                    system_prompt=prompt, slot_id=slot_id, completion=completion
+                )
                 self._ensure_process_alive()
                 await self._save_prefix_locked(transport, identity, slot_id)
         except asyncio.CancelledError:
@@ -927,6 +932,9 @@ class ManagedGemmaRuntimeOwner:
                 await self._stop_locked()
             raise
         except Exception as primary:
+            if completion is not None and completion.unconfirmed:
+                self._unsettled = True
+                raise
             try:
                 await transport.wait_slot_idle(slot_id=slot_id)
             except Exception as cleanup:

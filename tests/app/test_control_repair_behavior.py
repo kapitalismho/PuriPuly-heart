@@ -2209,7 +2209,7 @@ async def test_failed_26b_enable_stays_off_without_implicit_retry_and_recovers_e
         async def wait_until_ready(self, *, timeout_s):
             assert timeout_s > 0
 
-        async def prepare_prefix(self, *, system_prompt, slot_id):
+        async def prepare_prefix(self, *, system_prompt, slot_id, completion=None):
             prefixes.append((system_prompt, slot_id))
 
         async def wait_slot_processing(self, *, slot_id):

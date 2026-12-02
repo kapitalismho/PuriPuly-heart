@@ -140,7 +140,7 @@ class FakeTransport:
     async def wait_slot_idle(self, *, slot_id: int, task_id: int | None = None) -> None:
         return None
 
-    async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+    async def prepare_prefix(self, *, system_prompt: str, slot_id: int, completion=None) -> None:
         if self.prefix_failure is not None:
             raise self.prefix_failure
         self.prefixes.append(system_prompt)
@@ -207,7 +207,7 @@ class BlockingSecondPrefixTransport(FakeTransport):
         self.second_prefix_started = asyncio.Event()
         self.allow_second_prefix = asyncio.Event()
 
-    async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+    async def prepare_prefix(self, *, system_prompt: str, slot_id: int, completion=None) -> None:
         if self.prefixes:
             self.second_prefix_started.set()
             await self.allow_second_prefix.wait()
@@ -219,7 +219,7 @@ class DyingPrefixTransport(FakeTransport):
         super().__init__(base_url)
         self.process = process
 
-    async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+    async def prepare_prefix(self, *, system_prompt: str, slot_id: int, completion=None) -> None:
         await super().prepare_prefix(system_prompt=system_prompt, slot_id=slot_id)
         self.process.returncode = 1
 
@@ -606,7 +606,9 @@ async def test_cancel_exclusive_warmup_stops_process_without_finishing_load(
                 await finish_loading.wait()
             await super().wait_until_ready(timeout_s=timeout_s)
 
-        async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+        async def prepare_prefix(
+            self, *, system_prompt: str, slot_id: int, completion=None
+        ) -> None:
             if block_loading and phase == "prefix":
                 started.set()
                 await finish_loading.wait()
@@ -650,7 +652,9 @@ async def test_cancel_exclusive_prefix_retains_cleanup_failure_until_release_ret
     started = asyncio.Event()
 
     class LoadingTransport(FailOnceCloseTransport):
-        async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+        async def prepare_prefix(
+            self, *, system_prompt: str, slot_id: int, completion=None
+        ) -> None:
             started.set()
             await asyncio.Event().wait()
 
@@ -1106,7 +1110,7 @@ class ControlledTransport(FakeTransport):
         self.settling = asyncio.Event()
         self.fail_prompt: str | None = None
 
-    async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
+    async def prepare_prefix(self, *, system_prompt: str, slot_id: int, completion=None) -> None:
         assert slot_id not in self.active
         if system_prompt == self.fail_prompt:
             raise RuntimeError("prefix backend failure")
@@ -1628,7 +1632,7 @@ async def test_cancelled_prefix_drain_does_not_block_other_completed_result(tmp_
             self.prefix_started = asyncio.Event()
             self.finish_prefix = asyncio.Event()
 
-        async def prepare_prefix(self, *, system_prompt, slot_id):
+        async def prepare_prefix(self, *, system_prompt, slot_id, completion=None):
             if system_prompt == "blocked prefix":
                 self.prefix_started.set()
                 await self.finish_prefix.wait()
