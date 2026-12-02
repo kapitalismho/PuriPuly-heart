@@ -16,7 +16,7 @@ Use observed results in the running application as the main completion evidence 
 
 For a Flet upgrade, run `flutter pub get --enforce-lockfile` and `flutter test --no-pub` in `extensions/puri_scroll/src/flutter/puri_scroll` with the pinned SDK. The adapter reuses Flet's scroll notifications, scrollbar and key helpers. In addition to the mounted tests, check the picker, keyed Model Assets scroll, chat follow and History restore in the assembled client.
 
-The [Flutter extension CI](../.github/workflows/flutter-extension.yml) runs on `dev` pull requests that change the extension, its build or dependency inputs, or the workflow itself. GitHub checks the whole PR diff, so a later Python-only commit does not skip an earlier Dart change. Changes to shared manifests such as `uv.lock` also trigger it. For an unrelated change, run **Actions → Flutter extension CI → Run workflow** if needed. The other PR checks still run independently.
+The [Flutter extension CI](../.github/workflows/flutter-extension.yml) runs on `dev` pull requests that change the extension, its build or dependency inputs, or the workflow itself. Changes to shared manifests such as `uv.lock` also trigger it. GitHub compares the PR against its base, not just the latest commit, but [limits the files it checks in large diffs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons). If a large PR misses the check or you want to run it for an unrelated change, use **Actions → Flutter extension CI → Run workflow** and select the branch. Manual dispatch is available once the workflow is on the default branch. The other PR checks still run independently.
 
 ## Settings and application management
 
