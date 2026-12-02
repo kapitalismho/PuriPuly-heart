@@ -481,7 +481,7 @@ async def test_custom_vocabulary_change_reaches_native_tasks_and_fresh_consumer(
                         "tokens": [
                             {"text": text, "is_final": True, "end_ms": 40},
                             {"text": "<fin>", "is_final": True},
-                        ]
+                        ],
                     }
                 )
             )
