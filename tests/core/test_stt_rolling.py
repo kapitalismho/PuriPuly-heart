@@ -9,6 +9,7 @@ import pytest
 from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.core.audio.ownership import AudioSegmentIdentity, AudioSegmentSettingsSnapshot
 from puripuly_heart.core.clock import FakeClock
+from puripuly_heart.core.error_messages import stt_failure_report
 from puripuly_heart.core.stt.backend import (
     LEGACY_STT_SESSION_PROJECTION,
     STTBackendTranscriptEvent,
@@ -19,6 +20,7 @@ from puripuly_heart.core.stt.backend import (
     STTSessionProjection,
 )
 from puripuly_heart.core.stt.rolling import (
+    RollingAmbiguousPaymentError,
     RollingMemberBinding,
     RollingProviderDefinition,
     RollingProviderState,
@@ -369,7 +371,7 @@ async def test_ambiguous_sdk_payment_open_is_transient_on_a_fresh_selection(memb
     )
     definition, backend = _definition(member, _ScriptedSession(error=exc), fail_times=1)
     rolling = _make(definition)
-    with pytest.raises(type(exc)):
+    with pytest.raises(RollingAmbiguousPaymentError) as rejected:
         await rolling.open_session()
     status = rolling.status(member)
     assert status.state is RollingProviderState.AVAILABLE
@@ -377,6 +379,14 @@ async def test_ambiguous_sdk_payment_open_is_transient_on_a_fresh_selection(memb
     assert (diagnostics.status_code, diagnostics.category) == (402, "unknown")
     assert diagnostics.fields["policy_disposition"] == "transient"
     assert "PRIVATE_PAYMENT_DETAIL" not in repr(diagnostics)
+    wrapper = RuntimeError("scoped readiness failed")
+    wrapper.status_code = 402
+    wrapper.__cause__ = rejected.value
+    aggregate = stt_failure_report(
+        wrapper, provider="rolling_free", operation="readiness", channel="self"
+    ).diagnostics
+    assert (aggregate.status_code, aggregate.category) == (None, "unknown")
+    assert aggregate.causes == (diagnostics,)
     backend._session = _ScriptedSession(texts=("fresh recognition",))
     session = await rolling.open_session()
     try:
