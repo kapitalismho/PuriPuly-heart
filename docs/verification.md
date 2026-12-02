@@ -12,7 +12,9 @@ Use observed results in the running application as the main completion evidence 
 
 **Windows source GUI:** From the checkout root, run `uv sync --locked --extra dev --extra build`, then `pwsh -File scripts/ci/build-flet-dev-client.ps1` to build the client that knows PuriPuly's scroll controls. Start the normal `uv run --locked python -m puripuly_heart.main run-gui` command. Reuse the client for Python-only edits. Rebuild it after changing the extension wheel or its Flutter dependencies. The stock Flet desktop client lacks these controls; the packaged product executable starts embedded Python rather than connecting to a development session.
 
-`python extensions/puri_scroll/build_wheel.py` checks that the locked wheel matches the maintained extension sources. After a Dart or control-API change, regenerate it with `--write`, refresh the lock and rebuild both clients. For a Flet upgrade, also exercise the extension's mounted Flutter tests and the picker, keyed Model Assets scroll, chat follow, and History restore paths below. The adapter reuses Flet's scroll notifications, scrollbar and key helpers; matching Python imports alone do not validate those Dart contracts.
+`python extensions/puri_scroll/build_wheel.py` checks that the locked wheel matches the maintained sources. After changing the extension, run it with `--write`, then `uv lock --upgrade-package puri-scroll` and `uv sync --locked --extra dev --extra build`. Rebuild the development client before relaunching; the release build compiles the same wheel.
+
+For a Flet upgrade, run `flutter pub get --enforce-lockfile` and `flutter test --no-pub` in `extensions/puri_scroll/src/flutter/puri_scroll` with the pinned SDK. The adapter reuses Flet's scroll notifications, scrollbar and key helpers. In addition to the mounted tests, check the picker, keyed Model Assets scroll, chat follow and History restore in the assembled client.
 
 ## Settings and application management
 
