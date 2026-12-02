@@ -23,6 +23,7 @@ from puripuly_heart.core.stt.backend import (
     STTProviderTurnRequest,
     STTProviderTurnTerminal,
     STTScopedTurnSession,
+    STTScopedWriteFailure,
     STTSessionProjection,
 )
 from puripuly_heart.core.stt.custom import (
@@ -1636,13 +1637,15 @@ async def test_commit_failure_retains_transport_cause_and_known_reason() -> None
     request = _scoped_request()
     try:
         await session.begin_turn(request)
-        await session.seal_turn(
-            request.identity,
-            sealed_content_ranges=(),
-            seal_reason="speech_end",
-            observed_trailing_silence_ms=None,
-        )
+        with pytest.raises(STTScopedWriteFailure) as caught:
+            await session.seal_turn(
+                request.identity,
+                sealed_content_ranges=(),
+                seal_reason="speech_end",
+                observed_trailing_silence_ms=None,
+            )
         terminal = await asyncio.wait_for(anext(session.turn_events()), timeout=1)
+        assert caught.value.terminal == terminal
         assert terminal.outcome == "failed"
         assert terminal.failure_reason == "commit_write_failed"
         assert terminal.failure_diagnostics.fields["recognition_cause"] == "commit_write_failed"

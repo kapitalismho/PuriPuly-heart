@@ -5,23 +5,22 @@ import base64
 import contextlib
 import io
 import json
+import sys
 import wave
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Never
 
 import httpx
+import numpy as np
 
 from puripuly_heart.config.provider_values import (
     CUSTOM_STT_REALTIME_LEGACY,
     CUSTOM_STT_REALTIME_OFFICIAL,
     CUSTOM_STT_REALTIME_PROFILES,
+    STT_INTERNAL_SAMPLE_RATE_HZ,
 )
-from puripuly_heart.core.audio.format import (
-    float32_to_pcm16le_bytes,
-    pcm16le_bytes_to_float32,
-)
-from puripuly_heart.core.audio.streaming_resampler import MonoFirstStreamingResampler
+from puripuly_heart.core.diagnostics import sanitize_diagnostic_fields
 from puripuly_heart.core.stt.custom import (
     CUSTOM_STT_MODE_OFFLINE,
     CUSTOM_STT_VALIDATION_AUTH_FAILURE,
@@ -42,6 +41,7 @@ from puripuly_heart.core.stt.custom import (
     sanitize_endpoint_for_display,
     validate_mode_compatibility,
 )
+from puripuly_heart.core.stt.scoped_event_buffer import STTProviderEventBuffer
 
 _SILENCE_WAV_DURATION_S = 0.1
 _REALTIME_PROBE_DURATION_MS = 200
@@ -49,6 +49,7 @@ _VALIDATION_TIMEOUT = httpx.Timeout(connect=5.0, read=8.0, write=5.0, pool=5.0)
 _STREAM_CONNECT_TIMEOUT_S = 5.0
 _STREAM_VALIDATION_TIMEOUT_S = 5.0
 _OFFICIAL_SAMPLE_RATE_HZ = 24000
+_MAX_EARLY_FINALS = 8
 REALTIME_FINAL_EVENT_TYPES = frozenset(
     {
         "conversation.item.input_audio_transcription.completed",
@@ -133,14 +134,35 @@ class CustomRealtimeRequest:
             and event.get("content_index", 0) == 0
         )
 
-    def final_text(self, event: Mapping[str, Any]) -> str:
-        if self.official:
-            text = event.get("transcript")
-            if not isinstance(text, str):
-                raise CustomRealtimeProtocolError("Custom Realtime returned an invalid transcript")
-        else:
-            text = extract_transcript_text(event) or ""
-        return text.strip()
+    def native_id(self, value: object) -> str | None:
+        if self.official and not isinstance(value, str):
+            return None
+        return str(value or "").strip() or None
+
+    def native_item_id(self, event: Mapping[str, object]) -> str | None:
+        value = event.get("item_id")
+        item = event.get("item")
+        if self.official and value:
+            return self.native_id(value)
+        return self.native_id(value) or (
+            self.native_id(item.get("id")) if isinstance(item, Mapping) else None
+        )
+
+    def decode_final(self, event: Mapping[str, Any], event_id: str | None) -> RealtimeFinal:
+        event_type = event["type"]
+        if event_type.endswith(".failed"):
+            fields, rejected = realtime_error_diagnostic_fields(event.get("error"))
+            return RealtimeFinal(
+                event_type,
+                event_id,
+                failure_category=(
+                    realtime_event_error(event) or CUSTOM_STT_VALIDATION_COMPATIBILITY_MISMATCH
+                ),
+                error_fields=fields,
+                rejected_error_fields=rejected,
+            )
+        text = event.get("transcript") if self.official else extract_transcript_text(event) or ""
+        return RealtimeFinal(event_type, event_id, text.strip() if isinstance(text, str) else None)
 
 
 def custom_realtime_request(
@@ -172,6 +194,8 @@ def custom_realtime_request(
     if official:
         if not model.strip():
             raise CustomSTTConfigurationError("Official Custom Realtime requires a model ID")
+        if source_rate_hz not in {STT_INTERNAL_SAMPLE_RATE_HZ, _OFFICIAL_SAMPLE_RATE_HZ}:
+            raise CustomSTTConfigurationError("Official Custom Realtime requires 16 or 24 kHz PCM")
         sample_rate = _OFFICIAL_SAMPLE_RATE_HZ
         url = append_custom_stt_query(
             url,
@@ -208,28 +232,51 @@ def custom_realtime_request(
 
 @dataclass(slots=True)
 class RealtimePCM:
+    """Causal 3:2 interpolation delayed by one wire sample, with no unwritten tail."""
+
     source_rate_hz: int
     wire_rate_hz: int
-    _resampler: MonoFirstStreamingResampler | None = field(init=False, default=None)
+    _previous: int | None = field(init=False, default=None)
+    _odd: bool = field(init=False, default=False)
 
     def convert(self, pcm16le: bytes) -> bytes:
         if self.source_rate_hz == self.wire_rate_hz or not pcm16le:
             return pcm16le
-        if self._resampler is None:
-            self._resampler = MonoFirstStreamingResampler(
-                input_sample_rate_hz=self.source_rate_hz,
-                output_sample_rate_hz=self.wire_rate_hz,
-            )
-        return float32_to_pcm16le_bytes(
-            self._resampler.resample_chunk(pcm16le_bytes_to_float32(pcm16le))
-        )
+        samples = np.frombuffer(pcm16le, dtype="<i2")
+        count = len(samples)
+        output = np.empty((3 * count + (0 if self._odd else 1)) // 2, dtype="<i2")
+        previous = self._previous if self._previous is not None else int(samples[0])
 
-    def finish(self) -> bytes:
-        resampler, self._resampler = self._resampler, None
-        return b"" if resampler is None else float32_to_pcm16le_bytes(resampler.flush())
+        wire = output
+        source = samples
+        if self._odd:
+            current = int(samples[0])
+            wire[0] = (previous + 2 * current + 1) // 3
+            previous = current
+            wire = wire[1:]
+            source = source[1:]
+        if source.size:
+            wire[0] = (2 * previous + int(source[0]) + 1) // 3
+            wire[1::3] = source[::2]
+            _pcm_blend(wire[2::3], source[1::2], source[: len(source) - 1 : 2])
+            _pcm_blend(wire[3::3], source[1:-1:2], source[2::2])
+        self._previous = int(samples[-1])
+        self._odd ^= bool(count % 2)
+        return output.tobytes()
 
-    def discard(self) -> None:
-        self._resampler = None
+    def reset(self) -> None:
+        self._previous = None
+        self._odd = False
+
+
+def _pcm_blend(destination: np.ndarray, primary: np.ndarray, secondary: np.ndarray) -> None:
+    if not destination.size:
+        return
+    blend = np.subtract(secondary, primary, dtype=np.int32)
+    blend += 1
+    blend //= 3
+    blend += primary
+    destination[:] = blend
 
 
 def realtime_audio_append(pcm16le: bytes) -> bytes:
@@ -267,12 +314,6 @@ class CustomRealtimeProtocolError(RuntimeError):
     pass
 
 
-def realtime_native_item_id(event: Mapping[str, object]) -> str | None:
-    item = event.get("item")
-    value = event.get("item_id") or (item.get("id") if isinstance(item, Mapping) else None)
-    return (value.strip() or None) if isinstance(value, str) else None
-
-
 def realtime_event_error(event: Mapping[str, object]) -> str | None:
     if event.get("type") != "error" and not event.get("error"):
         return None
@@ -286,33 +327,97 @@ def realtime_event_error(event: Mapping[str, object]) -> str | None:
     return CUSTOM_STT_VALIDATION_COMPATIBILITY_MISMATCH
 
 
+def realtime_error_diagnostic_fields(native: object) -> tuple[dict[str, object], int]:
+    values = native if isinstance(native, Mapping) else {}
+    return sanitize_diagnostic_fields(
+        {f"openai_error_{key}": values[key] for key in ("code", "type", "param") if key in values}
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RealtimeFinal:
+    event_type: str
+    event_id: str | None
+    text: str | None = field(default=None, repr=False)
+    failure_category: str | None = None
+    error_fields: dict[str, object] | None = None
+    rejected_error_fields: int = 0
+
+    def transcript(self) -> str:
+        if self.text is None:
+            raise CustomRealtimeProtocolError("Custom Realtime returned an invalid transcript")
+        return self.text
+
+    def retained_bytes(self, item_id: str) -> int:
+        size = sys.getsizeof(self) + sum(
+            _retained_string_bytes(value)
+            for value in (item_id, self.event_type, self.event_id, self.text, self.failure_category)
+            if value is not None
+        )
+        if self.error_fields is not None:
+            size += sys.getsizeof(self.error_fields) + sum(
+                _retained_string_bytes(key)
+                + (
+                    _retained_string_bytes(value)
+                    if isinstance(value, str)
+                    else sys.getsizeof(value)
+                )
+                for key, value in self.error_fields.items()
+            )
+        return size
+
+
+def _retained_string_bytes(value: str) -> int:
+    return max(sys.getsizeof(value), len(value.encode("utf-8", errors="surrogatepass")))
+
+
 @dataclass(slots=True)
 class RealtimeCommit:
     item_id: str | None = None
-    _early_finals: dict[str, dict[str, Any]] = field(default_factory=dict)
+    _early_finals: dict[str, RealtimeFinal] = field(default_factory=dict, repr=False)
+    _early_bytes: int = 0
 
     def reset(self) -> None:
         self.item_id = None
-        self._early_finals.clear()
+        self._clear_early_finals()
 
-    def acknowledge(self, item_id: str) -> dict[str, Any] | None:
+    def _clear_early_finals(self) -> None:
+        self._early_finals.clear()
+        self._early_bytes = 0
+
+    def acknowledge(self, item_id: str) -> RealtimeFinal | None:
         if self.item_id is not None and self.item_id != item_id:
             raise CustomRealtimeProtocolError("Custom Realtime returned conflicting commit IDs")
         self.item_id = item_id
         final = self._early_finals.get(item_id)
-        self._early_finals.clear()
+        self._clear_early_finals()
         return final
 
-    def accept_final(self, item_id: str, event: dict[str, Any]) -> bool:
+    def correlate_final(
+        self,
+        request: CustomRealtimeRequest,
+        item_id: str,
+        event: Mapping[str, Any],
+        event_id: str | None,
+    ) -> RealtimeFinal | None:
         if self.item_id is not None:
-            return item_id == self.item_id
+            return request.decode_final(event, event_id) if item_id == self.item_id else None
         if item_id not in self._early_finals:
-            if len(self._early_finals) >= 8:
-                raise CustomRealtimeProtocolError(
-                    "Custom Realtime returned too many unbound finals"
-                )
-            self._early_finals[item_id] = event
-        return False
+            if len(self._early_finals) >= _MAX_EARLY_FINALS:
+                self._fail_retention_limit()
+            final = request.decode_final(event, event_id)
+            self._early_bytes += final.retained_bytes(item_id)
+            self._early_finals[item_id] = final
+            if (
+                self._early_bytes + sys.getsizeof(self._early_finals)
+                > STTProviderEventBuffer.MAX_RECOGNITION_BYTES
+            ):
+                self._fail_retention_limit()
+        return None
+
+    def _fail_retention_limit(self) -> Never:
+        self._clear_early_finals()
+        raise CustomRealtimeProtocolError("Custom Realtime exceeded unbound final limits")
 
 
 async def receive_realtime_event(ws: Any) -> dict[str, Any]:
@@ -497,18 +602,17 @@ async def _validate_realtime_connection(
                 return _realtime_validation_failure(error, display=display)
             pcm = request.audio(sample_rate_hz)
             probe = bytes(2 * (sample_rate_hz * _REALTIME_PROBE_DURATION_MS // 1000))
-            for chunk in (pcm.convert(probe), pcm.finish()):
-                if chunk:
-                    await ws.send(realtime_audio_append(chunk), text=True)
+            await ws.send(realtime_audio_append(pcm.convert(probe)), text=True)
             await ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
             commit = RealtimeCommit()
             while True:
                 event = await receive_realtime_event(ws)
-                error = realtime_event_error(event)
                 event_type = str(event.get("type") or "")
-                if error is not None and event_type not in REALTIME_FINAL_EVENT_TYPES:
-                    return _realtime_validation_failure(error, display=display)
-                item_id = realtime_native_item_id(event)
+                if event_type not in REALTIME_FINAL_EVENT_TYPES:
+                    error = realtime_event_error(event)
+                    if error is not None:
+                        return _realtime_validation_failure(error, display=display)
+                item_id = request.native_item_id(event)
                 if item_id is None:
                     continue
                 if event_type == "input_audio_buffer.committed":
@@ -516,19 +620,18 @@ async def _validate_realtime_connection(
                 elif (
                     event_type in REALTIME_FINAL_EVENT_TYPES
                     and request.accepts_transcription_event(event)
-                    and commit.accept_final(item_id, event)
                 ):
-                    final = event
+                    final = commit.correlate_final(
+                        request, item_id, event, request.native_id(event.get("event_id"))
+                    )
                 else:
                     continue
+                del event
                 if final is None:
                     continue
-                if str(final["type"]).endswith(".failed"):
-                    return _realtime_validation_failure(
-                        realtime_event_error(final) or CUSTOM_STT_VALIDATION_COMPATIBILITY_MISMATCH,
-                        display=display,
-                    )
-                if not request.final_text(final):
+                if final.failure_category is not None:
+                    return _realtime_validation_failure(final.failure_category, display=display)
+                if not final.transcript():
                     return unverified
                 return CustomSTTConnectionValidation(
                     status=CUSTOM_STT_VALIDATION_READY,
