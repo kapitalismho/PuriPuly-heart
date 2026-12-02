@@ -8,9 +8,15 @@ from dataclasses import replace
 from math import isfinite
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import flet as ft
+import msgpack
 import pytest
+from flet.messaging.connection import Connection
+from flet.messaging.protocol import PatchControlBody, configure_encode_object_for_msgpack
+from flet.messaging.session import Session
+from flet.pubsub.pubsub_hub import PubSubHub
 
 pytest.importorskip("flet")
 
@@ -604,7 +610,7 @@ def _row_cards(container: ft.Container) -> list[ft.Control]:
 
 
 def _subtab_controls(view: settings_view.SettingsView, key: str) -> list[ft.Control]:
-    return list(view._settings_subtab_shell.body_by_key[key].controls)
+    return list(view._settings_subtab_shell.body_by_key[key].content.controls)
 
 
 def _layout_cards(control: ft.Control) -> list[ft.Control]:
@@ -6637,6 +6643,48 @@ def test_settings_subtab_shell_preserves_per_tab_scroll_state(
     assert shell.scroll_offsets["general"] == 320.0
     assert api_body.visible is True
     assert general_body.visible is False
+
+
+async def test_settings_scroll_remembers_offset_without_triggering_page_diff(monkeypatch):
+    ft.context.reset_auto_update()
+    connection = Connection()
+    connection.pubsubhub = PubSubHub()
+    sent = []
+    monkeypatch.setattr(connection, "send_message", sent.append)
+    session = Session(connection)
+    label = ft.Text("Before")
+    button = ft.TextButton("Edit", on_click=lambda: setattr(label, "value", "After"))
+    shell = subtab_shell_module.TextSubtabShell(
+        tabs=[subtab_shell_module.TextSubtab("api", "API", (label, button))]
+    )
+    session.page.controls.append(shell)
+    msgpack.packb(
+        session.get_page_patch(), default=configure_encode_object_for_msgpack(ft.BaseControl)
+    )
+    diff = Mock(wraps=session.patch_control)
+    monkeypatch.setattr(session, "patch_control", diff)
+
+    body = shell.body_by_key["api"]
+    await asyncio.create_task(
+        session.dispatch_event(
+            body._i,
+            "scroll",
+            {
+                "event_type": "update",
+                "pixels": 72.5,
+                "min_scroll_extent": 0,
+                "max_scroll_extent": 300,
+                "viewport_dimension": 100,
+                "scroll_delta": 12.5,
+            },
+        )
+    )
+    assert shell.scroll_offsets["api"] == 72.5
+    diff.assert_not_called()
+
+    await asyncio.create_task(session.dispatch_event(button._i, "click", {}))
+    assert label.value == "After"
+    assert any(isinstance(message.body, PatchControlBody) for message in sent)
 
 
 def test_settings_subtab_shell_restores_scroll_on_tab_switch_for_mounted_body(

@@ -8,6 +8,7 @@ import logging
 from typing import Callable, Sequence
 
 import flet as ft
+from puri_scroll import PuriListView
 
 from puripuly_heart.app.language_selection import RECENT_LANGUAGE_QUEUE_LIMIT
 from puripuly_heart.ui.flet_runtime import is_hover_active
@@ -234,7 +235,7 @@ class LanguageModal:
             alignment=ft.MainAxisAlignment.START,
         )
 
-    def _build_language_list(self, current: str) -> ft.ListView:
+    def _build_language_list(self, current: str) -> PuriListView:
         """Build scrollable list of all languages (Bento Card Style)."""
         items = []
         for code, _name in self._languages:
@@ -308,7 +309,7 @@ class LanguageModal:
             )
             items.append(item)
 
-        return ft.ListView(
+        return PuriListView(
             controls=items,
             expand=True,
             spacing=16,

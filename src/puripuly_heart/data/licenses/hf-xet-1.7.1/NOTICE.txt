@@ -1,0 +1,32 @@
+Hugging Face Xet 1.7.1 — Windows x64 native distribution notices
+
+PuriPuly Heart distributes the unmodified Windows x64 extension from the
+hf_xet-1.7.1-cp38-abi3-win_amd64.whl release. Xet's own code is licensed under
+Apache-2.0. Its native dependencies retain their upstream licenses.
+
+PuriPulyHeart-hf-xet-1.7.1-native-licenses.zip contains upstream license,
+copyright and notice materials. COMPONENTS.tsv identifies the exact source
+archives and their SHA-256 digests. The archive covers all registry entries in
+the Windows wheel's dependency inventory and, where the upstream Git tag's
+lock differs, also includes notices for the alternate locked versions. Some of
+these entries are build, optional or non-runtime components; inclusion does
+not say that every component was linked into the extension. The archive also
+contains the Rust 1.99.1 Standard Library's official COPYRIGHT-library.html
+and applicable accompanying license materials.
+
+Source Code Form under MPL 2.0: the adjacent
+PuriPulyHeart-hf-xet-1.7.1-MPL-source.zip supplies the unchanged upstream
+colored 3.1.1 and option-ext 0.2.0 source archives, including their MPL 2.0
+licenses. Each .crate member is a gzip-compressed tar archive. You may use and
+distribute that Source Code Form under the MPL 2.0 terms included with it.
+
+The exact upstream Xet Python source distribution is available at:
+https://files.pythonhosted.org/packages/a3/ed/54c8ef80981b548649edda8f1302e5a42edb4e97672d742ee020c97f4856/hf_xet-1.7.1.tar.gz
+SHA-256: 89d06f4975e807eefc6f6777180f452cfb86f6c79f2a6caa6fb28809c84c6777
+Upstream source tree: https://github.com/huggingface/xet-core/tree/f4665087547e058adb73bec46ce400e1eff0ee61
+Rust runtime source: https://github.com/rust-lang/rust/tree/58cf8f9c35b355199727627d07ae34a4e2846d67/library
+
+Windows wheel SHA-256:
+d6e2c99e5dc7d6fa301e92e79a4f02cf962620dfc9fef84b687df597845cd72a
+hf_xet/hf_xet.pyd SHA-256:
+48e571d953f150ca762240381bad738374a8581ee3b9897c32f149301d38eadc

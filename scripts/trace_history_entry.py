@@ -12,14 +12,14 @@ from unittest.mock import patch
 
 @contextmanager
 def trace_history_entries():
-    import flet as ft
+    from puri_scroll import PuriScrollView
 
     from puripuly_heart.ui.views.agent_chat import AgentChatView
 
     create_view = AgentChatView.__init__
     open_history = AgentChatView._open_history
     close_history = AgentChatView._close_history
-    scroll_to = ft.ListView.scroll_to
+    scroll_to = PuriScrollView.scroll_to
     sequence = count(1)
     pending = {}
     started = perf_counter()
@@ -74,7 +74,7 @@ def trace_history_entries():
         patch.object(AgentChatView, "__init__", created),
         patch.object(AgentChatView, "_open_history", opened),
         patch.object(AgentChatView, "_close_history", closed),
-        patch.object(ft.ListView, "scroll_to", scrolled),
+        patch.object(PuriScrollView, "scroll_to", scrolled),
     ):
         yield
 

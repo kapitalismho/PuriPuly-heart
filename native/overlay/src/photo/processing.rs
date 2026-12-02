@@ -1,7 +1,8 @@
 use image::{imageops, GrayImage, Luma, RgbImage, Rgba, RgbaImage};
+use ort::environment::Environment;
 use ort::session::Session;
-use ort::tensor::TensorElementType;
-use ort::value::TensorRef;
+use ort::value::{TensorElementType, TensorRef};
+use parking_lot::Mutex;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
@@ -300,17 +301,27 @@ impl MaskProcessor {
         if !model_path.is_file() {
             return Err("mask_model_unavailable".into());
         }
-        if let Some(path) = runtime_path {
-            if !path.is_file() {
-                return Err("mask_runtime_unavailable".into());
-            }
-            ort::init_from(path.to_string_lossy())
-                .with_name("photo-mask")
-                .commit()
-                .map_err(|e| e.to_string())?;
+        if runtime_path.is_some_and(|path| !path.is_file()) {
+            return Err("mask_runtime_unavailable".into());
         }
-        let session = Session::builder()
-            .map_err(|e| e.to_string())?
+        let builder = {
+            static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
+            let mut environment = ENVIRONMENT.lock();
+            let env = match environment.as_ref() {
+                Some(env) => env,
+                None => {
+                    let builder = match runtime_path {
+                        Some(path) => ort::init_from(path).map_err(|e| e.to_string())?,
+                        None => ort::init(),
+                    };
+                    environment.insert(
+                        builder.with_name("photo-mask").build().map_err(|e| e.to_string())?,
+                    )
+                }
+            };
+            Session::builder(env).map_err(|e| e.to_string())?
+        };
+        let session = builder
             .with_intra_threads(2)
             .map_err(|e| e.to_string())?
             .with_intra_op_spinning(false)
@@ -321,20 +332,16 @@ impl MaskProcessor {
             .map_err(|e| e.to_string())?
             .commit_from_file(model_path)
             .map_err(|e| e.to_string())?;
-        let valid_input = session.inputs.len() == 1
-            && session.inputs[0].name == "image"
-            && session.inputs[0].input_type.tensor_type() == Some(TensorElementType::Uint8)
-            && session.inputs[0]
-                .input_type
-                .tensor_shape()
-                .is_some_and(|s| s.as_ref() == [1, 3, 256, 256]);
-        let valid_output = session.outputs.len() == 1
-            && session.outputs[0].name == "prob"
-            && session.outputs[0].output_type.tensor_type() == Some(TensorElementType::Float32)
-            && session.outputs[0]
-                .output_type
-                .tensor_shape()
-                .is_some_and(|s| s.as_ref() == [1, 1, 256, 256]);
+        let valid_input = matches!(session.inputs(), [input]
+            if input.name() == "image"
+                && input.dtype().tensor_type() == Some(TensorElementType::Uint8)
+                && input.dtype().tensor_shape().is_some_and(|s| s.as_ref() == [1, 3, 256, 256])
+        );
+        let valid_output = matches!(session.outputs(), [output]
+            if output.name() == "prob"
+                && output.dtype().tensor_type() == Some(TensorElementType::Float32)
+                && output.dtype().tensor_shape().is_some_and(|s| s.as_ref() == [1, 1, 256, 256])
+        );
         if !valid_input || !valid_output {
             return Err("mask_selected_export_required".into());
         }

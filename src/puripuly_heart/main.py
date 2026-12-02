@@ -185,7 +185,7 @@ def run_hf_xet_runtime_check() -> int:
 
     import hf_xet
 
-    if version("huggingface-hub") != "2.3.0" or version("hf-xet") != "1.7.0":
+    if version("huggingface-hub") != "2.3.0" or version("hf-xet") != "1.7.1":
         raise RuntimeError("unexpected packaged Hugging Face runtime versions")
     if not Path(hf_xet.__file__).with_name("hf_xet.pyd").is_file():
         raise RuntimeError("packaged hf_xet native extension is missing")
@@ -278,7 +278,8 @@ def _run_gui_with_lease(
     ft, vrchat_osc_presence_adapter, compose_ui_application, main_gui, assets_dir = (
         _load_gui_runtime()
     )
-    native_embedded = current_runtime_layout().host_kind == "native"
+    layout = current_runtime_layout()
+    native_embedded = layout.host_kind == "native"
     view_process_owner = None
     patch_hidden_view_launcher = None
     if not native_embedded:
@@ -318,7 +319,9 @@ def _run_gui_with_lease(
             )
         else:
             assert patch_hidden_view_launcher is not None
-            with patch_hidden_view_launcher(process_owner=view_process_owner):
+            with patch_hidden_view_launcher(
+                process_owner=view_process_owner, dev_source_root=layout.app_resource_root
+            ):
                 ft.run(
                     main=_target,
                     assets_dir=str(assets_dir()),

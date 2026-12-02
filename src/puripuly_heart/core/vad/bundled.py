@@ -4,9 +4,9 @@ from pathlib import Path
 
 from puripuly_heart.runtime_layout import current_runtime_layout
 
-SILERO_VAD_VERSION = "6.2.1"
+SILERO_VAD_VERSION = "6.3"
 SILERO_VAD_RESOURCE_RELATIVE_PATH = "data/vad/silero_vad.onnx"
-SILERO_VAD_RESOURCE_SHA256 = "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"
+SILERO_VAD_RESOURCE_SHA256 = "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
 
 
 def bundled_silero_vad_onnx_path() -> Path:

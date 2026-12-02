@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -675,3 +676,39 @@ def test_photo_setup_blocks_failed_download_recovers_and_reuses_without_hashing(
         before = len(state["requests"])
         assert _run(probe)["success"] is True
         assert len(state["requests"]) == before
+
+
+@WINDOWS
+def test_photo_setup_reports_transport_failure_and_recovers_via_mirror(tmp_path, compiler):
+    sources = tmp_path / "sources"
+    model = sources / "mirror" / "model.onnx"
+    model.parent.mkdir(parents=True)
+    payload = b"isolated-photo-model" * 16
+    model.write_bytes(payload)
+    with socket.socket() as refused, _sources(sources) as (url, state):
+        refused.bind(("127.0.0.1", 0))
+        port = refused.getsockname()[1]
+        probe = _compile(
+            tmp_path / "setup",
+            compiler,
+            photo=True,
+            defines=(
+                f"/DPhotoModelPrimaryUrl=http://127.0.0.1:{port}/model.onnx",
+                f"/DPhotoModelMirrorUrl={url}/mirror/model.onnx",
+                f"/DPhotoModelSize={len(payload)}",
+            ),
+        )
+        installed = probe["script"].parent / "installed/assets/photo/mbnv4_text_seg.onnx"
+        state["mirror"] = "missing"
+        assert _run(probe, expected_failure=True)["success"] is False
+        assert not installed.exists()
+        log = (probe["profile"] / "setup.log").read_text(encoding="utf-8-sig")
+        marker = "Local STT asset download failed: MobileNetV4 Text Segmentation (ONNX): "
+        reasons = [line.split(marker, 1)[1] for line in log.splitlines() if marker in line]
+        assert len(reasons) == 2, reasons
+        assert reasons[0].startswith("Error sending data: (12029) "), reasons
+        assert reasons[1] == "Download failed: 404 Not Found"
+
+        state["mirror"] = "good"
+        assert _run(probe)["success"] is True
+        assert installed.read_bytes() == payload

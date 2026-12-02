@@ -1,36 +1,97 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from pathlib import Path
-from typing import Sequence
+from typing import NamedTuple, Sequence
 
 from puripuly_heart.release_evidence.windows_product_metadata import PRODUCT_NAME, version_tuple
 
+
+class _SourceIdentity(NamedTuple):
+    name: str
+    version_key: str
+    version: str
+    filename: str
+    url: str
+    sha256: str
+
+
+_SOXR_VERSION = "1.2.0"
+_SOXR_SOURCE = _SourceIdentity(
+    "python-soxr",
+    "soxr_version",
+    _SOXR_VERSION,
+    f"soxr-{_SOXR_VERSION}.tar.gz",
+    "https://files.pythonhosted.org/packages/e4/a7/cd99c520343c2e080704912d1cf3c94afcbc4ff1e7c6f3360b9a0d272641/"
+    f"soxr-{_SOXR_VERSION}.tar.gz",
+    "e48aa895fe907029c83b0c3b3e711514d99fc70caf5cb30e85f932b797fefeef",
+)
+_LIBSOXR_VERSION = "0.1.3"
+_LIBSOXR_SOURCE = _SourceIdentity(
+    "libsoxr",
+    "libsoxr_version",
+    _LIBSOXR_VERSION,
+    f"soxr-{_LIBSOXR_VERSION}-Source.tar.xz",
+    f"https://sourceforge.net/projects/soxr/files/soxr-{_LIBSOXR_VERSION}-Source.tar.xz/download",
+    "b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889",
+)
+_ZEROCONF_VERSION = "0.154.0"
+_ZEROCONF_SOURCE = _SourceIdentity(
+    "python-zeroconf",
+    "zeroconf_version",
+    _ZEROCONF_VERSION,
+    f"zeroconf-{_ZEROCONF_VERSION}.tar.gz",
+    "https://files.pythonhosted.org/packages/d6/dd/b1eb6a87dc0376289fb78c13231c4702797da49dd0da062c5d46a4cff865/"
+    f"zeroconf-{_ZEROCONF_VERSION}.tar.gz",
+    "830315497af9bbd75924c2218cd3b64f0bde0e808ee316aabb5d9288836c0c43",
+)
+
 PACKAGED_LICENSE_PATHS = (
+    "puripuly_heart/data/THIRD_PARTY_NOTICES.txt",
+    "puripuly_heart/data/licenses/PYDANTIC-CORE-2.50.5-CHANGED-CRATES-LICENSES.txt",
+    "puripuly_heart/data/licenses/NATIVE-RUST-RUNTIME-LICENSES.txt",
+    "puripuly_heart/data/licenses/hf-xet-1.7.1/NOTICE.txt",
+    "puripuly_heart/data/licenses/hf-xet-1.7.1/PuriPulyHeart-hf-xet-1.7.1-native-licenses.zip",
+    "puripuly_heart/data/licenses/hf-xet-1.7.1/PuriPulyHeart-hf-xet-1.7.1-MPL-source.zip",
     "puripuly_heart/data/licenses/SCIPY-1.18.0-LICENSE.txt",
     "puripuly_heart/data/licenses/PYTHON-3.14.10-LICENSE.txt",
-    "puripuly_heart/data/licenses/DART-BRIDGE-1.10.0-LICENSE.txt",
+    "puripuly_heart/data/licenses/DART-BRIDGE-1.11.0-LICENSE.txt",
     "puripuly_heart/data/licenses/GRANITE-SPEECH-5.0-LICENSE.txt",
     "puripuly_heart/data/licenses/GRANITE-SPEECH-5.0-NOTICE.txt",
     "puripuly_heart/data/licenses/GIGAAM-V3-LICENSE.txt",
     "puripuly_heart/data/licenses/GIGAAM-V3-NOTICE.txt",
+    "puripuly_heart/data/licenses/TRANSCRIBE-CPP-0.5.2-LICENSE.txt",
+    "puripuly_heart/data/licenses/TRANSCRIBE-CPP-GGML-LICENSE.txt",
+    "puripuly_heart/data/licenses/TRANSCRIBE-CPP-MINIZ-LICENSE.txt",
+    "puripuly_heart/data/licenses/TRANSCRIBE-CPP-SILERO-VAD-LICENSE.txt",
     "scipy/_lib/_uarray/LICENSE",
     "scipy/fft/_duccfft/LICENSE.md",
     "scipy/integrate/LICENSE_DOP",
     "scipy/spatial/qhull_src/COPYING_QHULL.txt",
-    "zeroconf-0.150.0.dist-info/licenses/COPYING",
+    f"zeroconf-{_ZEROCONF_VERSION}.dist-info/licenses/COPYING",
     "onnxruntime/LICENSE",
     "onnxruntime/ThirdPartyNotices.txt",
-    "sherpa_onnx-1.13.8.dist-info/licenses/LICENSE",
+    "sherpa_onnx-2.0.3.dist-info/licenses/LICENSE",
     "sounddevice-0.5.5.dist-info/licenses/LICENSE",
     "charset_normalizer-3.4.4.dist-info/licenses/LICENSE",
     "cffi-2.0.0.dist-info/licenses/AUTHORS",
     "cffi-2.0.0.dist-info/licenses/LICENSE",
+    "hf_xet-1.7.1.dist-info/licenses/LICENSE",
+    "hf_xet-1.7.1.dist-info/sboms/hf_xet.cyclonedx.json",
     "pyaudiowpatch-0.2.12.8.dist-info/licenses/LICENSE.txt",
-    "msgpack-1.2.1.dist-info/licenses/COPYING",
+    "msgpack-1.2.3.dist-info/licenses/COPYING",
+    "oauthlib-4.0.1.dist-info/licenses/LICENSE",
+    "pyasn1-0.6.5.dist-info/licenses/LICENSE.rst",
+    "pydantic-2.14.4.dist-info/licenses/LICENSE",
+    "pydantic_core-2.50.5.dist-info/licenses/LICENSE",
+    "pydantic_core-2.50.5.dist-info/sboms/pydantic-core.cyclonedx.json",
+    "python_osc-1.10.3.dist-info/METADATA",
+    "puri_scroll-0.2.0.dist-info/licenses/LICENSE",
     "psutil-7.2.2.dist-info/LICENSE",
-    "pyyaml-6.0.3.dist-info/licenses/LICENSE",
+    "pyyaml-6.0.4.dist-info/licenses/LICENSE",
+    "truststore-0.10.5.dist-info/licenses/LICENSE",
 )
 SOXR_MANIFEST_PARTS = ("build", "soxr-release-inputs", "manifest.json")
 SOXR_COMPLIANCE_PARTS = ("third_party", "soxr")
@@ -178,6 +239,36 @@ def verify_packaged_license_payloads(
     return verified
 
 
+def _verify_source(
+    archive: zipfile.ZipFile,
+    bundle_manifest: dict[str, object],
+    sources: list[dict[str, object]],
+    expected: _SourceIdentity,
+) -> None:
+    filename = expected.filename
+    label = expected.version_key.removesuffix("_version")
+    candidates = [source for source in sources if source.get("name") == expected.name]
+    if (
+        bundle_manifest.get(expected.version_key) != expected.version
+        or len(candidates) != 1
+        or candidates[0]["filename"] != filename
+        or candidates[0].get("url") != expected.url
+        or candidates[0].get("sha256") != expected.sha256
+    ):
+        raise RuntimeError(
+            f"soxr source bundle does not identify locked {label} source: {filename}"
+        )
+    if candidates[0].get("modifications"):
+        raise RuntimeError(f"soxr source bundle declares unexpected {label} modifications")
+    try:
+        with archive.open(filename) as stream:
+            actual_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+    except zipfile.BadZipFile as exc:
+        raise RuntimeError(f"soxr source bundle has a corrupt {label} archive: {filename}") from exc
+    if actual_sha256 != expected.sha256:
+        raise RuntimeError(f"soxr source bundle {label} SHA-256 mismatch: {filename}")
+
+
 def verify_soxr_packaging(
     package_dir: Path,
     repo_root: Path,
@@ -239,16 +330,9 @@ def verify_soxr_packaging(
                 raise RuntimeError(
                     f"soxr third-party source bundle is missing source archive: {filename}"
                 )
-            modifications = source.get("modifications", [])
-            if modifications is None:
-                modifications = []
-            for modification in modifications:
-                name = str(modification).strip()
-                if name not in entries:
-                    raise RuntimeError(
-                        f"soxr third-party source bundle is missing modification: {name}"
-                    )
             validated_sources.append({"filename": filename})
+        for expected in (_SOXR_SOURCE, _LIBSOXR_SOURCE, _ZEROCONF_SOURCE):
+            _verify_source(archive, bundle_manifest, sources, expected)
     packaged_license = compliance_dir / SOXR_LICENSE_FILENAME
     if not packaged_license.is_file():
         raise RuntimeError(f"packaged soxr LGPL license text not found: {packaged_license}")

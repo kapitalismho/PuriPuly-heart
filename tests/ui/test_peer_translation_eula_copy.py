@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+from tests.helpers.flet_page import DialogTrackingPage
+
 pytest.importorskip("flet")
+
+import flet as ft  # noqa: E402
 
 import puripuly_heart.ui.components.peer_translation_eula_dialog as dialog_module  # noqa: E402
 from puripuly_heart.ui.components.peer_translation_eula_dialog import (  # noqa: E402
     PeerTranslationEulaDialog,
 )
+from puripuly_heart.ui.i18n import set_locale, t  # noqa: E402
 
 EXPECTED_EULA_BODIES = {
     "ko": (
@@ -68,43 +74,63 @@ def test_peer_translation_eula_body_copy_uses_single_body_key_only() -> None:
         assert not unexpected, f"{locale} still has split EULA keys: {sorted(unexpected)}"
 
 
+def _visible_dialog_items(control: ft.Control) -> Iterator[ft.Text | ft.TextButton]:
+    if not control.visible:
+        return
+    if isinstance(control, (ft.Text, ft.TextButton)):
+        yield control
+        return
+    for name in ("title", "content"):
+        child = getattr(control, name, None)
+        if isinstance(child, ft.Control):
+            yield from _visible_dialog_items(child)
+    for name in ("controls", "actions"):
+        for child in getattr(control, name, None) or ():
+            yield from _visible_dialog_items(child)
+
+
+@pytest.mark.parametrize("locale", EXPECTED_EULA_BODIES)
+@pytest.mark.parametrize(("action", "button_index"), [("cancel", 0), ("accept", 1)])
 def test_peer_translation_eula_dialog_renders_single_full_body_key(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, locale: str, action: str, button_index: int
 ) -> None:
+    set_locale(locale)
     requested_keys: list[str] = []
 
-    def fake_t(key: str) -> str:
+    def record_translation(key: str) -> str:
         requested_keys.append(key)
-        return f"value:{key}"
+        return t(key)
 
-    class FakePage:
-        def __init__(self) -> None:
-            self.dialog = None
-
-        def show_dialog(self, dialog) -> None:
-            self.dialog = dialog
-
-        def pop_dialog(self):
-            dialog = self.dialog
-            self.dialog = None
-            return dialog
-
-    monkeypatch.setattr(dialog_module, "t", fake_t)
-
-    page = FakePage()
-    PeerTranslationEulaDialog(page, on_accept=lambda: None).open()
+    monkeypatch.setattr(dialog_module, "t", record_translation)
+    page = DialogTrackingPage()
+    choices: list[str] = []
+    PeerTranslationEulaDialog(
+        page, on_accept=lambda: choices.append("accept"), on_cancel=lambda: choices.append("cancel")
+    ).open()
 
     assert "peer_translation_eula.body" in requested_keys
-    assert "peer_translation_eula.body.capture" not in requested_keys
-    assert "peer_translation_eula.body.responsibility" not in requested_keys
-    assert "peer_translation_eula.body.storage" not in requested_keys
-
-    modal_content = page.dialog.content
-    body_column = next(
-        control
-        for control in modal_content.content.controls
-        if control.__class__.__name__ == "Column"
-    )
-    assert [control.value for control in body_column.controls] == [
-        "value:peer_translation_eula.body"
+    assert LEGACY_SPLIT_EULA_BODY_KEYS.isdisjoint(requested_keys)
+    dialog = page.dialog
+    assert isinstance(dialog, ft.AlertDialog)
+    assert dialog.title is None
+    body_texts = []
+    buttons = []
+    for item in _visible_dialog_items(dialog):
+        if isinstance(item, ft.Text):
+            body_texts.append(item)
+        else:
+            buttons.append(item)
+    assert [text.value for text in body_texts] == [EXPECTED_EULA_BODIES[locale]]
+    assert not body_texts[0].spans
+    assert [button.content for button in buttons] == [
+        t("peer_translation_eula.cancel"),
+        t("peer_translation_eula.accept"),
     ]
+
+    assert choices == []
+    button = buttons[button_index]
+    assert not button.disabled
+    assert button.on_click is not None
+    button.on_click(None)
+    assert choices == [action]
+    assert page.dialog is None
