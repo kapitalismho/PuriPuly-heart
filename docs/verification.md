@@ -16,6 +16,8 @@ Use observed results in the running application as the main completion evidence 
 
 For a Flet upgrade, run `flutter pub get --enforce-lockfile` and `flutter test --no-pub` in `extensions/puri_scroll/src/flutter/puri_scroll` with the pinned SDK. The adapter reuses Flet's scroll notifications, scrollbar and key helpers. In addition to the mounted tests, check the picker, keyed Model Assets scroll, chat follow and History restore in the assembled client.
 
+The [Flutter extension CI](../.github/workflows/flutter-extension.yml) runs on `dev` pull requests that change the extension, its build or dependency inputs, or the workflow itself. GitHub checks the whole PR diff, so a later Python-only commit does not skip an earlier Dart change. Changes to shared manifests such as `uv.lock` also trigger it. For an unrelated change, run **Actions → Flutter extension CI → Run workflow** if needed. The other PR checks still run independently.
+
 ## Settings and application management
 
 **Inputs and observations:** GUI settings/application controls; CLI `app`, `settings current`, `settings choices`, and `settings apply`; terminal operations and owner status. [Settings/runtime semantics](cli.md#settings-and-runtime-state) distinguish committed intent from applied resources. Use [account controls](cli.md#credentials-authorization-and-consent) and model/provider readiness when relevant.
