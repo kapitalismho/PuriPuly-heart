@@ -426,11 +426,14 @@ async def test_custom_vocabulary_change_reaches_native_tasks_and_fresh_consumer(
             "pcm": bytearray(),
             "finished": False,
             "task_id": None,
+            "sequence": 0,
         }
         connections.append(record)
         async for message in socket:
             if isinstance(message, bytes):
                 record["pcm"].extend(message)
+                continue
+            if provider is STTProviderName.SONIOX and message == "":
                 continue
             packet = json.loads(message)
             if provider is STTProviderName.QWEN_AUDIO:
@@ -442,9 +445,22 @@ async def test_custom_vocabulary_change_reaches_native_tasks_and_fresh_consumer(
                     record["finished"] = True
             elif provider is STTProviderName.SONIOX:
                 if "model" in packet:
+                    assert packet["enable_reconnect"] is True
                     record["terms"] = packet.get("context", {}).get("terms", [])
+                    origin = urlsplit(initial.intent.stt.soniox.endpoint)
+                    await socket.send(
+                        json.dumps(
+                            {
+                                "type": "reconnect",
+                                "reconnect_token": f"synthetic-vocab-{len(connections)}",
+                                "reconnect_url": origin._replace(path="/resume").geturl(),
+                            }
+                        )
+                    )
                 elif packet.get("type") == "finalize":
                     record["finished"] = True
+                elif packet.get("type") == "ping":
+                    await socket.send(json.dumps({"type": "pong", "id": packet["id"]}))
             elif packet["type"] == "Finalize":
                 record["finished"] = True
             elif packet["type"] == "CloseStream":
@@ -457,9 +473,11 @@ async def test_custom_vocabulary_change_reaches_native_tasks_and_fresh_consumer(
             await socket.send(json.dumps(native(record["task_id"], 2, tail)))
             await socket.send(json.dumps(control(record["task_id"], "task-finished")))
         elif provider is STTProviderName.SONIOX:
+            record["sequence"] += 1
             await socket.send(
                 json.dumps(
                     {
+                        "seq": record["sequence"],
                         "tokens": [
                             {"text": text, "is_final": True, "end_ms": 40},
                             {"text": "<fin>", "is_final": True},
@@ -484,7 +502,9 @@ async def test_custom_vocabulary_change_reaches_native_tasks_and_fresh_consumer(
     async with serve(handle, "127.0.0.1", 0) as server:
         endpoint = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
 
-        def loopback_connect(uri, **kwargs):
+        def loopback_connect(uri, *, same_origin_only=False, **kwargs):
+            if provider is STTProviderName.SONIOX:
+                assert same_origin_only is True
             return connect(endpoint + "/?" + urlsplit(uri).query, **{**kwargs, "proxy": None})
 
         monkeypatch.setattr(network_clients, "external_websocket_connect", loopback_connect)
@@ -539,6 +559,11 @@ async def test_custom_vocabulary_change_reaches_native_tasks_and_fresh_consumer(
                 await complete(first, "Fresh A.", " Tail A.")
                 expected = "Fresh A. Tail A. Fresh B. Tail B."
             else:
+                if provider is STTProviderName.SONIOX:
+                    retired = old_connections[0]
+                    await asyncio.wait_for(retired["socket"].wait_closed(), timeout=1)
+                    with pytest.raises(ConnectionClosed):
+                        await complete(retired, "RETIRED LATE SOURCE")
                 await complete(first, "Fresh source.")
                 expected = "Fresh source."
             transcript = await require_final_source(env, expected)
@@ -568,8 +593,13 @@ async def test_custom_vocabulary_change_reaches_native_tasks_and_fresh_consumer(
             if provider is STTProviderName.QWEN_AUDIO:
                 assert len(transcript.recognition_origins) == 4
                 assert len(connections) == 4
+            if provider is STTProviderName.SONIOX:
+                assert [item.text for item in final_sources(env)] == ["Initial source.", expected]
+                assert len(connections) == 2
         for record in connections:
             await asyncio.wait_for(record["socket"].wait_closed(), timeout=1)
+            if provider is STTProviderName.SONIOX:
+                assert record["socket"].close_code == 1000
         print(
             "STT_CUSTOM_VOCABULARY_REPLACEMENT "
             + json.dumps(
