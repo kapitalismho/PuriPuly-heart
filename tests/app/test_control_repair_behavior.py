@@ -2212,7 +2212,10 @@ async def test_failed_26b_enable_stays_off_without_implicit_retry_and_recovers_e
         async def prepare_prefix(self, *, system_prompt, slot_id):
             prefixes.append((system_prompt, slot_id))
 
-        async def wait_slot_idle(self, *, slot_id):
+        async def wait_slot_processing(self, *, slot_id):
+            return None
+
+        async def wait_slot_idle(self, *, slot_id, task_id=None):
             assert slot_id in range(3)
 
         async def translate(self, **kwargs):

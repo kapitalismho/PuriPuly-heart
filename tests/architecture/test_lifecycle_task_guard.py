@@ -212,6 +212,12 @@ TASK_CREATION_REVIEWS = (
     *_reviews(
         "core/local_translation/runtime.py",
         {"ManagedGemmaRuntimeOwner._await_server_work": 1},
+        "Only a cancelled translation with a pending completion starts a retirement observer. "
+        "The runtime tracks and shield-drains it alongside the request before releasing capacity.",
+    ),
+    *_reviews(
+        "core/local_translation/runtime.py",
+        {"ManagedGemmaRuntimeOwner._await_server_work": 1},
         "ManagedGemmaRuntimeOwner retains server work in _server_tasks: admission permits at most "
         "two Vulkan workers or one CPU worker, including prefix preparation serialized under the "
         "same capacity gate; fallback drains active slots before replacement preparation. Each "

@@ -134,7 +134,10 @@ class FakeTransport:
     async def wait_until_ready(self, *, timeout_s: float) -> None:
         self.ready_calls.append(timeout_s)
 
-    async def wait_slot_idle(self, *, slot_id: int) -> None:
+    async def wait_slot_processing(self, *, slot_id: int) -> int | None:
+        return None
+
+    async def wait_slot_idle(self, *, slot_id: int, task_id: int | None = None) -> None:
         return None
 
     async def prepare_prefix(self, *, system_prompt: str, slot_id: int) -> None:
@@ -152,7 +155,7 @@ class FakeTransport:
         self.saves.append(filename)
         self.save_slots.append(slot_id)
 
-    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int):
+    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int, completion):
         self.translations.append((system_prompt, user_message))
         self.translation_slots.append(slot_id)
         return self.response
@@ -178,7 +181,7 @@ class HangingTransport(FakeTransport):
         super().__init__(base_url)
         self.translation_started = asyncio.Event()
 
-    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int):
+    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int, completion):
         self.translation_started.set()
         await asyncio.Event().wait()
 
@@ -189,7 +192,7 @@ class UncooperativeTranslationTransport(FakeTransport):
         self.translation_started = asyncio.Event()
         self.allow_finish = asyncio.Event()
 
-    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int):
+    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int, completion):
         self.translation_started.set()
         try:
             await asyncio.Event().wait()
@@ -1117,7 +1120,7 @@ class ControlledTransport(FakeTransport):
         assert slot_id not in self.active
         await super().save_prefix(filename=filename, slot_id=slot_id)
 
-    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int):
+    async def translate(self, *, system_prompt: str, user_message: str, slot_id: int, completion):
         assert slot_id not in self.active
         self.active[slot_id] = user_message
         self.peak_active = max(self.peak_active, len(self.active))
@@ -1129,7 +1132,7 @@ class ControlledTransport(FakeTransport):
         del self.active[slot_id]
         return ManagedGemmaResponse(user_message, self.response.metrics)
 
-    async def wait_slot_idle(self, *, slot_id: int) -> None:
+    async def wait_slot_idle(self, *, slot_id: int, task_id: int | None = None) -> None:
         self.settling.set()
         gate = self.settlements.get(slot_id)
         if gate is not None:
@@ -1575,7 +1578,7 @@ async def test_shutdown_drains_both_gpu_requests_and_rejects_waiting_manual_requ
 @pytest.mark.asyncio
 async def test_unobservable_failed_slot_is_not_reused_before_other_result_and_restart(tmp_path):
     class UnobservableTransport(ControlledTransport):
-        async def wait_slot_idle(self, *, slot_id: int) -> None:
+        async def wait_slot_idle(self, *, slot_id: int, task_id: int | None = None) -> None:
             self.settling.set()
             raise TimeoutError("slot state unavailable")
 
