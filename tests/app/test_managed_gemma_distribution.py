@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
+import os
+import sys
 import zipfile
 from dataclasses import replace
 from pathlib import Path
@@ -10,10 +11,23 @@ from pathlib import Path
 import httpx
 import pytest
 
+from puripuly_heart.core.local_translation import runtime
 from puripuly_heart.release_evidence import managed_gemma_distribution as distribution
 from puripuly_heart.release_evidence.native_distribution import NativeArtifactLayout
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _write_package_provenance(package_root: Path) -> None:
+    provenance_root = package_root / distribution.PROVENANCE_RELATIVE_DIR
+    provenance_root.mkdir(parents=True)
+    for name in distribution.PROVENANCE_FILENAMES:
+        source = ROOT / distribution.PROVENANCE_RELATIVE_DIR / name
+        target = provenance_root / name
+        target.write_bytes(source.read_bytes())
+    notice_path = package_root / "app" / distribution.NOTICE_RELATIVE_PATH
+    notice_path.parent.mkdir(parents=True)
+    notice_path.write_bytes((ROOT / "src" / distribution.NOTICE_RELATIVE_PATH).read_bytes())
 
 
 def _write_package(package_root: Path) -> None:
@@ -28,15 +42,7 @@ def _write_package(package_root: Path) -> None:
             path.write_bytes(f"{contract.backend}:{name}".encode())
             records.append({"path": name})
         archives[contract.backend] = {**contract.identity(), "files": records}
-    provenance_root = package_root / distribution.PROVENANCE_RELATIVE_DIR
-    provenance_root.mkdir(parents=True)
-    for name in distribution.PROVENANCE_FILENAMES:
-        source = ROOT / distribution.PROVENANCE_RELATIVE_DIR / name
-        target = provenance_root / name
-        target.write_bytes(source.read_bytes())
-    notice_path = package_root / "app" / distribution.NOTICE_RELATIVE_PATH
-    notice_path.parent.mkdir(parents=True)
-    notice_path.write_bytes((ROOT / "src" / distribution.NOTICE_RELATIVE_PATH).read_bytes())
+    _write_package_provenance(package_root)
     manifest = {
         "schema": distribution.MANIFEST_SCHEMA,
         "release": {
@@ -373,59 +379,115 @@ def test_runtime_archive_requires_the_openmp_runtime_and_license(tmp_path: Path)
         distribution._extract_runtime_archive(archive_path, tmp_path / "runtime", contract)
 
 
-def test_package_launch_checks_each_owned_backend_executable(monkeypatch, tmp_path: Path) -> None:
+def _version_banner(build: str, commit: str) -> str:
+    return f"version: 1.1.0-dev (build {build}, commit {commit})\r\n"
+
+
+class _VersionProcess:
+    def __init__(self, output: str, returncode: int = 0) -> None:
+        self.output = output
+        self.returncode = returncode
+
+    async def communicate(self):
+        return self.output.encode("utf-8"), None
+
+
+@pytest.mark.parametrize("commit_length", [9, 40], ids=["official-short", "full"])
+def test_package_launch_accepts_canonical_versions_from_each_owned_backend(
+    monkeypatch, tmp_path: Path, commit_length: int
+) -> None:
     _write_package(tmp_path)
+    monkeypatch.setenv("LLAMA_ARG_THREADS", "invalid")
+    monkeypatch.setenv("HF_TOKEN", "synthetic-secret")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "user-llama-config"))
+    monkeypatch.setenv("PROGRAMDATA", str(tmp_path / "system-llama-config"))
+    monkeypatch.setenv("PACKAGE_VERSION_SENTINEL", "preserved")
     observed = []
+    output = _version_banner(
+        distribution.LLAMA_CPP_BUILD.removeprefix("b"),
+        distribution.LLAMA_CPP_COMMIT[:commit_length],
+    )
 
-    def launch(command, **kwargs):
-        observed.append((command, kwargs["cwd"]))
-        return subprocess.CompletedProcess(
-            command,
-            0,
-            stdout="",
-            stderr=(
-                "version: 1.1.0-dev "
-                f"(build {distribution.LLAMA_CPP_BUILD.removeprefix('b')}, "
-                f"commit {distribution.LLAMA_CPP_COMMIT[:9]})\n"
-            ),
-        )
+    async def launch(*argv, env, **kwargs):
+        observed.append(argv)
+        assert not any(key.upper().startswith("LLAMA_ARG_") for key in env)
+        assert "HF_TOKEN" not in env
+        if os.name == "nt":
+            assert "APPDATA" not in env
+            assert "PROGRAMDATA" not in env
+        assert env["PACKAGE_VERSION_SENTINEL"] == "preserved"
+        return _VersionProcess(output + "built with Clang for Windows x86_64\r\n")
 
-    monkeypatch.setattr(distribution.subprocess, "run", launch)
+    monkeypatch.setattr(runtime.asyncio, "create_subprocess_exec", launch)
 
     result = distribution.verify_package(tmp_path, launch=True)
 
     runtime_root = tmp_path / distribution.PACKAGED_RUNTIME_RELATIVE_DIR
     assert observed == [
-        (
-            [str(runtime_root / backend / "llama-server.exe"), "--version"],
-            runtime_root / backend,
-        )
+        (str(runtime_root / backend / "llama-server.exe"), "--version")
         for backend in ("cpu", "vulkan")
     ]
     assert result["launched_backends"] == ["cpu", "vulkan"]
+    assert os.environ["LLAMA_ARG_THREADS"] == "invalid"
 
 
 @pytest.mark.parametrize(
-    ("build_suffix", "commit_suffix", "mismatch"),
-    [("0", "", "build"), ("", "0", "commit")],
+    ("defect", "returncode"),
+    [
+        ("dirty", 0),
+        ("wrong-build", 0),
+        ("wrong-commit", 0),
+        ("extended-commit", 0),
+        ("malformed", 0),
+        ("failed-process", 1),
+    ],
 )
-def test_package_launch_rejects_extended_runtime_identities(
-    monkeypatch, tmp_path: Path, build_suffix: str, commit_suffix: str, mismatch: str
+def test_package_launch_rejects_uncanonical_versions_with_backend_context(
+    monkeypatch, tmp_path: Path, defect: str, returncode: int
 ) -> None:
     _write_package(tmp_path)
+    build = distribution.LLAMA_CPP_BUILD.removeprefix("b")
+    commit = distribution.LLAMA_CPP_COMMIT[:9]
+    good_banner = _version_banner(build, commit)
+    wrong_commit = ("1" if commit[0] == "0" else "0") + commit[1:]
+    rejected_output = {
+        "dirty": _version_banner(build, commit + "-dirty"),
+        "wrong-build": _version_banner(build + "0", commit),
+        "wrong-commit": _version_banner(build, wrong_commit),
+        "extended-commit": _version_banner(build, distribution.LLAMA_CPP_COMMIT + "0"),
+        "malformed": f"unrecognized: build {build}, commit {commit}",
+        "failed-process": good_banner,
+    }[defect]
 
-    def launch(command, **kwargs):
-        return subprocess.CompletedProcess(
-            command,
-            0,
-            stdout=(
-                f"build {distribution.LLAMA_CPP_BUILD.removeprefix('b')}{build_suffix}, "
-                f"commit {distribution.LLAMA_CPP_COMMIT[:9]}{commit_suffix}"
-            ),
-            stderr="",
-        )
+    async def launch(executable, *args, **kwargs):
+        if Path(executable).parent.name == "cpu":
+            return _VersionProcess(good_banner)
+        return _VersionProcess(rejected_output, returncode)
 
-    monkeypatch.setattr(distribution.subprocess, "run", launch)
+    monkeypatch.setattr(runtime.asyncio, "create_subprocess_exec", launch)
 
-    with pytest.raises(RuntimeError, match=f"{mismatch} identity mismatch"):
+    with pytest.raises(RuntimeError, match="vulkan packaged llama.cpp server version check failed"):
         distribution.verify_package(tmp_path, launch=True)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires the official Windows x64 binaries")
+def test_real_official_package_launch_ignores_hostile_llama_environment(
+    monkeypatch, tmp_path: Path
+) -> None:
+    configured_archives = os.environ.get("PURIPULY_HEART_TEST_LLAMA_ARCHIVES")
+    if not configured_archives:
+        pytest.skip("set PURIPULY_HEART_TEST_LLAMA_ARCHIVES to the pinned local archives")
+    archives = Path(configured_archives)
+    for contract in distribution.ARCHIVES:
+        assert (archives / contract.filename).is_file()
+    _write_package_provenance(tmp_path)
+    distribution.prepare_runtime(
+        ROOT, archives, tmp_path / distribution.PACKAGED_RUNTIME_RELATIVE_DIR
+    )
+    monkeypatch.setenv("LLAMA_ARG_THREADS", "invalid")
+
+    result = distribution.verify_package(tmp_path, launch=True)
+
+    assert result["launched_backends"] == ["cpu", "vulkan"]
+    assert result["model_artifacts"] == []
+    assert os.environ["LLAMA_ARG_THREADS"] == "invalid"

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import zipfile
 from dataclasses import dataclass
@@ -385,6 +385,23 @@ def validate_runtime_root(runtime_root: Path) -> dict[str, object]:
     return _validate_runtime_tree(runtime_root / "manifest.json", runtime_root)
 
 
+async def _verify_packaged_runtime_versions(runtime_root: Path, backends: Sequence[str]) -> None:
+    from puripuly_heart.core.local_translation.runtime import (
+        ManagedGemmaRuntimeVersionError,
+        validate_gemma_runtime_version,
+    )
+
+    for backend in backends:
+        executable = runtime_root / backend / "llama-server.exe"
+        try:
+            await validate_gemma_runtime_version(executable)
+        except (ManagedGemmaRuntimeVersionError, OSError, ExceptionGroup) as exc:
+            raise RuntimeError(
+                f"{backend} packaged llama.cpp server version check failed "
+                f"({type(exc).__name__}): {exc}"
+            ) from exc
+
+
 def verify_package(package_root: Path, *, launch: bool = False) -> dict[str, object]:
     package_root = package_root.resolve()
     runtime_root = package_root / PACKAGED_RUNTIME_RELATIVE_DIR
@@ -399,36 +416,16 @@ def verify_package(package_root: Path, *, launch: bool = False) -> dict[str, obj
     ]
     if forbidden:
         raise RuntimeError(f"managed Gemma model artifacts found in package: {sorted(forbidden)}")
-    launched_backends: list[str] = []
+    backends = sorted(manifest["archives"])
     if launch:
-        for backend in sorted(manifest["archives"]):
-            executable = runtime_root / backend / "llama-server.exe"
-            completed = subprocess.run(
-                [str(executable), "--version"],
-                cwd=executable.parent,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-            output = f"{completed.stdout}\n{completed.stderr}"
-            if completed.returncode != 0:
-                raise RuntimeError(
-                    f"{backend} packaged llama.cpp server failed with exit code "
-                    f"{completed.returncode}: {output.strip()}"
-                )
-            if re.search(rf"\bbuild {LLAMA_CPP_BUILD.removeprefix('b')}\b", output) is None:
-                raise RuntimeError(f"{backend} packaged llama.cpp server build identity mismatch")
-            if re.search(rf"\bcommit {LLAMA_CPP_COMMIT[:9]}\b", output) is None:
-                raise RuntimeError(f"{backend} packaged llama.cpp server commit identity mismatch")
-            launched_backends.append(backend)
+        asyncio.run(_verify_packaged_runtime_versions(runtime_root, backends))
     return {
         "schema": MANIFEST_SCHEMA,
         "package_root": str(package_root),
         "build": LLAMA_CPP_BUILD,
         "commit": LLAMA_CPP_COMMIT,
-        "backends": sorted(manifest["archives"]),
-        "launched_backends": launched_backends,
+        "backends": backends,
+        "launched_backends": backends if launch else [],
         "model_artifacts": [],
     }
 
