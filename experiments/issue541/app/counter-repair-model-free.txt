@@ -1,0 +1,14 @@
+test_alternating_pressure_settles_and_fresh_child_progresses (__main__.OwnedChildChecks.test_alternating_pressure_settles_and_fresh_child_progresses) ... ok
+test_monitor_error_and_between_request_limits_reap (__main__.OwnedChildChecks.test_monitor_error_and_between_request_limits_reap) ... ok
+test_terminate_timeout_forces_kill_of_only_owned_child (__main__.OwnedChildChecks.test_terminate_timeout_forces_kill_of_only_owned_child) ... ok
+test_cleanup_never_clears_shared_attributes (__main__.SafetyChecks.test_cleanup_never_clears_shared_attributes) ... ok
+test_native_admission_boundaries (__main__.SafetyChecks.test_native_admission_boundaries) ... ok
+test_only_claimed_python_socket_paths_intercepted (__main__.SafetyChecks.test_only_claimed_python_socket_paths_intercepted) ... ok
+test_raw_wddm_counter_preserves_node_rows_and_refuses_read_failure (__main__.SafetyChecks.test_raw_wddm_counter_preserves_node_rows_and_refuses_read_failure) ... ok
+test_readonly_weight_or_manifest_never_staged (__main__.SafetyChecks.test_readonly_weight_or_manifest_never_staged) ... ok
+test_selected_vulkan_budget_and_identity_refusals (__main__.SafetyChecks.test_selected_vulkan_budget_and_identity_refusals) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.719s
+
+OK

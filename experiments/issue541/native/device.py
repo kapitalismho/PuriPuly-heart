@@ -137,10 +137,10 @@ def normalize(name):
 
 def match_adapter(vulkan, physical_ids, adapters):
     key = normalize(vulkan["name"])
-    identities = [(luid, nodes) for name, luid, nodes, valid in physical_ids if normalize(name) == key and valid]
-    if len(identities) != 1 or identities[0][1] != 1:
+    identities = [(luid, nodes, valid) for name, luid, nodes, valid in physical_ids if normalize(name) == key]
+    if len(identities) != 1 or not identities[0][2] or identities[0][1] != 1:
         raise RuntimeError("selected Vulkan device lacks a unique single-node device LUID")
-    luid, _ = identities[0]
+    luid, _, _ = identities[0]
     matches = [a for a in adapters if a["luid"] == luid and normalize(a["name"]) == key]
     if len(matches) != 1 or matches[0]["capacity_bytes"] <= 0:
         raise RuntimeError("selected Vulkan device LUID does not uniquely map to a dedicated DXGI adapter")
@@ -157,9 +157,38 @@ def probe_selected(binary: Path, selected, env):
     return selected_vulkan(text, selected), text
 
 
+def read_dedicated_counter(sampler, counter_item, luid):
+    key = "device_gpu_dedicated_bytes"
+    counter = sampler.counters.get(key)
+    if key in sampler.errors or counter is None:
+        raise RuntimeError("WDDM dedicated-use counter could not be opened")
+    if sampler.pdh.PdhCollectQueryData(sampler.query):
+        raise RuntimeError("WDDM dedicated-use query failed")
+    size, count = W.DWORD(), W.DWORD()
+    read = sampler.pdh.PdhGetFormattedCounterArrayW
+    status = read(counter, 0x200, C.byref(size), C.byref(count), None)
+    if (status & 0xffffffff) != 0x800007D2 or not size.value:
+        raise RuntimeError("WDDM dedicated-use counter array unavailable")
+    buffer = C.create_string_buffer(size.value)
+    if read(counter, 0x200, C.byref(size), C.byref(count), buffer):
+        raise RuntimeError("WDDM dedicated-use counter array read failed")
+    if count.value * C.sizeof(counter_item) > len(buffer):
+        raise RuntimeError("WDDM dedicated-use counter array length invalid")
+    prefix = luid.casefold()
+    items = C.cast(buffer, C.POINTER(counter_item))
+    rows = []
+    for index in range(count.value):
+        item = items[index]
+        label = item.name or ""
+        normalized = label.casefold()
+        if normalized == prefix or normalized.startswith(prefix + "_"):
+            rows.append((label, item.value.doubleValue if item.value.status in (0, 1) else None))
+    return rows
+
+
 def device_gates(vulkan, dxgi, wddm_used, instances, expected_adapter, required):
     prefix = dxgi["luid"].lower()
-    matching = [s.lower() for s in instances if re.fullmatch(re.escape(prefix) + r"_phys_\d+", s.lower())]
+    matching = [s.lower() for s in instances]
     result = {"package_device": vulkan, "dxgi_adapter": dxgi,
               "wddm_dedicated_used_bytes": wddm_used, "wddm_instances": instances,
               "expected_adapter": expected_adapter}

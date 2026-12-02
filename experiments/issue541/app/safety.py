@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes as C
-import math
 import os
-import re
 import stat
 import sys
 import time
@@ -15,9 +13,10 @@ import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from limits import (
-    E4B_AVAILABLE_BYTES, E4B_PRIVATE_LIMIT_BYTES, MIB, SUSTAINED_SECONDS,
+    E4B_AVAILABLE_BYTES, E4B_PRIVATE_LIMIT_BYTES, SUSTAINED_SECONDS,
     admission_limits, pressure_since,
 )
+from native.device import device_gates
 
 
 class SafetyRefusal(RuntimeError):
@@ -192,90 +191,11 @@ class ResourceGuard:
                       gpu_memory="not included in lifecycle peaks; readiness observations separate")
 
 
-def selected_device_budget(listed, selected, expected_adapter, adapters, adapter_used, track, emit):
-    found = re.findall(r"^\s*(Vulkan\d+): ([^\r\n]+) \((\d+) MiB, (\d+) MiB free\)", listed, re.MULTILINE)
-    selected_rows = [row for row in found if row[0] == selected]
-    if len(selected_rows) != 1:
-        raise SafetyRefusal("actual managed Vulkan device capacity/free budget unavailable")
-    _, model, capacity_mib, free_mib = selected_rows[0]
-    matching = [adapter for name, adapter in adapters if name.casefold() == model.casefold()]
-    actual_adapter, = matching if len(matching) == 1 else (None,)
-    capacity, budget_free = int(capacity_mib) * MIB, int(free_mib) * MIB
-    needed = admission_limits(track)[2]
-    emit("device_admission", track=track, device=selected, adapter=expected_adapter, actual_adapter=actual_adapter,
-         capacity_bytes=capacity, device_free_bytes=budget_free, adapter_dedicated_before_bytes=adapter_used,
-         required_headroom_bytes=needed)
-    if actual_adapter is None or actual_adapter != expected_adapter or sum(row[1].casefold() == model.casefold() for row in found) != 1:
-        raise SafetyRefusal("selected Vulkan device has no unique matching WDDM adapter")
-    if (not isinstance(adapter_used, (float, int)) or not math.isfinite(adapter_used) or adapter_used < 0
-            or not 0 <= budget_free <= capacity or min(budget_free, capacity - adapter_used) < needed):
-        raise SafetyRefusal("matched adapter capacity/available dedicated memory gate not met")
-
-
-def vulkan_adapters():
-    class ApplicationInfo(C.Structure):
-        _fields_ = [
-            ("kind", C.c_int32), ("next", C.c_void_p), ("name", C.c_char_p),
-            ("version", C.c_uint32), ("engine", C.c_char_p),
-            ("engine_version", C.c_uint32), ("api", C.c_uint32),
-        ]
-
-    class InstanceInfo(C.Structure):
-        _fields_ = [
-            ("kind", C.c_int32), ("next", C.c_void_p), ("flags", C.c_uint32),
-            ("app", C.POINTER(ApplicationInfo)), ("layer_count", C.c_uint32),
-            ("layers", C.c_void_p), ("extension_count", C.c_uint32), ("extensions", C.c_void_p),
-        ]
-
-    class DeviceIdentity(C.Structure):
-        _fields_ = [
-            ("kind", C.c_int32), ("next", C.c_void_p), ("device_uuid", C.c_ubyte * 16),
-            ("driver_uuid", C.c_ubyte * 16), ("luid", C.c_ubyte * 8),
-            ("node_mask", C.c_uint32), ("valid", C.c_uint32),
-        ]
-
-    class DeviceProperties(C.Structure):
-        _fields_ = [
-            ("kind", C.c_int32), ("next", C.c_void_p), ("version_vendor_device_type", C.c_uint32 * 5),
-            ("name", C.c_char * 256), ("pipeline_cache_uuid", C.c_ubyte * 16),
-            ("limits_and_sparse_properties", C.c_uint64 * 128),
-        ]
-
-    loader = C.WinDLL("vulkan-1.dll", winmode=0x00000800)
-    create = loader.vkCreateInstance
-    create.argtypes = [C.POINTER(InstanceInfo), C.c_void_p, C.POINTER(C.c_void_p)]
-    destroy = loader.vkDestroyInstance
-    destroy.argtypes = [C.c_void_p, C.c_void_p]
-    destroy.restype = None
-    enumerate_devices = loader.vkEnumeratePhysicalDevices
-    enumerate_devices.argtypes = [C.c_void_p, C.POINTER(C.c_uint32), C.POINTER(C.c_void_p)]
-    properties = loader.vkGetPhysicalDeviceProperties2
-    properties.argtypes = [C.c_void_p, C.POINTER(DeviceProperties)]
-    properties.restype = None
-
-    instance = C.c_void_p()
-    info = ApplicationInfo(api=(1 << 22) | (1 << 12))
-    if create(C.byref(InstanceInfo(kind=1, app=C.pointer(info))), None, C.byref(instance)):
-        raise RuntimeError("Vulkan 1.1 identity instance unavailable")
-    try:
-        count = C.c_uint32()
-        if enumerate_devices(instance, C.byref(count), None) or not count.value:
-            raise RuntimeError("Vulkan device identity enumeration unavailable")
-        devices = (C.c_void_p * count.value)()
-        if enumerate_devices(instance, C.byref(count), devices):
-            raise RuntimeError("Vulkan device identity enumeration changed")
-        result = []
-        for device in devices[:count.value]:
-            identity = DeviceIdentity(kind=1_000_071_004)
-            desc = DeviceProperties(kind=1_000_059_001, next=C.addressof(identity))
-            properties(device, C.byref(desc))
-            mask = identity.node_mask
-            adapter = None
-            if identity.valid and mask and not (mask & (mask - 1)):
-                lo = int.from_bytes(identity.luid[:4], "little")
-                hi = int.from_bytes(identity.luid[4:], "little")
-                adapter = f"luid_0x{hi:08x}_0x{lo:08x}_phys_{mask.bit_length() - 1}"
-            result.append((desc.name.decode("utf-8"), adapter))
-        return result
-    finally:
-        destroy(instance, None)
+def require_device_gate(vulkan, dxgi, rows, expected_adapter, track, emit):
+    labels = [label for label, _ in rows]
+    used = rows[0][1] if len(rows) == 1 else None
+    required = admission_limits(track)[2]
+    observations, blockers = device_gates(vulkan, dxgi, used, labels, expected_adapter, required)
+    emit("device_admission", track=track, required_headroom_bytes=required, **observations, blockers=blockers)
+    if blockers:
+        raise SafetyRefusal("; ".join(blockers))

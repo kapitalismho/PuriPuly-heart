@@ -1,0 +1,14 @@
+test_counter_and_selected_alias_fail_closed_then_correct_alias_progresses (test_admission.AdmissionTests.test_counter_and_selected_alias_fail_closed_then_correct_alias_progresses) ... ok
+test_duplicate_dxgi_names_resolved_by_physical_device_luid (test_admission.AdmissionTests.test_duplicate_dxgi_names_resolved_by_physical_device_luid) ... ok
+test_hidden_invalid_luid_with_same_name_is_also_ambiguous (test_admission.AdmissionTests.test_hidden_invalid_luid_with_same_name_is_also_ambiguous) ... ok
+test_low_selected_device_cannot_borrow_other_devices_capacity (test_admission.AdmissionTests.test_low_selected_device_cannot_borrow_other_devices_capacity) ... ok
+test_shared_floors_and_sustained_reset (test_admission.AdmissionTests.test_shared_floors_and_sustained_reset) ... ok
+test_vulkan_and_wddm_are_independent_gates (test_admission.AdmissionTests.test_vulkan_and_wddm_are_independent_gates) ... ok
+test_private_commit_fail_closed_only_for_live_e4b (test_native_lifecycle.NativeLifecycleTests.test_private_commit_fail_closed_only_for_live_e4b) ... ok
+test_setup_refusals_record_tail_without_reserving_labels (test_native_lifecycle.NativeLifecycleTests.test_setup_refusals_record_tail_without_reserving_labels) ... ok
+test_watchdog_acquisition_failures_reap_child_then_fresh_http_succeeds (test_native_lifecycle.NativeLifecycleTests.test_watchdog_acquisition_failures_reap_child_then_fresh_http_succeeds) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.812s
+
+OK

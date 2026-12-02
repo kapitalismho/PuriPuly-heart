@@ -38,7 +38,8 @@ class AdmissionTests(unittest.TestCase):
         gpu = selected_vulkan(LISTED, "Vulkan0")
         dxgi = {"name": "Large GPU", "capacity_bytes": 25000 * MIB, "luid": LUID}
         required = admission_limits("26b")[2]
-        for usage, instances in [(None, [MATCHED]), (0, []), (0, [MATCHED, LUID + "_phys_1"])]:
+        for usage, instances in [(None, [MATCHED]), (0, []), (0, [MATCHED, LUID + "_phys_1"]),
+                                 (0, [MATCHED, MATCHED]), (0, [MATCHED, LUID + "_malformed"])]:
             with self.subTest(usage=usage, instances=instances):
                 _, blocked = device_gates(gpu, dxgi, usage, instances, MATCHED, required)
                 self.assertEqual(blocked, ["selected adapter WDDM dedicated-use counter unavailable or ambiguous"])
@@ -57,6 +58,16 @@ class AdmissionTests(unittest.TestCase):
             match_adapter(gpu, [(gpu["name"], LUID, 1, True)], [duplicate])
         with self.assertRaisesRegex(RuntimeError, "not uniquely identified"):
             selected_vulkan(LISTED, "Vulkan9")
+
+    def test_hidden_invalid_luid_with_same_name_is_also_ambiguous(self):
+        gpu = selected_vulkan("  Vulkan0: Large GPU (24560 MiB, 21000 MiB free)", "Vulkan0")
+        dxgi = {"name": "Large GPU", "capacity_bytes": 25000 * MIB, "luid": LUID}
+        valid = (gpu["name"], LUID, 1, True)
+        invalid = ("  large   gpu ", "luid_0x00000000_0x00000000", 0, False)
+        for physical in ([valid, invalid], [invalid, valid], [invalid]):
+            with self.subTest(physical=physical), self.assertRaisesRegex(RuntimeError, "unique single-node"):
+                match_adapter(gpu, physical, [dxgi])
+        self.assertIs(match_adapter(gpu, [("Other GPU", invalid[1], 0, False), valid], [dxgi]), dxgi)
 
     def test_shared_floors_and_sustained_reset(self):
         self.assertEqual(admission_limits("cpu"), (7_586_385_920, 4_147_097_600, 0))

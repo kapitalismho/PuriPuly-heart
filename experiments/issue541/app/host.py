@@ -9,7 +9,7 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import aclosing
+from contextlib import aclosing, contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from uuid import uuid4
@@ -18,9 +18,10 @@ import httpx
 
 from run import MODELS, PINS, ROOT, SAMPLER, Journal, configure, digest, psutil
 from safety import (
-    ResourceGuard, SafetyRefusal, prelaunch, selected_device_budget, settle_child, stage_model_files,
-    track_for, vulkan_adapters,
+    ResourceGuard, SafetyRefusal, prelaunch, require_device_gate,
+    settle_child, stage_model_files, track_for,
 )
+from native.device import dxgi_adapters, match_adapter, read_dedicated_counter, selected_vulkan, vulkan_ids
 
 def isolate_network(emit):
     def allowed(host):
@@ -120,19 +121,20 @@ class Proof:
         self.runtime = None
         self.phase = "host-startup"
         self.last_native_request = None
-        self.sampler_class = None
+        self.metrics = None
         if job["backend"] == "vulkan" and not job["dry"]:
             import types
 
             module = types.ModuleType("issue254_verified_metrics")
             path = Path(job["root"]) / "verified_metrics.py"
             exec(compile(path.read_bytes(), SAMPLER, "exec"), vars(module))
-            self.sampler_class = module.Sampler
+            self.metrics = module
 
-    def gpu_sample(self, pid):
-        sampler = self.sampler_class(pid, self.job["adapter"])
+    @contextmanager
+    def gpu_observer(self, pid, adapter):
+        sampler = self.metrics.Sampler(pid, adapter)
         try:
-            return sampler.sample()
+            yield sampler
         finally:
             sampler.close()
 
@@ -155,15 +157,16 @@ class Proof:
                 raise
             if listed.returncode != 0:
                 raise SafetyRefusal("exact managed package Vulkan device probe failed")
-            adapters = vulkan_adapters()
-            used = self.gpu_sample(0).get("device_gpu_dedicated_bytes")
+            vulkan = selected_vulkan(output.decode("utf-8", errors="replace"), device)
+            dxgi = match_adapter(vulkan, vulkan_ids(), dxgi_adapters())
+            with self.gpu_observer(0, dxgi["luid"]) as sampler:
+                rows = read_dedicated_counter(sampler, self.metrics.CounterItem, dxgi["luid"])
         except SafetyRefusal:
             raise
         except Exception as error:
             self.emit("device_observer_failed", track=self.track, device=device, error=type(error).__name__)
             raise SafetyRefusal("matched Vulkan adapter preflight observation failed") from error
-        selected_device_budget(output.decode("utf-8", errors="replace"), device, self.job["adapter"],
-                               adapters, used, self.track, self.emit)
+        require_device_gate(vulkan, dxgi, rows, self.job["adapter"], self.track, self.emit)
 
     def instrument(self):
         from puripuly_heart.composition import application_runtime as composition
@@ -423,7 +426,8 @@ class Proof:
             raise RuntimeError("managed model/profile has no matching native readiness; no fallback accepted")
         self.emit("effective_profile", backend=ready.effective_backend, model=model_id, identity=ready.prefix_identity, native_pid=self.children[0][0].pid)
         if requested == "vulkan":
-            sample = self.gpu_sample(self.children[0][0].pid)
+            with self.gpu_observer(self.children[0][0].pid, self.job["adapter"]) as sampler:
+                sample = sampler.sample()
             dedicated = sample.get("process_gpu_dedicated_bytes")
             self.emit("gpu_ready_pid_sample", pid=self.children[0][0].pid, adapter=self.job["adapter"],
                       dedicated_bytes=dedicated, shared_bytes=sample.get("process_gpu_shared_bytes"), sampler=SAMPLER)

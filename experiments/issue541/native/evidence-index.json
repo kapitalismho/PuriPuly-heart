@@ -1,7 +1,7 @@
 {
   "encoding": "UTF-8 LF raw worktree bytes",
-  "files_count": 226,
-  "total_bytes": 19896682,
+  "files_count": 248,
+  "total_bytes": 21871200,
   "files": [
     {
       "path": ".gitignore",
@@ -35,8 +35,8 @@
     },
     {
       "path": "device.py",
-      "bytes": 8291,
-      "sha256": "2fb3bf63a3f6a7ccccae6d0e34666bdd3fd7e68a3505932bff8586623915adef"
+      "bytes": 9678,
+      "sha256": "c86fdca8ac2f16c0234a69045637e578d26e95e0d038da478f568c9e0d8e5dfc"
     },
     {
       "path": "guard-cli.json",
@@ -44,9 +44,24 @@
       "sha256": "7e419b6362b5679bbb3ce0a5ffa7ce746c5e6ad2b4a47accdeb01b4c83dca9f8"
     },
     {
+      "path": "lifecycle-checks.txt",
+      "bytes": 1514,
+      "sha256": "30df086e543afc43ccc50907701085880915681029db5993a416db1e1de9c34d"
+    },
+    {
       "path": "METHOD.md",
-      "bytes": 10807,
-      "sha256": "2715a923dc3120309e6e05fec63467af8bddbe95d3068e29e4f41d0df031606f"
+      "bytes": 11253,
+      "sha256": "219b9d8783f1ee23154e760a08b023b6a58a6beb47e5b93d0fe65ceeb026f6a8"
+    },
+    {
+      "path": "owner-n21-summary.json",
+      "bytes": 57117,
+      "sha256": "9c205f4f3891378d6a61bad742489c882e73230e4b5a93d3420ffcc390567b8c"
+    },
+    {
+      "path": "OWNER_N21.md",
+      "bytes": 6532,
+      "sha256": "420f8ad7e1a90a25b8e72a999aad7fe68e243f5e97ceeb6415d967c2914b1bd6"
     },
     {
       "path": "package-identity.json",
@@ -55,8 +70,18 @@
     },
     {
       "path": "profiles.py",
-      "bytes": 5365,
-      "sha256": "cd362a169129b278d68f7528b61da730e58a7192edb2d90154180d0494287c58"
+      "bytes": 5516,
+      "sha256": "1ed7c161cd0be81f84f21d9c52a29ecebcb2f4c20a74df21a823beefa79a913c"
+    },
+    {
+      "path": "repair-cli.json",
+      "bytes": 5463,
+      "sha256": "3b66b61181dc22066924df5a147eb82d0b476a629139abed60de3e0f16c59fe3"
+    },
+    {
+      "path": "REPAIR.md",
+      "bytes": 4148,
+      "sha256": "bf330037d90a0c52ff32a1eb5bbb96ef83bffd28e6463666a50721906fa47e14"
     },
     {
       "path": "requests-default.json",
@@ -70,8 +95,8 @@
     },
     {
       "path": "resources.py",
-      "bytes": 6239,
-      "sha256": "526961fd69c7cc8ca94a5f0ae2ca8cf7c64aeca2dbfb88f645d24ac8cbbe1e48"
+      "bytes": 6767,
+      "sha256": "57df40f3fce7bffe709a5e860982dacd774baf72ba5487bf3b1e4b35c02ca974"
     },
     {
       "path": "results/cpu-cache0-1/0.native.log",
@@ -889,6 +914,86 @@
       "sha256": "9d2468833cfb16f2dc8e7fd8f1db5040f00661860556c898972a917572a7f1df"
     },
     {
+      "path": "results/owner-n21-control-1/0.native.log",
+      "bytes": 68253,
+      "sha256": "bafa424d61aadcc940e2ad3cbcc587bab098a184e49adb4c0e861c9f74f2525c"
+    },
+    {
+      "path": "results/owner-n21-control-1/0.samples.jsonl",
+      "bytes": 70128,
+      "sha256": "e6065c270ff4fa8b824f12238902132fb502033e7125df3a75c3343571b40504"
+    },
+    {
+      "path": "results/owner-n21-control-1/record.json",
+      "bytes": 275027,
+      "sha256": "819757ad00cf30015725b5ca8ec83a7a35e3c3d6bb9c8ab4d3bc7604e2027377"
+    },
+    {
+      "path": "results/owner-n21-control-2/0.native.log",
+      "bytes": 68373,
+      "sha256": "7f1e7d133b2bc7336f0741264e98403e721ae1c0b12bc09b331d97e0590cfde8"
+    },
+    {
+      "path": "results/owner-n21-control-2/0.samples.jsonl",
+      "bytes": 67255,
+      "sha256": "ccb1c6873ab3a0dc564a8215751ecb63c81791f5aed52853ed2f615ab625dd71"
+    },
+    {
+      "path": "results/owner-n21-control-2/1.native.log",
+      "bytes": 26306,
+      "sha256": "fa124ff58454a6a02a1e6ec0f8b24fe33a735937205f53b79d82f5278f3b5d01"
+    },
+    {
+      "path": "results/owner-n21-control-2/1.samples.jsonl",
+      "bytes": 36427,
+      "sha256": "ae86f47ce616ce416625175cf0b547ac83c18563f5a8458e40c6a2e01cb74694"
+    },
+    {
+      "path": "results/owner-n21-control-2/record.json",
+      "bytes": 336156,
+      "sha256": "59bb53bde2cd20ef80859034697ab682309dd4bdc5261d85f5e2788f1a93cb22"
+    },
+    {
+      "path": "results/owner-n21-plus1-1/0.native.log",
+      "bytes": 68252,
+      "sha256": "7ba9a8933e34c0da234c5c9b87994707c45e7e7c10037119263704a34650d321"
+    },
+    {
+      "path": "results/owner-n21-plus1-1/0.samples.jsonl",
+      "bytes": 63480,
+      "sha256": "e6228eb4c5ee9f9489c15441cb2a9bf6360fc8995a7a576399d441e54457e754"
+    },
+    {
+      "path": "results/owner-n21-plus1-1/record.json",
+      "bytes": 274819,
+      "sha256": "c6b1f8d1f4303b8071f716293185d610360e2a90de13c4c0a6d02a00c82a3365"
+    },
+    {
+      "path": "results/owner-n21-plus1-2/0.native.log",
+      "bytes": 68372,
+      "sha256": "10f9664f8aab9bcc9346763e92e8772fbd405637e3e2ccf5157513a7b1b3d13d"
+    },
+    {
+      "path": "results/owner-n21-plus1-2/0.samples.jsonl",
+      "bytes": 63086,
+      "sha256": "0b3b337e0c5ae8fc0d6bfc989acb0fe28c77ad74ad35368ed181d215bf4ee3b8"
+    },
+    {
+      "path": "results/owner-n21-plus1-2/1.native.log",
+      "bytes": 26306,
+      "sha256": "57c25a12d1b7697b1e71c6dce978110e87ef8cfc00c43e619b76556a249ae6c1"
+    },
+    {
+      "path": "results/owner-n21-plus1-2/1.samples.jsonl",
+      "bytes": 36389,
+      "sha256": "1259bc692080ef7da1222e253b3b56a088903a30f713adba14ea724534b7f1ec"
+    },
+    {
+      "path": "results/owner-n21-plus1-2/record.json",
+      "bytes": 336026,
+      "sha256": "07658c49a9af05d86b274f0f5067333c2d658f2425f78c08465fbc4fa9da3a2e"
+    },
+    {
       "path": "results/preflight-26b-1/record.json",
       "bytes": 1180,
       "sha256": "dfbe5ba058972fab7d4dc2a3aacdb9f974c5a81363903acd1dad0ef64a06f4c1"
@@ -1105,8 +1210,8 @@
     },
     {
       "path": "run.py",
-      "bytes": 24590,
-      "sha256": "6e3ef369c2ecb4135769b45ef55b898b06e96a84bc283843fdb2a38b07baae0d"
+      "bytes": 27102,
+      "sha256": "336a97a8e9236fd0cae5c48c43eae591a4a150b1202eb3489893b09b0dcc2d2b"
     },
     {
       "path": "summarize.py",
@@ -1130,8 +1235,13 @@
     },
     {
       "path": "test_admission.py",
-      "bytes": 4239,
-      "sha256": "0904af9006b7263a8695ca363f73699daba9b1bdd157bd7f38b5959cff14cd57"
+      "bytes": 5043,
+      "sha256": "d42ac265751132171fa95236d36e33616aff978c317ddb92dce3749e38ea5053"
+    },
+    {
+      "path": "test_native_lifecycle.py",
+      "bytes": 9261,
+      "sha256": "209eee732ff6d9ae51376f9ee1ff4b643bc408fa083bef4ef5a30ac94fc91d5a"
     }
   ]
 }

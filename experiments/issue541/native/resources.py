@@ -8,7 +8,7 @@ import types
 
 import psutil
 
-from device import device_gates, dxgi_adapters, match_adapter, probe_selected, vulkan_ids
+from device import device_gates, dxgi_adapters, match_adapter, probe_selected, read_dedicated_counter, vulkan_ids
 from limits import E4B_AVAILABLE_BYTES, E4B_PRIVATE_LIMIT_BYTES, REFERENCE_ENVELOPES, SUSTAINED_SECONDS, admission_limits, pressure_since
 
 HISTORICAL_SAMPLER = "c451f1b04a940f8d3e297ca58d13eefc338baee8:experiments/gemma4_26b_qat/windows_metrics.py"
@@ -53,11 +53,13 @@ def preflight(track, binary, selected_device, expected_adapter, env):
             dxgi = match_adapter(vulkan, vulkan_ids(), dxgi_adapters())
             sampler = METRICS.Sampler(0, dxgi["luid"])
             try:
-                used = sampler.sample()["device_gpu_dedicated_bytes"]
                 state["counter_add_errors"] = sampler.errors
-                instances = sampler.instances.get("device_gpu_dedicated_bytes", [])
+                rows = read_dedicated_counter(sampler, METRICS.CounterItem, dxgi["luid"])
+                state["wddm_raw_rows"] = rows
             finally:
                 sampler.close()
+            instances = [label for label, _ in rows]
+            used = rows[0][1] if len(rows) == 1 else None
             observations, gpu_blockers = device_gates(vulkan, dxgi, used, instances, expected_adapter, required_device)
             state.update(observations)
             blockers.extend(gpu_blockers)
@@ -89,13 +91,16 @@ class Watchdog:
         self.samples = []
         self.details = {}
         self.worker = threading.Thread(target=self.sample_loop, daemon=True)
+
+    def start(self):
         self.worker.start()
 
     def trip(self, reason, sample):
+        if self.process.poll() is not None:
+            return
         if not self.resource_stop:
             self.resource_stop = {"reason": reason, "sample": sample}
-        if self.process.poll() is None:
-            self.process.terminate()
+        self.process.terminate()
 
     def sample_loop(self):
         sampler = None
@@ -108,13 +113,20 @@ class Watchdog:
                 now = sample["time"]
                 sample.update(time=now - self.started, phase=self.phase, pid=self.process.pid)
                 self.samples.append(sample)
+                if self.process.poll() is not None:
+                    break
+                if self.track != "26b":
+                    commit = sample.get("PrivateUsage")
+                    if type(commit) is not int or commit < 0:
+                        self.trip("E4B owned private commit unavailable or invalid", sample)
+                        break
+                    if commit > E4B_PRIVATE_LIMIT_BYTES:
+                        self.trip("E4B owned private commit above 14 GiB", sample)
+                        break
                 low_since = pressure_since(low_since, now, sample["system_available_physical_bytes"],
                                            sample["system_commit_headroom_bytes"])
                 if low_since is not None and now - low_since >= SUSTAINED_SECONDS:
                     self.trip("8 continuous sampled seconds below historical RAM/commit floor", sample)
-                    break
-                if self.track != "26b" and sample.get("PrivateUsage", 0) > E4B_PRIVATE_LIMIT_BYTES:
-                    self.trip("E4B owned private commit above 14 GiB", sample)
                     break
                 self.stop.wait(max(0, 0.25 - (time.perf_counter() - now)))
         except Exception as error:
@@ -135,5 +147,6 @@ class Watchdog:
 
     def close(self):
         self.stop.set()
-        self.worker.join(timeout=5)
+        if self.worker.ident is not None:
+            self.worker.join(timeout=5)
         self.details["sampler_settled"] = not self.worker.is_alive()

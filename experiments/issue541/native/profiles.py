@@ -54,6 +54,8 @@ PROFILES = {
     "26b": {
         "stock": {}, "cache512": {"--cache-ram": "512"},
         "q8": {"--cache-type-k": "q8_0", "--cache-type-v": "q8_0"},
+        "q8-n21-plus1": {"--cache-type-k": "q8_0", "--cache-type-v": "q8_0",
+                         "--n-cpu-moe": "21", "--moe-cache-mib": "2135"},
         "moe1792": {"--moe-cache-mib": "1792"},
         "moe1792-share25": {"--moe-cache-mib": "1792", "--moe-cache-cpu-share": "0.25"},
         "batch": {"--batch-size": "256", "--ubatch-size": "256"},

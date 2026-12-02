@@ -29,6 +29,7 @@ ENV = _managed_process_environment()
 BACKEND_ENV_PREFIXES = ("LLAMA_", "GGML_", "VK_", "VULKAN_", "MESA_VK_", "RADV_")
 PORT_TIMEOUT = httpx.Timeout(120.0, connect=1.0)
 COHORT_INPUTS = {"default": DEFAULT_INPUTS, "extended-prompt": HERE / "requests.json"}
+RESULTS = HERE / "results"
 SERIAL = ("ko-en", "en-ko", "ko-en-short", "en-ko-short", "ko-en-context", "en-ko-context")
 PAIRS = (("ko-en-pair", "en-ko-pair"), ("ko-en-short", "en-ko-short"),
          ("ko-en-context", "en-ko-context"))
@@ -87,8 +88,8 @@ def validate_assets(manifest, track, build):
 def sanitize(text, mappings):
     for path, placeholder in mappings:
         if path:
-            text = re.sub(re.escape(path), lambda _: placeholder, text, flags=re.IGNORECASE)
-            text = re.sub(re.escape(path.replace("\\", "/")), lambda _: placeholder, text, flags=re.IGNORECASE)
+            for spelling in {path, path.replace("\\", "/"), path.replace("\\", "\\\\")}:
+                text = re.sub(re.escape(spelling), lambda _: placeholder, text, flags=re.IGNORECASE)
     return text
 
 
@@ -130,12 +131,19 @@ def signal_own_console(pid):
 
 
 class Native:
-    def __init__(self, run, argv, rawlog):
+    def __init__(self, run, argv):
         self.run = run
+        self.process = None
+        self.observer = None
+        self.meta = None
+        self.identities = [None] * 3
+        self.lru = [0, 1, 2]
         self.client = httpx.Client(base_url=f"http://127.0.0.1:{argv[argv.index('--port')+1]}",
                                    timeout=PORT_TIMEOUT, trust_env=False)
+
+    def start(self, argv, rawlog):
         startup = None
-        if run.expert_trace:
+        if self.run.expert_trace:
             startup = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=0)
         with rawlog.open("xb") as logs:
             self.started = time.perf_counter()
@@ -143,12 +151,12 @@ class Native:
                                             stdin=subprocess.DEVNULL, stdout=logs,
                                             stderr=subprocess.STDOUT, startupinfo=startup,
                                             creationflags=subprocess.CREATE_NEW_CONSOLE if startup else FLAGS)
-        self.observer = Watchdog(self.process, run.track, run.adapter, self.started)
-        self.meta = {"pid": self.process.pid, "started_utc": utc(), "health": [],
-                     "requests": [], "actions": [], "bursts": []}
-        self.run.cycles.append(self.meta)
-        self.identities = [None] * 3
-        self.lru = [0, 1, 2]
+            self.meta = {"pid": self.process.pid, "started_utc": utc(), "health": [],
+                         "requests": [], "actions": [], "bursts": [], "sampler_started": False}
+            self.run.cycles.append(self.meta)
+        self.observer = Watchdog(self.process, self.run.track, self.run.adapter, self.started)
+        self.observer.start()
+        self.meta["sampler_started"] = True
 
     def relative(self):
         return time.perf_counter() - self.started
@@ -270,10 +278,14 @@ class Native:
                                     "release_s": release, "wall_ms": (self.relative() - release) * 1000})
 
     def close(self):
-        self.observer.phase = "shutdown"
+        if self.process is None:
+            self.client.close()
+            return []
+        if self.observer is not None:
+            self.observer.phase = "shutdown"
         cleanup = "already exited"
         try:
-            if self.process.poll() is None and self.run.expert_trace:
+            if self.process.poll() is None and self.meta["sampler_started"] and self.run.expert_trace:
                 try:
                     signal = subprocess.run([sys.executable, __file__, "--signal-owned-console", str(self.process.pid)],
                                             capture_output=True, text=True, timeout=8, creationflags=FLAGS)
@@ -292,13 +304,17 @@ class Native:
             self.process.wait(timeout=5)
             cleanup = "forced after termination timeout"
         finally:
-            self.observer.close()
-        self.client.close()
+            try:
+                if self.observer is not None:
+                    self.observer.close()
+            finally:
+                self.client.close()
         self.meta.update(retcode=self.process.returncode, end_s=self.relative(),
                          owned_exit_observed=self.process.poll() is not None,
-                         resource_stop=self.observer.resource_stop, observer=self.observer.details,
+                         resource_stop=self.observer.resource_stop if self.observer is not None else None,
+                         observer=self.observer.details if self.observer is not None else {"sampler_settled": True},
                          cleanup=cleanup)
-        return self.observer.samples
+        return self.observer.samples if self.observer is not None else []
 
 
 def parse_only(argv, run_dir, clean):
@@ -349,9 +365,25 @@ def workload(server, scenario, cycle):
     server.serial("ko-en", "post-idle")
 
 
+def emit_arm(label, report, directory=None):
+    if directory is not None:
+        try:
+            file_json(directory / "record.json", report)
+        except OSError as error:
+            report["status"] = "failed"
+            report["error"] = f"could not persist arm record: {type(error).__name__}"
+        else:
+            print(label, report["status"], len(report["cycles"]), flush=True)
+            return True
+    print(json.dumps({"arm": label, **{key: report[key] for key in (
+        "track", "build", "profile", "cohort", "scenario", "status", "reason", "error") if key in report}},
+        ensure_ascii=False), flush=True)
+    return False
+
+
 def one_run(args, manifest, requests, track, build, profile, label):
-    directory = HERE / "results" / label
-    directory.mkdir(parents=True, exist_ok=False)
+    directory = RESULTS / label
+    directory_created = False
     run = argparse.Namespace(track=track, profile=profile, adapter=args.adapter, cycles=[],
                              cohort=args.cohort,
                              checkpoints=set(), requests=requests,
@@ -361,23 +393,26 @@ def one_run(args, manifest, requests, track, build, profile, label):
               "cohort": args.cohort, "scenario": args.scenario,
               "revisions": {"product_pin": PRODUCT_PIN, "tool_parent": args.tool_parent,
                             "tool_files_sha256": args.tool_files, "metric_source": HISTORICAL_SAMPLER},
-              "requests_sha256": sha(COHORT_INPUTS[args.cohort].read_bytes()),
+              "requests_sha256": args.requests_sha,
               "observer_version": {"python": sys.version.split()[0], "httpx": httpx.__version__,
                                    "psutil": psutil.__version__},
               "backend_environment_names": sorted(name for name in ENV if name.upper().startswith(BACKEND_ENV_PREFIXES)),
               "cycles": run.cycles}
-    with tempfile.TemporaryDirectory(prefix="pp541-native-", dir=args.scratch) as raw:
-        scratch = Path(raw)
-        clean = lambda text: sanitize(text, [(os.environ.get("USERPROFILE", ""), "<home>")])
-        try:
+    clean = lambda text: sanitize(text, [
+        (str(args.scratch) if args.scratch is not None else "", "<scratch>"),
+        (str(RESULTS), "<results>"), (os.environ.get("USERPROFILE", ""), "<home>")])
+    try:
+        with tempfile.TemporaryDirectory(prefix="pp541-native-", dir=args.scratch) as raw:
+            scratch = Path(raw)
+            directory.mkdir(parents=True, exist_ok=False)
+            directory_created = True
             binary, model_dir, metadata = validate_assets(manifest, track, build)
             report.update(metadata)
             clean = make_sanitizer(scratch, binary, model_dir)
             if args.scenario == "preflight":
                 report["preflight"] = preflight(track, binary, args.device, args.adapter, ENV)
                 report["status"] = "veto" if report["preflight"]["blockers"] else "admitted_not_started"
-                return report["status"]
-            for cycle in range(2 if args.scenario == "full" else 1):
+            for cycle in range({"preflight": 0, "full": 2}.get(args.scenario, 1)):
                 checkpoint_dir = scratch / "prefix"
                 checkpoint_dir.mkdir(exist_ok=True)
                 argv = args_for(track, profile, binary=binary,
@@ -399,8 +434,9 @@ def one_run(args, manifest, requests, track, build, profile, label):
                     break
                 run.adapter = state.get("adapter")
                 log_path = scratch / f"{cycle}.log"
-                server = Native(run, argv, log_path)
+                server = Native(run, argv)
                 try:
+                    server.start(argv, log_path)
                     server.ready()
                     if cycle == 1:
                         missing = server.action(2, "restore", "intentional-nonexistent.bin", "missing-checkpoint-control")
@@ -411,20 +447,21 @@ def one_run(args, manifest, requests, track, build, profile, label):
                     report["status"] = "completed"
                 finally:
                     observations = server.close()
-                    with (directory / f"{cycle}.samples.jsonl").open("w", encoding="utf-8", newline="\n") as out:
-                        out.writelines(json.dumps(sample) + "\n" for sample in observations)
-                    (directory / f"{cycle}.native.log").write_text(clean(log_path.read_text(encoding="utf-8", errors="replace")),
-                                                                encoding="utf-8", newline="\n")
+                    if server.meta is not None:
+                        with (directory / f"{cycle}.samples.jsonl").open("w", encoding="utf-8", newline="\n") as out:
+                            out.writelines(json.dumps(sample) + "\n" for sample in observations)
+                    if log_path.is_file():
+                        (directory / f"{cycle}.native.log").write_text(clean(log_path.read_text(encoding="utf-8", errors="replace")),
+                                                                    encoding="utf-8", newline="\n")
                 if (server.meta["resource_stop"] or not server.meta["owned_exit_observed"] or
                         not server.meta["observer"]["sampler_settled"]):
                     raise RuntimeError("native process did not complete without a resource or cleanup failure")
-        except Exception as error:
-            report["status"] = "failed"
-            report["error"] = f"{type(error).__name__}: {error}"
-        finally:
-            file_json(directory / "record.json", clean_record(report, clean))
-            print(label, report.get("status"), len(run.cycles), flush=True)
-    return report["status"]
+    except Exception as error:
+        report["status"] = "failed"
+        report["error"] = clean(f"{type(error).__name__}: {error}")
+    report = clean_record(report, clean)
+    recorded = emit_arm(label, report, directory if directory_created else None)
+    return report["status"], recorded
 
 
 def main():
@@ -438,16 +475,6 @@ def main():
     parser.add_argument("--scenario", choices=("preflight", "parse", "probe", "screen", "full", "quality-seed"), required=True)
     parser.add_argument("arm", nargs="+", metavar="TRACK/BUILD/PROFILE/LABEL")
     args = parser.parse_args()
-    cases = json.loads(COHORT_INPUTS[args.cohort].read_text(encoding="utf-8"))
-    if args.cohort == "default" and cases != frozen_cases():
-        raise RuntimeError("frozen default model inputs differ from this checkout's managed composition")
-    subprocess.run(["git", "diff", "--quiet", PRODUCT_PIN, "--", "src/puripuly_heart"], cwd=ROOT, check=True)
-    args.tool_parent = git("rev-parse", "HEAD")
-    args.tool_files = {path.name: sha(path.read_bytes()) for path in (
-        *(HERE / name for name in ("run.py", "profiles.py", "device.py", "resources.py")), HERE.parent / "limits.py")}
-    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-    if manifest["schema_version"] != 1:
-        raise ValueError("unknown staging manifest schema")
     arms = []
     labels = set()
     for arm in args.arm:
@@ -455,7 +482,7 @@ def main():
         if len(items) != 4:
             parser.error(f"invalid arm: {arm}")
         track, build, profile, label = items
-        directory = HERE / "results" / label
+        directory = RESULTS / label
         if (track not in TRACKS or build not in BUILDS or profile not in PROFILES[track] or
                 (build == "b11537" and profile != "stock") or not re.fullmatch(r"[a-z0-9-]+", label) or
                 label in labels or directory.exists()):
@@ -464,19 +491,49 @@ def main():
             parser.error("quality-seed is restricted to shipped-default E4B CPU stock")
         labels.add(label)
         arms.append((track, build, profile, label))
+    try:
+        data = COHORT_INPUTS[args.cohort].read_bytes()
+        cases = json.loads(data)
+        if args.cohort == "default" and cases != frozen_cases():
+            raise RuntimeError("frozen default model inputs differ from this checkout's managed composition")
+        subprocess.run(["git", "diff", "--quiet", PRODUCT_PIN, "--", "src/puripuly_heart"], cwd=ROOT, check=True)
+        args.requests_sha = sha(data)
+        args.tool_parent = git("rev-parse", "HEAD")
+        args.tool_files = {path.name: sha(path.read_bytes()) for path in (
+            *(HERE / name for name in ("run.py", "profiles.py", "device.py", "resources.py")), HERE.parent / "limits.py")}
+        manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+        if manifest["schema_version"] != 1:
+            raise ValueError("unknown staging manifest schema")
+    except Exception as error:
+        first = arms[0][-1]
+        for index, (track, build, profile, label) in enumerate(arms):
+            report = {"track": track, "build": build, "profile": profile, "cohort": args.cohort,
+                      "scenario": args.scenario, "status": "skipped" if index else "failed",
+                      "reason": f"not started: invocation setup refused for {first}"}
+            if not index:
+                report["error"] = sanitize(f"{type(error).__name__}: {error}",
+                                           [(str(args.manifest), "<manifest>"),
+                                            (os.environ.get("USERPROFILE", ""), "<home>")])
+            emit_arm(label, report)
+        return 1
     abort = None
     for track, build, profile, label in arms:
         if abort:
-            directory = HERE / "results" / label
-            directory.mkdir(parents=True, exist_ok=False)
-            file_json(directory / "record.json", {"track": track, "build": build, "profile": profile,
-                      "cohort": args.cohort, "scenario": args.scenario, "status": "skipped",
-                      "reason": f"not started: {abort[0]} ended {abort[1]}", "cycles": []})
-            print(label, "skipped", 0, flush=True)
+            report = {"track": track, "build": build, "profile": profile, "cohort": args.cohort,
+                      "scenario": args.scenario, "status": "skipped", "cycles": [],
+                      "reason": f"not started: {abort[0]} ended {abort[1]}"}
+            directory = None
+            if abort[2]:
+                directory = RESULTS / label
+                try:
+                    directory.mkdir(parents=True, exist_ok=False)
+                except OSError:
+                    directory = None
+            emit_arm(label, report, directory)
             continue
-        status = one_run(args, manifest, cases, track, build, profile, label)
+        status, recorded = one_run(args, manifest, cases, track, build, profile, label)
         if status in {"failed", "veto"}:
-            abort = label, status
+            abort = label, status, recorded
     return 2 if abort and abort[1] == "veto" else 1 if abort else 0
 
 

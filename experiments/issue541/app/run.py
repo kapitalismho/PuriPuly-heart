@@ -141,7 +141,9 @@ def controller(args) -> int:
             ["git", "ls-files", "--others", "--exclude-standard", "--", "src"], cwd=ROOT,
         ):
             raise RuntimeError("the managed experiment requires the exact reviewed app source tree")
-        inputs = [HERE / name for name in ("run.py", "host.py", "safety.py")] + [HERE.parent / "limits.py"]
+        inputs = [HERE / name for name in ("run.py", "host.py", "safety.py")] + [
+            HERE.parent / "limits.py", HERE.parent / "native" / "device.py",
+        ]
         emit("comparison", app_revision=REVIEWED, app_source_tree=source_tree, checkout_head=head, runtime_build=args.build, runtime_commit=PINS[args.build], model=args.model, requested_backend=args.backend, profile=args.profile, overrides=args.edits, dry=args.dry, runner_hashes={path.name: digest(path) for path in inputs})
         if not args.dry:
             prelaunch(track_for(args.model, args.backend), emit)

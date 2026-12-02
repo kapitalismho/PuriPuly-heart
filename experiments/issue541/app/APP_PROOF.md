@@ -16,7 +16,7 @@ Use a Windows project Python environment and the local asset handoff `manifest.j
   --out $Evidence
 ```
 
-With the inference lease, substitute `--execute`. Vulkan also requires `--adapter $AdapterLUID` to match the selected Vulkan device independently using the loader's device LUID and node mask. If the actual device name is ambiguous or the LUID, WDDM counter, or driver capacity/free probe is unavailable, do not load. `../limits.py` owns the native and app launch envelopes. The controller gates system memory and competing known runtimes; before every GPU spawn, including E4B Vulkan and fresh-process restart, the exact pinned executable enumerates the selected device's current capacity and free budget, and the matched WDDM adapter's current dedicated usage is sampled. Both budget and capacity minus dedicated use must meet the shared limit, then system RAM/commit and runtime competition are rechecked immediately before spawn.
+With the inference lease, substitute `--execute`. Vulkan also requires `--adapter $AdapterLUID`. Before every GPU spawn, including restart, the exact package queries the selected Vulkan device's capacity and free budget. The shared [`native/device.py`](../native/device.py) matches that device through its Vulkan LUID/node mask to the unique DXGI adapter. A fresh WDDM dedicated-use array must contribute exactly one valid raw `phys_0` record for that LUID. The shared limit must hold independently for the Vulkan free budget and for `min(Vulkan capacity, DXGI dedicated capacity) − WDDM used`. Counter add/query/read failure, ambiguous mapping or counters, mismatched LUID, or either insufficient budget refuses the load. The launcher then applies the same `../limits.py` RAM/commit and known-runtime checks as before.
 
 The owned-child guard checks E4B before managed POST requests: below 1,536 MiB physical available or above 14 GiB owned private commitment stops the child. The monitor also trips on E4B private commitment during activity. All tracks use one sustained timer for the predicate “below 256 MiB available physical **or** below 512 MiB commit headroom,” so an uninterrupted episode is counted even when the breached floor changes. At eight sampled seconds, or on a monitor exception, the guard terminates and waits, force-kills only the owned child if needed, and observes settlement. There is no safety override, and no pressure-induced stop is labeled OOM or a passing lifecycle. Plain scratch teardown does not change permissions on shared hardlinks; if attributes change after staging and deletion is refused, cleanup fails visibly rather than clearing a shared attribute. Unknown runtimes, between-sample cliffs, and external networking paths outside the named hooks remain outside the proof.
 
@@ -61,15 +61,15 @@ Review of all 21 accepted translations found the intended KO/EN language directi
 
 Final journal SHA-256s: CPU `5812d346af86225bca72294d608a41046da21576ecd5225d4c0703dd29c988c9`; E4B Vulkan `22181c002d54cd101640be4fa89e2eda962a2bbe1b51b3b2e6c84ed83d799196`; 26B `3cfb9cbdd7ca6e82654bd512a38e83ca8f12591d2377cd31243ca188b351ec2c`.
 
-## Review repair: model-free verification
+## Prior repair: model-free verification
 
 - `python -B experiments/issue541/app/check_safety.py` ran [eight Windows checks](repair-model-free.txt). Boundary fixtures accepted matching conditions and refused just-under-limit RAM/commit, mismatched or ambiguous adapters, unavailable WDDM data, and insufficient selected-device budget or dedicated headroom. Controlled counter/time inputs alternated RAM and commit violations against a real harmless owned child; the disjunction tripped after eight simulated seconds and the child reaped. A fresh child completed a new input. Monitor failure, E4B low RAM/high private commit, and graceful-termination timeout likewise settled only the owned child. The force-kill fixture delays the graceful response intentionally; no model or host-wide pressure is induced.
 - The same checks exercised real NTFS synthetic target, drafter and installed-manifest rejection before any staging, and a shared attribute change after linking without clearing the attribute during scratch cleanup. A separate [authentic dry-host refusal](repair-dry-readonly.jsonl) returned exit 3 on a disposable read-only installed-manifest copy: unchanged bytes, attributes and link counts, no model staged or launched, and scratch removed. The writable neighboring dry run accepted the real pin and reaped the [authenticated host and endpoint](repair-dry-vulkan.jsonl).
 - A [real model-free device probe](repair-device-no-model.jsonl) used the exact staged Vulkan executable's `--list-devices`, the Vulkan loader LUID, and the historical WDDM sampler. For E4B and 26B policies it admitted the matching adapter and refused an intentionally wrong LUID. It did not load a model. The socket checks intercepted the four named Python entrypoints with controlled delegates and did not attempt external connections; nothing here establishes an OS-level block.
 
-## Review repair: current running-app verification
+## Prior repair: running-app verification (preserved in `03c9e1cd`)
 
-These journals were executed from checkout HEAD `5c26653c16e04597377425407599d9e1b1a2f91b` with the repaired experiment files in the worktree. They record exact runner and `limits.py` hashes plus the independently checked product source tree at `2c64b3d2`. Do not pool the historical E4B Vulkan **stock** run with this **cache0** qualification.
+The 21 full-inference outcomes below were executed from checkout HEAD `5c26653c16e04597377425407599d9e1b1a2f91b` with the then-repaired experiment files in the worktree and preserved in review candidate `03c9e1cd2147ee72cbffdaada611e9f23f49aeac`. They are evidence for their recorded runner hashes and checked product `2c64b3d2`, not execution of the newer counter gate. Those runs independently matched Vulkan to WDDM and guarded free memory, but did not include the smaller DXGI capacity in their ceiling or prove a single raw PDH row. Do not pool the earlier E4B Vulkan **stock** run with this **cache0** qualification.
 
 | Repaired finalist | Journal | Host/child cycles | Published translations | Active slots | E4B between-POST safety checks, first/restart |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -84,3 +84,36 @@ The repaired runner observed no fallback, serial CPU and concurrent Vulkan Self/
 The 21 published KO/EN outputs retained names, quantities, directions, and negation without observed copying, malformed format or reasoning tags. All three repaired profiles added “for me” to the synthetic elevator instruction; this remains a semantic caveat. The historical E4B stock Vulkan “in” versus “by” wording is separately retained. The app work does not establish JA/Chinese semantics, GUI, ASR, live-service, VRChat, or firewall behavior.
 
 Journal SHA-256s: CPU `eb7b1fb1f904f7ecaecb0522a4a21caabfced8b3118770f27c1983231eeb1cd5`; E4B Vulkan cache0 `bf883dc2c3c7cf304f6a742d98bc09c9fd5911ee06d9e2543aaf832298e78122`; 26B `2c1bd3b6e31b6ad0e658256cbc953648bca17b247d57518a6e7f7de6008e8231`.
+
+## Prior counter repair: app-local reader evidence
+
+This cohort used the previous `device.py` digest `4eba9190…` and the app-local reader. The journals below retain their original host and safety hashes and are not final-revision proof.
+
+`python -B experiments/issue541/app/check_safety.py` ran [nine checks](counter-repair-model-free.txt). The 8 GiB Vulkan / 4 GiB DXGI / 1 GiB used fixture is refused: 3 GiB dedicated headroom is below the E4B gate despite enough reported Vulkan free memory. Exact-threshold headroom with one valid raw `phys_0` record passes. Extra physical nodes, duplicate labels or another suffix, wrong LUID, missing/invalid counter data, and either budget below threshold refuse. The controlled PDH-array fixture retains selected-LUID rows before validation, excludes an unrelated LUID, and checks add/read errors. The app does not use the historical sampler's deduplicated label inventory or substring-based sum for this gate.
+
+The [prior live model-free journal](counter-repair-device.jsonl) records the b12774 executable digest, device module/runner hashes, fresh package `--list-devices` information, Vulkan-to-DXGI match, and selected raw WDDM row. For both E4B and 26B, the gate refused an intentionally wrong LUID, admitted the matching LUID, and then allowed an owned, harmless echo child to complete and exit 0. The [prior dry source host](counter-repair-dry-host.jsonl) separately accepted the pin and reaped the authenticated application instance and port. These observations were recorded before the raw reader was shared between app and native and do not rerun inference.
+
+Both admitted probes recorded 24,890,048,512 bytes of Vulkan free budget. The 25,725,259,776-byte DXGI capacity was lower than the 25,753,026,560-byte Vulkan capacity; the single raw `phys_0` row reported 1,668,263,936 bytes used, leaving 24,056,995,840 bytes of conservative headroom. These are idle admission observations only. Live and dry journal SHA-256s: `a193e15f77a09a8b414043d467f4cf7e970b4fec5deca44384bbb0a7057e49bf`, `e43cf04b5a7ec776ee8439a178dfa04487ca8fcf026623c66bdb24b7e4b6e483`.
+
+```powershell
+& $Python -B experiments/issue541/app/check_device.py --manifest $Manifest `
+  --adapter $AdapterLUID --out $DeviceEvidence
+```
+
+## Earlier shared-reader verification
+
+The app and native runners now use the same `read_dedicated_counter` and `device_gates` in [`native/device.py`](../native/device.py). The app keeps its own host error handling and evidence records, but no separate PDH reader. All [nine app checks](shared-counter-checks.txt) passed, with the raw-array fixture now targeting the shared reader directly.
+
+With the current reader, the [live model-free gate](shared-counter-gate.jsonl) again refused the wrong LUID and admitted the matching LUID for both Vulkan tracks. Each admitted probe observed exactly one raw `phys_0` record, 24,890,048,512 bytes of package-reported free budget, and 19,035,197,440 bytes of conservative dedicated headroom, followed by exit 0 from a harmless owned echo child. These are point-in-time GPU gate observations, not idle or lifecycle memory measurements. The [dry source host](shared-counter-dry-host.jsonl) separately accepted the `b12774` pin and reaped the authenticated host and port. No app model was loaded in this rerun; the 21 managed inference results remain prior evidence.
+
+Shared device module SHA-256: `c86fdca8ac2f16c0234a69045637e578d26e95e0d038da478f568c9e0d8e5dfc`. New live and dry journal SHA-256s: `0069f48c58dfaa0e7dd9a7e9a1f26d0f598e117824e51a37cf2f3332a52bef5f`, `6c6e15abb24f037bc96f846a1c0b3b88243eddb545439516f32f3af7442ac687`.
+
+## Final frozen-reader verification
+
+The app has no local raw PDH collector: the host and focused test import `read_dedicated_counter` directly from `native/device.py`. The final model-free rerun used checkout HEAD `03c9e1cd2147ee72cbffdaada611e9f23f49aeac` with the app integration in the worktree, and verified the frozen device module SHA-256 `c86fdca8ac2f16c0234a69045637e578d26e95e0d038da478f568c9e0d8e5dfc`. The journals' recorded runner and dependency hashes match the current files.
+
+- [Focused checks](final-counter-checks.txt): 9 passed. SHA-256 `fef883cde8b4302158ef8419c73f81d6244316bc817639372033be19cd9e382d`.
+- [Live model-free gate](final-counter-gate.jsonl): the wrong LUID was refused for both E4B Vulkan and 26B; the matching LUID admitted an owned echo child that exited 0 on each track. Each admitted probe had one valid raw `phys_0` record and 24,890,048,512 bytes of reported Vulkan free budget. Conservative dedicated headroom was 23,877,632,000 bytes for E4B and 23,902,797,824 bytes for 26B. SHA-256 `52b11a15a33c2bea8bf5102ea845d3cd24e0f75a9e618d9f2623ef48f0d7ea67`.
+- [Dry source host](final-counter-dry-host.jsonl): the authenticated host accepted the `b12774` pin, then shut down with no owned process or accepting control port left. It did not test GPU admission. SHA-256 `b1830911a7a8d918109cf5beaa17bb3ff5ff299e15ea1239719a9f4c52ecbc73`.
+
+These final checks loaded no app model. The 21 managed inference results remain historical proof, not execution of the final runner.

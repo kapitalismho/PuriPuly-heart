@@ -1,0 +1,119 @@
+{
+  "scope": "separate CLI process with only the evidence root sandboxed; selected stock packages; nonexistent owned GGUF paths; no inference",
+  "checkout": "03c9e1cd2147ee72cbffdaada611e9f23f49aeac",
+  "refusal": {
+    "exit": 1,
+    "no_labels_reserved": true,
+    "arm_receipts": [
+      {
+        "arm": "repair-first",
+        "track": "cpu",
+        "build": "b11537",
+        "profile": "stock",
+        "cohort": "default",
+        "scenario": "parse",
+        "status": "failed",
+        "error": "FileNotFoundError: [WinError 3] \uc9c0\uc815\ub41c \uacbd\ub85c\ub97c \ucc3e\uc744 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4: '<scratch>\\\\pp541-native-z3fggdg1'"
+      },
+      {
+        "arm": "repair-second",
+        "track": "cpu",
+        "build": "b12774",
+        "profile": "stock",
+        "cohort": "default",
+        "scenario": "parse",
+        "status": "skipped",
+        "reason": "not started: repair-first ended failed"
+      },
+      {
+        "arm": "repair-third",
+        "track": "cpu",
+        "build": "b11537",
+        "profile": "stock",
+        "cohort": "default",
+        "scenario": "parse",
+        "status": "skipped",
+        "reason": "not started: repair-first ended failed"
+      }
+    ]
+  },
+  "recovery": {
+    "exit": 0,
+    "reused_same_labels": [
+      "repair-first",
+      "repair-second",
+      "repair-third"
+    ],
+    "arms": [
+      {
+        "label": "repair-first",
+        "status": "parser_observed",
+        "launched_model_cycles": 0,
+        "credible_parser_result": {
+          "returncode": 1,
+          "observed_expected_missing_file": true,
+          "boundary": "exact profile flags and nonexistent owned model; expected missing-file error, never inference"
+        },
+        "first_missing_file_line": "0.00.058.862 E gguf_init_from_file: failed to open GGUF file '<owned-run>\\absent-model-dir\\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf' (No such file or directory)",
+        "revisions": {
+          "product_pin": "2c64b3d208b2853f0d0c2142a6253a50b907698d",
+          "tool_parent": "03c9e1cd2147ee72cbffdaada611e9f23f49aeac",
+          "tool_files_sha256": {
+            "run.py": "336a97a8e9236fd0cae5c48c43eae591a4a150b1202eb3489893b09b0dcc2d2b",
+            "profiles.py": "1ed7c161cd0be81f84f21d9c52a29ecebcb2f4c20a74df21a823beefa79a913c",
+            "device.py": "c86fdca8ac2f16c0234a69045637e578d26e95e0d038da478f568c9e0d8e5dfc",
+            "resources.py": "57df40f3fce7bffe709a5e860982dacd774baf72ba5487bf3b1e4b35c02ca974",
+            "limits.py": "d8ba6f3a1e6f95f57bb72054a0904fb3a94da3d764306a27508d8945dd7a1e9f"
+          },
+          "metric_source": "c451f1b04a940f8d3e297ca58d13eefc338baee8:experiments/gemma4_26b_qat/windows_metrics.py"
+        }
+      },
+      {
+        "label": "repair-second",
+        "status": "parser_observed",
+        "launched_model_cycles": 0,
+        "credible_parser_result": {
+          "returncode": 1,
+          "observed_expected_missing_file": true,
+          "boundary": "exact profile flags and nonexistent owned model; expected missing-file error, never inference"
+        },
+        "first_missing_file_line": "0.00.046.849 E gguf_init_from_file: failed to open GGUF file '<owned-run>\\absent-model-dir\\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf' (No such file or directory)",
+        "revisions": {
+          "product_pin": "2c64b3d208b2853f0d0c2142a6253a50b907698d",
+          "tool_parent": "03c9e1cd2147ee72cbffdaada611e9f23f49aeac",
+          "tool_files_sha256": {
+            "run.py": "336a97a8e9236fd0cae5c48c43eae591a4a150b1202eb3489893b09b0dcc2d2b",
+            "profiles.py": "1ed7c161cd0be81f84f21d9c52a29ecebcb2f4c20a74df21a823beefa79a913c",
+            "device.py": "c86fdca8ac2f16c0234a69045637e578d26e95e0d038da478f568c9e0d8e5dfc",
+            "resources.py": "57df40f3fce7bffe709a5e860982dacd774baf72ba5487bf3b1e4b35c02ca974",
+            "limits.py": "d8ba6f3a1e6f95f57bb72054a0904fb3a94da3d764306a27508d8945dd7a1e9f"
+          },
+          "metric_source": "c451f1b04a940f8d3e297ca58d13eefc338baee8:experiments/gemma4_26b_qat/windows_metrics.py"
+        }
+      },
+      {
+        "label": "repair-third",
+        "status": "parser_observed",
+        "launched_model_cycles": 0,
+        "credible_parser_result": {
+          "returncode": 1,
+          "observed_expected_missing_file": true,
+          "boundary": "exact profile flags and nonexistent owned model; expected missing-file error, never inference"
+        },
+        "first_missing_file_line": "0.00.044.946 E gguf_init_from_file: failed to open GGUF file '<owned-run>\\absent-model-dir\\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf' (No such file or directory)",
+        "revisions": {
+          "product_pin": "2c64b3d208b2853f0d0c2142a6253a50b907698d",
+          "tool_parent": "03c9e1cd2147ee72cbffdaada611e9f23f49aeac",
+          "tool_files_sha256": {
+            "run.py": "336a97a8e9236fd0cae5c48c43eae591a4a150b1202eb3489893b09b0dcc2d2b",
+            "profiles.py": "1ed7c161cd0be81f84f21d9c52a29ecebcb2f4c20a74df21a823beefa79a913c",
+            "device.py": "c86fdca8ac2f16c0234a69045637e578d26e95e0d038da478f568c9e0d8e5dfc",
+            "resources.py": "57df40f3fce7bffe709a5e860982dacd774baf72ba5487bf3b1e4b35c02ca974",
+            "limits.py": "d8ba6f3a1e6f95f57bb72054a0904fb3a94da3d764306a27508d8945dd7a1e9f"
+          },
+          "metric_source": "c451f1b04a940f8d3e297ca58d13eefc338baee8:experiments/gemma4_26b_qat/windows_metrics.py"
+        }
+      }
+    ]
+  }
+}

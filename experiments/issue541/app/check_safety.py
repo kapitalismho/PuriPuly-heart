@@ -17,6 +17,7 @@ import psutil
 import safety
 from host import isolate_network
 from limits import SUSTAINED_AVAILABLE_BYTES, SUSTAINED_COMMIT_BYTES
+from native.device import read_dedicated_counter
 from run import owned_scratch
 
 
@@ -37,24 +38,79 @@ class SafetyChecks(unittest.TestCase):
                     self.assertEqual(rows[0]["required_gpu_headroom_bytes"], gpu)
 
     def test_selected_vulkan_budget_and_identity_refusals(self):
-        report = lambda *args, **kwargs: None
-        adapters = [("Requested GPU", "matched"), ("Other GPU", "not-matched")]
+        gib = 1024**3
+        luid = "luid_0x00000000_0x00001234"
+        matched = luid + "_phys_0"
+        dxgi = {"luid": luid, "name": "Selected", "capacity_bytes": 4 * gib}
+        vulkan = {"id": "Vulkan0", "name": "Selected", "capacity_bytes": 8 * gib, "free_bytes": 7 * gib}
+        events = []
+        report = lambda kind, **fields: events.append(fields)
+        with self.assertRaisesRegex(safety.SafetyRefusal, "dedicated headroom below requirement"):
+            safety.require_device_gate(vulkan, dxgi, [(matched, gib)], matched, "vulkan", report)
+        self.assertEqual(events[-1]["wddm_dedicated_headroom_bytes"], 3 * gib)
+
         for track in ("vulkan", "26b"):
             with self.subTest(track=track):
-                required = safety.admission_limits(track)[2]
-                enough_mib = (required + safety.MIB - 1) // safety.MIB
-                probe = f"Vulkan0: Other GPU (32768 MiB, 32768 MiB free)\n  Vulkan1: Requested GPU (16384 MiB, {enough_mib} MiB free)\n"
-                usage = 16384 * safety.MIB - required
-                safety.selected_device_budget(probe, "Vulkan1", "matched", adapters, usage, track, report)
-                for selected, adapter, identities, used, listed in (
-                    ("Vulkan0", "matched", adapters, usage, probe),
-                    ("Vulkan1", "matched", [*adapters, ("Requested GPU", "duplicate")], usage, probe),
-                    ("Vulkan1", "matched", adapters, None, probe),
-                    ("Vulkan1", "matched", adapters, usage + 1, probe),
-                    ("Vulkan1", "matched", adapters, usage, probe.replace(f"{enough_mib} MiB free", f"{enough_mib - 1} MiB free")),
+                needed = safety.admission_limits(track)[2]
+                capacity = 16 * gib
+                vulkan.update(capacity_bytes=capacity, free_bytes=needed)
+                dxgi["capacity_bytes"] = capacity
+                usage = capacity - needed
+                safety.require_device_gate(vulkan, dxgi, [(matched, usage)], matched, track, report)
+                self.assertEqual(events[-1]["wddm_dedicated_headroom_bytes"], needed)
+                for rows, adapter, free in (
+                    ([(matched, usage)], luid + "_phys_1", needed),
+                    ([(matched, usage), (luid + "_phys_1", 0)], matched, needed),
+                    ([(matched, usage), (matched, 0)], matched, needed),
+                    ([(matched, usage), (matched + "#1", 0)], matched, needed),
+                    ([(matched, None)], matched, needed),
+                    ([], matched, needed),
+                    ([(matched, usage + 1)], matched, needed),
+                    ([(matched, usage)], matched, needed - 1),
                 ):
                     with self.assertRaises(safety.SafetyRefusal):
-                        safety.selected_device_budget(listed, selected, adapter, identities, used, track, report)
+                        safety.require_device_gate({**vulkan, "free_bytes": free}, dxgi, rows, adapter, track, report)
+
+    def test_raw_wddm_counter_preserves_node_rows_and_refuses_read_failure(self):
+        class Value(C.Structure):
+            _fields_ = [("status", C.c_uint32), ("doubleValue", C.c_double)]
+
+        class Item(C.Structure):
+            _fields_ = [("name", C.c_wchar_p), ("value", Value)]
+
+        luid = "luid_0x00000000_0x00001234"
+        raw = (Item * 3)(
+            Item(luid + "_phys_0", Value(0, 1)),
+            Item(luid + "_phys_1", Value(2, 9)),
+            Item("luid_0x00000000_0x00001235_phys_0", Value(0, 999)),
+        )
+        fail = False
+
+        def read(counter, fmt, size, count, buffer):
+            if buffer is None:
+                size._obj.value = C.sizeof(raw)
+                return 0x800007D2
+            if fail:
+                return 1
+            count._obj.value = len(raw)
+            C.memmove(buffer, raw, C.sizeof(raw))
+            return 0
+
+        key = "device_gpu_dedicated_bytes"
+        sampler = SimpleNamespace(
+            counters={key: 1}, errors={}, query=1,
+            pdh=SimpleNamespace(PdhCollectQueryData=lambda query: 0, PdhGetFormattedCounterArrayW=read),
+        )
+        self.assertEqual(
+            read_dedicated_counter(sampler, Item, luid),
+            [(luid + "_phys_0", 1.0), (luid + "_phys_1", None)],
+        )
+        fail = True
+        with self.assertRaisesRegex(RuntimeError, "array read failed"):
+            read_dedicated_counter(sampler, Item, luid)
+        sampler.errors[key] = "synthetic PDH error"
+        with self.assertRaisesRegex(RuntimeError, "could not be opened"):
+            read_dedicated_counter(sampler, Item, luid)
 
     def test_readonly_weight_or_manifest_never_staged(self):
         with tempfile.TemporaryDirectory() as temporary:
