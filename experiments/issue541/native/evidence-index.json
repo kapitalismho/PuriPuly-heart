@@ -1,7 +1,7 @@
 {
   "encoding": "UTF-8 LF raw worktree bytes",
-  "files_count": 248,
-  "total_bytes": 21871200,
+  "files_count": 249,
+  "total_bytes": 21884822,
   "files": [
     {
       "path": ".gitignore",
@@ -39,6 +39,11 @@
       "sha256": "c86fdca8ac2f16c0234a69045637e578d26e95e0d038da478f568c9e0d8e5dfc"
     },
     {
+      "path": "final-lifecycle-checks.txt",
+      "bytes": 1681,
+      "sha256": "94565da43ab6494cb092f0bd75137075a8f99415676a0d92313f027cee1a4e96"
+    },
+    {
       "path": "guard-cli.json",
       "bytes": 871,
       "sha256": "7e419b6362b5679bbb3ce0a5ffa7ce746c5e6ad2b4a47accdeb01b4c83dca9f8"
@@ -50,8 +55,8 @@
     },
     {
       "path": "METHOD.md",
-      "bytes": 11253,
-      "sha256": "219b9d8783f1ee23154e760a08b023b6a58a6beb47e5b93d0fe65ceeb026f6a8"
+      "bytes": 11503,
+      "sha256": "87529e15a56e9369674f4282d2922207f8a6751b9cb55fb9e355e9d9e1854f8d"
     },
     {
       "path": "owner-n21-summary.json",
@@ -60,8 +65,8 @@
     },
     {
       "path": "OWNER_N21.md",
-      "bytes": 6532,
-      "sha256": "420f8ad7e1a90a25b8e72a999aad7fe68e243f5e97ceeb6415d967c2914b1bd6"
+      "bytes": 6624,
+      "sha256": "98d613c05f3dec6519378e804ad22145831ab2f069d26f6a4acbcf0469d6573d"
     },
     {
       "path": "package-identity.json",
@@ -80,8 +85,8 @@
     },
     {
       "path": "REPAIR.md",
-      "bytes": 4148,
-      "sha256": "bf330037d90a0c52ff32a1eb5bbb96ef83bffd28e6463666a50721906fa47e14"
+      "bytes": 6620,
+      "sha256": "93fae4c79385b28055bb7c9f6a7343177a717c1564ef34a63778dfb525cdf1b9"
     },
     {
       "path": "requests-default.json",
@@ -1210,8 +1215,8 @@
     },
     {
       "path": "run.py",
-      "bytes": 27102,
-      "sha256": "336a97a8e9236fd0cae5c48c43eae591a4a150b1202eb3489893b09b0dcc2d2b"
+      "bytes": 29889,
+      "sha256": "6d02659e3cdefbd2a37b5735701a4de6a0d10da8133d4144e33f6a041958c675"
     },
     {
       "path": "summarize.py",
@@ -1240,8 +1245,8 @@
     },
     {
       "path": "test_native_lifecycle.py",
-      "bytes": 9261,
-      "sha256": "209eee732ff6d9ae51376f9ee1ff4b643bc408fa083bef4ef5a30ac94fc91d5a"
+      "bytes": 15601,
+      "sha256": "60f61ed70539ea70d579659b8687dcd9a14c6d2c2c4c9dbd9b2e907f3a5b58df"
     }
   ]
 }

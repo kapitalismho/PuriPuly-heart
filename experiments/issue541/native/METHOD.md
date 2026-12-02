@@ -25,6 +25,8 @@ Use fresh labels: evidence directories cannot be overwritten. `parse` requires t
 
 If invocation setup is refused or the current arm cannot create scratch before opening its result directory, the runner emits JSON arm receipts on stdout instead. It exits nonzero, reports the requested tail as skipped, and leaves those otherwise unused labels available for a corrected invocation. See [the bounded repair](REPAIR.md) for same-label parser-only recovery and owned-child teardown checks; those did not rerun any model inference.
 
+Ctrl-C during admitted work stops that arm, settles the owned child and client, then retains partial output and marks the remaining arms skipped. The runner exits 130. Repeated SIGINT during settlement or receipt writing does not abort those steps.
+
 `quality-seed` is a separate CPU-only sensitivity check with no production timing role. It runs `ko-en-short` and `en-ko-short` in fixed case order at seeds 3, 11, 23, 37, 59, 83 under both stock engines; seed is the sole non-production request parameter. Compare the explicit English clock cue (`o'clock` or an `h:mm` notation) and Korean modality (uncertain `것 같…` / `듯…` / `아마` vs definite rejection). Omission of an explicit clock cue does not necessarily remove a time reading in conversation. Six matched seeds per case can expose a repeated direction, not establish its natural-sampling frequency. Keep these rows separate from default unseeded distributions.
 
 ## Boundaries

@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -34,6 +36,31 @@ SERIAL = ("ko-en", "en-ko", "ko-en-short", "en-ko-short", "ko-en-context", "en-k
 PAIRS = (("ko-en-pair", "en-ko-pair"), ("ko-en-short", "en-ko-short"),
          ("ko-en-context", "en-ko-context"))
 QUALITY_SEEDS = (3, 11, 23, 37, 59, 83)
+
+
+class Interrupts:
+    def __init__(self):
+        self.requested = False
+        self.running = False
+
+    def receive(self, _signum, _frame):
+        first = not self.requested
+        self.requested = True
+        if first and self.running:
+            raise KeyboardInterrupt
+
+    def check(self):
+        if self.requested:
+            raise KeyboardInterrupt
+
+    @contextmanager
+    def work(self):
+        try:
+            self.running = True
+            self.check()
+            yield
+        finally:
+            self.running = False
 
 
 def utc():
@@ -136,6 +163,7 @@ class Native:
         self.process = None
         self.observer = None
         self.meta = None
+        self.sampler_started = False
         self.identities = [None] * 3
         self.lru = [0, 1, 2]
         self.client = httpx.Client(base_url=f"http://127.0.0.1:{argv[argv.index('--port')+1]}",
@@ -151,12 +179,18 @@ class Native:
                                             stdin=subprocess.DEVNULL, stdout=logs,
                                             stderr=subprocess.STDOUT, startupinfo=startup,
                                             creationflags=subprocess.CREATE_NEW_CONSOLE if startup else FLAGS)
-            self.meta = {"pid": self.process.pid, "started_utc": utc(), "health": [],
-                         "requests": [], "actions": [], "bursts": [], "sampler_started": False}
-            self.run.cycles.append(self.meta)
+            started_utc = utc()
+            self.cycle_record()["started_utc"] = started_utc
         self.observer = Watchdog(self.process, self.run.track, self.run.adapter, self.started)
         self.observer.start()
-        self.meta["sampler_started"] = True
+        self.sampler_started = self.meta["sampler_started"] = True
+
+    def cycle_record(self):
+        if self.meta is None:
+            self.meta = {"pid": self.process.pid, "started_utc": None, "health": [],
+                         "requests": [], "actions": [], "bursts": [], "sampler_started": False}
+            self.run.cycles.append(self.meta)
+        return self.meta
 
     def relative(self):
         return time.perf_counter() - self.started
@@ -217,7 +251,7 @@ class Native:
                 raise RuntimeError("incomplete native terminal response")
             if not prefix and not data["content"].strip():
                 raise RuntimeError("empty translation")
-        except Exception as error:
+        except (Exception, KeyboardInterrupt) as error:
             row["error"] = f"{type(error).__name__}: {error}"
             raise
         finally:
@@ -269,52 +303,69 @@ class Native:
 
         capacity = 1 if self.run.track == "cpu" or self.run.profile == "serial" else 2
         with ThreadPoolExecutor(max_workers=capacity) as pool:
-            tasks = [pool.submit(worker, case, slot) for case, slot in zip(pair, slots, strict=True)]
-            release = self.relative()
-            event.set()
-            for result in tasks:
-                result.result()
+            try:
+                tasks = [pool.submit(worker, case, slot) for case, slot in zip(pair, slots, strict=True)]
+                release = self.relative()
+                event.set()
+                for result in tasks:
+                    result.result()
+            except KeyboardInterrupt:
+                if self.process.poll() is None:
+                    self.process.terminate()
+                raise
+            finally:
+                event.set()
         self.meta["bursts"].append({"phase": phase, "cases": pair, "capacity": capacity,
                                     "release_s": release, "wall_ms": (self.relative() - release) * 1000})
 
     def close(self):
-        if self.process is None:
+        process = self.process
+        if process is None:
             self.client.close()
-            return []
-        if self.observer is not None:
-            self.observer.phase = "shutdown"
+            return
         cleanup = "already exited"
+        console = {}
         try:
-            if self.process.poll() is None and self.meta["sampler_started"] and self.run.expert_trace:
+            try:
+                if self.observer is not None:
+                    self.observer.phase = "shutdown"
+                if process.poll() is None and self.sampler_started and self.run.expert_trace:
+                    try:
+                        result = subprocess.run([sys.executable, __file__, "--signal-owned-console", str(process.pid)],
+                                                capture_output=True, text=True, timeout=8, creationflags=FLAGS)
+                        console["console_signal"] = {"returncode": result.returncode, "stderr": result.stderr}
+                        if not result.returncode:
+                            process.wait(timeout=12)
+                            cleanup = "graceful owned console Ctrl-C"
+                    except subprocess.TimeoutExpired:
+                        console["console_signal_timeout"] = True
+                    except Exception as error:
+                        console["console_signal_error"] = f"{type(error).__name__}: {error}"
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    cleanup = "Windows TerminateProcess on owned child"
                 try:
-                    signal = subprocess.run([sys.executable, __file__, "--signal-owned-console", str(self.process.pid)],
-                                            capture_output=True, text=True, timeout=8, creationflags=FLAGS)
-                    self.meta["console_signal"] = {"returncode": signal.returncode, "stderr": signal.stderr}
-                    if not signal.returncode:
-                        self.process.wait(timeout=12)
-                        cleanup = "graceful owned console Ctrl-C"
+                    process.wait(timeout=8)
                 except subprocess.TimeoutExpired:
-                    self.meta["console_signal_timeout"] = True
-            if self.process.poll() is None:
-                self.process.terminate()
-                cleanup = "Windows TerminateProcess on owned child"
-            self.process.wait(timeout=8)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait(timeout=5)
-            cleanup = "forced after termination timeout"
+                    process.kill()
+                    process.wait(timeout=5)
+                    cleanup = "forced after termination timeout"
         finally:
             try:
                 if self.observer is not None:
                     self.observer.close()
             finally:
-                self.client.close()
-        self.meta.update(retcode=self.process.returncode, end_s=self.relative(),
-                         owned_exit_observed=self.process.poll() is not None,
-                         resource_stop=self.observer.resource_stop if self.observer is not None else None,
-                         observer=self.observer.details if self.observer is not None else {"sampler_settled": True},
-                         cleanup=cleanup)
-        return self.observer.samples if self.observer is not None else []
+                try:
+                    self.client.close()
+                finally:
+                    self.cycle_record().update(
+                        console, retcode=process.returncode, end_s=self.relative(),
+                        owned_exit_observed=process.poll() is not None,
+                        resource_stop=self.observer.resource_stop if self.observer is not None else None,
+                        observer=self.observer.details if self.observer is not None else {"sampler_settled": True},
+                        cleanup=cleanup,
+                    )
 
 
 def parse_only(argv, run_dir, clean):
@@ -370,8 +421,10 @@ def emit_arm(label, report, directory=None):
         try:
             file_json(directory / "record.json", report)
         except OSError as error:
-            report["status"] = "failed"
-            report["error"] = f"could not persist arm record: {type(error).__name__}"
+            if report["status"] != "interrupted":
+                report["status"] = "failed"
+            note = f"could not persist arm record: {type(error).__name__}"
+            report["error"] = f"{report['error']}; {note}" if "error" in report else note
         else:
             print(label, report["status"], len(report["cycles"]), flush=True)
             return True
@@ -384,6 +437,7 @@ def emit_arm(label, report, directory=None):
 def one_run(args, manifest, requests, track, build, profile, label):
     directory = RESULTS / label
     directory_created = False
+    interrupts = getattr(args, "interrupts", None) or Interrupts()
     run = argparse.Namespace(track=track, profile=profile, adapter=args.adapter, cycles=[],
                              cohort=args.cohort,
                              checkpoints=set(), requests=requests,
@@ -402,6 +456,7 @@ def one_run(args, manifest, requests, track, build, profile, label):
         (str(args.scratch) if args.scratch is not None else "", "<scratch>"),
         (str(RESULTS), "<results>"), (os.environ.get("USERPROFILE", ""), "<home>")])
     try:
+        interrupts.check()
         with tempfile.TemporaryDirectory(prefix="pp541-native-", dir=args.scratch) as raw:
             scratch = Path(raw)
             directory.mkdir(parents=True, exist_ok=False)
@@ -413,6 +468,7 @@ def one_run(args, manifest, requests, track, build, profile, label):
                 report["preflight"] = preflight(track, binary, args.device, args.adapter, ENV)
                 report["status"] = "veto" if report["preflight"]["blockers"] else "admitted_not_started"
             for cycle in range({"preflight": 0, "full": 2}.get(args.scenario, 1)):
+                interrupts.check()
                 checkpoint_dir = scratch / "prefix"
                 checkpoint_dir.mkdir(exist_ok=True)
                 argv = args_for(track, profile, binary=binary,
@@ -432,33 +488,41 @@ def one_run(args, manifest, requests, track, build, profile, label):
                 if state["blockers"]:
                     report["status"] = "veto"
                     break
+                interrupts.check()
                 run.adapter = state.get("adapter")
                 log_path = scratch / f"{cycle}.log"
                 server = Native(run, argv)
                 try:
                     server.start(argv, log_path)
-                    server.ready()
-                    if cycle == 1:
-                        missing = server.action(2, "restore", "intentional-nonexistent.bin", "missing-checkpoint-control")
-                        if missing.is_success:
-                            raise RuntimeError("missing file unexpectedly restored")
-                        server.client.get("/slots").raise_for_status()
-                    workload(server, args.scenario, cycle)
+                    with interrupts.work():
+                        server.ready()
+                        if cycle == 1:
+                            missing = server.action(2, "restore", "intentional-nonexistent.bin", "missing-checkpoint-control")
+                            if missing.is_success:
+                                raise RuntimeError("missing file unexpectedly restored")
+                            server.client.get("/slots").raise_for_status()
+                        workload(server, args.scenario, cycle)
                     report["status"] = "completed"
                 finally:
-                    observations = server.close()
-                    if server.meta is not None:
-                        with (directory / f"{cycle}.samples.jsonl").open("w", encoding="utf-8", newline="\n") as out:
-                            out.writelines(json.dumps(sample) + "\n" for sample in observations)
-                    if log_path.is_file():
-                        (directory / f"{cycle}.native.log").write_text(clean(log_path.read_text(encoding="utf-8", errors="replace")),
-                                                                    encoding="utf-8", newline="\n")
+                    try:
+                        server.close()
+                    finally:
+                        if server.meta is not None:
+                            observations = server.observer.samples if server.observer is not None else ()
+                            with (directory / f"{cycle}.samples.jsonl").open("w", encoding="utf-8", newline="\n") as out:
+                                out.writelines(json.dumps(sample) + "\n" for sample in observations)
+                        if log_path.is_file():
+                            (directory / f"{cycle}.native.log").write_text(clean(log_path.read_text(encoding="utf-8", errors="replace")),
+                                                                        encoding="utf-8", newline="\n")
                 if (server.meta["resource_stop"] or not server.meta["owned_exit_observed"] or
                         not server.meta["observer"]["sampler_settled"]):
                     raise RuntimeError("native process did not complete without a resource or cleanup failure")
-    except Exception as error:
-        report["status"] = "failed"
-        report["error"] = clean(f"{type(error).__name__}: {error}")
+    except (Exception, KeyboardInterrupt) as error:
+        report["status"] = "interrupted" if isinstance(error, KeyboardInterrupt) else "failed"
+        report["error"] = clean(f"{type(error).__name__}: {error}" if str(error) else type(error).__name__)
+    if interrupts.requested:
+        report["status"] = "interrupted"
+        report.setdefault("error", "KeyboardInterrupt")
     report = clean_record(report, clean)
     recorded = emit_arm(label, report, directory if directory_created else None)
     return report["status"], recorded
@@ -491,6 +555,15 @@ def main():
             parser.error("quality-seed is restricted to shipped-default E4B CPU stock")
         labels.add(label)
         arms.append((track, build, profile, label))
+    args.interrupts = Interrupts()
+    previous = signal.signal(signal.SIGINT, args.interrupts.receive)
+    try:
+        return run_arms(args, arms)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def run_arms(args, arms):
     try:
         data = COHORT_INPUTS[args.cohort].read_bytes()
         cases = json.loads(data)
@@ -504,18 +577,21 @@ def main():
         manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
         if manifest["schema_version"] != 1:
             raise ValueError("unknown staging manifest schema")
-    except Exception as error:
+        args.interrupts.check()
+    except (Exception, KeyboardInterrupt) as error:
+        interrupted = isinstance(error, KeyboardInterrupt) or args.interrupts.requested
         first = arms[0][-1]
         for index, (track, build, profile, label) in enumerate(arms):
             report = {"track": track, "build": build, "profile": profile, "cohort": args.cohort,
-                      "scenario": args.scenario, "status": "skipped" if index else "failed",
+                      "scenario": args.scenario,
+                      "status": "skipped" if index else "interrupted" if interrupted else "failed",
                       "reason": f"not started: invocation setup refused for {first}"}
             if not index:
                 report["error"] = sanitize(f"{type(error).__name__}: {error}",
                                            [(str(args.manifest), "<manifest>"),
                                             (os.environ.get("USERPROFILE", ""), "<home>")])
             emit_arm(label, report)
-        return 1
+        return 130 if interrupted else 1
     abort = None
     for track, build, profile, label in arms:
         if abort:
@@ -532,8 +608,10 @@ def main():
             emit_arm(label, report, directory)
             continue
         status, recorded = one_run(args, manifest, cases, track, build, profile, label)
-        if status in {"failed", "veto"}:
+        if status in {"failed", "veto", "interrupted"}:
             abort = label, status, recorded
+    if args.interrupts.requested or (abort and abort[1] == "interrupted"):
+        return 130
     return 2 if abort and abort[1] == "veto" else 1 if abort else 0
 
 
