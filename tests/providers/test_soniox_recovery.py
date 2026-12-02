@@ -1022,3 +1022,179 @@ async def test_pong_read_ahead_overflow_is_not_a_transport_reconnect(monkeypatch
         finally:
             await session.close()
     assert [ws.close_code for ws in sockets] == [1000]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recovery", ["refused", "resumed", "revoked", "projection-stalled"])
+async def test_already_queued_authoritative_final_precedes_recovery_failure(monkeypatch, recovery):
+    blocked = asyncio.Event()
+    release_projection = asyncio.Event()
+    finalize_written = asyncio.Event()
+    disconnect = asyncio.Event()
+    resume_requested = asyncio.Event()
+    release_refusal = asyncio.Event()
+    sessions = []
+    sockets = []
+    attempts = []
+    received = []
+    old_pcm = []
+    fresh_pcm = []
+    emit = soniox._SonioxSession._emit_scoped_token
+    seal = soniox._SonioxSession.seal_turn
+
+    async def hold_first_response(session, final_token, *args, **kwargs):
+        if final_token.text == "original":
+            blocked.set()
+            await release_projection.wait()
+        return await emit(session, final_token, *args, **kwargs)
+
+    async def observe_finalize_receipt(session, *args, **kwargs):
+        await seal(session, *args, **kwargs)
+        if session is sessions[0]:
+            finalize_written.set()
+
+    async def process_request(ws, request):
+        if not request.path.startswith("/resume"):
+            return None
+        attempts.append(request.path)
+        resume_requested.set()
+        if recovery == "resumed":
+            return None
+        if recovery == "revoked":
+            await release_refusal.wait()
+        return ws.respond(HTTPStatus.GONE, "Controlled resume expiry")
+
+    async def handler(ws, endpoint):
+        sockets.append(ws)
+        if len(sockets) == 1:
+            await _start(ws, endpoint)
+            while isinstance(frame := await _request_frame(ws), bytes):
+                old_pcm.append(frame)
+                if len(old_pcm) == 1:
+                    await _result(ws, 1, _token("original", 0, 100, "1"))
+            assert frame == {"type": "finalize"}
+            await finalize_written.wait()
+            await _result(ws, 2, _token(" tail", 100, 230, "1"), _FIN)
+            await disconnect.wait()
+            await ws.close(code=1012)
+            return
+
+        if recovery == "resumed":
+            assert json.loads(await ws.recv()) == {
+                "type": "reconnect",
+                "reconnect_token": "original",
+                "last_seq": 1,
+            }
+            await _resumed(ws, len(old_pcm) + 1, token="resumed")
+            await _result(ws, 2, _token("must not reappear", 100, 230, "1"), _FIN)
+            next_seq = 3
+        else:
+            assert ws.request.path == "/"
+            assert sockets[0].close_code == 1012
+            await _start(ws, endpoint, token="fresh")
+            next_seq = 1
+
+        while isinstance(frame := await _request_frame(ws), bytes):
+            fresh_pcm.append(frame)
+        assert frame == {"type": "finalize"}
+        await _result(ws, next_seq, _token("fresh", 260, 360, "1"), _FIN)
+        await ws.wait_closed()
+
+    monkeypatch.setattr(soniox._SonioxSession, "_emit_scoped_token", hold_first_response)
+    monkeypatch.setattr(soniox._SonioxSession, "seal_turn", observe_finalize_receipt)
+    async with _server(handler, ping_interval=0.10, process_request=process_request) as backend:
+
+        async def factory(_settings, epoch):
+            session = await backend.open_session(
+                projection=STTSessionProjection(mode="scoped", provider_epoch_id=epoch)
+            )
+            sessions.append(session)
+            return session
+
+        engine = ScopedRecognitionEngine(
+            session_factory=factory, channel="peer", event_sink=received.append
+        )
+        ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings("soniox"))
+        ending = None
+        try:
+            start, chunk, end = segment_events(ledger, start_sample=0, now=100)
+            await engine.handle_owned_vad_event(start)
+            await engine.handle_owned_vad_event(chunk)
+            await asyncio.wait_for(blocked.wait(), timeout=1)
+            ending = asyncio.create_task(engine.handle_owned_vad_event(end))
+            await asyncio.wait_for(finalize_written.wait(), timeout=1)
+            await wait_until(lambda: bool(sessions[0]._deferred_responses))
+            disconnect.set()
+            await asyncio.wait_for(resume_requested.wait(), timeout=1)
+            if recovery == "revoked":
+                await engine.abort(reason="provider_replaced")
+                release_refusal.set()
+            if recovery != "projection-stalled":
+                release_projection.set()
+            await asyncio.wait_for(ending, timeout=1)
+            assert release_projection.is_set() == (recovery != "projection-stalled")
+            if recovery != "resumed":
+                await wait_until(lambda: engine.cleanup_debt == 0, timeout=2)
+
+            start, chunk, end = segment_events(ledger, start_sample=20, now=101)
+            start = replace(
+                start,
+                event=replace(
+                    start.event, pre_roll=-start.event.pre_roll, chunk=-start.event.chunk
+                ),
+            )
+            chunk = replace(chunk, event=replace(chunk.event, chunk=-chunk.event.chunk))
+            await asyncio.wait_for(engine.handle_owned_vad_event(start), timeout=2)
+            await engine.handle_owned_vad_event(chunk)
+            await asyncio.wait_for(engine.handle_owned_vad_event(end), timeout=2)
+            first, fresh = [
+                event for event in received if isinstance(event, STTProviderTurnTerminal)
+            ]
+            assert (fresh.outcome, fresh.text, fresh.text_authority) == (
+                "final",
+                "fresh",
+                "authoritative",
+            )
+            assert fresh.identity.segment == start.segment.identity
+            assert (first.identity.provider_epoch_id == fresh.identity.provider_epoch_id) == (
+                recovery == "resumed"
+            )
+            if recovery == "revoked":
+                assert (first.outcome, first.text) == ("cancelled", "")
+            elif recovery == "projection-stalled":
+                assert (first.outcome, first.failure_reason) == (
+                    "failed",
+                    "soniox_reconnect_refused",
+                )
+            else:
+                assert (first.outcome, first.text, first.text_authority) == (
+                    "final",
+                    "original tail",
+                    "authoritative",
+                )
+                assert first.provenance[-1].barrier == "manual_finalize"
+            if recovery in {"revoked", "projection-stalled"}:
+                assert all(
+                    not getattr(event, "text", "")
+                    for event in received
+                    if getattr(event, "identity", None) == first.identity
+                )
+            assert all("must not reappear" not in getattr(event, "text", "") for event in received)
+        finally:
+            release_projection.set()
+            release_refusal.set()
+            disconnect.set()
+            if ending is not None:
+                ending.cancel()
+                await asyncio.gather(ending, return_exceptions=True)
+            await engine.close()
+
+    assert attempts == ["/resume?opaque=fixture"]
+    assert len(sockets) == 2
+    original, fresh = b"".join(old_pcm), b"".join(fresh_pcm)
+    assert len(original) == len(fresh) > 0
+    assert all(
+        int.from_bytes(original[i : i + 2], "little", signed=True)
+        == -int.from_bytes(fresh[i : i + 2], "little", signed=True)
+        for i in range(0, len(original), 2)
+    )

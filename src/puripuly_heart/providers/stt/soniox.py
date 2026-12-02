@@ -61,6 +61,7 @@ _MAX_TURN_FINAL_TOKENS = 16384
 SONIOX_MAX_SESSION_AGE_S = 299.0 * 60.0
 _PING_INTERVAL_CAP_S = 1.0
 _PONG_READAHEAD_CAP_S = 0.25
+_FAILED_RECOVERY_DRAIN_S = 0.25
 _MAX_DEFERRED_RESPONSES = 64
 _MAX_DEFERRED_RESPONSE_BYTES = 4 * 1024 * 1024
 _RECOVERY_TIMEOUT_S = 2.5
@@ -454,6 +455,8 @@ class _SonioxSession(STTBackendSession):
         init=False, default_factory=deque, repr=False
     )
     _deferred_response_bytes: int = field(init=False, default=0)
+    _deferred_drained: asyncio.Event = field(init=False, default_factory=asyncio.Event, repr=False)
+    _failed_recovery_drain_until: float | None = field(init=False, default=None)
     _terminal_queued: bool = field(init=False, default=False)
     _stream_ended: bool = field(init=False, default=False)
     _send_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock, repr=False)
@@ -478,6 +481,7 @@ class _SonioxSession(STTBackendSession):
     def __post_init__(self) -> None:
         self._event_projection = STTSessionEventProjection(self.projection)
         self._audio_q = asyncio.Queue(maxsize=258)
+        self._deferred_drained.set()
 
     async def _open_socket(self, url: str) -> Any:
         return await network_clients.external_websocket_connect(
@@ -588,10 +592,24 @@ class _SonioxSession(STTBackendSession):
             self._unacked_bytes -= len(self._unacked.popleft())
             self._acked_request += 1
 
-    async def _await_recovery(self) -> None:
+    async def _await_recovery(self, *, wait_for_results: bool = True) -> None:
         task = self._recovery_task
         if task is not None:
-            await asyncio.shield(task)
+            try:
+                await asyncio.shield(task)
+            except _StreamFailure:
+                if not self._deferred_drained.is_set():
+                    if self._failed_recovery_drain_until is None:
+                        self._failed_recovery_drain_until = (
+                            asyncio.get_running_loop().time() + _FAILED_RECOVERY_DRAIN_S
+                        )
+                    if wait_for_results:
+                        try:
+                            async with asyncio.timeout_at(self._failed_recovery_drain_until):
+                                await self._deferred_drained.wait()
+                        except TimeoutError:
+                            pass
+                raise
             if self._recovery_task is task:
                 self._recovery_task = None
 
@@ -790,10 +808,44 @@ class _SonioxSession(STTBackendSession):
             self._active_write = None
             self._fail_pending_writes()
 
+    def _pop_deferred_response(self) -> tuple[float, str | bytes | dict[str, Any]]:
+        observed_at, size, message = self._deferred_responses.popleft()
+        self._deferred_response_bytes -= size
+        return observed_at, message
+
+    def _discard_deferred_responses(self) -> None:
+        self._deferred_responses.clear()
+        self._deferred_response_bytes = 0
+        self._deferred_drained.set()
+
+    async def _drain_after_failed_recovery(self) -> None:
+        deadline = self._failed_recovery_drain_until
+        if deadline is None:
+            return
+        loop = asyncio.get_running_loop()
+        try:
+            async with asyncio.timeout_at(deadline):
+                while (
+                    self._deferred_responses
+                    and not self._stream_ended
+                    and not self._event_projection.retired
+                    and loop.time() < deadline
+                ):
+                    observed_at, message = self._pop_deferred_response()
+                    await self._handle_message(message, observed_at=observed_at)
+        except TimeoutError:
+            pass
+        finally:
+            self._discard_deferred_responses()
+
     async def _recv_loop(self) -> None:
         try:
             while not self._stream_ended:
-                await self._await_recovery()
+                try:
+                    await self._await_recovery(wait_for_results=False)
+                except _StreamFailure:
+                    await self._drain_after_failed_recovery()
+                    raise
                 ws = self._ws
                 if ws is None:
                     return
@@ -803,8 +855,7 @@ class _SonioxSession(STTBackendSession):
                             continue
                         observed_at = None
                         if self._deferred_responses:
-                            observed_at, size, message = self._deferred_responses.popleft()
-                            self._deferred_response_bytes -= size
+                            observed_at, message = self._pop_deferred_response()
                         else:
                             message = await ws.recv()
                 except Exception as exc:
@@ -822,7 +873,13 @@ class _SonioxSession(STTBackendSession):
                     return
                 if observed_at is None:
                     observed_at = self._last_wire_response_at = time.monotonic()
-                await self._handle_message(message, observed_at=observed_at)
+                    await self._handle_message(message, observed_at=observed_at)
+                else:
+                    try:
+                        await self._handle_message(message, observed_at=observed_at)
+                    finally:
+                        if not self._deferred_responses:
+                            self._deferred_drained.set()
                 await asyncio.sleep(0)
         except Exception as exc:
             await self._transport_failed("soniox_receive_failed", exc)
@@ -879,7 +936,12 @@ class _SonioxSession(STTBackendSession):
             async with self._recv_lock:
                 while not received.is_set() and ws is self._ws and self._recovery_task is None:
                     message = await ws.recv()
-                    if ws is not self._ws or self._recovery_task is not None:
+                    if (
+                        ws is not self._ws
+                        or self._recovery_task is not None
+                        or self._stopped
+                        or self._event_projection.retired
+                    ):
                         return
                     if message is None:
                         raise ConnectionError("Soniox connection ended")
@@ -905,6 +967,7 @@ class _SonioxSession(STTBackendSession):
                         (observed_at, size, data if data is not None else message)
                     )
                     self._deferred_response_bytes += size
+                    self._deferred_drained.clear()
                     if data is not None and (
                         data.get("finished") is True
                         or any(key in data for key in ("error", "error_code", "error_type"))
@@ -1678,6 +1741,7 @@ class _SonioxSession(STTBackendSession):
     def revoke_event_admission(self) -> None:
         if self._event_projection.is_scoped:
             self._event_projection.revoke_admission()
+            self._discard_deferred_responses()
             self._fail_active_write(None)
         if self._recovery_task is not None:
             self._recovery_task.cancel()
@@ -1773,8 +1837,7 @@ class _SonioxSession(STTBackendSession):
             raise
         self._unacked.clear()
         self._unacked_bytes = 0
-        self._deferred_responses.clear()
-        self._deferred_response_bytes = 0
+        self._discard_deferred_responses()
         self._event_projection.close()
 
     async def events(self) -> AsyncIterator[STTBackendTranscriptEvent]:
