@@ -164,6 +164,55 @@ void main() {
     await fixture.unmount(tester);
   });
 
+  for (final lazy in [false, true]) {
+    final viewport = lazy ? 'lazy list' : 'content viewport';
+    testWidgets('$viewport keeps moving through another notch and reverses', (tester) async {
+      const frame = Duration(milliseconds: 16);
+      const notch = 100.0;
+      const endpoint = 2 * notch;
+      final fixture = _Fixture();
+      await fixture.mount(tester, lazy: lazy);
+      final position = fixture.position(tester);
+
+      Future<void> pumpFrames(int count) async {
+        for (var i = 0; i < count; i++) {
+          await tester.pump(frame);
+        }
+      }
+
+      await fixture.wheel(tester, notch);
+      await pumpFrames(3);
+      final beforeNotch = position.pixels;
+      await tester.pump(frame);
+      final atNotch = position.pixels;
+      expect(atNotch, allOf(greaterThan(beforeNotch), lessThan(notch)));
+      final incomingStep = atNotch - beforeNotch;
+
+      await fixture.wheel(tester, notch);
+      await tester.pump(frame);
+      final outgoingStep = position.pixels - atNotch;
+      expect(
+        outgoingStep,
+        allOf(greaterThan(incomingStep / 2), lessThan(incomingStep * 2)),
+        reason: 'Another notch should neither stall nor surge on the next frame.',
+      );
+      await tester.pumpAndSettle();
+      expect(position.pixels, closeTo(endpoint, 0.01));
+
+      await fixture.wheel(tester, notch);
+      await pumpFrames(6);
+      final atReverse = position.pixels;
+      expect(atReverse, allOf(greaterThan(endpoint), lessThan(endpoint + notch)));
+      await fixture.wheel(tester, -notch);
+      await pumpFrames(3);
+      expect(position.pixels, allOf(greaterThanOrEqualTo(endpoint), lessThan(atReverse)));
+      await tester.pumpAndSettle();
+      expect(position.pixels, closeTo(endpoint, 0.01));
+      expect(tester.binding.transientCallbackCount, 0);
+      await fixture.unmount(tester);
+    });
+  }
+
   testWidgets('rapid notches accumulate, reversal subtracts, extent does not rebound', (tester) async {
     final fixture = _Fixture();
     await fixture.mount(tester);
