@@ -6,14 +6,11 @@ import flet as ft
 
 from puripuly_heart.ui import motion
 from puripuly_heart.ui.flet_runtime import is_hover_active, update_control_if_mounted
-from puripuly_heart.ui.foundation.tokens import FOUNDATION_DESIGN_TOKENS
-from puripuly_heart.ui.i18n import t
 from puripuly_heart.ui.theme import (
     COLOR_ERROR,
     COLOR_NEUTRAL_DARK,
     COLOR_ON_ACCENT,
     COLOR_SECONDARY,
-    COLOR_TITLE_HOVER,
     COLOR_WINDOW_BACKGROUND,
 )
 
@@ -102,15 +99,9 @@ class TitleBar(ft.Container):
                 on_click=toggle_theme,
                 style=ft.ButtonStyle(
                     padding=0,
-                    shape=ft.RoundedRectangleBorder(radius=FOUNDATION_DESIGN_TOKENS.radius.control),
-                    color={
-                        ft.ControlState.DEFAULT: COLOR_SECONDARY,
-                        ft.ControlState.HOVERED: COLOR_NEUTRAL_DARK,
-                    },
-                    bgcolor={
-                        ft.ControlState.DEFAULT: ft.Colors.TRANSPARENT,
-                        ft.ControlState.HOVERED: COLOR_TITLE_HOVER,
-                    },
+                    color=COLOR_SECONDARY,
+                    bgcolor=ft.Colors.TRANSPARENT,
+                    overlay_color=ft.Colors.TRANSPARENT,
                     animation_duration=0,
                 ),
             )
@@ -140,7 +131,6 @@ class TitleBar(ft.Container):
         icon = self._theme_btn.icon
         dark = mode == ft.ThemeMode.DARK
         glyph = ft.Icons.LIGHT_MODE_OUTLINED if dark else ft.Icons.DARK_MODE_OUTLINED
-        self._theme_btn.tooltip = t("theme.switch_to_light" if dark else "theme.switch_to_dark")
         changed = icon.icon != glyph
         icon.icon = glyph
         if not animate:

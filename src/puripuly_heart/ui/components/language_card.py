@@ -22,6 +22,10 @@ LANGUAGE_ROW_GAP = 20
 LANGUAGE_HOVER_ANIMATION_MS = 150
 LANGUAGE_PLACEHOLDER_SCALE = ft.Animation(200, ft.AnimationCurve.EASE_OUT_BACK)
 LANGUAGE_SWAP_DISTANCE = 12
+LANGUAGE_ADD_DISTANCE = 7
+LANGUAGE_REPLACE_DISTANCE = 6
+LANGUAGE_ADD_POP_SCALE = 0.90
+LANGUAGE_SELECT_DELAY_S = 0.06
 LANGUAGE_SLOT_PRESS_DEPTH = 0.96
 LANGUAGE_SLOT_HORIZONTAL_PADDING = FOUNDATION_DESIGN_TOKENS.spacing.inline
 LANGUAGE_SLOT_VERTICAL_PADDING = FOUNDATION_DESIGN_TOKENS.spacing.compact
@@ -145,15 +149,17 @@ class _LanguageSlot(ft.Container):
             ),
             padding=ft.Padding.symmetric(
                 horizontal=LANGUAGE_SLOT_HORIZONTAL_PADDING,
+                vertical=LANGUAGE_SLOT_VERTICAL_PADDING,
             ),
             animate=motion.INSTANT,
+            scale=1.0,
+            animate_scale=motion.INSTANT,
             opacity=1.0,
             animate_opacity=motion.INSTANT,
         )
 
         super().__init__(
             content=self._slot_content,
-            padding=ft.Padding.symmetric(vertical=LANGUAGE_SLOT_VERTICAL_PADDING),
             scale=1.0,
             animate_scale=motion.INSTANT,
             border_radius=LANGUAGE_SLOT_RADIUS,
@@ -181,8 +187,17 @@ class _LanguageSlot(ft.Container):
         self._placeholder_revealed = False
         self._sync_placeholder()
 
-    def set_value(self, value: str, *, size: int, enter_dx: float = 0) -> None:
-        value_changed = self._text.value != value
+    def set_value(
+        self,
+        value: str,
+        *,
+        size: int,
+        enter_dx: float = 0,
+        animate_change: bool = False,
+        enter_delay: float = 0.0,
+    ) -> None:
+        previous_value = self._text.value
+        value_changed = previous_value != value
         size_changed = self._text.size != size
         if not value_changed and not size_changed and not enter_dx:
             return
@@ -194,12 +209,37 @@ class _LanguageSlot(ft.Container):
         self._placeholder_icon.size = size + LANGUAGE_ROW_ICON_SIZE_DELTA
         self._sync_placeholder()
         if enter_dx:
+            motion.cancel(self._slot_content, channels=("scale",), update=False)
             motion.shift_in(
                 self._slot_content,
                 dx=enter_dx,
                 animation=motion.TEXT_SWAP,
                 scope=self._motion_scope,
             )
+            if size_changed:
+                update_control_if_mounted(self)
+            elif not motion.is_animating(self._slot_content):
+                update_control_if_mounted(self._slot_content)
+        elif animate_change and value_changed and value:
+            added = not previous_value
+            dy = -LANGUAGE_ADD_DISTANCE if added else -LANGUAGE_REPLACE_DISTANCE
+            if not added:
+                motion.cancel(self._slot_content, channels=("scale",), update=False)
+            motion.shift_in(
+                self._slot_content,
+                dy=dy,
+                animation=motion.TEXT_SWAP,
+                delay=enter_delay,
+                scope=self._motion_scope,
+            )
+            if added:
+                motion.pop(
+                    self._slot_content,
+                    start=LANGUAGE_ADD_POP_SCALE,
+                    animation=motion.POP,
+                    delay=enter_delay,
+                    scope=self._motion_scope,
+                )
             if size_changed:
                 update_control_if_mounted(self)
             elif not motion.is_animating(self._slot_content):
@@ -324,15 +364,34 @@ class _LanguageRow(ft.Container):
         size: int,
         secondary_target: str = "",
         swap: bool = False,
+        animate_change: bool = False,
     ) -> None:
         pair_changed = (
             self._source_slot._text.value != source or self._target_slot._text.value != target
         )
         shift = LANGUAGE_SWAP_DISTANCE if swap and pair_changed else 0
-        self._source_slot.set_value(source, size=size, enter_dx=shift)
-        self._target_slot.set_value(target, size=size, enter_dx=-shift)
+        delay = LANGUAGE_SELECT_DELAY_S if animate_change else 0.0
+        self._source_slot.set_value(
+            source,
+            size=size,
+            enter_dx=shift,
+            animate_change=animate_change,
+            enter_delay=delay,
+        )
+        self._target_slot.set_value(
+            target,
+            size=size,
+            enter_dx=-shift,
+            animate_change=animate_change,
+            enter_delay=delay,
+        )
         if self._secondary_slot is not None:
-            self._secondary_slot.set_value(secondary_target, size=size)
+            self._secondary_slot.set_value(
+                secondary_target,
+                size=size,
+                animate_change=animate_change,
+                enter_delay=delay,
+            )
         if self._arrow_icon.size == size + LANGUAGE_ARROW_SIZE_DELTA:
             return
         self._row_icon.size = size + LANGUAGE_ROW_ICON_SIZE_DELTA
@@ -413,6 +472,7 @@ class LanguageCard(ft.Container):
         self_secondary_target: str = "",
         *,
         swap: Literal["self", "peer"] | None = None,
+        animate_change: bool = False,
     ):
         size = _row_text_size(
             source_texts=(self_source, peer_source),
@@ -425,5 +485,12 @@ class LanguageCard(ft.Container):
             size=size,
             secondary_target=self_secondary_target,
             swap=swap == "self",
+            animate_change=animate_change,
         )
-        self._peer_row.set_languages(peer_source, peer_target, size=size, swap=swap == "peer")
+        self._peer_row.set_languages(
+            peer_source,
+            peer_target,
+            size=size,
+            swap=swap == "peer",
+            animate_change=animate_change,
+        )

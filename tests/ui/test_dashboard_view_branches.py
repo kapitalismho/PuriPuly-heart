@@ -209,6 +209,7 @@ class FakeLanguageCard:
         self_secondary_target: str = "",
         *,
         swap: str | None = None,
+        animate_change: bool = False,
     ) -> None:
         self.languages.append((self_source, self_target, peer_source, peer_target))
         self.secondary_targets.append(self_secondary_target)
@@ -479,6 +480,62 @@ def test_dashboard_arrow_and_tab_run_the_same_cancellable_cross_snap(
         assert source.opacity == target.opacity == 1.0
         assert (source_mount.updates, target_mount.updates) == updates
         assert not view.handle_message_input_tab_key()
+    finally:
+        page.loop.close()
+
+
+def test_dashboard_language_selection_animates_only_on_user_picker_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view = dashboard_module.DashboardView()
+    self_row = view.language_card._self_row
+    peer_row = view.language_card._peer_row
+    holders = {
+        "self_source": self_row._source_slot._slot_content,
+        "self_target": self_row._target_slot._slot_content,
+        "self_secondary": self_row._secondary_slot._slot_content,
+        "peer_source": peer_row._source_slot._slot_content,
+        "peer_target": peer_row._target_slot._slot_content,
+    }
+    page = LoopPage()
+    try:
+        for holder in holders.values():
+            Mount(monkeypatch, holder, page)
+
+        view.set_languages_from_codes("ko", "en", "en", "ko", "manual", "")
+        assert all(holder.opacity == 1.0 and holder.scale == 1.0 for holder in holders.values())
+
+        view._on_secondary_target_select("ja")
+        assert holders["self_secondary"].opacity == 0.0
+        assert holders["self_secondary"].scale == 0.90
+        assert holders["self_target"].opacity == 1.0
+        page.drain(0.10)
+        assert holders["self_secondary"].opacity == 1.0
+        assert holders["self_secondary"].scale == 1.0
+
+        view._on_secondary_target_select("fr")
+        assert holders["self_secondary"].opacity == 0.0
+        assert holders["self_secondary"].scale == 1.0
+        page.drain(0.10)
+        assert holders["self_secondary"].opacity == 1.0
+
+        view._on_source_select("de")
+        assert holders["self_source"].opacity == 0.0
+        assert holders["self_source"].scale == 1.0
+        page.drain(0.10)
+        assert holders["self_source"].opacity == 1.0
+
+        view._on_peer_target_select("es")
+        assert holders["peer_target"].opacity == 0.0
+        assert holders["peer_target"].scale == 1.0
+        page.drain(0.10)
+        assert holders["peer_target"].opacity == 1.0
+
+        view.set_languages_from_codes("ko", "en", "en", "ko", "manual", "ja")
+        assert all(holder.opacity == 1.0 and holder.scale == 1.0 for holder in holders.values())
+
+        view.apply_locale()
+        assert all(holder.opacity == 1.0 and holder.scale == 1.0 for holder in holders.values())
     finally:
         page.loop.close()
 

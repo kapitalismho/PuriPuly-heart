@@ -49,13 +49,12 @@ def test_bottom_nav_animates_only_the_selected_icon_and_retargets(
         nav._on_tab_click(3)
         feedback = nav._icons[3]
         assert seen == [3]
-        assert nav._indicator.target.offset == ft.Offset(3, 0)
+        assert isinstance(nav.content, ft.Row)
         assert feedback.scale == 0.86
         page.drain(0.06)
         assert feedback.scale == 1.14
 
         nav.select(1)
-        assert nav._indicator.target.offset == ft.Offset(1, 0)
         assert feedback.scale == 1.0
         assert nav._icons[1].scale == 0.86
         assert seen == [3]
@@ -66,17 +65,21 @@ def test_bottom_nav_animates_only_the_selected_icon_and_retargets(
         page.loop.close()
 
 
-def test_bottom_docked_subtab_tracks_selection_without_delaying_content_switch() -> None:
+def test_bottom_docked_subtab_switches_without_top_indicator_or_content_delay() -> None:
     tabs = [
         TextSubtab(key="a", label="A", controls=()),
         TextSubtab(key="b", label="B", controls=()),
     ]
     shell = TextSubtabShell(tabs=tabs, initial_key="b", subtab_bar_position="bottom")
 
-    assert shell._indicator.target.offset == ft.Offset(1, 0)
+    assert shell.subtab_bar.content is shell.subtab_row
+    assert shell.button_by_key["b"].label.color == COLOR_PRIMARY
+    assert shell.button_by_key["a"].label.color == COLOR_SECONDARY
+
     shell.select_tab("a")
 
-    assert shell._indicator.target.offset == ft.Offset(0, 0)
+    assert shell.button_by_key["a"].label.color == COLOR_PRIMARY
+    assert shell.button_by_key["b"].label.color == COLOR_SECONDARY
     assert shell.body_by_key["a"].visible
     assert not shell.body_by_key["b"].visible
     assert shell.body_by_key["a"].animate_opacity is None

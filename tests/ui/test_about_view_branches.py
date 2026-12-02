@@ -13,6 +13,7 @@ from puripuly_heart.ui import i18n as i18n_module
 from puripuly_heart.ui.views import about as about_module
 from puripuly_heart.ui.views.about import AboutView
 from tests.helpers.paths import SOURCE_ROOT
+from tests.ui.test_motion import LoopPage, Mount
 
 
 def _collect_click_handlers(control) -> list:
@@ -169,28 +170,89 @@ def test_about_view_special_thanks_name_keys_exist_in_locale_bundles(locale: str
         assert bundle.get(key) == expected_name
 
 
-def test_about_view_hover_handlers_and_locale_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_about_view_version_developer_and_inspired_motion_and_reset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(about_module, "_get_profile_image_path", lambda: "")
     monkeypatch.setattr(about_module, "_load_third_party_notices", lambda: "licenses")
     monkeypatch.setattr(AboutView, "update", lambda self: setattr(self, "_updated", True))
     view = AboutView()
 
-    text = types.SimpleNamespace(color=about_module.COLOR_ON_BACKGROUND, update=lambda: None)
-    evt = types.SimpleNamespace(control=types.SimpleNamespace(content=text), data="true")
-    view._on_name_hover(evt)
-    assert text.color == about_module.COLOR_PRIMARY
-    evt.data = "false"
-    view._on_link_hover(evt)
-    assert text.color == about_module.COLOR_ON_BACKGROUND
-    evt.data = "true"
-    view._on_version_hover(evt)
-    assert text.color == about_module.COLOR_PRIMARY
-    evt.data = "false"
-    view._on_link_hover(evt)
-    assert text.color == about_module.COLOR_ON_BACKGROUND
+    _, version_card = _row_cards(view.controls[0])
+    developer_card, inspired_card = _row_cards(view.controls[1])
+    version_label = version_card.content.content.controls[1].content
+    developer_row = developer_card.content.content.controls[1].content
+    developer_avatar = developer_row.controls[0]
+    developer_label = developer_row.controls[2]
+    inspired_links = inspired_card.content.content.controls[1].content.controls
 
-    view.apply_locale()
-    assert getattr(view, "_updated", False) is True
+    page = LoopPage()
+    try:
+        for control in (
+            version_card,
+            version_label,
+            developer_card,
+            developer_avatar,
+            developer_label,
+            inspired_card,
+            *inspired_links,
+            *(link.content for link in inspired_links),
+        ):
+            Mount(monkeypatch, control, page)
+
+        version_card.on_hover(types.SimpleNamespace(control=version_card, data="true"))
+        assert version_card.scale == 1.01
+        assert version_label.color == about_module.COLOR_PRIMARY
+        version_card.on_tap_down(types.SimpleNamespace(control=version_card))
+        assert version_card.scale == 0.97
+        page.drain(0.12)
+        assert version_card.scale == 1.01
+
+        developer_card.on_hover(types.SimpleNamespace(control=developer_card, data="true"))
+        assert developer_card.scale == 1.01
+        assert developer_avatar.scale == 1.03
+        assert developer_avatar.animate_scale == ft.Animation(200, ft.AnimationCurve.EASE_OUT_BACK)
+        assert developer_label.color == about_module.COLOR_PRIMARY
+        developer_card.on_tap_down(types.SimpleNamespace(control=developer_card))
+        assert developer_card.scale == 0.97
+        page.drain(0.12)
+        assert developer_card.scale == 1.01
+
+        inspired_card.on_hover(types.SimpleNamespace(control=inspired_card, data="true"))
+        assert inspired_card.scale == 1.01
+        link = inspired_links[0]
+        assert link.width == float("inf")
+        link.on_hover(types.SimpleNamespace(control=link, data="true"))
+        assert link.content.color == about_module.COLOR_PRIMARY
+        assert link.content.scale is None
+        link.on_tap_down(types.SimpleNamespace(control=link))
+        assert link.scale == 0.97
+
+        view.will_unmount()
+        page.drain(0.20)
+        assert version_card.scale == 1.0
+        assert version_label.color == about_module.COLOR_ON_BACKGROUND
+        assert developer_card.scale == 1.0
+        assert developer_avatar.scale == 1.0
+        assert developer_label.color == about_module.COLOR_ON_BACKGROUND
+        assert inspired_card.scale == 1.0
+        assert link.scale == 1.0
+        assert link.content.color == about_module.COLOR_ON_BACKGROUND
+
+        developer_card.on_hover(types.SimpleNamespace(control=developer_card, data="true"))
+        developer_card.on_tap_down(types.SimpleNamespace(control=developer_card))
+        inspired_card.on_hover(types.SimpleNamespace(control=inspired_card, data="true"))
+        link.on_hover(types.SimpleNamespace(control=link, data="true"))
+        view.apply_locale()
+        page.drain(0.20)
+        assert getattr(view, "_updated", False) is True
+        assert developer_card.scale == 1.0
+        assert developer_avatar.scale == 1.0
+        assert developer_label.color == about_module.COLOR_ON_BACKGROUND
+        assert inspired_card.scale == 1.0
+        assert link.content.color == about_module.COLOR_ON_BACKGROUND
+    finally:
+        page.loop.close()
 
 
 def _walk_controls(control) -> list:

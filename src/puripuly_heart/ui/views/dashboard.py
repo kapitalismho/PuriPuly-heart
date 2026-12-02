@@ -463,7 +463,7 @@ class DashboardView(ft.Column):
         self._source_lang_code = lang_code
         self._add_to_recent(lang_code)
         self._update_input_font()
-        self._refresh_language_card()
+        self._refresh_language_card(animate_change=True)
         self._notify_language_change()
 
     def _on_target_select(self, lang_code: str):
@@ -472,7 +472,7 @@ class DashboardView(ft.Column):
         if self._secondary_target_lang_code == lang_code:
             self._secondary_target_lang_code = ""
         self._add_to_recent(lang_code)
-        self._refresh_language_card()
+        self._refresh_language_card(animate_change=True)
         self._notify_language_change()
 
     def _on_secondary_target_select(self, lang_code: str):
@@ -484,25 +484,25 @@ class DashboardView(ft.Column):
             return
         self._secondary_target_lang_code = lang_code
         self._add_to_recent(lang_code)
-        self._refresh_language_card()
+        self._refresh_language_card(animate_change=True)
         self._notify_language_change()
 
     def _on_peer_source_select(self, lang_code: str):
         if lang_code == PEER_SOURCE_MODE_AUTO:
             self._peer_source_mode = PEER_SOURCE_MODE_AUTO
-            self._refresh_language_card()
+            self._refresh_language_card(animate_change=True)
             self._notify_language_change()
             return
         self._peer_source_mode = "manual"
         self._peer_source_lang_code = "" if lang_code == self._source_lang_code else lang_code
         self._add_to_recent(lang_code)
-        self._refresh_language_card()
+        self._refresh_language_card(animate_change=True)
         self._notify_language_change()
 
     def _on_peer_target_select(self, lang_code: str):
         self._peer_target_lang_code = "" if lang_code == self._target_lang_code else lang_code
         self._add_to_recent(lang_code)
-        self._refresh_language_card()
+        self._refresh_language_card(animate_change=True)
         self._notify_language_change()
 
     def _swap_languages(self):
@@ -567,7 +567,12 @@ class DashboardView(ft.Column):
     def _effective_peer_target_lang_code(self) -> str:
         return self._peer_target_lang_code or self._target_lang_code
 
-    def _refresh_language_card(self, *, swap: Literal["self", "peer"] | None = None) -> None:
+    def _refresh_language_card(
+        self,
+        *,
+        swap: Literal["self", "peer"] | None = None,
+        animate_change: bool = False,
+    ) -> None:
         self.language_card.set_languages(
             language_name(self._source_lang_code),
             language_name(self._target_lang_code),
@@ -583,6 +588,7 @@ class DashboardView(ft.Column):
                 else ""
             ),
             swap=swap,
+            animate_change=animate_change,
         )
 
     def set_status(self, status: str, *, replace_content: bool = False) -> None:

@@ -76,6 +76,9 @@ def test_theme_button_press_and_rapid_glyph_swap_never_rotate(
         bar = TitleBar(page, on_close=lambda: None, on_toggle_theme=toggle)
         button = bar.content.controls[1].controls[0]
         icon = button.icon
+        assert button.tooltip is None
+        assert button.style.bgcolor == ft.Colors.TRANSPARENT
+        assert button.style.overlay_color == ft.Colors.TRANSPARENT
         Mount(monkeypatch, button, page)
         Mount(monkeypatch, icon, page)
         assert icon.opacity == 1.0

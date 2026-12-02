@@ -402,3 +402,128 @@ def test_language_slot_press_settles_after_card_leaves(monkeypatch: pytest.Monke
         assert mount.updates == settled_updates
     finally:
         page.loop.close()
+
+
+def test_adding_secondary_target_runs_delayed_drop_and_pop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    card = _build_language_card()
+    card.set_languages("한국어", "English", "English", "한국어")
+    holder = card._self_row._secondary_slot._slot_content
+    page = LoopPage()
+    try:
+        Mount(monkeypatch, holder, page)
+        card.set_languages("한국어", "English", "English", "한국어", "日本語", animate_change=True)
+
+        assert holder.opacity == 0.0
+        assert holder.scale == language_card_module.LANGUAGE_ADD_POP_SCALE
+        assert holder.padding.top - holder.padding.bottom == (
+            -2 * language_card_module.LANGUAGE_ADD_DISTANCE
+        )
+
+        page.drain(0.05)
+        assert holder.opacity == 0.0
+        assert holder.scale == language_card_module.LANGUAGE_ADD_POP_SCALE
+
+        page.drain(0.05)
+        assert holder.opacity == 1.0
+        assert holder.scale == 1.0
+        assert holder.padding.top == holder.padding.bottom
+        assert holder.animate.duration == 200
+        assert holder.animate.curve == ft.AnimationCurve.EASE_OUT_CUBIC
+        assert holder.animate_scale.duration == 230
+        assert holder.animate_scale.curve == ft.AnimationCurve.EASE_OUT_BACK
+    finally:
+        page.loop.close()
+
+
+def test_replacing_any_language_slot_runs_drop_without_pop_and_leaves_unchanged_slots_idle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    card = _build_language_card()
+    card.set_languages("한국어", "English", "English", "한국어", "日本語")
+    slots = (
+        card._self_row._source_slot._slot_content,
+        card._self_row._target_slot._slot_content,
+        card._self_row._secondary_slot._slot_content,
+        card._peer_row._source_slot._slot_content,
+        card._peer_row._target_slot._slot_content,
+    )
+    page = LoopPage()
+    try:
+        for holder in slots:
+            Mount(monkeypatch, holder, page)
+
+        card.set_languages(
+            "Français", "English", "English", "한국어", "日本語", animate_change=True
+        )
+        assert slots[0].opacity == 0.0
+        assert slots[0].scale == 1.0
+        assert slots[0].padding.top - slots[0].padding.bottom == (
+            -2 * language_card_module.LANGUAGE_REPLACE_DISTANCE
+        )
+        for unchanged in slots[1:]:
+            assert unchanged.opacity == 1.0
+            assert unchanged.padding.top == unchanged.padding.bottom
+
+        page.drain(0.10)
+        assert slots[0].opacity == 1.0
+        assert slots[0].padding.top == slots[0].padding.bottom
+
+        card.set_languages(
+            "Français", "Español", "Deutsch", "中文", "Italiano", animate_change=True
+        )
+        assert slots[0].opacity == 1.0
+        for changed in slots[1:]:
+            assert changed.opacity == 0.0
+            assert changed.scale == 1.0
+            assert changed.padding.top - changed.padding.bottom == (
+                -2 * language_card_module.LANGUAGE_REPLACE_DISTANCE
+            )
+
+        page.drain(0.10)
+        for holder in slots:
+            assert holder.opacity == 1.0
+            assert holder.scale == 1.0
+            assert holder.padding.top == holder.padding.bottom
+    finally:
+        page.loop.close()
+
+
+def test_secondary_add_clears_and_cancels_cleanly_on_clear_swap_and_unmount(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    card = _build_language_card()
+    card.set_languages("한국어", "English", "English", "한국어")
+    secondary = card._self_row._secondary_slot._slot_content
+    source = card._self_row._source_slot._slot_content
+    page = LoopPage()
+    try:
+        Mount(monkeypatch, secondary, page)
+        Mount(monkeypatch, source, page)
+
+        card.set_languages("한국어", "English", "English", "한국어", "日本語", animate_change=True)
+        assert secondary.opacity == 0.0
+        assert secondary.scale == language_card_module.LANGUAGE_ADD_POP_SCALE
+
+        card.set_languages("한국어", "English", "English", "한국어", "", animate_change=True)
+        assert secondary.opacity == 1.0
+        assert secondary.scale == 1.0
+        assert secondary.padding.top == secondary.padding.bottom
+
+        card.set_languages("한국어", "English", "English", "한국어", "日本語", animate_change=True)
+        assert secondary.scale == language_card_module.LANGUAGE_ADD_POP_SCALE
+        card.will_unmount()
+        page.drain(0.20)
+        assert secondary.opacity == 1.0
+        assert secondary.scale == 1.0
+        assert secondary.padding.top == secondary.padding.bottom
+
+        card.set_languages("English", "한국어", "English", "한국어", "日本語", swap="self")
+        assert source.padding.left - source.padding.right == 24
+        assert source.scale == 1.0
+        page.drain(0.05)
+        assert source.opacity == 1.0
+        assert source.padding.left == source.padding.right
+    finally:
+        page.loop.close()

@@ -14,7 +14,6 @@ from puripuly_heart.ui.flet_runtime import (
 )
 from puripuly_heart.ui.fonts import TypeFace, locale_body_letter_spacing
 from puripuly_heart.ui.i18n import get_locale
-from puripuly_heart.ui.shell.active_tab_indicator import ActiveTabIndicator
 from puripuly_heart.ui.theme import (
     COLOR_DIVIDER,
     COLOR_ON_BACKGROUND,
@@ -166,17 +165,8 @@ class TextSubtabShell(ft.Column):
             wrap=False,
             scroll=None if self._is_bottom_docked else ft.ScrollMode.AUTO,
         )
-        self._indicator = (
-            ActiveTabIndicator(
-                self.subtab_row,
-                tab_count=len(self.tab_order),
-                selected=self.tab_order.index(self.active_key),
-            )
-            if self._is_bottom_docked
-            else None
-        )
         self.subtab_bar = ft.Container(
-            content=self._indicator.bar if self._indicator is not None else self.subtab_row,
+            content=self.subtab_row,
             bgcolor=COLOR_WINDOW_BACKGROUND if self._is_bottom_docked else COLOR_SURFACE,
             border=self._build_subtab_bar_border(),
             border_radius=None if self._is_bottom_docked else 24,
@@ -321,8 +311,6 @@ class TextSubtabShell(ft.Column):
         self.active_key = key
         self._set_visible_body(key)
         self._apply_button_states()
-        if self._indicator is not None:
-            self._indicator.select(self.tab_order.index(key))
         self.body_by_key[key].restore_scroll(self.scroll_offsets.get(key, 0.0))
         if self._on_tab_change is not None:
             self._on_tab_change(key)

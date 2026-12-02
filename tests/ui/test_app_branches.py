@@ -1001,7 +1001,7 @@ async def test_title_bar_theme_changes_active_window_and_restores_on_startup(
     assert light_page.theme_mode == ft.ThemeMode.LIGHT
     button = theme_button(light_page)
     assert button.icon.icon == ft.Icons.DARK_MODE_OUTLINED
-    assert button.tooltip == t("theme.switch_to_dark")
+    assert button.tooltip is None
     assert light_page.bgcolor == COLOR_WINDOW_BACKGROUND
     assert light_page.theme_animation_style == ft.AnimationStyle(
         duration=220, curve=ft.AnimationCurve.EASE_OUT
@@ -1020,7 +1020,7 @@ async def test_title_bar_theme_changes_active_window_and_restores_on_startup(
     assert light_page.updated == updates + 1
     assert light_page.bgcolor == COLOR_WINDOW_BACKGROUND
     assert button.icon.icon == ft.Icons.LIGHT_MODE_OUTLINED
-    assert button.tooltip == t("theme.switch_to_light")
+    assert button.tooltip is None
     assert light_app.content_area.content is dashboard
     assert any(node is draft for node in _iter_control_tree(dashboard))
     assert draft.value == "Draft text"

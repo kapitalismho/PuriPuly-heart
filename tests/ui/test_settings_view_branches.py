@@ -6673,12 +6673,12 @@ def test_settings_subtab_bar_matches_bottom_nav_family_structure(
         control for control in shell.subtab_row.controls if isinstance(control, ft.VerticalDivider)
     ]
     border = shell.subtab_bar.border
-    nav_row = main_nav.content.controls[0]
+    nav_row = main_nav.content
     nav_dividers = [
         control for control in nav_row.controls if isinstance(control, ft.VerticalDivider)
     ]
 
-    assert shell.subtab_bar.content.controls[0] is shell.subtab_row
+    assert shell.subtab_bar.content is shell.subtab_row
     assert shell.controls[-1] is shell.subtab_bar
     assert shell.spacing == 0
     assert shell.subtab_row.expand is True

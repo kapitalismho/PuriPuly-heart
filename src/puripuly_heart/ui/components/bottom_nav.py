@@ -4,7 +4,6 @@ import flet as ft
 
 from puripuly_heart.ui import motion
 from puripuly_heart.ui.flet_runtime import is_hover_active, update_control_if_mounted
-from puripuly_heart.ui.shell.active_tab_indicator import ActiveTabIndicator
 from puripuly_heart.ui.theme import (
     COLOR_DIVIDER,
     COLOR_PRIMARY,
@@ -37,12 +36,9 @@ class BottomNavBar(ft.Container):
             expand=True,
             spacing=0,
         )
-        self._indicator = ActiveTabIndicator(
-            tabs_row, tab_count=len(self._tabs), selected=self._selected
-        )
 
         super().__init__(
-            content=self._indicator.bar,
+            content=tabs_row,
             bgcolor=COLOR_WINDOW_BACKGROUND,
             height=80,
             border=ft.Border.only(top=ft.BorderSide(1, COLOR_DIVIDER)),
@@ -105,7 +101,6 @@ class BottomNavBar(ft.Container):
         self._selected = index
         selected = self._icons[index]
         selected.color = COLOR_PRIMARY
-        self._indicator.select(index)
         motion.pop(selected, start=0.86, peak=1.14, scope=self._motion)
         update_control_if_mounted(self)
 
