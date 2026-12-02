@@ -340,10 +340,12 @@ async def test_rolling_scoped_channel_recovers_on_fresh_turn_only(
         await engine.close()
 
 
+@pytest.mark.parametrize("handoff", ["direct", "multi-hop", "new-capture-epoch", "cancelled"])
 async def test_independent_rolling_failure_keeps_turn_standby_and_rejects_old_stream_pcm(
-    monkeypatch,
+    monkeypatch, handoff
 ):
-    cloud = _CloudWires(monkeypatch)
+    multi_hop = handoff != "direct"
+    cloud = _CloudWires(monkeypatch, scribe_open_failures=int(multi_hop))
     connections = []
 
     class GeminiBackend:
@@ -356,6 +358,7 @@ async def test_independent_rolling_failure_keeps_turn_standby_and_rejects_old_st
         (
             RollingProviderDefinition(_GEMINI, GeminiBackend, lambda: True),
             cloud.definition(_DEEPGRAM),
+            *((cloud.definition(_SCRIBE),) if multi_hop else ()),
         ),
         channel="peer",
     )
@@ -378,21 +381,44 @@ async def test_independent_rolling_failure_keeps_turn_standby_and_rejects_old_st
         ended = next(event for event in events if isinstance(event, STTProviderEpochEnded))
         assert ended.channel_availability is STTChannelAvailability.RECOVERING
         assert rolling.status(_GEMINI).state is RollingProviderState.AUTH_FAILED
+        initial_dials = [_SCRIBE] if multi_hop else []
         await engine.handle_stream_input(stream_input(ledger, 108, 110))
-        assert cloud.attempts == []
+        assert cloud.attempts == initial_dials
         await engine.handle_stream_input(stream_input(ledger, 107, 108, speech_observed=True))
-        assert cloud.attempts == []
+        assert cloud.attempts == initial_dials
         await engine.handle_stream_input(stream_input(ledger, 110, 114, speech_observed=True))
-        assert cloud.attempts == [_DEEPGRAM] and cloud.pcm(_DEEPGRAM) == b""
+        standby = _SCRIBE if multi_hop else _DEEPGRAM
+        preopened_dials = [*initial_dials, standby]
+        assert cloud.attempts == preopened_dials and cloud.pcm(standby) == b""
+        if multi_hop:
+            scribe = cloud.wire(_SCRIBE)
+            cloud.fail(scribe, "quota_exceeded", None)
+            await wait_until(
+                lambda: any(
+                    isinstance(event, STTProviderEpochEnded)
+                    and event.reason == "scribe_quota_exceeded"
+                    for event in events
+                )
+            )
+            assert rolling.status(_SCRIBE).state is RollingProviderState.FREE_QUOTA_EXHAUSTED
+            assert scribe.sent == []
+            await engine.handle_stream_input(stream_input(ledger, 110, 114, speech_observed=True))
+            assert cloud.attempts == preopened_dials
+        if handoff == "cancelled":
+            await engine.abort(reason="cancelled")
+        reset = handoff in {"new-capture-epoch", "cancelled"}
+        prefix = (0.7, 0.7) if reset else (0.4, 0.4)
         fresh = _new_turn(
             ledger,
             first_sample=110,
-            pre_roll=(0.4, 0.4, 0.5, 0.5),
+            pre_roll=(*prefix, 0.5, 0.5),
             content=(0.6,) * 4,
+            capture_epoch=2 if handoff == "new-capture-epoch" else 1,
         )
         fresh_task = asyncio.create_task(_deliver(engine, fresh))
-        await wait_until(lambda: cloud.commits(_DEEPGRAM) == 1)
-        assert cloud.pcm(_DEEPGRAM) == _pcm(0.5, 0.5, 0.6, 0.6, 0.6, 0.6)
+        await wait_until(lambda: cloud.wires[_DEEPGRAM] and cloud.commits(_DEEPGRAM) == 1)
+        expected_prefix = prefix if reset else ()
+        assert cloud.pcm(_DEEPGRAM) == _pcm(*expected_prefix, 0.5, 0.5, 0.6, 0.6, 0.6, 0.6)
         cloud.final(cloud.wire(_DEEPGRAM), "fresh standby result")
         await fresh_task
         await wait_until(lambda: len(_finals(events)) == 1)
@@ -402,7 +428,8 @@ async def test_independent_rolling_failure_keeps_turn_standby_and_rejects_old_st
             fresh[0].segment.identity,
             _DEEPGRAM.value,
         )
-        assert cloud.attempts == [_DEEPGRAM] and len(connections) == 1
+        dials = [*preopened_dials, _DEEPGRAM] if multi_hop else preopened_dials
+        assert cloud.attempts == dials and len(connections) == 1
         assert not any(isinstance(event, STTRecognitionUnitTerminal) for event in events)
         assert not failures
     finally:

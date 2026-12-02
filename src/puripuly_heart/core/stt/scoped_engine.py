@@ -262,12 +262,11 @@ class _RollingFailedAudio:
     frontiers: dict[str, int] = field(default_factory=dict)
 
     @staticmethod
-    def turn_scope(identity: STTProviderTurnIdentity) -> tuple[int, int, tuple[object, ...]]:
-        return (
-            identity.segment.activation_generation,
-            identity.segment.capture_epoch,
-            identity.settings_scope,
-        )
+    def scope_for(
+        identity: STTProviderTurnIdentity | RecognitionStreamIdentity,
+    ) -> tuple[int, int, tuple[object, ...]]:
+        source = identity.segment if isinstance(identity, STTProviderTurnIdentity) else identity
+        return (source.activation_generation, source.capture_epoch, identity.settings_scope)
 
 
 @dataclass(slots=True)
@@ -565,6 +564,9 @@ class ScopedRecognitionEngine:
                             or not session.independent_recognition_units
                         )
                     ):
+                        self._remember_rolling_failed_audio(
+                            recovery.stream, recovery.source_frontier
+                        )
                         return
                     if (
                         authority_generation != self._authority_generation
@@ -763,6 +765,20 @@ class ScopedRecognitionEngine:
             if left < end:
                 remaining.append(span if left == start else span.slice_normalized(left, end))
         return skipped, tuple(remaining)
+
+    def _remember_rolling_failed_audio(
+        self,
+        identity: STTProviderTurnIdentity | RecognitionStreamIdentity,
+        frontier: int,
+    ) -> None:
+        member = identity.recognizer_id
+        if member is None or not frontier:
+            return
+        scope = _RollingFailedAudio.scope_for(identity)
+        failed_audio = self._rolling_failed_audio
+        if failed_audio is None or failed_audio.scope != scope:
+            failed_audio = self._rolling_failed_audio = _RollingFailedAudio(scope)
+        failed_audio.frontiers[member] = max(failed_audio.frontiers.get(member, 0), frontier)
 
     def _register_recognition_stream(
         self, stream: RecognitionStreamIdentity, settings: AudioSegmentSettingsSnapshot
@@ -1229,8 +1245,10 @@ class ScopedRecognitionEngine:
         ):
             recovery.pending = False
             source_frontier = recovery.source_frontier
+            if session is not None:
+                self._remember_rolling_failed_audio(recovery.stream, recovery.source_frontier)
         if (failed_audio := self._rolling_failed_audio) is not None:
-            if failed_audio.scope == failed_audio.turn_scope(identity):
+            if failed_audio.scope == failed_audio.scope_for(identity):
                 for member, frontier in failed_audio.frontiers.items():
                     if member != identity.recognizer_id:
                         source_frontier = max(source_frontier or 0, frontier)
@@ -2767,15 +2785,8 @@ class ScopedRecognitionEngine:
             and terminal.outcome in {"failed", "degraded", "expired"}
             and terminal.channel_availability is STTChannelAvailability.RECOVERING
             and turn.admitted_rolling_frontier
-            and (member := turn.identity.recognizer_id) is not None
         ):
-            scope = _RollingFailedAudio.turn_scope(turn.identity)
-            failed_audio = self._rolling_failed_audio
-            if failed_audio is None or failed_audio.scope != scope:
-                failed_audio = self._rolling_failed_audio = _RollingFailedAudio(scope)
-            failed_audio.frontiers[member] = max(
-                failed_audio.frontiers.get(member, 0), turn.admitted_rolling_frontier
-            )
+            self._remember_rolling_failed_audio(turn.identity, turn.admitted_rolling_frontier)
         if should_emit and terminal.outcome in ("failed", "degraded"):
             self._failed_terminal_turn_ids.add(key)
         if (
