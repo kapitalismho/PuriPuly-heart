@@ -168,6 +168,12 @@ Choose affected build/startup/metadata checks in isolated short target directori
 
 For a packaged GUI probe, point `FLET_APP_STORAGE_DATA`, `FLET_APP_STORAGE_CACHE`, and `FLET_APP_STORAGE_TEMP` to disposable directories as well as isolating product settings. To exercise default data lookup, leave only the data override unset and create `AppData\Roaming` under the synthetic `USERPROFILE` before launch. Setting `APPDATA` alone does not provide that Windows known folder; setting `LOCALAPPDATA` alone does not isolate the cache.
 
+**Packaged SoXR load:** In an isolated copy of the stage, run `PuriPulyHeart.exe --headless --config <isolated.json> soxr-runtime-check`. Use `PURIPULY_HEART_SOXR_RUNTIME_REPORT_PATH` to retain an isolated report. Expect the extension and its private sibling DLL under the copied `site-packages/soxr`, not a site package or DLL resolved from the workstation. In a second throwaway copy, remove only the sibling DLL and expect failure rather than a fallback load.
+
+**Offline SoXR source reconstruction:** Start with the shipped `third_party/soxr/PuriPulyHeart-soxr-third-party-source-bundle.zip`, not a build directory with previously downloaded sources. Verify the three archived sources against the trusted release pins. With the recorded Windows x64 build prerequisites already installed, extract the wrapper and libsoxr sources to a clean directory, configure/build/install shared libsoxr in Release mode using the ZIP manifest, then build the wrapper with the recorded pip options and `PIP_NO_INDEX=1`. Point the CMake inputs at the newly built import library/header and the prepared nanobind environment. No wrapper patch or network fetch should be necessary. See the package's [third-party notice](../src/puripuly_heart/data/THIRD_PARTY_NOTICES.txt) and [release-input builder](../scripts/ci/prepare-soxr-release-inputs.ps1) for the relink instructions and flags.
+
+In a disposable stage copy, replace only the private `soxr.dll` with the new DLL and leave the original packaged extension in place. Start a fresh process and compare the paths in the load report and the output of a fixed streaming/flush fixture before and after replacement. This checks rebuild and relink behavior, not WASAPI acquisition or a full installer lifecycle.
+
 ## Compose, maintain, report
 
 - Settings persistence: apply/save, completed shutdown, fresh-process reload.
