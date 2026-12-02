@@ -11,6 +11,7 @@ from puripuly_heart.app.control_presentation import (
 )
 from puripuly_heart.app.ports.agent_chat import (
     AgentChatSnapshot,
+    AgentPresentation,
     AgentReportOffer,
     AgentSecureEntryRequest,
     AgentSetupAction,
@@ -374,6 +375,36 @@ def assistant_lines(text: str) -> tuple[str, ...]:
     return completed_sentences(text, final=True) or (text,)
 
 
+def live_reply_key(presentation: AgentPresentation) -> str:
+    return f"assistant:live:{presentation.generation}:{presentation.response_index}"
+
+
+def response_handoff(
+    previous: AgentChatSnapshot, current: AgentChatSnapshot
+) -> tuple[str, str] | None:
+    live = previous.presentation
+    if live is None or live.completed:
+        return None
+    live_key = live_reply_key(live)
+    presentation = current.presentation
+    if presentation is not None and (
+        not presentation.completed or live_reply_key(presentation) != live_key
+    ):
+        return None
+    start = len(previous.messages)
+    committed = None
+    for i, message in enumerate(current.messages[start:], start):
+        if message.role == "user" or (
+            message.role == "notice" and message.text in RESET_SEPARATORS
+        ):
+            return None
+        if message.role == "assistant":
+            if committed is not None:
+                return None
+            committed = i
+    return (live_key, f"assistant:{committed}") if committed is not None else None
+
+
 def chat_items(
     snapshot: AgentChatSnapshot,
     *,
@@ -422,7 +453,7 @@ def chat_items(
         items.append(
             ChatItem(
                 "assistant",
-                f"assistant:live:{presentation.generation}:{presentation.response_index}",
+                live_reply_key(presentation),
                 presentation.sentences,
             )
         )
@@ -447,6 +478,15 @@ def last_reply_index(snapshot: AgentChatSnapshot) -> int | None:
     return None
 
 
+TranslationTarget = tuple[int | str | None, int]
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryTarget:
+    key: TranslationTarget
+    language: str | None
+
+
 @dataclass(frozen=True, slots=True)
 class HistoryRow:
     mine: bool
@@ -457,6 +497,7 @@ class HistoryRow:
     source_language: str | None = None
     translation_languages: tuple[str | None, ...] = ()
     key: str = ""
+    translation_targets: tuple[tuple[HistoryTarget, ...], ...] = ()
 
 
 def _minute_label(label: str) -> str:
@@ -488,6 +529,7 @@ def _history_row(key: tuple[object, object], group: list[object]) -> HistoryRow:
     if len(group) == 1:
         source = getattr(first, "source_text", None)
         translation = getattr(first, "translated_text", None)
+        language = getattr(first, "target_language", None)
         return HistoryRow(
             mine,
             source or None,
@@ -495,14 +537,15 @@ def _history_row(key: tuple[object, object], group: list[object]) -> HistoryRow:
             not translation and _history_record_failed(first),
             time_label,
             getattr(first, "source_language", None) if source else None,
-            (getattr(first, "target_language", None),) if translation else (),
+            (language,) if translation else (),
             row_key,
+            ((HistoryTarget((_translation_slot(first), 0), language),),) if translation else (),
         )
 
     sources = []
     source_language = None
-    translations = []
-    translation_languages = []
+    translations: dict[str, list[HistoryTarget]] = {}
+    target_counts: dict[int | str | None, int] = {}
     failed = False
     for record in group:
         source = getattr(record, "source_text", None)
@@ -510,9 +553,16 @@ def _history_row(key: tuple[object, object], group: list[object]) -> HistoryRow:
         if source and source not in sources:
             sources.append(source)
             source_language = source_language or getattr(record, "source_language", None)
-        if translation and translation not in translations:
-            translations.append(translation)
-            translation_languages.append(getattr(record, "target_language", None))
+        if translation:
+            slot = _translation_slot(record)
+            position = target_counts.get(slot, 0)
+            targets = translations.get(translation)
+            if targets is None:
+                targets = translations[translation] = []
+            targets.append(
+                HistoryTarget((slot, position), getattr(record, "target_language", None))
+            )
+            target_counts[slot] = position + 1
         if not translation and _history_record_failed(record):
             failed = True
     return HistoryRow(
@@ -522,9 +572,15 @@ def _history_row(key: tuple[object, object], group: list[object]) -> HistoryRow:
         failed and not translations,
         time_label,
         source_language,
-        tuple(translation_languages),
+        tuple(targets[0].language for targets in translations.values()),
         row_key,
+        tuple(tuple(targets) for targets in translations.values()),
     )
+
+
+def _translation_slot(record: object) -> int | str | None:
+    index = getattr(record, "target_index", None)
+    return index if index is not None else getattr(record, "target_language", None)
 
 
 def _history_record_failed(record: object) -> bool:

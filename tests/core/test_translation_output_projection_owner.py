@@ -462,6 +462,32 @@ async def test_translated_self_projects_ui_overlay_and_chatbox_once() -> None:
 
 
 @pytest.mark.asyncio
+async def test_split_self_translation_reaches_ui_under_its_parent_turn() -> None:
+    owner, _chatbox, ui_messages, config_owner = make_owner(overlay=RecordingOverlay())
+    translation = Translation(
+        utterance_id=uuid4(),
+        text="translated",
+        source_text="source text",
+        source_language="ja",
+        target_language="en",
+        channel="self",
+    )
+    parent = uuid4()
+
+    await admit_and_project_single_translation(
+        owner,
+        replace(
+            submission(config_owner, channel="self", outcome="translated", translation=translation),
+            parent_utterance_id=parent,
+        ),
+    )
+
+    done = next(event for event in ui_messages.events if event.type == UIEventType.TRANSLATION_DONE)
+    assert done.parent_utterance_id == parent
+    assert done.utterance_id == translation.utterance_id
+
+
+@pytest.mark.asyncio
 async def test_lifecycle_single_target_chatbox_carries_turn_identity_without_revision() -> None:
     configuration = TranslationRuntimeConfig(
         target_language="zh-CN",

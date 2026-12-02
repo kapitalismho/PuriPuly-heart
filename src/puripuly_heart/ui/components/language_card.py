@@ -1,7 +1,8 @@
-from typing import Callable, Sequence
+from typing import Callable, Literal, Sequence
 
 import flet as ft
 
+from puripuly_heart.ui import motion
 from puripuly_heart.ui.flet_runtime import is_hover_active, update_control_if_mounted
 from puripuly_heart.ui.foundation.tokens import FOUNDATION_DESIGN_TOKENS
 from puripuly_heart.ui.theme import (
@@ -19,6 +20,13 @@ LANGUAGE_CARD_HORIZONTAL_PADDING = FOUNDATION_DESIGN_TOKENS.spacing.card
 LANGUAGE_CARD_VERTICAL_PADDING = FOUNDATION_DESIGN_TOKENS.spacing.inline
 LANGUAGE_ROW_GAP = 20
 LANGUAGE_HOVER_ANIMATION_MS = 150
+LANGUAGE_PLACEHOLDER_SCALE = ft.Animation(200, ft.AnimationCurve.EASE_OUT_BACK)
+LANGUAGE_SWAP_DISTANCE = 12
+LANGUAGE_ADD_DISTANCE = 7
+LANGUAGE_REPLACE_DISTANCE = 6
+LANGUAGE_ADD_POP_SCALE = 0.90
+LANGUAGE_SELECT_DELAY_S = 0.06
+LANGUAGE_SLOT_PRESS_DEPTH = 0.96
 LANGUAGE_SLOT_HORIZONTAL_PADDING = FOUNDATION_DESIGN_TOKENS.spacing.inline
 LANGUAGE_SLOT_VERTICAL_PADDING = FOUNDATION_DESIGN_TOKENS.spacing.compact
 LANGUAGE_SLOT_RADIUS = FOUNDATION_DESIGN_TOKENS.radius.control
@@ -105,7 +113,9 @@ class _LanguageSlot(ft.Container):
         self,
         *,
         on_click: Callable[[], None],
+        motion_scope: motion.MotionScope,
     ) -> None:
+        self._motion_scope = motion_scope
         self._placeholder_revealed = False
         self._base_color = COLOR_NEUTRAL_DARK
         self._placeholder_base_color = COLOR_DISPLAY_SOURCE
@@ -117,17 +127,19 @@ class _LanguageSlot(ft.Container):
             text_align=ft.TextAlign.CENTER,
             no_wrap=True,
             overflow=ft.TextOverflow.ELLIPSIS,
+            visible=False,
         )
         self._placeholder_icon = ft.Icon(
             icon=SECONDARY_TARGET_ADD_ICON,
             size=LANGUAGE_SIZE_CANDIDATES[0] + LANGUAGE_ROW_ICON_SIZE_DELTA,
             color=self._placeholder_base_color,
-            visible=False,
+            scale=motion.POP_SCALE,
+            animate_scale=LANGUAGE_PLACEHOLDER_SCALE,
             opacity=0.0,
             animate_opacity=ft.Animation(LANGUAGE_HOVER_ANIMATION_MS, ft.AnimationCurve.EASE_OUT),
         )
 
-        super().__init__(
+        self._slot_content = ft.Container(
             content=ft.Row(
                 [self._text, self._placeholder_icon],
                 spacing=LANGUAGE_ROW_ICON_GAP,
@@ -139,44 +151,117 @@ class _LanguageSlot(ft.Container):
                 horizontal=LANGUAGE_SLOT_HORIZONTAL_PADDING,
                 vertical=LANGUAGE_SLOT_VERTICAL_PADDING,
             ),
+            animate=motion.INSTANT,
+            scale=1.0,
+            animate_scale=motion.INSTANT,
+            opacity=1.0,
+            animate_opacity=motion.INSTANT,
+        )
+
+        super().__init__(
+            content=self._slot_content,
+            scale=1.0,
+            animate_scale=motion.INSTANT,
             border_radius=LANGUAGE_SLOT_RADIUS,
             bgcolor=ft.Colors.TRANSPARENT,
             alignment=ft.Alignment.CENTER,
             height=_slot_line_height(LANGUAGE_SIZE_CANDIDATES[0]),
             on_click=lambda _event: on_click(),
+            on_tap_down=self._on_tap_down,
             on_hover=self._on_hover,
         )
 
+    def _on_tap_down(self, _event: ft.ControlEvent) -> None:
+        motion.press(self, depth=LANGUAGE_SLOT_PRESS_DEPTH, scope=self._motion_scope)
+
     def _on_hover(self, event: ft.ControlEvent) -> None:
-        hovered = is_hover_active(event)
+        self._set_hover(is_hover_active(event))
+        update_control_if_mounted(self._slot_content)
+
+    def _set_hover(self, hovered: bool) -> None:
         self._text.color = COLOR_PRIMARY if hovered else self._base_color
         self._placeholder_icon.color = COLOR_PRIMARY if hovered else self._placeholder_base_color
-        update_control_if_mounted(self._text)
-        update_control_if_mounted(self._placeholder_icon)
 
-    def set_value(self, value: str, *, size: int) -> None:
-        icon_size = size + LANGUAGE_ROW_ICON_SIZE_DELTA
-        self.height = _slot_line_height(size)
+    def clear_hover(self) -> None:
+        self._set_hover(False)
+        self._placeholder_revealed = False
+        self._sync_placeholder()
+
+    def set_value(
+        self,
+        value: str,
+        *,
+        size: int,
+        enter_dx: float = 0,
+        animate_change: bool = False,
+        enter_delay: float = 0.0,
+    ) -> None:
+        previous_value = self._text.value
+        value_changed = previous_value != value
+        size_changed = self._text.size != size
+        if not value_changed and not size_changed and not enter_dx:
+            return
+        if size_changed:
+            self.height = _slot_line_height(size)
         self._text.size = size
         self._text.value = value
         self._text.visible = bool(value)
-        self._placeholder_icon.size = icon_size
-        self._placeholder_icon.visible = not value
-        self._placeholder_icon.opacity = self._placeholder_target_opacity()
-        update_control_if_mounted(self._text)
-        update_control_if_mounted(self._placeholder_icon)
-        update_control_if_mounted(self)
+        self._placeholder_icon.size = size + LANGUAGE_ROW_ICON_SIZE_DELTA
+        self._sync_placeholder()
+        if enter_dx:
+            motion.cancel(self._slot_content, channels=("scale",), update=False)
+            motion.shift_in(
+                self._slot_content,
+                dx=enter_dx,
+                animation=motion.TEXT_SWAP,
+                scope=self._motion_scope,
+            )
+            if size_changed:
+                update_control_if_mounted(self)
+            elif not motion.is_animating(self._slot_content):
+                update_control_if_mounted(self._slot_content)
+        elif animate_change and value_changed and value:
+            added = not previous_value
+            dy = -LANGUAGE_ADD_DISTANCE if added else -LANGUAGE_REPLACE_DISTANCE
+            if not added:
+                motion.cancel(self._slot_content, channels=("scale",), update=False)
+            motion.shift_in(
+                self._slot_content,
+                dy=dy,
+                animation=motion.TEXT_SWAP,
+                delay=enter_delay,
+                scope=self._motion_scope,
+            )
+            if added:
+                motion.pop(
+                    self._slot_content,
+                    start=LANGUAGE_ADD_POP_SCALE,
+                    animation=motion.POP,
+                    delay=enter_delay,
+                    scope=self._motion_scope,
+                )
+            if size_changed:
+                update_control_if_mounted(self)
+            elif not motion.is_animating(self._slot_content):
+                update_control_if_mounted(self._slot_content)
+        else:
+            motion.cancel(self._slot_content, update=False)
+            update_control_if_mounted(self if size_changed else self._slot_content)
 
-    def _placeholder_target_opacity(self) -> float:
-        return 1.0 if (not self._text.value and self._placeholder_revealed) else 0.0
+    def _sync_placeholder(self) -> None:
+        empty = not self._text.value
+        revealed = empty and self._placeholder_revealed
+        self._placeholder_icon.visible = empty
+        self._placeholder_icon.opacity = float(revealed)
+        self._placeholder_icon.scale = 1.0 if revealed else motion.POP_SCALE
 
     def reveal_placeholder(self, revealed: bool) -> None:
-        self._placeholder_revealed = bool(revealed)
-        target = self._placeholder_target_opacity()
-        if self._placeholder_icon.opacity == target:
+        if self._placeholder_revealed == revealed:
             return
-        self._placeholder_icon.opacity = target
-        update_control_if_mounted(self._placeholder_icon)
+        self._placeholder_revealed = revealed
+        if not self._text.value:
+            self._sync_placeholder()
+            update_control_if_mounted(self._placeholder_icon)
 
 
 class _LanguageRow(ft.Container):
@@ -186,6 +271,7 @@ class _LanguageRow(ft.Container):
         icon: str,
         on_source_click: Callable[[], None],
         on_target_click: Callable[[], None],
+        motion_scope: motion.MotionScope,
         on_swap_click: Callable[[], None] | None = None,
         on_secondary_target_click: Callable[[], None] | None = None,
     ):
@@ -202,10 +288,10 @@ class _LanguageRow(ft.Container):
             alignment=ft.Alignment.CENTER_LEFT,
         )
 
-        self._source_slot = _LanguageSlot(on_click=on_source_click)
-        self._target_slot = _LanguageSlot(on_click=on_target_click)
+        self._source_slot = _LanguageSlot(on_click=on_source_click, motion_scope=motion_scope)
+        self._target_slot = _LanguageSlot(on_click=on_target_click, motion_scope=motion_scope)
         self._secondary_slot = (
-            _LanguageSlot(on_click=on_secondary_target_click)
+            _LanguageSlot(on_click=on_secondary_target_click, motion_scope=motion_scope)
             if on_secondary_target_click is not None
             else None
         )
@@ -263,6 +349,13 @@ class _LanguageRow(ft.Container):
         self._arrow_icon.color = COLOR_PRIMARY if is_hover_active(e) else COLOR_SECONDARY
         update_control_if_mounted(self._arrow_icon)
 
+    def clear_hover(self) -> None:
+        self._source_slot.clear_hover()
+        self._target_slot.clear_hover()
+        if self._secondary_slot is not None:
+            self._secondary_slot.clear_hover()
+        self._arrow_icon.color = COLOR_SECONDARY
+
     def set_languages(
         self,
         source: str,
@@ -270,18 +363,42 @@ class _LanguageRow(ft.Container):
         *,
         size: int,
         secondary_target: str = "",
+        swap: bool = False,
+        animate_change: bool = False,
     ) -> None:
-        self._source_slot.set_value(source, size=size)
-        self._target_slot.set_value(target, size=size)
+        pair_changed = (
+            self._source_slot._text.value != source or self._target_slot._text.value != target
+        )
+        shift = LANGUAGE_SWAP_DISTANCE if swap and pair_changed else 0
+        delay = LANGUAGE_SELECT_DELAY_S if animate_change else 0.0
+        self._source_slot.set_value(
+            source,
+            size=size,
+            enter_dx=shift,
+            animate_change=animate_change,
+            enter_delay=delay,
+        )
+        self._target_slot.set_value(
+            target,
+            size=size,
+            enter_dx=-shift,
+            animate_change=animate_change,
+            enter_delay=delay,
+        )
         if self._secondary_slot is not None:
-            self._secondary_slot.set_value(secondary_target, size=size)
+            self._secondary_slot.set_value(
+                secondary_target,
+                size=size,
+                animate_change=animate_change,
+                enter_delay=delay,
+            )
+        if self._arrow_icon.size == size + LANGUAGE_ARROW_SIZE_DELTA:
+            return
         self._row_icon.size = size + LANGUAGE_ROW_ICON_SIZE_DELTA
         self._icon_holder.height = _slot_line_height(size)
         self._arrow_icon.size = size + LANGUAGE_ARROW_SIZE_DELTA
         self._arrow.height = _slot_line_height(size)
-        update_control_if_mounted(self._row_icon)
         update_control_if_mounted(self._icon_holder)
-        update_control_if_mounted(self._arrow_icon)
         update_control_if_mounted(self._arrow)
 
 
@@ -297,19 +414,25 @@ class LanguageCard(ft.Container):
         on_peer_target_click: Callable[[], None] = lambda: None,
         on_peer_swap_click: Callable[[], None] | None = None,
         on_self_secondary_target_click: Callable[[], None] = lambda: None,
+        *,
+        motion_scope: motion.MotionScope | None = None,
     ):
+        self._motion_scope = motion_scope if motion_scope is not None else motion.MotionScope()
+        self._owns_motion_scope = motion_scope is None
         self._self_row = _LanguageRow(
             icon=SELF_ROW_ICON,
             on_source_click=on_self_source_click,
             on_target_click=on_self_target_click,
             on_swap_click=on_self_swap_click,
             on_secondary_target_click=on_self_secondary_target_click,
+            motion_scope=self._motion_scope,
         )
         self._peer_row = _LanguageRow(
             icon=PEER_ROW_ICON,
             on_source_click=on_peer_source_click,
             on_target_click=on_peer_target_click,
             on_swap_click=on_peer_swap_click,
+            motion_scope=self._motion_scope,
         )
 
         content_container = ft.Container(
@@ -334,6 +457,12 @@ class LanguageCard(ft.Container):
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
         )
 
+    def will_unmount(self) -> None:
+        if self._owns_motion_scope:
+            self._motion_scope.reset(update=False)
+        self._self_row.clear_hover()
+        self._peer_row.clear_hover()
+
     def set_languages(
         self,
         self_source: str,
@@ -341,6 +470,9 @@ class LanguageCard(ft.Container):
         peer_source: str,
         peer_target: str,
         self_secondary_target: str = "",
+        *,
+        swap: Literal["self", "peer"] | None = None,
+        animate_change: bool = False,
     ):
         size = _row_text_size(
             source_texts=(self_source, peer_source),
@@ -352,5 +484,13 @@ class LanguageCard(ft.Container):
             self_target,
             size=size,
             secondary_target=self_secondary_target,
+            swap=swap == "self",
+            animate_change=animate_change,
         )
-        self._peer_row.set_languages(peer_source, peer_target, size=size)
+        self._peer_row.set_languages(
+            peer_source,
+            peer_target,
+            size=size,
+            swap=swap == "peer",
+            animate_change=animate_change,
+        )

@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import flet as ft
 import pytest
 
 pytest.importorskip("flet")
@@ -19,6 +20,7 @@ from puripuly_heart.config.translation_values import TranslationConnection, Tran
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry
 from puripuly_heart.ui.views import settings as settings_view
 from tests.helpers.settings_view import apply_provider_intent
+from tests.ui.test_motion import LoopPage, Mount
 
 
 class SecretStore:
@@ -241,6 +243,45 @@ def test_custom_http_credentials_use_namespaced_secret_callback_and_reload_isola
     assert len(view._http_extension_snapshot.errors) == 1
     assert changed == []
     assert notices
+
+
+def test_custom_http_password_reveal_pops_and_replacement_cancels_old_feedback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings_events
+) -> None:
+    _write_extension(tmp_path)
+    _write_extension(tmp_path, http_extension_id="other")
+    registry = HttpExtensionRegistry(tmp_path)
+    registry.reload()
+    view = _view(monkeypatch, registry, SecretStore())
+    settings_events.load(view, _custom_http_settings(), config_path=tmp_path / "settings.json")
+    field = view._http_extension_secret_fields["api_key"]
+    button = field.suffix
+    page = LoopPage()
+    Mount(monkeypatch, field, page)
+    mounted_button = Mount(monkeypatch, button, page)
+
+    try:
+        button.on_click(None)
+        assert field.password is False
+        assert button.icon == ft.Icons.VISIBILITY_ROUNDED
+        assert button.scale < 1.0
+        page.drain(0.08)
+        assert button.scale == 1.0
+        assert button.animate_scale == ft.Animation(180, ft.AnimationCurve.EASE_OUT_BACK)
+
+        button.on_click(None)
+        assert field.password is True
+        assert button.scale < 1.0
+        previous_updates = mounted_button.updates
+        view._on_http_extension_selected("other")
+        replacement = view._http_extension_secret_fields["api_key"]
+        assert replacement is not field
+        assert replacement.password is True
+        assert replacement.suffix.scale == button.scale == 1.0
+        page.drain(0.08)
+        assert mounted_button.updates == previous_updates
+    finally:
+        page.loop.close()
 
 
 def test_custom_http_reload_uses_active_engine_with_unsaved_llm_draft(

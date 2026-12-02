@@ -87,7 +87,7 @@ from puripuly_heart.ui.foundation.adapter import FletFoundationAdapter
 from puripuly_heart.ui.foundation.preview import FoundationPreviewSurface
 from puripuly_heart.ui.foundation.resources import DEFAULT_FOUNDATION_RESOURCES
 from puripuly_heart.ui.foundation.runtime import FletFoundationRuntime
-from puripuly_heart.ui.foundation.tokens import FOUNDATION_DESIGN_TOKENS, WINDOWS_DARK_PALETTE
+from puripuly_heart.ui.foundation.tokens import FOUNDATION_DESIGN_TOKENS
 from puripuly_heart.ui.foundation.window_appearance import load_dark_mode, save_dark_mode
 from puripuly_heart.ui.gpu_device import GpuDeviceOption
 from puripuly_heart.ui.gpu_notice import GpuDashboardNotice
@@ -110,7 +110,6 @@ from puripuly_heart.ui.settings_queue import SettingsQueue
 from puripuly_heart.ui.shell.contract import AppShellSlots
 from puripuly_heart.ui.shell.renderer import compose_app_shell
 from puripuly_heart.ui.theme import (
-    COLOR_BACKGROUND,
     COLOR_ERROR,
     COLOR_ON_ACCENT,
     COLOR_PRIMARY,
@@ -244,7 +243,7 @@ class TranslatorApp:
     ):
         self.page = page
         self._theme_config_path = Path(config_path)
-        self._theme_preference_lock = asyncio.Lock()
+        self._theme_preference_pending: bool | None = None
         self._theme_preference_write: asyncio.Task[None] | None = None
         self._presentation_adapter = FletUiPresentationAdapter(self)
         application = application_factory(
@@ -562,8 +561,11 @@ class TranslatorApp:
         register_ui_fonts(self.page)
         self._configure_page_themes()
         if WINDOWS_THEME_SUPPORTED:
-            self.page.theme_animation_style = ft.AnimationStyle.no_animation()
+            self.page.theme_animation_style = ft.AnimationStyle(
+                duration=220, curve=ft.AnimationCurve.EASE_OUT
+            )
         self._set_window_theme(WINDOWS_THEME_SUPPORTED and load_dark_mode(self._theme_config_path))
+        self.page.bgcolor = COLOR_WINDOW_BACKGROUND
         self.page.padding = 0
         self.page.window.frameless = FOUNDATION_DESIGN_TOKENS.window.frameless
         self.page.window.resizable = FOUNDATION_DESIGN_TOKENS.window.resizable
@@ -589,22 +591,25 @@ class TranslatorApp:
 
     def _set_window_theme(self, dark: bool) -> None:
         self.page.theme_mode = ft.ThemeMode.DARK if dark else ft.ThemeMode.LIGHT
-        self.page.bgcolor = WINDOWS_DARK_PALETTE.background if dark else COLOR_BACKGROUND
 
     def _on_window_theme_toggle(self) -> None:
-        self._run_page_task(self._toggle_window_theme)
+        if self._window_close_requested or self._shutting_down:
+            return
+        dark = self.page.theme_mode != ft.ThemeMode.DARK
+        self._set_window_theme(dark)
+        self.title_bar.apply_theme(self.page.theme_mode, animate=True)
+        self.page.update()
 
-    async def _toggle_window_theme(self) -> None:
-        async with self._theme_preference_lock:
-            if self._window_close_requested or self._shutting_down:
-                return
-            dark = self.page.theme_mode != ft.ThemeMode.DARK
-            self._set_window_theme(dark)
-            self.title_bar.apply_theme(self.page.theme_mode)
-            self.page.update()
-            write = asyncio.create_task(self._save_window_theme(dark), name="window-theme-write")
-            self._theme_preference_write = write
-            await wait_for_owned_future(write)
+        was_pending = self._theme_preference_pending is not None
+        self._theme_preference_pending = dark
+        write = self._theme_preference_write
+        if not was_pending and (write is None or write.done()):
+            self._run_page_task(self._settle_window_theme_write)
+
+    async def _save_pending_window_themes(self) -> None:
+        while (dark := self._theme_preference_pending) is not None:
+            self._theme_preference_pending = None
+            await self._save_window_theme(dark)
 
     async def _save_window_theme(self, dark: bool) -> None:
         try:
@@ -616,8 +621,14 @@ class TranslatorApp:
 
     async def _settle_window_theme_write(self) -> None:
         write = getattr(self, "_theme_preference_write", None)
-        if write is not None:
-            await wait_for_owned_future(write)
+        if write is None or write.done():
+            if getattr(self, "_theme_preference_pending", None) is None:
+                return
+            write = asyncio.create_task(
+                self._save_pending_window_themes(), name="window-theme-write"
+            )
+            self._theme_preference_write = write
+        await wait_for_owned_future(write)
 
     def _build_layout(self):
         self.view_dashboard = DashboardView()
@@ -1363,13 +1374,7 @@ class TranslatorApp:
             self._agent_navigation_owner = None
 
     def _set_bottom_nav_selected(self, index: int) -> None:
-        selected_attr = getattr(self.bottom_nav, "_selected", None)
-        if selected_attr != index and hasattr(self.bottom_nav, "_selected"):
-            self.bottom_nav._selected = index
-        update_visuals = getattr(self.bottom_nav, "_update_visuals", None)
-        if callable(update_visuals):
-            with contextlib.suppress(Exception):
-                update_visuals()
+        self.bottom_nav.select(index)
 
     def apply_locale(self) -> None:
         self.page.title = t("app.title")
@@ -1485,10 +1490,17 @@ class TranslatorApp:
 
         self._run_page_task(_task)
 
-    def _on_desktop_overlay_position_reset(self) -> None:
+    def _on_desktop_overlay_position_reset(
+        self, on_complete: Callable[[bool], None] | None = None
+    ) -> None:
         async def _task():
+            was_locked = self.application.state().desktop_overlay_captions_locked
             await self.application.reset_desktop_overlay_position()
             self._refresh_settings_desktop_overlay_state()
+            if on_complete is not None:
+                on_complete(
+                    was_locked and not self.application.state().desktop_overlay_captions_locked
+                )
 
         self._run_page_task(_task)
 

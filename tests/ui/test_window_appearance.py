@@ -4,7 +4,14 @@ import pytest
 
 from puripuly_heart.ui.foundation.tokens import FOUNDATION_DESIGN_TOKENS, WINDOWS_DARK_PALETTE
 from puripuly_heart.ui.foundation.window_appearance import load_dark_mode, save_dark_mode
-from puripuly_heart.ui.theme import WINDOWS_THEME_SUPPORTED, get_app_theme
+from puripuly_heart.ui.theme import (
+    COLOR_ON_SURFACE_VARIANT,
+    COLOR_SURFACE_DIM,
+    COLOR_SURFACE_TONAL,
+    COLOR_TERTIARY,
+    WINDOWS_THEME_SUPPORTED,
+    get_app_theme,
+)
 
 
 def test_theme_preference_preserves_existing_settings(tmp_path: Path) -> None:
@@ -42,3 +49,18 @@ def test_native_themes_resolve_the_main_window_colors() -> None:
     assert dark.primary == WINDOWS_DARK_PALETTE.primary
     assert dark.on_primary != light.on_primary
     assert dark.surface_container_highest != light.surface_container_highest
+
+
+@pytest.mark.skipif(not WINDOWS_THEME_SUPPORTED, reason="Windows main-window theme")
+@pytest.mark.parametrize(
+    "dark,palette", [(False, FOUNDATION_DESIGN_TOKENS.palette), (True, WINDOWS_DARK_PALETTE)]
+)
+def test_secondary_theme_roles_resolve_to_the_matching_palette(dark, palette) -> None:
+    scheme = get_app_theme(dark=dark).color_scheme
+    for color, expected in (
+        (COLOR_ON_SURFACE_VARIANT, palette.on_surface_variant),
+        (COLOR_SURFACE_DIM, palette.surface_dim),
+        (COLOR_SURFACE_TONAL, palette.surface_tonal),
+        (COLOR_TERTIARY, palette.tertiary),
+    ):
+        assert getattr(scheme, color.name.lower()) == expected

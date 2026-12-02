@@ -141,8 +141,8 @@ async def test_one_visible_turn_progresses_without_final_translation_flicker(
             text.weight,
         )
 
-    def capture():
-        result = sync()
+    def capture(*args, **kwargs):
+        result = sync(*args, **kwargs)
         observed.append(appearance())
         return result
 

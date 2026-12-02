@@ -7,6 +7,7 @@ import logging
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Protocol
+from uuid import UUID
 
 from puripuly_heart.core.conversation_history import ConversationHistory
 from puripuly_heart.core.diagnostic_validation import (
@@ -49,6 +50,7 @@ class DashboardEventDestination(Protocol):
         *,
         language_code: str | None = None,
         debug_prefix: str | None = None,
+        utterance_id: UUID | None = None,
     ) -> bool | None: ...
 
     def publish_translation(
@@ -57,6 +59,7 @@ class DashboardEventDestination(Protocol):
         *,
         language_code: str | None = None,
         debug_prefix: str | None = None,
+        utterance_id: UUID | None = None,
     ) -> bool | None: ...
 
     def publish_self_turn(self, snapshot: SelfTurnPresentation) -> bool | None: ...
@@ -106,6 +109,7 @@ class AppDashboardEventDestination:
         *,
         language_code: str | None = None,
         debug_prefix: str | None = None,
+        utterance_id: UUID | None = None,
     ) -> bool:
         dashboard = self._dashboard
         if dashboard is None:
@@ -114,6 +118,7 @@ class AppDashboardEventDestination:
             text,
             language_code=language_code,
             debug_prefix=debug_prefix,
+            utterance_id=utterance_id,
         )
         return True
 
@@ -123,6 +128,7 @@ class AppDashboardEventDestination:
         *,
         language_code: str | None = None,
         debug_prefix: str | None = None,
+        utterance_id: UUID | None = None,
     ) -> bool:
         dashboard = self._dashboard
         if dashboard is None:
@@ -131,6 +137,7 @@ class AppDashboardEventDestination:
             text,
             language_code=language_code,
             debug_prefix=debug_prefix,
+            utterance_id=utterance_id,
         )
         return True
 
@@ -491,6 +498,7 @@ class UIEventBridge:
                         transcript_projection.text,
                         language_code=transcript_projection.language_code,
                         debug_prefix=transcript_projection.debug_prefix,
+                        utterance_id=transcript_projection.utterance_id,
                     )
                 except Exception as exc:
                     self._record_output_failure(event, "dashboard", exc)
@@ -521,6 +529,7 @@ class UIEventBridge:
                         translation_projection.text,
                         language_code=translation_projection.language_code,
                         debug_prefix=translation_projection.debug_prefix,
+                        utterance_id=translation_projection.utterance_id,
                     )
                 except Exception as exc:
                     dashboard_published = False

@@ -6,6 +6,7 @@ import pytest
 
 ft = pytest.importorskip("flet")
 
+from puripuly_heart.ui import motion
 from puripuly_heart.ui.components.power_button import PowerButton
 from puripuly_heart.ui.theme import (
     COLOR_ACTIVE_CONTROL,
@@ -17,6 +18,7 @@ from puripuly_heart.ui.theme import (
     COLOR_TRANS_TONAL,
     COLOR_WARNING_CONTROL,
 )
+from tests.ui.test_motion import LoopPage, Mount
 
 HOVER_ENTER = SimpleNamespace(data="true")
 HOVER_LEAVE = SimpleNamespace(data="false")
@@ -119,3 +121,87 @@ def test_power_button_state_change_keeps_scale_while_hovering() -> None:
     assert btn.scale == 1.02
     btn._on_hover(HOVER_LEAVE)
     assert btn.scale == 1.0
+
+
+def test_power_button_press_survives_starting_and_settles_without_hover_lift(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = LoopPage()
+    btn = _button()
+    try:
+        Mount(monkeypatch, btn, page)
+        btn.did_mount()
+        btn._on_hover(HOVER_ENTER)
+        btn._on_tap_down(None)
+        assert btn.scale == motion.PRESS_SCALE
+
+        btn.set_state(True, is_starting=True)
+        assert btn._progress_control.visible
+        assert not btn._icon_control.visible
+        assert btn.scale == motion.PRESS_SCALE
+        page.drain()
+        assert btn.scale == 1.0
+
+        btn.set_state(True)
+        assert btn.scale == 1.02
+    finally:
+        page.loop.close()
+
+
+def test_power_button_shakes_once_per_new_warning_and_retires_it_on_unmount(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = LoopPage()
+    btn = _button()
+    btn.set_state(False, needs_key=True)
+    try:
+        Mount(monkeypatch, btn, page)
+        btn.did_mount()
+        btn.set_state(False, needs_key=True)
+        assert btn.offset == ft.Offset(0, 0)
+
+        btn.set_state(False)
+        btn.set_state(False, needs_key=True)
+        assert btn.offset.x > 0
+        page.drain(0.08)
+        displaced = btn.offset
+        assert displaced.x < 0
+
+        btn.set_state(False, needs_key=True)
+        assert btn.offset == displaced
+        btn.set_state(False)
+        assert btn.offset == ft.Offset(0, 0)
+
+        btn.set_state(False, needs_key=True)
+        assert btn.offset.x > 0
+        btn.will_unmount()
+        page.drain(0.08)
+        assert btn.offset == ft.Offset(0, 0)
+    finally:
+        page.loop.close()
+
+
+def test_power_button_off_tab_warning_is_painted_without_shaking_on_return(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = LoopPage()
+    btn = _button()
+    try:
+        mount = Mount(monkeypatch, btn, page)
+        btn.did_mount()
+        btn.set_state(True, is_starting=True)
+        btn.will_unmount()
+        updates = mount.updates
+
+        btn.set_state(False, needs_key=True)
+        assert btn.bgcolor == COLOR_WARNING_CONTROL
+        assert btn.offset == ft.Offset(0, 0)
+        assert mount.updates == updates
+
+        btn.did_mount()
+        btn.set_state(False, needs_key=True)
+        page.drain(0.08)
+        assert btn.bgcolor == COLOR_WARNING_CONTROL
+        assert btn.offset == ft.Offset(0, 0)
+    finally:
+        page.loop.close()
