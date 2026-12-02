@@ -76,7 +76,11 @@ async def validate_gemma_runtime_version(executable: Path) -> None:
             ) from primary
         raise
     version = output.decode("utf-8", errors="replace")
-    match = re.search(r"\bbuild\s+([0-9]{1,9}),\s+commit\s+([0-9a-f]{9,40})\b", version)
+    match = re.search(
+        r"^version: \S+ \(build ([0-9]{1,9}), commit ([0-9a-f]{9,40})\)\r?$",
+        version,
+        re.MULTILINE,
+    )
     if (
         process.returncode != 0
         or match is None

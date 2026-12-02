@@ -167,9 +167,13 @@ For package-managed dependencies, the authoritative license texts are distribute
 
 llama.cpp CPU and Vulkan runtime
 Source: https://github.com/ggml-org/llama.cpp
-Pinned release: https://github.com/ggml-org/llama.cpp/releases/tag/b11537
-Pinned commit: 8e2d31e0eb658d0382d3106a61369dff81f0c080
+Pinned release: https://github.com/ggml-org/llama.cpp/releases/tag/b12774 (the nightly corresponding to v1.1.0)
+Pinned commit: 171527522610996f5f0acf12334e185156ca8f44
 License: MIT
+
+Official Windows x64 archives (bytes; SHA-256):
+- llama-b12774-bin-win-cpu-x64.zip (25288075; 44b70b20f3374eec3d16a002beceefef33cc3565678caeb3eea5f6cacba61836)
+- llama-b12774-bin-win-vulkan-x64.zip (39160850; d29a16265d26ef7598209caaf1a544cbfa6abe2858c24b0ce4ae6bff87a76f22)
 
 Bundled LLVM OpenMP runtime (libomp.dll): Apache-2.0 WITH LLVM-exception.
 The complete upstream LICENSE-LLVM-OpenMP, including its additional legacy notices, is installed alongside libomp.dll in each llama.cpp backend directory.

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
+import httpx
 import pytest
 
 from puripuly_heart.release_evidence import managed_gemma_distribution as distribution
@@ -24,19 +27,16 @@ def _write_package(package_root: Path) -> None:
             path = backend_root / name
             path.write_bytes(f"{contract.backend}:{name}".encode())
             records.append({"path": name})
-        archives[contract.backend] = {
-            "filename": contract.filename,
-            "url": contract.url,
-            "files": records,
-        }
+        archives[contract.backend] = {**contract.identity(), "files": records}
     provenance_root = package_root / distribution.PROVENANCE_RELATIVE_DIR
     provenance_root.mkdir(parents=True)
-    provenance = []
-    for name in ("LICENSE", "README.md"):
+    for name in distribution.PROVENANCE_FILENAMES:
         source = ROOT / distribution.PROVENANCE_RELATIVE_DIR / name
         target = provenance_root / name
         target.write_bytes(source.read_bytes())
-        provenance.append(name)
+    notice_path = package_root / "app" / distribution.NOTICE_RELATIVE_PATH
+    notice_path.parent.mkdir(parents=True)
+    notice_path.write_bytes((ROOT / "src" / distribution.NOTICE_RELATIVE_PATH).read_bytes())
     manifest = {
         "schema": distribution.MANIFEST_SCHEMA,
         "release": {
@@ -47,7 +47,7 @@ def _write_package(package_root: Path) -> None:
             "packaged_relative_dir": distribution.PACKAGED_RUNTIME_RELATIVE_DIR.as_posix(),
         },
         "archives": archives,
-        "provenance": provenance,
+        "provenance": list(distribution.PROVENANCE_FILENAMES),
     }
     (runtime_root / "manifest.json").write_text(
         json.dumps(manifest, sort_keys=True) + "\n",
@@ -56,17 +56,14 @@ def _write_package(package_root: Path) -> None:
 
 
 def test_runtime_archive_stages_only_server_dependency_closure(tmp_path: Path) -> None:
-    contract = distribution.ArchiveContract(
-        backend="cpu",
-        filename="runtime.zip",
-        required_files=frozenset(distribution.COMMON_REQUIRED_FILES),
-    )
+    contract = distribution.ARCHIVES[0]
     archive_path = tmp_path / contract.filename
     with zipfile.ZipFile(archive_path, "w") as archive:
         for name in sorted(distribution.COMMON_REQUIRED_FILES):
             archive.writestr(name, name)
         archive.writestr("llama-cli.exe", "excluded")
         archive.writestr("llama-quantize-impl.dll", "excluded")
+        archive.writestr("llama-connect.exe", "excluded")
 
     records = distribution._extract_runtime_archive(
         archive_path,
@@ -95,11 +92,7 @@ def test_runtime_archive_rejects_model_artifacts(
     tmp_path: Path,
     forbidden_name: str,
 ) -> None:
-    contract = distribution.ArchiveContract(
-        backend="cpu",
-        filename="runtime.zip",
-        required_files=frozenset(distribution.COMMON_REQUIRED_FILES),
-    )
+    contract = distribution.ARCHIVES[0]
     archive_path = tmp_path / contract.filename
     with zipfile.ZipFile(archive_path, "w") as archive:
         for name in sorted(distribution.COMMON_REQUIRED_FILES):
@@ -141,6 +134,18 @@ def test_runtime_root_validator_binds_release_and_required_files(tmp_path: Path)
         distribution.validate_runtime_root(runtime_root)
 
 
+def test_runtime_manifest_rejects_wrong_archive_digest(tmp_path: Path) -> None:
+    _write_package(tmp_path)
+    runtime_root = tmp_path / distribution.PACKAGED_RUNTIME_RELATIVE_DIR
+    manifest_path = runtime_root / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["archives"]["cpu"]["sha256"] = "0" * 64
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="cpu llama.cpp archive identity mismatch"):
+        distribution.validate_runtime_root(runtime_root)
+
+
 def test_package_verifier_rejects_model_anywhere_in_installed_tree(tmp_path: Path) -> None:
     _write_package(tmp_path)
     model = tmp_path / "puripuly_heart" / "data" / "models" / "unexpected.gguf"
@@ -157,6 +162,8 @@ def test_package_verifier_accepts_provenance_line_ending_changes(tmp_path: Path)
     for name in distribution.PROVENANCE_FILENAMES:
         path = provenance_root / name
         path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    notice = tmp_path / "app" / distribution.NOTICE_RELATIVE_PATH
+    notice.write_bytes(notice.read_bytes().replace(b"\n", b"\r\n"))
 
     result = distribution.verify_package(tmp_path)
 
@@ -172,6 +179,18 @@ def test_package_verifier_rejects_empty_license(tmp_path: Path) -> None:
         distribution.verify_package(tmp_path)
 
 
+def test_package_verifier_rejects_stale_llama_cpp_notice(tmp_path: Path) -> None:
+    _write_package(tmp_path)
+    notice = tmp_path / "app" / distribution.NOTICE_RELATIVE_PATH
+    notice.write_text(
+        notice.read_text(encoding="utf-8").replace(distribution.RELEASE_URL, "old release"),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match="notices lack the pinned llama.cpp distribution"):
+        distribution.verify_package(tmp_path)
+
+
 def test_package_verifier_rejects_nested_runtime_content(tmp_path: Path) -> None:
     _write_package(tmp_path)
     nested = tmp_path / distribution.PACKAGED_RUNTIME_RELATIVE_DIR / "cpu" / "nested"
@@ -182,14 +201,60 @@ def test_package_verifier_rejects_nested_runtime_content(tmp_path: Path) -> None
         distribution.verify_package(tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("downloaded_asset", "error"),
+    [(b"official archive", None), (b"changed archive!", "SHA-256"), (b"truncated", "size")],
+)
+def test_archive_download_publishes_only_verified_bytes(
+    monkeypatch, tmp_path: Path, downloaded_asset: bytes, error: str | None
+) -> None:
+    official = b"official archive"
+    contract = replace(
+        distribution.ARCHIVES[0],
+        size_bytes=len(official),
+        sha256=hashlib.sha256(official).hexdigest(),
+    )
+    destination = tmp_path / contract.filename
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == contract.url
+        return httpx.Response(200, content=downloaded_asset)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(distribution, "external_client", lambda **kwargs: client)
+        if error is None:
+            distribution._download(contract, destination)
+            assert destination.read_bytes() == official
+        else:
+            with pytest.raises(RuntimeError, match=f"archive {error} mismatch"):
+                distribution._download(contract, destination)
+            assert not destination.exists()
+    assert not destination.with_suffix(".zip.partial").exists()
+
+
+def test_cached_archive_rejects_same_size_tampering(monkeypatch, tmp_path: Path) -> None:
+    original = b"official archive"
+    contract = replace(
+        distribution.ARCHIVES[0],
+        size_bytes=len(original),
+        sha256=hashlib.sha256(original).hexdigest(),
+    )
+    destination = tmp_path / contract.filename
+    destination.write_bytes(b"changed archive!")
+    monkeypatch.setattr(
+        distribution,
+        "external_client",
+        lambda **kwargs: pytest.fail("cached archives must be checked locally"),
+    )
+
+    with pytest.raises(RuntimeError, match="archive SHA-256 mismatch"):
+        distribution._download(contract, destination)
+
+
 def test_prepare_runtime_requires_the_complete_archive_before_replacement(
     monkeypatch, tmp_path: Path
 ) -> None:
-    contract = distribution.ArchiveContract(
-        backend="cpu",
-        filename="runtime.zip",
-        required_files=frozenset(distribution.COMMON_REQUIRED_FILES),
-    )
+    contract = distribution.ARCHIVES[0]
     monkeypatch.setattr(distribution, "ARCHIVES", (contract,))
 
     def download(_contract, destination: Path) -> None:
@@ -316,7 +381,7 @@ def test_package_launch_checks_each_owned_backend_executable(monkeypatch, tmp_pa
             0,
             stdout="",
             stderr=(
-                "version: 0.6.0-dev "
+                "version: 1.1.0-dev "
                 f"(build {distribution.LLAMA_CPP_BUILD.removeprefix('b')}, "
                 f"commit {distribution.LLAMA_CPP_COMMIT[:9]})\n"
             ),

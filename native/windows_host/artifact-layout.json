@@ -12,7 +12,7 @@
   "native_runtime_root": ".",
   "soxr_runtime_root": "site-packages/soxr",
   "soxr_compliance_root": "third_party/soxr",
-  "llama_runtime_root": "_runtime/llama.cpp-b11537",
+  "llama_runtime_root": "_runtime/llama.cpp-b12774",
   "local_sherpa_runtime_root": "site-packages/onnxruntime/capi",
   "overlay_executable": "PuriPulyHeartOverlay.exe",
   "asr_worker_executable": "PuriPulyHeartASRWorker.exe",

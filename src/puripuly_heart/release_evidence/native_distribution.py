@@ -430,7 +430,7 @@ def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -
         "soxr": verify_soxr_packaging(
             target_root, Path(__file__).resolve().parents[3], soxr_manifest
         ),
-        "llama": verify_package(target_root),
+        "llama": verify_package(target_root, launch=True),
     }
 
 
