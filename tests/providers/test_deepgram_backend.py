@@ -20,6 +20,7 @@ from websockets.server import ServerProtocol
 from puripuly_heart.core import network_clients
 from puripuly_heart.core.error_messages import format_error_report_for_log, stt_failure_report
 from puripuly_heart.core.stt.backend import STTSessionProjection
+from puripuly_heart.core.stt.rolling import classify_deepgram_error
 from puripuly_heart.providers.stt import sdk_network
 from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
 from tests.core.test_external_network import certificates as certificates
@@ -303,13 +304,18 @@ async def test_scoped_deepgram_real_sdk_audio_control_result_reuse_and_closure(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", [300, 301, 302, 303, 307, 308, 401, 402, 403, 429])
+@pytest.mark.parametrize(
+    "status, native_code",
+    [(code, None) for code in (300, 301, 302, 303, 307, 308, 401, 402, 429)]
+    + [(402, "ASR_PAYMENT_REQUIRED"), (403, "INSUFFICIENT_PERMISSIONS")],
+)
 async def test_deepgram_rejects_redirect_or_auth_before_second_contact_and_closes(
     certificates,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     tls_preparations,
     status,
+    native_code,
 ) -> None:
     from deepgram.core.api_error import ApiError
 
@@ -331,10 +337,11 @@ async def test_deepgram_rejects_redirect_or_auth_before_second_contact_and_close
 
         def reject(connection, request):
             origins.append(connection)
-            provider_codes = {402: "ASR_PAYMENT_REQUIRED", 403: "INSUFFICIENT_PERMISSIONS"}
             response = connection.respond(
                 status,
-                json.dumps({"err_code": provider_codes.get(status), "err_msg": "private-body"}),
+                json.dumps(
+                    {"err_code": native_code or "unknown-origin", "err_msg": "private-body"}
+                ),
             )
             response.headers["dg-error"] = "private-provider-header"
             response.headers["Location"] = destination_url
@@ -355,12 +362,8 @@ async def test_deepgram_rejects_redirect_or_auth_before_second_contact_and_close
             assert caught.value.status_code == status
             assert isinstance(caught.value.__cause__, InvalidStatus)
             assert caught.value.headers is None
-            if status in {402, 403}:
-                assert caught.value.body == {
-                    "err_code": (
-                        "ASR_PAYMENT_REQUIRED" if status == 402 else "INSUFFICIENT_PERMISSIONS"
-                    )
-                }
+            if native_code is not None:
+                assert caught.value.body == {"err_code": native_code}
             else:
                 assert caught.value.body == (
                     "Websocket initialized with invalid credentials."
@@ -380,6 +383,11 @@ async def test_deepgram_rejects_redirect_or_auth_before_second_contact_and_close
                 channel="self",
             )
             assert report.diagnostics.fields["transport"] == "wss"
+            if status == 402:
+                assert report.diagnostics.category == ("quota" if native_code else "unknown")
+                assert classify_deepgram_error(caught.value) == (
+                    "quota" if native_code else "transient"
+                )
             rendered = format_error_report_for_log(report, sink="persisted_logs")
             for private in ("private-api-key", destination_url, url, str(root)):
                 assert private not in rendered + caplog.text

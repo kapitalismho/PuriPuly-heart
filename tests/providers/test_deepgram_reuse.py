@@ -651,6 +651,7 @@ async def test_installed_sdk_valid_callbacks_preserve_empty_and_cancellation_sem
         ("ASR_PAYMENT_REQUIRED", None, "quota", False),
         ("INVALID_AUTH", None, "auth", False),
         ("FUTURE_ERROR", None, "unknown", False),
+        ("FUTURE_ERROR", 402, "unknown", False),
         ("RATE_LIMITED", 429, "rate_limit", True),
     ],
 )

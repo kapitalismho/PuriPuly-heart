@@ -976,3 +976,27 @@ async def test_sdk_429_distinguishes_daily_exhaustion_from_rate_limit(quota_id) 
         assert "PRIVATE_QUOTA_DETAIL" not in repr(diagnostics)
     finally:
         await session.close()
+
+
+async def test_generic_sdk_payment_status_does_not_claim_exhausted_quota() -> None:
+    from google.genai.errors import ClientError
+
+    session, live = await _session()
+    request = _request(1)
+    try:
+        await session.begin_turn(request)
+        live.push(
+            ClientError(
+                402, {"error": {"status": "PAYMENT_REQUIRED", "message": "PRIVATE_PAYMENT_BODY"}}
+            )
+        )
+        terminal = await _next(session)
+        ended = await _next(session)
+        assert terminal.identity == request.identity and terminal.outcome == "failed"
+        assert isinstance(ended, STTProviderEpochEnded)
+        assert terminal.failure_diagnostics == ended.failure_diagnostics
+        assert terminal.failure_diagnostics.status_code == 402
+        assert terminal.failure_diagnostics.category == "invalid_response"
+        assert "PRIVATE_PAYMENT_BODY" not in repr(terminal.failure_diagnostics)
+    finally:
+        await session.close()

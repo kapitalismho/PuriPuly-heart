@@ -228,6 +228,7 @@ class _ActiveTurn:
     pending_update: STTProviderTurnUpdate | None = None
     seal_reason: str | None = None
     source_frontier: int | None = None
+    admitted_rolling_frontier: int = 0
 
 
 @dataclass(slots=True)
@@ -251,7 +252,21 @@ class _StreamRecovery:
     pending: bool = True
     require_speech: bool = False
     resume_pre_roll: bool = False
-    preview_stalled: bool = False
+    allow_rolling_turn_fallback: bool = False
+
+
+@dataclass(slots=True)
+class _RollingFailedAudio:
+    scope: tuple[int, int, tuple[object, ...]]
+    frontiers: dict[str, int] = field(default_factory=dict)
+
+    @staticmethod
+    def turn_scope(identity: STTProviderTurnIdentity) -> tuple[int, int, tuple[object, ...]]:
+        return (
+            identity.segment.activation_generation,
+            identity.segment.capture_epoch,
+            identity.settings_scope,
+        )
 
 
 @dataclass(slots=True)
@@ -334,6 +349,7 @@ class ScopedRecognitionEngine:
     _session_max_age_s: float | None = field(init=False, default=None, repr=False)
     _session_initial_readiness_pending: bool = field(init=False, default=False, repr=False)
     _quarantined_session: STTScopedTurnSession | None = field(init=False, default=None, repr=False)
+    _rolling_failed_audio: _RollingFailedAudio | None = field(init=False, default=None, repr=False)
     _delivery_generation: int = field(init=False, default=0, repr=False)
     _input_lock: asyncio.Lock = field(init=False, repr=False)
     _turn_resolved: asyncio.Event = field(init=False, repr=False)
@@ -537,7 +553,7 @@ class ScopedRecognitionEngine:
                         return
                     session = self._session
                     if (
-                        recovery.preview_stalled
+                        recovery.allow_rolling_turn_fallback
                         and owned.settings.provider_id == "rolling_free"
                         and authority_generation == self._authority_generation
                         and self._recovery_matches(recovery, owned)
@@ -844,7 +860,10 @@ class ScopedRecognitionEngine:
             ):
                 recovery.authority_generation = self._authority_generation
                 recovery.pending = True
-                recovery.require_speech = False
+                recovery.allow_rolling_turn_fallback = (
+                    recovery.settings.provider_id == "rolling_free"
+                )
+                recovery.require_speech = recovery.allow_rolling_turn_fallback
                 recovery.resume_pre_roll = False
                 self._stream_recovery = recovery
                 self._recovery_backoff_pending = True
@@ -996,6 +1015,7 @@ class ScopedRecognitionEngine:
             self._terminal_failure_notified = False
             self._counted_resource_failures.clear()
         self._stream_recovery = None
+        self._rolling_failed_audio = None
         self._recognition_authorities.clear()
         self._estimated_speech_scope = None
         self._estimated_last_speech_at = None
@@ -1199,7 +1219,7 @@ class ScopedRecognitionEngine:
         if (
             not independent
             and recovery is not None
-            and recovery.preview_stalled
+            and recovery.allow_rolling_turn_fallback
             and settings.provider_id == "rolling_free"
             and recovery.authority_generation == authority_generation
             and recovery.stream.activation_generation == identity.segment.activation_generation
@@ -1208,6 +1228,13 @@ class ScopedRecognitionEngine:
         ):
             recovery.pending = False
             source_frontier = recovery.source_frontier
+        if (failed_audio := self._rolling_failed_audio) is not None:
+            if failed_audio.scope == failed_audio.turn_scope(identity):
+                for member, frontier in failed_audio.frontiers.items():
+                    if member != identity.recognizer_id:
+                        source_frontier = max(source_frontier or 0, frontier)
+            else:
+                self._rolling_failed_audio = None
         turn = _ActiveTurn(
             identity=identity,
             settings=settings,
@@ -1278,6 +1305,10 @@ class ScopedRecognitionEngine:
                 identity.recognizer_id,
             )
             self._register_recognition_stream(stream, settings)
+            if source_frontier is not None and self._stream_recovery is not None:
+                self._stream_recovery.source_frontier = max(
+                    self._stream_recovery.source_frontier, source_frontier
+                )
             if startup_last_speech_at is not None:
                 self._estimated_speech_scope = speech_scope
                 self._estimated_last_speech_at = startup_last_speech_at
@@ -1421,6 +1452,11 @@ class ScopedRecognitionEngine:
     ) -> None:
         if turn.write_failed or not self._has_write_authority(session, turn):
             return
+        if turn.source_frontier is not None:
+            skipped, source_ranges = self._source_after_frontier(
+                source_ranges, turn.source_frontier
+            )
+            samples = samples[skipped:]
         if turn.independent_recognition and self._stream_recovery is not None:
             recovery = self._stream_recovery
             if (
@@ -1431,11 +1467,6 @@ class ScopedRecognitionEngine:
                 await self.abort(reason="stream_input_ownership_changed")
                 return
             samples, source_ranges = self._after_stream_failure(samples, source_ranges)
-        elif turn.source_frontier is not None:
-            skipped, source_ranges = self._source_after_frontier(
-                source_ranges, turn.source_frontier
-            )
-            samples = samples[skipped:]
         if (
             turn.independent_recognition
             and source_ranges
@@ -1504,6 +1535,12 @@ class ScopedRecognitionEngine:
             turn.retained_bytes,
         )
         turn.payload_sequence += 1
+        if not turn.independent_recognition and turn.settings.provider_id == "rolling_free":
+            for span in source_ranges:
+                if span.normalized_end_sample is not None:
+                    turn.admitted_rolling_frontier = max(
+                        turn.admitted_rolling_frontier, span.normalized_end_sample
+                    )
         try:
             operation = session.send_turn_audio(
                 turn.identity,
@@ -2720,6 +2757,20 @@ class ScopedRecognitionEngine:
                 turn.settings
             ):
                 self._episode_failures += 1
+        if (
+            isinstance(terminal, STTProviderTurnTerminal)
+            and terminal.outcome in {"failed", "degraded", "expired"}
+            and terminal.channel_availability is STTChannelAvailability.RECOVERING
+            and turn.admitted_rolling_frontier
+            and (member := turn.identity.recognizer_id) is not None
+        ):
+            scope = _RollingFailedAudio.turn_scope(turn.identity)
+            failed_audio = self._rolling_failed_audio
+            if failed_audio is None or failed_audio.scope != scope:
+                failed_audio = self._rolling_failed_audio = _RollingFailedAudio(scope)
+            failed_audio.frontiers[member] = max(
+                failed_audio.frontiers.get(member, 0), turn.admitted_rolling_frontier
+            )
         if should_emit and terminal.outcome in ("failed", "degraded"):
             self._failed_terminal_turn_ids.add(key)
         if (
@@ -3001,7 +3052,12 @@ class ScopedRecognitionEngine:
         ):
             recovery.pending = True
             recovery.require_speech = require_speech
-            recovery.preview_stalled = reason == "gemini_preview_stalled"
+            recovery.allow_rolling_turn_fallback = (
+                recovery.settings.provider_id == "rolling_free"
+                and (failed or reason == "gemini_preview_stalled")
+            )
+            if failed and recovery.allow_rolling_turn_fallback:
+                recovery.require_speech = True
             recovery.resume_pre_roll = (
                 reason in {"provider_idle_timeout", "gemini_preview_stalled"}
                 and require_speech
@@ -3024,7 +3080,7 @@ class ScopedRecognitionEngine:
                 recognition_cause(reason),
                 (
                     "speech"
-                    if recovery is not None and require_speech
+                    if recovery is not None and recovery.require_speech
                     else ("next_frame" if recovery is not None else "none")
                 ),
             )

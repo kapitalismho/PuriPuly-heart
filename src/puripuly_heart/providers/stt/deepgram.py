@@ -35,6 +35,7 @@ from puripuly_heart.core.stt.diagnostics import (
     retryable_transport_failure,
 )
 from puripuly_heart.core.stt.session_projection import STTSessionEventProjection
+from puripuly_heart.providers.stt.sdk_network import DEEPGRAM_FAILURE_CATEGORIES
 
 logger = logging.getLogger(__name__)
 _DEEPGRAM_KEYTERM_MODEL = "nova-3"
@@ -86,11 +87,7 @@ def _sdk_failure(error: object, *, close: bool = False) -> BaseException:
     )
     category = diagnostics.category
     if isinstance(native, str):
-        category = {
-            "ASR_PAYMENT_REQUIRED": "quota",
-            "INVALID_AUTH": "auth",
-            "INSUFFICIENT_PERMISSIONS": "auth",
-        }.get(native, category)
+        category = DEEPGRAM_FAILURE_CATEGORIES.get(native, category)
     failure.failure_diagnostics = replace(
         diagnostics,
         category=category,

@@ -328,12 +328,13 @@ def _failure_report(
     extra_fields: Mapping[str, DiagnosticFieldValue],
     depth: int = 0,
 ) -> UserErrorReport:
+    infer_payment_quota = surface != "stt" or provider not in {"deepgram", "gemini_transcribe"}
     preserved = _preserved_diagnostics(exc)
     if isinstance(preserved, ErrorDiagnostics):
         if isinstance(exc, BaseException):
             status = preserved.status_code or provider_http_status(exc)
             category = (
-                _classify_failure(exc, status_code=status)
+                _classify_failure(exc, status_code=status, infer_payment_quota=infer_payment_quota)
                 if preserved.category == DIAGNOSTIC_CATEGORY_UNKNOWN
                 else preserved.category
             )
@@ -449,7 +450,9 @@ def _failure_report(
     else:
         provider_label = _diagnostic_provider(exc, provider)
         status_code = provider_http_status(exc)
-        category = _classify_failure(exc, status_code=status_code)
+        category = _classify_failure(
+            exc, status_code=status_code, infer_payment_quota=infer_payment_quota
+        )
         retry_after_ms = _retry_after_ms(exc)
         shared_fields = _openrouter_limit_fields(exc) if status_code == 402 else {}
         if status_code == 402 and provider_label == "openrouter":
@@ -553,6 +556,7 @@ def _classify_failure(
     exc: BaseException | None,
     *,
     status_code: int | None,
+    infer_payment_quota: bool,
 ) -> DiagnosticCategory:
     explicit_categories = tuple(
         category
@@ -572,7 +576,9 @@ def _classify_failure(
     if status_code in (500, 502, 503, 504):
         return DIAGNOSTIC_CATEGORY_SERVICE_UNAVAILABLE
     if status_code == 402:
-        return DIAGNOSTIC_CATEGORY_QUOTA
+        if infer_payment_quota:
+            return DIAGNOSTIC_CATEGORY_QUOTA
+        return explicit_categories[0] if explicit_categories else DIAGNOSTIC_CATEGORY_UNKNOWN
     if status_code is not None and 400 <= status_code < 500:
         return DIAGNOSTIC_CATEGORY_INVALID_RESPONSE
 

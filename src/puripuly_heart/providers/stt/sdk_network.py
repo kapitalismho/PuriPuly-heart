@@ -15,9 +15,11 @@ from websockets.http11 import Response
 from puripuly_heart.core import network_clients
 
 _DEEPGRAM_LISTEN_URL = "wss://api.deepgram.com/v1/listen"
-_DEEPGRAM_HANDSHAKE_ERROR_CODES = frozenset(
-    {"ASR_PAYMENT_REQUIRED", "INVALID_AUTH", "INSUFFICIENT_PERMISSIONS"}
-)
+DEEPGRAM_FAILURE_CATEGORIES = {
+    "ASR_PAYMENT_REQUIRED": "quota",
+    "INVALID_AUTH": "auth",
+    "INSUFFICIENT_PERMISSIONS": "auth",
+}
 
 
 def _deepgram_handshake_error(response: Response) -> Exception:
@@ -29,6 +31,7 @@ def _deepgram_handshake_error(response: Response) -> Exception:
         if status == 401
         else "Unexpected error when initializing websocket connection."
     )
+    category = None
     if response.body and len(response.body) <= 4096:
         try:
             payload = json.loads(response.body)
@@ -36,9 +39,13 @@ def _deepgram_handshake_error(response: Response) -> Exception:
             pass
         else:
             code = payload.get("err_code") if isinstance(payload, dict) else None
-            if isinstance(code, str) and code in _DEEPGRAM_HANDSHAKE_ERROR_CODES:
+            if isinstance(code, str) and code in DEEPGRAM_FAILURE_CATEGORIES:
                 body = {"err_code": code}
-    return ApiError(status_code=status, body=body)
+                category = DEEPGRAM_FAILURE_CATEGORIES[code]
+    failure = ApiError(status_code=status, body=body)
+    if category is not None:
+        failure.diagnostic_category = category
+    return failure
 
 
 @asynccontextmanager
