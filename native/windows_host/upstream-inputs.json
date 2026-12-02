@@ -1,34 +1,30 @@
 {
   "schema": "puripuly-heart/native-upstream-inputs/v1",
   "versions": {
-    "flet": "1.0.5",
-    "flutter": "3.44.8",
-    "dart": "3.12.2",
-    "flutter_framework_revision": "058e0af2c2b57e369d905a03ac9748b0ebf543c6",
-    "serious_python": "5.0.0",
-    "dart_bridge": "1.10.0",
-    "python_build_release": "20260921",
+    "flet": "1.1.4",
+    "flutter": "3.47.9",
+    "dart": "3.13.7",
+    "flutter_framework_revision": "c197ca5199e9ee5661e865596c9c07294dfab51c",
+    "serious_python": "6.1.3",
+    "dart_bridge": "1.11.0",
+    "python_build_release": "20261027",
     "python": "3.14.10",
     "python_dist_release": "20261026"
   },
   "inputs": {
     "flet-build-template.zip": {
-      "url": "https://github.com/flet-dev/flet/releases/download/v1.0.5/flet-build-template.zip",
-      "cache_path": "build-template/v1.0.5/flet-build-template.zip"
+      "url": "https://github.com/flet-dev/flet/releases/download/v1.1.4/flet-build-template.zip",
+      "cache_path": "build-template/v1.1.4/flet-build-template.zip"
     },
     "dart_bridge-windows-x86_64.dll": {
-      "url": "https://github.com/flet-dev/dart-bridge/releases/download/v1.10.0/dart_bridge-windows-x86_64.dll",
-      "cache_path": "dart-bridge/v1.10.0/dart_bridge-windows-x86_64.dll"
+      "url": "https://github.com/flet-dev/dart-bridge/releases/download/v1.11.0/dart_bridge-windows-x86_64.dll",
+      "cache_path": "dart-bridge/v1.11.0/dart_bridge-windows-x86_64.dll"
     },
-    "dart_bridge_d-windows-x86_64.dll": {
-      "url": "https://github.com/flet-dev/dart-bridge/releases/download/v1.10.0/dart_bridge_d-windows-x86_64.dll",
-      "cache_path": "dart-bridge/v1.10.0/dart_bridge_d-windows-x86_64.dll"
+    "flet-1.1.4-py3-none-any.whl": {
+      "url": "https://github.com/flet-dev/flet/releases/download/v1.1.4/flet-1.1.4-py3-none-any.whl"
     },
-    "flet-1.0.5-py3-none-any.whl": {
-      "url": "https://github.com/flet-dev/flet/releases/download/v1.0.5/flet-1.0.5-py3-none-any.whl"
-    },
-    "flutter_windows_3.44.8-stable.zip": {
-      "url": "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.44.8-stable.zip"
+    "flutter_windows_3.47.9-stable.zip": {
+      "url": "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.47.9-stable.zip"
     },
     "cpython-3.14.10+20261026-x86_64-pc-windows-msvc-install_only_stripped.tar.gz": {
       "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.14.10%2B20261026-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
@@ -40,9 +36,8 @@
     "python-3.14.10-embed-amd64.zip": {
       "url": "https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip"
     },
-    "manifest-20260921.json": {
-      "url": "https://github.com/flet-dev/python-build/releases/download/20260921/manifest.json",
-      "cache_path": "python-build/manifest-20260921.json"
+    "manifest-20261027.json": {
+      "url": "https://github.com/flet-dev/python-build/releases/download/20261027/manifest.json"
     }
   }
 }

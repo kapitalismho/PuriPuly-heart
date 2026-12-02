@@ -36,7 +36,7 @@ def python_inputs(tmp_path: Path):
         archive.writestr("tools/Lib/ensurepip/__init__.py", b"build-only bootstrap")
         archive.writestr("tools/Lib/venv/scripts/nt/python.exe", b"unsupported embedded launcher")
     manifest = {
-        "pythons": {"3.14": {"full_version": "3.14.7", "standalone_release_date": "20260901"}},
+        "pythons": {"3.14": {"full_version": version, "standalone_release_date": "20261026"}},
         "dart_bridge_version": "reviewed-bridge",
     }
     (inputs / "manifest-20260908.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -45,6 +45,7 @@ def python_inputs(tmp_path: Path):
             "python": version,
             "python_build_release": "20260908",
             "python_dist_release": "20261026",
+            "dart_bridge": "reviewed-bridge",
         },
     }
     spec_path = tmp_path / "upstream.json"
@@ -52,10 +53,7 @@ def python_inputs(tmp_path: Path):
     return inputs, spec_path, members
 
 
-def test_python_cache_derivation_replaces_the_whole_runtime_without_old_inputs(
-    tmp_path: Path,
-    python_inputs,
-):
+def test_python_cache_derivation_packages_only_the_pinned_runtime(tmp_path: Path, python_inputs):
     inputs, spec, members = python_inputs
     report = prepare_python_inputs(spec, inputs, tmp_path / "cache")
     with zipfile.ZipFile(report["runtime_archive"]) as archive:
@@ -67,6 +65,21 @@ def test_python_cache_derivation_replaces_the_whole_runtime_without_old_inputs(
         "standalone_release_date": "20261026",
     }
     assert manifest["dart_bridge_version"] == "reviewed-bridge"
+
+
+def test_python_cache_derivation_rejects_disagreeing_upstream_manifest(
+    tmp_path: Path, python_inputs
+):
+    inputs, spec, _ = python_inputs
+    selected = json.loads(spec.read_text(encoding="utf-8"))
+    selected["versions"]["dart_bridge"] = "different-bridge"
+    spec.write_text(json.dumps(selected), encoding="utf-8")
+    cache = tmp_path / "cache"
+
+    with pytest.raises(ValueError, match="does not match the pinned CPython and Dart bridge"):
+        prepare_python_inputs(spec, inputs, cache)
+
+    assert not cache.exists()
 
 
 @pytest.mark.skipif(

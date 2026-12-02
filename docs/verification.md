@@ -148,6 +148,10 @@ Use the [Native Release workflow](../.github/workflows/release-native.yml), [art
 
 Choose affected build/startup/metadata checks in isolated short target directories. Compiler reuse must still assemble fresh final artifacts. Synthetic installer compression/extraction establishes only that boundary; extensive installer lifecycle verification remains opt-in for relevant changes. Hosted cache transfer, complete installer qualification, and speed/size claims require their own observed evidence, not local reuse or a component smoke pass.
 
+**Windows GUI renderer:** Check both the desktop client launched by `run-gui` and the staged `PuriPulyHeart.exe`. Launch each with isolated state, no renderer override, and a fresh stderr capture from the GUI process itself (the Flet child in a source run). Match its executable and loaded `flutter_windows.dll` to the intended build. Look for `Using the Impeller rendering backend` in that process's startup output and confirm that the same process displays the Dashboard. A Python package version, the SDK default, or a successful headless startup does not identify the renderer of a visible window.
+
+For a packaged GUI probe, point `FLET_APP_STORAGE_DATA`, `FLET_APP_STORAGE_CACHE`, and `FLET_APP_STORAGE_TEMP` to disposable directories as well as isolating product settings. To exercise default data lookup, leave only the data override unset and create `AppData\Roaming` under the synthetic `USERPROFILE` before launch. Setting `APPDATA` alone does not provide that Windows known folder; setting `LOCALAPPDATA` alone does not isolate the cache.
+
 ## Compose, maintain, report
 
 - Settings persistence: apply/save, completed shutdown, fresh-process reload.

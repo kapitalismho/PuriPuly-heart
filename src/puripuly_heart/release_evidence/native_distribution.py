@@ -211,14 +211,22 @@ def _python_runtime_members(package_path: Path) -> dict[str, bytes]:
 
 
 def prepare_python_inputs(spec_path: Path, input_root: Path, cache_root: Path) -> dict[str, Any]:
-    spec = json.loads(spec_path.read_text(encoding="utf-8"))
-    version = spec["versions"]["python"]
-    package_name = f"python.{version}.nupkg"
-    package_path = input_root / package_name
+    versions = json.loads(spec_path.read_text(encoding="utf-8"))["versions"]
+    version = versions["python"]
+    build_release = versions["python_build_release"]
+    manifest_path = input_root / f"manifest-{build_release}.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    short_version = version.rpartition(".")[0]
+    runtime = manifest["pythons"][short_version]
+    if (
+        runtime["full_version"] != version
+        or runtime["standalone_release_date"] != versions["python_dist_release"]
+        or manifest["dart_bridge_version"] != versions["dart_bridge"]
+    ):
+        raise ValueError(f"{manifest_path.name} does not match the pinned CPython and Dart bridge")
+    package_path = input_root / f"python.{version}.nupkg"
     members = _python_runtime_members(package_path)
-    runtime_dir = (
-        cache_root / "python-build" / f"v{version}-{spec['versions']['python_build_release']}"
-    )
+    runtime_dir = cache_root / "python-build" / f"v{version}-{build_release}"
     runtime_dir.mkdir(parents=True, exist_ok=True)
     runtime_path = runtime_dir / f"python-windows-for-dart-{version}.zip"
     with zipfile.ZipFile(runtime_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -226,12 +234,6 @@ def prepare_python_inputs(spec_path: Path, input_root: Path, cache_root: Path) -
             info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, data)
-    manifest_name = f"manifest-{spec['versions']['python_build_release']}.json"
-    manifest = json.loads((input_root / manifest_name).read_text(encoding="utf-8"))
-    manifest["pythons"]["3.14"]["full_version"] = version
-    manifest["pythons"]["3.14"]["standalone_release_date"] = spec["versions"]["python_dist_release"]
-    manifest_path = cache_root / "python-build" / "puripuly-python-manifest.json"
-    _write_json(manifest_path, manifest)
     return {
         "runtime_archive": str(runtime_path),
         "manifest": str(manifest_path),

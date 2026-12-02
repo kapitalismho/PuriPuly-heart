@@ -32,8 +32,8 @@ dependencies = [
   "sherpa-onnx==1.13.8",
   "sherpa-onnx-core==1.13.8",
   "keyring>=25.0",
-  "flet==1.0.5",
-  "flet-desktop==1.0.5",
+  "flet==1.1.4",
+  "flet-desktop==1.1.4",
   "httpx[socks]>=0.27",
   "httpx2[socks]>=2.16.0,<3",
   "truststore==0.10.4",
@@ -61,7 +61,7 @@ dev = [
 ]
 build = [
   "cmake>=3.31",
-  "flet-cli==1.0.5",
+  "flet-cli==1.1.4",
   "libclang>=18.1",
   "pefile==2024.8.26",
   "scikit-build-core>=0.10",

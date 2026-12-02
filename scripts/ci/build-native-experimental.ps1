@@ -207,9 +207,13 @@ try {
         throw "Pinned Flutter version output did not contain JSON"
     }
     $flutterVersion = $flutterVersionOutput.Substring($flutterJsonOffset) | ConvertFrom-Json
-    if ($flutterVersion.frameworkVersion -ne $spec.versions.flutter -or $flutterVersion.dartSdkVersion -notlike "$($spec.versions.dart)*") {
+    if ($flutterVersion.frameworkVersion -ne $spec.versions.flutter -or
+        $flutterVersion.frameworkRevision -ne $spec.versions.flutter_framework_revision -or
+        $flutterVersion.dartSdkVersion -ne $spec.versions.dart) {
         throw "Pinned Flutter/Dart identity mismatch"
     }
+    $flutterVersionOutput.Substring($flutterJsonOffset) |
+        Set-Content -LiteralPath (Join-Path $evidenceRoot "flutter-version.json") -Encoding utf8
 
     $sourceCache = Join-Path $PinnedInputRoot "cache"
     if (-not (Test-Path -LiteralPath $sourceCache -PathType Container)) {
@@ -236,10 +240,17 @@ requires-python = ">=3.14,<3.15"
 org = "com.salee"
 product = "PuriPuly <3"
 company = "salee"
+
+[tool.flet.flutter.pubspec.dependencies]
+serious_python = "$($spec.versions.serious_python)"
+serious_python_android = "$($spec.versions.serious_python)"
+serious_python_darwin = "$($spec.versions.serious_python)"
+serious_python_linux = "$($spec.versions.serious_python)"
+serious_python_platform_interface = "$($spec.versions.serious_python)"
+serious_python_windows = "$($spec.versions.serious_python)"
 "@ | Set-Content -LiteralPath (Join-Path $fixtureRoot "pyproject.toml") -Encoding utf8
 
     $env:FLET_CACHE_DIR = $fletCache
-    $env:FLET_PYTHON_BUILD_MANIFEST = $pythonInputs.manifest
     $env:SERIOUS_PYTHON_FULL_VERSION = $spec.versions.python
     $env:SERIOUS_PYTHON_DIST_RELEASE = $spec.versions.python_dist_release
     $env:SERIOUS_PYTHON_BUILD_DATE = $spec.versions.python_build_release
@@ -268,6 +279,12 @@ company = "salee"
         "--no-rich-output",
         "--yes"
     ) -WorkingDirectory $repoRoot
+    Copy-Item -LiteralPath (Join-Path $fixtureRoot "build\flutter\pubspec.lock") -Destination $evidenceRoot
+    $bridgeInput = Join-Path $inputIndex "dart_bridge-windows-x86_64.dll"
+    $bridgeOutput = Join-Path $fletOutput "dart_bridge.dll"
+    if ((Get-FileHash -LiteralPath $bridgeOutput).Hash -ne (Get-FileHash -LiteralPath $bridgeInput).Hash) {
+        throw "Built dart_bridge.dll differs from the pinned Windows input."
+    }
 
     Copy-Tree -Source $fletOutput -Destination $artifactRoot
     Remove-Item -LiteralPath (Join-Path $artifactRoot "DLLs"), (Join-Path $artifactRoot "Lib") -Recurse -Force
