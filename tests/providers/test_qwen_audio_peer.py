@@ -530,10 +530,11 @@ async def test_idle_close_cancellation_requires_confirmed_release_before_fresh_r
     ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings("qwen_audio"))
     try:
         await engine.observe_source_activity(speech_observed=True, observed_at_monotonic_s=0)
-        for index, socket in enumerate(sockets):
+        for index in range(2):
             start, _, end = segment_events(ledger, start_sample=index * 100, now=0)
             await engine.handle_owned_vad_event(start)
             await engine.handle_owned_vad_event(end)
+        for index, socket in enumerate(sockets):
             await socket.push(native(socket.task_ids[0], text=f"Before {index}."))
             await socket.push(control(socket.task_ids[0], "task-finished"))
         await wait_until(lambda: len(events) >= 2 and not engine._turns)

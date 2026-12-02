@@ -239,7 +239,6 @@ class _QwenAudioSession(STTBackendSession):
         self._slots = [_QwenSlot(0), _QwenSlot(1)]
         self._retiring_slots: dict[int, _QwenSlot] = {}
         self._retirement_tasks: dict[int, asyncio.Task[None]] = {}
-        self._next_slot = 0
         self._tasks: dict[STTProviderTurnIdentity, _QwenTask] = {}
         self._legacy_current: _QwenTask | None = None
         self._legacy_order: list[_QwenTask] = []
@@ -285,10 +284,25 @@ class _QwenAudioSession(STTBackendSession):
     async def _begin(self, identity: STTProviderTurnIdentity | None) -> _QwenTask:
         if self._closing:
             raise QwenAudioProtocolError("Qwen Audio session is closed")
-        slot = self._slots[self._next_slot]
+        slot = None
+        finished_at_s = None
+        now = self.backend.monotonic_clock()
+        for candidate in self._slots:
+            if candidate.task is not None and not candidate.task.done.is_set():
+                continue
+            if slot is None:
+                slot = candidate
+            finished = candidate.finished_at_s
+            if (
+                candidate.websocket is not None
+                and finished is not None
+                and now - finished < QWEN_AUDIO_IDLE_REUSE_TIMEOUT_S
+                and (finished_at_s is None or finished > finished_at_s)
+            ):
+                slot, finished_at_s = candidate, finished
+        if slot is None:
+            raise QwenAudioProtocolError("Qwen Audio turn capacity exceeded")
         previous = slot.task
-        if previous is not None and not previous.done.is_set():
-            await asyncio.wait_for(previous.done.wait(), self.backend.task_finish_timeout_s)
         if previous is not None and previous.final_wait is not None:
             await asyncio.gather(previous.final_wait, return_exceptions=True)
         if self._closing:
@@ -298,17 +312,18 @@ class _QwenAudioSession(STTBackendSession):
             if slot.websocket is not None and slot.finished_at_s is not None
             else None
         )
-        if idle_s is not None and idle_s >= QWEN_AUDIO_IDLE_REUSE_TIMEOUT_S:
+        expired = idle_s is not None and idle_s >= QWEN_AUDIO_IDLE_REUSE_TIMEOUT_S
+        if expired:
             await self._reclaim_retiring_slot(slot.number)
-            if self._closing:
-                raise QwenAudioProtocolError("Qwen Audio session is closed")
+        if self._closing:
+            raise QwenAudioProtocolError("Qwen Audio session is closed")
+        if expired:
             self._retiring_slots[slot.number] = slot
             slot = _QwenSlot(slot.number)
             self._slots[slot.number] = slot
         task = _QwenTask(uuid.uuid4().hex, identity, slot)
         task.connection_idle_ms = int(idle_s * 1000) if idle_s is not None else None
         slot.task = task
-        self._next_slot = 1 - self._next_slot
         return task
 
     async def begin_turn(self, request: STTProviderTurnRequest) -> None:
@@ -355,6 +370,8 @@ class _QwenAudioSession(STTBackendSession):
         try:
             async with asyncio.timeout(self.backend.task_start_timeout_s):
                 slot = task.slot
+                if slot.websocket is not None and slot.close_task is not None:
+                    await self._close_slot(slot)
                 if slot.websocket is None:
                     factory = (
                         self.backend.websocket_factory or network_clients.external_websocket_connect
@@ -640,6 +657,7 @@ class _QwenAudioSession(STTBackendSession):
                     )
                 else:
                     self._task_finished_count += 1
+                    slot.finished_at_s = self.backend.monotonic_clock()
                     await self._complete(task)
             elif event == "task-failed":
                 code = str(header.get("error_code") or "UNKNOWN")
@@ -877,8 +895,6 @@ class _QwenAudioSession(STTBackendSession):
                     ),
                 )
             )
-        if task.failure is None:
-            task.slot.finished_at_s = self.backend.monotonic_clock()
         task.done.set()
         task.ready.set()
         final_wait = task.final_wait
@@ -925,6 +941,7 @@ class _QwenAudioSession(STTBackendSession):
             raise
 
     def _start_slot_close(self, slot: _QwenSlot) -> asyncio.Task[None]:
+        slot.finished_at_s = None
         closing = slot.close_task
         if closing is None or closing.done():
             closing = asyncio.create_task(
