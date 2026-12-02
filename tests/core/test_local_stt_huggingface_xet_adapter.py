@@ -8,7 +8,8 @@ import os
 import socketserver
 import sys
 import threading
-from contextlib import contextmanager
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, contextmanager, suppress
 from functools import partial
 from pathlib import Path
 
@@ -479,28 +480,106 @@ async def test_gpu_huggingface_failure_preserves_http_source_fallback(
     assert installed.selected_source == "modelscope"
 
 
-@pytest.mark.asyncio
-async def test_gpu_huggingface_cancel_stops_helper_and_never_promotes(tmp_path: Path) -> None:
+@pytest.fixture
+def shutdown_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     pid_path = tmp_path / "worker.pid"
-    script = (
-        "import json,os,pathlib,sys,time;"
-        "event=pathlib.Path(sys.argv[2]);"
-        "cache=pathlib.Path(sys.argv[1]).parent/'.cache';"
-        "cache.mkdir(parents=True);"
-        "held=(cache/'held.lock').open('w');"
-        "pathlib.Path(r'" + str(pid_path) + "').write_text(str(os.getpid()));"
-        "event.write_text(json.dumps({'type':'progress','downloaded_bytes':1,'total_bytes':100})+'\\n');"
-        "time.sleep(60)"
+    script = """
+import json
+import os
+import pathlib
+import sys
+import time
+
+request, event, ready = map(pathlib.Path, sys.argv[1:])
+cache = request.parent / ".cache"
+cache.mkdir(parents=True)
+with (cache / "held.lock").open("w"):
+    event.write_text(
+        json.dumps({"type": "progress", "downloaded_bytes": 1, "total_bytes": 100}) + "\\n"
     )
+    pending = request.parent / f"{ready.name}.tmp"
+    pending.write_text(str(os.getpid()), encoding="ascii")
+    pending.replace(ready)
+    time.sleep(60)
+"""
+    workers: list[asyncio.subprocess.Process] = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def capture_worker(*command, **kwargs):
+        process = await spawn(*command, **kwargs)
+        if command[1:3] == ("-c", script):
+            workers.append(process)
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", capture_worker)
     adapter = HuggingFaceXetDownloadAdapter(
         worker_command_factory=lambda _request, request_path, event_path: [
-            sys.executable,
+            getattr(sys, "_base_executable", None) or sys.executable,
             "-c",
             script,
             str(request_path),
             str(event_path),
+            str(pid_path),
         ]
     )
+    return pid_path, adapter, workers
+
+
+@asynccontextmanager
+async def _ready_shutdown_worker(
+    pid_path: Path,
+    workers: list[asyncio.subprocess.Process],
+    task: asyncio.Task[object],
+    cancel_event: threading.Event,
+) -> AsyncIterator[int]:
+    try:
+        try:
+            async with asyncio.timeout(5):
+                while True:
+                    if workers:
+                        try:
+                            worker_pid = int(pid_path.read_text(encoding="ascii"))
+                        except FileNotFoundError:
+                            pass
+                        else:
+                            break
+                    await asyncio.sleep(0.01)
+        except TimeoutError:
+            raise AssertionError(
+                f"Xet test worker did not publish its PID in 5 seconds: {pid_path.name}"
+            ) from None
+        assert psutil.pid_exists(worker_pid), f"Xet test worker {worker_pid} exited before shutdown"
+        yield worker_pid
+    except BaseException as failure:
+        cancel_event.set()
+        try:
+            if not task.done():
+                await asyncio.wait({task}, timeout=12)
+            for worker in workers:
+                if worker.returncode is None:
+                    with suppress(ProcessLookupError):
+                        worker.kill()
+                    await asyncio.wait_for(worker.wait(), timeout=2)
+            if not task.done():
+                await asyncio.wait({task}, timeout=2)
+        except OSError as cleanup_failure:
+            failure.add_note(f"Xet test worker cleanup failed: {cleanup_failure!r}")
+        if not task.done():
+            failure.add_note("Xet test install task did not settle during cleanup")
+        elif not task.cancelled():
+            task_failure = task.exception()
+            if task_failure is not None and not isinstance(
+                task_failure, LocalSTTRuntimeInstallCancelled
+            ):
+                failure.add_note(f"Xet test install task failed during cleanup: {task_failure!r}")
+        raise
+
+
+@pytest.mark.asyncio
+async def test_gpu_huggingface_cancel_stops_helper_and_never_promotes(
+    tmp_path: Path, shutdown_worker
+) -> None:
+    pid_path, adapter, workers = shutdown_worker
     cancel_event = threading.Event()
     statuses: list[RuntimeLocalSTTStatusUpdate] = []
     manifest = _gpu_manifest(b"expected-model")
@@ -513,43 +592,26 @@ async def test_gpu_huggingface_cancel_stops_helper_and_never_promotes(tmp_path: 
             huggingface_downloader=adapter,
         )
     )
-    while not pid_path.exists():
-        await asyncio.sleep(0.01)
-    worker_pid = int(pid_path.read_text())
+    async with _ready_shutdown_worker(pid_path, workers, task, cancel_event) as worker_pid:
+        cancel_event.set()
+        with pytest.raises(LocalSTTRuntimeInstallCancelled):
+            await asyncio.wait_for(asyncio.shield(task), timeout=2)
+        status_count = len(statuses)
+        await asyncio.sleep(0.1)
 
-    cancel_event.set()
-    with pytest.raises(LocalSTTRuntimeInstallCancelled):
-        await asyncio.wait_for(task, timeout=2)
-    status_count = len(statuses)
-    await asyncio.sleep(0.1)
-
-    assert not psutil.pid_exists(worker_pid)
-    assert len(statuses) == status_count
-    assert not (tmp_path / manifest.install_dirname).exists()
-    assert not tuple(tmp_path.rglob(".hf-xet-*"))
+        assert not psutil.pid_exists(worker_pid)
+        assert adapter.child_states == ()
+        assert len(statuses) == status_count
+        assert not (tmp_path / manifest.install_dirname).exists()
+        assert not tuple(tmp_path.rglob(".hf-xet-*"))
+        assert not tuple(tmp_path.glob("*.staging-*"))
 
 
 @pytest.mark.asyncio
 async def test_runtime_close_leaves_no_huggingface_xet_helper_or_late_status(
-    tmp_path: Path,
+    tmp_path: Path, shutdown_worker
 ) -> None:
-    pid_path = tmp_path / "close-worker.pid"
-    script = (
-        "import json,os,pathlib,sys,time;"
-        "event=pathlib.Path(sys.argv[2]);"
-        "pathlib.Path(r'" + str(pid_path) + "').write_text(str(os.getpid()));"
-        "event.write_text(json.dumps({'type':'progress','downloaded_bytes':1,'total_bytes':100})+'\\n');"
-        "time.sleep(60)"
-    )
-    adapter = HuggingFaceXetDownloadAdapter(
-        worker_command_factory=lambda _request, request_path, event_path: [
-            sys.executable,
-            "-c",
-            script,
-            str(request_path),
-            str(event_path),
-        ]
-    )
+    pid_path, adapter, workers = shutdown_worker
     manifest = _gpu_manifest(b"expected-model")
     runtime = LocalSTTDownloadRuntime(cancel_timeout_s=2)
     statuses: list[RuntimeLocalSTTStatusUpdate] = []
@@ -564,24 +626,24 @@ async def test_runtime_close_leaves_no_huggingface_xet_helper_or_late_status(
         )
 
     task = runtime.start(origin="test", run_download=run_download)
-    while not pid_path.exists():
-        await asyncio.sleep(0.01)
-    worker_pid = int(pid_path.read_text())
-    assert len(adapter.child_states) == 1
-    diagnostic_worker_pid = int(adapter.child_states[0].split("pid=", 1)[1].split(":", 1)[0])
-    assert psutil.pid_exists(diagnostic_worker_pid)
+    cancel_event = runtime.cancel_event
+    assert cancel_event is not None
+    async with _ready_shutdown_worker(pid_path, workers, task, cancel_event) as worker_pid:
+        assert len(adapter.child_states) == 1
+        diagnostic = adapter.child_states[0]
+        assert int(diagnostic.split("pid=", 1)[1].split(":", 1)[0]) == worker_pid
 
-    await runtime.close()
-    status_count = len(statuses)
-    await asyncio.sleep(0.1)
+        await runtime.close()
+        status_count = len(statuses)
+        await asyncio.sleep(0.1)
 
-    assert task.done()
-    assert not psutil.pid_exists(worker_pid)
-    assert adapter.child_states == ()
-    assert not psutil.pid_exists(diagnostic_worker_pid)
-    assert len(statuses) == status_count
-    assert not (tmp_path / manifest.install_dirname).exists()
-    assert not tuple(tmp_path.rglob(".hf-xet-*"))
+        assert task.done()
+        assert not psutil.pid_exists(worker_pid)
+        assert adapter.child_states == ()
+        assert len(statuses) == status_count
+        assert not (tmp_path / manifest.install_dirname).exists()
+        assert not tuple(tmp_path.rglob(".hf-xet-*"))
+        assert not tuple(tmp_path.glob("*.staging-*"))
 
 
 def test_worker_uses_token_false_local_dir_and_removes_hf_metadata(
