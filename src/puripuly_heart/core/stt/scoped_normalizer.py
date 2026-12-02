@@ -150,9 +150,10 @@ class STTScopedTurnNormalizer:
             final_speaker_runs=speaker_runs,
             provenance=update.provenance,
             contribution=contribution,
-            recognition_origins=self._recognition_origins,
+            recognition_origins=() if update.non_retracting_empty else self._recognition_origins,
             observed_at=update.observed_at,
             first_nonempty_at=update.first_nonempty_at,
+            non_retracting_empty=update.non_retracting_empty,
         )
 
     def apply_terminal(self, terminal: STTProviderTurnTerminal) -> STTProviderTurnTerminal:

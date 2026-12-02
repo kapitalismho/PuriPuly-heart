@@ -112,6 +112,7 @@ class STTProviderTurnUpdate:
     is_current: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
     observed_at: float | None = None
     first_nonempty_at: float | None = None
+    non_retracting_empty: bool = False
 
 
 @dataclass(frozen=True, slots=True)

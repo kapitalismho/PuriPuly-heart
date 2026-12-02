@@ -788,6 +788,42 @@ async def test_provisional_removal_preserves_fifo_and_exact_byte_capacity(replac
     )
 
 
+@pytest.mark.parametrize("non_retracting", [False, True], ids=["retraction", "non-retracting"])
+@pytest.mark.parametrize("capacity", [1, 2])
+async def test_queued_empty_snapshot_respects_retraction_semantics(non_retracting, capacity):
+    identity = _request("qwen_audio" if non_retracting else "deepgram").identity
+    buffer = STTProviderEventBuffer(max_events=capacity)
+    growth = STTProviderTurnUpdate(identity, 1, "provisional", "replace", "The path is clear")
+    empty = replace(growth, sequence=2, text="", non_retracting_empty=non_retracting)
+    assert buffer.put(growth)
+    admitted = buffer.put(empty)
+    if not non_retracting:
+        assert admitted and buffer.depth == 1
+        assert await buffer.get() == empty
+    else:
+        assert await buffer.get() == growth
+        if capacity == 2:
+            assert admitted
+            assert await buffer.get() == empty
+        else:
+            assert not admitted
+    assert buffer.depth == 0
+
+
+async def test_buffer_evicts_non_retracting_empty_before_meaningful_growth():
+    identity = _request("qwen_audio", 1).identity
+    other = _request("qwen_audio", 2).identity
+    buffer = STTProviderEventBuffer(max_events=2)
+    growth = STTProviderTurnUpdate(identity, 1, "provisional", "replace", "The path is clear")
+    empty = replace(growth, sequence=2, text="", non_retracting_empty=True)
+    final = STTProviderTurnTerminal(other, "final", "Done", text_authority="authoritative")
+
+    assert buffer.put(growth)
+    assert buffer.put(empty)
+    assert buffer.put(final)
+    assert [await buffer.get(), await buffer.get()] == [growth, final]
+
+
 def test_independent_final_byte_pressure_is_explicit_and_releases_on_consumption() -> None:
     from puripuly_heart.core.stt.backend import STTRecognitionUnit, STTRecognitionUnitTerminal
     from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionUnitIdentity

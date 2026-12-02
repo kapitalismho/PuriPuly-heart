@@ -706,14 +706,16 @@ class _QwenAudioSession(STTBackendSession):
             if self.backend.channel == "peer" and identity is not None and isinstance(text, str):
                 sequence = self._event_projection.next_update_sequence(identity)
                 if sequence is not None:
+                    empty = not text.strip()
                     self._event_projection.put_update(
                         STTProviderTurnUpdate(
                             identity,
                             sequence,
                             "provisional",
                             "replace",
-                            task.text + _separator(task.text, text) + text,
+                            "" if empty else task.text + _separator(task.text, text) + text,
                             observed_at=asyncio.get_running_loop().time(),
+                            non_retracting_empty=empty,
                         )
                     )
             return

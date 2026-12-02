@@ -2224,7 +2224,13 @@ class ScopedRecognitionEngine:
                         and self._turn_order
                         and self._turn_order[0] != turn.identity
                     ):
-                        turn.pending_update = event
+                        pending = turn.pending_update
+                        if (
+                            not event.non_retracting_empty
+                            or pending is None
+                            or pending.non_retracting_empty
+                        ):
+                            turn.pending_update = event
                         continue
                     try:
                         normalized = turn.normalizer.apply_update(event)
