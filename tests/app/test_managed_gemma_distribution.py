@@ -220,15 +220,18 @@ def test_archive_download_publishes_only_verified_bytes(
         assert str(request.url) == contract.url
         return httpx.Response(200, content=downloaded_asset)
 
-    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        monkeypatch.setattr(distribution, "external_client", lambda **kwargs: client)
-        if error is None:
+    monkeypatch.setattr(
+        distribution,
+        "external_client",
+        lambda **kwargs: httpx.Client(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    if error is None:
+        distribution._download(contract, destination)
+        assert destination.read_bytes() == official
+    else:
+        with pytest.raises(RuntimeError, match=f"archive {error} mismatch"):
             distribution._download(contract, destination)
-            assert destination.read_bytes() == official
-        else:
-            with pytest.raises(RuntimeError, match=f"archive {error} mismatch"):
-                distribution._download(contract, destination)
-            assert not destination.exists()
+        assert not destination.exists()
     assert not destination.with_suffix(".zip.partial").exists()
 
 
