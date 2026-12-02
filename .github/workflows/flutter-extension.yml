@@ -1,0 +1,125 @@
+name: Flutter extension CI
+
+on:
+  pull_request:
+    branches:
+      - dev
+    paths:
+      - '.github/workflows/flutter-extension.yml'
+      - 'extensions/puri_scroll/**'
+      - 'native/windows_host/upstream-inputs.json'
+      - 'native/windows_host/template/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'scripts/ci/build-flet-dev-client.ps1'
+      - 'scripts/ci/build-native-experimental.ps1'
+      - 'scripts/ci/build-native-release-artifacts.ps1'
+      - 'scripts/ci/prepare-native-release-inputs.ps1'
+      - 'src/puripuly_heart/release_evidence/native_distribution.py'
+      - '!**/*.md'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.14.10"
+  UV_VERSION: "0.13.6"
+
+concurrency:
+  group: flutter-extension-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter-extension:
+    name: Flutter extension
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: "false"
+
+      - name: Verify extension wheel
+        run: python extensions/puri_scroll/build_wheel.py
+
+      - name: Read pinned Flutter input
+        id: flutter-input
+        shell: pwsh
+        run: |
+          $spec = Get-Content -Raw native/windows_host/upstream-inputs.json | ConvertFrom-Json
+          $archive = $spec.inputs."flutter_windows_$($spec.versions.flutter)-stable.zip"
+          if (-not $archive.url -or $archive.sha256 -notmatch '^[0-9a-f]{64}$') {
+            throw "Pinned Windows Flutter input requires a URL and SHA-256"
+          }
+          "url=$($archive.url)" >> $env:GITHUB_OUTPUT
+          "sha256=$($archive.sha256)" >> $env:GITHUB_OUTPUT
+          "FLUTTER_SDK_CACHE=$(Join-Path $env:RUNNER_TEMP 'flutter-extension-sdk')" >> $env:GITHUB_ENV
+          "PUB_CACHE=$(Join-Path $env:RUNNER_TEMP 'flutter-extension-pub')" >> $env:GITHUB_ENV
+
+      - name: Cache Flutter SDK
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.FLUTTER_SDK_CACHE }}
+          key: flutter-extension-sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.flutter-input.outputs.sha256 }}
+
+      - name: Cache locked Dart packages
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.PUB_CACHE }}
+          key: flutter-extension-pub-${{ runner.os }}-${{ runner.arch }}-${{ steps.flutter-input.outputs.sha256 }}-${{ hashFiles('extensions/puri_scroll/src/flutter/puri_scroll/pubspec.lock') }}
+          restore-keys: |
+            flutter-extension-pub-${{ runner.os }}-${{ runner.arch }}-${{ steps.flutter-input.outputs.sha256 }}-
+
+      - name: Set up and verify pinned Flutter
+        shell: pwsh
+        env:
+          FLUTTER_ARCHIVE_URL: ${{ steps.flutter-input.outputs.url }}
+          FLUTTER_ARCHIVE_SHA256: ${{ steps.flutter-input.outputs.sha256 }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $flutter = Join-Path $env:FLUTTER_SDK_CACHE "flutter/bin/flutter.bat"
+          if (-not (Test-Path -LiteralPath $flutter -PathType Leaf)) {
+            $archive = Join-Path $env:RUNNER_TEMP "flutter-extension-sdk.zip"
+            curl.exe --fail --silent --show-error --location --retry 2 --output $archive $env:FLUTTER_ARCHIVE_URL
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $env:FLUTTER_ARCHIVE_SHA256) {
+              throw "Pinned Flutter archive SHA-256 mismatch"
+            }
+            New-Item -ItemType Directory -Force -Path $env:FLUTTER_SDK_CACHE | Out-Null
+            tar.exe -xf $archive -C $env:FLUTTER_SDK_CACHE
+            Remove-Item -LiteralPath $archive
+          }
+          $versions = (Get-Content -Raw native/windows_host/upstream-inputs.json | ConvertFrom-Json).versions
+          $output = & $flutter --version --machine --no-version-check --suppress-analytics | Out-String
+          $jsonStart = $output.IndexOf('{')
+          if ($jsonStart -lt 0) {
+            throw "Flutter did not report a machine-readable version"
+          }
+          $actual = $output.Substring($jsonStart) | ConvertFrom-Json
+          if ($actual.frameworkVersion -ne $versions.flutter -or
+              $actual.frameworkRevision -ne $versions.flutter_framework_revision -or
+              $actual.dartSdkVersion -ne $versions.dart) {
+            throw "Flutter SDK does not match the selected native Flutter/Dart toolchain"
+          }
+          Write-Host "Flutter $($actual.frameworkVersion) ($($actual.frameworkRevision)), Dart $($actual.dartSdkVersion)"
+          (Split-Path -Parent $flutter) >> $env:GITHUB_PATH
+
+      - name: Resolve locked Dart packages
+        working-directory: extensions/puri_scroll/src/flutter/puri_scroll
+        run: flutter pub get --enforce-lockfile
+
+      - name: Run mounted viewport tests
+        working-directory: extensions/puri_scroll/src/flutter/puri_scroll
+        run: flutter test --no-pub
