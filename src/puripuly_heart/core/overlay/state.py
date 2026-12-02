@@ -1787,6 +1787,7 @@ class OverlayPresentationState:
             block.source_text_len if include_translation_metadata else None,
             block.logical_turn_key if include_translation_metadata else None,
             block.speaker_style,
+            block.peer_primary_is_source,
         )
 
     def rendered_blocks_signature(
@@ -2304,6 +2305,7 @@ class OverlayPresentationState:
                         primary_text=fragment if fragment is not None else finalized_source_text,
                         secondary_text="",
                         secondary_enabled=False,
+                        peer_primary_is_source=True,
                         primary_language=_line_language(
                             entry.original_language, finalized_source_text
                         ),
@@ -2323,6 +2325,7 @@ class OverlayPresentationState:
                     primary_text=fragment if fragment is not None else original_text,
                     secondary_text="",
                     secondary_enabled=False,
+                    peer_primary_is_source=True,
                     primary_language=_line_language(entry.original_language, original_text),
                     secondary_language=None,
                     update_id=entry.translation_update_id,

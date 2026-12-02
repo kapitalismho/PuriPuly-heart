@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::renderer::CaptionLayoutPolicy;
 
-const SLOT_COUNT: usize = 2;
+pub(crate) const SLOT_COUNT: usize = 2;
 const SLOT_TOP_PADDING_PX: f32 = 40.0;
 const SLOT_SPACING_PX: f32 = 36.0;
 
@@ -61,6 +61,8 @@ pub struct OverlayPresentationBlock {
     pub secondary_text: String,
     #[serde(default = "default_secondary_enabled")]
     pub secondary_enabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub peer_primary_is_source: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

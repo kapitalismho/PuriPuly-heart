@@ -39,6 +39,8 @@ use windows::Win32::Graphics::DirectWrite::{
 #[cfg(windows)]
 use windows_core::Interface;
 
+const MAIN_SLIDE_FONT_FRACTION: f32 = 0.09;
+
 #[cfg(all(test, windows))]
 #[path = "update_layout_tests.rs"]
 mod update_layout_tests;
@@ -1394,6 +1396,17 @@ fn materialize_resolved_block_layout(
         .visual_bounds
         .translate(strip_left_px, render_top_px)
         .scale_y_from_top(render_top_px, block.height_scale);
+    let main_offset_y_px = if block.main_slide_remaining != 0.0 {
+        primary_lines
+            .iter()
+            .find(|line| !line.text.trim().is_empty())
+            .or(secondary_line.as_ref())
+            .map_or(0.0, |line| {
+                block.main_slide_remaining * MAIN_SLIDE_FONT_FRACTION * line.font_size_px
+            })
+    } else {
+        0.0
+    };
 
     ResolvedBlockLayout {
         id: block.id.clone(),
@@ -1410,6 +1423,7 @@ fn materialize_resolved_block_layout(
         opacity: block.opacity,
         render_offset_y_px: block.offset_y_px,
         render_height_scale: block.height_scale,
+        main_offset_y_px,
         truncated_primary: template.truncated_primary,
         truncated_secondary: template.truncated_secondary,
     }

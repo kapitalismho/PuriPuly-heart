@@ -245,6 +245,7 @@ from puripuly_heart.ui.desktop_overlay_surface.contract import (
 from puripuly_heart.ui.desktop_overlay_surface.contract import (
     _RetainedDesktopCaptionSurface as _RetainedDesktopCaptionSurface,
 )
+from puripuly_heart.ui.desktop_overlay_surface.motion import DesktopCaptionMotion
 from puripuly_heart.ui.desktop_overlay_surface.renderer import (
     _DESKTOP_PREVIEW_SECRET_PATTERNS as _DESKTOP_PREVIEW_SECRET_PATTERNS,
 )
@@ -855,6 +856,11 @@ class FletDesktopRendererWindow:
         self._startup_timeout_s = max(0.1, float(startup_timeout_s))
         self._wait_until_ready_timeout_s = max(0.1, float(wait_until_ready_timeout_s))
         self._preview_catalog = preview_catalog
+        self._caption_motion = (
+            DesktopCaptionMotion()
+            if preview_catalog is None and os.environ.get("PURIPULY_CAPTION_MOTION") == "slide"
+            else None
+        )
         self._preview_fixture_id = preview_catalog.fixtures[0].id if preview_catalog else None
         self._preview_background_surface_id = _DESKTOP_PREVIEW_DEFAULT_BACKGROUND_SURFACE_ID
         self._preview_background_alpha = _DESKTOP_PREVIEW_DEFAULT_BACKGROUND_ALPHA
@@ -963,6 +969,8 @@ class FletDesktopRendererWindow:
         self._page_ready.clear()
         self._closed.clear()
         self._page_start_error = None
+        if self._caption_motion is not None:
+            self._caption_motion.reset(self._retained_caption_surface)
         self._retained_caption_surface = None
         self._preview_stage = None
         self._preview_backdrop = None
@@ -1022,6 +1030,9 @@ class FletDesktopRendererWindow:
 
     async def close(self) -> None:
         self._closed.set()
+        if self._caption_motion is not None:
+            self._caption_motion.reset(self._retained_caption_surface)
+            self._snapshot = OverlayPresentationSnapshot()
         coordinator = self._startup_coordinator
         if coordinator is not None:
             coordinator.retire()
@@ -1106,16 +1117,21 @@ class FletDesktopRendererWindow:
             raise ExceptionGroup("desktop window cleanup failed", failures) from failures[0]
 
     async def dispatch_snapshot(self, snapshot: OverlayPresentationSnapshot) -> None:
-        if snapshot.revision <= self._last_snapshot_revision:
+        if self._closed.is_set() or snapshot.revision <= self._last_snapshot_revision:
             return
 
+        animate_changes = (
+            self._caption_motion is not None
+            and self.startup_generation != 0
+            and snapshot.calibration == self._snapshot.calibration
+        )
         self._snapshot = snapshot
         self._last_snapshot_revision = snapshot.revision
-        self._render_page()
+        self._render_page(animate_changes=animate_changes)
 
     async def advance_snapshot_history(self, snapshot: OverlayPresentationSnapshot) -> None:
         page = self._page
-        if page is None or self._preview_catalog is not None:
+        if page is None or self._closed.is_set() or self._preview_catalog is not None:
             return
         plan = build_desktop_caption_plan(
             snapshot,
@@ -1125,6 +1141,8 @@ class FletDesktopRendererWindow:
             interaction_mode=self._interaction_mode,
         )
         self._plan_with_caption_fitting(plan)
+        if self._caption_motion is not None:
+            self._caption_motion.retire_missing(plan)
 
     def renderer_visual_state(self) -> dict[str, object]:
         trace = self._last_render_trace
@@ -1281,7 +1299,10 @@ class FletDesktopRendererWindow:
                     else None
                 ),
             )
-            coordinator.advance(DesktopOverlayStartupPhase.READY)
+            coordinator.advance(
+                DesktopOverlayStartupPhase.READY,
+                caption_motion="slide" if self._caption_motion is not None else "off",
+            )
         except Exception as exc:
             self._page_start_error = exc
             raise
@@ -1456,9 +1477,9 @@ class FletDesktopRendererWindow:
             emit_event=True,
         )
 
-    def _render_page(self) -> None:
+    def _render_page(self, *, animate_changes: bool = False) -> None:
         page = self._page
-        if page is None:
+        if page is None or self._closed.is_set():
             return
         import flet as ft
 
@@ -1517,6 +1538,14 @@ class FletDesktopRendererWindow:
                 self._retained_caption_surface,
                 plan,
                 empty_lock_label=desktop_empty_lock_action_label(self._locale),
+            )
+        if self._caption_motion is not None:
+            self._caption_motion.apply(
+                ft,
+                page,
+                self._retained_caption_surface,
+                plan,
+                allow_motion=animate_changes,
             )
         page.update()
 

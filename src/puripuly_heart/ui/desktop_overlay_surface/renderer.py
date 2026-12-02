@@ -994,6 +994,10 @@ def _caption_line(
         weight="medium" if uses_cjk_font_policy else "semibold",
         promoted=promoted,
         active=active,
+        is_translation=(
+            role in {"active_self_translation", "self_translation"}
+            or (role == "peer_translation" and not block.peer_primary_is_source)
+        ),
     )
 
 

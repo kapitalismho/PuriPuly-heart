@@ -116,6 +116,7 @@ pub enum PresentationCauseKind {
     ExternalRetry,
     ActiveRetryIntent,
     NativeFreshRetry,
+    CaptionMotion,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -138,6 +139,7 @@ pub struct PresentationCauses {
     scene_update_generation: Option<u64>,
     runtime_control: bool,
     external_retry: bool,
+    caption_motion: bool,
     active_self_retry_generation: Option<u64>,
     active_peer_retry_generation: Option<u64>,
     self_retry_generation: Option<u64>,
@@ -153,6 +155,7 @@ impl PresentationCauses {
             }
             (PresentationCauseKind::RuntimeControl, _) => self.runtime_control = true,
             (PresentationCauseKind::ExternalRetry, _) => self.external_retry = true,
+            (PresentationCauseKind::CaptionMotion, _) => self.caption_motion = true,
             (
                 PresentationCauseKind::ActiveRetryIntent,
                 Some(PresentationCauseChannel::SelfChannel),
@@ -191,6 +194,7 @@ impl PresentationCauses {
             {
                 self.active_peer_retry_generation = None
             }
+            (PresentationCauseKind::CaptionMotion, _) => self.caption_motion = false,
             _ => {}
         }
     }
@@ -221,6 +225,7 @@ impl PresentationCauses {
             (self.startup, PresentationCauseKind::Startup),
             (self.runtime_control, PresentationCauseKind::RuntimeControl),
             (self.external_retry, PresentationCauseKind::ExternalRetry),
+            (self.caption_motion, PresentationCauseKind::CaptionMotion),
         ] {
             if present {
                 causes.push(PresentationCause {

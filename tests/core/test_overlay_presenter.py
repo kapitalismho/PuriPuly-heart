@@ -4248,6 +4248,7 @@ async def test_presenter_peer_finalized_source_promoted_to_primary_when_translat
     assert block.channel == "peer"
     assert block.block_variant == "finalized"
     assert block.primary_text == "peer finalized source"
+    assert OverlayPresentationBlock.from_dict(block.to_dict()).peer_primary_is_source
     assert block.secondary_text == ""
     assert block.secondary_enabled is False
     assert block.primary_language == "en"

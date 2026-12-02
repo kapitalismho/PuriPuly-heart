@@ -706,6 +706,7 @@ async def test_source_only_settlement_replaces_preview_with_authoritative_fragme
         assert entry.peer_caption_revision == 2
         first = presenter.snapshot().blocks[0]
         assert first.primary_text == peer_translation_fragments(source)[0]
+        assert first.peer_primary_is_source
         assert first.primary_language == "en"
         assert first.secondary_text == ""
         assert first.secondary_enabled is False
@@ -724,6 +725,7 @@ async def test_source_only_settlement_replaces_preview_with_authoritative_fragme
         await presenter.emit(caption(5, unit, "successful later repair", revision=4, source=source))
         assert entry.peer_source_only is False
         assert presenter.snapshot().blocks[0].primary_text == "successful later repair"
+        assert not presenter.snapshot().blocks[0].peer_primary_is_source
     finally:
         await presenter.close()
 

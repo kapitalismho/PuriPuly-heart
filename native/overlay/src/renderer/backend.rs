@@ -991,7 +991,7 @@ impl WindowsCaptionRenderer {
     }
 
     fn cacheable_block(&self, block: &ResolvedBlockLayout) -> bool {
-        block.block_variant == CaptionBlockVariant::Finalized
+        block.main_offset_y_px == 0.0 && block.block_variant == CaptionBlockVariant::Finalized
     }
 
     fn draw_cached_command_list_with_state(
@@ -1451,12 +1451,15 @@ impl WindowsCaptionRenderer {
         }
         let render_result = (|| {
             for block in &layout.visible_blocks {
-                if !bounds_intersect_damage_band(block.visual_bounds.as_block_bounds(), damage_band)
-                {
+                if !bounds_intersect_damage_band(block.rendered_visual_bounds(), damage_band) {
                     continue;
                 }
 
-                if let Some(cached_block) = prepared.blocks.get(&self.block_cache_key(block)) {
+                if let Some(cached_block) = self
+                    .cacheable_block(block)
+                    .then(|| prepared.blocks.get(&self.block_cache_key(block)))
+                    .flatten()
+                {
                     self.draw_cached_command_list_with_state(
                         cached_block,
                         block.bounds.left_px,
@@ -1467,16 +1470,22 @@ impl WindowsCaptionRenderer {
                     continue;
                 }
 
+                let main_role = (block.main_offset_y_px != 0.0).then(|| block.main_line_role());
                 for (role, line) in block_lines(block) {
                     let trimmed = line.text.trim();
                     if trimmed.is_empty() {
                         continue;
                     }
                     let line_visual = self.prepared_line_visual(&prepared, block, line, role)?;
+                    let main_offset = if Some(role) == main_role {
+                        block.main_offset_y_px
+                    } else {
+                        0.0
+                    };
                     self.draw_cached_command_list_with_state(
                         &line_visual,
                         block.bounds.left_px + policy.strip_horizontal_padding_px() as f32,
-                        line.origin_y,
+                        line.origin_y + main_offset,
                         block.opacity,
                         block.render_height_scale,
                     )?;
@@ -2308,53 +2317,43 @@ fn compute_damage_band(
         });
     }
 
-    let previous_bounds = previous_layout
-        .visible_blocks
-        .iter()
-        .map(|block| {
-            (
-                block.id.as_str(),
-                (
-                    block.visual_bounds.as_block_bounds(),
-                    &block.layout_cache_key,
-                ),
-            )
-        })
-        .collect::<std::collections::HashMap<_, _>>();
-    let next_bounds = next_layout
-        .visible_blocks
-        .iter()
-        .map(|block| {
-            (
-                block.id.as_str(),
-                (
-                    block.visual_bounds.as_block_bounds(),
-                    &block.layout_cache_key,
-                ),
-            )
-        })
-        .collect::<std::collections::HashMap<_, _>>();
-
-    let mut changed_bounds = Vec::new();
-    for (id, (bounds, layout_key)) in &previous_bounds {
-        match next_bounds.get(id) {
-            Some((next_bounds, next_layout_key))
-                if next_bounds == bounds && next_layout_key == layout_key => {}
-            Some((next_bounds, _)) => {
-                changed_bounds.push(*bounds);
-                changed_bounds.push(*next_bounds);
+    let previous = &previous_layout.visible_blocks;
+    let next = &next_layout.visible_blocks;
+    let mut block_damage: Option<DamageBand> = None;
+    let mut add_bounds = |bounds: BlockBounds| {
+        let band = block_damage.get_or_insert(DamageBand {
+            top_px: bounds.top_px,
+            bottom_px: bounds.bottom_px,
+        });
+        band.top_px = band.top_px.min(bounds.top_px);
+        band.bottom_px = band.bottom_px.max(bounds.bottom_px);
+    };
+    for old in previous {
+        match next.iter().find(|block| old.id == block.id) {
+            Some(new)
+                if old.visual_bounds == new.visual_bounds
+                    && old.layout_cache_key == new.layout_cache_key =>
+            {
+                if old.main_offset_y_px != new.main_offset_y_px {
+                    for bounds in old.rendered_main_bounds().chain(new.rendered_main_bounds()) {
+                        add_bounds(bounds);
+                    }
+                }
             }
-            None => changed_bounds.push(*bounds),
+            Some(new) => {
+                add_bounds(old.rendered_visual_bounds());
+                add_bounds(new.rendered_visual_bounds());
+            }
+            None => add_bounds(old.rendered_visual_bounds()),
         }
     }
-    for (id, (bounds, _)) in &next_bounds {
-        if !previous_bounds.contains_key(id) {
-            changed_bounds.push(*bounds);
+    for new in next {
+        if !previous.iter().any(|block| block.id == new.id) {
+            add_bounds(new.rendered_visual_bounds());
         }
     }
-    let block_damage = DamageBand::from_bounds(changed_bounds).map(|damage_band| {
-        expand_damage_band_for_render(damage_band, next_layout.surface_height_px)
-    });
+    let block_damage =
+        block_damage.map(|band| expand_damage_band_for_render(band, next_layout.surface_height_px));
     let divider_damage = if previous_layout.speaker_divider != next_layout.speaker_divider {
         DamageBand::from_bounds(
             previous_layout
@@ -2429,6 +2428,116 @@ mod tests {
             renderer.d3d_context.Unmap(&staging, 0);
             pixels
         }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_graphics_caption_motion_pixels() {
+        let policy = CaptionLayoutPolicy::default();
+        let presentation = CaptionPresentation {
+            speaker_divider: true,
+            ..Default::default()
+        };
+        let mut renderer = super::WindowsCaptionRenderer::new(None).unwrap();
+        let (width, height) = policy.surface_size_for_presentation(&presentation);
+        let top = 40.0;
+        let lower_top = top + policy.stable_block_height_px(true, 1.0) + 36.0;
+        let blocks = vec![
+            CaptionBlock::new("self:wrapped", "first row 日本語\nsecond row 한국어")
+                .with_channel(CaptionChannel::SelfChannel)
+                .with_secondary_text("stationary source", true)
+                .with_slot(0, top),
+            CaptionBlock::new("peer:source", "")
+                .with_channel(CaptionChannel::PeerChannel)
+                .with_secondary_text("secondary-only 日本語", true)
+                .with_slot(1, lower_top),
+        ];
+        let baseline = renderer
+            .render(&policy, &presentation, blocks.clone(), width, height, None)
+            .unwrap();
+        let original_texture = baseline.texture_ptr();
+        let baseline_pixels = texture_pixels(&renderer);
+        let bands = [(48, 398), (870, height as usize)];
+        let stride = width as usize * 4;
+        for (index, (start, end)) in bands.into_iter().enumerate() {
+            let rest = &baseline.layout().visible_blocks[index];
+            let font_size = if index == 0 {
+                assert_eq!(rest.primary_lines.len(), 2);
+                rest.primary_lines[0].font_size_px
+            } else {
+                rest.secondary_line.as_ref().unwrap().font_size_px
+            };
+            let mut moving = blocks.clone();
+            let shift = 6;
+            moving[index].main_slide_remaining = shift as f32 / (0.09 * font_size);
+            let moved = renderer
+                .render(&policy, &presentation, moving.clone(), width, height, None)
+                .unwrap();
+            let damage = moved.layout().damage_band.unwrap();
+            assert!(damage.bottom_px - damage.top_px < (height / 2) as f32);
+            assert_eq!(moved.texture_ptr(), original_texture);
+            assert_eq!(
+                moved.layout().visible_blocks,
+                baseline.layout().visible_blocks
+            );
+            assert_eq!(
+                moved.layout().speaker_divider,
+                baseline.layout().speaker_divider
+            );
+            assert_eq!(moved.diagnostics().line_cache_misses, 0);
+            assert_eq!(moved.diagnostics().block_cache_hits, 1);
+            let moved_pixels = texture_pixels(&renderer);
+            renderer.previous_layout = None;
+            renderer
+                .render(&policy, &presentation, moving, width, height, None)
+                .unwrap();
+            assert!(
+                texture_pixels(&renderer) == moved_pixels,
+                "slot {index}: damage draw differs from full draw"
+            );
+            let mut expected = baseline_pixels.clone();
+            let main_pixels = &baseline_pixels[start * stride..end * stride];
+            assert!(main_pixels.iter().any(|byte| *byte != 0));
+            expected[start * stride..end * stride].fill(0);
+            let line_end = end - shift;
+            assert!(
+                baseline_pixels[line_end * stride..end * stride]
+                    .iter()
+                    .all(|byte| *byte == 0),
+                "moving slot {index} needs at least {shift} transparent rows before the band end",
+            );
+            expected[(start + shift) * stride..end * stride]
+                .copy_from_slice(&baseline_pixels[start * stride..line_end * stride]);
+            let first_mismatch = moved_pixels.iter().zip(&expected).enumerate().find(
+                |(byte, (actual, expected))| {
+                    let tolerance = u8::from((start..end).contains(&(byte / stride)));
+                    actual.abs_diff(**expected) > tolerance
+                },
+            );
+            assert!(
+                first_mismatch.is_none(),
+                "slot {index}: unexpected pixel {first_mismatch:?}"
+            );
+
+            let settled = renderer
+                .render(&policy, &presentation, blocks.clone(), width, height, None)
+                .unwrap();
+            assert_eq!(settled.diagnostics().block_cache_hits, 2);
+            assert!(
+                texture_pixels(&renderer) == baseline_pixels,
+                "motion damage left stale pixels in slot {index}"
+            );
+        }
+        let mut outgoing = blocks;
+        outgoing[1].main_slide_remaining = 1.0;
+        renderer
+            .render(&policy, &presentation, outgoing, width, height, None)
+            .unwrap();
+        let clear = renderer
+            .render(&policy, &presentation, Vec::new(), width, height, None)
+            .unwrap();
+        assert!(clear.is_fully_transparent());
+        assert!(texture_pixels(&renderer).iter().all(|pixel| *pixel == 0));
     }
 
     #[cfg(windows)]
@@ -2931,6 +3040,7 @@ mod tests {
             opacity: 1.0,
             render_offset_y_px: 0.0,
             render_height_scale: 1.0,
+            main_offset_y_px: 0.0,
             truncated_primary: false,
             truncated_secondary: false,
         }

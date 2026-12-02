@@ -45,6 +45,9 @@ use crate::state::{
     OverlayPresentationSnapshot, OverlaySlot, OverlayState,
 };
 
+mod caption_slide;
+use caption_slide::CaptionSlide;
+
 const EMPTY_OVERLAY_HIDE_DELAY: Duration = Duration::from_millis(500);
 const GPU_READINESS_OWNER_TIMEOUT: Duration = Duration::from_millis(50);
 const MAX_IGNORED_MESSAGES_BEFORE_READINESS_POLL: usize = 8;
@@ -276,6 +279,7 @@ pub struct PresentationRuntime {
     last_renderer_degradation: Option<RendererDegradationSummary>,
     diagnostic_dropped: u64,
     reliable_delivery_failures: u64,
+    caption_slide: Option<CaptionSlide>,
 }
 
 #[derive(Debug, Clone)]
@@ -383,6 +387,7 @@ impl PresentationRuntime {
             last_renderer_degradation: None,
             diagnostic_dropped: 0,
             reliable_delivery_failures: 0,
+            caption_slide: None,
         };
         if runtime.state.seed_snapshot(&snapshot) {
             runtime.redraw_requested = true;
@@ -428,6 +433,9 @@ impl PresentationRuntime {
 
         let previous_calibration = self.state.calibration().clone();
         let visual_changed = self.state.apply_snapshot(&snapshot);
+        if let Some(slide) = &mut self.caption_slide {
+            slide.prune(&self.state);
+        }
         let spatial_reanchor_was_pending = self.spatial_lock.pending().is_some();
         self.pending_spatial_diagnostics.extend(
             self.spatial_lock
@@ -572,8 +580,13 @@ impl PresentationRuntime {
     }
 
     fn retain_failed_presentation_causes(&mut self, correlation: PresentationCorrelation) {
-        self.pending_presentation_causes
-            .merge(correlation.logical_causes);
+        let mut causes = correlation.logical_causes;
+        causes.remove(PresentationCause {
+            kind: PresentationCauseKind::CaptionMotion,
+            channel: None,
+            trigger_generation: None,
+        });
+        self.pending_presentation_causes.merge(causes);
     }
 
     fn retained_frame_matches(
@@ -672,6 +685,7 @@ impl PresentationRuntime {
         self.stopped = true;
         self.redraw_requested = false;
         self.hide_deadline = None;
+        self.caption_slide = None;
         self.retained_frame = None;
         self.overlay_visible = false;
         self.first_texture_submitted = false;
@@ -777,9 +791,33 @@ impl PresentationRuntime {
             renderer.adapter_match(openvr_adapter_identity),
         );
         let scene_generation = self.state.snapshot().revision;
-        let presentation_causes = std::mem::take(&mut self.pending_presentation_causes);
-        let blocks = self.caption_blocks();
-        let cached_rehandoff = !renderer.has_incomplete_producer()
+        let mut presentation_causes = std::mem::take(&mut self.pending_presentation_causes);
+        let mut blocks = self.caption_blocks();
+        let sampled_at = self.caption_slide.as_ref().map(|_| Instant::now());
+        let allow_entrances = self.first_texture_submitted;
+        let mut displaced = false;
+        let moving = if let (Some(slide), Some(sampled_at)) = (&self.caption_slide, sampled_at) {
+            let slots = self.state.scene().slots();
+            let samples = slide.sample(&self.state, sampled_at, allow_entrances);
+            for (block, slot) in blocks.iter_mut().zip(slots.iter().flatten()) {
+                if let Some(sample) = samples[slot.slot_index] {
+                    block.main_slide_remaining = sample.remaining(sampled_at);
+                    displaced |= block.main_slide_remaining != 0.0;
+                }
+            }
+            displaced || slide.next_due().is_some()
+        } else {
+            false
+        };
+        if moving {
+            presentation_causes.insert(PresentationCause {
+                kind: PresentationCauseKind::CaptionMotion,
+                channel: None,
+                trigger_generation: None,
+            });
+        }
+        let cached_rehandoff = !moving
+            && !renderer.has_incomplete_producer()
             && self.retained_frame_matches(
                 &blocks,
                 &presentation,
@@ -1065,13 +1103,16 @@ impl PresentationRuntime {
         self.last_presentation_backend = Some(presentation_backend);
         self.last_submitted_had_self = self_block_count > 0;
         self.redraw_requested = false;
+        if let (Some(slide), Some(sampled_at)) = (&mut self.caption_slide, sampled_at) {
+            slide.submitted(&self.state, sampled_at, allow_entrances);
+        }
 
         if !self.first_texture_submitted {
             self.first_texture_submitted = true;
             self.emit_ready(bridge, logger).await?;
         }
 
-        self.retained_frame = has_drawable_text.then(|| RetainedFrame {
+        self.retained_frame = (has_drawable_text && !displaced).then(|| RetainedFrame {
             frame,
             scene_generation,
             render_generation: presentation_correlation.render_generation,
@@ -1770,11 +1811,22 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             .min()
     }
 
+    fn next_caption_slide_due(&self) -> Option<Instant> {
+        if self.readiness_retry_due.is_some() || self.runtime.spatial_pose_retry_pending() {
+            return None;
+        }
+        self.runtime
+            .caption_slide
+            .as_ref()
+            .and_then(CaptionSlide::next_due)
+    }
+
     fn next_retry_wake(&self) -> Option<Instant> {
         [
             self.next_fresh_due(),
             self.readiness_retry_due,
             self.readiness_no_progress_deadline,
+            self.next_caption_slide_due(),
             Some(self.next_status_due),
         ]
         .into_iter()
@@ -2398,11 +2450,12 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             }
             self.sync_runtime_readiness_status_context();
             let hide_deadline = self.runtime.hide_deadline;
+            let retry_wake = self.next_retry_wake();
             let message = if let Some(message) = pending_message.take() {
                 Some(message)
             } else {
                 tokio::select! {
-                    _ = sleep_until(self.next_retry_wake().unwrap_or_else(Instant::now)), if self.next_retry_wake().is_some() => {
+                    _ = sleep_until(retry_wake.unwrap_or_else(Instant::now)), if retry_wake.is_some() => {
                         let now = Instant::now();
                         if self
                             .readiness_no_progress_deadline
@@ -2425,8 +2478,11 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                             self.sync_runtime_readiness_status_context();
                             let outcome = self.run_due_fresh_attempt(channels, bridge, logger).await?;
                             pending_message = outcome.pending_message();
-                        } else if self.readiness_retry_due.is_some_and(|due| due <= now) {
+                        } else if self.readiness_retry_due.is_some_and(|due| due <= now)
+                            || self.next_caption_slide_due().is_some_and(|due| due <= now)
+                        {
                             self.readiness_retry_due = None;
+                            self.runtime.redraw_requested = true;
                             if self.runtime.has_accepted_due_work() {
                                 self.arm_due_deadline();
                             }
@@ -2735,6 +2791,9 @@ async fn run_with_manifest_and_profile(
             quiet_tail_profile,
             handoff_experiment,
         );
+        if caption_slide::enabled_from_env() {
+            owner.runtime.caption_slide = Some(CaptionSlide::default());
+        }
         let runtime_result = owner.run(&mut bridge, &logger).await;
         let reached_ready = owner.runtime().ready_sent();
         let _ = bridge.close().await;
@@ -3931,6 +3990,447 @@ mod tests {
         let (bridge, _) = BridgeClient::connect(&manifest).await.unwrap();
         (bridge, server)
     }
+
+    type MotionSocket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+    #[derive(Default)]
+    struct MotionSubmitter {
+        fake: FakeOpenVr,
+        caches: Vec<[u32; 6]>,
+    }
+
+    impl OverlayFrameSubmitter for MotionSubmitter {
+        fn submit_frame(&mut self, frame: &RenderedFrame) -> Result<(), OpenVrError> {
+            let d = frame.diagnostics();
+            self.caches.push([
+                d.layout_cache_hits,
+                d.layout_cache_misses,
+                d.line_cache_hits,
+                d.line_cache_misses,
+                d.block_cache_hits,
+                d.block_cache_misses,
+            ]);
+            self.fake.submit_frame(frame)
+        }
+
+        fn set_overlay_visible(&mut self, visible: bool) -> Result<(), OpenVrError> {
+            self.fake.set_overlay_visible(visible)
+        }
+
+        fn observed_overlay_visible(&self) -> Option<bool> {
+            self.fake.observed_overlay_visible()
+        }
+    }
+
+    async fn send_motion_socket(ws: &mut MotionSocket, message: serde_json::Value) {
+        ws.send(Message::Text(message.to_string().into()))
+            .await
+            .unwrap();
+    }
+
+    struct MotionHarness {
+        owner: NativePresentationOwner<MotionSubmitter>,
+        bridge: BridgeClient,
+        ws: MotionSocket,
+        logger: OverlayLogger,
+        last_sequence: u64,
+    }
+
+    impl MotionHarness {
+        async fn new(renderer: CaptionRenderer, profile: QuietTailProfile, enabled: bool) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let manifest = controlled_manifest(listener.local_addr().unwrap());
+            let server = async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut ws = accept_async(stream).await.unwrap();
+                ws.next().await.unwrap().unwrap();
+                send_motion_socket(
+                    &mut ws,
+                    json!({"type": "snapshot", "payload": {
+                        "revision": 1,
+                        "blocks": [block("self:hydration", "self", "quiet", "", true)],
+                    }}),
+                )
+                .await;
+                ws
+            };
+            let (connected, ws) = tokio::join!(BridgeClient::connect(&manifest), server);
+            let (mut bridge, snapshot) = connected.unwrap();
+            let logger = controlled_logger(ControlledSink::new(ControlledSinkMode::Success));
+            let mut owner = NativePresentationOwner::new_with_profile(
+                snapshot,
+                renderer,
+                MotionSubmitter {
+                    caches: Vec::with_capacity(64),
+                    ..Default::default()
+                },
+                profile,
+            );
+            owner.runtime.caption_slide = enabled.then(super::CaptionSlide::default);
+            owner
+                .runtime
+                .submit_initial_frame_message_aware(
+                    owner.renderer.as_ref().unwrap(),
+                    owner.openvr.as_mut().unwrap(),
+                    &mut bridge,
+                    &logger,
+                )
+                .await
+                .unwrap();
+            assert!(owner.runtime.ready_sent());
+            Self {
+                owner,
+                bridge,
+                ws,
+                logger,
+                last_sequence: 0,
+            }
+        }
+
+        fn collect(&mut self, label: &str, inputs: usize, elapsed: Duration) -> serde_json::Value {
+            use crate::presentation::{PresentationOutcome, PresentationStage};
+            let records = self.owner.runtime.presentation_diagnostics().records();
+            let mut new = records
+                .iter()
+                .filter(|record| record.sequence > self.last_sequence);
+            if let Some(first) = new.next() {
+                assert_eq!(
+                    first.sequence,
+                    self.last_sequence + 1,
+                    "diagnostic ring lost records in {label}"
+                );
+            }
+            let records = records
+                .iter()
+                .filter(|record| record.sequence > self.last_sequence);
+            let mut frames = Vec::new();
+            let mut submits = 0;
+            let mut render_returns = 0;
+            let mut readiness_observations = 0;
+            let mut motion_submits = 0;
+            for record in records {
+                match record.stage {
+                    PresentationStage::RenderReturned => render_returns += 1,
+                    PresentationStage::ReadinessObserved => readiness_observations += 1,
+                    PresentationStage::SubmissionReturned => {
+                        assert_eq!(record.outcome, PresentationOutcome::Success);
+                        submits += 1;
+                        motion_submits += usize::from(
+                            record
+                                .logical_causes
+                                .iter()
+                                .any(|cause| cause.kind == PresentationCauseKind::CaptionMotion),
+                        );
+                    }
+                    _ => continue,
+                }
+                frames.push(record);
+            }
+            if let Some(last) = self
+                .owner
+                .runtime
+                .presentation_diagnostics()
+                .records()
+                .back()
+            {
+                self.last_sequence = last.sequence;
+            }
+            let report = json!({
+                "window": label,
+                "snapshot_inputs": inputs,
+                "elapsed_us": elapsed.as_micros() as u64,
+                "render_returns": render_returns,
+                "readiness_observations": readiness_observations,
+                "submissions": submits,
+                "motion_submissions": motion_submits,
+                "cache_counts": self.owner.openvr.as_ref().unwrap().caches,
+                "stages": frames,
+            });
+            self.owner.openvr.as_mut().unwrap().caches.clear();
+            report
+        }
+
+        async fn window(
+            &mut self,
+            label: &str,
+            inputs: &[(u64, serde_json::Value)],
+            dwell_ms: u64,
+        ) -> serde_json::Value {
+            let started = Instant::now();
+            let drive = async {
+                for (offset_ms, payload) in inputs {
+                    tokio::time::sleep_until(started + Duration::from_millis(*offset_ms)).await;
+                    send_motion_socket(
+                        &mut self.ws,
+                        json!({"type": "snapshot", "payload": payload}),
+                    )
+                    .await;
+                }
+                tokio::time::sleep_until(started + Duration::from_millis(dwell_ms)).await;
+            };
+            tokio::select! {
+                result = self.owner.run_owned_event_loop(&mut self.bridge, &self.logger) => {
+                    panic!("native owner left measurement window {label}: {result:?}");
+                }
+                _ = drive => {}
+            }
+            self.collect(label, inputs.len(), started.elapsed())
+        }
+
+        async fn shutdown(mut self) {
+            send_motion_socket(&mut self.ws, json!({"type": "shutdown"})).await;
+            let result = tokio::time::timeout(
+                Duration::from_secs(2),
+                self.owner
+                    .run_owned_event_loop(&mut self.bridge, &self.logger),
+            )
+            .await
+            .unwrap();
+            self.owner
+                .finish_run(&mut self.bridge, &self.logger, result)
+                .await
+                .unwrap();
+            assert!(self.owner.resources_released());
+            assert!(self.owner.runtime.caption_slide.is_none());
+            self.bridge.close().await.unwrap();
+            self.logger.shutdown().unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn caption_motion_owner_settles_and_keeps_compatibility_retries_separate() {
+        for profile in [QuietTailProfile::default(), QuietTailProfile::P05] {
+            let mut harness =
+                MotionHarness::new(CaptionRenderer::new_for_test().unwrap(), profile, true).await;
+            let startup = harness.collect("startup", 1, Duration::ZERO);
+            assert_eq!(startup["submissions"], 1);
+            assert_eq!(startup["motion_submissions"], 0);
+            let changed = harness
+                .window(
+                    "entered",
+                    &[(
+                        0,
+                        json!({
+                            "revision": 2,
+                            "blocks": [block("peer:first", "peer", "new caption", "원문", true)],
+                            "native_fresh_render_generations": {"peer": 1},
+                            "native_fresh_render_targets": {"peer": "peer:first"},
+                        }),
+                    )],
+                    640,
+                )
+                .await;
+            let motion = changed["motion_submissions"].as_u64().unwrap();
+            assert!((2..=11).contains(&motion), "{changed}");
+            assert_eq!(changed["render_returns"], changed["submissions"]);
+            assert_eq!(changed["readiness_observations"], changed["submissions"]);
+            let retry_audit = harness.owner.fresh_retry_audit_for_test();
+            let completed = retry_audit
+                .iter()
+                .filter(|(_, _, outcome, _, _)| *outcome == "completed")
+                .count();
+            if profile == QuietTailProfile::P05 {
+                assert!((1..=NATIVE_FRESH_RETRY_MAX_COMPLETED as usize).contains(&completed));
+            } else {
+                assert_eq!(completed, 0);
+                assert_eq!(changed["submissions"], motion);
+            }
+            assert_eq!(harness.window("idle", &[], 260).await["submissions"], 0);
+            assert_eq!(harness.owner.fresh_retry_audit_for_test(), retry_audit);
+
+            let cleared = harness.window("cleared", &[
+                (0, json!({"revision": 3, "blocks": [block("self:replace", "self", "replace", "", true)]})),
+                (50, json!({"revision": 4, "blocks": []})),
+            ], 280).await;
+            assert!(cleared["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["scene_generation"] == 4));
+            assert_eq!(
+                harness.window("clear_idle", &[], 100).await["submissions"],
+                0
+            );
+            let fresh = harness.window("fresh", &[(0, json!({
+                "revision": 5, "blocks": [block("self:fresh", "self", "fresh after clear", "", true)]
+            }))], 65).await;
+            assert!(fresh["motion_submissions"].as_u64().unwrap() >= 1);
+            harness.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn caption_motion_owner_waits_for_readiness_recovery_and_settles() {
+        let renderer = CaptionRenderer::new_for_test().unwrap();
+        renderer.set_test_readiness_terminal_outcome_on_call(3, crate::ReadinessOutcome::TimedOut);
+        let mut harness = MotionHarness::new(renderer, QuietTailProfile::default(), true).await;
+        harness.collect("startup", 1, Duration::ZERO);
+        let entered = harness
+            .window(
+                "readiness_recovery",
+                &[(
+                    0,
+                    json!({
+                        "revision": 2,
+                        "blocks": [block("self:late", "self", "Late GPU", "", true)],
+                    }),
+                )],
+                330,
+            )
+            .await;
+        let stages = entered["stages"].as_array().unwrap();
+        let delayed = stages
+            .iter()
+            .find(|stage| stage["outcome"] == "timed_out")
+            .unwrap();
+        assert_eq!(delayed["scene_generation"], 2);
+        assert!(stages.iter().all(|stage| {
+            stage["stage"] != "submission_returned"
+                || stage["render_generation"] != delayed["render_generation"]
+        }));
+        let recovered = stages
+            .iter()
+            .find(|stage| {
+                stage["stage"] == "submission_returned"
+                    && stage["sequence"].as_u64().unwrap() > delayed["sequence"].as_u64().unwrap()
+            })
+            .unwrap();
+        assert_eq!(recovered["scene_generation"], 2);
+        assert!(
+            recovered["observed_at_ms"].as_u64().unwrap()
+                >= delayed["observed_at_ms"].as_u64().unwrap() + 90
+        );
+        assert_eq!(
+            harness.window("idle_after_recovery", &[], 100).await["submissions"],
+            0
+        );
+        harness.shutdown().await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "synthetic timed Windows renderer comparison; uses a real D3D device without OpenVR"]
+    async fn windows_graphics_caption_motion_probe() {
+        let enabled = super::caption_slide::enabled_from_env();
+        let initialization = Instant::now();
+        let renderer = CaptionRenderer::new().unwrap();
+        let init = initialization.elapsed();
+        let mut harness = MotionHarness::new(renderer, QuietTailProfile::default(), enabled).await;
+        println!(
+            "MOTION_PROBE {}",
+            json!({
+                "variant": if enabled {"slide"} else {"off"},
+                "renderer_init_us": init.as_micros() as u64,
+                "retry_profile": QuietTailProfile::default().id(),
+                "handoff": "controlled_fake_openvr",
+                "cache_count_columns": ["layout_hits", "layout_misses", "line_hits", "line_misses", "block_hits", "block_misses"]
+            })
+        );
+        println!(
+            "MOTION_PROBE {}",
+            harness.collect("startup", 1, Duration::ZERO)
+        );
+        let short = block("self:short", "self", "A warm conversation.", "", true);
+        let source = |text: &str| OverlayPresentationBlock {
+            block_variant: OverlayPresentationBlockVariant::ActivePeer,
+            ..block("peer:turn", "peer", "", text, true)
+        };
+        let mut source_final = block("peer:turn", "peer", "こんにちは 세계", "", false);
+        source_final.peer_primary_is_source = true;
+        let wrapped = block(
+            "peer:turn",
+            "peer",
+            "Thanks for speaking clearly 日本語\nThe lower line stays visible 한국어",
+            "こんにちは 세계",
+            true,
+        );
+        for (label, inputs, dwell) in [
+            ("quiet", vec![], 250),
+            (
+                "short",
+                vec![(0, json!({"revision": 2, "blocks": [short]}))],
+                280,
+            ),
+            ("settled", vec![], 250),
+            (
+                "overlap_interim",
+                vec![
+                    (
+                        0,
+                        json!({"revision": 3, "blocks": [short, source("こん")], "speaker_divider": true}),
+                    ),
+                    (
+                        35,
+                        json!({"revision": 4, "blocks": [short, source("こんにちは")], "speaker_divider": true}),
+                    ),
+                    (
+                        70,
+                        json!({"revision": 5, "blocks": [short, source_final], "speaker_divider": true}),
+                    ),
+                ],
+                280,
+            ),
+            (
+                "wrapped_translation",
+                vec![(
+                    0,
+                    json!({"revision": 6, "blocks": [short, wrapped], "speaker_divider": true}),
+                )],
+                280,
+            ),
+            (
+                "supersede_clear",
+                vec![
+                    (0, json!({"revision": 7, "blocks": [short, source("old"),]})),
+                    (
+                        50,
+                        json!({"revision": 8, "blocks": [block("self:replacement", "self", "Replacement", "", true)]}),
+                    ),
+                    (90, json!({"revision": 9, "blocks": []})),
+                ],
+                280,
+            ),
+            (
+                "fresh_after_clear",
+                vec![(0, json!({"revision": 10, "blocks": [short]}))],
+                280,
+            ),
+            ("final_idle", vec![], 250),
+        ] {
+            let report = harness.window(label, &inputs, dwell).await;
+            println!("MOTION_PROBE {report}");
+            let stages = report["stages"].as_array().unwrap();
+            for (index, submission) in stages
+                .iter()
+                .enumerate()
+                .filter(|(_, stage)| stage["stage"] == "submission_returned")
+            {
+                assert!(
+                    stages[..index].iter().any(|stage| {
+                        stage["render_generation"] == submission["render_generation"]
+                            && stage["outcome"] == "ready"
+                    }),
+                    "{label}: submission without earlier producer readiness"
+                );
+            }
+            if inputs.is_empty() {
+                assert_eq!(report["submissions"], 0, "{label}");
+            } else {
+                let revision = &inputs.last().unwrap().1["revision"];
+                assert!(
+                    report["stages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|stage| stage["scene_generation"] == *revision
+                            && stage["stage"] == "submission_returned"),
+                    "{label}"
+                );
+            }
+        }
+        harness.shutdown().await;
+    }
+
     #[tokio::test]
     async fn startup_initialization_can_exceed_acceptance_budget_before_authentication() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

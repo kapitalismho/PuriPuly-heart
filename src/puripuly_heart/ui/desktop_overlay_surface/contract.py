@@ -317,6 +317,7 @@ class DesktopCaptionLine:
     promoted: bool = False
     active: bool = False
     font_scale: float = 1.0
+    is_translation: bool = False
 
 
 @dataclass(frozen=True, slots=True)

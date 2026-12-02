@@ -73,6 +73,7 @@ class OverlayPresentationBlock:
     publication_order: int | None = None
     publication_index: int | None = None
     speaker_style: SpeakerStyle | None = None
+    peer_primary_is_source: bool = False
 
     def to_dict(self) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -111,6 +112,8 @@ class OverlayPresentationBlock:
             payload["publication_index"] = self.publication_index
         if self.speaker_style is not None:
             payload["speaker_style"] = self.speaker_style
+        if self.peer_primary_is_source:
+            payload["peer_primary_is_source"] = True
         return payload
 
     @classmethod
@@ -153,6 +156,9 @@ class OverlayPresentationBlock:
             publication_order=_optional_non_negative_int_field(data, "publication_order"),
             publication_index=_optional_non_negative_int_field(data, "publication_index"),
             speaker_style=_optional_speaker_style(data),
+            peer_primary_is_source=_optional_bool_field(
+                data, "peer_primary_is_source", default=False
+            ),
         )
 
 
