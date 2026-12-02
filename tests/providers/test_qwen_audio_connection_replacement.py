@@ -285,6 +285,30 @@ class ReplacementHarness:
             await self.start(segment)
             await self.seal(segment)
 
+    async def finish_reused_turn(self, socket, segment, text):
+        previous_task_ids = set(socket.task_ids)
+        previous_pcm = socket.pcm
+        socket.auto_ready = False
+        writing = asyncio.create_task(self.start(segment))
+        try:
+            await wait_until(
+                lambda: writing.done() or len(socket.task_ids) > len(previous_task_ids)
+            )
+            assert not writing.done()
+            assert len(socket.task_ids) == len(previous_task_ids) + 1
+            task_id = socket.task_ids[-1]
+            assert task_id not in previous_task_ids
+            assert socket.pcm == previous_pcm
+            await socket.push(control(task_id, "task-started"))
+            await writing
+            await self.seal(segment)
+            assert socket.pcm == previous_pcm + segment.pcm
+            await socket.finish(text)
+        finally:
+            if not writing.done():
+                writing.cancel()
+            await asyncio.gather(writing, return_exceptions=True)
+
 
 @asynccontextmanager
 async def replacement_harness(factory):
@@ -319,27 +343,24 @@ async def test_idle_socket_pending_close_does_not_receive_a_new_task(available_r
             await env.require_texts("A")
         await old.push(ConnectionClosedError(Close(1013, "controlled idle closure"), None))
         await reached(old.close_entered)
-        writing = asyncio.create_task(env.start(fresh))
-        try:
-            if not available_reuse:
-                await checkpoint()
-                assert not writing.done()
-                assert factory.sockets == [old]
-                old.confirm_closed()
-            await writing
-            assert len(old.task_ids) == 1 and old.pcm == first.pcm
-            assert factory.sockets == [old, healthy]
-            if available_reuse:
-                assert not old.closed and healthy.pcm == second.pcm + fresh.pcm
-            else:
-                assert old.closed and healthy.pcm == fresh.pcm
-            await env.seal(fresh)
-            await healthy.finish("Fresh")
-            await env.require_texts(*(("A", "B") if available_reuse else ("A",)), "Fresh")
-        finally:
-            if not writing.done():
-                writing.cancel()
-            await asyncio.gather(writing, return_exceptions=True)
+        await env.start(fresh)
+        assert len(old.task_ids) == 1 and old.pcm == first.pcm
+        assert factory.sockets == [old, healthy]
+        assert not old.closed
+        assert healthy.pcm == (second.pcm if available_reuse else b"") + fresh.pcm
+        await env.seal(fresh)
+        await healthy.finish("Fresh")
+        texts = ("A", "B", "Fresh") if available_reuse else ("A", "Fresh")
+        await env.require_texts(*texts)
+
+        following = env.segment(len(texts) + 1)
+        await env.finish_reused_turn(healthy, following, "Next")
+        await env.require_texts(*texts, "Next")
+        assert factory.sockets == [old, healthy] and factory.peak == 2
+        assert not old.closed and not healthy.close_entered.is_set()
+        assert len(old.task_ids) == 1 and old.pcm == first.pcm
+        old.confirm_closed()
+        await wait_until(lambda: factory.live == [healthy])
 
 
 @pytest.mark.asyncio
@@ -479,7 +500,8 @@ async def test_active_and_draining_age_never_evicts_and_idle_begins_at_successfu
 
 
 @pytest.mark.asyncio
-async def test_next_same_slot_replacement_waits_for_prior_retirement_confirmation():
+@pytest.mark.parametrize("sibling_busy", [False, True])
+async def test_replacement_waits_for_prior_retirement_only_without_a_safe_sibling(sibling_busy):
     old_a = ControlledSocket(hold_close=True)
     old_b = ControlledSocket()
     current_a = ControlledSocket(hold_close=True)
@@ -491,35 +513,47 @@ async def test_next_same_slot_replacement_waits_for_prior_retirement_confirmatio
         third, fourth, fifth = [env.segment(order) for order in (3, 4, 5)]
         await env.start_pair(third, fourth)
         await current_a.finish("C")
-        await current_b.finish("D")
-        await env.require_texts("A", "B", "C", "D")
+        if sibling_busy:
+            await env.require_texts("A", "B", "C")
+        else:
+            await current_b.finish("D")
+            await env.require_texts("A", "B", "C", "D")
         await reached(old_a.close_entered)
         await wait_until(lambda: old_b.closed)
         await env.clock.advance_to(110)
         writing = asyncio.create_task(env.start(fifth))
         try:
-            await checkpoint()
-            assert not writing.done()
-            assert newest.task_ids == [] and newest.pcm == b""
-            assert factory.live == [old_a, current_a, current_b]
-            assert not current_a.close_entered.is_set()
-            old_a.confirm_closed()
+            if sibling_busy:
+                await checkpoint()
+                assert not writing.done()
+                assert newest.task_ids == [] and newest.pcm == b""
+                assert factory.live == [old_a, current_a, current_b]
+                assert not current_a.close_entered.is_set()
+                old_a.confirm_closed()
+            replaced = current_a if sibling_busy else current_b
             await wait_until(lambda: bool(newest.task_ids))
             assert not writing.done() and newest.pcm == b""
-            assert not current_a.close_entered.is_set()
+            assert not replaced.close_entered.is_set()
             await newest.push(control(newest.task_ids[0], "task-started"))
             await writing
-            await reached(current_a.close_entered)
+            await reached(replaced.close_entered)
             await env.seal(fifth)
             await newest.finish("E")
+            if sibling_busy:
+                await current_b.finish("D")
             await env.require_texts("A", "B", "C", "D", "E")
             assert old_a.pcm == first.pcm and old_b.pcm == second.pcm
             assert current_a.pcm == third.pcm and current_b.pcm == fourth.pcm
             assert newest.pcm == fifth.pcm
             assert factory.peak <= 4
             assert sum(len(socket.task_ids) for socket in factory.sockets) == 5
-            current_a.confirm_closed()
-            await wait_until(lambda: factory.live == [current_b, newest])
+            if sibling_busy:
+                current_a.confirm_closed()
+            else:
+                assert not old_a.closed and not current_a.close_entered.is_set()
+                old_a.confirm_closed()
+            other = current_b if sibling_busy else current_a
+            await wait_until(lambda: factory.live == [other, newest])
         finally:
             if not writing.done():
                 writing.cancel()
@@ -676,6 +710,13 @@ async def test_actual_temporary_websocket_closure_retries_fresh_task_before_any_
         assert len(env.events) == 1 and env.events[0].outcome == "final"
         assert not env.terminal_failures
         assert sum(len(socket.task_ids) for socket in factory.sockets) == 2
+        following = env.segment(2)
+        await env.finish_reused_turn(recovered, following, "Next")
+        await env.require_texts("Recovered", "Next")
+        assert factory.sockets == [failed, recovered] and factory.attempts == 2
+        assert not recovered.close_entered.is_set()
+        assert failed.pcm == b"" and recovered.pcm == first.pcm + following.pcm
+        assert [event.outcome for event in env.events] == ["final", "final"]
 
 
 @pytest.mark.asyncio
@@ -895,6 +936,12 @@ async def test_failed_idle_replacement_readiness_retries_before_old_transport_re
             assert old.pcm == first.pcm and other.pcm == second.pcm
             assert fresh.pcm == third.pcm
             assert env.retry_delays == [0.001] and not env.terminal_failures
+            following = env.segment(4)
+            await env.finish_reused_turn(fresh, following, "D")
+            await env.require_texts("A", "B", "C", "D")
+            assert factory.sockets == [old, other, failed, fresh] and factory.attempts == 4
+            assert not old.closed and not fresh.close_entered.is_set()
+            assert failed.pcm == b"" and fresh.pcm == third.pcm + following.pcm
             old.confirm_closed()
             await wait_until(lambda: factory.live == [other, fresh])
         finally:

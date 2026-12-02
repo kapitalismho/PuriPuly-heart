@@ -285,21 +285,26 @@ class _QwenAudioSession(STTBackendSession):
         if self._closing:
             raise QwenAudioProtocolError("Qwen Audio session is closed")
         slot = None
-        finished_at_s = None
+        reusable_finish = None
+        waits_for_release = True
         now = self.backend.monotonic_clock()
         for candidate in self._slots:
             if candidate.task is not None and not candidate.task.done.is_set():
                 continue
-            if slot is None:
-                slot = candidate
             finished = candidate.finished_at_s
             if (
                 candidate.websocket is not None
                 and finished is not None
                 and now - finished < QWEN_AUDIO_IDLE_REUSE_TIMEOUT_S
-                and (finished_at_s is None or finished > finished_at_s)
+                and (reusable_finish is None or finished > reusable_finish)
             ):
-                slot, finished_at_s = candidate, finished
+                slot, reusable_finish = candidate, finished
+            elif reusable_finish is None:
+                needs_release = (
+                    candidate.websocket is not None and candidate.close_task is not None
+                ) or candidate.number in self._retiring_slots
+                if slot is None or (waits_for_release and not needs_release):
+                    slot, waits_for_release = candidate, needs_release
         if slot is None:
             raise QwenAudioProtocolError("Qwen Audio turn capacity exceeded")
         previous = slot.task
@@ -389,6 +394,7 @@ class _QwenAudioSession(STTBackendSession):
                     except TypeError:
                         connection = factory(self.backend.endpoint, headers=headers)
                     slot.websocket = await connection
+                    slot.close_task = None
                     if self._aborted:
                         await self._close_slot(slot)
                         raise QwenAudioProtocolError("Qwen Audio admission revoked")

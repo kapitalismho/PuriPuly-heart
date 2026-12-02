@@ -239,7 +239,9 @@ async def test_busy_first_slot_does_not_delay_available_second_socket(channel):
         completed_id = reusable.task_ids[0]
         await reusable.push(native(completed_id, text="Second"))
         await reusable.push(control(completed_id, "task-finished"))
-        await wait_until(lambda: any(isinstance(event, STTProviderTurnTerminal) for event in events))
+        await wait_until(
+            lambda: any(isinstance(event, STTProviderTurnTerminal) for event in events)
+        )
 
         await session.begin_turn(third)
         await send(session, third, start=16000)
@@ -261,7 +263,11 @@ async def test_busy_first_slot_does_not_delay_available_second_socket(channel):
             for event in events
             if isinstance(event, STTProviderTurnTerminal)
         }
-        assert finals == {first.identity: "First", second.identity: "Second", third.identity: "Third"}
+        assert finals == {
+            first.identity: "First",
+            second.identity: "Second",
+            third.identity: "Third",
+        }
         assert all(event.text != "Retired" for event in events)
     finally:
         await session.close()

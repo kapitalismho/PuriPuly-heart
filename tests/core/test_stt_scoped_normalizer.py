@@ -47,7 +47,9 @@ def test_appended_words_preserve_speaker_timing_whitespace_and_contribution_iden
     normalizer = STTScopedTurnNormalizer(_IDENTITY)
     ledger = STTContributionConsumptionLedger()
     first = FinalSpeakerRun("\t世界", "A", "scope-a", 10, 20, False, "soniox", "identified")
-    second = FinalSpeakerRun(" café", second_speaker, "scope-a", 18, 35, True, "soniox", "identified")
+    second = FinalSpeakerRun(
+        " café", second_speaker, "scope-a", 18, 35, True, "soniox", "identified"
+    )
     results = [
         normalizer.apply_update(_append(1, first, "ja")),
         normalizer.apply_update(
@@ -79,7 +81,9 @@ def test_appended_words_preserve_speaker_timing_whitespace_and_contribution_iden
     spaced = normalizer.apply_update(_append(3, gap, "fr"))
     assert spaced is not None and spaced.text == "世界 café"
     assert spaced.contribution is None and spaced.final_speaker_runs == expected
-    tail = replace(second, text=" 안녕", session_scope="scope-b", source_start_ms=46, source_end_ms=60)
+    tail = replace(
+        second, text=" 안녕", session_scope="scope-b", source_start_ms=46, source_end_ms=60
+    )
     extended = normalizer.apply_update(_append(4, tail, "ko"))
     assert extended is not None
     assert extended.final_speaker_runs == (
@@ -107,7 +111,10 @@ def test_appended_words_preserve_speaker_timing_whitespace_and_contribution_iden
         replace(rewritten, text=rewritten.text + "!", source_end_ms=63),
     )
     terminal = normalizer.apply_terminal(STTProviderTurnTerminal(_IDENTITY, "final"))
-    assert (terminal.text, terminal.final_speaker_runs) == (appended.text, appended.final_speaker_runs)
+    assert (terminal.text, terminal.final_speaker_runs) == (
+        appended.text,
+        appended.final_speaker_runs,
+    )
     assert ledger.consume(terminal) == " fin!"
     assert ledger.consume(terminal) == ""
 
@@ -129,6 +136,39 @@ def test_multibyte_append_measures_exact_raw_and_normalized_metadata_budget() ->
     assert terminal.text == exact.text
     assert terminal.final_language_runs == (FinalLanguageRun(exact.text, language),)
     assert terminal.final_speaker_runs == (replace(first, text=exact.text),)
+
+
+def test_replacement_then_different_keys_obeys_exact_byte_budget() -> None:
+    normalizer = STTScopedTurnNormalizer(_IDENTITY)
+    initial = FinalSpeakerRun("x", "A", "old", source="soniox", attribution_state="identified")
+    replacement = replace(initial, text="x" + "é" * 104_852, speaker_id="話", session_scope="室")
+    suffix = replace(initial, text="語", speaker_id="B", session_scope="部")
+    full_text = replacement.text + suffix.text
+    size = 5 * len(full_text.encode("utf-8")) + 2 * len("日本話室enB部".encode("utf-8"))
+    assert size == STTScopedTurnNormalizer.MAX_ASSEMBLY_BYTES
+
+    normalizer.apply_update(_append(1, initial, "fr"))
+    rewritten = normalizer.apply_update(
+        replace(_append(2, replacement, "日本"), assembly="replace")
+    )
+    assert rewritten is not None and rewritten.final_speaker_runs == (replacement,)
+
+    oversized = replace(suffix, session_scope="部!")
+    with pytest.raises(STTNormalizationError, match="provider_result_too_large"):
+        normalizer.apply_update(_append(3, oversized, "en"))
+    assert normalizer.stable_text == replacement.text
+
+    exact = normalizer.apply_update(_append(4, suffix, "en"))
+    assert exact is not None and exact.text == full_text
+    assert exact.final_speaker_runs == (replacement, suffix)
+    assert exact.final_language_runs == (
+        FinalLanguageRun(replacement.text, "日本"),
+        FinalLanguageRun(suffix.text, "en"),
+    )
+    terminal = normalizer.apply_terminal(STTProviderTurnTerminal(_IDENTITY, "final"))
+    assert terminal.text == full_text
+    assert terminal.final_language_runs == exact.final_language_runs
+    assert terminal.final_speaker_runs == exact.final_speaker_runs
 
 
 def test_speaker_run_limit_and_malformed_append_keep_text_without_false_attribution() -> None:

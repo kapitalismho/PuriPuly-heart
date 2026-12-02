@@ -1978,9 +1978,11 @@ async def test_peer_dispatch_expires_oldest_wholly_unsent_segment_on_overflow(
             (receipt.identity.segment_order, receipt.outcome, receipt.failure_reason)
             for receipt in ledger.terminal_receipts
         ] == [
-            (order, "expired", "overload")
-            if order == 2
-            else (order, "failed", "provider_drain_without_scoped_terminal")
+            (
+                (order, "expired", "overload")
+                if order == 2
+                else (order, "failed", "provider_drain_without_scoped_terminal")
+            )
             for order in range(1, 11)
         ]
         assert (
@@ -2093,6 +2095,102 @@ async def test_peer_dispatch_expires_wholly_unsent_segment_after_seal_age_timer(
     assert int(fields["sealed_wait_ms"]) >= int(fields["ttl_ms"])
     assert int(fields["sealed_wait_ms"]) <= int((observed_at - started_at) * 1000)
     await owner.close()
+
+
+@pytest.mark.asyncio
+async def test_peer_dispatch_expires_younger_sealed_segment_after_oldest_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from puripuly_heart.core.audio.ownership import CaptureStreamInput
+    from tests.core.test_stt_scoped_engine import span
+
+    release = asyncio.Event()
+    delivered: list[tuple[type, int]] = []
+    raw_delivered: list[CaptureStreamInput] = []
+
+    class SlowSink(FakeVadSink):
+        async def handle_owned_vad_event(self, event: OwnedVadEvent) -> None:
+            delivered.append((type(event.event), event.segment.identity.segment_order))
+            if isinstance(event.event, SpeechStart):
+                await release.wait()
+
+        async def handle_stream_input(self, event: OwnedStreamInput) -> None:
+            raw_delivered.append(event.event)
+
+    owner, *_ = make_owner(sink=SlowSink())
+    guarded = None
+    try:
+        await owner.apply_intent(make_config(provider_id="gemini_transcribe"), enabled=True)
+        guarded = owner.guard_vad_sink()
+        guarded.provider_ingress_ready.clear()
+        ledger = owner.segment_ledger
+        assert ledger is not None
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        ttl = guarded._SEALED_SEGMENT_TTL_S
+        pcm = np.ones(8, dtype=np.float32)
+        empty = np.empty(0, dtype=np.float32)
+
+        async def enqueue_sealed(order: int) -> None:
+            segment_id = uuid4()
+            start = SpeechStart(
+                segment_id,
+                pre_roll=empty,
+                chunk=pcm,
+                chunk_capture=(span(order, (order - 1) * 8, order * 8),),
+            )
+            for event in (start, SpeechEnd(segment_id)):
+                await guarded.handle_owned_vad_event(
+                    ledger.observe_vad_event(event, now_monotonic_s=now)
+                )
+
+        async def advance_through_due_timers(when: float) -> None:
+            nonlocal now
+            now = when
+            checkpoint = loop.create_future()
+            loop.call_at(when, checkpoint.set_result, None)
+            await checkpoint
+
+        with monkeypatch.context() as clock_patch:
+            clock_patch.setattr(loop, "time", lambda: now)
+            await enqueue_sealed(1)
+            oldest_due = now + ttl
+            await advance_through_due_timers(now + ttl / 2)
+            await enqueue_sealed(2)
+            younger_due = now + ttl
+            raw = CaptureStreamInput(pcm, (span(3, 16, 24),))
+            await guarded.handle_stream_input(raw)
+            assert guarded._queued_pcm_samples == pcm.size * 3
+
+            guarded.provider_ingress_ready.set()
+            await advance_through_due_timers(now)
+            assert delivered == [(SpeechStart, 1)]
+
+            await advance_through_due_timers(oldest_due + 0.25)
+            assert ledger.terminal_receipts == ()
+            await advance_through_due_timers(younger_due - 0.25)
+            assert ledger.terminal_receipts == ()
+
+            await advance_through_due_timers(younger_due + 0.25)
+            assert [
+                (receipt.identity.segment_order, receipt.outcome, receipt.failure_reason)
+                for receipt in ledger.terminal_receipts
+            ] == [(2, "expired", "expired_before_recognition")]
+            assert guarded._queued_pcm_samples == pcm.size * 2
+            assert guarded.retention_budget.used_bytes == pcm.nbytes
+
+        release.set()
+        await asyncio.wait_for(guarded.finish(), timeout=1.0)
+        assert delivered == [(SpeechStart, 1), (SpeechEnd, 1)]
+        assert raw_delivered == [raw]
+        assert guarded._queued_pcm_samples == 0
+        assert guarded.retention_budget.used_bytes == 0
+        assert guarded.retention_budget.used_sample_equivalents == 0
+    finally:
+        release.set()
+        if guarded is not None:
+            await guarded.abort()
+        await owner.close()
 
 
 @pytest.mark.asyncio
