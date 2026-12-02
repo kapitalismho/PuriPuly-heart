@@ -171,24 +171,19 @@ class STTProviderEventBuffer:
                 return
 
     def _remove_matching_provisional_snapshots(self, incoming: STTProviderTurnUpdate) -> None:
-        self._events = deque(
-            event
-            for event in self._events
-            if not (_is_provisional_snapshot(event) and event.identity == incoming.identity)
-        )
-        self._recognition_bytes = sum(_recognition_bytes(event) for event in self._events)
+        for _ in range(len(self._events)):
+            event = self._events.popleft()
+            if _is_provisional_snapshot(event) and event.identity == incoming.identity:
+                self._recognition_bytes -= _recognition_bytes(event)
+            else:
+                self._events.append(event)
 
     def _discard_provisional_snapshots_until_room(self) -> None:
-        retained: deque[STTProviderTurnEvent] = deque()
-        removed = False
-        while self._events:
-            event = self._events.popleft()
-            if not removed and _is_provisional_snapshot(event):
-                removed = True
-                continue
-            retained.append(event)
-        self._events = retained
-        self._recognition_bytes = sum(_recognition_bytes(event) for event in self._events)
+        for index, event in enumerate(self._events):
+            if _is_provisional_snapshot(event):
+                del self._events[index]
+                self._recognition_bytes -= _recognition_bytes(event)
+                return
 
     def _fail_scoped_turn(
         self,

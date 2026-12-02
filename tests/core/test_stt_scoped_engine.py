@@ -63,7 +63,7 @@ from puripuly_heart.domain.recognition import RecognitionStreamIdentity, Recogni
 from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
 from puripuly_heart.providers.stt.elevenlabs_scribe import ElevenLabsScribeSTTBackend
 from puripuly_heart.providers.stt.soniox import SonioxRealtimeSTTBackend
-from tests.helpers.scoped_provider_sessions import _deepgram_result
+from tests.helpers.scoped_provider_sessions import _deepgram_result, _request
 
 
 @dataclass(slots=True)
@@ -745,6 +745,47 @@ def test_event_buffer_coalesces_provisional_and_fails_stable_overflow() -> None:
     assert isinstance(failed, STTProviderTurnTerminal)
     assert failed.failure_reason == "provider_event_buffer_overflow"
     assert failed.epoch_disposition == "retire"
+
+
+@pytest.mark.parametrize("replace_matching", [True, False], ids=["coalesce", "evict-oldest"])
+async def test_provisional_removal_preserves_fifo_and_exact_byte_capacity(replace_matching):
+    turn, other, finished = (_request("deepgram", i).identity for i in range(3))
+    buffer = STTProviderEventBuffer(max_events=5)
+    old = STTProviderTurnUpdate(
+        turn,
+        1,
+        "provisional",
+        "replace",
+        "이전",
+        provenance=STTNativeProvenance(native_item_id="구"),
+    )
+    final = STTProviderTurnTerminal(finished, "final", "끝", text_authority="authoritative")
+    unrelated = STTProviderTurnUpdate(other, 1, "provisional", "replace", "별도")
+    later = replace(old, sequence=2, text="수정")
+    stable = STTProviderTurnUpdate(turn, 3, "stable", "append", "확정")
+    for event in (old, final, unrelated, later, stable):
+        assert buffer.put(event, preserve_observations=True)
+    assert buffer.depth == 5
+
+    if replace_matching:
+        incoming = STTProviderTurnUpdate(turn, 4, "provisional", "replace", "말")
+        survivors = [final, unrelated, stable]
+    else:
+        incoming = STTProviderTurnUpdate(turn, 4, "stable", "append", "말")
+        survivors = [final, unrelated, later, stable]
+    assert buffer.put(incoming)
+    assert buffer.depth == len(survivors) + 1
+    assert [await buffer.get() for _ in survivors] == survivors
+
+    remaining = buffer.MAX_RECOGNITION_BYTES - len(incoming.text.encode("utf-8"))
+    filler = STTProviderTurnUpdate(other, 2, "stable", "append", "x" * remaining)
+    assert buffer.put(filler)
+    assert not buffer.put(STTProviderTurnUpdate(turn, 5, "provisional", "replace", "!"))
+    assert buffer.depth == 2
+    assert await buffer.get() == filler
+    assert await buffer.get() == STTProviderEpochEnded(
+        turn.provider_epoch_id, orderly=False, reason="provider_event_buffer_overflow"
+    )
 
 
 def test_independent_final_byte_pressure_is_explicit_and_releases_on_consumption() -> None:
