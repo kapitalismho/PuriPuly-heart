@@ -235,7 +235,7 @@ write-ini-file	4.0.1	pnpm	bundle path	5.0.0	exact verified	MIT	-	keep	No indepen
 write-json-file	4.3.0	pnpm	bundle path	7.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/write-json-file/4.3.0
 write-yaml-file	5.0.0	pnpm	bundle path	6.0.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/write-yaml-file/5.0.0
 ws	8.21.0	miniflare,wrangler	bundle path	8.23.1	exact verified	MIT	GHSA-37g9-w4hg-h9qr	evaluate patched parent JS-03	Embedded; lock override cannot replace it; prioritize known parent remedies	https://registry.npmjs.org/ws/8.21.0
-ws	8.22.0	vite	bundle path	8.23.1	exact verified	MIT	GHSA-37g9-w4hg-h9qr	evaluate patched parent JS-10	Embedded; lock override cannot replace it; prioritize known parent remedies	https://registry.npmjs.org/ws/8.22.0
+ws	8.22.0	vite	bundle path	8.23.1	exact verified	MIT	GHSA-37g9-w4hg-h9qr	upgrade parent JS-10	Vite 8.4.1 embeds 8.23.1; separate from JS-02 Miniflare override and retained Wrangler embedded copy	https://registry.npmjs.org/ws/8.22.0
 wsl-utils	0.1.0	vite	bundle path	1.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/wsl-utils/0.1.0
 wsl-utils	0.3.1	wrangler	bundle path	1.0.1	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/wsl-utils/0.3.1
 xxhash-wasm	1.0.1	wrangler	bundle path	1.1.0	exact verified	MIT	-	keep	No independent selection; update through owning tool only	https://registry.npmjs.org/xxhash-wasm/1.0.1
