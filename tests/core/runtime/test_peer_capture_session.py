@@ -2605,7 +2605,6 @@ async def test_canonical_delivery_boundaries_survive_production_write_timeout_an
         context_samples=0,
         segment_ids=set(),
         segment_orders=set(),
-        oldest_waiting_age_s=0.0,
     )
 
     async def observed_audio_loop(**kwargs) -> None:
@@ -2626,15 +2625,6 @@ async def test_canonical_delivery_boundaries_survive_production_write_timeout_an
                     pressure_observation.segment_orders = {
                         item.segment_order for item in queued if item.segment_order
                     }
-                sealed_entries = [item for item in queued if item.sealed_at_dispatch_s is not None]
-                if sealed_entries:
-                    age = asyncio.get_running_loop().time() - min(
-                        item.sealed_at_dispatch_s for item in sealed_entries
-                    )
-                    pressure_observation.oldest_waiting_age_s = max(
-                        pressure_observation.oldest_waiting_age_s,
-                        age,
-                    )
                 await asyncio.sleep(0.001)
 
         sampler = asyncio.create_task(sample_pressure())
@@ -2642,7 +2632,9 @@ async def test_canonical_delivery_boundaries_survive_production_write_timeout_an
             await run_audio_vad_loop(**kwargs)
         finally:
             sampler.cancel()
-            await asyncio.gather(sampler, return_exceptions=True)
+            (result,) = await asyncio.gather(sampler, return_exceptions=True)
+            if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
+                raise result
 
     peer_source = PressureSource()
     probabilities = [0.9] * (180 + 10) + [0.0] * 30
@@ -2712,15 +2704,17 @@ async def test_canonical_delivery_boundaries_survive_production_write_timeout_an
 
         guarded = guarded_sinks[0]
         queued = tuple(guarded._queue)
-        sealed_entries = [item for item in queued if item.sealed_at_dispatch_s is not None]
-        current_oldest_waiting_age_s = asyncio.get_running_loop().time() - min(
-            item.sealed_at_dispatch_s for item in sealed_entries
-        )
+        queued_end = queued[-1].event
+        assert isinstance(queued_end, OwnedVadEvent)
+        assert isinstance(queued_end.event, SpeechEnd)
+        assert queued_end.segment.identity == segment.identity
+        assert queued_end.segment.sealed_at_monotonic_s == fired_at
+        assert not ledger.terminal_receipts
+        assert "seal_written" not in sessions[0].progress
         assert pressure_observation.high_water == 179
         assert pressure_observation.pcm_samples == 180 * 512
         assert pressure_observation.content_samples == 180 * 512
         assert pressure_observation.context_samples == 0
-        assert current_oldest_waiting_age_s >= 0
         assert pressure_observation.segment_ids == {segment.identity.segment_id}
         assert pressure_observation.segment_orders == {segment.identity.segment_order}
         assert {item.segment_id for item in queued if item.segment_id} == {
