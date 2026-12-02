@@ -23,7 +23,7 @@ Runtime/bundled notice-sensitive components:
 - dart-bridge 1.11.0: MIT. The unmodified upstream license is packaged under puripuly_heart\data\licenses\DART-BRIDGE-1.11.0-LICENSE.txt. Source: https://github.com/flet-dev/dart-bridge/tree/v1.11.0 .
 - flutter_smooth_wheel_scroll 0.1.7: MIT, Copyright (c) 2026 Ki Hyun Park. The Windows client uses this library through PuriPuly's scroll extension. Flutter's dependency notices include the license. Source: https://pub.dev/packages/flutter_smooth_wheel_scroll/versions/0.1.7 .
 - soxr / libsoxr: LGPL-2.1-or-later. Windows releases include the LGPL compliance bundle described below. The source-tree license text is `src/puripuly_heart/data/licenses/COPYING.LGPL-2.1.txt`; installed releases stage it under the soxr compliance bundle.
-- python-zeroconf 0.150.0 and its Windows native extension modules: LGPL-2.1-or-later. The exact PyPI source distribution is included in the installed LGPL source bundle described below.
+- python-zeroconf 0.154.0 and its Windows native extension modules: LGPL-2.1-or-later. The exact PyPI source distribution is included in the installed LGPL source bundle described below.
 - certifi: MPL-2.0.
 - NumPy and SciPy binary wheels bundle OpenBLAS, LAPACK, and compiler runtime notices. NumPy carries its wheel-provided notices in the packaged distribution; SciPy's wheel-provided license bundle is included under `puripuly_heart\data\licenses\SCIPY-1.18.0-LICENSE.txt`.
 - CPython 3.14.10: the official distribution LICENSE.txt is packaged under `puripuly_heart\data\licenses\PYTHON-3.14.10-LICENSE.txt`.
@@ -46,8 +46,9 @@ Broker runtime direct dependency:
 Native photo image processing
 
 The native photo process uses the Rust ort/ort-sys 2.0.0-rc.10 bindings
-(MIT OR Apache-2.0) to load ONNX Runtime dynamically. ONNX Runtime is MIT:
-https://github.com/microsoft/onnxruntime/blob/v1.22.0/LICENSE .
+(MIT OR Apache-2.0) to load the ONNX Runtime 1.32.0 DLL dynamically. The
+runtime's MIT license is included at onnxruntime\LICENSE in the packaged
+Python distribution: https://pypi.org/project/onnxruntime/1.32.0/ .
 The photo implementation does not link or distribute OpenCV.
 
 Windows Setup downloads the MobileNetV4 text-segmentation ONNX conversion.
@@ -184,14 +185,20 @@ Windows releases contain the pinned llama.cpp server runtime required for manage
 ----
 
 transcribe.cpp CPU and Vulkan ASR runtime
-Source: https://github.com/handy-computer/transcribe.cpp/tree/8facde6fcd8fb9caa585a5788ab450df6e8ec7db
-Rust bindings and native source version: 0.4.1
+Source: https://github.com/handy-computer/transcribe.cpp/tree/af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982
+Rust bindings and native source version: 0.5.2
 License: MIT
 
 The authenticated native ASR worker bundles matching transcribe.cpp and ggml
 dynamic backends. CPU channels use independent workers; GPU channels share one
 resident Model. Model weights are downloaded separately and retain the model
 licenses below, independently of the runtime's MIT license.
+
+The upstream transcribe.cpp, ggml, miniz and embedded Silero source licenses
+are packaged under puripuly_heart/data/licenses/ as TRANSCRIBE-CPP-0.5.2-LICENSE.txt,
+TRANSCRIBE-CPP-GGML-LICENSE.txt, TRANSCRIBE-CPP-MINIZ-LICENSE.txt and
+TRANSCRIBE-CPP-SILERO-VAD-LICENSE.txt. The engine's Silero source is separate
+from the application's Silero VAD ONNX model.
 
 Modifications: PuriPuly applies a build-time Fun-ASR prompt overlay that maps
 validated ISO language codes to the checkpoint's documented Chinese language
@@ -295,8 +302,8 @@ F32 GGUF and then Q8_0 using transcribe.cpp converter revision
 metadata patch. This is format conversion and weight quantization, not
 additional training. The original multilingual vocabulary and CTC blank token
 are preserved. This is not an official IBM release. PuriPuly downloads the
-selected export unchanged and uses its existing transcribe.cpp runtime pin
-8facde6fcd8fb9caa585a5788ab450df6e8ec7db, independently of the converter pin.
+selected export unchanged. The transcribe.cpp runtime is versioned separately
+from the converter.
 
 ----
 
@@ -411,15 +418,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----
 
-Silero VAD (v6.2.1)
-Source: https://github.com/snakers4/silero-vad
+Silero VAD (v6.3)
+Source: https://github.com/snakers4/silero-vad/tree/63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01
 License: MIT
 
 This application bundles the Silero VAD ONNX model file for offline Voice Activity Detection.
 
 Bundled artifact: silero_vad.onnx
-- size: 2,327,524 bytes
-- sha256: 1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3
+- size: 2,204,103 bytes
+- sha256: f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31
 
 The bundled artifact identity is also pinned in
 src/puripuly_heart/core/vad/bundled.py (SILERO_VAD_RESOURCE_SHA256) and
@@ -503,15 +510,15 @@ NOTICE, and AUTHORS payloads at the original `.dist-info` paths:
 - psutil 7.2.2.
 - PyAudioWPatch 0.2.12.8.
 - PyYAML 6.0.3.
-- sherpa-onnx 1.13.8 and sherpa-onnx-core 1.13.8. The core wheel contains no
+- sherpa-onnx 2.0.3 and sherpa-onnx-core 2.0.3. The core wheel contains no
   license-file member; both same-version wheels are from the sherpa-onnx
   project, and the complete LICENSE supplied by the sherpa-onnx wheel is
   retained together with both distributions' metadata.
 - sounddevice 0.5.5.
 
-- python-zeroconf 0.150.0.
+- python-zeroconf 0.154.0.
 
-ONNX Runtime 1.28.0 supplies its license payloads in the package directory
+ONNX Runtime 1.32.0 supplies its license payloads in the package directory
 rather than `.dist-info`. Packaging therefore also retains
 `onnxruntime\LICENSE` and `onnxruntime\ThirdPartyNotices.txt`.
 
@@ -541,7 +548,7 @@ PuriPulyHeart-soxr-third-party-source-bundle.zip source bundle.
 The bundled source bundle provides the pristine python-soxr 1.1.0 and libsoxr
 0.1.3 source archives used to build the packaged soxr.dll runtime pair. It also
 contains the applied python-soxr build patch, the exact build-tool versions and
-arguments, and the pristine python-zeroconf 0.150.0 source distribution
+arguments, and the pristine python-zeroconf 0.154.0 source distribution
 supplied as corresponding source for the redistributed upstream wheel binaries.
 The manifest records every source URL and SHA-256 so recipients can verify the
 preserved upstream bytes and reconstruct the modified python-soxr source tree.
@@ -549,13 +556,13 @@ preserved upstream bytes and reconstruct the modified python-soxr source tree.
 ----
 
 python-zeroconf
-Source: https://files.pythonhosted.org/packages/09/ea/34bb185645ecaa18d34e5883bffea71aa9bffbbb994634884e8b2f3ad0c4/zeroconf-0.150.0.tar.gz
-Source SHA-256: a5fe7feab1de6ef5e541e0a3d07e534fd91629b813fc27281593584100f63164
+Source: https://files.pythonhosted.org/packages/d6/dd/b1eb6a87dc0376289fb78c13231c4702797da49dd0da062c5d46a4cff865/zeroconf-0.154.0.tar.gz
+Source SHA-256: 830315497af9bbd75924c2218cd3b64f0bde0e808ee316aabb5d9288836c0c43
 Upstream repository: https://github.com/python-zeroconf/python-zeroconf
-Upstream tag: 0.150.0
-Upstream commit: 4f3fa73c504f7dc10d9f3ad5846b5db4805928cd
+Upstream tag: 0.154.0
+Upstream commit: a8ed0a8b6fac3d0acd7aa037985a74e7a2d816ef
 License: LGPL-2.1-or-later
-Bundled runtime: zeroconf 0.150.0 Python package and Windows native extension modules
+Bundled runtime: zeroconf 0.154.0 Python package and Windows native extension modules
 Corresponding source: PuriPulyHeart-soxr-third-party-source-bundle.zip
 
 The release consumes the ordinary CPython 3.14 Windows wheel pinned in uv.lock. The

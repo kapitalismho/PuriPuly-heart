@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import tomllib
 import zipfile
 from pathlib import Path
 from typing import Sequence
@@ -15,14 +17,18 @@ PACKAGED_LICENSE_PATHS = (
     "puripuly_heart/data/licenses/GRANITE-SPEECH-5.0-NOTICE.txt",
     "puripuly_heart/data/licenses/GIGAAM-V3-LICENSE.txt",
     "puripuly_heart/data/licenses/GIGAAM-V3-NOTICE.txt",
+    "puripuly_heart/data/licenses/TRANSCRIBE-CPP-0.5.2-LICENSE.txt",
+    "puripuly_heart/data/licenses/TRANSCRIBE-CPP-GGML-LICENSE.txt",
+    "puripuly_heart/data/licenses/TRANSCRIBE-CPP-MINIZ-LICENSE.txt",
+    "puripuly_heart/data/licenses/TRANSCRIBE-CPP-SILERO-VAD-LICENSE.txt",
     "scipy/_lib/_uarray/LICENSE",
     "scipy/fft/_duccfft/LICENSE.md",
     "scipy/integrate/LICENSE_DOP",
     "scipy/spatial/qhull_src/COPYING_QHULL.txt",
-    "zeroconf-0.150.0.dist-info/licenses/COPYING",
+    "zeroconf-0.154.0.dist-info/licenses/COPYING",
     "onnxruntime/LICENSE",
     "onnxruntime/ThirdPartyNotices.txt",
-    "sherpa_onnx-1.13.8.dist-info/licenses/LICENSE",
+    "sherpa_onnx-2.0.3.dist-info/licenses/LICENSE",
     "sounddevice-0.5.5.dist-info/licenses/LICENSE",
     "charset_normalizer-3.4.4.dist-info/licenses/LICENSE",
     "cffi-2.0.0.dist-info/licenses/AUTHORS",
@@ -179,6 +185,35 @@ def verify_packaged_license_payloads(
     return verified
 
 
+def _verify_zeroconf_source(
+    root: Path, archive: zipfile.ZipFile, bundle_manifest: dict[str, object], sources: list[dict]
+) -> None:
+    with (root / "uv.lock").open("rb") as lock:
+        package = next(
+            (p for p in tomllib.load(lock)["package"] if p["name"] == "zeroconf"), None
+        )
+    if package is None or "sdist" not in package:
+        raise RuntimeError("uv.lock is missing the zeroconf source distribution")
+
+    version = package["version"]
+    filename = f"zeroconf-{version}.tar.gz"
+    sdist = package["sdist"]
+    expected_sha256 = sdist["hash"].removeprefix("sha256:")
+    candidates = [source for source in sources if source.get("name") == "python-zeroconf"]
+    if (
+        bundle_manifest.get("zeroconf_version") != version
+        or len(candidates) != 1
+        or candidates[0]["filename"] != filename
+        or candidates[0].get("url") != sdist["url"]
+        or candidates[0].get("sha256") != expected_sha256
+    ):
+        raise RuntimeError(f"soxr source bundle does not identify locked zeroconf source: {filename}")
+    with archive.open(filename) as stream:
+        actual_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+    if actual_sha256 != expected_sha256:
+        raise RuntimeError(f"soxr source bundle zeroconf SHA-256 mismatch: {filename}")
+
+
 def verify_soxr_packaging(
     package_dir: Path,
     repo_root: Path,
@@ -250,6 +285,7 @@ def verify_soxr_packaging(
                         f"soxr third-party source bundle is missing modification: {name}"
                     )
             validated_sources.append({"filename": filename})
+        _verify_zeroconf_source(root, archive, bundle_manifest, sources)
     packaged_license = compliance_dir / SOXR_LICENSE_FILENAME
     if not packaged_license.is_file():
         raise RuntimeError(f"packaged soxr LGPL license text not found: {packaged_license}")

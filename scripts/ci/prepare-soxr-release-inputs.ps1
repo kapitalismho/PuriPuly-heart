@@ -15,8 +15,6 @@ $SoxrVersion = "1.1.0"
 $LibsoxrVersion = "0.1.3"
 $SoxrSdistUrl = "https://files.pythonhosted.org/packages/ed/11/27cebce4a108f77afea7c80545115536b45e3f11ebfb914f638fdd9ba847/soxr-1.1.0.tar.gz"
 $LibsoxrSourceUrl = "https://sourceforge.net/projects/soxr/files/soxr-0.1.3-Source.tar.xz/download"
-$ZeroconfVersion = "0.150.0"
-$ZeroconfSdistUrl = "https://files.pythonhosted.org/packages/09/ea/34bb185645ecaa18d34e5883bffea71aa9bffbbb994634884e8b2f3ad0c4/zeroconf-0.150.0.tar.gz"
 $SoxrBuildPatchName = "python-soxr-1.1.0-release-input.patch"
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     $ReleaseInputsRoot = Join-Path $PWD "build/soxr-release-inputs"
@@ -163,9 +161,25 @@ $uvLock = Get-Content -Path (Join-Path $PWD "uv.lock") -Raw -Encoding utf8
 if ($uvLock -notmatch '(?ms)\[\[package\]\]\s+name = "soxr"\s+version = "1\.1\.0"') {
     throw "uv.lock no longer pins soxr 1.1.0"
 }
-if ($uvLock -notmatch '(?ms)\[\[package\]\]\s+name = "zeroconf"\s+version = "0\.150\.0"') {
-    throw "uv.lock no longer pins zeroconf 0.150.0"
+$readZeroconfLockEntry = @'
+import json
+import sys
+import tomllib
+from pathlib import Path
+
+lock = tomllib.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+package = next(p for p in lock["package"] if p["name"] == "zeroconf")
+sdist = package["sdist"]
+print(json.dumps({"version": package["version"], "url": sdist["url"], "hash": sdist["hash"]}))
+'@
+$zeroconfLockEntry = & $pythonCommand -I -c $readZeroconfLockEntry (Join-Path $PWD "uv.lock")
+if ($LASTEXITCODE -ne 0) {
+    throw "Could not read the locked zeroconf source distribution"
 }
+$zeroconfSource = $zeroconfLockEntry | ConvertFrom-Json
+$ZeroconfVersion = $zeroconfSource.version
+$ZeroconfSdistUrl = $zeroconfSource.url
+$ZeroconfSdistSha256 = $zeroconfSource.hash -creplace '^sha256:', ''
 
 
 $downloadsDir = Join-Path $ReleaseInputsRoot "downloads"
@@ -202,6 +216,10 @@ Write-Host "Downloading python-soxr source distribution..."
 Invoke-WebRequest -Uri $SoxrSdistUrl -OutFile $soxrSdistPath
 Write-Host "Downloading python-zeroconf source distribution..."
 Invoke-WebRequest -Uri $ZeroconfSdistUrl -OutFile $zeroconfSdistPath
+$actualZeroconfSdistSha256 = (Get-FileHash -LiteralPath $zeroconfSdistPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actualZeroconfSdistSha256 -cne $ZeroconfSdistSha256) {
+    throw "Locked zeroconf source SHA-256 mismatch: expected $ZeroconfSdistSha256, got $actualZeroconfSdistSha256"
+}
 
 
 Write-Host "Extracting python-soxr source distribution..."
@@ -475,6 +493,7 @@ $sourceBundleManifest = [ordered]@{
             name = "python-soxr"
             filename = [System.IO.Path]::GetFileName($soxrSdistPath)
             url = $SoxrSdistUrl
+            sha256 = (Get-FileHash -LiteralPath $soxrSdistPath -Algorithm SHA256).Hash.ToLowerInvariant()
             license = "LGPL-2.1-or-later"
             modifications = @($SoxrBuildPatchName)
         },
@@ -483,12 +502,14 @@ $sourceBundleManifest = [ordered]@{
             filename = [System.IO.Path]::GetFileName($libsoxrSourcePath)
             url = $LibsoxrSourceUrl
             license = "LGPL-2.1-or-later"
+            sha256 = (Get-FileHash -LiteralPath $libsoxrSourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
             modifications = @()
         },
         [ordered]@{
             name = "python-zeroconf"
             filename = [System.IO.Path]::GetFileName($zeroconfSdistPath)
             url = $ZeroconfSdistUrl
+            sha256 = $ZeroconfSdistSha256
             license = "LGPL-2.1-or-later"
             modifications = @()
         }

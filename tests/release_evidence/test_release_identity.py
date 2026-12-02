@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from pathlib import Path
@@ -33,22 +34,41 @@ def _write_soxr_fixture(repo: Path, package: Path) -> None:
     inputs = repo / "build" / "soxr-release-inputs"
     inputs.mkdir(parents=True, exist_ok=True)
     source_bytes = b"fake-source-archive"
+    zeroconf_version = "0.154.0"
+    zeroconf_filename = f"zeroconf-{zeroconf_version}.tar.gz"
+    zeroconf_url = f"https://example.invalid/{zeroconf_filename}"
+    zeroconf_bytes = b"locked zeroconf source archive"
+    zeroconf_sha256 = hashlib.sha256(zeroconf_bytes).hexdigest()
+    (repo / "uv.lock").write_text(
+        f'[[package]]\nname = "zeroconf"\nversion = "{zeroconf_version}"\n'
+        f'sdist = {{ url = "{zeroconf_url}", hash = "sha256:{zeroconf_sha256}" }}\n',
+        encoding="utf-8",
+    )
     bundle_path = inputs / "fake-source-bundle.zip"
     with zipfile.ZipFile(bundle_path, "w") as archive:
         archive.writestr(
             "manifest.json",
             json.dumps(
                 {
+                    "zeroconf_version": zeroconf_version,
                     "sources": [
                         {
                             "filename": "fake-source.tar.gz",
                             "modifications": ["fix.patch"],
-                        }
+                        },
+                        {
+                            "name": "python-zeroconf",
+                            "filename": zeroconf_filename,
+                            "url": zeroconf_url,
+                            "sha256": zeroconf_sha256,
+                            "modifications": [],
+                        },
                     ]
                 }
             ),
         )
         archive.writestr("fake-source.tar.gz", source_bytes)
+        archive.writestr(zeroconf_filename, zeroconf_bytes)
         archive.writestr("fix.patch", b"patch")
     (inputs / "manifest.json").write_text(
         json.dumps(
@@ -85,7 +105,10 @@ def test_verify_packaged_licenses_accepts_matching_tree_and_bundle(tmp_path, mon
 
     assert len(payloads) == 2
     assert summary["bundle"]["filename"] == "fake-source-bundle.zip"
-    assert [source["filename"] for source in summary["bundle"]["sources"]] == ["fake-source.tar.gz"]
+    assert [source["filename"] for source in summary["bundle"]["sources"]] == [
+        "fake-source.tar.gz",
+        "zeroconf-0.154.0.tar.gz",
+    ]
     assert summary["compliance"] == {
         "license": "COPYING.LGPL-2.1.txt",
         "bundle": "fake-source-bundle.zip",
@@ -143,6 +166,21 @@ def test_verify_soxr_packaging_rejects_missing_sources_or_modifications(
         for name, payload in stored.items():
             archive.writestr(name, payload)
     with pytest.raises(RuntimeError, match="missing"):
+        identity.verify_soxr_packaging(package, repo)
+
+
+def test_verify_soxr_packaging_rejects_wrong_zeroconf_archive_bytes(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    package = tmp_path / "package"
+    _write_soxr_fixture(repo, package)
+    bundle_path = package / "third_party" / "soxr" / "fake-source-bundle.zip"
+    with zipfile.ZipFile(bundle_path) as archive:
+        stored = {name: archive.read(name) for name in archive.namelist()}
+    stored["zeroconf-0.154.0.tar.gz"] = b"different source archive under the right name"
+    with zipfile.ZipFile(bundle_path, "w") as archive:
+        for name, payload in stored.items():
+            archive.writestr(name, payload)
+    with pytest.raises(RuntimeError, match="zeroconf SHA-256 mismatch"):
         identity.verify_soxr_packaging(package, repo)
 
 
