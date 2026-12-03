@@ -187,7 +187,7 @@ def _build_provider_preferences(
 ) -> dict[str, object]:
     if model == OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41:
         return {
-            "only": ["inference-net", "morph"],
+            "only": ["inference-net", "morph/fp8"],
             "allow_fallbacks": False,
         }
     if provider_routing == OpenRouterProviderRouting.GEMMA4_26B_31B_LATENCY:
@@ -213,7 +213,7 @@ def _build_provider_preferences(
         }
     if provider_routing == OpenRouterProviderRouting.DEEPSEEK_V4_FLASH_41_STRICT:
         return {
-            "only": ["inference-net", "morph"],
+            "only": ["inference-net", "morph/fp8"],
             "allow_fallbacks": False,
         }
     if model == "google/gemma-4-26b-a4b-it" and len(models) <= 1:
