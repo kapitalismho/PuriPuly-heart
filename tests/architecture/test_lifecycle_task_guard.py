@@ -84,6 +84,21 @@ TASK_CREATION_REVIEWS = (
         "PhotoApplicationOwner retains one drain task and waits for it to settle even if the close caller is cancelled",
     ),
     *_reviews(
+        "app/services/photo_application.py",
+        {"PhotoApplicationOwner._watch": 2},
+        "Each watch iteration retains one policy waiter and one lifecycle waiter, then cancels and joins both before the next iteration",
+    ),
+    *_reviews(
+        "core/photo/lifecycle.py",
+        {"PhotoLifecycle._run": 2},
+        "Each photo attempt retains the pull-gated preparation and provider preopen tasks; its finally cancels and shield-drains both before releasing the connection",
+    ),
+    *_reviews(
+        "core/photo/lifecycle.py",
+        {"PhotoLifecycle._close_connection": 1},
+        "Each close retains one connection-close task in wait_for_owned_future, which drains it even through repeated caller cancellation",
+    ),
+    *_reviews(
         "app/services/canonical_settings_persistence.py",
         {"SettingsOwner.persist_async": 1},
         "SettingsOwner locally shield-awaits the thread persistence task, including after cancellation, before releasing the call boundary",

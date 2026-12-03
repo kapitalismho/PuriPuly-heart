@@ -96,8 +96,7 @@ pub(crate) struct ImagePipeline {
     source_key: Option<(String, String)>,
     attempt: u64,
     working: Option<Arc<WorkingPhoto>>,
-    processor: Option<MaskProcessor>,
-    mask_prime_attempted: bool,
+    processor: Option<Result<MaskProcessor, &'static str>>,
     candidates: HashSet<u64>,
     prepared: HashMap<u64, PendingRegion>,
     completed: HashSet<u64>,
@@ -119,7 +118,6 @@ impl ImagePipeline {
             attempt: 0,
             working: None,
             processor: None,
-            mask_prime_attempted: false,
             candidates: HashSet::new(),
             prepared: HashMap::new(),
             completed: HashSet::new(),
@@ -374,13 +372,8 @@ impl ImagePipeline {
                 }) {
                     return Ok(());
                 }
-                if preparation.source.is_none()
-                    && self.processor.is_none()
-                    && !self.mask_prime_attempted
-                    && is_current()
-                {
-                    self.mask_prime_attempted = true;
-                    self.processor = self.load_mask_processor().ok();
+                if preparation.source.is_none() && self.processor.is_none() && is_current() {
+                    self.processor = Some(self.load_mask_processor());
                 }
             }
             if let (Some(_), Some(lines)) = (&preparation.source, preparation.source_line_count) {
@@ -437,7 +430,6 @@ impl ImagePipeline {
 
     fn release_processing(&mut self) {
         self.processor = None;
-        self.mask_prime_attempted = false;
         self.telea = super::telea::Workspace::default();
         self.candidates.clear();
         self.prepared.clear();
@@ -469,15 +461,18 @@ impl ImagePipeline {
         lines: u32,
     ) -> Result<PreparedRegion, &'static str> {
         if self.processor.is_none() {
-            self.processor = Some(self.load_mask_processor().inspect_err(|code| {
+            self.processor = Some(self.load_mask_processor());
+        }
+        let processor = match self.processor.as_mut().unwrap() {
+            Ok(processor) => processor,
+            Err(code) => {
                 if *code == "mask_model_missing" {
                     self.failed = true;
                 }
-            })?);
-        }
-        self.processor
-            .as_mut()
-            .unwrap()
+                return Err(*code);
+            }
+        };
+        processor
             .prepare(
                 working,
                 mapped_rect(bbox, working),
