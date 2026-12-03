@@ -38,6 +38,9 @@ class PhotoResponseOutput:
         self._anonymous: list[str] = []
         self._anonymous_identity: tuple[int, str] | None = None
         self._anonymous_seen = False
+        self._last_numbered_delta: (
+            tuple[int | float, tuple[int, str] | None, int | None, str] | None
+        ) = None
 
     def accept(self, event: dict) -> str:
         kind = event.get("type")
@@ -88,28 +91,49 @@ class PhotoResponseOutput:
         delta = event.get("delta")
         if not isinstance(delta, str):
             raise _invalid()
-        if "content_index" in event and (
-            type(event["content_index"]) is not int or event["content_index"] != 0
-        ):
+        content_index = event.get("content_index")
+        if "content_index" in event and (type(content_index) is not int or content_index != 0):
             raise _invalid()
         identity = (
             _identity(event.get("output_index"), event.get("item_id"))
             if "output_index" in event or "item_id" in event
             else None
         )
-        if not self._items:
-            if self._anonymous_seen and identity != self._anonymous_identity:
+        item = None
+        if self._items:
+            if identity is None:
                 raise _invalid()
+            index, identifier = identity
+            item = self._items.get(index)
+            if item is None or item.identifier != identifier or item.kind != "message" or item.done:
+                raise _invalid()
+        elif self._anonymous_seen and identity != self._anonymous_identity:
+            raise _invalid()
+        if "sequence_number" in event:
+            sequence = event["sequence_number"]
+            if (
+                type(sequence) not in (int, float)
+                or not 0 <= sequence <= 2**53 - 1
+                or (type(sequence) is float and not sequence.is_integer())
+            ):
+                raise _invalid()
+            last = self._last_numbered_delta
+            if last is not None and sequence <= last[0]:
+                last_sequence, last_identity, last_content_index, last_delta = last
+                if (
+                    sequence == last_sequence
+                    and identity == last_identity
+                    and content_index == last_content_index
+                    and delta == last_delta
+                ):
+                    return ""
+                raise _invalid()
+            self._last_numbered_delta = sequence, identity, content_index, delta
+        if item is None:
             self._anonymous_seen = True
             self._anonymous_identity = identity
             self._anonymous.append(delta)
             return ""
-        if identity is None:
-            raise _invalid()
-        index, identifier = identity
-        item = self._items.get(index)
-        if item is None or item.identifier != identifier or item.kind != "message" or item.done:
-            raise _invalid()
         if item.phase == "final_answer":
             return delta
         if item.phase is None:
