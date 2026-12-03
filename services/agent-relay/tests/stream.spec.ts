@@ -152,14 +152,18 @@ it('keeps commentary and final-answer chat deltas visible outside the photo endp
   const database = usageDatabase();
   const comment = { id: 'comment', type: 'message', role: 'assistant', phase: 'commentary', content: [{ type: 'output_text', text: 'Working. ' }] };
   const final = { id: 'answer', type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: 'Ready.' }] };
+  const commentaryDelta = {
+    type: 'response.output_text.delta', item_id: 'comment', output_index: 0, content_index: 0, delta: 'Working. ', sequence_number: 7,
+  };
   vi.spyOn(globalThis, 'fetch').mockResolvedValue(responseEvents({ ...terminal(), output: [comment, final] }, [
     { type: 'response.output_item.added', output_index: 0, item: comment },
-    { type: 'response.output_text.delta', item_id: 'comment', output_index: 0, content_index: 0, delta: 'Working. ' },
+    commentaryDelta, commentaryDelta,
     { type: 'response.output_item.added', output_index: 1, item: final },
-    { type: 'response.output_text.delta', item_id: 'answer', output_index: 1, content_index: 0, delta: 'Ready.' },
+    { type: 'response.output_text.delta', item_id: 'answer', output_index: 1, content_index: 0, delta: 'Ready.', sequence_number: 6 },
   ]));
   const events = await relayEvents(await relay.fetch(request(), { ...testEnv(), AGENT_USAGE_DB: database.db }));
-  expect(events.slice(0, 2)).toEqual([
+  expect(events.slice(0, -1)).toEqual([
+    { type: 'text_delta', text: 'Working. ' },
     { type: 'text_delta', text: 'Working. ' },
     { type: 'text_delta', text: 'Ready.' },
   ]);

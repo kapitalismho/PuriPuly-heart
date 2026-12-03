@@ -147,7 +147,7 @@ async def test_offer_preopens_without_preparation_or_send_then_reopen_reuses_res
         assert h.photo["visible"]
         assert not h.owner.pull(photo_id, "pull-2")
         assert h.owner.request_starts == 1
-        assert h.connections[0].closed
+        await eventually(lambda: h.connections[0].closed)
         stages = [stage for stage, _ in h.measurements]
         assert {"connection", "preparation", "ttft", "first_block", "total"} <= set(stages)
     finally:
@@ -166,6 +166,7 @@ async def test_translated_photo_is_discarded_only_after_retention_ends(tmp_path)
         photo_id = await h.offer()
         assert h.owner.pull(photo_id, "pull")
         await eventually(lambda: h.photo["phase"] == "completed")
+        await eventually(lambda: h.owner._current.task.done())
         h.time = 599
         await h.owner.refresh(h.route)
         assert discarded == []
@@ -666,9 +667,144 @@ async def test_preopen_failure_is_bounded_without_spending_send_budget(tmp_path)
         assert len(h.connections) == 2
         assert h.owner.request_starts == 0
         assert h.prepares == []
-        assert all(connection.closed for connection in h.connections)
+        await eventually(lambda: all(connection.closed for connection in h.connections))
     finally:
         await h.owner.close()
+
+
+@pytest.mark.parametrize("failed_branch", ["setup", "preparation"])
+async def test_failed_prerequisite_cancels_peer_and_keeps_original_failure(tmp_path, failed_branch):
+    entered = {branch: asyncio.Event() for branch in ("setup", "preparation")}
+    fail = asyncio.Event()
+    cancelled = asyncio.Event()
+    settle = asyncio.Event()
+    code = "photo_authentication_failed" if failed_branch == "setup" else "photo_preparation_failed"
+
+    async def block_branch(branch):
+        entered[branch].set()
+        if branch == failed_branch:
+            await fail.wait()
+            raise PhotoProviderError(code, retryable=False)
+        try:
+            await settle.wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            await settle.wait()
+
+    async def prepare(photo_id, attempt_id, source, directory, **kwargs):
+        snapshot = directory / "source.png"
+        snapshot.write_bytes(b"immutable")
+        await block_branch("preparation")
+        return PreparedPhoto("jpeg", snapshot, 1280, 720, 1, 0, 0, 1)
+
+    h = Harness(tmp_path, [[]], prepare=prepare)
+    original = h.route.connect
+
+    def connect(model):
+        connection = original(model)
+
+        async def preopen():
+            connection.opened = True
+            await block_branch("setup")
+
+        connection.preopen = preopen
+        return connection
+
+    h.route = PhotoRoute("luna", connect)
+    try:
+        photo_id = await h.offer()
+        assert h.owner.pull(photo_id, "pull")
+        async with asyncio.timeout(2):
+            await entered["preparation"].wait()
+            fail.set()
+            await cancelled.wait()
+        assert h.photo["phase"] == "failed"
+        assert h.photo["failure_code"] == code
+        assert h.photo["image"] is None
+        assert len(h.connections) == 1
+        assert h.owner.request_starts == h.connections[0].starts == 0
+        assert next(tmp_path.glob("*/source.png")).read_bytes() == b"immutable"
+        await h.owner.refresh(None)
+        assert next(tmp_path.glob("*/source.png")).exists()
+        settle.set()
+        await eventually(lambda: h.connections[0].closed)
+        failures = [fields["failure_code"] for stage, fields in h.measurements if stage == "failed"]
+        assert failures == [code]
+    finally:
+        settle.set()
+        await h.owner.close()
+    assert len(h.connections) == len(h.prepares) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_failed_preparation_prevents_setup_retry_after_in_progress_close(tmp_path):
+    closing = asyncio.Event()
+    finish_close = asyncio.Event()
+
+    async def prepare(*args, **kwargs):
+        await closing.wait()
+        raise PhotoProviderError("photo_preparation_failed", retryable=False)
+
+    h = Harness(tmp_path, [[], []], prepare=prepare)
+    original = h.route.connect
+
+    def connect(model):
+        connection = original(model)
+        connection.preopen_error = PhotoProviderError("photo_transport_failed")
+
+        async def close():
+            closing.set()
+            await finish_close.wait()
+            connection.closed = True
+
+        connection.close = close
+        return connection
+
+    h.route = PhotoRoute("luna", connect)
+    try:
+        assert await h.owner.captured(capture(Path("capture.png")))
+        assert h.owner.pull(h.photo["photo_id"], "pull")
+        await eventually(lambda: h.photo["phase"] == "failed")
+        assert h.photo["failure_code"] == "photo_preparation_failed"
+        assert len(h.connections) == 1 and not h.connections[0].closed
+        finish_close.set()
+        await eventually(lambda: h.connections[0].closed)
+        assert h.owner.request_starts == 0
+    finally:
+        finish_close.set()
+        await h.owner.close()
+    assert len(h.connections) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_revocation_during_final_route_lookup_cannot_upload(tmp_path):
+    h = Harness(tmp_path, [[block(), PhotoStreamCompleted({}, "gpt-6-luna")]])
+    checking = asyncio.Event()
+    finish = asyncio.Event()
+    current = True
+
+    async def resolve():
+        if any(stage == "preparation" for stage, _ in h.measurements):
+            checking.set()
+            await finish.wait()
+        return h.route
+
+    h.owner._resolve_route = resolve
+    try:
+        assert await h.owner.captured(capture(Path("capture.png")), is_current=lambda: current)
+        await eventually(lambda: any(stage == "connection" for stage, _ in h.measurements))
+        assert h.owner.pull(h.photo["photo_id"], "pull")
+        async with asyncio.timeout(2):
+            await checking.wait()
+        current = False
+        finish.set()
+        await eventually(lambda: h.connections[0].closed)
+        assert h.connections[0].starts == 0
+        assert not h.photo["blocks"]
+    finally:
+        finish.set()
+        await h.owner.close()
+    assert list(tmp_path.iterdir()) == []
 
 
 async def test_interrupted_luna_keeps_attempt_without_blind_paid_replay(tmp_path):
@@ -957,6 +1093,7 @@ async def test_cancelled_cleanup_waiter_does_not_duplicate_release_or_leak_tasks
         photo_id = await h.offer()
         assert h.owner.pull(photo_id, "pull")
         await eventually(lambda: h.photo["phase"] == "completed")
+        await eventually(lambda: h.owner._current.task.done())
         h.time = 600
         releasing = asyncio.create_task(h.owner.refresh(h.route))
         await entered.wait()
@@ -994,6 +1131,7 @@ async def test_failed_directory_cleanup_retains_resource_and_surfaces_on_close(
         assert h.owner.pull(photo_id, "pull")
         await eventually(lambda: h.photo["phase"] == "completed")
         photo = h.owner._current
+        await eventually(lambda: photo.task.done())
         directory = photo.directory
         original_cleanup = directory.cleanup
         monkeypatch.setattr(directory, "cleanup", failing_cleanup)

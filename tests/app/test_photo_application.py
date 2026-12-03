@@ -457,6 +457,14 @@ async def test_disabled_owner_never_observes_captures_and_resume_skips_disabled_
         await owner.wait_policy_applied()
         assert watcher.starts == 2
         assert owner.lifecycle.snapshot["photo"] is None
+        watcher.emit(captured(tmp_path, "resumed.png"))
+        await eventually(lambda: owner.lifecycle.snapshot["photo"] is not None)
+        resumed = owner.lifecycle.snapshot["photo"]
+        assert resumed["path"].endswith("resumed.png")
+        assert owner.lifecycle.pull(resumed["photo_id"], "authorized-after-resume")
+        await eventually(lambda: owner.lifecycle.snapshot["photo"]["phase"] == "completed")
+        assert owner.lifecycle.snapshot["photo"]["blocks"][0]["translation"] == "translated"
+        assert owner.lifecycle.request_starts == 1
     finally:
         await owner.close()
 

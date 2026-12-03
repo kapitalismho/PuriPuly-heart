@@ -248,9 +248,9 @@ class PhotoApplicationOwner:
                     self._capture_task = self._scope.create_task(
                         self._next_capture(), name="capture"
                     )
-                policy = self._scope.create_task(self._policy_changed.wait(), name="policy-wake")
-                changed = self._scope.create_task(
-                    self.lifecycle.wait_changed(), name="lifecycle-wake"
+                policy = asyncio.create_task(self._policy_changed.wait(), name="photo-policy-wake")
+                changed = asyncio.create_task(
+                    self.lifecycle.wait_changed(), name="photo-lifecycle-wake"
                 )
                 waiters = {policy, changed}
                 if self._capture_task is not None:
