@@ -6,7 +6,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_smooth_wheel_scroll/flutter_smooth_wheel_scroll.dart';
 
-const _wheelMotion = WheelMotion.curve(duration: Duration(milliseconds: 180));
+const _wheelMotion = WheelMotion.spring(duration: Duration(milliseconds: 150), bounce: 0);
 final _followDefault = ImplicitAnimationDetails(
   duration: Duration(milliseconds: 240),
   curve: Curves.easeOutCubic,
