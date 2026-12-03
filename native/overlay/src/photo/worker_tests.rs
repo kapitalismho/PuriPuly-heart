@@ -134,6 +134,50 @@ fn bbox_candidate_does_not_invent_source_geometry_and_missing_model_is_explicit_
     assert_eq!(result, Err("mask_model_missing"));
 }
 
+#[test]
+fn bbox_followed_by_keep_does_not_require_a_model() {
+    let pixels = Arc::new(image::RgbImage::new(128, 72));
+    let mut pipeline = ImagePipeline::new(PhotoImageConfig {
+        max_size: [128, 72],
+        model_path: Some("missing-selected-model.onnx".into()),
+        ..Default::default()
+    });
+    let block = kept(8);
+    let bbox = json!([{"block_id":8,"bbox":block["bbox"],"source":null,"source_line_count":null}]);
+    pipeline
+        .process(
+            &input(1, 1, json!([]), bbox.clone()),
+            Some(pixels),
+            || true,
+            |output| {
+                assert!(matches!(
+                    output,
+                    PhotoImageOutput::Original { .. } | PhotoImageOutput::Candidate { .. }
+                ));
+                true
+            },
+        )
+        .unwrap();
+    let mut complete = input(2, 1, json!([block]), bbox);
+    Arc::make_mut(complete.photo.as_mut().unwrap()).phase = PhotoPhase::Completed;
+    let mut kept = false;
+    pipeline
+        .process(&complete, None, || true, |output| {
+            assert!(matches!(
+                output,
+                PhotoImageOutput::Block {
+                    block_id: 8,
+                    region: None,
+                    ..
+                }
+            ));
+            kept = true;
+            true
+        })
+        .unwrap();
+    assert!(kept);
+}
+
 fn prepared_patch() -> PreparedRegion {
     PreparedRegion {
         bbox: Rect {
