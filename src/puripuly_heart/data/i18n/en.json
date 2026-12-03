@@ -59,7 +59,7 @@
   "display.turn.cancelled": "Cancelled",
   "display.turn.failed": "Translation failed",
   "display.turn.expired": "Expired",
-  "display.input_hint": "Type message to send",
+  "display.input_hint": "You can also click here to type a message",
   "display.input_hint_tip.cloud_stt": "Cloud speech recognition gives better translations",
   "display.input_hint_tip.tab_swap": "Press Tab to switch the language pair",
   "display.input_hint_tip.earmuffs": "Poor listening translation? Try VRChat's Earmuff",

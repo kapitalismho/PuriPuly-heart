@@ -59,7 +59,7 @@
   "display.turn.cancelled": "キャンセル済み",
   "display.turn.failed": "翻訳失敗",
   "display.turn.expired": "期限切れ",
-  "display.input_hint": "メッセージを入力してください",
+  "display.input_hint": "ここをクリックして直接入力することもできます",
   "display.input_hint_tip.cloud_stt": "クラウド音声認識を使うと翻訳の質が上がります",
   "display.input_hint_tip.tab_swap": "Tabキーを押すと言語ペアが切り替わります",
   "display.input_hint_tip.earmuffs": "聞き取り翻訳が不調ならEarmuffを試してください",

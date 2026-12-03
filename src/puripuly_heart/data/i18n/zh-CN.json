@@ -59,7 +59,7 @@
   "display.turn.cancelled": "已取消",
   "display.turn.failed": "翻译失败",
   "display.turn.expired": "已过期",
-  "display.input_hint": "输入要发送的消息",
+  "display.input_hint": "也可以点击这里直接输入消息",
   "display.input_hint_tip.cloud_stt": "使用云端语音识别可以获得更好的翻译",
   "display.input_hint_tip.tab_swap": "按 Tab 键可切换语言对",
   "display.input_hint_tip.earmuffs": "收听翻译不佳时，请试试 VRChat 的 Earmuff 功能",
