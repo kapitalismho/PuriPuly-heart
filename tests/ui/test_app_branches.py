@@ -991,6 +991,11 @@ async def test_title_bar_theme_changes_active_window_and_restores_on_startup(
         assert button.width == minimize.width
         return button
 
+    def theme_glyph(button: ft.IconButton) -> ft.IconData:
+        glyphs = {layer.icon for layer in button.icon.controls}
+        assert len(glyphs) == 1
+        return next(iter(glyphs))
+
     async def click(page: DummyPage, button: ft.IconButton) -> None:
         if button.on_click is not None:
             button.on_click(None)
@@ -1000,7 +1005,7 @@ async def test_title_bar_theme_changes_active_window_and_restores_on_startup(
     light_page, light_app = open_window(config)
     assert light_page.theme_mode == ft.ThemeMode.LIGHT
     button = theme_button(light_page)
-    assert button.icon.icon == ft.Icons.DARK_MODE_OUTLINED
+    assert theme_glyph(button) == ft.Icons.DARK_MODE_OUTLINED
     assert button.tooltip is None
     assert light_page.bgcolor == COLOR_WINDOW_BACKGROUND
     assert light_page.theme_animation_style == ft.AnimationStyle(
@@ -1019,7 +1024,7 @@ async def test_title_bar_theme_changes_active_window_and_restores_on_startup(
     assert light_page.theme_mode == ft.ThemeMode.DARK, "Title-bar click did not switch to dark"
     assert light_page.updated == updates + 1
     assert light_page.bgcolor == COLOR_WINDOW_BACKGROUND
-    assert button.icon.icon == ft.Icons.LIGHT_MODE_OUTLINED
+    assert theme_glyph(button) == ft.Icons.LIGHT_MODE_OUTLINED
     assert button.tooltip is None
     assert light_app.content_area.content is dashboard
     assert any(node is draft for node in _iter_control_tree(dashboard))
@@ -1033,13 +1038,13 @@ async def test_title_bar_theme_changes_active_window_and_restores_on_startup(
     other_page, _ = open_window(tmp_path / "other-settings.json")
     assert other_page.theme_mode == ft.ThemeMode.LIGHT
     button = theme_button(dark_page)
-    assert button.icon.icon == ft.Icons.LIGHT_MODE_OUTLINED
+    assert theme_glyph(button) == ft.Icons.LIGHT_MODE_OUTLINED
     updates = dark_page.updated
 
     await click(dark_page, button)
     assert dark_page.theme_mode == ft.ThemeMode.LIGHT
     assert dark_page.updated == updates + 1
-    assert button.icon.icon == ft.Icons.DARK_MODE_OUTLINED
+    assert theme_glyph(button) == ft.Icons.DARK_MODE_OUTLINED
     assert config.read_bytes() == existing_settings
 
     restored_page, _ = open_window(config)

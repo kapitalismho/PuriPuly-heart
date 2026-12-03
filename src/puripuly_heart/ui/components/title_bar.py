@@ -76,15 +76,40 @@ class TitleBar(ft.Container):
         ]
         self._motion = motion.MotionScope()
         self._theme_btn: ft.IconButton | None = None
+        self._theme_icon: ft.Stack | None = None
+        self._theme_resting_icon: ft.Icon | None = None
+        self._theme_highlight_icon: ft.Icon | None = None
         if on_toggle_theme is not None:
-            icon = ft.Icon(
+            resting = self._theme_resting_icon = ft.Icon(
                 ft.Icons.DARK_MODE_OUTLINED,
                 size=_WINDOW_ICON_SIZE,
+                color=COLOR_SECONDARY,
+                opacity=1.0,
+                animate_opacity=_WINDOW_HOVER,
+            )
+            highlight = self._theme_highlight_icon = ft.Icon(
+                ft.Icons.DARK_MODE_OUTLINED,
+                size=_WINDOW_ICON_SIZE,
+                color=COLOR_NEUTRAL_DARK,
+                opacity=0.0,
+                animate_opacity=_WINDOW_HOVER,
+            )
+            icon = self._theme_icon = ft.Stack(
+                [highlight, resting],
+                width=_WINDOW_ICON_SIZE,
+                height=_WINDOW_ICON_SIZE,
+                alignment=ft.Alignment.CENTER,
                 offset=ft.Offset(0, 0),
                 opacity=1.0,
                 animate_offset=motion.INSTANT,
                 animate_opacity=motion.INSTANT,
             )
+
+            def on_theme_hover(event: ft.ControlEvent) -> None:
+                hovered = is_hover_active(event)
+                resting.opacity = 0.0 if hovered else 1.0
+                highlight.opacity = 1.0 if hovered else 0.0
+                update_control_if_mounted(event.control)
 
             def toggle_theme(_event: ft.ControlEvent) -> None:
                 motion.press(button, depth=0.92, scope=self._motion)
@@ -97,6 +122,7 @@ class TitleBar(ft.Container):
                 scale=1.0,
                 animate_scale=motion.INSTANT,
                 on_click=toggle_theme,
+                on_hover=on_theme_hover,
                 style=ft.ButtonStyle(
                     padding=0,
                     color=COLOR_SECONDARY,
@@ -126,18 +152,26 @@ class TitleBar(ft.Container):
         )
 
     def apply_theme(self, mode: ft.ThemeMode, *, animate: bool = False) -> None:
-        if self._theme_btn is None:
+        if (
+            self._theme_btn is None
+            or self._theme_icon is None
+            or self._theme_resting_icon is None
+            or self._theme_highlight_icon is None
+        ):
             return
-        icon = self._theme_btn.icon
         dark = mode == ft.ThemeMode.DARK
         glyph = ft.Icons.LIGHT_MODE_OUTLINED if dark else ft.Icons.DARK_MODE_OUTLINED
-        changed = icon.icon != glyph
-        icon.icon = glyph
+        changed = self._theme_resting_icon.icon != glyph
+        self._theme_resting_icon.icon = glyph
+        self._theme_highlight_icon.icon = glyph
         if not animate:
             self._motion.reset(update=False)
         elif changed:
             motion.slide_in(
-                icon, dy=4.5 / _WINDOW_ICON_SIZE, animation=_THEME_ICON_SWAP, scope=self._motion
+                self._theme_icon,
+                dy=4.5 / _WINDOW_ICON_SIZE,
+                animation=_THEME_ICON_SWAP,
+                scope=self._motion,
             )
 
     def will_unmount(self) -> None:
