@@ -271,6 +271,7 @@ from puripuly_heart.ui.desktop_overlay_surface.renderer import (
 )
 from puripuly_heart.ui.desktop_overlay_surface.renderer import (
     _build_unfitted_desktop_caption_plan,
+    _caption_plan_with_fitted_fonts,
 )
 from puripuly_heart.ui.desktop_overlay_surface.renderer import (
     _caption_background_color as _caption_background_color,
@@ -290,7 +291,6 @@ from puripuly_heart.ui.desktop_overlay_surface.renderer import (
 from puripuly_heart.ui.desktop_overlay_surface.renderer import (
     _caption_lines_for_snapshot as _caption_lines_for_snapshot,
 )
-from puripuly_heart.ui.desktop_overlay_surface.renderer import _caption_plan_with_fitted_fonts
 from puripuly_heart.ui.desktop_overlay_surface.renderer import (
     _caption_slot_with_dynamic_width as _caption_slot_with_dynamic_width,
 )
