@@ -23,6 +23,7 @@ use crate::manifest::{
 use crate::openvr::{
     perform_startup_preflight, OpenVrEventClass, OpenVrOverlay, OpenVrRuntimeEvent,
     OpenVrStartupPreflightError, OverlayFrameSubmitter, RuntimeStopReason, SpatialReanchorOutcome,
+    SteamVrSceneApp,
 };
 use crate::presentation::{
     HandoffMode, PresentationBackend, PresentationCause, PresentationCauseChannel,
@@ -255,6 +256,8 @@ pub struct PresentationRuntime {
     first_texture_submitted: bool,
     overlay_visible: bool,
     runtime_visibility_observed: Option<bool>,
+    steamvr_scene_app: Option<SteamVrSceneApp>,
+    steamvr_version: Option<String>,
     visibility_request_pending: Option<bool>,
     last_submitted_had_self: bool,
     stopped: bool,
@@ -354,6 +357,8 @@ impl PresentationRuntime {
             first_texture_submitted: false,
             overlay_visible: false,
             runtime_visibility_observed: None,
+            steamvr_scene_app: None,
+            steamvr_version: None,
             visibility_request_pending: None,
             last_submitted_had_self: false,
             stopped: false,
@@ -480,6 +485,8 @@ impl PresentationRuntime {
             latest_handoff_revision,
             desired_visible: self.desires_overlay_visible(),
             observed_runtime_visible: self.runtime_visibility_observed,
+            steamvr_scene_app: self.steamvr_scene_app.map(SteamVrSceneApp::as_str),
+            steamvr_version: self.steamvr_version.as_deref(),
             has_drawable_text: self.has_drawable_text(),
             first_texture_submitted: self.first_texture_submitted,
             spatial_pose_unavailable: self.spatial_pose_unavailable,
@@ -1809,6 +1816,16 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
     ) -> Result<(), RuntimeFailure> {
         self.runtime.diagnostic_dropped = logger.dropped_records();
         self.runtime.reliable_delivery_failures = logger.reliable_delivery_failures();
+        self.runtime.steamvr_scene_app = self
+            .openvr
+            .as_ref()
+            .and_then(|openvr| openvr.steamvr_scene_app());
+        if self.runtime.steamvr_version.is_none() {
+            self.runtime.steamvr_version = self
+                .openvr
+                .as_ref()
+                .and_then(|openvr| openvr.steamvr_version());
+        }
         let now = Instant::now();
         let due_elapsed_ms = self
             .readiness_no_progress_deadline

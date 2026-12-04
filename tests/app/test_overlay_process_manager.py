@@ -4,6 +4,7 @@ import asyncio
 import copy
 import hashlib
 import json
+import logging
 import os
 import shutil
 import threading
@@ -14,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from puripuly_heart.core.diagnostic_validation import DIAGNOSTIC_SINK_PERSISTED_LOGS
 from puripuly_heart.core.overlay import openvr_vendor as openvr_vendor_module
 from puripuly_heart.core.overlay import process as process_module
 from puripuly_heart.core.overlay import process_runners as process_runners_module
@@ -37,6 +39,7 @@ from puripuly_heart.core.overlay.process_adapter import (
     _AsyncioOverlayProcess,
     _BoundedProcessEventQueue,
 )
+from puripuly_heart.core.runtime_logging import _DiagnosticRedactionFilter
 
 
 def _ready_script_line() -> str:
@@ -3426,6 +3429,68 @@ async def test_cached_frame_experiment_never_qualifies_restart_refill() -> None:
     assert manager._qualified_health_started_at is None
     await manager._handle_lifecycle_event(status(2), allow_ready=False)
     assert manager.restart_refill_ready is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("scene_app", "steamvr_version", "logged_scene_app", "logged_steamvr_version"),
+    [
+        ("absent", "2.19.6", "absent", "2.19.6"),
+        ("present", "2.18.4.1", "present", "2.18.4.1"),
+        ("vrchat", "2.19.6-beta", "unknown", "unknown"),
+        (None, None, "unknown", "unknown"),
+        ("C:/private/Game.exe", "C:/private/vrserver.exe", "unknown", "unknown"),
+    ],
+)
+async def test_owner_status_log_keeps_presentation_and_steamvr_context_readable_in_persisted_logs(
+    caplog,
+    scene_app: str | None,
+    steamvr_version: str | None,
+    logged_scene_app: str,
+    logged_steamvr_version: str,
+) -> None:
+    overlay_instance_id = "overlay-0123456789abcdef"
+    bridge = OverlayBridge(
+        session_token="token",
+        overlay_instance_id=overlay_instance_id,
+        runtime_generation=1,
+    )
+    manager = OverlayProcessManager(overlay_instance_id=overlay_instance_id)
+    bridge._session_health.record_challenge(1, bridge.clock.now())
+    status = bridge._session_health.handle_owner_status(
+        {
+            "type": "owner_status",
+            "overlay_instance_id": overlay_instance_id,
+            "runtime_generation": 1,
+            "health_challenge_id": 1,
+            "classification": "healthy_idle",
+            "latest_applied_revision": 3,
+            "due_elapsed_ms": 0,
+            "current_covered_handoff": True,
+            "confirmed_hide": False,
+            "desired_visible": True,
+            "observed_runtime_visible": True,
+            "steamvr_scene_app": scene_app,
+            "steamvr_version": steamvr_version,
+        }
+    )
+
+    with caplog.at_level(logging.INFO, logger="puripuly_heart.core.overlay.process"):
+        await manager._handle_lifecycle_event(status, allow_ready=False)
+
+    [record] = [
+        record
+        for record in caplog.records
+        if record.getMessage().startswith("[Overlay] runtime_state ")
+    ]
+    persisted = copy.copy(record)
+    assert _DiagnosticRedactionFilter(DIAGNOSTIC_SINK_PERSISTED_LOGS).filter(persisted)
+    assert persisted.getMessage() == (
+        f"[Overlay] runtime_state overlay_instance_id={overlay_instance_id} "
+        "presentation_classification=healthy_idle applied_revision=3 "
+        "primary_failure_reason=none cleanup_failure_reason=none "
+        f"steamvr_scene_app={logged_scene_app} steamvr_version={logged_steamvr_version}"
+    )
 
 
 @pytest.mark.asyncio

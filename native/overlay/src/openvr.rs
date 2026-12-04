@@ -170,6 +170,21 @@ pub enum SpatialReanchorOutcome {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SteamVrSceneApp {
+    Absent,
+    Present,
+}
+
+impl SteamVrSceneApp {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Absent => "absent",
+            Self::Present => "present",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SpatialTrackingOrigin {
     Seated,
     Standing,
@@ -500,6 +515,14 @@ pub trait OverlayFrameSubmitter {
     fn sample_frame_timing(&self) -> Option<FrameTimingSample> {
         None
     }
+
+    fn steamvr_scene_app(&self) -> Option<SteamVrSceneApp> {
+        None
+    }
+
+    fn steamvr_version(&self) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -770,6 +793,14 @@ impl OverlayFrameSubmitter for OpenVrOverlay {
 
     fn sample_frame_timing(&self) -> Option<FrameTimingSample> {
         self.backend.sample_frame_timing()
+    }
+
+    fn steamvr_scene_app(&self) -> Option<SteamVrSceneApp> {
+        self.backend.steamvr_scene_app()
+    }
+
+    fn steamvr_version(&self) -> Option<String> {
+        self.backend.steamvr_version()
     }
 }
 
@@ -1298,6 +1329,24 @@ impl OpenVrBackend {
             Self::Test(_) => None,
         }
     }
+
+    fn steamvr_scene_app(&self) -> Option<SteamVrSceneApp> {
+        match self {
+            #[cfg(windows)]
+            Self::Windows(openvr) => openvr.steamvr_scene_app(),
+            #[cfg(not(windows))]
+            Self::Test(_) => None,
+        }
+    }
+
+    fn steamvr_version(&self) -> Option<String> {
+        match self {
+            #[cfg(windows)]
+            Self::Windows(openvr) => openvr.steamvr_version(),
+            #[cfg(not(windows))]
+            Self::Test(_) => None,
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -1560,6 +1609,26 @@ impl WindowsOpenVrOverlay {
             post_submit_gpu_ms: timing.m_flPostSubmitGpuMs,
         })
     }
+
+    fn steamvr_scene_app(&self) -> Option<SteamVrSceneApp> {
+        let compositor_api = self.compositor_api?;
+        let scene_focus_process = unsafe { (*compositor_api).GetCurrentSceneFocusProcess }?;
+        Some(if unsafe { scene_focus_process() } == 0 {
+            SteamVrSceneApp::Absent
+        } else {
+            SteamVrSceneApp::Present
+        })
+    }
+
+    fn steamvr_version(&self) -> Option<String> {
+        let get_runtime_version = self.system_api().GetRuntimeVersion?;
+        let raw = unsafe { get_runtime_version() };
+        if raw.is_null() {
+            return None;
+        }
+        let raw = unsafe { std::ffi::CStr::from_ptr(raw) }.to_str().ok()?;
+        steamvr_version_prefix(raw).map(str::to_owned)
+    }
 }
 
 #[cfg(windows)]
@@ -1684,6 +1753,17 @@ fn identify_openvr_output_adapter(
         requested_identity,
         adapter: Some(adapter),
     })
+}
+
+#[cfg(any(windows, test))]
+fn steamvr_version_prefix(raw: &str) -> Option<&str> {
+    let end = raw
+        .find(|character: char| !character.is_ascii_digit() && character != '.')
+        .unwrap_or(raw.len());
+    let version = raw[..end].trim_end_matches('.');
+    let valid = (2..=4).contains(&version.split('.').count())
+        && version.split('.').all(|part| (1..=6).contains(&part.len()));
+    valid.then_some(version)
 }
 
 #[cfg(any(windows, test))]
@@ -1957,8 +2037,8 @@ mod tests {
     use super::{
         fn_table_interface_version, reanchor_spatial_locked_with_api, requested_adapter_identity,
         run_startup_preflight, spatial_locked_transform, split_output_device_luid,
-        validate_resolved_adapter, FakeOpenVr, OpenVrBackgroundInitError, OpenVrError,
-        OpenVrEventClass, OpenVrEventSource, OpenVrPreflightApi, OpenVrRuntimeEvent,
+        steamvr_version_prefix, validate_resolved_adapter, FakeOpenVr, OpenVrBackgroundInitError,
+        OpenVrError, OpenVrEventClass, OpenVrEventSource, OpenVrPreflightApi, OpenVrRuntimeEvent,
         OpenVrStartupPreflightError, OverlayAnchorMode, OverlayFrameSubmitter, OverlayPlacementApi,
         OverlayPlacementPolicy, SpatialHmdPose, SpatialReanchorApi, SpatialReanchorOutcome,
         SpatialTrackingOrigin, DEFAULT_OVERLAY_WIDTH_METERS, OPENVR_EVENT_DRIVER_REQUESTED_QUIT,
@@ -2368,6 +2448,15 @@ mod tests {
         let request = fn_table_interface_version(b"IVROverlay_028\0").expect("request");
 
         assert_eq!(request.to_bytes_with_nul(), b"FnTable:IVROverlay_028\0");
+    }
+
+    #[test]
+    fn steamvr_version_keeps_only_the_numeric_release_prefix() {
+        assert_eq!(steamvr_version_prefix("2.19.6"), Some("2.19.6"));
+        assert_eq!(steamvr_version_prefix("2.19.6-beta (local)"), Some("2.19.6"));
+        assert_eq!(steamvr_version_prefix("2."), None);
+        assert_eq!(steamvr_version_prefix("beta"), None);
+        assert_eq!(steamvr_version_prefix("1.2.3.4.5"), None);
     }
 
     #[test]
