@@ -16,7 +16,7 @@ from itertools import islice
 from threading import RLock
 from uuid import uuid4
 
-from puripuly_heart.config.provider_values import STTProviderName
+from puripuly_heart.config.provider_values import LLMProviderName, STTProviderName
 from puripuly_heart.core.diagnostic_codes import (
     AUDIO_DIAGNOSE_FAILURE_CODES,
     is_supported_diagnostic_code,
@@ -281,19 +281,13 @@ _ENUM_FIELDS = {
         }
     ),
     "provider": frozenset(item.value for item in STTProviderName)
+    | frozenset(item.value for item in LLMProviderName)
     | frozenset(
         {
-            "soniox",
-            "deepgram",
-            "qwen",
             "qwen_asr",
             "alibaba",
-            "openai",
-            "openrouter",
             "gemini",
-            "deepseek",
             "local",
-            "local_llm",
             "local_asr",
             "cpu",
             "gpu",
@@ -304,8 +298,6 @@ _ENUM_FIELDS = {
             "sherpa_onnx",
             "custom",
             "managed",
-            "managed_gemma",
-            "chatgpt",
             "custom_http",
             "llm",
             "stt",
