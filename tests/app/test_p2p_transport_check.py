@@ -67,9 +67,15 @@ for line in sys.stdin:
             emit("heartbeat", generation=1)
         else:
             emit("heartbeat", generation=generation)
-        if mode == "crash" and not marker.exists():
-            marker.touch()
+        if mode == "crash_repeatedly":
             sys.exit(79)
+        if mode == "crash":
+            if not marker.exists():
+                marker.touch()
+                sys.exit(79)
+            if marker.with_suffix(".crash").exists():
+                marker.with_suffix(".crash").unlink()
+                sys.exit(79)
 sys.exit(8)
 """
 
@@ -87,6 +93,7 @@ launcher.configure_main_logging = lambda **kwargs: sys.exit(94)
 launcher.default_settings_path = lambda: sys.exit(95)
 check._bundled_command = lambda: (sys.executable, helper, mode, path)
 check._RETRY_DELAYS = (0.1, 0.2)
+check._REBIND_DELAY_SECONDS = 0.1
 check._STOP_SECONDS = 0.3
 check._STARTUP_SECONDS = 0.8
 check._PEER_SILENCE_SECONDS = 0.4
@@ -97,11 +104,11 @@ blocked = False
 
 def network_snapshot():
     global blocked
-    changed = mode == "rebind" and marker.exists()
-    if changed and marker.with_suffix(".gap").exists() and not blocked:
+    if mode == "rebind" and marker.with_suffix(".gap").exists() and not blocked:
         blocked = True
         time.sleep(0.35)
-    return frozenset({("synthetic-interface", "changed" if changed else "initial")})
+    version = sum(1 for _ in marker.parent.glob("marker.net-*")) if mode == "rebind" else 0
+    return frozenset({("synthetic-interface", str(version))})
 
 async def run(stdio, duration):
     if mode == "cancel":
@@ -118,6 +125,9 @@ async def run(stdio, duration):
     except asyncio.CancelledError:
         return 130
 
+if mode == "crash":
+    check._RETRY_DELAYS = (0.1,)
+    check._STABLE_LISTEN_SECONDS = 0.4
 if mode == "rebind":
     check._CLOCK_GAP_SECONDS = 0.25
 if mode == "unread":
@@ -201,17 +211,24 @@ def _probe(tmp_path: Path, mode: str):
                     process.wait(timeout=3)
 
 
-def test_crashed_child_is_reaped_then_rejoins_current_topic(tmp_path):
+def test_crash_rejoins_and_stable_listener_recovers_failure_budget(tmp_path):
     with _probe(tmp_path, "crash") as probe:
         probe.await_event("listening", child=1)
         probe.send(op="topic", topic=_TOPIC_A, generation=1)
         probe.await_event("heartbeat", child=1, generation=1)
         probe.await_event("helper_exited", child=1, returncode=79, forced=False)
         probe.await_event("retrying", child=1, reason="unexpected_exit")
-        probe.await_event("listening", child=2)
-        probe.await_event("heartbeat", child=2, generation=1)
+        listening = probe.await_event("listening", child=2)
+        while probe.await_event("heartbeat", child=2, generation=1)["elapsed_ms"] < (
+            listening["elapsed_ms"] + 500
+        ):
+            pass
+        probe.marker.with_suffix(".crash").touch()
+        probe.await_event("helper_exited", child=2, returncode=79, forced=False)
+        probe.await_event("retrying", child=2, reason="unexpected_exit")
+        probe.await_event("heartbeat", child=3, generation=1)
         probe.send(op="stop")
-        probe.await_event("helper_exited", child=2, returncode=0, forced=False)
+        probe.await_event("helper_exited", child=3, returncode=0, forced=False)
         probe.finish(0, "stop")
 
 
@@ -232,20 +249,40 @@ def test_rotation_and_stale_frames_do_not_count_as_current_liveness(tmp_path):
         )
 
 
-def test_interface_change_and_scheduling_gap_rebind_without_losing_topic(tmp_path):
+def test_successive_interface_changes_and_clock_gap_rebind_without_losing_topic(tmp_path):
     with _probe(tmp_path, "rebind") as probe:
         probe.send(op="topic", topic=_TOPIC_B, generation=2)
         probe.await_event("heartbeat", child=1, generation=2)
-        probe.marker.touch()
-        probe.await_event("network_changed", child=1)
-        probe.await_event("helper_exited", child=1, forced=False)
-        probe.await_event("heartbeat", child=2, generation=2)
-        probe.marker.with_suffix(".gap").touch()
-        probe.await_event("clock_gap", child=2)
-        probe.await_event("helper_exited", child=2, forced=False)
-        probe.await_event("heartbeat", child=3, generation=2)
+        reasons = ("network_changed", "clock_gap", "network_changed", "network_changed")
+        for child, reason in enumerate(reasons, start=1):
+            suffix = ".gap" if reason == "clock_gap" else f".net-{child}"
+            probe.marker.with_suffix(suffix).touch()
+            probe.await_event(reason, child=child)
+            probe.await_event("helper_exited", child=child, returncode=0, forced=False)
+            retry = probe.await_event("retrying", child=child, reason=reason)
+            replacement = probe.await_event("helper_started", child=child + 1)
+            assert 0 < retry["delay_ms"] <= replacement["elapsed_ms"] - retry["elapsed_ms"] + 1
+            probe.await_event("heartbeat", child=child + 1, generation=2)
+        probe.send(op="topic", topic=_TOPIC_B, generation=3)
+        probe.await_event("heartbeat", child=5, generation=3)
         probe.send(op="stop")
         probe.finish(0, "stop")
+
+
+def test_consecutive_crashes_exhaust_retries_even_after_fresh_heartbeats(tmp_path):
+    with _probe(tmp_path, "crash_repeatedly") as probe:
+        probe.send(op="topic", topic=_TOPIC_B, generation=2)
+        delays = []
+        for child in (1, 2, 3):
+            probe.await_event("heartbeat", child=child, generation=2)
+            probe.await_event("helper_exited", child=child, returncode=79, forced=False)
+            if child < 3:
+                retry = probe.await_event("retrying", child=child, reason="unexpected_exit")
+                delays.append(retry["delay_ms"])
+        probe.finish(1, "unexpected_exit")
+        assert 0 < delays[0] < delays[1]
+        started = [row["child"] for row in probe.events if row["event"] == "helper_started"]
+        assert started == [1, 2, 3]
 
 
 def test_listen_deadline_exhausts_bounded_retries(tmp_path):

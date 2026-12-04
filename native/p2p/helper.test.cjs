@@ -62,11 +62,16 @@ function parent(t, factory, options) {
     input,
     rows,
     command(row) { input.write(JSON.stringify(row) + '\n') },
-    async observed(event, generation) {
-      const match = (row) => row.event === event && row.generation === generation
+    async observed(event, generation, count = 1) {
+      let index = 0
       const signal = AbortSignal.timeout(3_000)
-      while (!rows.some(match)) await once(changed, 'event', { signal })
-      return rows.find(match)
+      while (true) {
+        for (; index < rows.length; index++) {
+          const row = rows[index]
+          if (row.event === event && row.generation === generation && --count === 0) return row
+        }
+        await once(changed, 'event', { signal })
+      }
     }
   }
 }
@@ -133,7 +138,7 @@ test('one open connection carries exact safe integers in order, independently of
   const socket = new Socket()
   socket.opened = opening.promise
   host.onConnection(socket)
-  heartbeat(host, 0)
+  heartbeat(host, 1)
   assert.deepEqual(host.rows, startup)
   assert.deepEqual(socket.writes, [])
   opening.resolve(true)
@@ -143,7 +148,7 @@ test('one open connection carries exact safe integers in order, independently of
   assert.equal(extra.destroyed, true)
   await topic(host, next)
   host.onLookup()
-  heartbeat(host, 7)
+  heartbeat(host, 1)
   assert.deepEqual(host.rows, [...startup, { event: 'connected' }])
   leave.resolve()
   await turn()
@@ -153,13 +158,13 @@ test('one open connection carries exact safe integers in order, independently of
   const command = Buffer.from('{"op":"heartbeat","generation":9007199254740991}\n')
   host.input.write(command.subarray(0, 13))
   host.input.write(command.subarray(13))
-  assert.deepEqual(socket.writes, [frame(7), frame(Number.MAX_SAFE_INTEGER)])
+  assert.deepEqual(socket.writes, [frame(1), frame(Number.MAX_SAFE_INTEGER)])
   socket.receive(socket.writes[0].slice(0, 11))
   assert.equal(host.rows.at(-1).event, 'discovered')
   socket.receive(socket.writes[0].slice(11) + socket.writes[1])
   assert.deepEqual(host.rows, [
     ...startup, { event: 'connected' }, { event: 'discovered' },
-    { event: 'heartbeat', generation: 7 },
+    { event: 'heartbeat', generation: 1 },
     { event: 'heartbeat', generation: Number.MAX_SAFE_INTEGER }
   ])
   host.command({ op: 'stop' })
@@ -188,6 +193,7 @@ test('malformed, private, oversized and burst peer input closes only the socket'
   const host = controlled(t)
   await topic(host)
   for (const incoming of [
+    frame(0),
     '{"event":"heartbeat","generation":-1}\n',
     '{"event":"heartbeat","generation":9007199254740992}\n',
     '{"event":"heartbeat","generation":3,"topic":"sensitive-value"}\n',
@@ -204,8 +210,10 @@ test('malformed, private, oversized and burst peer input closes only the socket'
     assert.deepEqual(host.rows.at(-1), { event: 'disconnected' })
   }
   const socket = await connect(host)
-  socket.receive(frame(4))
+  socket.receive(frame(1) + frame(4))
   assert.equal(host.rows.some((row) => row.event === 'error'), false)
+  assert.equal(host.rows.some((row) => row.generation === 0), false)
+  assert.equal(host.rows.filter((row) => row.generation === 1).length, 1)
   assert.equal(host.rows.filter((row) => row.generation === 4).length, 1)
   assert.equal(JSON.stringify(host.rows).includes('sensitive-value'), false)
 })
@@ -231,6 +239,8 @@ test('rejects oversized and malformed parent commands without echoing their cont
   for (const command of [
     'a'.repeat(129),
     '{"op":"topic","topic":"PRIVATE"}\n',
+    '{"op":"heartbeat","generation":0}\n',
+    '{"op":"heartbeat","generation":9007199254740992}\n',
     '{"op":"heartbeat","generation":0.5}\n',
     '{"op":"heartbeat","generation":null}\n'
   ]) {
@@ -345,4 +355,81 @@ test('pinned Hyperswarm discovers a private loopback peer and carries ordered fr
   a.command({ op: 'stop' })
   b.command({ op: 'stop' })
   assert.deepEqual(await Promise.all([a.done, b.done]), [0, 0])
+})
+
+test('a survivor dials fresh same-topic listen-only peers through old-key churn', { timeout: 6_000 }, async (t) => {
+  const Hyperswarm = require('hyperswarm')
+  const network = await require('hyperdht/testnet')(2)
+  t.after(() => network.destroy())
+  const topicKey = randomBytes(32)
+  const dht = network.createNode({ firewalled: false })
+  const announce = dht.announce.bind(dht)
+  let pendingLookup
+  dht.announce = (...args) => {
+    const query = announce(...args)
+    pendingLookup = new Promise((resolve) => query.once('close', resolve))
+    return query
+  }
+  async function refreshSurvivor() {
+    await pendingLookup
+    await turn()
+    dht.emit('network-change')
+    await turn()
+    await pendingLookup
+  }
+
+  const retired = new Set()
+  const dial = dht.connect.bind(dht)
+  dht.connect = (key, options) => {
+    const socket = dial(key, options)
+    if (retired.has(key.toString('hex'))) queueMicrotask(() => socket.destroy())
+    return socket
+  }
+  async function listenOnly(generation) {
+    const swarm = new Hyperswarm({ dht: network.createNode({ firewalled: false }) })
+    t.after(() => swarm.destroy())
+    const opened = []
+    swarm.on('connection', (socket) => {
+      socket.on('error', () => {})
+      opened.push(socket)
+      void socket.opened.then((open) => {
+        if (open) socket.write(frame(generation))
+      })
+    })
+    await swarm.join(topicKey, { server: true, client: false }).flushed()
+    return { swarm, opened }
+  }
+
+  let current = await listenOnly(1)
+  const survivor = parent(t, (hooks) => createTransport(hooks, dht))
+  await survivor.observed('listening')
+  await topic(survivor, topicKey.toString('hex'))
+  await survivor.observed('heartbeat', 1)
+  for (let generation = 2; generation <= 4; generation++) {
+    const replacement = await listenOnly(generation)
+    await refreshSurvivor()
+    current.opened[0].write(frame(100 + generation))
+    await survivor.observed('heartbeat', 100 + generation)
+    assert.equal(replacement.opened.length, 0)
+
+    retired.add(current.swarm.keyPair.publicKey.toString('hex'))
+    if (generation === 2) current.opened[0].write(frame(0))
+    else current.opened[0].destroy()
+    await survivor.observed('disconnected', undefined, generation - 1)
+    await refreshSurvivor()
+    await survivor.observed('heartbeat', generation)
+    assert.equal(replacement.opened.length, 1)
+    assert.equal(replacement.opened[0].isInitiator, false)
+    current = replacement
+  }
+
+  assert.deepEqual(survivor.rows.filter(({ event }) =>
+    event === 'connected' || event === 'disconnected'
+  ).map(({ event }) => event), [
+    'connected', 'disconnected', 'connected', 'disconnected', 'connected', 'disconnected', 'connected'
+  ])
+  assert.equal(survivor.rows.some(({ event }) => event === 'error'), false)
+  assert.equal(survivor.rows.some(({ generation }) => generation === 0), false)
+  survivor.command({ op: 'stop' })
+  assert.equal(await survivor.done, 0)
 })

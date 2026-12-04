@@ -5,6 +5,7 @@ const { TextDecoder } = require('node:util')
 const MAX_LINE_BYTES = 128
 const MAX_COMMANDS_PER_SECOND = 256
 const MAX_PEER_FRAMES_PER_SECOND = 64
+const MAX_CANDIDATES = 8
 const STARTUP_MS = 20_000
 const LEAVE_MS = 12_000
 const STOP_MS = 1_000
@@ -54,7 +55,7 @@ function rateLimit(max) {
 }
 
 function validGeneration(value) {
-  return Number.isSafeInteger(value) && value >= 0
+  return Number.isSafeInteger(value) && value > 0
 }
 
 function record(value, fields) {
@@ -72,7 +73,6 @@ function createTransport({ onConnection, onLookup, onFailure }, dht) {
 
   let topic = null
   let found = false
-  let candidate = null
   const allowIncoming = rateLimit(4)
 
   class ProbeSwarm extends Hyperswarm {
@@ -85,8 +85,19 @@ function createTransport({ onConnection, onLookup, onFailure }, dht) {
       for (const connection of this.connections) {
         if (!peer.publicKey.equals(connection.remotePublicKey)) return
       }
-      candidate ??= peer.publicKey
-      if (candidate.equals(peer.publicKey)) super._handlePeer(peer, foundTopic)
+      const known = this.peers.get(peer.publicKey.toString('hex'))
+      if (!known && this.peers.size >= MAX_CANDIDATES) return
+      if (known?.waiting) {
+        known.relayAddresses = peer.relayAddresses
+        known._topic(foundTopic)
+        return
+      }
+      super._handlePeer(peer, foundTopic)
+    }
+
+    _connect(peerInfo, queued) {
+      super._connect(peerInfo, queued)
+      this._maybeDeletePeer(peerInfo)
     }
 
     _handleFirewall(key, payload) {
@@ -94,7 +105,12 @@ function createTransport({ onConnection, onLookup, onFailure }, dht) {
       for (const connection of this.connections) {
         if (!key.equals(connection.remotePublicKey)) return true
       }
-      if (payload ? !allowIncoming() : !candidate?.equals(key)) return true
+      if (payload) {
+        if (!allowIncoming()) return true
+      } else {
+        const known = this.peers.get(key.toString('hex'))
+        if (!known?.topics.some((knownTopic) => topic.equals(knownTopic))) return true
+      }
       return super._handleFirewall(key, payload)
     }
   }
@@ -114,12 +130,11 @@ function createTransport({ onConnection, onLookup, onFailure }, dht) {
     join(nextTopic) {
       topic = Buffer.from(nextTopic, 'hex')
       found = false
-      swarm.join(topic, { server: true, client: true, limit: 8 })
+      swarm.join(topic, { server: true, client: true, limit: MAX_CANDIDATES })
     },
     leave() {
       const previous = topic
       topic = null
-      candidate = null
       return swarm.leave(previous)
     },
     destroy() {

@@ -23,6 +23,8 @@ _HEARTBEAT_SECONDS = 0.5
 _PEER_SILENCE_SECONDS = 1.25
 _CLOCK_GAP_SECONDS = 3.0
 _NETWORK_SAMPLE_SECONDS = 2.0
+_REBIND_DELAY_SECONDS = 1.0
+_STABLE_LISTEN_SECONDS = 15.0
 _RETRY_DELAYS = (1.0, 2.0, 4.0)
 _MAX_GENERATION = (1 << 53) - 1
 _TOPIC = re.compile("[a-f0-9]{64}")
@@ -82,7 +84,7 @@ class _Child(asyncio.SubprocessProtocol):
         self.stdout_closed = False
         self.retired = False
         self.bootstrapped = False
-        self.listening = False
+        self.listening_since: float | None = None
         self.failure: str | None = None
         self.dispatched_generation = 0
         self.connections = 0
@@ -132,10 +134,10 @@ class _Child(asyncio.SubprocessProtocol):
         elif event == "bootstrapped" and not self.bootstrapped:
             self.bootstrapped = True
             self.owner.emit(event)
-        elif event == "listening" and self.bootstrapped and not self.listening:
-            self.listening = True
+        elif event == "listening" and self.bootstrapped and self.listening_since is None:
+            self.listening_since = self.owner.loop.time()
             self.owner.emit(event)
-        elif event in _PHASES and self.listening:
+        elif event in _PHASES and self.listening_since is not None:
             if event == "connected":
                 self.connections += 1
                 if self.dispatched_generation and self.peer_deadline is None:
@@ -143,7 +145,7 @@ class _Child(asyncio.SubprocessProtocol):
             elif event == "disconnected":
                 self.connections = max(0, self.connections - 1)
             self.owner.emit(event)
-        elif event == "heartbeat" and self.listening:
+        elif event == "heartbeat" and self.listening_since is not None:
             generation = _generation(row.get("generation"))
             if generation is None:
                 self.failure = "invalid_helper_frame"
@@ -155,18 +157,20 @@ class _Child(asyncio.SubprocessProtocol):
         else:
             self.failure = "invalid_helper_frame"
 
-    def check(self, now: float) -> str | None:
+    def check(self, now: float, *, rebinding: bool) -> str | None:
         if self.failure is not None:
             return self.failure
         if self.exited.is_set() and self.stdout_closed:
             return "unexpected_exit"
+        if rebinding:
+            return None
         stdin = self.stdin
         if self.stdout_closed or self.exited.is_set() or stdin is None or stdin.is_closing():
             if self.broken_since is None:
                 self.broken_since = now
             elif now - self.broken_since >= _IPC_SECONDS:
                 return "unexpected_exit" if self.exited.is_set() else "ipc_closed"
-        if not self.listening and now >= self.startup_deadline:
+        if self.listening_since is None and now >= self.startup_deadline:
             return "startup_timeout"
         if (
             self.pending_since is not None
@@ -182,7 +186,12 @@ class _Child(asyncio.SubprocessProtocol):
 
     def dispatch(self, now: float) -> None:
         stdin = self.stdin
-        if not self.listening or stdin is None or stdin.is_closing() or self.stdout_closed:
+        if (
+            self.listening_since is None
+            or stdin is None
+            or stdin.is_closing()
+            or self.stdout_closed
+        ):
             return
         if stdin.get_write_buffer_size():
             if self.pending_since is None:
@@ -248,7 +257,7 @@ class _TransportCheck:
         self.generation = 0
         self.topic = ""
         self.child: _Child | None = None
-        self.attempt = 0
+        self.child_index = 0
         self.reason = "duration"
 
     def emit(self, event: str, **fields: object) -> None:
@@ -256,7 +265,7 @@ class _TransportCheck:
             {
                 "event": event,
                 "elapsed_ms": round(1000 * (self.loop.time() - self.started)),
-                "child": self.attempt,
+                "child": self.child_index,
                 "generation": self.generation,
                 **fields,
             }
@@ -325,6 +334,7 @@ class _TransportCheck:
 
     async def _run(self) -> int:
         next_attempt = self.started
+        consecutive_failures = 0
         while True:
             now = self.loop.time()
             reason = self.stdio.output_failure or self.stdio.stop_reason
@@ -335,7 +345,7 @@ class _TransportCheck:
                 return 0
             rebind = self._environment_change(now)
             if self.child is not None:
-                failure = self.child.check(now)
+                failure = self.child.check(now, rebinding=rebind is not None)
                 reason = failure or rebind
                 if reason is not None:
                     if failure is not None:
@@ -343,18 +353,28 @@ class _TransportCheck:
                     if not await self._retire():
                         self.reason = "cleanup_unconfirmed"
                         return 1
-                    if reason == "access_denied" or self.attempt > len(_RETRY_DELAYS):
-                        self.reason = reason
-                        return 1
-                    delay = _RETRY_DELAYS[self.attempt - 1]
+                    if failure is None:
+                        delay = _REBIND_DELAY_SECONDS
+                    else:
+                        if failure == "access_denied" or consecutive_failures == len(_RETRY_DELAYS):
+                            self.reason = failure
+                            return 1
+                        delay = _RETRY_DELAYS[consecutive_failures]
+                        consecutive_failures += 1
                     self.emit("retrying", reason=reason, delay_ms=round(delay * 1000))
                     next_attempt = self.loop.time() + delay
+                elif (
+                    consecutive_failures
+                    and self.child.listening_since is not None
+                    and now - self.child.listening_since >= _STABLE_LISTEN_SECONDS
+                ):
+                    consecutive_failures = 0
             if (row := self.stdio.poll()) is not None:
                 self._control(row)
             if self.child is None and self.loop.time() >= next_attempt:
                 try:
                     command = self.command()
-                    self.attempt += 1
+                    self.child_index += 1
                     child = self.child = _Child(self)
                     await self.loop.subprocess_exec(
                         lambda: child,
