@@ -7,6 +7,9 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from .image import PreparedPhoto
 
+GEMINI_PHOTO_PRIMARY_MODEL = "gemini-3.5-flash-lite"
+GEMINI_PHOTO_FALLBACK_MODEL = "gemini-3.1-flash-lite"
+
 PHOTO_FAILURE_CODES = frozenset(
     {
         "photo_authentication_failed",

@@ -16,7 +16,9 @@ from puripuly_heart.app.ports.agent_chat import (
 from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
 from puripuly_heart.ui.i18n import available_locales, t_for_locale
 from tests.app.test_agent_chat import Records, Responses, Tokens, answer, context_of, tool
+from tests.app.test_agent_chat_control_execution import ExecutionControl
 from tests.app.test_agent_chat_routing import decision
+from tests.app.test_agent_chat_tools import catalog as catalog
 
 
 class RoutedResponses(Responses):
@@ -347,7 +349,7 @@ async def test_brief_routes_never_execute_unexpected_tool_calls(route, name, arg
         "[]",
     ],
 )
-async def test_probe_tool_requires_exact_scope_before_owner_dispatch(monkeypatch, arguments):
+async def test_probe_tool_requires_exact_scope_before_owner_dispatch(catalog, arguments):
     transport = RoutedResponses(
         decision("work", "high"),
         {
@@ -356,16 +358,8 @@ async def test_probe_tool_requires_exact_scope_before_owner_dispatch(monkeypatch
         },
         answer("Observed the tool result."),
     )
-    owner = owner_for(transport)
-    dispatched = []
-    receipt = {"status": "applied", "receipt": {"terminal": True, "status": "applied"}}
-
-    async def execute(name, values, *, require_current, request_id=None):
-        require_current()
-        dispatched.append((name, values))
-        return receipt
-
-    monkeypatch.setattr(owner._tools, "execute", execute)
+    control = ExecutionControl(catalog)
+    owner = owner_for(transport, control)
     await owner.start()
     try:
         result = await owner.send("Check translation using the available app tool.")
@@ -380,10 +374,14 @@ async def test_probe_tool_requires_exact_scope_before_owner_dispatch(monkeypatch
             )
         )
         if arguments == '{"target":"translation.peer"}':
-            assert dispatched == [("probe_app", {"target": "translation.peer"})]
-            assert output == receipt
+            assert control.submissions == [
+                {"command": "translation.probe", "arguments": {"channel": "peer"}, "revision": None}
+            ]
+            assert output["receipt"]["request_id"] == "call_1"
+            assert output["receipt"]["terminal"] is True and output["status"] == "applied"
         else:
-            assert not dispatched
+            assert not control.submissions
+            assert output == result.tool_results[0].result
             assert output["status"] == "rejected" and output["code"] == "invalid_tool_call"
     finally:
         await owner.close()

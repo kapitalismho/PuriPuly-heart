@@ -119,6 +119,7 @@ from puripuly_heart.config.settings_vnext.schema import (
     AppSettingsVNext,
     DesktopFletOverlayPositionIntent,
     ProviderVerificationEntry,
+    TranslationIntent,
 )
 from puripuly_heart.config.translation_values import (
     TranslationConnection,
@@ -228,20 +229,36 @@ def _dedicated_api_host(regional: object) -> str:
     return str(getattr(regional, "api_host", ""))
 
 
-def settings_view_surface_snapshots(
-    settings: object,
-) -> tuple[
-    ProviderSettingsSnapshot,
-    GeneralSettingsSnapshot,
-    PromptSettingsSnapshot,
-    OverlaySettingsSnapshot,
-]:
+def _snapshot_settings(settings: object) -> AppSettingsVNext:
     if not isinstance(settings, AppSettingsVNext):
         raise TypeError("settings snapshots require AppSettingsVNext")
+    return settings
+
+
+def _translation_selection_snapshot(translation: TranslationIntent) -> TranslationSelectionSnapshot:
+    return TranslationSelectionSnapshot(
+        model=_translation_model(translation.model),
+        connection=_translation_connection(translation.connection),
+        connection_history=tuple(
+            (_translation_model(model), _translation_connection(connection))
+            for model, connection in translation.connection_history.items()
+        ),
+        http_extension_id=translation.http_extension_id,
+        previous_llm_model=_optional_translation_model(translation.previous_llm_model),
+        gpu_device_id=translation.gpu_device_id,
+    )
+
+
+def translation_selection_snapshot(settings: object) -> TranslationSelectionSnapshot:
+    return _translation_selection_snapshot(_snapshot_settings(settings).intent.translation)
+
+
+def provider_settings_snapshot(settings: object) -> ProviderSettingsSnapshot:
+    settings = _snapshot_settings(settings)
     intent = settings.intent
     translation = intent.translation
     verification = settings.state.provider_verification
-    provider = ProviderSettingsSnapshot(
+    return ProviderSettingsSnapshot(
         stt_provider=STTProviderName(intent.stt.provider),
         peer_stt_provider=STTProviderName(intent.peer_stt.provider),
         cloud_free_tier_providers=normalize_cloud_free_tier_providers(
@@ -254,17 +271,7 @@ def settings_view_surface_snapshots(
         llm_provider=LLMProviderName(
             provider_llm_for_translation(translation.model, translation.connection)
         ),
-        translation=TranslationSelectionSnapshot(
-            model=_translation_model(translation.model),
-            connection=_translation_connection(translation.connection),
-            connection_history=tuple(
-                (_translation_model(model), _translation_connection(connection))
-                for model, connection in translation.connection_history.items()
-            ),
-            http_extension_id=translation.http_extension_id,
-            previous_llm_model=_optional_translation_model(translation.previous_llm_model),
-            gpu_device_id=translation.gpu_device_id,
-        ),
+        translation=_translation_selection_snapshot(translation),
         stt_gpu_device_id=intent.stt.gpu_device_id,
         qwen_region=QwenRegion(intent.translation.qwen.region),
         local_llm_base_url=intent.local_llm.base_url,
@@ -310,7 +317,11 @@ def settings_view_surface_snapshots(
         qwen_api_host_beijing=_dedicated_api_host(translation.qwen.beijing),
         qwen_api_host_singapore=_dedicated_api_host(translation.qwen.singapore),
     )
-    general = GeneralSettingsSnapshot(
+
+
+def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
+    intent = _snapshot_settings(settings).intent
+    return GeneralSettingsSnapshot(
         locale=intent.ui.locale,
         effective_peer_source_language=intent.languages.effective_peer_source,
         input_host_api=intent.audio.input_host_api,
@@ -334,8 +345,13 @@ def settings_view_surface_snapshots(
         photo_route=intent.photo.route,
         photo_delete_translated=intent.photo.delete_translated,
     )
+
+
+def prompt_settings_snapshot(settings: object) -> PromptSettingsSnapshot:
+    settings = _snapshot_settings(settings)
+    intent = settings.intent
     source_language = intent.languages.source_language
-    prompt = PromptSettingsSnapshot(
+    return PromptSettingsSnapshot(
         active_provider_key=_active_prompt_key(settings),
         source_language=source_language,
         system_prompt=resolve_system_prompt(intent.prompts.system_prompt_override),
@@ -347,8 +363,12 @@ def settings_view_surface_snapshots(
             if language != source_language
         ),
     )
+
+
+def overlay_settings_snapshot(settings: object) -> OverlaySettingsSnapshot:
+    intent = _snapshot_settings(settings).intent
     calibration = intent.overlay.calibration
-    overlay = OverlaySettingsSnapshot(
+    return OverlaySettingsSnapshot(
         target=intent.overlay.target,
         show_translation=intent.overlay.show_translation,
         show_peer_original=intent.overlay.show_peer_original,
@@ -364,7 +384,22 @@ def settings_view_surface_snapshots(
             text_scale=calibration.text_scale,
         ),
     )
-    return provider, general, prompt, overlay
+
+
+def settings_view_surface_snapshots(
+    settings: object,
+) -> tuple[
+    ProviderSettingsSnapshot,
+    GeneralSettingsSnapshot,
+    PromptSettingsSnapshot,
+    OverlaySettingsSnapshot,
+]:
+    return (
+        provider_settings_snapshot(settings),
+        general_settings_snapshot(settings),
+        prompt_settings_snapshot(settings),
+        overlay_settings_snapshot(settings),
+    )
 
 
 def osc_control_presentation_state(
@@ -952,8 +987,7 @@ class SettingsApplicationOwner:
             and current is not None
             and (
                 provider_requested
-                or settings_view_surface_snapshots(current)[0]
-                != settings_view_surface_snapshots(next_settings)[0]
+                or provider_settings_snapshot(current) != provider_settings_snapshot(next_settings)
                 or self.provider_runtime.llm_signature_builder(current)
                 != self.provider_runtime.llm_signature_builder(next_settings)
             )

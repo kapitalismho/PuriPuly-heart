@@ -15,7 +15,6 @@ from puripuly_heart.core.orchestrator.channel_runtime import _MergeBuffer
 from puripuly_heart.core.orchestrator.translation_output_projection import (
     TranslationOverlayProjection,
 )
-from puripuly_heart.core.orchestrator.translation_request import DirectTranslationRequest
 from puripuly_heart.core.overlay.presenter import OverlayPresenter
 from puripuly_heart.core.overlay.sink import OverlayEventAdapter
 from puripuly_heart.core.overlay.state import ActiveSelfOverlayMetadata
@@ -616,9 +615,7 @@ async def test_translation_translate_and_enqueue_overlay_uses_request_language_a
 
 
 @pytest.mark.asyncio
-async def test_translation_translate_text_preserves_provider_language_after_settings_change() -> (
-    None
-):
+async def test_self_translation_keeps_provider_languages_after_settings_change() -> None:
     llm = ReleasableTranslateLLMProvider(
         response_text="你好",
         response_source_language="ja",
@@ -633,15 +630,7 @@ async def test_translation_translate_text_preserves_provider_language_after_sett
     )
     utterance_id = uuid4()
 
-    task = asyncio.create_task(
-        harness.translation_requests.translate(
-            DirectTranslationRequest(
-                utterance_id=utterance_id,
-                text="こんにちは",
-                record_latency=False,
-            )
-        )
-    )
+    task = asyncio.create_task(harness.process_translation(utterance_id, "こんにちは"))
     await asyncio.wait_for(llm.started.wait(), timeout=1.0)
     harness.replace_configuration(source_language="ko")
     harness.replace_configuration(target_language="en")
@@ -650,8 +639,11 @@ async def test_translation_translate_text_preserves_provider_language_after_sett
     assert llm.release is not None
     llm.release.set_result(None)
 
-    translation = await task
+    await task
+    translation = harness.self_runtime.utterances[utterance_id].translation
 
+    assert translation is not None
+    assert translation.text == "你好"
     assert translation.source_language == "ja"
     assert translation.target_language == "zh-TW"
 

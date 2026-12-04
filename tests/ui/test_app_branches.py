@@ -4327,7 +4327,6 @@ async def test_managed_auth_waits_for_owned_activation_before_reporting_result(
         hub.translation_enabled = enabled
 
     async def warmup():
-        assert app.application.control().lock_owned_by_current_task()
         entered.set()
         await release.wait()
         if warmup_fails:

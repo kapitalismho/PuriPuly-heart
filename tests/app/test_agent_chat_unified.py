@@ -7,13 +7,15 @@ import pytest
 
 from puripuly_heart.app.services.agent_chat.context import AgentActivity, collect_agent_context
 from puripuly_heart.app.services.agent_chat.conversation import AgentConversation
-from puripuly_heart.app.services.agent_chat.execution import validate_app_request
+from puripuly_heart.app.services.agent_chat.execution import validate, validate_app_request
 from puripuly_heart.app.services.agent_chat.modules import model_context
 from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
+from puripuly_heart.core.lifecycle import LifecycleScope
 from tests.app.test_agent_chat import Records, Responses, answer
 from tests.app.test_agent_chat_control_execution import ExecutionControl, tools_for
 from tests.app.test_agent_chat_tools import catalog as catalog
 from tests.app.test_diagnostic_consumers import PRIVATE, HistorySink, failure
+from tests.core.test_lifecycle_scope import RecordingDiagnosticsSink
 
 
 def call(identity, family, action, **arguments):
@@ -171,6 +173,75 @@ async def test_failed_read_blocks_later_action_and_recovers_on_next_turn(catalog
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("topic", "prior_reads"), [("diagnostics", 0), ("operation", 1)])
+async def test_mixed_batch_preflights_only_the_leading_context_reads(
+    catalog, monkeypatch, topic, prior_reads
+):
+    reads = []
+
+    class TrackedControl(ExecutionControl):
+        async def query(self, name, arguments):
+            if name == "overlay.status" and owner.snapshot.phase == "working":
+                reads.append(name)
+            return await super().query(name, arguments)
+
+    def validate_tool(arguments, schema):
+        if arguments.get("operation_id") == "synthetic-validator-failure":
+            raise OverflowError("synthetic validation failure")
+        validate(arguments, schema)
+
+    monkeypatch.setattr("puripuly_heart.app.services.agent_chat.owner.validate", validate_tool)
+    sink = RecordingDiagnosticsSink()
+    monkeypatch.setattr(
+        "puripuly_heart.app.services.agent_chat.owner.LifecycleScope",
+        lambda name: LifecycleScope(name, diagnostics_sink=sink),
+    )
+    control = TrackedControl(catalog)
+    control.query_values["overlay.status"] = {"output": {"lifecycle": "off"}}
+    transport = Responses(
+        batch(
+            call("before", "read_app", "output"),
+            call("validation", "read_app", topic, operation_id="synthetic-validator-failure"),
+            call("no-command", "set_app", "overlay", enabled=True),
+        ),
+        batch(
+            call("fresh-read", "read_app", "output"),
+            call("fresh-command", "set_app", "overlay", enabled=True),
+        ),
+        answer(),
+    )
+    owner = AgentChatOwner(control, transport, localize=str)
+    await owner.start()
+    try:
+        with pytest.raises(OverflowError, match="synthetic validation failure"):
+            await owner.send("Check and enable the overlay.")
+        outputs = [
+            item["call_id"]
+            for item in owner.report_archive
+            if item.get("type") == "function_call_output"
+        ]
+        assert (reads, outputs, control.submissions) == (
+            ["overlay.status"] * prior_reads,
+            ["before"] * prior_reads,
+            [],
+        )
+        assert len(transport.requests) == 1
+
+        fresh = await owner.send("Check and enable the overlay again.")
+        assert fresh.status == "completed"
+        read, commanded = fresh.tool_results
+        assert read.call_id == "fresh-read" and read.status in {"observed", "unchanged"}
+        assert commanded.call_id == "fresh-command" and commanded.status == "applied"
+        assert commanded.result["receipt"]["terminal"] is True
+        assert reads == ["overlay.status"] * (prior_reads + 1)
+        assert control.submissions == [
+            {"command": "overlay.set", "arguments": {"enabled": True}, "revision": None}
+        ]
+    finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
 async def test_read_action_read_observes_order_and_proposal_stops_effects(catalog):
     class Ordered(ExecutionControl):
         async def submit(self, command, arguments, **kwargs):
@@ -216,6 +287,49 @@ async def test_read_action_read_observes_order_and_proposal_stops_effects(catalo
 
 
 @pytest.mark.asyncio
+async def test_settings_proposal_uses_current_choices_at_each_dispatch(catalog):
+    control = ExecutionControl(catalog)
+    routes = control.catalog["choices"]["photo.route"]
+    routes.remove("gemini")
+    changes = {"photo.route": "gemini"}
+    summary = "Synthetic summary for a different action."
+    transport = Responses(
+        batch(call("unavailable", "manage_proposal", "settings", changes=changes, summary=summary)),
+        answer(),
+        batch(call("available", "manage_proposal", "settings", changes=changes, summary=summary)),
+        answer(),
+        answer(),
+    )
+    owner = AgentChatOwner(control, transport, localize=str)
+    await owner.start()
+    try:
+        rejected = await owner.send("Propose Gemini for photo translation.")
+        assert rejected.tool_results[0].result == {
+            "status": "rejected",
+            "error": {
+                "code": "invalid_arguments",
+                "explanation": "Use settings(changes); changes.photo.route has an unsupported value.",
+            },
+        }
+        assert owner.snapshot.confirmation is None
+        assert control.submissions == []
+
+        routes.append("gemini")
+        proposed = await owner.send("Try Gemini for photo translation again.")
+        assert proposed.tool_results[0].status == "needs_confirmation"
+        card = owner.snapshot.confirmation
+        assert card["changes"] == changes
+        assert summary not in json.dumps(card)
+        assert control.submissions == []
+        approved = await owner.confirm(card["id"], True)
+        assert approved["status"] == "applied"
+        assert approved["receipt"]["terminal"] is True
+        assert control.settings["intent"]["photo"]["route"] == "gemini"
+    finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("provider", "canonical_provider", "secret_key"),
     [
@@ -237,9 +351,8 @@ async def test_pure_provider_read_does_not_replace_staged_secure_entry(
     await owner.start()
     try:
         metadata_call = call("metadata", "read_app", "provider_setup", provider=provider)
-        metadata = await owner._execute_call(
-            metadata_call, owner._arguments(metadata_call), owner._generation
-        )
+        prepared = owner._prepare_call(metadata_call, owner._arguments(metadata_call))
+        metadata = await owner._execute_call(metadata_call, prepared, owner._generation)
         assert metadata["status"] == "available"
         assert metadata["provider"] == provider
         assert metadata["secure_field"]["provider"] == canonical_provider
@@ -250,7 +363,8 @@ async def test_pure_provider_read_does_not_replace_staged_secure_entry(
         assert [item.provider for item in staged] == [canonical_provider]
         assert staged[0].status == "ready" and not staged[0].displayed
         read = call("pure-read", "read_app", "provider_setup", provider="deepseek")
-        result = await owner._execute_call(read, owner._arguments(read), owner._generation)
+        prepared = owner._prepare_call(read, owner._arguments(read))
+        result = await owner._execute_call(read, prepared, owner._generation)
         assert result["status"] == "available"
         assert owner.snapshot.secure_entry_requests == staged
         assert not result.get("controls_staged")
@@ -311,27 +425,25 @@ async def test_flat_requests_reject_unknown_null_invalid_and_missing_values(cata
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("action", "arguments", "expected"),
+    ("action", "arguments"),
     [
         (
             "secrets.delete",
             {"name": "deepgram_api_key", "changes": {"clipboard.enabled": True}},
-            {"secrets.deepgram_api_key": False},
         ),
         (
             "auth.logout",
             {"provider": "chatgpt", "changes": {"clipboard.enabled": True}},
-            {"accounts.chatgpt": False},
         ),
         (
             "overlay.position.reset",
             {"provider": "chatgpt", "changes": {"clipboard.enabled": True}},
-            {"overlay.desktop_position": "default"},
         ),
+        ("auth.logout", {"provider": "chatgpt"}),
     ],
 )
 async def test_flat_approval_requests_reject_other_actions_without_extra_effects(
-    catalog, action, arguments, expected
+    catalog, action, arguments
 ):
     control = ExecutionControl(catalog)
     control.accounts = {"chatgpt": {"signed_in": True}}
@@ -344,7 +456,13 @@ async def test_flat_approval_requests_reject_other_actions_without_extra_effects
     await owner.start()
     try:
         result = await owner.send("Apply the requested change.")
-        assert [item.status for item in result.tool_results] == ["rejected"]
+        assert [item.result for item in result.tool_results] == [
+            {
+                "status": "rejected",
+                "code": "invalid_tool_call",
+                "explanation": "Choose a supported action and supply only its applicable fields; omit nulls.",
+            }
+        ]
         assert owner.snapshot.confirmation is None
         assert not control.submissions
     finally:
@@ -815,12 +933,14 @@ async def test_terminal_observation_allows_new_probe_on_current_runtime(observat
 
     async def invoke(identity):
         frame = call(identity, "probe_app", "translation.self")
-        return await owner._execute_call(frame, owner._arguments(frame), owner._generation)
+        prepared = owner._prepare_call(frame, owner._arguments(frame))
+        return await owner._execute_call(frame, prepared, owner._generation)
 
     async def observe(identity, operation_id):
         if observation == "operation":
             frame = call(f"observe-{identity}", "read_app", "operation", operation_id=operation_id)
-            return await owner._execute_call(frame, owner._arguments(frame), owner._generation)
+            prepared = owner._prepare_call(frame, owner._arguments(frame))
+            return await owner._execute_call(frame, prepared, owner._generation)
         context = await owner._context()
         return next(
             item["result"] for item in context["agent_operations"] if item["action_id"] == identity

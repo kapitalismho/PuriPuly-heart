@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from puripuly_heart.config.runtime_resolution import OPENAI_MODEL_GPT_6_LUNA
+from puripuly_heart.providers.llm.error_details import LLMResponseError
 from puripuly_heart.providers.llm.openai import (
     HttpxOpenAIClient,
     OpenAIClient,
@@ -158,7 +159,10 @@ async def test_httpx_openai_client_builds_reasoning_disabled_chat_completion_req
             "choices": [
                 {"message": {"content": "Please wait a little longer."}, "finish_reason": "stop"}
             ],
-            "usage": {"completion_tokens_details": {"reasoning_tokens": 0}},
+            "usage": {
+                "completion_tokens_details": {"reasoning_tokens": 0},
+                "reasoning_tokens": 19,
+            },
         }
     )
     monkeypatch.setattr(httpx, "AsyncClient", lambda **_kwargs: fake_http)
@@ -300,6 +304,41 @@ async def test_httpx_openai_client_rejects_incomplete_responses(
         )
 
     await client.close()
+
+
+@pytest.mark.asyncio
+async def test_httpx_openai_client_keeps_reasoning_usage_before_decode_failure() -> None:
+    responses = iter(
+        [
+            {"choices": [], "usage": {"reasoning_tokens": 11}},
+            {
+                "choices": [{"message": {"content": " next result "}}],
+                "usage": {
+                    "completion_tokens_details": {"reasoning_tokens": True},
+                    "reasoning_tokens": 19,
+                },
+            },
+        ]
+    )
+    client = HttpxOpenAIClient(api_key="test-key")
+    client._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=next(responses)))
+    )
+    request = {
+        "text": "hello",
+        "system_prompt": "SYSTEM",
+        "source_language": "ko",
+        "target_language": "en",
+    }
+    try:
+        with pytest.raises(LLMResponseError, match="did not contain choices"):
+            await client.translate(**request)
+        assert client.last_reasoning_tokens == 11
+
+        assert await client.translate(**request) == "next result"
+        assert client.last_reasoning_tokens is None
+    finally:
+        await client.close()
 
 
 @pytest.mark.asyncio

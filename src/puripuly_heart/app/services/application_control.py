@@ -481,7 +481,9 @@ def _accounts_status(application: object, retain: Callable[..., dict]) -> dict:
                 signed_in=snapshot.signed_in if type(snapshot.signed_in) is bool else None,
                 in_progress=snapshot.in_progress if type(snapshot.in_progress) is bool else None,
                 sign_in_required=(
-                    required() if callable(required) and type(snapshot.signed_in) is bool else None
+                    required(snapshot=snapshot)
+                    if callable(required) and type(snapshot.signed_in) is bool
+                    else None
                 ),
             )
             if isinstance(getattr(snapshot, "diagnostics", None), ErrorDiagnostics):
@@ -763,9 +765,15 @@ class ApplicationControlOwner:
     _runtime_toggle_changed: asyncio.Event = field(default_factory=asyncio.Event)
     _preempting_runtime_stops: set[asyncio.Task] = field(default_factory=set)
 
-    def lock_owned_by_current_task(self) -> bool:
+    def _lock_owned_by_current_task(self) -> bool:
         task = asyncio.current_task()
         return self._lock_owner is task or task in self._preempting_runtime_stops
+
+    async def run_ordered_ui_mutation[T](self, apply: Callable[[], Awaitable[T]]) -> T:
+        if self._lock_owned_by_current_task():
+            return await apply()
+        async with self._resource_lock, self._lock:
+            return await apply()
 
     def admit_runtime_toggle(self, resource: str, enabled: bool) -> _RuntimeToggleIntent:
         self._runtime_toggle_sequence += 1
@@ -788,7 +796,7 @@ class ApplicationControlOwner:
 
     @asynccontextmanager
     async def runtime_toggle_lock(self, intent: _RuntimeToggleIntent):
-        if self.lock_owned_by_current_task():
+        if self._lock_owned_by_current_task():
             yield
             return
         task = asyncio.current_task()
@@ -3388,7 +3396,7 @@ class ApplicationControlOwner:
             materialize_language_selection,
             materialize_prompt_apply_intent,
             materialize_provider_apply_intent,
-            settings_view_surface_snapshots,
+            translation_selection_snapshot,
         )
 
         updated = canonical
@@ -3430,7 +3438,7 @@ class ApplicationControlOwner:
                 "translation.connection_history",
                 "translation.previous_llm_model",
             }:
-                selection = settings_view_surface_snapshots(updated)[0].translation
+                selection = translation_selection_snapshot(updated)
                 model = TranslationModel(value) if key == "translation.model" else selection.model
                 if key == "translation.connection":
                     connection = TranslationConnection(value)
@@ -3835,7 +3843,7 @@ def _chatgpt_status(application: object, retain: Callable[..., dict]) -> dict:
     return {
         "signed_in": snapshot.signed_in,
         "in_progress": snapshot.in_progress,
-        "sign_in_required": required() if callable(required) else None,
+        "sign_in_required": required(snapshot=snapshot) if callable(required) else None,
         "diagnostics": evidence,
         "diagnostic_id": evidence["diagnostic_id"] if evidence is not None else None,
     }

@@ -829,6 +829,58 @@ async def test_manual_output_wait_allows_safe_mutations_but_orders_provider_tran
 
 
 @pytest.mark.asyncio
+async def test_queued_ui_intent_rechecks_authority_after_cli_locale_apply(offline, monkeypatch):
+    app = compose_headless_application(offline)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    checked = asyncio.Event()
+    current = True
+    queued = None
+    settings_adapter = type(app._settings)
+    original = settings_adapter.apply_settings
+
+    async def gated_apply(settings, *args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await original(settings, *args, **kwargs)
+
+    def is_current():
+        checked.set()
+        return current
+
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("isolated-ui-admission")
+        monkeypatch.setattr(settings_adapter, "apply_settings", gated_apply)
+        locale = await control.submit(
+            "settings.apply", {"changes": {"locale": "ja"}}, request_id="gated-locale"
+        )
+        await asyncio.wait_for(entered.wait(), 5)
+        queued = asyncio.create_task(
+            app.apply_settings_intent(LocaleSettingsIntent("ko"), admission_current=is_current)
+        )
+        await asyncio.wait_for(checked.wait(), 5)
+        assert not queued.done()
+        current = False
+        release.set()
+        assert (await control.wait(locale["operation_id"], timeout=5))["status"] == "applied"
+        assert await asyncio.wait_for(queued, 5) is False
+        settings = (await control.query("settings.current", {}))["settings"]["intent"]
+        assert settings["ui"]["locale"] == "ja"
+
+        await asyncio.wait_for(app.apply_settings_intent(LocaleSettingsIntent("ko")), 5)
+        settings = (await control.query("settings.current", {}))["settings"]["intent"]
+        assert settings["ui"]["locale"] == "ko"
+    finally:
+        release.set()
+        if queued is not None:
+            queued.cancel()
+            await asyncio.gather(queued, return_exceptions=True)
+        await app.stop()
+
+
+@pytest.mark.asyncio
 async def test_long_output_wait_orders_cli_overlay_audio_and_gui_settings_capture(
     offline, monkeypatch
 ):
