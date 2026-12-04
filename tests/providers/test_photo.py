@@ -1271,11 +1271,12 @@ def invalid_photo_outputs():
         ),
         pytest.param(
             [
-                response_item(comment),
-                {**numbered, "item_id": "comment"},
-                response_item(comment, done=True),
-                response_item(unphased, index=1),
-                {**numbered, "output_index": 1},
+                response_item(unphased),
+                numbered,
+                response_item(unphased, done=True),
+                response_item(comment, index=1),
+                {**numbered, "item_id": "comment", "output_index": 1},
+                response_completed({**unphased, "phase": "final_answer"}, comment),
             ],
             id="same-sequence-different-item",
         ),
