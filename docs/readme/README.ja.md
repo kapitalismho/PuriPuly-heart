@@ -446,7 +446,7 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 
 ## 開発
 
-Windows x64、通常のGIL有効CPython **3.14.10**、[uv](https://docs.astral.sh/uv/) **0.13.6**が必要です。CIで固定されているバージョンと同じです。環境を同期する前に、指定のPythonを明示的にインストールしてください。リポジトリのルートで実行してください。
+Windows x64 と通常の GIL 有効版 CPython **3.14.10** を使用します。先に Python をインストールし、[uv](https://docs.astral.sh/uv/) のバージョンは [PR CI の `UV_VERSION`](../../.github/workflows/pr-ci.yml) に合わせてください。以下のコマンドはリポジトリのルートで実行します。
 
 ### セットアップ
 
@@ -455,6 +455,8 @@ uv sync --locked --extra dev --python 3.14.10
 ```
 
 ### GUI
+
+ソースから初めて GUI を起動するときは、先に [Windows 開発用クライアントの準備](../verification.md#shared-entrypoints-and-evidence) を行ってください。標準の Flet クライアントには本アプリ用のスクロールコントロールが含まれていません。ビルド後、Python コードだけを変更した場合は、次のコマンドで再起動できます。
 
 ```powershell
 uv run python -m puripuly_heart.main run-gui
