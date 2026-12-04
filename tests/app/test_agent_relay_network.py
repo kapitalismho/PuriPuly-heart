@@ -154,7 +154,8 @@ async def test_agent_clients_send_through_shared_tls_and_proxy_policy_and_close(
                     for _, headers, _ in requests[1:]
                 )
                 proof = json.loads(requests[0][2])
-                assert proof["signature_alg"] == "ed25519"
+                assert proof["signature_alg"] == "ml-dsa-44"
+                assert proof["device_public_key"].startswith("ml-dsa-44:")
                 assert len(disconnected) == 2 and not any(event.is_set() for event in disconnected)
                 assert forwarded == (
                     [("CONNECT", origin.removeprefix("https://"))] * 2

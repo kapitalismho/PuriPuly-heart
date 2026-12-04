@@ -6,7 +6,6 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import InitVar, dataclass, field, replace
-from datetime import UTC, datetime
 from enum import Enum
 from functools import partial
 from typing import Protocol
@@ -54,6 +53,12 @@ from puripuly_heart.core.discord.discord_oauth_loopback import (
 )
 from puripuly_heart.core.error_messages import provider_failure_report
 from puripuly_heart.core.hardware_fingerprint import compute_hardware_hash
+from puripuly_heart.core.installation_auth import (
+    InstallationAuth,
+    InstallationRotationBusy,
+    InstallationRotationUnavailable,
+    installation_signed_at,
+)
 from puripuly_heart.core.llm.provider import LLMProvider
 from puripuly_heart.core.managed_credential import (
     ManagedCredentialBinding,
@@ -61,9 +66,7 @@ from puripuly_heart.core.managed_credential import (
     delivery_expired,
     managed_key_secret,
 )
-from puripuly_heart.core.managed_identity import (
-    ensure_managed_identity_bundle,
-)
+from puripuly_heart.core.managed_identity import ManagedIdentityBundle
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.openrouter.managed_operation_identity import is_valid_operation_id
 from puripuly_heart.core.owned_thread import run_owned_thread_call
@@ -139,10 +142,6 @@ class OpenRouterReleaseRuntimeConfig:
     selected_source: OpenRouterCredentialSource
     selection_alias: OpenRouterSelectionAlias | None
     managed_credential_kind: str = "standard"
-
-
-def _default_signed_at() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _default_monotonic_ms() -> int:
@@ -314,6 +313,10 @@ class ManagedOpenRouterReleaseError(Exception):
 
 
 class ManagedOpenRouterReleaseClient(Protocol):
+    base_url: str
+
+    async def rotate_installation(self, request: dict[str, str]) -> Mapping[str, object]: ...
+
     async def challenge(
         self,
         *,
@@ -348,6 +351,11 @@ class ManagedOpenRouterReleaseClient(Protocol):
 
 @dataclass(slots=True)
 class UnavailableManagedOpenRouterReleaseClient:
+    base_url: str = ""
+
+    async def rotate_installation(self, request: dict[str, str]) -> Mapping[str, object]:
+        raise InstallationRotationUnavailable("managed OpenRouter release is unavailable")
+
     async def challenge(
         self,
         *,
@@ -421,12 +429,13 @@ class ManagedOpenRouterReleaseService:
     app_version: str
     raw_hardware_fingerprint_provider: HardwareFingerprintProvider | None = None
     hardware_hash_provider: InitVar[HardwareFingerprintProvider | None] = None
-    signed_at_provider: Callable[[], str] = _default_signed_at
+    signed_at_provider: Callable[[], str] = installation_signed_at
     monotonic_ms_provider: Callable[[], int] = _default_monotonic_ms
     discord_oauth_listener_factory: DiscordOAuthListenerFactory = bind_first_available
     discord_oauth_callback_runner: DiscordOAuthCallbackRunner = run_discord_oauth_callback_flow
     on_discord_callback_received: Callable[[], None] | None = None
     oauth_runtime: OAuthRuntime = field(default_factory=OAuthRuntime)
+    installation_auth: InstallationAuth = field(default_factory=InstallationAuth)
     _prepare_task: asyncio.Task[ManagedOpenRouterReleaseResult] | None = field(
         init=False,
         default=None,
@@ -711,6 +720,42 @@ class ManagedOpenRouterReleaseService:
             ),
         )
 
+    async def prepare_identity(self) -> ManagedIdentityBundle:
+        return await self.installation_auth.prepare(
+            self.managed_state, self.secrets, self.client.base_url, self._rotate_installation
+        )
+
+    async def _rotate_installation(self, request: dict[str, str]) -> Mapping[str, object]:
+        return await self.client.rotate_installation(request)
+
+    def _identity_preparation_failure(
+        self, error: Exception
+    ) -> ManagedOpenRouterReleaseResult:
+        _release_failure(error, "managed_identity_preflight")
+        if isinstance(error, (InstallationRotationBusy, InstallationRotationUnavailable)):
+            return self._handle_release_error(
+                ManagedOpenRouterReleaseError(
+                    code=(
+                        "installation_rotation_busy"
+                        if isinstance(error, InstallationRotationBusy)
+                        else "installation_rotation_unavailable"
+                    ),
+                    error_class="retryable",
+                    message="Installation proof rotation did not complete.",
+                    retry_after_ms=1000,
+                    operation="managed_identity_preflight",
+                )
+            )
+        return ManagedOpenRouterReleaseResult(
+            behavior=ManagedOpenRouterReleaseBehavior.STOP,
+            message_key="discord_auth.error.action_required",
+            diagnostics=ManagedOpenRouterReleaseDiagnostics(
+                operation="managed_identity_preflight",
+                code="managed_identity_recovery_required",
+                error_class="terminal",
+            ),
+        )
+
     async def _run_prepare_flow(
         self,
         *,
@@ -767,9 +812,6 @@ class ManagedOpenRouterReleaseService:
                 message_key="discord_auth.error.action_required",
             )
 
-        bundle = await run_owned_thread_call(
-            partial(ensure_managed_identity_bundle, self.managed_state, self.secrets)
-        )
         retry_result = self._result_for_retry_after_window()
         if retry_result is not None:
             return retry_result
@@ -788,6 +830,11 @@ class ManagedOpenRouterReleaseService:
                 behavior=ManagedOpenRouterReleaseBehavior.RESTART,
                 message_key="discord_auth.error.action_required",
             )
+
+        try:
+            bundle = await self.prepare_identity()
+        except Exception as exc:
+            return self._identity_preparation_failure(exc)
 
         listener: DiscordOAuthLoopbackListener | None = None
         try:
@@ -1112,18 +1159,12 @@ class ManagedOpenRouterReleaseService:
             return None
         message_prefix = "qq_managed_auth" if source == "qq" else "discord_auth"
         if not installation_id or installation_id != state.installation_id:
-            try:
-                await run_owned_thread_call(
-                    partial(ensure_managed_identity_bundle, state, self.secrets)
-                )
-            except Exception as exc:
-                _release_failure(exc, "managed_operation_recovery")
-                return self._managed_operation_action_required_result(
-                    code="managed_identity_recovery_required",
-                    message_key=f"{message_prefix}.error.action_required",
-                    operation_status=None,
-                )
-            if installation_id != state.installation_id:
+            if not state.installation_id:
+                try:
+                    await self.installation_auth.local_bundle(state, self.secrets)
+                except Exception as exc:
+                    _release_failure(exc, "managed_operation_recovery")
+            if not installation_id or installation_id != state.installation_id:
                 return self._managed_operation_action_required_result(
                     code="managed_operation_installation_mismatch",
                     message_key=f"{message_prefix}.error.action_required",
@@ -1368,9 +1409,6 @@ class ManagedOpenRouterReleaseService:
     async def _run_issue_flow(self) -> ManagedOpenRouterReleaseResult:
         if self._uses_qq_managed_credentials():
             return self._qq_managed_auth_required_result()
-        bundle = await run_owned_thread_call(
-            partial(ensure_managed_identity_bundle, self.managed_state, self.secrets)
-        )
         release_token = _normalize_optional_text(self.managed_state.release_token)
         if release_token is None:
             return ManagedOpenRouterReleaseResult(
@@ -1386,16 +1424,27 @@ class ManagedOpenRouterReleaseService:
                 message_key="managed_release.restart",
             )
         verified_hardware_hash, _verified_hardware_hash_salt_version = verified_snapshot
-        issue_request = bundle.sign_issue_request(
-            release_token=release_token,
-            reason="llm_start",
-            hardware_hash=verified_hardware_hash,
-            budget_usd=MANAGED_OPENROUTER_TRIAL_BUDGET_USD,
-            model=_resolve_managed_issue_model(self.openrouter_config),
-            signed_at=self.signed_at_provider(),
-        )
+
+        async def issue(bundle: ManagedIdentityBundle) -> ManagedOpenRouterIssueSuccess:
+            issue_request = bundle.sign_issue_request(
+                release_token=release_token,
+                reason="llm_start",
+                hardware_hash=verified_hardware_hash,
+                budget_usd=MANAGED_OPENROUTER_TRIAL_BUDGET_USD,
+                model=_resolve_managed_issue_model(self.openrouter_config),
+                signed_at=self.signed_at_provider(),
+            )
+            return await self.client.issue(issue_request)
+
         try:
-            issue_response = await self.client.issue(issue_request)
+            issue_response = await self.installation_auth.issue_retained_release(
+                self.managed_state,
+                self.secrets,
+                self.client.base_url,
+                self._rotate_installation,
+                release_token,
+                issue,
+            )
         except ManagedOpenRouterReleaseError as exc:
             if exc.code == "managed_delivery_protocol_mismatch":
                 clear_temporary_managed_release_state(self.managed_state)
@@ -1407,6 +1456,8 @@ class ManagedOpenRouterReleaseService:
                     diagnostics=exc.to_diagnostics(),
                 )
             return self._handle_release_error(exc, operation="issue")
+        except Exception as exc:
+            return self._identity_preparation_failure(exc)
 
         return await self._persist_managed_issue_success(issue_response)
 

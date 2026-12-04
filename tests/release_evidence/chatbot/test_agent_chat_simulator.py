@@ -4,10 +4,12 @@ import asyncio
 import json
 from copy import deepcopy
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PublicKey
 
 from benchmarks.chatbot.app import (
     INJECTION_DEVICE_LABEL,
@@ -51,6 +53,7 @@ from puripuly_heart.config.translation_values import (
     TranslationModel,
     supported_translation_connections,
 )
+from puripuly_heart.core.managed_identity import decode_base64url
 from tests.app.test_agent_chat import answer, tool
 
 
@@ -778,14 +781,60 @@ async def test_live_attempts_use_fresh_synthetic_identity_with_actual_refresh_ow
         assert relay_contexts == relay_context_manifest
         app = ScenarioApp(case)
         transport = factory(app)
+        proofs = []
+
+        def issue_token(request: httpx.Request) -> httpx.Response:
+            assert request.method == "POST"
+            assert request.url.path == "/v1/puri/token"
+            proof = json.loads(request.content)
+            assert proof["installation_id"] == app.synthetic_installation_id
+            assert proof["signature_alg"] == "ml-dsa-44"
+            tag, public_key = proof["device_public_key"].split(":")
+            assert tag == "ml-dsa-44"
+            canonical = "\n".join(
+                (
+                    "puripuly-heart:installation-proof:v2",
+                    "ml-dsa-44",
+                    "POST",
+                    "/v1/puri/token",
+                    "puripuly-heart:puri-token:v1",
+                    "POST",
+                    "/v1/puri/token",
+                    "puripuly-agent-relay",
+                    proof["installation_id"],
+                    proof["device_public_key"],
+                    proof["app_version"],
+                    proof["signed_at"],
+                    proof["nonce"],
+                )
+            )
+            MLDSA44PublicKey.from_public_bytes(decode_base64url(public_key)).verify(
+                decode_base64url(proof["signature"]), canonical.encode(), b""
+            )
+            proofs.append(proof)
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": f"synthetic-token-{len(proofs)}",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                    "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+                },
+            )
+
         try:
             auth = transport._token_owner
             assert isinstance(auth, AgentRelayTokenOwner)
-            first = await auth._identity()
-            second = await auth._identity()
-            assert first is second
-            assert first.installation_id == app.synthetic_installation_id
-            installations.append(first.installation_id)
+            auth._client = httpx.AsyncClient(transport=httpx.MockTransport(issue_token))
+            assert await auth.installation_id() == app.synthetic_installation_id
+            token = await auth.get_token()
+            assert token == "synthetic-token-1"
+            auth.invalidate(token)
+            assert await auth.get_token() == "synthetic-token-2"
+            first, second = proofs
+            assert first["device_public_key"] == second["device_public_key"]
+            assert first["nonce"] != second["nonce"]
+            installations.append(first["installation_id"])
         finally:
             await transport.close()
         return {"id": identity, "status": "blocked"}

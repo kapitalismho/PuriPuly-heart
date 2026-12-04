@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import inspect
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -90,11 +90,9 @@ from puripuly_heart.core.discord.discord_oauth_loopback import (
     DiscordOAuthLoopbackListener,
 )
 from puripuly_heart.core.hardware_fingerprint import compute_hardware_hash
+from puripuly_heart.core.installation_auth import InstallationAuth, InstallationRotationBusy
 from puripuly_heart.core.llm.provider import SemaphoreLLMProvider
-from puripuly_heart.core.managed_identity import (
-    ManagedIdentityBundle,
-    ensure_managed_identity_bundle,
-)
+from puripuly_heart.core.managed_identity import ManagedIdentityBundle
 from puripuly_heart.core.messages import (
     CONTENT_POLICY_METADATA_ONLY,
     DIAGNOSTIC_CATEGORY_AUTH,
@@ -115,6 +113,7 @@ from puripuly_heart.core.openrouter.managed_openrouter_release import (
     ManagedOpenRouterDiscordStartSuccess,
     ManagedOpenRouterIssueSuccess,
     ManagedOpenRouterReleaseBehavior,
+    ManagedOpenRouterReleaseClient,
     ManagedOpenRouterReleaseError,
     OpenRouterReleaseRuntimeConfig,
     format_managed_openrouter_diagnostics,
@@ -128,7 +127,6 @@ from puripuly_heart.core.openrouter.openrouter_credentials import (
     resolve_openrouter_credentials,
 )
 from puripuly_heart.core.openrouter.openrouter_handoff import mark_founder_letter_shown
-from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.qq_auth_diagnostics import exception_fields, log_qq_auth
 from puripuly_heart.core.runtime.oauth import OAuthRuntime
 from puripuly_heart.core.storage.secrets import SecretStore
@@ -261,7 +259,9 @@ def managed_identity_state_port_from_vnext(
 class ManagedIdentityPreflightAdapter:
     managed_state: ManagedIdentityStatePort
     secrets: SecretStore
-    _bundle: ManagedIdentityBundle | None = None
+    installation_auth: InstallationAuth = field(default_factory=InstallationAuth)
+    broker: ManagedOpenRouterReleaseClient | None = None
+    _bundle: ManagedIdentityBundle | None = field(default=None, init=False, repr=False)
 
     async def preflight_managed_identity(
         self,
@@ -270,7 +270,7 @@ class ManagedIdentityPreflightAdapter:
         _ = request
         try:
             bundle = await self.ensure_bundle()
-        except Exception:
+        except Exception as exc:
             return ManagedIdentityPreflightResult(
                 succeeded=False,
                 local_public_key=None,
@@ -279,7 +279,11 @@ class ManagedIdentityPreflightAdapter:
                 diagnostics=_diagnostics(
                     component="managed_identity_preflight",
                     operation="preflight_managed_identity",
-                    code="managed_identity_preflight_failed",
+                    code=(
+                        "installation_rotation_busy"
+                        if isinstance(exc, InstallationRotationBusy)
+                        else "managed_identity_preflight_failed"
+                    ),
                     category=DIAGNOSTIC_CATEGORY_AUTH,
                 ),
             )
@@ -292,11 +296,24 @@ class ManagedIdentityPreflightAdapter:
         )
 
     async def ensure_bundle(self) -> ManagedIdentityBundle:
-        if self._bundle is None:
-            self._bundle = await run_owned_thread_call(
-                partial(ensure_managed_identity_bundle, self.managed_state, self.secrets)
-            )
-        return self._bundle
+        if self._bundle is not None:
+            return self._bundle
+        if self.broker is None:
+            return await self.installation_auth.local_bundle(self.managed_state, self.secrets)
+        broker = self.broker
+        bundle = await self.installation_auth.prepare(
+            self.managed_state,
+            self.secrets,
+            broker.base_url,
+            lambda request: broker.rotate_installation(request),
+        )
+        self._bundle = bundle
+        return bundle
+
+    async def recover_local_installation_id(self) -> str:
+        return (
+            await self.installation_auth.local_bundle(self.managed_state, self.secrets)
+        ).installation_id
 
 
 @dataclass(slots=True)
@@ -316,6 +333,8 @@ class DiscordOAuthAuthAdapter:
         listener: DiscordOAuthLoopbackListener | None = None
         try:
             bundle = await self.identity.ensure_bundle()
+            if bundle.signature_alg != "ml-dsa-44":
+                return _discord_auth_failure("installation_rotation_required")
             try:
                 listener = self.listener_factory()
             except OSError as exc:
@@ -445,6 +464,12 @@ class DiscordManagedBrokerClientAdapter:
             return _broker_issue_failure("discord_issue_material_missing")
         try:
             bundle = await self.identity.ensure_bundle()
+            if (
+                bundle.signature_alg != "ml-dsa-44"
+                or request.local_public_key != bundle.device_public_key
+                or request.local_identity_revision != bundle.installation_id
+            ):
+                return _broker_issue_failure("discord_issue_identity_mismatch")
             issue_request = bundle.sign_discord_issue_request(
                 code=request.authorization_code or "",
                 state=request.oauth_state or "",
@@ -868,6 +893,7 @@ class ManagedAuthRuntimeAdapter:
     settings_repository_factory: ManagedAuthSettingsRepositoryFactory
     runtime_presence_provider: ManagedAuthRuntimePresenceProvider
     ingress_provider: ManagedAuthIngressProvider
+    installation_auth: InstallationAuth = field(default_factory=InstallationAuth)
 
     async def logout_local_managed(self, provider: str) -> dict[str, object]:
         if provider not in {"qq", "discord"}:
@@ -1010,7 +1036,9 @@ class ManagedAuthRuntimeAdapter:
             and managed_state.pending_delivery_ack_source in {None, "qq"}
         ):
             initialized = await ManagedIdentityPreflightAdapter(
-                managed_state=managed_state, secrets=secret_store
+                managed_state=managed_state,
+                secrets=secret_store,
+                installation_auth=self.installation_auth,
             ).preflight_managed_identity(
                 ManagedIdentityPreflightRequest(
                     local_secret_key=OPENROUTER_MANAGED_QQ_API_KEY_SECRET,
@@ -1106,6 +1134,8 @@ class ManagedAuthRuntimeAdapter:
         identity = ManagedIdentityPreflightAdapter(
             managed_state=managed_state,
             secrets=secret_store,
+            installation_auth=self.installation_auth,
+            broker=release_service.client,
         )
         discord_auth = DiscordOAuthAuthAdapter(
             identity=identity,
@@ -1146,6 +1176,7 @@ class ManagedAuthRuntimeAdapter:
 
         result = await ManagedConnectionAuthService(
             local_identity=identity,
+            recover_local_installation_id=identity.recover_local_installation_id,
             discord_auth=discord_auth,
             broker_client=broker,
             secret_store=secret_store_port,
