@@ -354,13 +354,15 @@ def cleanup_local_stt_install_residue(
     wait_for_lease: bool = False,
     cancel_event: threading.Event | None = None,
 ) -> tuple[Path, ...] | None:
+    from .local_stt_transfer_scratch import cleanup_transfer_scratch
+
     root = (model_root or default_local_stt_model_root()).absolute()
     installs = {_model_install_dir(root, manifest): manifest for manifest in manifests}
     lease = _acquire_asr_lease(model_root=root, wait=wait_for_lease, cancel_event=cancel_event)
     if lease is None:
         return None
     try:
-        reconciled: list[Path] = []
+        reconciled, _ = cleanup_transfer_scratch(root, {path.name for path in installs})
         for install_dir, manifest in installs.items():
             try:
                 if _reconcile_backup(install_dir, manifest):

@@ -3,10 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
 import stat
 import subprocess
-import tempfile
 import threading
 import time
 from collections import deque
@@ -30,7 +28,13 @@ from .local_stt_download_port import (
     LocalSTTDownloadPortCancelled,
     LocalSTTDownloadPortError,
 )
-from .local_stt_runtime_installer import _plain_path
+from .local_stt_runtime_installer import _plain_path, _ProtectedASRPath
+from .local_stt_transfer_scratch import (
+    TransferScratch,
+    cleanup_transfer_scratch,
+    hold_transfer_worker,
+    transfer_model,
+)
 
 WorkerCommandFactory = Callable[[HuggingFaceDownloadRequest, Path, Path], Sequence[str]]
 _XET_TRANSFER_LOCK = threading.Lock()
@@ -343,14 +347,21 @@ class HuggingFaceXetDownloadAdapter:
             raise LocalSTTDownloadPortError(
                 "Model download destination is occupied", failure_code="install_failed"
             )
+        owner = transfer_model(request.local_dir)
+        if owner is not None:
+            _, busy = cleanup_transfer_scratch(request.local_dir.parent, {owner})
+            if busy:
+                raise LocalSTTDownloadPortError(
+                    "An earlier worker is still transferring this model", failure_code="task_busy"
+                )
         request.local_dir.mkdir(parents=True, exist_ok=True)
-        scratch = Path(tempfile.mkdtemp(prefix=".hf-xet-transfer-", dir=request.local_dir.parent))
-        worker_request = replace(request, local_dir=scratch / "payload")
+        transfer = TransferScratch.allocate(request.local_dir, remote_path)
+        scratch = transfer.directory
+        worker_request = replace(request, local_dir=transfer.payload)
         request_path = scratch / "request.json"
         event_path = scratch / "events.jsonl"
         primary_failure: BaseException | None = None
         try:
-            worker_request.local_dir.mkdir()
             request_path.write_text(json.dumps(_worker_payload(worker_request)), encoding="utf-8")
             event_path.touch()
             command = tuple(self._worker_command_factory(worker_request, request_path, event_path))
@@ -501,8 +512,7 @@ class HuggingFaceXetDownloadAdapter:
                 self._active_workers.pop(int(process.pid), None)
             if process is None or process.returncode is not None:
                 try:
-                    if _plain_path(scratch) is not None:
-                        shutil.rmtree(scratch)
+                    transfer.discard()
                 except Exception as cleanup:
                     cleanup_failures.append(cleanup)
             if cleanup_failures:
@@ -582,6 +592,14 @@ def _http_status_code(exc: BaseException) -> int | None:
 
 
 def run_huggingface_xet_worker(*, request_path: Path, event_path: Path) -> int:
+    try:
+        with hold_transfer_worker(request_path, event_path) as transfer:
+            return _run_worker(request_path, event_path, transfer)
+    except OSError, ValueError, _ProtectedASRPath:
+        return 1
+
+
+def _run_worker(request_path: Path, event_path: Path, transfer: TransferScratch | None) -> int:
     global _WORKER_EVENT_PATH
     previous_xet_cache = os.environ.get("HF_XET_CACHE")
     previous_network_environment = {
@@ -600,7 +618,12 @@ def run_huggingface_xet_worker(*, request_path: Path, event_path: Path) -> int:
     failure_code = "worker_request_failed"
     try:
         payload = json.loads(request_path.read_text(encoding="utf-8"))
-        local_dir = Path(str(payload["local_dir"])).resolve()
+        local_dir = Path(str(payload["local_dir"]))
+        if transfer is not None and (
+            local_dir != transfer.payload or Path(str(payload["remote_path"])) != transfer.remote
+        ):
+            raise ValueError("Xet worker request does not match the work lease")
+        local_dir = local_dir.resolve()
         xet_cache_dir = local_dir / ".cache" / "xet"
         os.environ["HF_XET_CACHE"] = str(xet_cache_dir)
         failure_code = "network_configuration_failed"

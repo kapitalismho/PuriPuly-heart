@@ -32,6 +32,7 @@ from puripuly_heart.core.local_asr.local_stt_download_port import (
 from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
     LocalSTTProvisioningLease,
     LocalSTTRuntimeInstallCancelled,
+    _acquire_asr_lease,
 )
 from puripuly_heart.core.local_translation.assets import (
     GEMMA_INSTALLED_MANIFEST_FILENAME,
@@ -458,7 +459,7 @@ async def ensure_gemma_installed(
     if cancel_event is None:
         cancel_event = threading.Event()
     resolved_spec = spec or e4b_gemma_spec()
-    resolved = (install_dir or default_gemma_install_dir(resolved_spec)).resolve()
+    resolved = (install_dir or default_gemma_install_dir(resolved_spec)).absolute()
     cancellation = cancel_event if cancel_event is not None else threading.Event()
     _raise_if_cancelled(cancellation)
     lease = None
@@ -467,7 +468,7 @@ async def ensure_gemma_installed(
     async def acquire_lease() -> LocalSTTProvisioningLease | None:
         nonlocal lease
         lease = await asyncio.to_thread(
-            LocalSTTProvisioningLease.acquire,
+            _acquire_asr_lease,
             model_root=resolved.parent,
             wait=True,
             cancel_event=cancellation,

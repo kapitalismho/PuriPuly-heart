@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .local_stt_assets import default_local_stt_model_root
 from .local_stt_runtime_installer import _acquire_asr_lease, _ProtectedASRPath
+from .local_stt_transfer_scratch import cleanup_transfer_scratch
 
 _GIGAAM_V3_MODEL_ID = "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu"
 _RETIRED_PAYLOADS = {
@@ -240,6 +241,11 @@ def cleanup_retired_cpu_asr_assets(
     pending = 0
     errors: set[str] = set()
     try:
+        transfers, busy = cleanup_transfer_scratch(root, RETIRED_CPU_ASR_MODEL_IDS)
+        removed += len(transfers)
+        if busy:
+            pending += 1
+            errors.add("lease_busy")
         for directory in root.iterdir():
             model_id = _candidate_model_id(directory.name)
             if model_id is None:

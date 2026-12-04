@@ -22,6 +22,7 @@ from puripuly_heart.core.diagnostics import serialize_diagnostics
 from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
     LocalSTTProvisioningLease,
 )
+from puripuly_heart.core.local_asr.local_stt_transfer_scratch import TransferScratch
 from puripuly_heart.core.local_translation import assets as gemma_assets
 from puripuly_heart.core.local_translation.provisioning import GemmaProvisioningCancelled
 from puripuly_heart.core.local_translation.runtime import ManagedGemmaReadiness
@@ -153,6 +154,25 @@ def test_interrupted_delete_residue_is_reconciled_on_next_inspect(
 
     assert status == "missing"
     assert not trash.exists()
+
+
+def test_first_gemma_inspect_reclaims_its_xet_transfer_only(models_root: Path) -> None:
+    own = TransferScratch.allocate(
+        models_root / f"{GEMMA_E4B}.staging-{uuid.uuid4().hex}", Path("gemma.gguf")
+    )
+    partial = own.payload / "gemma.gguf.partial"
+    partial.write_bytes(b"interrupted Gemma transfer")
+    qwen = TransferScratch.allocate(
+        models_root / f"qwen3-asr-1.7b-q6-k-transcribe-vulkan.staging-{uuid.uuid4().hex}",
+        Path("qwen.gguf"),
+    )
+    qwen_partial = qwen.payload / "qwen.gguf.partial"
+    qwen_partial.write_bytes(b"neighboring ASR transfer")
+
+    assert _owner().install_state(GEMMA_E4B).status == "missing"
+
+    assert not own.directory.exists() and not own.lease.exists()
+    assert qwen_partial.read_bytes() == b"neighboring ASR transfer"
 
 
 def test_interrupted_provisioning_and_promote_residue_is_reconciled(

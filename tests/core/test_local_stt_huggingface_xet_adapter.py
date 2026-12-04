@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, contextmanager, suppress
 from functools import partial
 from pathlib import Path
+from uuid import uuid4
 
 import psutil
 import pytest
@@ -38,6 +39,7 @@ from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
     cleanup_local_stt_install_residue,
     ensure_local_stt_installed,
 )
+from puripuly_heart.core.local_asr.local_stt_transfer_scratch import TransferScratch
 from puripuly_heart.core.network_diagnostics import safe_transport_fields
 from puripuly_heart.core.runtime import LocalSTTDownloadRuntime
 from tests.core.test_deleting_residue_cleanup import _link_directory
@@ -463,6 +465,131 @@ raise SystemExit(exit_code)
             link.unlink()
 
 
+@pytest.mark.asyncio
+async def test_startup_reclaims_transfer_after_orphaned_worker_settles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = b"controlled interrupted download" * 65536
+    manifest = _gpu_manifest(payload)
+    root = tmp_path / "models"
+    root.mkdir()
+    monkeypatch.setenv("HF_HUB_DISABLE_XET", "1")
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    monkeypatch.setenv("NO_PROXY", "*")
+    for name in ("SSL_CERT_FILE", "SSL_CERT_DIR", "HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    script = """
+import asyncio, pathlib, sys
+from tests.core.test_local_stt_huggingface_xet_adapter import _gpu_manifest
+from puripuly_heart.core.local_asr.local_stt_runtime_installer import ensure_local_stt_installed
+asyncio.run(ensure_local_stt_installed(
+    manifest=_gpu_manifest(b"controlled interrupted download" * 65536),
+    model_root=pathlib.Path(sys.argv[1]),
+))
+"""
+    with _xet_advertising_file_server(payload) as (endpoint, requests, started, release):
+        monkeypatch.setenv("HF_ENDPOINT", endpoint)
+        parent = await asyncio.create_subprocess_exec(sys.executable, "-c", script, str(root))
+        worker = None
+        try:
+            assert await asyncio.to_thread(started.wait, 10)
+            (worker,) = psutil.Process(parent.pid).children()
+            (scratch,) = (path for path in root.glob(".hf-xet-transfer-*") if path.is_dir())
+            parent.kill()
+            await asyncio.wait_for(parent.wait(), timeout=5)
+            assert worker.is_running()
+            assert scratch.exists()
+            assert scratch not in cleanup_local_stt_install_residue(
+                model_root=root, manifests=(manifest,)
+            )
+            assert scratch.exists()
+            prior_requests = requests.copy()
+            adapter = HuggingFaceXetDownloadAdapter()
+            retry = HuggingFaceDownloadRequest(
+                repo_id="fixture/repo",
+                revision="pinned",
+                remote_path="remote/model-q6-k.gguf",
+                local_dir=root / f"{manifest.install_dirname}.staging-{uuid4().hex}",
+                expected_size_bytes=len(payload),
+            )
+            with pytest.raises(LocalSTTDownloadPortError, match="earlier worker") as failure:
+                await adapter.download(retry, cancel_event=None, on_progress=None)
+            assert failure.value.failure_code == "task_busy"
+            assert requests == prior_requests
+            release.set()
+            deadline = asyncio.get_running_loop().time() + 5
+            while scratch.exists() and asyncio.get_running_loop().time() < deadline:
+                cleanup_local_stt_install_residue(model_root=root, manifests=(manifest,))
+                await asyncio.sleep(0.02)
+            assert not scratch.exists()
+            assert not list(root.glob(".hf-xet-transfer-*"))
+            assert requests == prior_requests
+            install = await ensure_local_stt_installed(
+                manifest=manifest, model_root=root, huggingface_downloader=adapter
+            )
+            assert install.selected_source == "huggingface"
+            assert (
+                root / manifest.install_dirname / manifest.files[0].relative_path
+            ).read_bytes() == (payload)
+        finally:
+            release.set()
+            if parent.returncode is None:
+                parent.kill()
+                await parent.wait()
+            if worker is not None:
+                with suppress(psutil.NoSuchProcess):
+                    worker.kill()
+
+
+def test_startup_sweeps_matched_transfer_without_touching_lookalike_or_foreign_contents(
+    tmp_path: Path,
+) -> None:
+    manifest = _gpu_manifest(b"unused")
+    stage = tmp_path / f"{manifest.install_dirname}.staging-{uuid4().hex}"
+    relative = Path("remote/model-q6-k.gguf")
+    owned = TransferScratch.allocate(stage, relative)
+    partial = (owned.payload / relative).with_suffix(".gguf.partial")
+    partial.parent.mkdir()
+    partial.write_bytes(b"incomplete")
+    foreign = TransferScratch.allocate(stage, relative)
+    sentinel = foreign.payload / ".cache" / "notes.txt"
+    sentinel.write_bytes(b"keep")
+    replaced = TransferScratch.allocate(stage, relative)
+    replacement = replaced.payload / ".cache" / "xet"
+    replacement.rename(tmp_path / "old-cache")
+    replacement.mkdir()
+    replacement_sentinel = replacement / "notes.txt"
+    replacement_sentinel.write_bytes(b"replacement")
+    lookalike = tmp_path / f".hf-xet-transfer-{uuid4().hex}"
+    lookalike.mkdir()
+    lookalike_sentinel = lookalike / "request.json"
+    lookalike_sentinel.write_bytes(b"lookalike")
+    receipt = json.loads(owned.lease.read_bytes()[1:])
+    receipt["transfer"] = lookalike.name
+    lookalike.with_suffix(".lease").write_bytes(b"\0" + json.dumps(receipt).encode("utf-8"))
+    linked = TransferScratch.allocate(stage, relative)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    external = outside / "kept.txt"
+    external.write_bytes(b"external")
+    xet_link = linked.payload / ".cache" / "xet" / "linked"
+    _link_directory(xet_link, outside)
+    try:
+        assert cleanup_local_stt_install_residue(model_root=tmp_path, manifests=(manifest,)) == (
+            owned.directory,
+        )
+        assert not owned.directory.exists() and not owned.lease.exists()
+        assert sentinel.read_bytes() == b"keep"
+        assert replacement_sentinel.read_bytes() == b"replacement"
+        assert lookalike_sentinel.read_bytes() == b"lookalike"
+        assert xet_link.exists() and external.read_bytes() == b"external"
+    finally:
+        if os.name == "nt":
+            xet_link.rmdir()
+        else:
+            xet_link.unlink()
+
+
 def _gpu_manifest(payload: bytes, *, modelscope_url: str = "") -> LocalSTTAssetManifest:
     sources = {
         "huggingface": LocalSTTAssetSource(
@@ -599,9 +726,8 @@ import sys
 import time
 
 request, event, ready = map(pathlib.Path, sys.argv[1:])
-metadata = request.parent / ".cache" / "huggingface" / "download" / json.loads(
-    request.read_text(encoding="utf-8")
-)["remote_path"]
+payload = json.loads(request.read_text(encoding="utf-8"))
+metadata = pathlib.Path(payload["local_dir"]) / ".cache" / "huggingface" / "download" / payload["remote_path"]
 metadata.parent.mkdir(parents=True)
 with metadata.with_name(metadata.name + ".lock").open("w"):
     event.write_text(

@@ -25,6 +25,7 @@ from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
     LocalSTTRuntimeInstallError,
     ensure_local_stt_installed,
 )
+from puripuly_heart.core.local_asr.local_stt_transfer_scratch import TransferScratch
 from puripuly_heart.core.local_asr.retired_cpu_assets import cleanup_retired_cpu_asr_assets
 
 OLD_QWEN = "qwen3-asr-0.6b-int8-sherpa"
@@ -61,6 +62,24 @@ def _seed(root: Path, model_id: str, suffix: str = "") -> Path:
     payload.parent.mkdir(parents=True, exist_ok=True)
     payload.write_bytes(b"synthetic-retired-payload")
     return directory
+
+
+def test_retirement_reclaims_only_verified_transfer_for_retired_identity(tmp_path: Path) -> None:
+    retired = TransferScratch.allocate(
+        tmp_path / f"{OLD_GIGAAM}.staging-{uuid4().hex}", Path("retired.gguf")
+    )
+    (retired.payload / "retired.gguf.partial").write_bytes(b"interrupted")
+    current = TransferScratch.allocate(
+        tmp_path / f"{LOCAL_QWEN_GPU_MODEL_ID}.staging-{uuid4().hex}", Path("qwen.gguf")
+    )
+    keep = current.payload / "qwen.gguf.partial"
+    keep.write_bytes(b"current")
+
+    result = cleanup_retired_cpu_asr_assets(model_root=tmp_path)
+
+    assert result.removed_count == 1 and result.pending_count == 0
+    assert not retired.directory.exists() and not retired.lease.exists()
+    assert keep.read_bytes() == b"current"
 
 
 def test_removes_recognized_main_backup_staging_deleting_without_restore(tmp_path) -> None:
