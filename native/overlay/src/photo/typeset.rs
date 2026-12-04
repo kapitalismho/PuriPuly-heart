@@ -5,9 +5,8 @@ use windows::core::{Interface, PCWSTR};
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFactory2, IDWriteFontCollection,
     IDWriteFontFallback, IDWriteTextFormat, IDWriteTextFormat1, IDWriteTextLayout,
-    IDWriteTextLayout2, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_METRICS,
-    DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 
 use super::processing::{PreparedRegion, Rect, WorkingPhoto};
@@ -361,8 +360,6 @@ impl DirectWriteMetrics {
                 )
             }
             .map_err(dwrite_error)?;
-            let layout2: IDWriteTextLayout2 = layout.cast().map_err(dwrite_error)?;
-            unsafe { layout2.SetFontFallback(&self.fallback) }.map_err(dwrite_error)?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             unsafe { layout.GetMetrics(&mut metrics) }.map_err(dwrite_error)?;
             let overhang = unsafe { layout.GetOverhangMetrics() }.map_err(dwrite_error)?;
@@ -420,8 +417,6 @@ impl DirectWriteMetrics {
             )
         }
         .map_err(dwrite_error)?;
-        let layout2: IDWriteTextLayout2 = layout.cast().map_err(dwrite_error)?;
-        unsafe { layout2.SetFontFallback(&self.fallback) }.map_err(dwrite_error)?;
         self.layouts
             .entry(size.to_bits())
             .or_default()
