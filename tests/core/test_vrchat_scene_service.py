@@ -234,6 +234,39 @@ def test_default_windows_scene_uses_resolved_paths_before_process_enrichment(
     assert service._find_vrchat_identity() is None
 
 
+def test_scene_scan_does_not_pair_old_image_with_new_instance_during_enrichment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instance = 1
+    images = {1: r"C:\Apps\VRChat.exe", 2: r"C:\Apps\Other.exe"}
+
+    def replace_instance(_api):
+        nonlocal instance
+        instance = 2
+        return ()
+
+    kernel32 = SimpleNamespace(
+        OpenProcess=lambda *_: instance,
+        GetCurrentProcess=lambda: -1,
+        CloseHandle=lambda _: None,
+    )
+    entry = windows_process_table.WindowsProcessEntry(42, 1, "VRChat.exe")
+    monkeypatch.setattr(process_identity.sys, "platform", "win32")
+    monkeypatch.setattr(windows_process_table, "_api", lambda: SimpleNamespace(kernel32=kernel32))
+    monkeypatch.setattr(windows_process_table, "list_windows_processes", lambda: (entry,))
+    monkeypatch.setattr(
+        windows_process_table, "_native_executable_path", lambda *_: images[instance]
+    )
+    monkeypatch.setattr(windows_process_table, "_token_user_sid", lambda *_: b"owner")
+    monkeypatch.setattr(windows_process_table, "_create_time", lambda _, handle: float(handle))
+    monkeypatch.setattr(windows_process_table, "_dos_device_prefixes", replace_instance)
+
+    service = VrchatSceneService(log_directory=tmp_path)
+    identity = service._find_vrchat_identity()
+    assert identity is not None and identity.instance_id == "42:1.0"
+    assert service._find_vrchat_identity() is None
+
+
 @pytest.mark.parametrize("fail_path_query", [False, True])
 async def test_default_windows_scene_scan_failure_is_not_process_absence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_path_query: bool

@@ -77,19 +77,18 @@ def snapshot_windows_processes(
             native_path is None or ntpath.basename(native_path).casefold() != folded_basename
         ):
             continue
-        if device_prefixes is None:
-            current_user_sid = _token_user_sid(api, api.kernel32.GetCurrentProcess())
-            device_prefixes = _dos_device_prefixes(api)
-        is_current_user = False
+        sid = None
         create_time = None
         handle = api.kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, entry.pid)
         if handle:
             try:
                 sid = _token_user_sid(api, handle)
-                is_current_user = sid is not None and sid == current_user_sid
                 create_time = _create_time(api, handle)
             finally:
                 api.kernel32.CloseHandle(handle)
+        if device_prefixes is None:
+            current_user_sid = _token_user_sid(api, api.kernel32.GetCurrentProcess())
+            device_prefixes = _dos_device_prefixes(api)
         records.append(
             WindowsProcessRecord(
                 pid=entry.pid,
@@ -98,7 +97,7 @@ def snapshot_windows_processes(
                 executable_path=(
                     _dos_path(native_path, device_prefixes) if native_path is not None else None
                 ),
-                is_current_user=is_current_user,
+                is_current_user=sid is not None and sid == current_user_sid,
                 create_time=create_time,
             )
         )
