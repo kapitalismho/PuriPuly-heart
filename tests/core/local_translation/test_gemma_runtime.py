@@ -1625,7 +1625,10 @@ async def test_unobservable_failed_slot_is_not_reused_before_other_result_and_re
 
 
 @pytest.mark.asyncio
-async def test_cancelled_prefix_drain_does_not_block_other_completed_result(tmp_path):
+@pytest.mark.parametrize("fresh_prompt", ["blocked prefix", "unrelated prefix"])
+async def test_cancelled_prefix_drains_without_blocking_or_displacing_other_work(
+    tmp_path, fresh_prompt
+):
     class BlockingPrefixTransport(ControlledTransport):
         def __init__(self, base_url):
             super().__init__(base_url)
@@ -1668,13 +1671,26 @@ async def test_cancelled_prefix_drain_does_not_block_other_completed_result(tmp_
     transport.finish_prefix.set()
     with pytest.raises(asyncio.CancelledError):
         await preparation
+    assert owner.readiness is None
     assert not processes[0].terminated
     await owner.prepare(
         backend="gpu",
         source_language="ja",
         target_language="en",
-        system_prompt="blocked prefix",
+        system_prompt=fresh_prompt,
     )
+    await owner.prepare(
+        backend="gpu",
+        source_language="ko",
+        target_language="en",
+        system_prompt="translate",
+    )
+    assert transport.prefixes == [
+        "translate",
+        "Translate ko to en",
+        "blocked prefix",
+        *(["unrelated prefix"] if fresh_prompt != "blocked prefix" else []),
+    ]
     assert len(processes) == 1
     await owner.close()
 

@@ -276,6 +276,11 @@ def _prefix_identity(
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+@dataclass(frozen=True, slots=True)
+class _UnclaimedPrefix:
+    identity: str
+
+
 class ManagedGemmaRuntimeOwner:
     resource_fields = ("process", "transport", "prefix_identity", "active_backend")
     stop_ingress = "reject readiness and translation after close"
@@ -316,7 +321,7 @@ class ManagedGemmaRuntimeOwner:
         self._active_spec: GemmaModelSpec | None = None
         self._effective_backend: EffectiveGemmaBackend | None = None
         self._prefix_identity: str | None = None
-        self._slot_identities: list[str | None] = [None] * GEMMA_SLOT_COUNT
+        self._slot_identities: list[str | _UnclaimedPrefix | None] = [None] * GEMMA_SLOT_COUNT
         self._slot_lru: list[int] = list(range(GEMMA_SLOT_COUNT))
         self._busy_slots: set[int] = set()
         self._slot_changed = asyncio.Event()
@@ -808,11 +813,16 @@ class ManagedGemmaRuntimeOwner:
             transport = self._transport
             if transport is None:
                 raise ManagedGemmaRuntimeError("managed Gemma transport is unavailable")
+            shared = bool(self._busy_slots)
+            prefix = asyncio.create_task(
+                self._prepare_prefix(transport, identity, slot_id, rendered_prompt)
+            )
             try:
-                await self._await_server_work(
-                    self._prepare_prefix(transport, identity, slot_id, rendered_prompt),
-                    abort_on_cancel=not self._busy_slots,
-                )
+                await self._await_server_work(prefix, abort_on_cancel=not shared)
+            except asyncio.CancelledError:
+                if shared and not prefix.cancelled() and not self._releasing and not self._closed:
+                    self._slot_identities[slot_id] = _UnclaimedPrefix(identity)
+                raise
             except Exception as exc:
                 original = self._record_failure(exc, operation="prefix")
                 require_translation_preparation_allowed()
@@ -959,8 +969,11 @@ class ManagedGemmaRuntimeOwner:
                 self._touch_slot(slot_id)
                 return slot_id, False
         for slot_id, resident in enumerate(self._slot_identities):
-            if resident is None and slot_id not in self._busy_slots:
+            if not isinstance(resident, str) and slot_id not in self._busy_slots:
                 self._touch_slot(slot_id)
+                if resident is not None and resident.identity == identity:
+                    self._slot_identities[slot_id] = identity
+                    return slot_id, False
                 return slot_id, True
         slot_id = next(slot for slot in self._slot_lru if slot not in self._busy_slots)
         self._touch_slot(slot_id)
