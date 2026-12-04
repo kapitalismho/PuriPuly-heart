@@ -1,6 +1,6 @@
 # Noto Sans CJK Medium TTC provenance
 
-Provenance for the bundled native-overlay font at `src/puripuly_heart/data/fonts/NotoSansCJK-Medium.ttc`.
+The native overlay stages this particular static Medium collection so caption and photo text remain drawable on machines without a suitable system CJK font. The file identity below is for the bundled TTC, not every font in the upstream family.
 
 ## Artifact
 
@@ -18,8 +18,6 @@ Provenance for the bundled native-overlay font at `src/puripuly_heart/data/fonts
 - Font metadata license: SIL Open Font License, Version 1.1
 - Font metadata license URL: `http://scripts.sil.org/OFL`
 
-This pin covers the official static Medium TTC only.
-
 ## License and notice sources
 
 - [OFL.txt](OFL.txt): SIL Open Font License 1.1, from the [tag-pinned license](https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/LICENSE).
@@ -29,4 +27,4 @@ The upstream notice contains conflicting Apache wording. The font metadata and t
 
 ## Verification
 
-Compare staged and installed font hashes with [SHA256SUMS.txt](SHA256SUMS.txt).
+Compare the font beside the executable that actually renders with [SHA256SUMS.txt](SHA256SUMS.txt). A matching file in the source checkout does not establish that a staged binary found it. See the [renderer staging layout](../../native/overlay/README.md#build-and-verification).

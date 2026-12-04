@@ -309,7 +309,7 @@ async def test_selecting_chatgpt_translation_switches_to_luna_on_chatgpt(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_signed_in_luna_startup_only_prepares_one_standby_socket(
+async def test_signed_in_luna_keeps_account_when_replacing_standby_socket(
     tmp_path, monkeypatch
 ) -> None:
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
@@ -374,6 +374,13 @@ async def test_signed_in_luna_startup_only_prepares_one_standby_socket(
         assert status["channels"]["peer"]["effective_active"] is False
         assert len(sockets) == 1
         assert sockets[0].close_code is None
+        assert requests == []
+
+        connected.clear()
+        await app.apply_providers(force_rebuild_llm=True, persist_settings=False)
+        await asyncio.wait_for(connected.wait(), timeout=1)
+        assert [socket.close_code for socket in sockets] == [1000, None]
+        assert (await app.control().query("auth.status", {}))["chatgpt"]["signed_in"] is True
         assert requests == []
     finally:
         await app.stop()

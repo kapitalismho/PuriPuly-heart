@@ -493,7 +493,7 @@ async def test_haptic_requires_draw_and_is_not_replayed_after_reopen_or_recovery
         await h.owner.close()
 
 
-async def test_first_draw_while_hidden_grants_without_changing_request_or_visibility(tmp_path):
+async def test_renderer_recovery_keeps_inflight_photo_and_rejects_stale_draw(tmp_path):
     ready = asyncio.Event()
     h = Harness(tmp_path, [[ready, block(), PhotoStreamCompleted({}, "gpt-6-luna")]])
     try:
@@ -504,29 +504,31 @@ async def test_first_draw_while_hidden_grants_without_changing_request_or_visibi
         await eventually(lambda: h.owner.request_starts == 1)
         h.owner.hidden(photo_id)
         assert h.owner.first_block_drawn(photo_id, 1, 0, 1) is None
+        h.owner.renderer_changed(2)
         ready.set()
         await eventually(lambda: h.photo["phase"] == "completed")
         before = h.photo
         assert not before["visible"] and not before["first_block_drawn"]
-        assert h.owner.first_block_drawn("stale-photo", 1, 0, 1) is None
-        assert h.owner.first_block_drawn(photo_id, 0, 0, 1) is None
-        assert h.owner.first_block_drawn(photo_id, 1, 1, 1) is None
-        assert h.owner.first_block_drawn(photo_id, 1, 0, 2) is None
+        assert [item["translation"] for item in before["blocks"]] == ["translated"]
+        assert h.owner.first_block_drawn("stale-photo", 1, 0, 2) is None
+        assert h.owner.first_block_drawn(photo_id, 0, 0, 2) is None
+        assert h.owner.first_block_drawn(photo_id, 1, 1, 2) is None
+        assert h.owner.first_block_drawn(photo_id, 1, 0, 1) is None
         assert h.photo == before
-        assert h.owner.first_block_drawn(photo_id, 1, 0, 1) == {
+        assert h.owner.first_block_drawn(photo_id, 1, 0, 2) == {
             "type": "photo_haptic",
             "photo_id": photo_id,
             "attempt_id": 1,
             "block_id": 0,
         }
         assert h.photo == {**before, "first_block_drawn": True}
-        assert h.owner.first_block_drawn(photo_id, 1, 0, 1) is None
+        assert h.owner.first_block_drawn(photo_id, 1, 0, 2) is None
         assert h.owner.pull(photo_id, "full-pull")
         h.owner.hidden(photo_id)
         assert h.owner.pull(photo_id, "reopen")
-        assert h.owner.first_block_drawn(photo_id, 1, 0, 1) is None
-        h.owner.renderer_changed(2)
         assert h.owner.first_block_drawn(photo_id, 1, 0, 2) is None
+        h.owner.renderer_changed(3)
+        assert h.owner.first_block_drawn(photo_id, 1, 0, 3) is None
         assert len(h.prepares) == h.owner.request_starts == h.connections[0].starts == 1
     finally:
         ready.set()
