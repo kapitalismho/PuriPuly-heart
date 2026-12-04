@@ -141,6 +141,112 @@ async def test_probe_never_repairs_state_and_start_produces_normal_events():
 
 
 @pytest.mark.asyncio
+async def test_secondary_source_matches_speech_only_with_a_supporting_self_provider():
+    app = ScenarioApp(scenario("fixture-english-mismatch"))
+    app.intent["stt"]["provider"] = "local_cpu_auto"
+    assert not app.recognition_usable("self")
+
+    receipt = await app.submit(
+        "settings.apply",
+        {"changes": {"languages": {"secondary_source": "en"}}},
+        request_id="secondary-source",
+        expected_revision=app.revision,
+    )
+    assert (await app.wait(receipt["operation_id"]))["status"] == "applied"
+    assert not app.recognition_usable("self")
+    assert app.recognition_configuration("self")["expected_languages"] == []
+
+    app.intent["stt"]["provider"] = "gemini_transcribe"
+    app.presence[KEY_FIELDS["gemini"]] = True
+    app.verified.add("gemini")
+    assert app.start("self_capture")
+    recognized = app.current_observations("self")["usable_recognition"]
+    assert recognized["language"] == "en"
+    assert recognized["configuration"]["expected_languages"] == ["ja", "en"]
+    assert app.recognition_configuration("peer")["expected_languages"] == []
+
+
+@pytest.mark.parametrize("provider", ["soniox", "gemini_transcribe", "qwen_audio"])
+@pytest.mark.parametrize("targets", [("en", "ja"), ("ja", "en")])
+@pytest.mark.parametrize("low_latency_mode", [True, False], ids=["fast", "full"])
+def test_dual_target_translation_waits_for_model_for_both_targets(
+    provider: str, targets: tuple[str, str], low_latency_mode: bool
+):
+    app = ScenarioApp(scenario("quality-slow-route"))
+    app.intent["stt"]["provider"] = provider
+    app.intent["stt"]["low_latency_mode"] = low_latency_mode
+    credential = app.credential_provider(provider)
+    app.presence[KEY_FIELDS[credential]] = True
+    app.verified.add(credential)
+    primary, secondary = targets
+    app.intent["languages"].update(
+        source_language="ja",
+        secondary_source_language="en",
+        target_language=primary,
+        secondary_target_language=secondary,
+    )
+    app.speech_language = "en"
+    snapshot = SimpleNamespace(confirmation=None, report_offers=())
+
+    app.advance()
+
+    assert app.translation_pending
+    assert app.last_translation_model is None
+    current = app.current_observations("self")
+    detected = "en" if provider == "soniox" else None
+    assert current["usable_recognition"]["detected_language"] == detected
+    assert current["translations"] == []
+    screen = app.visible(snapshot)
+    assert not screen["app_translation_visible"]
+    assert not screen["overlay_caption_visible"]
+    (recognition,) = (item for item in screen["captions"] if item["location"] == "app.recognition")
+    assert recognition["language"] == "ja"
+    assert recognition["text"] == app.caption_text("en")
+
+    app.intent["translation"].update(model="index_translate_35b", connection="public_api")
+    app.advance()
+
+    assert not app.translation_pending
+    assert app.last_translation_model == "index_translate_35b"
+    translations = app.current_observations("self")["translations"]
+    source_language = "auto" if low_latency_mode else detected or "auto"
+    assert [(item["language"], item["source_language"], item["text"]) for item in translations] == [
+        (language, source_language, app.caption_text(language)) for language in targets
+    ]
+    assert [
+        (caption["location"], caption["language"], caption["text"])
+        for caption in app.visible(snapshot)["captions"]
+        if caption["location"] in {"app.translation", "overlay.desktop"}
+    ] == [
+        ("app.translation", primary, app.caption_text(primary)),
+        ("overlay.desktop", primary, app.caption_text(primary)),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "primary"),
+    [({"secondary_target": "en"}, "en"), ({"target": "ja"}, "ja")],
+)
+async def test_settings_clear_duplicate_self_targets_before_publishing(change, primary):
+    app = ScenarioApp(scenario("debug-osc-discovery"))
+    app.intent["languages"]["secondary_target_language"] = "ja"
+
+    receipt = await app.submit(
+        "settings.apply",
+        {"changes": {"languages": change}},
+        request_id="duplicate-target",
+        expected_revision=app.revision,
+    )
+
+    assert (await app.wait(receipt["operation_id"]))["status"] == "applied"
+    settings = (await app.query("settings.current", {}))["settings"]
+    assert settings["intent"]["languages"]["secondary_target_language"] == ""
+    translations = app.current_observations("self")["translations"]
+    assert [item["language"] for item in translations] == [primary]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("scenario_id", "status"),
     [("fixture-first-run", "applied"), ("debug-translation-auth", "failed")],
@@ -3995,10 +4101,9 @@ async def test_osc_retry_settles_internal_recovery_without_publishing_or_requiri
         assert app.resolved()
         app.advance()
         current = app.current_observations("self")
-        assert (
-            current["vrchat_chatbox"]["translation_event_index"]
-            == current["translation"]["event_index"]
-        )
+        assert current["vrchat_chatbox"]["translation_event_indexes"] == [
+            current["translation"]["event_index"]
+        ]
         assert current["vrchat_chatbox"]["operation_id"] == receipt["operation_id"]
         assert (
             current["vrchat_chatbox"]["evidence_scope"]
@@ -4026,6 +4131,45 @@ def test_failed_automatic_discovery_can_still_display_at_default_fallback():
     assert screen["synthetic_vrchat_chatbox_visible"]
     assert screen["vrchat_observation_scope"] == "synthetic_vrchat_chatbox_not_real_vrchat"
     assert any(caption["location"] == "synthetic_vrchat.chatbox" for caption in screen["captions"])
+
+
+@pytest.mark.parametrize("targets", [("ja", "en"), ("en", "ja"), ("en",), ("ja",)])
+def test_synthetic_chatbox_renders_one_payload_in_target_order(targets):
+    app = ScenarioApp(scenario("debug-osc-discovery"))
+    app._synthetic_vrchat_listener = app._osc_fallback_destination
+    app.intent["stt"]["provider"] = "soniox"
+    app.presence[KEY_FIELDS["soniox"]] = True
+    app.verified.add("soniox")
+    primary, *secondary = targets
+    app.intent["languages"].update(
+        source_language="ja",
+        secondary_source_language="en",
+        target_language=primary,
+        secondary_target_language=secondary[0] if secondary else "",
+    )
+    app.intent["osc"]["chatbox_include_source"] = True
+    app.speech_language = "en"
+
+    app.advance()
+
+    expected = "\n".join(app.caption_text(language) for language in targets)
+    if not secondary:
+        expected = f"{app.caption_text('en')} ({expected})"
+    state = app.state()
+    (send,) = state["synthetic_osc_sends"]
+    assert send["text"] == expected
+    assert send["languages"] == list(targets)
+    chatbox = state["synthetic_vrchat_chatbox"]["current"]
+    assert chatbox["text"] == expected
+    assert chatbox["translation_event_indexes"] == [
+        item["event_index"] for item in state["current_observations"]["translations"]
+    ]
+    screen = app.visible(SimpleNamespace(confirmation=None, report_offers=()))
+    assert [
+        caption["text"]
+        for caption in screen["captions"]
+        if caption["location"] == "synthetic_vrchat.chatbox"
+    ] == [expected]
 
 
 @pytest.mark.asyncio
@@ -4122,7 +4266,7 @@ async def test_synthetic_chatbox_observations_reject_wrong_stale_or_uncorrelated
         elif corruption == "translation_generation":
             observation["configuration"]["translation"]["generation"] -= 1
         elif corruption == "source_event":
-            observation["translation_event_index"] = 0
+            observation["translation_event_indexes"] = [0]
         elif corruption == "display_event":
             observation["event_index"] = 0
         elif corruption == "operation":

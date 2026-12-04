@@ -137,7 +137,12 @@ class Records:
                 "choices": {
                     "translation.model": ["gpt_6_luna"],
                     "translation.connection": {"gpt_6_luna": ["official_byok"]},
-                    "languages": {"codes": ["ko", "en"], "peer_source_modes": ["manual", "auto"]},
+                    "languages": {
+                        "codes": ["ko", "en"],
+                        "secondary_source_codes": ["en"],
+                        "secondary_source_unset": "",
+                        "peer_source_modes": ["manual", "auto"],
+                    },
                     "audio.input_device": [
                         {"value": "Synthetic microphone", "host_api": "MME", "available": True}
                     ],

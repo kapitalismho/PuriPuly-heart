@@ -82,18 +82,36 @@ def _approval_groups(changes: dict) -> list[dict]:
                 coupled.add(pair)
                 blocks.append({field: changes[field] for field in pair if field in changes})
         elif key == "languages":
-            blocks.extend({"languages": {field: item}} for field, item in value.items())
+            source_pair = (
+                ("source", "secondary_source")
+                if "source" in value and "secondary_source" in value
+                else ()
+            )
+            if source_pair:
+                blocks.append({"languages": {field: value[field] for field in source_pair}})
+            blocks.extend(
+                {"languages": {field: item}}
+                for field, item in value.items()
+                if field not in source_pair
+            )
         else:
             blocks.append({key: value})
     groups = []
-    for offset in range(0, len(blocks), MAX_APPROVAL_BLOCKS):
-        group = {}
-        for block in blocks[offset : offset + MAX_APPROVAL_BLOCKS]:
-            for key, value in block.items():
-                if key == "languages":
-                    group.setdefault(key, {}).update(value)
-                else:
-                    group[key] = value
+    group = {}
+    count = 0
+    for block in blocks:
+        width = len(block["languages"]) if "languages" in block else 1
+        if count + width > MAX_APPROVAL_BLOCKS:
+            groups.append(group)
+            group = {}
+            count = 0
+        for key, value in block.items():
+            if key == "languages":
+                group.setdefault(key, {}).update(value)
+            else:
+                group[key] = value
+        count += width
+    if group:
         groups.append(group)
     return groups
 

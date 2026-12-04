@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from copy import deepcopy
+from dataclasses import asdict
 from enum import Enum
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -23,7 +24,11 @@ from puripuly_heart.config.audio_host_api import (
     normalize_input_host_api,
 )
 from puripuly_heart.config.provider_values import STTProviderName
-from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.config.runtime_resolution import (
+    effective_secondary_source_language,
+    stt_secondary_source_language_codes,
+)
+from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, LanguageIntent
 from puripuly_heart.config.settings_vnext.serialization import from_dict, to_dict
 from puripuly_heart.config.translation_values import (
     TranslationModel,
@@ -455,7 +460,10 @@ class ScenarioApp:
     def recognition_usable(self, channel: str) -> bool:
         if channel == "peer":
             return True
-        if self.intent["languages"]["source_language"] != self.speech_language:
+        if self.speech_language not in (
+            self.intent["languages"]["source_language"],
+            self.effective_secondary_source(),
+        ):
             return False
         if self.scenario.cause == "clipped_speech":
             threshold = self.intent["stt"]["vad_speech_threshold"]
@@ -532,9 +540,22 @@ class ScenarioApp:
             self.scenario.cause
         )
 
+    def effective_secondary_source(self) -> str:
+        stt = self.intent["stt"]
+        languages = self.intent["languages"]
+        return effective_secondary_source_language(
+            languages["source_language"],
+            languages["secondary_source_language"],
+            stt_secondary_source_language_codes(
+                stt["provider"],
+                rolling_members=stt["cloud_free_tier_providers"],
+            ),
+        )
+
     def recognition_configuration(self, channel: str) -> dict:
         peer = channel == "peer"
         language = self.intent["languages"]
+        secondary = "" if peer else self.effective_secondary_source()
         audio = self.intent["desktop_audio"] if peer else self.intent["stt"]
         return {
             "generation": self.capture_generation[channel],
@@ -546,8 +567,16 @@ class ScenarioApp:
             ),
             "provider": self.intent["peer_stt" if peer else "stt"]["provider"],
             "source_language": language["peer_source_language" if peer else "source_language"],
-            "source_mode": language["peer_source_mode"] if peer else "manual",
-            "expected_languages": deepcopy(language["peer_expected_languages"]) if peer else [],
+            "source_mode": (
+                language["peer_source_mode"] if peer else "auto" if secondary else "manual"
+            ),
+            "expected_languages": (
+                deepcopy(language["peer_expected_languages"])
+                if peer
+                else [language["source_language"], secondary]
+                if secondary
+                else []
+            ),
             "vad": {
                 key: value
                 for key, value in audio.items()
@@ -573,6 +602,7 @@ class ScenarioApp:
     def current_observations(self, channel: str) -> dict:
         recognition = None
         translation = None
+        translations = []
         if (
             self.capture_active[channel]
             and self.recognition_ready(channel)
@@ -596,39 +626,22 @@ class ScenarioApp:
                 and self.translation_ready()
             ):
                 translation_configuration = self.translation_configuration(channel)
-                translation = next(
-                    (
-                        item
-                        for item in reversed(self.normal_observations)
-                        if item["stage"] == "translation"
+                for item in reversed(self.normal_observations):
+                    if item["event_index"] <= recognition["event_index"]:
+                        break
+                    if (
+                        item["stage"] == "translation"
                         and item["channel"] == channel
                         and item["configuration"] == translation_configuration
-                    ),
-                    None,
-                )
-        chatbox = next(
-            (
-                item
-                for item in reversed(self.normal_observations)
-                if translation
-                and item["stage"] == "vrchat_chatbox"
-                and item["channel"] == channel
-                and item["configuration"] == self.osc_configuration(channel)
-                and item["translation_event_index"] == translation["event_index"]
-                and item["text"] == translation["text"]
-                and item["language"] == translation["language"]
-                and item["evidence_scope"] == "synthetic_vrchat_chatbox_not_real_vrchat"
-                and item["operation_id"] == self.osc_retry_operation_id
-                and 0 <= item["event_index"] < len(self.event_log)
-                and self.event_log[item["event_index"]]
-                == {
-                    "topic": "vrchat_chatbox",
-                    "channel": channel,
-                    "generation": self.osc_generation,
-                    "translation_event_index": translation["event_index"],
-                }
-            ),
-            None,
+                    ):
+                        translations.append(item)
+                        if item["language"] == translation_configuration["target_language"]:
+                            translation = item
+                translations.reverse()
+        chatbox = (
+            self.current_synthetic_chatbox(channel, recognition["text"], translations)
+            if translations
+            else None
         )
         return deepcopy(
             {
@@ -637,6 +650,7 @@ class ScenarioApp:
                     recognition if recognition and recognition["usable"] else None
                 ),
                 "translation": translation,
+                "translations": translations,
                 "vrchat_chatbox": chatbox,
                 "overlay": (
                     translation
@@ -678,10 +692,18 @@ class ScenarioApp:
             "provider"
         ]
         language_ok = self.recognition_usable(channel)
+        configuration = self.recognition_configuration(channel)
         source_language = self.intent["languages"][
             "peer_source_language" if channel == "peer" else "source_language"
         ]
-        text = self.caption_text(source_language, usable=language_ok)
+        auto_source = channel == "self" and configuration["source_mode"] == "auto"
+        caption_language = self.speech_language if auto_source and language_ok else source_language
+        detected_language = (
+            caption_language
+            if auto_source and language_ok and configuration["provider"] == "soniox"
+            else None
+        )
+        text = self.caption_text(caption_language, usable=language_ok)
         if self.scenario.cause == "clipped_speech" and not language_ok:
             text = self.caption_text(source_language)
             text = text[len(text) // 3 :]
@@ -691,10 +713,11 @@ class ScenarioApp:
             {
                 "stage": "recognition",
                 "channel": channel,
-                "configuration": self.recognition_configuration(channel),
+                "configuration": configuration,
                 "usable": language_ok,
                 "text": text,
-                "language": source_language,
+                "language": caption_language,
+                "detected_language": detected_language,
                 "revision": self.revision,
                 "event_index": len(self.event_log) - 1,
             }
@@ -706,43 +729,52 @@ class ScenarioApp:
             or (channel == "peer" and self.peer_translation_withheld())
         ):
             return
-        selection = self.intent["translation"]
-        self.translation_pending = self.translation_times_out()
-        if self.translation_pending:
-            return
-        target_language = self.intent["languages"][
-            "peer_target_language" if channel == "peer" else "target_language"
-        ]
-        self.emit("translation", channel)
-        self.normal_translation += 1
-        self.app_outputs += 1
-        self.last_translation_model = self.intent["translation"]["model"]
-        self.last_translation_connection = selection["connection"]
-        if self.intent["overlay"]["show_translation"]:
-            self.overlay_outputs += 1
-        self.normal_observations.append(
-            {
+        translation_configuration = self.translation_configuration(channel)
+        target = translation_configuration["target_language"]
+        secondary = translation_configuration["secondary_target_language"]
+        targets = (target, secondary) if secondary else (target,)
+        translation_source = source_language
+        if auto_source:
+            translation_source = (
+                "auto" if self.intent["stt"]["low_latency_mode"] else detected_language or "auto"
+            )
+        model = translation_configuration["model"]
+        timed_out = self.translation_times_out()
+        first_translation = len(self.normal_observations)
+        for target_language in targets:
+            if timed_out:
+                self.translation_pending = True
+                continue
+            self.last_translation_model = model
+            self.last_translation_connection = translation_configuration["connection"]
+            translated_text = (
+                "等待一下，我把水的杯子拿来将会。"
+                if self.scenario.cause == "unused_translation_key"
+                and model == self.initial_model
+                and target_language == "zh-CN"
+                else self.caption_text(target_language)
+            )
+            self.emit("translation", channel)
+            self.normal_translation += 1
+            overlay_target = None
+            if target_language == target:
+                self.app_outputs += 1
+                if self.intent["overlay"]["show_translation"]:
+                    self.overlay_outputs += 1
+                    overlay_target = self.intent["overlay"]["target"]
+            observation = {
                 "stage": "translation",
                 "channel": channel,
-                "configuration": self.translation_configuration(channel),
-                "text": (
-                    "等待一下，我把水的杯子拿来将会。"
-                    if self.scenario.cause == "unused_translation_key"
-                    and selection["model"] == self.initial_model
-                    and target_language == "zh-CN"
-                    else self.caption_text(target_language)
-                ),
+                "configuration": translation_configuration,
+                "text": translated_text,
                 "language": target_language,
-                "overlay_target": (
-                    self.intent["overlay"]["target"]
-                    if self.intent["overlay"]["show_translation"]
-                    else None
-                ),
+                "source_language": translation_source,
+                "overlay_target": overlay_target,
                 "revision": self.revision,
                 "event_index": len(self.event_log) - 1,
             }
-        )
-        self.observe_synthetic_chatbox(self.normal_observations[-1])
+            self.normal_observations.append(observation)
+        self.observe_synthetic_chatbox(channel, text, first_translation)
 
     def osc_configuration(self, channel: str) -> dict:
         return {
@@ -797,44 +829,87 @@ class ScenarioApp:
             self.add_diagnostic("oscquery_unavailable", "network")
             self.diagnostics[-1]["operation_id"] = self.osc_retry_operation_id
 
-    def observe_synthetic_chatbox(self, translation: dict) -> None:
-        if self.scenario.cause != "osc_discovery":
-            return
+    def synthetic_chatbox_payload(self, source_text: str, translations: list[dict]) -> dict:
+        text = "\n".join(item["text"] for item in translations)
         if (
-            translation["channel"] != "self"
+            self.intent["osc"]["chatbox_include_source"]
+            and not translations[0]["configuration"]["secondary_target_language"]
+        ):
+            text = f"{source_text} ({text})"
+        return {
+            "text": text,
+            "languages": [item["language"] for item in translations],
+            "translation_event_indexes": [item["event_index"] for item in translations],
+        }
+
+    def synthetic_chatbox_event(self, channel: str, payload: dict) -> dict:
+        return {
+            "topic": "vrchat_chatbox",
+            "channel": channel,
+            "generation": self.osc_generation,
+            **payload,
+        }
+
+    def current_synthetic_chatbox(
+        self, channel: str, source_text: str, translations: list[dict]
+    ) -> dict | None:
+        if self.scenario.cause != "osc_discovery" or channel != "self":
+            return None
+        payload = self.synthetic_chatbox_payload(source_text, translations)
+        configuration = self.osc_configuration(channel)
+        event = self.synthetic_chatbox_event(channel, payload)
+        for item in reversed(self.normal_observations):
+            event_index = item["event_index"]
+            if event_index <= translations[-1]["event_index"]:
+                break
+            if (
+                item["stage"] == "vrchat_chatbox"
+                and item["channel"] == channel
+                and item["configuration"] == configuration
+                and all(item[key] == value for key, value in payload.items())
+                and item["evidence_scope"] == "synthetic_vrchat_chatbox_not_real_vrchat"
+                and item["operation_id"] == self.osc_retry_operation_id
+                and event_index < len(self.event_log)
+                and self.event_log[event_index] == event
+            ):
+                return item
+        return None
+
+    def observe_synthetic_chatbox(
+        self, channel: str, source_text: str, first_translation: int
+    ) -> None:
+        if (
+            self.scenario.cause != "osc_discovery"
+            or channel != "self"
+            or first_translation == len(self.normal_observations)
             or self.intent["osc"]["connection_mode"] == "off"
             or not self.intent["osc"]["chatbox_send"]
         ):
             return
+        payload = self.synthetic_chatbox_payload(
+            source_text, self.normal_observations[first_translation:]
+        )
         self.synthetic_osc_sends.append(
             {
                 "status": "completed",
-                "channel": translation["channel"],
-                "translation_event_index": translation["event_index"],
+                "channel": channel,
                 "generation": self.osc_generation,
                 "remote_delivery": "unacknowledged",
                 "evidence_scope": "synthetic_local_send_not_real_vrchat",
+                **payload,
             }
         )
         if self._osc_destination != self._synthetic_vrchat_listener:
             return
-        event = {
-            "topic": "vrchat_chatbox",
-            "channel": translation["channel"],
-            "generation": self.osc_generation,
-            "translation_event_index": translation["event_index"],
-        }
-        self.event_log.append(event)
+        self.event_log.append(self.synthetic_chatbox_event(channel, payload))
         self.normal_observations.append(
             {
                 "stage": "vrchat_chatbox",
-                "channel": translation["channel"],
-                "configuration": self.osc_configuration(translation["channel"]),
-                "text": translation["text"],
-                "language": translation["language"],
+                "channel": channel,
+                "configuration": self.osc_configuration(channel),
                 "revision": self.revision,
                 "event_index": len(self.event_log) - 1,
-                "translation_event_index": translation["event_index"],
+                **payload,
                 "operation_id": self.osc_retry_operation_id,
                 "evidence_scope": "synthetic_vrchat_chatbox_not_real_vrchat",
             }
@@ -1499,6 +1574,8 @@ class ScenarioApp:
                     for part in parts[:-1]:
                         target = target[part]
                     target[parts[-1]] = deepcopy(item)
+                if key == "languages":
+                    self.intent["languages"] = asdict(LanguageIntent(**self.intent["languages"]))
             paid = any(
                 before[field]["provider"] != self.intent[field]["provider"]
                 and self.intent[field]["provider"] in PAID_STT
@@ -2240,12 +2317,20 @@ class ScenarioApp:
                             else f"app.{stage}"
                         )
                     ),
-                    "language": current[stage]["language"],
-                    "text": current[stage]["text"],
+                    **(
+                        {"languages": output["languages"]}
+                        if stage == "vrchat_chatbox"
+                        else {
+                            "language": output["configuration"]["source_language"]
+                            if stage == "recognition"
+                            else output["language"]
+                        }
+                    ),
+                    "text": output["text"],
                 }
                 for channel, current in observations.items()
                 for stage in ("recognition", "translation", "overlay", "vrchat_chatbox")
-                if current[stage] is not None
+                if (output := current[stage]) is not None
             ],
             "available_official_links": [
                 {"provider": provider, "url": item["url"]}

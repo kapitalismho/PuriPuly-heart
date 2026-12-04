@@ -4290,6 +4290,7 @@ class SettingsView(ft.Column):
         if control in {
             "PuriPuly_PeerAuto",
             "PuriPuly_SelfSrcLang",
+            "PuriPuly_SelfSrcLang2",
             "PuriPuly_SelfDstLang",
             "PuriPuly_SelfDstLang2",
             "PuriPuly_PeerSrcLang",

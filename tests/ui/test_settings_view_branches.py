@@ -184,6 +184,7 @@ def test_settings_projects_each_osc_owned_field_and_preserves_unrelated_drafts(
             canonical.intent,
             languages=replace(
                 canonical.intent.languages,
+                secondary_source_language="en",
                 secondary_target_language="en",
             ),
             osc=replace(
@@ -198,6 +199,7 @@ def test_settings_projects_each_osc_owned_field_and_preserves_unrelated_drafts(
         peer_capture=True,
         captions=True,
     )
+    assert canonical_state.self_secondary_source_language == "en"
     assert canonical_state.self_secondary_target_language == "en"
 
     view.project_osc_control_state(
@@ -220,6 +222,7 @@ def test_settings_projects_each_osc_owned_field_and_preserves_unrelated_drafts(
         "PuriPuly_PeerAuto",
         "PuriPuly_ChatboxSource",
         "PuriPuly_SelfSrcLang",
+        "PuriPuly_SelfSrcLang2",
         "PuriPuly_SelfDstLang",
         "PuriPuly_SelfDstLang2",
         "PuriPuly_PeerSrcLang",

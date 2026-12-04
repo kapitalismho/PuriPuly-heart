@@ -115,6 +115,7 @@ from puripuly_heart.config.resolved import (
     VAD_ONSET_MIN,
     is_valid_vad_onset_threshold,
 )
+from puripuly_heart.config.runtime_resolution import stt_secondary_source_language_codes
 from puripuly_heart.config.settings_vnext.schema import (
     AppSettingsVNext,
     DesktopFletOverlayPositionIntent,
@@ -425,6 +426,14 @@ def osc_control_presentation_state(
         translation=canonical_state.translation,
         captions=canonical_state.captions,
         peer_source_mode=intent.languages.peer_source_mode,
+        self_secondary_source_language=intent.languages.secondary_source_language,
+        self_secondary_source_language_codes=tuple(
+            sorted(
+                stt_secondary_source_language_codes(
+                    intent.stt.provider, rolling_members=intent.stt.cloud_free_tier_providers
+                )
+            )
+        ),
         mute_sync=canonical_state.mute_sync,
         chatbox_source=canonical_state.chatbox_source,
         self_source_language=canonical_state.self_source_language,
@@ -922,6 +931,7 @@ def language_selection_reloads_settings_view(
     languages = current.intent.languages
     return (
         change.source_code != languages.source_language
+        or change.secondary_source_code != languages.secondary_source_language
         or change.target_code != languages.target_language
         or change.secondary_target_code != languages.secondary_target_language
         or change.peer_source_code != languages.peer_source_language
@@ -943,6 +953,7 @@ def materialize_language_selection(
         languages=replace(
             current.intent.languages,
             source_language=change.source_code,
+            secondary_source_language=change.secondary_source_code,
             target_language=change.target_code,
             secondary_target_language=change.secondary_target_code,
             peer_source_mode=change.peer_source_mode,

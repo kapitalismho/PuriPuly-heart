@@ -799,7 +799,7 @@ async def test_manual_output_wait_allows_safe_mutations_but_orders_provider_tran
         assert (await control.wait(stale["operation_id"], timeout=0.01))["terminal"] is False
         osc_change = asyncio.create_task(
             osc_runtime.router.dispatch_packet(
-                "/avatar/parameters/PuriPuly_SelfDstLang2",
+                "/avatar/parameters/PuriPuly_SelfSrcLang2",
                 SECONDARY_LANGUAGE_ID_BY_CODE["zh-CN"],
             )
         )
@@ -821,7 +821,7 @@ async def test_manual_output_wait_allows_safe_mutations_but_orders_provider_tran
         assert osc_result.applied is True
         assert osc_result.error is None
         assert (await control.query("settings.current", {}))["settings"]["intent"]["languages"][
-            "secondary_target_language"
+            "secondary_source_language"
         ] == "zh-CN"
     finally:
         release.set()

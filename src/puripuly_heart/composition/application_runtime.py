@@ -236,7 +236,10 @@ from puripuly_heart.config.provider_values import (
     STTProviderName,
 )
 from puripuly_heart.config.resolved import OVERLAY_TARGET_STEAMVR
-from puripuly_heart.config.runtime_resolution import stt_supports_peer_auto_detection
+from puripuly_heart.config.runtime_resolution import (
+    stt_secondary_source_language_codes,
+    stt_supports_auto_language_detection,
+)
 from puripuly_heart.config.service_endpoints import DEFAULT_PHOTO_RELAY_ENDPOINT
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationModel
@@ -1342,6 +1345,7 @@ def compose_application_runtime(
         languages = canonical.intent.languages
         presentation.set_dashboard_languages(
             source_language=languages.source_language,
+            secondary_source_language=languages.secondary_source_language,
             target_language=languages.target_language,
             secondary_target_language=languages.secondary_target_language,
             peer_source_language=languages.peer_source_language,
@@ -1349,8 +1353,12 @@ def compose_application_runtime(
             peer_source_mode=languages.peer_source_mode,
             recent_source_languages=languages.recent_source_languages,
             recent_target_languages=languages.recent_target_languages,
+            self_secondary_source_language_codes=stt_secondary_source_language_codes(
+                canonical.intent.stt.provider,
+                rolling_members=canonical.intent.stt.cloud_free_tier_providers,
+            ),
             peer_auto_detect_available=(
-                stt_supports_peer_auto_detection(
+                stt_supports_auto_language_detection(
                     canonical.intent.peer_stt.provider,
                     rolling_members=canonical.intent.stt.cloud_free_tier_providers,
                 )
@@ -1464,7 +1472,7 @@ def compose_application_runtime(
                 ),
             )
         if (
-            not stt_supports_peer_auto_detection(
+            not stt_supports_auto_language_detection(
                 merged.intent.peer_stt.provider,
                 rolling_members=merged.intent.stt.cloud_free_tier_providers,
             )

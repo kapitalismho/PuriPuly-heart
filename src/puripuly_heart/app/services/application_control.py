@@ -1117,6 +1117,7 @@ class ApplicationControlOwner:
 
         settings = getattr(canonical, "intent", None)
         language_codes = [code for code, _name in get_all_language_options()]
+        primary_source = getattr(getattr(settings, "languages", None), "source_language", "")
         audio = await asyncio.to_thread(enumerate_audio_devices, canonical)
         host_api_values = ["", *audio["host_apis"]]
         if WINDOWS_WASAPI_HOST_API in audio["host_apis"]:
@@ -1229,6 +1230,10 @@ class ApplicationControlOwner:
             "locale": list(self.locale_choices),
             "languages": {
                 "codes": language_codes,
+                "secondary_source_codes": [
+                    code for code in language_codes if code != primary_source
+                ],
+                "secondary_source_unset": "",
                 "secondary_target_unset": "",
                 "peer_source_modes": ["manual", "auto"],
             },
@@ -1318,6 +1323,11 @@ class ApplicationControlOwner:
                     "required": [],
                     "properties": {
                         "source": {"type": "string", "choices": "/choices/languages/codes"},
+                        "secondary_source": {
+                            "type": "string",
+                            "choices": "/choices/languages/codes",
+                            "empty_allowed": True,
+                        },
                         "target": {"type": "string", "choices": "/choices/languages/codes"},
                         "secondary_target": {
                             "type": "string",
@@ -3513,20 +3523,14 @@ class ApplicationControlOwner:
                     ),
                 )
             elif key == "languages":
-                if not isinstance(value, dict) or value.keys() - {
-                    "source",
-                    "target",
-                    "secondary_target",
-                    "peer_source",
-                    "peer_target",
-                    "peer_source_mode",
-                }:
-                    raise InvalidArgumentsError("languages requires known language choices")
                 languages = updated.intent.languages
                 updated = materialize_language_selection(
                     updated,
                     LanguageSelectionChange(
                         source_code=value.get("source", languages.source_language),
+                        secondary_source_code=value.get(
+                            "secondary_source", languages.secondary_source_language
+                        ),
                         target_code=value.get("target", languages.target_language),
                         secondary_target_code=value.get(
                             "secondary_target", languages.secondary_target_language
@@ -3997,6 +4001,7 @@ def _validate_settings_field(
     elif name == "languages":
         language_fields = {
             "source",
+            "secondary_source",
             "target",
             "secondary_target",
             "peer_source",
@@ -4006,11 +4011,19 @@ def _validate_settings_field(
         valid = bool(value) and not value.keys() - language_fields
         if valid:
             for field, code in value.items():
+                if type(code) is not str:
+                    valid = False
+                    break
                 if field == "peer_source_mode":
                     if code not in {"manual", "auto"}:
                         valid = False
                         break
-                elif field in {"secondary_target", "peer_source", "peer_target"}:
+                elif field in {
+                    "secondary_source",
+                    "secondary_target",
+                    "peer_source",
+                    "peer_target",
+                }:
                     if code != "" and code not in language_codes:
                         valid = False
                         break

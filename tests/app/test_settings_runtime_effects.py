@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -23,6 +24,9 @@ from puripuly_heart.config.prompts import get_translation_prompt_template
 from puripuly_heart.config.runtime_resolution import OPENAI_MODEL_GPT_6_LUNA
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core.orchestrator.configuration import TranslationRuntimeConfigurationOwner
+from tests.core.test_self_translation_low_latency import BlockingLLMProvider
+from tests.helpers.fakes import RecordingOscQueue
+from tests.helpers.translation_owners import compose_translation_test_harness
 
 
 class _AsyncNoop:
@@ -62,6 +66,71 @@ class _VrcMic:
         return None
 
 
+def _adapter_for_apply(
+    owner: TranslationRuntimeConfigurationOwner, *, self_owner=None
+) -> SettingsRuntimeEffectsAdapter:
+    adapter = object.__new__(SettingsRuntimeEffectsAdapter)
+    adapter._desktop_overlay = _AsyncNoop()
+    adapter._clipboard = SimpleNamespace(strict_runtime_errors=False, sync=_AsyncNoop().sync)
+    adapter._provisioning = _AsyncNoop()
+    adapter._clear_local_pending = lambda: None
+    adapter._pipeline = SimpleNamespace(
+        output_runtime=None,
+        translation_runtime_configuration=owner,
+        peer_translation_channel=None,
+        self_translation_channel=self_owner,
+    )
+    adapter._peer = SimpleNamespace(
+        owner=SimpleNamespace(
+            effective_enabled=lambda _state: False,
+            activation_requested=lambda **_kwargs: False,
+        ),
+        state_for=lambda _channel: None,
+    )
+    adapter._settings = SimpleNamespace(
+        overlay_enabled=lambda: False,
+        peer_translation_enabled=lambda: False,
+    )
+    adapter._gpu = SimpleNamespace(
+        state_provider=lambda: SimpleNamespace(selected_provider_requires_model=False)
+    )
+    adapter._overlay = _Overlay()
+    adapter._vrc_mic_sync = _VrcMic()
+    adapter._canonical_settings = lambda value: value
+    adapter._self_runtime_converged = lambda _settings: None
+    adapter._peer_runtime_converged = lambda _settings: None
+    adapter._sync_stt_signatures = lambda _settings: None
+    adapter._rebuild_managed_gemma = _AsyncNoop().inspect_cpu
+    return adapter
+
+
+def _transition_without_capture(
+    previous: AppSettingsVNext, settings: AppSettingsVNext
+) -> SettingsRuntimeTransition:
+    return SettingsRuntimeTransition(
+        settings=settings,
+        previous_settings=previous,
+        previous_locale=previous.intent.ui.locale,
+        previous_overlay_enabled=False,
+        previous_self_signature=None,
+        previous_peer_signature=None,
+        previous_peer_translation_enabled=False,
+        previous_peer_activation_requested=False,
+        source_language_changed=False,
+        target_language_changed=False,
+        secondary_source_language_changed=(
+            previous.intent.languages.secondary_source_language
+            != settings.intent.languages.secondary_source_language
+        ),
+        effective_peer_source_changed=False,
+        effective_peer_target_changed=False,
+        peer_source_language_changed=False,
+        peer_target_language_changed=False,
+        peer_source_mode_changed=False,
+        desktop_runtime_controls=(),
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("connection", ("official_byok", "openrouter", "chatgpt"))
 @pytest.mark.parametrize("override", (None, "  Custom translation prompt.\n"))
@@ -91,58 +160,11 @@ async def test_live_model_settings_refresh_runtime_prompt_without_changing_overr
     owner = TranslationRuntimeConfigurationOwner(
         build_translation_runtime_config(project_translation_runtime_settings_from_vnext(generic))
     )
-    adapter = object.__new__(SettingsRuntimeEffectsAdapter)
-    adapter._desktop_overlay = _AsyncNoop()
-    adapter._clipboard = SimpleNamespace(strict_runtime_errors=False, sync=_AsyncNoop().sync)
-    adapter._provisioning = _AsyncNoop()
-    adapter._clear_local_pending = lambda: None
-    adapter._pipeline = SimpleNamespace(
-        output_runtime=None,
-        translation_runtime_configuration=owner,
-        peer_translation_channel=None,
-    )
-    adapter._peer = SimpleNamespace(
-        owner=SimpleNamespace(
-            effective_enabled=lambda _state: False,
-            activation_requested=lambda **_kwargs: False,
-        ),
-        state_for=lambda _channel: None,
-    )
-    adapter._settings = SimpleNamespace(
-        overlay_enabled=lambda: False,
-        peer_translation_enabled=lambda: False,
-    )
-    adapter._gpu = SimpleNamespace(
-        state_provider=lambda: SimpleNamespace(selected_provider_requires_model=False)
-    )
-    adapter._overlay = _Overlay()
-    adapter._vrc_mic_sync = _VrcMic()
-    adapter._canonical_settings = lambda value: value
-    adapter._self_runtime_converged = lambda _settings: None
-    adapter._peer_runtime_converged = lambda _settings: None
-    adapter._sync_stt_signatures = lambda _settings: None
-    adapter._rebuild_managed_gemma = _AsyncNoop().inspect_cpu
+    adapter = _adapter_for_apply(owner)
 
     previous = generic
     for target in (luna, generic):
-        transition = SettingsRuntimeTransition(
-            settings=target,
-            previous_settings=previous,
-            previous_locale=target.intent.ui.locale,
-            previous_overlay_enabled=False,
-            previous_self_signature=None,
-            previous_peer_signature=None,
-            previous_peer_translation_enabled=False,
-            previous_peer_activation_requested=False,
-            source_language_changed=False,
-            target_language_changed=False,
-            effective_peer_source_changed=False,
-            effective_peer_target_changed=False,
-            peer_source_language_changed=False,
-            peer_target_language_changed=False,
-            peer_source_mode_changed=False,
-            desktop_runtime_controls=(),
-        )
+        transition = _transition_without_capture(previous, target)
 
         await adapter.apply_after_persist(
             transition,
@@ -159,6 +181,64 @@ async def test_live_model_settings_refresh_runtime_prompt_without_changing_overr
         assert owner.snapshot().value.system_prompt == expected
         assert target.intent.prompts.system_prompt_override == override
         previous = target
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["secondary", "mode"])
+@pytest.mark.parametrize("source", ["You", "Clipboard"])
+async def test_speech_language_changes_keep_in_flight_manual_translation(
+    change: str, source: str
+) -> None:
+    baseline = AppSettingsVNext()
+    initial_intent = replace(
+        baseline.intent,
+        languages=replace(
+            baseline.intent.languages,
+            source_language="ko",
+            target_language="en",
+            secondary_source_language="en",
+        ),
+        stt=replace(baseline.intent.stt, provider="soniox"),
+    )
+    previous = replace(baseline, intent=initial_intent)
+    if change == "secondary":
+        intent = replace(
+            initial_intent,
+            languages=replace(initial_intent.languages, secondary_source_language="ja"),
+        )
+    else:
+        intent = replace(initial_intent, stt=replace(initial_intent.stt, provider="deepgram"))
+    target = replace(baseline, intent=intent)
+    owner = TranslationRuntimeConfigurationOwner(
+        build_translation_runtime_config(project_translation_runtime_settings_from_vnext(previous))
+    )
+    assert owner.snapshot().value.self_source_mode == "auto"
+    provider = BlockingLLMProvider(response_text="translated")
+    osc = RecordingOscQueue()
+    harness = compose_translation_test_harness(
+        llm=provider,
+        osc=osc,
+        translation_runtime_configuration=owner,
+    )
+    adapter = _adapter_for_apply(owner, self_owner=harness.self_owner)
+    try:
+        await harness.self_owner.submit_text("typed text", source=source)
+        await asyncio.wait_for(provider.started.wait(), 1)
+        await adapter.apply_after_persist(
+            _transition_without_capture(previous, target),
+            strict_runtime_errors=True,
+            reload_settings_view=False,
+        )
+        expected_mode = "auto" if change == "secondary" else "manual"
+        assert owner.snapshot().value.self_source_mode == expected_mode
+
+        provider.release.set()
+        await asyncio.wait_for(harness.translation_turns.wait_for_idle(), 1)
+
+        assert [message.text for message in osc.messages] == ["translated"]
+    finally:
+        provider.release.set()
+        await harness.stop()
 
 
 def test_peer_runtime_convergence_requires_capture_and_committed_live_provider() -> None:
@@ -258,6 +338,7 @@ async def test_failed_self_runtime_apply_does_not_write_target_signature_cache_f
         previous_peer_activation_requested=False,
         source_language_changed=False,
         target_language_changed=False,
+        secondary_source_language_changed=False,
         effective_peer_source_changed=False,
         effective_peer_target_changed=False,
         peer_source_language_changed=False,
@@ -354,6 +435,7 @@ async def test_peer_refresh_recomputes_activation_after_eula_transition() -> Non
         previous_peer_activation_requested=False,
         source_language_changed=False,
         target_language_changed=False,
+        secondary_source_language_changed=False,
         effective_peer_source_changed=False,
         effective_peer_target_changed=False,
         peer_source_language_changed=False,
@@ -436,6 +518,7 @@ async def test_stale_active_peer_with_matching_cache_retries_without_caching_non
         previous_peer_activation_requested=True,
         source_language_changed=False,
         target_language_changed=False,
+        secondary_source_language_changed=False,
         effective_peer_source_changed=False,
         effective_peer_target_changed=False,
         peer_source_language_changed=False,

@@ -43,15 +43,34 @@ def test_catalog_localizes_without_mutating_locale_or_copying_private_state(loca
     catalog = {
         "fields": sorted(SETTINGS_FIELDS),
         "field_schemas": {
-            "overlay.background_alpha": {"type": "number", "minimum": 0, "maximum": 1}
+            "overlay.background_alpha": {"type": "number", "minimum": 0, "maximum": 1},
+            "languages": {
+                "properties": {
+                    "secondary_source": {"type": "string", "empty_allowed": True},
+                },
+            },
         },
         "choices": {
             "translation.connection": {"gemma_4": ["openrouter"]},
-            "languages": {"codes": ["en", "ja"], "peer_source_modes": ["manual", "auto"]},
+            "languages": {
+                "codes": ["en", "ja"],
+                "peer_source_modes": ["manual", "auto"],
+                "secondary_source_codes": ["en"],
+                "secondary_source_unset": "",
+            },
         },
         "current": {"prompts.value": "PRIVATE_SENTINEL"},
     }
     presented = setting_catalog(catalog, localize)
+    auto_choice = {"value": "auto", "label": localize("dashboard.peer_source.automatic")}
+    assert presented["languages.peer_source_mode"]["choices"][1] == auto_choice
+    assert presented["languages"]["choices"]["peer_source_modes"][1] == auto_choice
+    source = presented["languages.secondary_source"]
+    assert source["label"] == localize("settings.presentation.languages.secondary_source")
+    assert source["choices"] == [
+        {"value": "", "label": localize("dashboard.language.secondary_target.none")},
+        {"value": "en", "label": localize("language.en")},
+    ]
     assert "PRIVATE_SENTINEL" not in repr(presented)
     assert get_locale() == previous_locale
 
