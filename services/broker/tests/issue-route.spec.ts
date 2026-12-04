@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as abuseMonitoring from '../src/abuse-monitoring';
-import { signCanonicalIssueRequest } from './test-support/ed25519';
+import { signCanonicalIssueRequest } from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import {
   createPendingReleaseSession,
@@ -330,12 +330,13 @@ describe('POST /v1/providers/openrouter/issue route contract', () => {
 
   it.each([
     { discordIssueStatus: 'issuing', managedCredentialRef: null },
+    { discordIssueStatus: 'delivery_pending', managedCredentialRef: 'hash_pending_discord_delivery_issue' },
     {
       discordIssueStatus: 'cleanup_required',
       managedCredentialRef: 'hash_orphaned_discord_cleanup_required_issue',
     },
   ] satisfies Array<{
-    discordIssueStatus: 'issuing' | 'cleanup_required';
+    discordIssueStatus: 'issuing' | 'delivery_pending' | 'cleanup_required';
     managedCredentialRef: string | null;
   }>)(
     'rejects legacy issue for Discord $discordIssueStatus pending_release without activating or mutating entitlement metadata',

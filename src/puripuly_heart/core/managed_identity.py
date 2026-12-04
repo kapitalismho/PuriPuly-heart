@@ -7,23 +7,58 @@ import os
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, fields
+from datetime import datetime
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PrivateKey
 
 from puripuly_heart.app.ports.managed_identity_state import ManagedIdentityStatePort
+from puripuly_heart.config.paths import user_config_dir
 from puripuly_heart.core.openrouter.openrouter_credentials import (
     OPENROUTER_MANAGED_API_KEY_SECRET,
     OPENROUTER_MANAGED_USER_ID_SECRET,
     OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET,
 )
-from puripuly_heart.core.storage.secrets import SecretStore
+from puripuly_heart.core.storage._windows_credential_lock import windows_credential_lock
+from puripuly_heart.core.storage.secrets import (
+    EncryptedFileSecretStore,
+    KeyringSecretStore,
+    SecretStore,
+    _secret_file_lock,
+)
 
 MANAGED_DEVICE_PRIVATE_KEY_SECRET = "managed_device_private_key"
 MANAGED_DEVICE_PUBLIC_KEY_SECRET = "managed_device_public_key"
 MANAGED_IDENTITY_BINDING_SECRET = "managed_identity_binding"
+MANAGED_IDENTITY_ACTIVE_SEED_SECRET = "managed_identity_ml_dsa_44_active"
+MANAGED_IDENTITY_STAGED_SEED_SECRET = "managed_identity_ml_dsa_44_stage"
+MANAGED_IDENTITY_ROTATION_INTENT_SECRET = "managed_identity_rotation_intent"
+_ROTATION_LEGACY_SECRET = "managed_identity_rotation_legacy"
+_ROTATION_COMMITTED_SECRET = "managed_identity_rotation_committed"
+_ROTATION_PRIMARY_SECRET = "managed_identity_rotation_primary"
 DISCORD_OPENROUTER_ISSUE_METHOD = "POST"
 DISCORD_OPENROUTER_ISSUE_PATH = "/v1/providers/openrouter/discord/issue"
+INSTALLATION_ROTATION_PATH = "/v1/installation/rotate"
+
+_ED25519 = "ed25519"
+_ML_DSA_44 = "ml-dsa-44"
+_ML_DSA_44_TAG = f"{_ML_DSA_44}:"
+_SEED_RECORD_VERSION = "pph-id:2"
+_LEGACY_DEVICE_SECRETS = (
+    MANAGED_DEVICE_PRIVATE_KEY_SECRET,
+    MANAGED_DEVICE_PUBLIC_KEY_SECRET,
+    MANAGED_IDENTITY_BINDING_SECRET,
+)
+_EXISTING_IDENTITY_SECRETS = (
+    *_LEGACY_DEVICE_SECRETS,
+    OPENROUTER_MANAGED_API_KEY_SECRET,
+    OPENROUTER_MANAGED_USER_ID_SECRET,
+    OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET,
+    "openrouter_managed_qq_api_key",
+)
 
 _identity_lock = threading.Lock()
 
@@ -46,7 +81,23 @@ def decode_base64url(value: str) -> bytes:
 class ManagedIdentityBundle:
     installation_id: str
     device_public_key: str
-    _private_key: Ed25519PrivateKey = field(repr=False, compare=False)
+    _private_key: Ed25519PrivateKey | MLDSA44PrivateKey = field(repr=False, compare=False)
+    _rotation_only: bool = field(default=False, repr=False, compare=False)
+
+    @property
+    def signature_alg(self) -> str:
+        return _ML_DSA_44 if isinstance(self._private_key, MLDSA44PrivateKey) else _ED25519
+
+    def _sign(self, payload: bytes, *, method: str, path: str) -> str:
+        if self._rotation_only:
+            raise _RecoveryRequired()
+        if isinstance(self._private_key, MLDSA44PrivateKey):
+            payload = (
+                _canonical_payload("puripuly-heart:installation-proof:v2", _ML_DSA_44, method, path)
+                + b"\n"
+                + payload
+            )
+        return _sign_payload(self._private_key, payload)
 
     def sign_puri_token_request(
         self, *, app_version: str, signed_at: str, nonce: str
@@ -68,8 +119,8 @@ class ManagedIdentityBundle:
             "app_version": app_version,
             "signed_at": signed_at,
             "nonce": nonce,
-            "signature_alg": "ed25519",
-            "signature": _sign_payload(self._private_key, payload),
+            "signature_alg": self.signature_alg,
+            "signature": self._sign(payload, method="POST", path="/v1/puri/token"),
         }
 
     def sign_verify_request(
@@ -98,7 +149,7 @@ class ManagedIdentityBundle:
             "hardware_hash": hardware_hash,
             "app_version": app_version,
             "signed_at": signed_at,
-            "signature": _sign_payload(self._private_key, payload),
+            "signature": self._sign(payload, method="POST", path="/v1/trial/challenge/verify"),
         }
 
     def sign_status_request(self, *, timestamp: str) -> dict[str, str]:
@@ -109,7 +160,7 @@ class ManagedIdentityBundle:
         return {
             "installation_id": self.installation_id,
             "timestamp": timestamp,
-            "signature": _sign_payload(self._private_key, payload),
+            "signature": self._sign(payload, method="GET", path="/v1/trial/status"),
         }
 
     def sign_issue_request(
@@ -141,7 +192,7 @@ class ManagedIdentityBundle:
             "budget_usd": budget_usd,
             "model": model,
             "signed_at": signed_at,
-            "signature": _sign_payload(self._private_key, payload),
+            "signature": self._sign(payload, method="POST", path="/v1/providers/openrouter/issue"),
         }
 
     def sign_discord_issue_request(
@@ -188,9 +239,55 @@ class ManagedIdentityBundle:
             "model": model,
             "issue_nonce": issue_nonce,
             "signed_at": signed_at,
-            "signature_alg": "ed25519",
-            "signature": _sign_payload(self._private_key, payload),
+            "signature_alg": self.signature_alg,
+            "signature": self._sign(
+                payload, method=DISCORD_OPENROUTER_ISSUE_METHOD, path=DISCORD_OPENROUTER_ISSUE_PATH
+            ),
         }
+
+
+def build_managed_identity_rotation_request(
+    legacy: ManagedIdentityBundle,
+    replacement: ManagedIdentityBundle,
+    *,
+    nonce: str,
+    signed_at: str,
+) -> dict[str, str]:
+    _require_rotation_pair(legacy, replacement)
+    _decode_canonical_32(nonce)
+    if len(signed_at) != 24 or not signed_at.endswith("Z"):
+        raise ValueError("rotation timestamp must be UTC milliseconds")
+    parsed = datetime.fromisoformat(signed_at)
+    if parsed.isoformat(timespec="milliseconds") != f"{signed_at[:-1]}+00:00":
+        raise ValueError("rotation timestamp must be UTC milliseconds")
+
+    installation_id = legacy.installation_id
+    old_public_key = legacy.device_public_key
+    new_public_key = replacement.device_public_key
+    operation_id = _rotation_operation_id(installation_id, old_public_key, new_public_key)
+    payload = _canonical_payload(
+        "puripuly-heart:installation-rotate:v1",
+        "POST",
+        INSTALLATION_ROTATION_PATH,
+        installation_id,
+        _ED25519,
+        old_public_key,
+        _ML_DSA_44,
+        new_public_key,
+        operation_id,
+        nonce,
+        signed_at,
+    )
+    return {
+        "installation_id": installation_id,
+        "old_public_key": old_public_key,
+        "new_public_key": new_public_key,
+        "operation_id": operation_id,
+        "nonce": nonce,
+        "signed_at": signed_at,
+        "old_signature": _sign_payload(legacy._private_key, payload),
+        "new_signature": _sign_payload(replacement._private_key, payload),
+    }
 
 
 def canonical_verify_payload(
@@ -285,26 +382,28 @@ def ensure_managed_identity_bundle(
     broker_device_public_key: str | None = None,
     require_empty_installation_id: bool = False,
 ) -> ManagedIdentityBundle:
-    with _identity_lock:
-        existing = _load_existing_bundle(state, secret_store)
-        if existing is not None and _bundle_matches_broker(
-            existing,
+    """Load local authority, or provision only when no existing identity is evidenced.
+
+    Resolve Broker-specific rotation before sending ordinary proofs. The historical
+    strict-empty option is now enforced for every new installation.
+    """
+    with _identity_transaction(secret_store):
+        local, _, _ = _read_identity(state, secret_store)
+        if local is None:
+            if broker_installation_id is not None or broker_device_public_key is not None:
+                raise _RecoveryRequired()
+            return _provision_identity(state, secret_store)
+        bundle = local.bundle
+        if not _bundle_matches_broker(
+            bundle,
             broker_installation_id=broker_installation_id,
             broker_device_public_key=broker_device_public_key,
         ):
-            return existing
-        if (require_empty_installation_id and state.installation_id.strip()) or any(
-            secret_store.get(key) is not None
-            for key in (
-                MANAGED_DEVICE_PRIVATE_KEY_SECRET,
-                MANAGED_DEVICE_PUBLIC_KEY_SECRET,
-                MANAGED_IDENTITY_BINDING_SECRET,
-                OPENROUTER_MANAGED_API_KEY_SECRET,
-                "openrouter_managed_qq_api_key",
-            )
-        ):
-            raise ValueError("managed identity binding requires recovery")
-        return _replace_managed_identity_bundle(state, secret_store)
+            raise _RecoveryRequired()
+        _persist_installation_id(state, bundle.installation_id)
+        if local.retired_public_key:
+            _resume_retirement(secret_store, local)
+        return bundle
 
 
 def load_existing_managed_identity_bundle(
@@ -313,16 +412,139 @@ def load_existing_managed_identity_bundle(
 ) -> ManagedIdentityBundle | None:
     """Load a valid persisted managed identity bundle without creating or repairing it."""
 
-    with _identity_lock:
-        return _load_existing_bundle(state, secret_store)
+    with _identity_transaction(secret_store):
+        try:
+            local, _, _ = _read_identity(state, secret_store)
+        except _RecoveryRequired:
+            return None
+        return local.bundle if local is not None else None
 
 
 def regenerate_managed_identity_bundle(
     state: ManagedIdentityStatePort,
     secret_store: SecretStore,
 ) -> ManagedIdentityBundle:
-    with _identity_lock:
-        return _replace_managed_identity_bundle(state, secret_store)
+    """Provision an empty identity; existing installation authority cannot be reset."""
+    with _identity_transaction(secret_store):
+        local, _, _ = _read_identity(state, secret_store)
+        if local is not None:
+            raise _RecoveryRequired()
+        return _provision_identity(state, secret_store)
+
+
+def prepare_managed_identity_rotation(
+    state: ManagedIdentityStatePort,
+    secret_store: SecretStore,
+    legacy: ManagedIdentityBundle,
+) -> ManagedIdentityBundle:
+    """Return the verified replacement for this legacy identity without activating it."""
+    with _identity_transaction(secret_store):
+        local, staged, marker = _read_identity(state, secret_store)
+        if (
+            local is None
+            or local.bundle != legacy
+            or legacy.signature_alg != _ED25519
+            or state.installation_id != legacy.installation_id
+        ):
+            raise _RecoveryRequired()
+        return _prepare_rotation(secret_store, legacy, staged, marker)
+
+
+def prepare_managed_identity_rotation_for_broker(
+    state: ManagedIdentityStatePort,
+    secret_store: SecretStore,
+    current: ManagedIdentityBundle,
+    *,
+    broker_scope: str,
+) -> tuple[ManagedIdentityBundle, ManagedIdentityBundle] | None:
+    """Return the same rotation pair until the configured Broker confirms it."""
+    with _identity_transaction(secret_store):
+        local, staged, marker = _read_identity(state, secret_store)
+        if (
+            local is None
+            or local.bundle != current
+            or state.installation_id != current.installation_id
+        ):
+            raise _RecoveryRequired()
+        if local.bundle.signature_alg == _ED25519:
+            return current, _prepare_rotation(secret_store, current, staged, marker)
+        if not local.retired_public_key or _rotation_is_committed(secret_store, local):
+            return None
+        legacy = _read_migration_only_legacy(secret_store, local)
+        if secret_store.get(_ROTATION_PRIMARY_SECRET) == _primary_approval(local, broker_scope):
+            if legacy is None:
+                raise _RecoveryRequired()
+            return None
+        if legacy is None:
+            legacy = _read_legacy_identity(state, secret_store)
+            if legacy is None or legacy.device_public_key != local.retired_public_key:
+                raise _RecoveryRequired()
+            legacy = ManagedIdentityBundle(
+                legacy.installation_id,
+                legacy.device_public_key,
+                legacy._private_key,
+                _rotation_only=True,
+            )
+        return legacy, local.bundle
+
+
+def _prepare_rotation(
+    secret_store: SecretStore,
+    legacy: ManagedIdentityBundle,
+    staged: _LocalIdentity | None,
+    marker: str | None,
+) -> ManagedIdentityBundle:
+    if staged is None:
+        staged = _write_seed_record(
+            secret_store,
+            MANAGED_IDENTITY_STAGED_SEED_SECRET,
+            legacy.installation_id,
+            MLDSA44PrivateKey.generate(),
+            retired_public_key=legacy.device_public_key,
+        )
+    if marker is None:
+        _write_new_secret(
+            secret_store, MANAGED_IDENTITY_ROTATION_INTENT_SECRET, _rotation_marker(staged)
+        )
+    return staged.bundle
+
+
+def finish_managed_identity_rotation(
+    state: ManagedIdentityStatePort,
+    secret_store: SecretStore,
+    legacy: ManagedIdentityBundle,
+    replacement: ManagedIdentityBundle,
+    *,
+    provisional_broker_scope: str | None = None,
+) -> ManagedIdentityBundle:
+    """Promote a staged key only after the caller confirms the Broker outcome."""
+    _require_rotation_pair(legacy, replacement)
+    with _identity_transaction(secret_store):
+        if state.installation_id != legacy.installation_id:
+            raise _RecoveryRequired()
+        local, staged, marker = _read_identity(state, secret_store)
+        if local is None:
+            raise _RecoveryRequired()
+        if local.bundle == legacy:
+            if (
+                marker is None
+                or staged is None
+                or staged.bundle != replacement
+                or not isinstance(staged.bundle._private_key, MLDSA44PrivateKey)
+            ):
+                raise _RecoveryRequired()
+            local = _write_seed_record(
+                secret_store,
+                MANAGED_IDENTITY_ACTIVE_SEED_SECRET,
+                replacement.installation_id,
+                staged.bundle._private_key,
+                retired_public_key=legacy.device_public_key,
+            )
+        if local.bundle != replacement or local.retired_public_key != legacy.device_public_key:
+            raise _RecoveryRequired()
+        _record_rotation_outcome(state, secret_store, local, legacy, provisional_broker_scope)
+        _resume_retirement(secret_store, local)
+        return local.bundle
 
 
 def _bundle_matches_broker(
@@ -347,110 +569,404 @@ def _bundle_matches_broker(
     return True
 
 
-def _load_existing_bundle(
-    state: ManagedIdentityStatePort,
-    secret_store: SecretStore,
+class _RecoveryRequired(ValueError):
+    def __init__(self) -> None:
+        super().__init__("managed identity binding requires recovery")
+
+
+@contextmanager
+def _identity_transaction(secret_store: SecretStore) -> Iterator[None]:
+    with _identity_lock:
+        if isinstance(secret_store, KeyringSecretStore):
+            if os.name == "nt":
+                with windows_credential_lock(secret_store.service_name, operation_group="identity"):
+                    yield
+            else:
+                directory = user_config_dir() / "identity-locks"
+                directory.mkdir(parents=True, exist_ok=True)
+                namespace = hashlib.sha256(secret_store.service_name.encode("utf-8")).hexdigest()
+                with _secret_file_lock(directory / namespace):
+                    yield
+        elif isinstance(secret_store, EncryptedFileSecretStore):
+            path = secret_store.path.resolve()
+            with _secret_file_lock(path.with_suffix(path.suffix + ".identity")):
+                yield
+        else:
+            yield
+
+
+@dataclass(frozen=True, slots=True)
+class _LocalIdentity:
+    bundle: ManagedIdentityBundle
+    retired_public_key: str = ""
+
+
+def _read_identity(
+    state: ManagedIdentityStatePort, secret_store: SecretStore
+) -> tuple[_LocalIdentity | None, _LocalIdentity | None, str | None]:
+    active = _read_seed_record(secret_store, MANAGED_IDENTITY_ACTIVE_SEED_SECRET)
+    marker = secret_store.get(MANAGED_IDENTITY_ROTATION_INTENT_SECRET)
+    staged = _read_seed_record(secret_store, MANAGED_IDENTITY_STAGED_SEED_SECRET)
+    committed = secret_store.get(_ROTATION_COMMITTED_SECRET)
+    migration_only = secret_store.get(_ROTATION_LEGACY_SECRET)
+    approval = secret_store.get(_ROTATION_PRIMARY_SECRET)
+    if active is not None:
+        installation_id = active.bundle.installation_id
+        saved_id = state.installation_id.strip()
+        if saved_id not in ("", installation_id) or (
+            not saved_id
+            and any(
+                value not in (None, "", installation_id)
+                for value in (
+                    state.pending_managed_operation_installation_id,
+                    secret_store.get(OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET),
+                )
+            )
+        ):
+            raise _RecoveryRequired()
+        if active.retired_public_key:
+            if marker != _rotation_marker(active) or (staged is not None and staged != active):
+                raise _RecoveryRequired()
+            if committed is not None and committed != marker:
+                raise _RecoveryRequired()
+            if approval is not None:
+                prefix = _primary_approval_prefix(active)
+                if len(approval) != len(prefix) + 43 or not approval.startswith(prefix):
+                    raise _RecoveryRequired()
+                _decode_canonical_32(approval[len(prefix) :])
+                if migration_only is None and committed is None:
+                    raise _RecoveryRequired()
+        elif (
+            marker is not None
+            or staged is not None
+            or committed is not None
+            or migration_only is not None
+            or approval is not None
+            or any(secret_store.get(key) is not None for key in _LEGACY_DEVICE_SECRETS)
+        ):
+            raise _RecoveryRequired()
+        return active, staged, marker
+
+    if committed is not None or migration_only is not None or approval is not None:
+        raise _RecoveryRequired()
+    legacy = _read_legacy_identity(state, secret_store)
+    if staged is not None:
+        if (
+            legacy is None
+            or staged.retired_public_key != legacy.device_public_key
+            or staged.bundle.installation_id != legacy.installation_id
+            or (marker is not None and marker != _rotation_marker(staged))
+        ):
+            raise _RecoveryRequired()
+    elif marker is not None:
+        raise _RecoveryRequired()
+    return (_LocalIdentity(legacy) if legacy is not None else None), staged, marker
+
+
+def _read_legacy_identity(
+    state: ManagedIdentityStatePort, secret_store: SecretStore
 ) -> ManagedIdentityBundle | None:
     installation_id = state.installation_id.strip()
-    private_key_value = secret_store.get(MANAGED_DEVICE_PRIVATE_KEY_SECRET)
-    public_key_value = secret_store.get(MANAGED_DEVICE_PUBLIC_KEY_SECRET)
-    binding_value = secret_store.get(MANAGED_IDENTITY_BINDING_SECRET)
-    if private_key_value is None or public_key_value is None or binding_value is None:
+    private_value, public_value, binding = (secret_store.get(key) for key in _LEGACY_DEVICE_SECRETS)
+    if private_value is None and public_value is None and binding is None:
         return None
-
-    try:
-        private_key = Ed25519PrivateKey.from_private_bytes(decode_base64url(private_key_value))
-    except ValueError:
-        return None
-
-    derived_public_key = encode_base64url(private_key.public_key().public_bytes_raw())
-    if derived_public_key != public_key_value:
-        return None
-    candidates = [installation_id]
-    if not _is_uuid7(installation_id):
-        candidates.extend(
-            (
-                getattr(state, "pending_managed_operation_installation_id", None),
-                secret_store.get(OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET),
-            )
+    if private_value is None or public_value is None or binding is None:
+        raise _RecoveryRequired()
+    derived_key = Ed25519PrivateKey.from_private_bytes(_decode_canonical_32(private_value))
+    derived_public_key = encode_base64url(derived_key.public_key().public_bytes_raw())
+    if derived_public_key != public_value:
+        raise _RecoveryRequired()
+    candidates = (
+        (installation_id,)
+        if _is_uuid7(installation_id)
+        else (
+            state.pending_managed_operation_installation_id,
+            secret_store.get(OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET),
         )
-    matched = next(
-        (
-            candidate
-            for candidate in candidates
-            if isinstance(candidate, str)
+    )
+    for candidate in candidates:
+        if (
+            isinstance(candidate, str)
             and _is_uuid7(candidate)
-            and binding_value == _managed_identity_binding_value(candidate, derived_public_key)
-        ),
-        None,
-    )
-    if matched is None:
-        return None
-    if matched != installation_id:
-        state.installation_id = matched
-        state.persist()
-        installation_id = matched
-
-    return ManagedIdentityBundle(
-        installation_id=installation_id,
-        device_public_key=public_key_value,
-        _private_key=private_key,
-    )
+            and binding == _managed_identity_binding_value(candidate, derived_public_key)
+        ):
+            return ManagedIdentityBundle(candidate, derived_public_key, derived_key)
+    raise _RecoveryRequired()
 
 
-def _replace_managed_identity_bundle(
-    state: ManagedIdentityStatePort,
-    secret_store: SecretStore,
+def _provision_identity(
+    state: ManagedIdentityStatePort, secret_store: SecretStore
 ) -> ManagedIdentityBundle:
-    previous = state.snapshot()
-    previous_managed_api_key = secret_store.get(OPENROUTER_MANAGED_API_KEY_SECRET)
-    previous_managed_user_id = secret_store.get(OPENROUTER_MANAGED_USER_ID_SECRET)
-    previous_managed_user_installation_id = secret_store.get(
-        OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET
-    )
-    previous_private_key = secret_store.get(MANAGED_DEVICE_PRIVATE_KEY_SECRET)
-    previous_public_key = secret_store.get(MANAGED_DEVICE_PUBLIC_KEY_SECRET)
-    previous_binding_value = secret_store.get(MANAGED_IDENTITY_BINDING_SECRET)
-
+    snapshot = state.snapshot()
+    if any(getattr(snapshot, item.name) for item in fields(snapshot)) or any(
+        secret_store.get(key) is not None for key in _EXISTING_IDENTITY_SECRETS
+    ):
+        raise _RecoveryRequired()
     installation_id = _generate_uuid7()
-    private_key = Ed25519PrivateKey.generate()
-    private_key_value = encode_base64url(private_key.private_bytes_raw())
-    public_key_value = encode_base64url(private_key.public_key().public_bytes_raw())
-    binding_value = _managed_identity_binding_value(installation_id, public_key_value)
+    active = _write_seed_record(
+        secret_store,
+        MANAGED_IDENTITY_ACTIVE_SEED_SECRET,
+        installation_id,
+        MLDSA44PrivateKey.generate(),
+    )
+    _persist_installation_id(state, installation_id)
+    return active.bundle
 
+
+def _persist_installation_id(state: ManagedIdentityStatePort, installation_id: str) -> None:
+    if state.installation_id == installation_id:
+        return
+    previous = state.snapshot()
+    state.installation_id = installation_id
     try:
-        secret_store.delete(OPENROUTER_MANAGED_API_KEY_SECRET)
-        secret_store.delete(OPENROUTER_MANAGED_USER_ID_SECRET)
-        secret_store.delete(OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET)
-        secret_store.set(MANAGED_DEVICE_PRIVATE_KEY_SECRET, private_key_value)
-        secret_store.set(MANAGED_DEVICE_PUBLIC_KEY_SECRET, public_key_value)
-        secret_store.set(MANAGED_IDENTITY_BINDING_SECRET, binding_value)
-        state.installation_id = installation_id
-        state.release_token = None
-        state.release_token_expires_at = None
-        state.verified_hardware_hash = None
-        state.verified_hardware_hash_salt_version = None
         state.persist()
-    except Exception as exc:
+    except Exception:
         state.restore(previous)
-        rollback_error = _restore_secret_state(
-            secret_store,
-            managed_api_key=previous_managed_api_key,
-            managed_user_id=previous_managed_user_id,
-            managed_user_installation_id=previous_managed_user_installation_id,
-            private_key=previous_private_key,
-            public_key=previous_public_key,
-            binding_value=previous_binding_value,
-        )
-        if rollback_error is not None:
-            exc.add_note(f"secret rollback failed: {rollback_error}")
         raise
 
-    return ManagedIdentityBundle(
-        installation_id=installation_id,
-        device_public_key=public_key_value,
-        _private_key=private_key,
+
+def _seed_record_prefix(slot: str) -> str:
+    return f"{_SEED_RECORD_VERSION}:{slot}:{_ML_DSA_44}:"
+
+
+def _seed_fingerprint(
+    slot: str, installation_id: str, retired_public_key: str, public: bytes
+) -> str:
+    digest = hashlib.sha256(
+        _canonical_payload(
+            "puripuly-heart:managed-identity-storage:v2",
+            slot,
+            _ML_DSA_44,
+            installation_id,
+            retired_public_key,
+        )
+        + b"\n"
+        + public
     )
+    return encode_base64url(digest.digest())
+
+
+def _read_seed_record(secret_store: SecretStore, slot: str) -> _LocalIdentity | None:
+    value = secret_store.get(slot)
+    return _parse_seed_record(slot, value) if value is not None else None
+
+
+def _parse_seed_record(slot: str, value: str) -> _LocalIdentity:
+    prefix = _seed_record_prefix(slot)
+    if len(value) > 256 or not value.startswith(prefix):
+        raise _RecoveryRequired()
+    parts = value[len(prefix) :].split(":")
+    if len(parts) != 4:
+        raise _RecoveryRequired()
+    installation_id, retired_public_key, seed, fingerprint = parts
+    if not _is_uuid7(installation_id):
+        raise _RecoveryRequired()
+    if retired_public_key or slot == MANAGED_IDENTITY_STAGED_SEED_SECRET:
+        _decode_canonical_32(retired_public_key)
+    _decode_canonical_32(fingerprint)
+    private_key = MLDSA44PrivateKey.from_seed_bytes(_decode_canonical_32(seed))
+    public = private_key.public_key().public_bytes_raw()
+    if fingerprint != _seed_fingerprint(slot, installation_id, retired_public_key, public):
+        raise _RecoveryRequired()
+    bundle = ManagedIdentityBundle(
+        installation_id, _ML_DSA_44_TAG + encode_base64url(public), private_key
+    )
+    return _LocalIdentity(bundle, retired_public_key)
+
+
+def _write_seed_record(
+    secret_store: SecretStore,
+    slot: str,
+    installation_id: str,
+    private_key: MLDSA44PrivateKey,
+    *,
+    retired_public_key: str = "",
+) -> _LocalIdentity:
+    seed = encode_base64url(private_key.private_bytes_raw())
+    public = private_key.public_key().public_bytes_raw()
+    fingerprint = _seed_fingerprint(slot, installation_id, retired_public_key, public)
+    value = (
+        _seed_record_prefix(slot) + f"{installation_id}:{retired_public_key}:{seed}:{fingerprint}"
+    )
+    return _parse_seed_record(slot, _write_new_secret(secret_store, slot, value))
+
+
+def _write_new_secret(secret_store: SecretStore, key: str, value: str) -> str:
+    if secret_store.get(key) is not None:
+        raise _RecoveryRequired()
+    secret_store.set(key, value)
+    retained = secret_store.get(key)
+    if retained != value:
+        raise _RecoveryRequired()
+    return retained
+
+
+def _primary_approval_prefix(active: _LocalIdentity) -> str:
+    return _rotation_marker(active) + ":primary:"
+
+
+def _primary_approval(active: _LocalIdentity, scope: str) -> str:
+    return _primary_approval_prefix(active) + encode_base64url(
+        hashlib.sha256(scope.encode("utf-8")).digest()
+    )
+
+
+def _rotation_is_committed(secret_store: SecretStore, active: _LocalIdentity) -> bool:
+    committed = secret_store.get(_ROTATION_COMMITTED_SECRET)
+    if committed is None:
+        return False
+    if committed != _rotation_marker(active):
+        raise _RecoveryRequired()
+    return True
+
+
+def _migration_only_prefix(active: _LocalIdentity) -> str:
+    return (
+        f"{_SEED_RECORD_VERSION}:{_ED25519}:{active.bundle.installation_id}:"
+        f"{_rotation_marker(active)}:"
+    )
+
+
+def _read_migration_only_legacy(
+    secret_store: SecretStore, active: _LocalIdentity
+) -> ManagedIdentityBundle | None:
+    record = secret_store.get(_ROTATION_LEGACY_SECRET)
+    if record is None:
+        return None
+    prefix = _migration_only_prefix(active)
+    if len(record) != len(prefix) + 43 or not record.startswith(prefix):
+        raise _RecoveryRequired()
+    private_key = Ed25519PrivateKey.from_private_bytes(_decode_canonical_32(record[len(prefix) :]))
+    public_key = encode_base64url(private_key.public_key().public_bytes_raw())
+    if public_key != active.retired_public_key:
+        raise _RecoveryRequired()
+    return ManagedIdentityBundle(
+        active.bundle.installation_id, public_key, private_key, _rotation_only=True
+    )
+
+
+def _record_rotation_outcome(
+    state: ManagedIdentityStatePort,
+    secret_store: SecretStore,
+    active: _LocalIdentity,
+    legacy: ManagedIdentityBundle,
+    provisional_broker_scope: str | None,
+) -> None:
+    if _rotation_is_committed(secret_store, active):
+        return
+    if provisional_broker_scope is None:
+        _write_new_secret(secret_store, _ROTATION_COMMITTED_SECRET, _rotation_marker(active))
+        return
+    if _read_migration_only_legacy(secret_store, active) is None:
+        stored_legacy = _read_legacy_identity(state, secret_store)
+        if stored_legacy is None or stored_legacy != legacy:
+            raise _RecoveryRequired()
+        seed = encode_base64url(stored_legacy._private_key.private_bytes_raw())
+        _write_new_secret(
+            secret_store, _ROTATION_LEGACY_SECRET, _migration_only_prefix(active) + seed
+        )
+        if _read_migration_only_legacy(secret_store, active) != legacy:
+            raise _RecoveryRequired()
+    approval = _primary_approval(active, provisional_broker_scope)
+    if secret_store.get(_ROTATION_PRIMARY_SECRET) != approval:
+        secret_store.set(_ROTATION_PRIMARY_SECRET, approval)
+        if secret_store.get(_ROTATION_PRIMARY_SECRET) != approval:
+            raise _RecoveryRequired()
+
+
+def _resume_retirement(secret_store: SecretStore, active: _LocalIdentity) -> None:
+    committed = _rotation_is_committed(secret_store, active)
+    legacy = _read_migration_only_legacy(secret_store, active)
+    if committed or legacy is not None:
+        _retire_rotation_secrets(secret_store, active)
+    if committed:
+        for key in (
+            _ROTATION_PRIMARY_SECRET,
+            _ROTATION_LEGACY_SECRET,
+            MANAGED_IDENTITY_STAGED_SEED_SECRET,
+        ):
+            if secret_store.get(key) is not None:
+                _delete_retired_secret(secret_store, key)
+
+
+def _retire_rotation_secrets(secret_store: SecretStore, active: _LocalIdentity) -> None:
+    retired_public_key = active.retired_public_key
+    private, public, binding = (secret_store.get(key) for key in _LEGACY_DEVICE_SECRETS)
+    if (
+        (public is not None and public != retired_public_key)
+        or (
+            binding is not None
+            and binding
+            != _managed_identity_binding_value(active.bundle.installation_id, retired_public_key)
+        )
+        or (
+            private is not None
+            and encode_base64url(
+                Ed25519PrivateKey.from_private_bytes(_decode_canonical_32(private))
+                .public_key()
+                .public_bytes_raw()
+            )
+            != retired_public_key
+        )
+    ):
+        raise _RecoveryRequired()
+    for key, value in zip(_LEGACY_DEVICE_SECRETS, (private, public, binding), strict=True):
+        if value is not None:
+            _delete_retired_secret(secret_store, key)
+
+
+def _delete_retired_secret(secret_store: SecretStore, key: str) -> None:
+    secret_store.delete(key)
+    if secret_store.get(key) is not None:
+        raise _RecoveryRequired()
+
+
+def _rotation_marker(identity: _LocalIdentity) -> str:
+    return "pph-rotate:1:" + _rotation_operation_id(
+        identity.bundle.installation_id,
+        identity.retired_public_key,
+        identity.bundle.device_public_key,
+    )
+
+
+def _rotation_operation_id(installation_id: str, old_public_key: str, new_public_key: str) -> str:
+    return encode_base64url(
+        hashlib.sha256(
+            _canonical_payload(
+                "puripuly-heart:installation-rotation-id:v1",
+                installation_id,
+                old_public_key,
+                new_public_key,
+            )
+        ).digest()
+    )
+
+
+def _require_rotation_pair(
+    legacy: ManagedIdentityBundle, replacement: ManagedIdentityBundle
+) -> None:
+    old_key, new_key = legacy._private_key, replacement._private_key
+    if (
+        legacy.installation_id != replacement.installation_id
+        or not _is_uuid7(legacy.installation_id)
+        or not isinstance(old_key, Ed25519PrivateKey)
+        or not isinstance(new_key, MLDSA44PrivateKey)
+        or legacy.device_public_key != encode_base64url(old_key.public_key().public_bytes_raw())
+        or replacement.device_public_key
+        != _ML_DSA_44_TAG + encode_base64url(new_key.public_key().public_bytes_raw())
+    ):
+        raise _RecoveryRequired()
+
+
+def _decode_canonical_32(value: str) -> bytes:
+    if len(value) == 43:
+        try:
+            decoded = decode_base64url(value)
+        except ValueError as exc:
+            raise _RecoveryRequired() from exc
+        if len(decoded) == 32 and encode_base64url(decoded) == value:
+            return decoded
+    raise _RecoveryRequired()
 
 
 def _canonical_payload(*lines: str) -> bytes:
@@ -508,7 +1024,8 @@ def _generate_uuid7() -> str:
 
 def _is_uuid7(value: str) -> bool:
     try:
-        return uuid.UUID(value).version == 7
+        parsed = uuid.UUID(value)
+        return parsed.version == 7 and str(parsed) == value
     except ValueError:
         return False
 
@@ -523,39 +1040,6 @@ def _normalize_optional_string(value: str | None) -> str | None:
 def _managed_identity_binding_value(installation_id: str, device_public_key: str) -> str:
     digest = hashlib.sha256(f"{installation_id}\n{device_public_key}".encode("utf-8")).digest()
     return encode_base64url(digest)
-
-
-def _restore_secret_state(
-    secret_store: SecretStore,
-    *,
-    managed_api_key: str | None,
-    managed_user_id: str | None,
-    managed_user_installation_id: str | None,
-    private_key: str | None,
-    public_key: str | None,
-    binding_value: str | None,
-) -> Exception | None:
-    try:
-        _restore_secret_value(secret_store, OPENROUTER_MANAGED_API_KEY_SECRET, managed_api_key)
-        _restore_secret_value(secret_store, OPENROUTER_MANAGED_USER_ID_SECRET, managed_user_id)
-        _restore_secret_value(
-            secret_store,
-            OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET,
-            managed_user_installation_id,
-        )
-        _restore_secret_value(secret_store, MANAGED_DEVICE_PRIVATE_KEY_SECRET, private_key)
-        _restore_secret_value(secret_store, MANAGED_DEVICE_PUBLIC_KEY_SECRET, public_key)
-        _restore_secret_value(secret_store, MANAGED_IDENTITY_BINDING_SECRET, binding_value)
-    except Exception as exc:
-        return exc
-    return None
-
-
-def _restore_secret_value(secret_store: SecretStore, key: str, value: str | None) -> None:
-    if value is None:
-        secret_store.delete(key)
-    else:
-        secret_store.set(key, value)
 
 
 def _trim_decimal_string(value: str) -> str:
@@ -586,5 +1070,7 @@ def _expand_scientific_notation(*, mantissa: str, exponent: int) -> str:
     return sign + _trim_decimal_string(expanded)
 
 
-def _sign_payload(private_key: Ed25519PrivateKey, payload: bytes) -> str:
+def _sign_payload(private_key: Ed25519PrivateKey | MLDSA44PrivateKey, payload: bytes) -> str:
+    if isinstance(private_key, MLDSA44PrivateKey):
+        return encode_base64url(private_key.sign(payload, b""))
     return encode_base64url(private_key.sign(payload))

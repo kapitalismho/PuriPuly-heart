@@ -233,6 +233,8 @@ describe('managed operation lifecycle', () => {
 
   it('rejects binding mismatches and unknown tokens', async () => {
     const env = createTestBrokerEnv();
+    env.__db.prepare('INSERT INTO installations (installation_id, device_public_key, app_version) VALUES (?, ?, ?)')
+      .run(INSTALLATION, DEVICE_KEY, '1.2.3');
     const { operationId } = await createBoundOperation(env);
 
     await expect(

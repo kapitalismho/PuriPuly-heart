@@ -16,7 +16,7 @@ import {
   updateAbuseControls,
   updateAbuseRuntimeState,
 } from './test-support/abuse-controls';
-import { createDeviceKeyPair } from './test-support/ed25519';
+import { createDeviceKeyPair } from './test-support/installation-proof';
 import {
   createTestBrokerEnv,
   seedRequestEvent,

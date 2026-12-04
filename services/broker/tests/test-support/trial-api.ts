@@ -13,6 +13,16 @@ export interface TestExecutionContext {
   passThroughOnException(): void;
 }
 
+export function seedBoundEd25519Installation(
+  db: TestBrokerEnv['__db'],
+  installationId: string,
+  devicePublicKey: string,
+  appVersion = '1.2.3',
+): void {
+  db.prepare('INSERT INTO installations (installation_id, device_public_key, app_version) VALUES (?, ?, ?)')
+    .run(installationId, devicePublicKey, appVersion);
+}
+
 export async function issueChallenge(options: {
   env: TestBrokerEnv;
   installationId: string;

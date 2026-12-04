@@ -32,6 +32,7 @@ from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import MANAGED_GEMMA_MODELS
 from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
 from puripuly_heart.core.hardware_fingerprint import get_raw_hardware_fingerprint
+from puripuly_heart.core.installation_auth import InstallationAuth, managed_broker_base_url
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.openrouter.managed_openrouter_broker_client import (
     HttpManagedOpenRouterBrokerClient,
@@ -50,6 +51,7 @@ from puripuly_heart.core.orchestrator.configuration import (
     TranslationRuntimeConfigurationPort,
 )
 from puripuly_heart.core.owned_thread import run_owned_thread_call
+from puripuly_heart.runtime_layout import current_runtime_layout
 
 from .wiring_managed_auth_factory import (
     ManagedAuthRuntimeAdapter,
@@ -147,6 +149,7 @@ class ManagedOpenRouterReleaseRuntime:
     settings: SettingsOwner
     config_path: Path
     callback_received: Callable[[], None]
+    installation_auth: InstallationAuth = field(default_factory=InstallationAuth)
     service: ManagedOpenRouterReleaseService | None = field(default=None, repr=False)
     _retired_services: list[ManagedOpenRouterReleaseService] = field(
         default_factory=list,
@@ -214,10 +217,12 @@ class ManagedOpenRouterReleaseRuntime:
 
         from puripuly_heart import __version__
 
-        broker_base_url = release_settings.intent.translation.openrouter_broker_base_url
         try:
             client = HttpManagedOpenRouterBrokerClient(
-                base_url=broker_base_url,
+                base_url=managed_broker_base_url(
+                    current.intent.translation.openrouter_broker_base_url,
+                    allow_loopback_http=current_runtime_layout().host_kind == "source",
+                ),
             )
         except ValueError as exc:
             _record_managed_account_failure(
@@ -233,6 +238,7 @@ class ManagedOpenRouterReleaseRuntime:
             raw_hardware_fingerprint_provider=get_raw_hardware_fingerprint,
             app_version=__version__,
             on_discord_callback_received=self.callback_received,
+            installation_auth=self.installation_auth,
         )
 
     async def close(self) -> None:
@@ -378,6 +384,7 @@ def compose_managed_account(
     runtime_state_changed: Callable[[], None] | None = None,
     managed_gemma: ManagedGemmaTranslationOwner | None = None,
     sync_local_translation_demand: Callable[[], Awaitable[None]] | None = None,
+    installation_auth: InstallationAuth | None = None,
 ) -> ManagedAccountComponents:
     auth_owner: ManagedAuthOwner | None = None
 
@@ -389,6 +396,7 @@ def compose_managed_account(
         settings=settings,
         config_path=config_path,
         callback_received=callback_received,
+        installation_auth=installation_auth or InstallationAuth(),
     )
     auth_adapter = ManagedAuthRuntimeAdapter(
         config_path=config_path,
@@ -404,6 +412,7 @@ def compose_managed_account(
         ),
         runtime_presence_provider=runtime.presence,
         ingress_provider=ingress_provider,
+        installation_auth=release.installation_auth,
     )
     usage_adapter = ManagedUsageRuntimeAdapter(
         settings=settings,

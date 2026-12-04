@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createDeviceKeyPair, signCanonicalVerifyRequest } from './test-support/ed25519';
+import { createDeviceKeyPair, signCanonicalVerifyRequest } from './test-support/installation-proof';
 import {
   activatePendingReleaseSession,
   createPendingReleaseSession,
@@ -90,6 +90,7 @@ describe('broker duplicate hardware suppression', () => {
 
     const env = createTestBrokerEnv();
     const duplicateHardwareHash = 'hardware-hash-duplicate-legacy-active';
+    const legacyKeyPair = await createDeviceKeyPair('ed25519');
 
     env.__db
       .prepare(
@@ -105,7 +106,7 @@ describe('broker duplicate hardware suppression', () => {
       )
       .run(
         'install-legacy-active-source',
-        'bGVnYWN5LWFjdGl2ZS1kZXZpY2UtcHVibGljLWtleS0wMDE',
+        legacyKeyPair.devicePublicKey,
         duplicateHardwareHash,
         7,
         '1.2.3',
@@ -163,6 +164,7 @@ describe('broker duplicate hardware suppression', () => {
 
     const env = createTestBrokerEnv();
     const duplicateHardwareHash = 'hardware-hash-duplicate-legacy-pending';
+    const legacyKeyPair = await createDeviceKeyPair('ed25519');
 
     env.__db
       .prepare(
@@ -178,7 +180,7 @@ describe('broker duplicate hardware suppression', () => {
       )
       .run(
         'install-legacy-pending-source',
-        'bGVnYWN5LXBlbmRpbmctZGV2aWNlLXB1YmxpYy1rZXktMDE',
+        legacyKeyPair.devicePublicKey,
         duplicateHardwareHash,
         7,
         '1.2.3',

@@ -2,6 +2,8 @@ import type { Context } from 'hono';
 
 import { instrumentPublicPostRoute } from './abuse-controls';
 import type { BrokerBindings, BrokerEnv } from './contract';
+import { sha256Base64Url } from './crypto';
+import { existingOrNewInstallationBindingParameters, existingOrNewInstallationBindingSql } from './installation-binding';
 import { readJsonBody } from './public-input';
 import {
   createManagedCleanupBudget,
@@ -162,20 +164,52 @@ export function clientActionForState(state: ManagedOperationState): ManagedOpera
   }
 }
 
+interface ManagedOperationCreationInput {
+  operationId: string;
+  resumeTokenHash: string;
+  issueSource: ManagedOperationRecord['issue_source'];
+  subjectRef: string;
+  installationId: string | null;
+  devicePublicKey: string | null;
+  now: Date;
+  photoPeriodStart?: number;
+  photoLimitUsd?: number;
+}
+
+async function managedOperationKeyReference(devicePublicKey: string | null): Promise<string | null> {
+  if (!devicePublicKey?.startsWith('ml-dsa-44:')) return devicePublicKey;
+  const digest = await sha256Base64Url(`puripuly-heart:managed-operation-key:v1\n${devicePublicKey}`);
+  return `ph-mop-key-v1:${digest}`;
+}
+
+export async function getDiscordOperationDevicePublicKey(
+  db: D1Database,
+  operation: ManagedOperationRecord,
+): Promise<string | null> {
+  const current = await db.prepare(
+    'SELECT device_public_key FROM installations WHERE installation_id = ?',
+  ).bind(operation.installation_id).first<{ device_public_key: string }>();
+  return current && operation.device_public_key === await managedOperationKeyReference(current.device_public_key)
+    ? current.device_public_key
+    : null;
+}
+
 export async function createManagedOperation(
   db: D1Database,
-  input: {
-    operationId: string;
-    resumeTokenHash: string;
-    issueSource: ManagedOperationRecord['issue_source'];
-    subjectRef: string;
-    installationId: string | null;
-    devicePublicKey: string | null;
-    now: Date;
-    photoPeriodStart?: number;
-    photoLimitUsd?: number;
-  },
+  input: ManagedOperationCreationInput,
 ): Promise<{ created: boolean; operation: ManagedOperationRecord }> {
+  const result = await insertManagedOperation(db, input);
+  if (!result) {
+    throw new Error('managed operation insert failed');
+  }
+  return result;
+}
+
+async function insertManagedOperation(
+  db: D1Database,
+  input: ManagedOperationCreationInput,
+  requiredBinding?: { installationId: string; devicePublicKey: string },
+): Promise<{ created: boolean; operation: ManagedOperationRecord } | null> {
   const nowIso = input.now.toISOString();
   const authExpiresAt = new Date(input.now.getTime() + MANAGED_OPERATION_AUTH_TTL_MS).toISOString();
   const existing = await getManagedOperation(db, input.operationId);
@@ -186,26 +220,28 @@ export async function createManagedOperation(
   const photoColumns = photo ? ', photo_period_start, photo_limit_usd' : '';
   const photoValues = photo ? ', ?, ?' : '';
   const parameters: (string | number | null)[] = [
-    input.operationId, input.issueSource, input.subjectRef, input.installationId, input.devicePublicKey,
+    input.operationId, input.issueSource, input.subjectRef, input.installationId,
+    await managedOperationKeyReference(input.devicePublicKey),
     input.resumeTokenHash, authExpiresAt, nowIso, nowIso,
   ];
   if (photo) parameters.push(input.photoPeriodStart ?? null, input.photoLimitUsd ?? null);
-  await db
+  if (requiredBinding) {
+    parameters.push(...existingOrNewInstallationBindingParameters(requiredBinding.installationId, requiredBinding.devicePublicKey));
+  }
+  const inserted = await db
     .prepare(
       `INSERT OR IGNORE INTO managed_operations (
           operation_id, issue_source, subject_ref, installation_id, device_public_key,
           state, attempt_count, current_attempt_index, resume_token_hash, auth_expires_at,
           failure_reason, client_action,
           created_at, updated_at, last_reconciled_at, cleanup_attempts${photoColumns}
-        ) VALUES (?, ?, ?, ?, ?, 'AUTHENTICATED', 0, 0, ?, ?, NULL, 'wait', ?, ?, NULL, 0${photoValues})`,
+        ) SELECT ?, ?, ?, ?, ?, 'AUTHENTICATED', 0, 0, ?, ?, NULL, 'wait', ?, ?, NULL, 0${photoValues}
+          ${requiredBinding ? `WHERE ${existingOrNewInstallationBindingSql}` : ''}`,
     )
     .bind(...parameters)
     .run();
   const operation = await getManagedOperation(db, input.operationId);
-  if (!operation) {
-    throw new Error('managed operation insert failed');
-  }
-  return { created: true, operation };
+  return operation ? { created: inserted.meta.changes === 1, operation } : null;
 }
 
 export async function getManagedOperation(db: D1Database, operationId: string): Promise<ManagedOperationRecord | null> {
@@ -413,6 +449,7 @@ export async function startManagedOperationAttempt(
   db: D1Database,
   operation: ManagedOperationRecord,
   now: Date,
+  installationBinding?: { installationId: string; devicePublicKey: string },
 ): Promise<{ ok: true; attempt: ManagedOperationAttemptRecord } | { ok: false; reason: 'not_retry_ready' }> {
   if (
     operation.state !== 'AUTHENTICATED' &&
@@ -426,17 +463,47 @@ export async function startManagedOperationAttempt(
   const providerKeyName = providerKeyNameForOperationAttempt(operation.operation_id, operation.issue_source, nextIndex);
   const nowIso = now.toISOString();
   const nextState: ManagedOperationState = 'CREATING';
+  const bindingSql = installationBinding ? `AND ${existingOrNewInstallationBindingSql}` : '';
+  const bindingParameters = installationBinding
+    ? existingOrNewInstallationBindingParameters(installationBinding.installationId, installationBinding.devicePublicKey)
+    : [];
   let claimed = false;
   try {
     const batchResult = await db.batch([
       db
-        .prepare(`UPDATE managed_operations SET state = ?, client_action = ?, attempt_count = ?, current_attempt_index = ?, updated_at = ? WHERE operation_id = ? AND state IN ('AUTHENTICATED', 'ISSUE_READY', 'RETRY_READY') AND attempt_count = ? AND auth_expires_at > ? AND NOT EXISTS (SELECT 1 FROM managed_operation_attempts WHERE operation_id = managed_operations.operation_id AND (outcome <> 'cleaned' OR cleanup_token IS NOT NULL OR create_in_flight = 1 OR legacy_cleanup_state <> 'resolved')) AND NOT EXISTS (SELECT 1 FROM managed_key_deliveries WHERE operation_id = managed_operations.operation_id AND status IN ('pending', 'acknowledged', 'cleanup_required')) AND NOT EXISTS (SELECT 1 FROM managed_operations other JOIN managed_operation_attempts attempt ON attempt.operation_id = other.operation_id WHERE other.operation_id <> managed_operations.operation_id AND other.issue_source = managed_operations.issue_source AND other.subject_ref = managed_operations.subject_ref AND (attempt.outcome <> 'cleaned' OR attempt.cleanup_token IS NOT NULL OR attempt.create_in_flight = 1 OR attempt.legacy_cleanup_state <> 'resolved'))`)
-        .bind(nextState, clientActionForState(nextState), nextIndex, nextIndex, nowIso, operation.operation_id, operation.attempt_count, nowIso),
+        .prepare(
+          `UPDATE managed_operations
+              SET state = ?, client_action = ?, attempt_count = ?, current_attempt_index = ?, updated_at = ?
+            WHERE operation_id = ?
+              AND state IN ('AUTHENTICATED', 'ISSUE_READY', 'RETRY_READY')
+              AND attempt_count = ?
+              AND auth_expires_at > ?
+              AND NOT EXISTS (
+                SELECT 1 FROM managed_operation_attempts
+                 WHERE operation_id = managed_operations.operation_id
+                   AND (outcome <> 'cleaned' OR cleanup_token IS NOT NULL OR create_in_flight = 1 OR legacy_cleanup_state <> 'resolved')
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM managed_key_deliveries
+                 WHERE operation_id = managed_operations.operation_id
+                   AND status IN ('pending', 'acknowledged', 'cleanup_required')
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM managed_operations other
+                 JOIN managed_operation_attempts attempt ON attempt.operation_id = other.operation_id
+                 WHERE other.operation_id <> managed_operations.operation_id
+                   AND other.issue_source = managed_operations.issue_source
+                   AND other.subject_ref = managed_operations.subject_ref
+                   AND (attempt.outcome <> 'cleaned' OR attempt.cleanup_token IS NOT NULL OR attempt.create_in_flight = 1 OR attempt.legacy_cleanup_state <> 'resolved')
+              )
+              ${bindingSql}`,
+        )
+        .bind(nextState, clientActionForState(nextState), nextIndex, nextIndex, nowIso, operation.operation_id, operation.attempt_count, nowIso, ...bindingParameters),
       db
         .prepare(
           `INSERT INTO managed_operation_attempts (operation_id, attempt_index, provider_key_name, managed_credential_ref, outcome, created_at, updated_at, legacy_cleanup_state)
            SELECT ?, ?, ?, NULL, 'unknown', ?, ?, 'resolved'
-            WHERE EXISTS (
+            WHERE changes() = 1 AND EXISTS (
               SELECT 1 FROM managed_operations
                WHERE operation_id = ?
                  AND state = 'CREATING'
@@ -1078,10 +1145,16 @@ export async function bindOperationForIssue(
   if (!input.operationId || !isManagedOperationId(input.operationId) || !input.resumeToken) {
     return { status: 'invalid', reason: 'malformed' };
   }
-  const existing = await getManagedOperation(db, input.operationId);
+  let existing = await getManagedOperation(db, input.operationId);
   if (!existing) {
+    const requiredBinding = input.issueSource === 'discord' && input.installationId && input.devicePublicKey
+      ? { installationId: input.installationId, devicePublicKey: input.devicePublicKey }
+      : undefined;
+    if (input.issueSource === 'discord' && !requiredBinding) {
+      return { status: 'invalid', reason: 'binding_mismatch' };
+    }
     const resumeTokenHash = await hashManagedOperationResumeToken(input.resumeToken);
-    const created = await createManagedOperation(db, {
+    const created = await insertManagedOperation(db, {
       operationId: input.operationId,
       resumeTokenHash,
       issueSource: input.issueSource,
@@ -1089,14 +1162,17 @@ export async function bindOperationForIssue(
       installationId: input.installationId,
       devicePublicKey: input.devicePublicKey,
       now: input.now,
-    });
-    return { status: 'proceed', operation: created.operation, created: true };
+    }, requiredBinding);
+    if (!created) return { status: 'invalid', reason: 'binding_mismatch' };
+    if (created.created) return { status: 'proceed', operation: created.operation, created: true };
+    existing = created.operation;
   }
   if (
     existing.issue_source !== input.issueSource ||
     existing.subject_ref !== input.subjectRef ||
     (existing.installation_id !== null && input.installationId !== existing.installation_id) ||
-    (existing.device_public_key !== null && input.devicePublicKey !== existing.device_public_key)
+    ((existing.issue_source === 'discord' || existing.device_public_key !== null) &&
+      existing.device_public_key !== await managedOperationKeyReference(input.devicePublicKey))
   ) {
     return { status: 'invalid', reason: 'binding_mismatch' };
   }

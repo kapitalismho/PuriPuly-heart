@@ -2,33 +2,41 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import re
+import subprocess
+import sys
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from cryptography.hazmat.primitives.serialization import (
-    Encoding,
-    NoEncryption,
-    PrivateFormat,
-    PublicFormat,
-)
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PrivateKey, MLDSA44PublicKey
 
 from puripuly_heart.app.wiring import ManagedIdentityStateAdapter
 from puripuly_heart.core.managed_identity import (
     MANAGED_DEVICE_PRIVATE_KEY_SECRET,
     MANAGED_DEVICE_PUBLIC_KEY_SECRET,
+    MANAGED_IDENTITY_ACTIVE_SEED_SECRET,
+    MANAGED_IDENTITY_BINDING_SECRET,
+    MANAGED_IDENTITY_ROTATION_INTENT_SECRET,
+    MANAGED_IDENTITY_STAGED_SEED_SECRET,
+    ManagedIdentityBundle,
+    build_managed_identity_rotation_request,
     canonical_discord_issue_payload,
     canonical_issue_payload,
     canonical_status_payload,
     canonical_verify_payload,
     decode_base64url,
+    encode_base64url,
     ensure_managed_identity_bundle,
+    finish_managed_identity_rotation,
     load_existing_managed_identity_bundle,
+    prepare_managed_identity_rotation,
+    prepare_managed_identity_rotation_for_broker,
     regenerate_managed_identity_bundle,
 )
 from puripuly_heart.core.openrouter.openrouter_credentials import (
@@ -36,10 +44,13 @@ from puripuly_heart.core.openrouter.openrouter_credentials import (
     OPENROUTER_MANAGED_API_KEY_SECRET,
     OPENROUTER_MANAGED_USER_ID_SECRET,
     OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET,
-    OpenRouterCredentialRuntimeConfig,
-    load_managed_openrouter_user_identifier,
 )
-from puripuly_heart.core.storage.secrets import InMemorySecretStore
+from puripuly_heart.core.storage.secrets import (
+    EncryptedFileSecretStore,
+    InMemorySecretStore,
+    KeyringSecretStore,
+    SecretStore,
+)
 from tests.helpers.release_settings import (
     ReleaseSettings,
     load_release_settings,
@@ -66,11 +77,66 @@ def _managed_state(
     return ManagedIdentityStateAdapter(settings, persist if persist is not None else lambda _: None)
 
 
-def _credential_config(settings: ReleaseSettings) -> OpenRouterCredentialRuntimeConfig:
-    return OpenRouterCredentialRuntimeConfig(
-        selected_source=settings.openrouter.selected_source,
-        installation_id=settings.managed_identity.installation_id,
+_LEGACY_ID = "01961ad7-a7c1-7000-8000-0123456789ab"
+_LEGACY_SLOTS = (
+    MANAGED_DEVICE_PRIVATE_KEY_SECRET,
+    MANAGED_DEVICE_PUBLIC_KEY_SECRET,
+    MANAGED_IDENTITY_BINDING_SECRET,
+)
+
+
+def _existing_ed_identity(
+    settings: ReleaseSettings, store: SecretStore, *, seed: int = 1
+) -> ManagedIdentityBundle:
+    private = Ed25519PrivateKey.from_private_bytes(bytes([seed]) * 32)
+    public = encode_base64url(private.public_key().public_bytes_raw())
+    settings.managed_identity.installation_id = _LEGACY_ID
+    store.set(MANAGED_DEVICE_PRIVATE_KEY_SECRET, encode_base64url(private.private_bytes_raw()))
+    store.set(MANAGED_DEVICE_PUBLIC_KEY_SECRET, public)
+    store.set(
+        MANAGED_IDENTITY_BINDING_SECRET,
+        encode_base64url(hashlib.sha256(f"{_LEGACY_ID}\n{public}".encode()).digest()),
     )
+    return ManagedIdentityBundle(_LEGACY_ID, public, private)
+
+
+def _public_key(bundle: ManagedIdentityBundle, alg: str) -> Ed25519PublicKey | MLDSA44PublicKey:
+    assert bundle.signature_alg == alg
+    if alg == "ed25519":
+        return Ed25519PublicKey.from_public_bytes(decode_base64url(bundle.device_public_key))
+    algorithm, tag, encoded_key = bundle.device_public_key.partition(":")
+    assert (algorithm, tag) == ("ml-dsa-44", ":")
+    return MLDSA44PublicKey.from_public_bytes(decode_base64url(encoded_key))
+
+
+def _assert_proof(
+    key: Ed25519PublicKey | MLDSA44PublicKey,
+    signature_text: str,
+    method: str,
+    path: str,
+    payload: bytes,
+) -> None:
+    assert re.fullmatch(r"[A-Za-z0-9_-]+", signature_text)
+    signature = decode_base64url(signature_text)
+    assert encode_base64url(signature) == signature_text
+    if isinstance(key, MLDSA44PublicKey):
+        assert len(signature) == 2420
+        message = f"puripuly-heart:installation-proof:v2\nml-dsa-44\n{method}\n{path}\n".encode()
+        key.verify(signature, message + payload, b"")
+        with pytest.raises(InvalidSignature):
+            key.verify(signature, payload, b"")
+    else:
+        assert len(signature) == 64
+        key.verify(signature, payload)
+
+
+@pytest.fixture(params=["ed25519", "ml-dsa-44"])
+def signer(request) -> tuple[ManagedIdentityBundle, str]:
+    settings = ReleaseSettings()
+    store = InMemorySecretStore()
+    if request.param == "ed25519":
+        _existing_ed_identity(settings, store)
+    return ensure_managed_identity_bundle(_managed_state(settings), store), request.param
 
 
 def test_ensure_managed_identity_bundle_generates_uuid7_and_keeps_secret_boundary() -> None:
@@ -88,15 +154,10 @@ def test_ensure_managed_identity_bundle_generates_uuid7_and_keeps_secret_boundar
     assert settings.managed_identity.installation_id == bundle.installation_id
     assert settings.managed_identity.release_token is None
     assert settings.managed_identity.release_token_expires_at is None
-    private_key = store.get(MANAGED_DEVICE_PRIVATE_KEY_SECRET)
-    assert private_key is not None
-    assert len(decode_base64url(private_key)) == 32
-    assert bundle.device_public_key == base64.urlsafe_b64encode(
-        Ed25519PublicKey.from_public_bytes(decode_base64url(bundle.device_public_key)).public_bytes(
-            Encoding.Raw,
-            PublicFormat.Raw,
-        )
-    ).decode("ascii").rstrip("=")
+    assert bundle.signature_alg == "ml-dsa-44"
+    assert set(store._items) == {MANAGED_IDENTITY_ACTIVE_SEED_SECRET}
+    assert len(store._items[MANAGED_IDENTITY_ACTIVE_SEED_SECRET].encode("utf-16-le")) < 2560
+    assert len(_public_key(bundle, "ml-dsa-44").public_bytes_raw()) == 1312
     assert persisted_snapshots == [persisted]
     assert persisted == {
         "active_managed_credential_ref": None,
@@ -124,13 +185,13 @@ def test_ensure_managed_identity_bundle_reuses_existing_valid_bundle() -> None:
     store = InMemorySecretStore()
 
     first = ensure_managed_identity_bundle(_managed_state(settings), store)
-    private_before = store.get(MANAGED_DEVICE_PRIVATE_KEY_SECRET)
+    first_record = store.get(MANAGED_IDENTITY_ACTIVE_SEED_SECRET)
 
     second = ensure_managed_identity_bundle(_managed_state(settings), store)
 
     assert second.installation_id == first.installation_id
     assert second.device_public_key == first.device_public_key
-    assert store.get(MANAGED_DEVICE_PRIVATE_KEY_SECRET) == private_before
+    assert store.get(MANAGED_IDENTITY_ACTIVE_SEED_SECRET) == first_record
 
 
 def test_unassigned_identity_requirement_reuses_a_valid_existing_bundle() -> None:
@@ -148,19 +209,21 @@ def test_unassigned_identity_requirement_reuses_a_valid_existing_bundle() -> Non
     assert store._items == before
 
 
+@pytest.mark.parametrize("require_empty_installation_id", [False, True])
 @pytest.mark.parametrize(
     ("installation_id", "partial_secret"),
     [
         ("01961ad7-a7c1-7000-8000-0123456789ab", None),
         ("", MANAGED_DEVICE_PRIVATE_KEY_SECRET),
         ("", MANAGED_DEVICE_PUBLIC_KEY_SECRET),
-        ("", "managed_identity_binding"),
+        ("", MANAGED_IDENTITY_BINDING_SECRET),
         ("", OPENROUTER_MANAGED_API_KEY_SECRET),
         ("", "openrouter_managed_qq_api_key"),
+        ("", OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET),
     ],
 )
 def test_unassigned_identity_requirement_preserves_partial_state(
-    installation_id: str, partial_secret: str | None
+    installation_id: str, partial_secret: str | None, require_empty_installation_id: bool
 ) -> None:
     settings = ReleaseSettings()
     settings.managed_identity.installation_id = installation_id
@@ -173,7 +236,9 @@ def test_unassigned_identity_requirement_preserves_partial_state(
 
     with pytest.raises(ValueError, match="requires recovery"):
         ensure_managed_identity_bundle(
-            _managed_state(settings), store, require_empty_installation_id=True
+            _managed_state(settings),
+            store,
+            require_empty_installation_id=require_empty_installation_id,
         )
 
     assert managed_identity_payload(settings) == before_settings
@@ -181,7 +246,7 @@ def test_unassigned_identity_requirement_preserves_partial_state(
 
 
 @pytest.mark.parametrize("regenerate", [False, True])
-def test_identity_reader_waits_for_complete_creation_or_explicit_regeneration(
+def test_identity_reader_waits_for_complete_initial_persistence(
     monkeypatch, regenerate: bool
 ) -> None:
     from puripuly_heart.core import managed_identity
@@ -189,8 +254,6 @@ def test_identity_reader_waits_for_complete_creation_or_explicit_regeneration(
     settings = ReleaseSettings()
     store = InMemorySecretStore()
     state = _managed_state(settings)
-    if regenerate:
-        ensure_managed_identity_bundle(state, store)
     private_written = threading.Event()
     reader_waiting = threading.Event()
     finish_write = threading.Event()
@@ -212,7 +275,7 @@ def test_identity_reader_waits_for_complete_creation_or_explicit_regeneration(
 
     def gated_set(self, key, value):
         real_set(self, key, value)
-        if key == MANAGED_DEVICE_PRIVATE_KEY_SECRET:
+        if key == MANAGED_IDENTITY_ACTIVE_SEED_SECRET:
             private_written.set()
             assert finish_write.wait(5)
 
@@ -251,7 +314,7 @@ def test_missing_installation_id_without_independent_proof_preserves_existing_bu
     settings = ReleaseSettings()
     store = InMemorySecretStore()
 
-    first = ensure_managed_identity_bundle(_managed_state(settings), store)
+    first = _existing_ed_identity(settings, store)
     private_before = store.get(MANAGED_DEVICE_PRIVATE_KEY_SECRET)
     settings.managed_identity.installation_id = ""
     settings.managed_identity.release_token = "release-1"
@@ -269,13 +332,16 @@ def test_missing_installation_id_without_independent_proof_preserves_existing_bu
     assert managed_identity_payload(settings) == before
 
 
-def test_regenerate_managed_identity_bundle_rotates_bundle_and_clears_managed_release_state() -> (
-    None
-):
+@pytest.mark.parametrize("migrated", [False, True])
+def test_regeneration_refuses_to_reset_established_authority(migrated: bool) -> None:
     settings = ReleaseSettings()
     store = InMemorySecretStore()
 
-    first = ensure_managed_identity_bundle(_managed_state(settings), store)
+    first = _existing_ed_identity(settings, store)
+    state = _managed_state(settings)
+    if migrated:
+        replacement = prepare_managed_identity_rotation(state, store, first)
+        first = finish_managed_identity_rotation(state, store, first, replacement)
     settings.managed_identity.release_token = "release-1"
     settings.managed_identity.release_token_expires_at = "2026-04-08T06:00:45.000Z"
     settings.managed_identity.verified_hardware_hash = "hardware-hash-1"
@@ -285,35 +351,27 @@ def test_regenerate_managed_identity_bundle_rotates_bundle_and_clears_managed_re
     store.set(OPENROUTER_MANAGED_USER_ID_SECRET, "user-123")
     store.set(OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET, first.installation_id)
 
-    second = regenerate_managed_identity_bundle(_managed_state(settings), store)
-
-    assert second.installation_id != first.installation_id
-    assert second.device_public_key != first.device_public_key
-    assert settings.managed_identity.release_token is None
-    assert settings.managed_identity.release_token_expires_at is None
-    assert settings.managed_identity.verified_hardware_hash is None
-    assert settings.managed_identity.verified_hardware_hash_salt_version is None
-    assert store.get(OPENROUTER_BYOK_API_KEY_SECRET) == "byok-key"
-    assert store.get(OPENROUTER_MANAGED_API_KEY_SECRET) is None
-    assert store.get(OPENROUTER_MANAGED_USER_ID_SECRET) is None
-    assert store.get(OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET) is None
-    assert (
-        load_managed_openrouter_user_identifier(_credential_config(settings), secrets=store) is None
-    )
+    saved_settings = managed_identity_payload(settings)
+    saved_secrets = store._items.copy()
+    with pytest.raises(ValueError, match="requires recovery"):
+        regenerate_managed_identity_bundle(state, store)
+    assert managed_identity_payload(settings) == saved_settings
+    assert store._items == saved_secrets
+    assert ensure_managed_identity_bundle(state, store) == first
 
 
 def test_corrupted_secret_material_preserves_existing_authority_for_recovery() -> None:
     settings = ReleaseSettings()
     store = InMemorySecretStore()
 
-    first = ensure_managed_identity_bundle(_managed_state(settings), store)
+    first = _existing_ed_identity(settings, store)
     settings.managed_identity.release_token = "release-1"
     settings.managed_identity.release_token_expires_at = "2026-04-08T06:00:45.000Z"
     store.set(OPENROUTER_BYOK_API_KEY_SECRET, "byok-key")
     store.set(OPENROUTER_MANAGED_API_KEY_SECRET, "managed-key")
     store.set(
         MANAGED_DEVICE_PRIVATE_KEY_SECRET,
-        base64.urlsafe_b64encode(b"\x01" * 32).decode("ascii").rstrip("="),
+        encode_base64url(b"\x02" * 32),
     )
 
     before = managed_identity_payload(settings)
@@ -370,24 +428,13 @@ def test_mixed_state_secret_overwrite_preserves_material_for_recovery() -> None:
     settings = ReleaseSettings()
     store = InMemorySecretStore()
 
-    first = ensure_managed_identity_bundle(_managed_state(settings), store)
     settings.managed_identity.release_token = "release-1"
-    settings.managed_identity.release_token_expires_at = "2026-04-08T06:00:45.000Z"
+    first = _existing_ed_identity(settings, store)
 
-    overwritten_private_key = Ed25519PrivateKey.generate()
-    overwritten_private_value = (
-        base64.urlsafe_b64encode(
-            overwritten_private_key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
-        )
-        .decode("ascii")
-        .rstrip("=")
-    )
-    overwritten_public_value = (
-        base64.urlsafe_b64encode(
-            overwritten_private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-        )
-        .decode("ascii")
-        .rstrip("=")
+    overwritten_private_key = Ed25519PrivateKey.from_private_bytes(b"\x02" * 32)
+    overwritten_private_value = encode_base64url(overwritten_private_key.private_bytes_raw())
+    overwritten_public_value = encode_base64url(
+        overwritten_private_key.public_key().public_bytes_raw()
     )
     store.set(MANAGED_DEVICE_PRIVATE_KEY_SECRET, overwritten_private_value)
     store.set(MANAGED_DEVICE_PUBLIC_KEY_SECRET, overwritten_public_value)
@@ -403,50 +450,588 @@ def test_mixed_state_secret_overwrite_preserves_material_for_recovery() -> None:
     assert store.get(MANAGED_DEVICE_PUBLIC_KEY_SECRET) == overwritten_public_value
 
 
-def test_regeneration_rolls_back_secret_and_settings_when_persist_fails(tmp_path: Path) -> None:
+def test_initial_settings_write_failure_recovers_the_same_seed_and_id(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
-    settings = ReleaseSettings()
     store = InMemorySecretStore()
-
-    first = ensure_managed_identity_bundle(
-        _managed_state(settings, _persisted_settings_writer(path)),
-        store,
-    )
-    old_private_key = store.get(MANAGED_DEVICE_PRIVATE_KEY_SECRET)
-    store.set(OPENROUTER_MANAGED_API_KEY_SECRET, "managed-key")
-    store.set(OPENROUTER_MANAGED_USER_ID_SECRET, "user-123")
-    store.set(OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET, first.installation_id)
-    settings.managed_identity.release_token = "release-1"
-    settings.managed_identity.release_token_expires_at = "2026-04-08T06:00:45.000Z"
+    store.set(OPENROUTER_BYOK_API_KEY_SECRET, "byok-key")
+    settings = ReleaseSettings()
     persist_release_settings(path, settings)
-    persisted_before = json.loads(path.read_text(encoding="utf-8"))
+    previous = path.read_bytes()
 
     with pytest.raises(RuntimeError, match="persist failed"):
-        regenerate_managed_identity_bundle(
-            _managed_state(settings, _raise_persist_failed),
-            store,
-        )
+        ensure_managed_identity_bundle(_managed_state(settings, _raise_persist_failed), store)
+    assert path.read_bytes() == previous
+    assert settings.managed_identity.installation_id == ""
+    first = load_existing_managed_identity_bundle(
+        _managed_state(settings, _raise_persist_failed), store
+    )
+    assert first is not None
+    first_secrets = store._items.copy()
 
-    assert settings.managed_identity.installation_id == first.installation_id
-    assert settings.managed_identity.release_token == "release-1"
-    assert settings.managed_identity.release_token_expires_at == "2026-04-08T06:00:45.000Z"
-    assert store.get(MANAGED_DEVICE_PRIVATE_KEY_SECRET) == old_private_key
+    reloaded = load_release_settings(path)
+    restored = ensure_managed_identity_bundle(
+        _managed_state(reloaded, _persisted_settings_writer(path)), store
+    )
+    assert restored == first
+    assert load_release_settings(path).managed_identity.installation_id == first.installation_id
+    assert store._items == first_secrets
+
+
+def test_legacy_load_is_read_only_even_when_binding_proves_the_missing_settings_id() -> None:
+    settings = ReleaseSettings()
+    store = InMemorySecretStore()
+    legacy = _existing_ed_identity(settings, store)
+    state = _managed_state(settings, _raise_persist_failed)
+    state.installation_id = ""
+    store.set(OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET, legacy.installation_id)
+    saved = store._items.copy()
+
+    assert load_existing_managed_identity_bundle(state, store) == legacy
+    assert state.installation_id == ""
+    assert store._items == saved
+    assert ensure_managed_identity_bundle(_managed_state(settings), store) == legacy
+    assert settings.managed_identity.installation_id == legacy.installation_id
+    assert store._items == saved
+
+
+def test_token_proof_matches_versioned_broker_contract(signer) -> None:
+    bundle, alg = signer
+    signed_at = "2026-12-04T08:00:00.000Z"
+    nonce = encode_base64url(bytes(range(32)))
+    proof = bundle.sign_puri_token_request(app_version="2.13.0", signed_at=signed_at, nonce=nonce)
+    assert proof == {
+        "installation_id": bundle.installation_id,
+        "device_public_key": bundle.device_public_key,
+        "app_version": "2.13.0",
+        "signed_at": signed_at,
+        "nonce": nonce,
+        "signature_alg": alg,
+        "signature": proof["signature"],
+    }
+    v1 = "\n".join(
+        (
+            "puripuly-heart:puri-token:v1",
+            "POST",
+            "/v1/puri/token",
+            "puripuly-agent-relay",
+            bundle.installation_id,
+            bundle.device_public_key,
+            "2.13.0",
+            signed_at,
+            nonce,
+        )
+    ).encode()
+    _assert_proof(_public_key(bundle, alg), proof["signature"], "POST", "/v1/puri/token", v1)
+
+
+def test_rotation_request_dual_signatures_bind_the_same_fresh_transcript() -> None:
+    settings = ReleaseSettings()
+    store = InMemorySecretStore()
+    legacy = _existing_ed_identity(settings, store)
+    replacement = prepare_managed_identity_rotation(_managed_state(settings), store, legacy)
+    nonce = encode_base64url(bytes(range(32)))
+    signed_at = "2026-12-04T08:00:00.123Z"
+    rotation = build_managed_identity_rotation_request(
+        legacy, replacement, nonce=nonce, signed_at=signed_at
+    )
+    operation_id = encode_base64url(
+        hashlib.sha256(
+            f"puripuly-heart:installation-rotation-id:v1\n{legacy.installation_id}\n"
+            f"{legacy.device_public_key}\n{replacement.device_public_key}".encode()
+        ).digest()
+    )
+    assert rotation == {
+        "installation_id": legacy.installation_id,
+        "old_public_key": legacy.device_public_key,
+        "new_public_key": replacement.device_public_key,
+        "operation_id": operation_id,
+        "nonce": nonce,
+        "signed_at": signed_at,
+        "old_signature": rotation["old_signature"],
+        "new_signature": rotation["new_signature"],
+    }
+    payload = (
+        f"puripuly-heart:installation-rotate:v1\nPOST\n/v1/installation/rotate\n"
+        f"{legacy.installation_id}\ned25519\n{legacy.device_public_key}\nml-dsa-44\n"
+        f"{replacement.device_public_key}\n{operation_id}\n{nonce}\n{signed_at}"
+    ).encode()
+    old_key = _public_key(legacy, "ed25519")
+    new_key = _public_key(replacement, "ml-dsa-44")
+    for key, field in [(old_key, "old_signature"), (new_key, "new_signature")]:
+        signature = decode_base64url(rotation[field])
+        key.verify(signature, payload)
+        with pytest.raises(InvalidSignature):
+            key.verify(signature, payload.replace(b".123Z", b".124Z"))
+    refreshed = build_managed_identity_rotation_request(
+        legacy, replacement, nonce=encode_base64url(b"\x02" * 32), signed_at=signed_at
+    )
+    assert refreshed["operation_id"] == operation_id
+    assert refreshed["old_signature"] != rotation["old_signature"]
+    for wrong_nonce, wrong_timestamp in [
+        (nonce + "=", signed_at),
+        (nonce, signed_at.replace("T", " ")),
+    ]:
+        with pytest.raises(ValueError):
+            build_managed_identity_rotation_request(
+                legacy, replacement, nonce=wrong_nonce, signed_at=wrong_timestamp
+            )
+
+
+class _InterruptingStore(InMemorySecretStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.interrupt_set: tuple[str, str] | None = None
+        self.interrupt_delete: str | None = None
+
+    def set(self, key: str, value: str) -> None:
+        mode = self.interrupt_set[1] if self.interrupt_set and key == self.interrupt_set[0] else ""
+        if mode == "before":
+            raise RuntimeError("write interrupted")
+        if mode != "drop":
+            super().set(key, value)
+        if mode == "after":
+            raise RuntimeError("write interrupted")
+
+    def delete(self, key: str) -> None:
+        super().delete(key)
+        if key == self.interrupt_delete:
+            raise RuntimeError("cleanup interrupted")
+
+
+@pytest.mark.parametrize(
+    "slot", [MANAGED_IDENTITY_STAGED_SEED_SECRET, MANAGED_IDENTITY_ROTATION_INTENT_SECRET]
+)
+def test_interrupted_prepare_reuses_durable_stage_without_touching_legacy(slot: str) -> None:
+    settings = ReleaseSettings()
+    store = _InterruptingStore()
+    state = _managed_state(settings, _raise_persist_failed)
+    legacy = _existing_ed_identity(settings, store)
+    store.interrupt_set = (slot, "after")
+    with pytest.raises(RuntimeError, match="write interrupted"):
+        prepare_managed_identity_rotation(state, store, legacy)
+    staged = store.get(MANAGED_IDENTITY_STAGED_SEED_SECRET)
+    assert staged is not None
+    assert store.get(MANAGED_IDENTITY_ACTIVE_SEED_SECRET) is None
+    assert load_existing_managed_identity_bundle(state, store) == legacy
+
+    store.interrupt_set = None
+    replacement = prepare_managed_identity_rotation(state, store, legacy)
+    assert store.get(MANAGED_IDENTITY_STAGED_SEED_SECRET) == staged
+    assert prepare_managed_identity_rotation(state, store, legacy) == replacement
+    assert replacement.installation_id == legacy.installation_id
+    assert replacement.device_public_key != legacy.device_public_key
+
+
+@pytest.mark.parametrize("mode", ["before", "after", "drop"])
+def test_interrupted_promotion_preserves_both_keys_until_verified_readback(mode: str) -> None:
+    settings = ReleaseSettings()
+    store = _InterruptingStore()
+    state = _managed_state(settings, _raise_persist_failed)
+    legacy = _existing_ed_identity(settings, store)
+    replacement = prepare_managed_identity_rotation(state, store, legacy)
+    before = store._items.copy()
+    store.interrupt_set = (MANAGED_IDENTITY_ACTIVE_SEED_SECRET, mode)
+    with pytest.raises((RuntimeError, ValueError), match="interrupted|requires recovery"):
+        finish_managed_identity_rotation(state, store, legacy, replacement)
+    assert {key: store.get(key) for key in before} == before
+
+    restarted = _managed_state(settings, _raise_persist_failed)
+    store.interrupt_set = None
+    expected = replacement if mode == "after" else legacy
+    assert load_existing_managed_identity_bundle(restarted, store) == expected
+    if mode != "after":
+        assert prepare_managed_identity_rotation(restarted, store, legacy) == replacement
+    assert finish_managed_identity_rotation(restarted, store, legacy, replacement) == replacement
+    assert load_existing_managed_identity_bundle(restarted, store) == replacement
+    assert all(
+        store.get(key) is None for key in (*_LEGACY_SLOTS, MANAGED_IDENTITY_STAGED_SEED_SECRET)
+    )
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    [
+        "missing-stage",
+        "unknown-version",
+        "wrong-seed",
+        "oversized",
+        "active-slot-copy",
+        "wrong-marker",
+    ],
+)
+def test_prepared_identity_cannot_downgrade_or_restage_after_local_loss(corrupt: str) -> None:
+    settings = ReleaseSettings()
+    store = InMemorySecretStore()
+    state = _managed_state(settings, _raise_persist_failed)
+    legacy = _existing_ed_identity(settings, store)
+    replacement = prepare_managed_identity_rotation(state, store, legacy)
+    record = store.get(MANAGED_IDENTITY_STAGED_SEED_SECRET)
+    assert record is not None
+    if corrupt == "missing-stage":
+        store.delete(MANAGED_IDENTITY_STAGED_SEED_SECRET)
+    elif corrupt == "unknown-version":
+        store.set(MANAGED_IDENTITY_STAGED_SEED_SECRET, record.replace("pph-id:2", "pph-id:3"))
+    elif corrupt == "wrong-seed":
+        prefix, _, fingerprint = record.rsplit(":", 2)
+        store.set(
+            MANAGED_IDENTITY_STAGED_SEED_SECRET,
+            f"{prefix}:{encode_base64url(bytes(32))}:{fingerprint}",
+        )
+    elif corrupt == "oversized":
+        store.set(MANAGED_IDENTITY_STAGED_SEED_SECRET, record + "x" * 4096)
+    elif corrupt == "active-slot-copy":
+        store.set(MANAGED_IDENTITY_ACTIVE_SEED_SECRET, record)
+    else:
+        store.set(MANAGED_IDENTITY_ROTATION_INTENT_SECRET, "unknown intent")
+    before = store._items.copy()
+    assert load_existing_managed_identity_bundle(state, store) is None
+    with pytest.raises(ValueError, match="requires recovery"):
+        ensure_managed_identity_bundle(state, store)
+    with pytest.raises(ValueError, match="requires recovery"):
+        prepare_managed_identity_rotation(state, store, legacy)
+    with pytest.raises(ValueError, match="requires recovery"):
+        finish_managed_identity_rotation(state, store, legacy, replacement)
+    assert store._items == before
+
+
+def test_rotation_resumes_cleanup_but_never_replaces_the_active_key() -> None:
+    settings = ReleaseSettings()
+    store = _InterruptingStore()
+    legacy = _existing_ed_identity(settings, store)
+    state = _managed_state(settings, _raise_persist_failed)
+    settings.managed_identity.active_managed_credential_ref = "existing-managed-credential"
+    settings.managed_identity.release_token = "existing-release"
+    settings.managed_identity.local_managed_claim_sources = ("discord",)
+    store.set(OPENROUTER_MANAGED_API_KEY_SECRET, "managed-key")
+    store.set(OPENROUTER_MANAGED_USER_ID_SECRET, "user-123")
+    store.set(OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET, legacy.installation_id)
+    replacement = prepare_managed_identity_rotation(state, store, legacy)
+    unchanged_settings = managed_identity_payload(settings)
+    store.interrupt_delete = MANAGED_DEVICE_PRIVATE_KEY_SECRET
+    with pytest.raises(RuntimeError, match="cleanup interrupted"):
+        finish_managed_identity_rotation(state, store, legacy, replacement)
+    assert load_existing_managed_identity_bundle(state, store) == replacement
+    assert store.get(MANAGED_IDENTITY_STAGED_SEED_SECRET) is not None
+
+    store.interrupt_delete = None
+    assert (
+        ensure_managed_identity_bundle(_managed_state(settings, _raise_persist_failed), store)
+        == replacement
+    )
+    assert finish_managed_identity_rotation(state, store, legacy, replacement) == replacement
+    saved = store._items.copy()
+    stale_pq = MLDSA44PrivateKey.from_seed_bytes(b"\x02" * 32)
+    stale = replace(
+        replacement,
+        _private_key=stale_pq,
+        device_public_key="ml-dsa-44:" + encode_base64url(stale_pq.public_key().public_bytes_raw()),
+    )
+    with pytest.raises(ValueError, match="requires recovery"):
+        finish_managed_identity_rotation(state, store, legacy, stale)
+    with pytest.raises(ValueError, match="requires recovery"):
+        prepare_managed_identity_rotation(state, store, legacy)
+    assert store._items == saved
+    assert all(
+        store.get(key) is None for key in (*_LEGACY_SLOTS, MANAGED_IDENTITY_STAGED_SEED_SECRET)
+    )
+    assert managed_identity_payload(settings) == unchanged_settings
     assert store.get(OPENROUTER_MANAGED_API_KEY_SECRET) == "managed-key"
     assert store.get(OPENROUTER_MANAGED_USER_ID_SECRET) == "user-123"
-    assert store.get(OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET) == first.installation_id
-    assert (
-        load_managed_openrouter_user_identifier(_credential_config(settings), secrets=store)
-        == "user-123"
+    assert store.get(OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET) == legacy.installation_id
+
+
+def test_cross_process_prepare_and_restart_converge_on_the_same_key(tmp_path: Path) -> None:
+    path = tmp_path / "identity.secrets"
+    settings = ReleaseSettings()
+    store = EncryptedFileSecretStore(path, passphrase="test-only")
+    legacy = _existing_ed_identity(settings, store)
+    code = """
+import sys
+from pathlib import Path
+
+checkout = Path(sys.argv[3])
+sys.path[:0] = [str(checkout / "src"), str(checkout)]
+from puripuly_heart.app.wiring import ManagedIdentityStateAdapter
+from puripuly_heart.core.managed_identity import (
+    ensure_managed_identity_bundle, finish_managed_identity_rotation, prepare_managed_identity_rotation,
+)
+from puripuly_heart.core.storage.secrets import EncryptedFileSecretStore
+from tests.helpers.release_settings import ReleaseSettings
+
+settings = ReleaseSettings()
+settings.managed_identity.installation_id = sys.argv[2]
+state = ManagedIdentityStateAdapter(settings, lambda _: None)
+store = EncryptedFileSecretStore(Path(sys.argv[1]), passphrase="test-only")
+legacy = ensure_managed_identity_bundle(state, store)
+replacement = prepare_managed_identity_rotation(state, store, legacy)
+if sys.argv[4] == "commit":
+    replacement = finish_managed_identity_rotation(state, store, legacy, replacement)
+print(replacement.device_public_key)
+"""
+    checkout = Path(__file__).resolve().parents[2]
+    command = [sys.executable, "-I", "-c", code, str(path), legacy.installation_id, str(checkout)]
+
+    def run(phase: str) -> str:
+        result = subprocess.run([*command, phase], capture_output=True, text=True, timeout=12)
+        assert result.returncode == 0, result.stderr
+        return result.stdout.strip()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first, second = tuple(executor.map(run, ("prepare", "prepare")))
+    assert first == second
+    assert first.startswith("ml-dsa-44:")
+    assert run("commit") == first
+    restored = ensure_managed_identity_bundle(
+        _managed_state(settings, _raise_persist_failed),
+        EncryptedFileSecretStore(path, passphrase="test-only"),
     )
-    assert json.loads(path.read_text(encoding="utf-8")) == persisted_before
-    restored = load_release_settings(path)
-    restored_bundle = ensure_managed_identity_bundle(_managed_state(restored), store)
-    assert restored_bundle.installation_id == first.installation_id
-    assert restored_bundle.device_public_key == first.device_public_key
-    assert (
-        load_managed_openrouter_user_identifier(_credential_config(restored), secrets=store)
-        == "user-123"
+    assert restored.installation_id == legacy.installation_id
+    assert restored.device_public_key == first
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="uses Windows Credential Manager")
+def test_native_keyring_rotation_removes_compound_and_primary_values(monkeypatch) -> None:
+    from keyring.backends.Windows import WinVaultKeyring
+
+    from puripuly_heart.core import managed_identity
+
+    namespace = "pph-test-identity-" + uuid.uuid4().hex
+    backend = WinVaultKeyring()
+    monkeypatch.setattr(KeyringSecretStore, "_keyring", lambda _: backend)
+    store = KeyringSecretStore(namespace)
+    settings = ReleaseSettings()
+    state = _managed_state(settings, _raise_persist_failed)
+    owned_slots = (
+        *_LEGACY_SLOTS,
+        MANAGED_IDENTITY_ACTIVE_SEED_SECRET,
+        MANAGED_IDENTITY_STAGED_SEED_SECRET,
+        MANAGED_IDENTITY_ROTATION_INTENT_SECRET,
+        managed_identity._ROTATION_LEGACY_SECRET,
+        managed_identity._ROTATION_PRIMARY_SECRET,
+        managed_identity._ROTATION_COMMITTED_SECRET,
+        OPENROUTER_MANAGED_API_KEY_SECRET,
     )
+    try:
+        _existing_ed_identity(settings, store, seed=2)
+        legacy = _existing_ed_identity(settings, store)
+        store.set(OPENROUTER_MANAGED_API_KEY_SECRET, "preserved-key")
+        assert (
+            backend._read_credential(f"{MANAGED_DEVICE_PRIVATE_KEY_SECRET}@{namespace}") is not None
+        )
+        replacement = prepare_managed_identity_rotation(state, store, legacy)
+        assert (
+            finish_managed_identity_rotation(
+                state, store, legacy, replacement, provisional_broker_scope="https://first.example"
+            )
+            == replacement
+        )
+        for slot in _LEGACY_SLOTS:
+            assert backend._read_credential(f"{slot}@{namespace}") is None
+        primary = backend._read_credential(namespace)
+        assert primary is None or primary["UserName"] not in _LEGACY_SLOTS
+
+        fresh = KeyringSecretStore(namespace)
+        migration_old, migration_new = prepare_managed_identity_rotation_for_broker(
+            state, fresh, replacement, broker_scope="https://second.example"
+        )
+        assert (migration_old, migration_new) == (legacy, replacement)
+        assert (
+            finish_managed_identity_rotation(state, fresh, migration_old, migration_new)
+            == replacement
+        )
+        retired_slots = (
+            *_LEGACY_SLOTS,
+            MANAGED_IDENTITY_STAGED_SEED_SECRET,
+            managed_identity._ROTATION_LEGACY_SECRET,
+            managed_identity._ROTATION_PRIMARY_SECRET,
+        )
+        for slot in retired_slots:
+            assert backend._read_credential(f"{slot}@{namespace}") is None
+        primary = backend._read_credential(namespace)
+        assert primary is None or primary["UserName"] not in retired_slots
+        assert store.get(OPENROUTER_MANAGED_API_KEY_SECRET) == "preserved-key"
+        assert load_existing_managed_identity_bundle(state, fresh) == replacement
+    finally:
+        for slot in owned_slots:
+            if store.get(slot) is not None:
+                store.delete(slot)
+        assert backend._read_credential(namespace) is None
+        assert all(backend._read_credential(f"{slot}@{namespace}") is None for slot in owned_slots)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="uses Windows Credential Manager")
+@pytest.mark.parametrize("operation", ["write", "delete", "abandon"])
+def test_native_keyring_provider_mutation_cannot_race_rotation(monkeypatch, operation: str) -> None:
+    from keyring.backends.Windows import WinVaultKeyring
+
+    from puripuly_heart.core import managed_identity
+    from puripuly_heart.core.storage._windows_credential_lock import _windows_api
+
+    checkout = Path(__file__).resolve().parents[2]
+    namespace = "pph-test-identity-" + uuid.uuid4().hex
+    key = OPENROUTER_MANAGED_API_KEY_SECRET
+    expected = {
+        "write": "updated-managed-key",
+        "delete": None,
+        "abandon": "initial-managed-key",
+    }[operation]
+    writer_scope = namespace.upper() if operation == "delete" else namespace
+    child_code = """
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import keyring
+from keyring.backends.Windows import WinVaultKeyring
+
+from puripuly_heart.core.storage.secrets import KeyringSecretStore
+
+scope, key, operation = sys.argv[2:]
+
+class GatedNativeVault(WinVaultKeyring):
+    @staticmethod
+    def gate():
+        print("primary mutation pending", flush=True)
+        if sys.stdin.readline().strip() != "continue":
+            raise RuntimeError("test did not release native mutation")
+
+    def _set_password(self, target, username, password):
+        if target == scope and username == key:
+            self.gate()
+        super()._set_password(target, username, password)
+
+    def _delete_password(self, target):
+        if target == scope:
+            self.gate()
+        super()._delete_password(target)
+
+keyring.set_keyring(GatedNativeVault())
+store = KeyringSecretStore(scope)
+if operation == "delete":
+    store.delete(key)
+else:
+    store.set(key, "updated-managed-key")
+"""
+    backend = WinVaultKeyring()
+    monkeypatch.setattr(KeyringSecretStore, "_keyring", lambda _: backend)
+    store = KeyringSecretStore(namespace)
+    settings = ReleaseSettings()
+    state = _managed_state(settings, _raise_persist_failed)
+    owned_slots = (
+        *_LEGACY_SLOTS,
+        MANAGED_IDENTITY_ACTIVE_SEED_SECRET,
+        MANAGED_IDENTITY_STAGED_SEED_SECRET,
+        MANAGED_IDENTITY_ROTATION_INTENT_SECRET,
+        managed_identity._ROTATION_COMMITTED_SECRET,
+        key,
+    )
+
+    kernel, _ = _windows_api()
+    native_wait = kernel.WaitForSingleObject
+    reading = threading.Event()
+    contended = threading.Event()
+
+    def observe_reader(handle, timeout):
+        if reading.is_set():
+            observed = native_wait(handle, 0)
+            if observed != 0x102:
+                return observed
+            contended.set()
+        return native_wait(handle, timeout)
+
+    monkeypatch.setattr(kernel, "WaitForSingleObject", observe_reader)
+
+    try:
+        legacy = _existing_ed_identity(settings, store)
+        store.set(key, "initial-managed-key")
+        with (
+            ThreadPoolExecutor(max_workers=2) as executor,
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    child_code,
+                    str(checkout / "src"),
+                    writer_scope,
+                    key,
+                    operation,
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            ) as writer,
+        ):
+            try:
+                ready = executor.submit(writer.stdout.readline)
+                assert ready.result(timeout=6).strip() == "primary mutation pending"
+
+                def prepare() -> ManagedIdentityBundle:
+                    reading.set()
+                    try:
+                        observed = KeyringSecretStore(namespace).get(key)
+                    finally:
+                        reading.clear()
+                    assert observed == expected
+                    return prepare_managed_identity_rotation(state, store, legacy)
+
+                staged = executor.submit(prepare)
+                assert contended.wait(6), "provider mutation and identity read did not contend"
+                assert not staged.done()
+                if operation == "abandon":
+                    writer.kill()
+                else:
+                    writer.stdin.write("continue\n")
+                    writer.stdin.flush()
+                _, stderr = writer.communicate(timeout=6)
+                if operation != "abandon":
+                    assert writer.returncode == 0, stderr
+                replacement = staged.result(timeout=6)
+            finally:
+                if writer.poll() is None:
+                    writer.kill()
+
+        restarted = KeyringSecretStore(namespace)
+        assert prepare_managed_identity_rotation(state, restarted, legacy) == replacement
+        assert (
+            finish_managed_identity_rotation(state, restarted, legacy, replacement) == replacement
+        )
+        assert load_existing_managed_identity_bundle(state, restarted) == replacement
+        assert restarted.get(key) == expected
+    finally:
+        for slot in owned_slots:
+            if store.get(slot) is not None:
+                store.delete(slot)
+        assert backend._read_credential(namespace) is None
+        assert all(backend._read_credential(f"{slot}@{namespace}") is None for slot in owned_slots)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="uses Windows Credential Manager")
+def test_settings_persistence_does_not_block_another_vault_writer(monkeypatch) -> None:
+    from keyring.backends.Windows import WinVaultKeyring
+
+    namespace = "pph-test-identity-" + uuid.uuid4().hex
+    backend = WinVaultKeyring()
+    monkeypatch.setattr(KeyringSecretStore, "_keyring", lambda _: backend)
+    store = KeyringSecretStore(namespace)
+    settings = ReleaseSettings()
+    slot = OPENROUTER_BYOK_API_KEY_SECRET
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+
+            def persist(_: ReleaseSettings) -> None:
+                other_store = KeyringSecretStore(namespace)
+                executor.submit(other_store.set, slot, "disposable-provider-key").result(timeout=6)
+
+            active = ensure_managed_identity_bundle(_managed_state(settings, persist), store)
+        assert load_existing_managed_identity_bundle(_managed_state(settings), store) == active
+        assert store.get(slot) == "disposable-provider-key"
+    finally:
+        for owned in (slot, MANAGED_IDENTITY_ACTIVE_SEED_SECRET):
+            if store.get(owned) is not None:
+                store.delete(owned)
+            assert backend._read_credential(f"{owned}@{namespace}") is None
+        assert backend._read_credential(namespace) is None
 
 
 @pytest.mark.parametrize(
@@ -551,11 +1136,9 @@ def test_discord_issue_payload_matches_landed_broker_field_order_and_hashes_code
     ).encode("utf-8")
 
 
-def test_bundle_signing_matches_canonical_payload_contracts() -> None:
-    settings = ReleaseSettings()
-    store = InMemorySecretStore()
-    bundle = ensure_managed_identity_bundle(_managed_state(settings), store)
-    public_key = Ed25519PublicKey.from_public_bytes(decode_base64url(bundle.device_public_key))
+def test_bundle_signing_matches_canonical_payload_contracts(signer) -> None:
+    bundle, alg = signer
+    public_key = _public_key(bundle, alg)
 
     verify_payload = canonical_verify_payload(
         installation_id=bundle.installation_id,
@@ -586,8 +1169,10 @@ def test_bundle_signing_matches_canonical_payload_contracts() -> None:
         app_version="2.0.0",
         signed_at="2026-04-08T06:00:30.000Z",
     )
-    assert re.fullmatch(r"[A-Za-z0-9_-]+", signed_verify["signature"])
-    public_key.verify(decode_base64url(signed_verify["signature"]), verify_payload)
+    assert "signature_alg" not in signed_verify
+    _assert_proof(
+        public_key, signed_verify["signature"], "POST", "/v1/trial/challenge/verify", verify_payload
+    )
 
     status_payload = canonical_status_payload(
         installation_id=bundle.installation_id,
@@ -595,7 +1180,8 @@ def test_bundle_signing_matches_canonical_payload_contracts() -> None:
     )
     assert status_payload == (f"{bundle.installation_id}\n2026-04-08T06:01:00.000Z").encode("utf-8")
     signed_status = bundle.sign_status_request(timestamp="2026-04-08T06:01:00.000Z")
-    public_key.verify(decode_base64url(signed_status["signature"]), status_payload)
+    assert set(signed_status) == {"installation_id", "timestamp", "signature"}
+    _assert_proof(public_key, signed_status["signature"], "GET", "/v1/trial/status", status_payload)
 
     issue_payload = canonical_issue_payload(
         installation_id=bundle.installation_id,
@@ -630,14 +1216,19 @@ def test_bundle_signing_matches_canonical_payload_contracts() -> None:
         signed_at="2026-04-08T06:00:45.000Z",
     )
     assert signed_issue["hardware_hash"] == "hardware-hash"
-    public_key.verify(decode_base64url(signed_issue["signature"]), issue_payload)
+    assert "signature_alg" not in signed_issue
+    _assert_proof(
+        public_key,
+        signed_issue["signature"],
+        "POST",
+        "/v1/providers/openrouter/issue",
+        issue_payload,
+    )
 
 
-def test_bundle_signs_discord_issue_request_without_sending_code_hash_field() -> None:
-    settings = ReleaseSettings()
-    store = InMemorySecretStore()
-    bundle = ensure_managed_identity_bundle(_managed_state(settings), store)
-    public_key = Ed25519PublicKey.from_public_bytes(decode_base64url(bundle.device_public_key))
+def test_bundle_signs_discord_issue_request_without_sending_code_hash_field(signer) -> None:
+    bundle, alg = signer
+    public_key = _public_key(bundle, alg)
 
     payload = canonical_discord_issue_payload(
         installation_id=bundle.installation_id,
@@ -682,8 +1273,125 @@ def test_bundle_signs_discord_issue_request_without_sending_code_hash_field() ->
         "model": "google/gemma-4-26b-a4b-it",
         "issue_nonce": "issue-nonce-1",
         "signed_at": "2026-04-30T06:00:30.000Z",
-        "signature_alg": "ed25519",
+        "signature_alg": alg,
         "signature": signed_request["signature"],
     }
     assert "code_hash" not in signed_request
-    public_key.verify(decode_base64url(signed_request["signature"]), payload)
+    _assert_proof(
+        public_key,
+        signed_request["signature"],
+        "POST",
+        "/v1/providers/openrouter/discord/issue",
+        payload,
+    )
+
+
+def test_provisional_rotation_reconciles_without_ordinary_ed_use() -> None:
+    settings = ReleaseSettings()
+    store = InMemorySecretStore()
+    legacy = _existing_ed_identity(settings, store)
+    state = _managed_state(settings, _raise_persist_failed)
+    primary = "https://new-broker.example"
+    other = "https://existing-broker.example"
+    current, replacement = prepare_managed_identity_rotation_for_broker(
+        state, store, legacy, broker_scope=primary
+    )
+    assert current == legacy
+    assert (
+        finish_managed_identity_rotation(
+            state, store, current, replacement, provisional_broker_scope=primary
+        )
+        == replacement
+    )
+    assert all(store.get(key) is None for key in _LEGACY_SLOTS)
+    assert store.get(MANAGED_IDENTITY_STAGED_SEED_SECRET) is not None
+
+    restarted = _managed_state(settings, _raise_persist_failed)
+    loaded = ensure_managed_identity_bundle(restarted, store)
+    assert loaded == replacement
+    assert (
+        prepare_managed_identity_rotation_for_broker(restarted, store, loaded, broker_scope=primary)
+        is None
+    )
+    migration_old, migration_new = prepare_managed_identity_rotation_for_broker(
+        restarted, store, loaded, broker_scope=other
+    )
+    assert (migration_old, migration_new) == (legacy, replacement)
+    with pytest.raises(ValueError, match="requires recovery"):
+        migration_old.sign_status_request(timestamp="2026-12-04T08:00:00.123Z")
+    rotation = build_managed_identity_rotation_request(
+        migration_old,
+        migration_new,
+        nonce=encode_base64url(bytes(32)),
+        signed_at="2026-12-04T08:00:00.123Z",
+    )
+    assert rotation["old_public_key"] == legacy.device_public_key
+    active_record = store.get(MANAGED_IDENTITY_ACTIVE_SEED_SECRET)
+    finish_managed_identity_rotation(
+        restarted, store, migration_old, migration_new, provisional_broker_scope=other
+    )
+    assert store.get(MANAGED_IDENTITY_ACTIVE_SEED_SECRET) == active_record
+    assert (
+        prepare_managed_identity_rotation_for_broker(restarted, store, loaded, broker_scope=other)
+        is None
+    )
+    assert prepare_managed_identity_rotation_for_broker(
+        restarted, store, loaded, broker_scope=primary
+    ) == (legacy, replacement)
+
+    assert (
+        finish_managed_identity_rotation(restarted, store, migration_old, migration_new)
+        == replacement
+    )
+    committed = store._items.copy()
+    assert store.get(MANAGED_IDENTITY_STAGED_SEED_SECRET) is None
+    assert (
+        prepare_managed_identity_rotation_for_broker(
+            restarted, store, loaded, broker_scope="https://another.example"
+        )
+        is None
+    )
+    assert (
+        finish_managed_identity_rotation(
+            restarted, store, legacy, replacement, provisional_broker_scope=primary
+        )
+        == replacement
+    )
+    assert store._items == committed
+
+
+@pytest.mark.parametrize(
+    "failure_slot", ["managed_identity_rotation_legacy", "managed_identity_rotation_primary"]
+)
+def test_provisional_write_failure_preserves_exact_pair(failure_slot: str) -> None:
+    settings = ReleaseSettings()
+    store = _InterruptingStore()
+    legacy = _existing_ed_identity(settings, store)
+    state = _managed_state(settings, _raise_persist_failed)
+    primary = "https://broker.example"
+    replacement = prepare_managed_identity_rotation(state, store, legacy)
+    store.interrupt_set = (failure_slot, "before")
+    with pytest.raises(RuntimeError, match="write interrupted"):
+        finish_managed_identity_rotation(
+            state, store, legacy, replacement, provisional_broker_scope=primary
+        )
+    assert store.get(MANAGED_DEVICE_PRIVATE_KEY_SECRET) is not None
+    assert store.get(MANAGED_IDENTITY_STAGED_SEED_SECRET) is not None
+
+    store.interrupt_set = None
+    restarted = _managed_state(settings, _raise_persist_failed)
+    loaded = ensure_managed_identity_bundle(restarted, store)
+    assert loaded == replacement
+    migration_old, migration_new = prepare_managed_identity_rotation_for_broker(
+        restarted, store, loaded, broker_scope=primary
+    )
+    assert (migration_old, migration_new) == (legacy, replacement)
+    with pytest.raises(ValueError, match="requires recovery"):
+        migration_old.sign_status_request(timestamp="2026-12-04T08:00:00.123Z")
+    assert (
+        finish_managed_identity_rotation(
+            restarted, store, migration_old, migration_new, provisional_broker_scope=primary
+        )
+        == replacement
+    )
+    assert all(store.get(key) is None for key in _LEGACY_SLOTS)

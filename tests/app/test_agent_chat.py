@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PrivateKey
 
 from puripuly_heart.app.adapters.agent_relay_auth import AgentRelayTokenOwner
 from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTransport
@@ -1302,20 +1302,23 @@ async def test_first_send_and_new_conversation_keep_known_keys_before_auth_conte
 
 @pytest.mark.asyncio
 async def test_token_owner_shares_signing_initialization_and_refreshes_only_in_memory():
-    key = Ed25519PrivateKey.generate()
+    key = MLDSA44PrivateKey.generate()
     bundle = ManagedIdentityBundle(
         installation_id="01961ad7-a7c1-7000-8000-0123456789ab",
-        device_public_key=encode_base64url(key.public_key().public_bytes_raw()),
+        device_public_key="ml-dsa-44:" + encode_base64url(key.public_key().public_bytes_raw()),
         _private_key=key,
     )
     entered, release = asyncio.Event(), asyncio.Event()
     nonces = []
     now = [0.0]
 
-    async def identity():
+    async def identity(_origin, _rotate):
         entered.set()
         await release.wait()
         return bundle
+
+    async def installation_id():
+        return bundle.installation_id
 
     def issue(request):
         body = json.loads(request.content)
@@ -1329,10 +1332,14 @@ async def test_token_owner_shares_signing_initialization_and_refreshes_only_in_m
             "signature",
         }
         assert request.url.path == "/v1/puri/token"
-        assert body["signature_alg"] == "ed25519"
+        assert body["signature_alg"] == "ml-dsa-44"
         assert len(decode_base64url(body["nonce"])) == 32
         canonical = "\n".join(
             [
+                "puripuly-heart:installation-proof:v2",
+                "ml-dsa-44",
+                "POST",
+                "/v1/puri/token",
                 "puripuly-heart:puri-token:v1",
                 "POST",
                 "/v1/puri/token",
@@ -1359,6 +1366,7 @@ async def test_token_owner_shares_signing_initialization_and_refreshes_only_in_m
     owner = AgentRelayTokenOwner(
         lambda: "https://broker.example",
         identity,
+        installation_id,
         app_version="synthetic-version",
         clock=lambda: now[0],
     )
@@ -1444,8 +1452,6 @@ async def test_composed_chat_and_managed_preflight_share_durable_identity(
     first_entered = threading.Event()
     second_entered = threading.Event()
     start_first = threading.Event()
-    first_private = threading.Event()
-    finish_first = threading.Event()
 
     class ObservedLock:
         def __init__(self):
@@ -1454,35 +1460,19 @@ async def test_composed_chat_and_managed_preflight_share_durable_identity(
         def __enter__(self):
             if not self.lock.acquire(blocking=False):
                 second_entered.set()
-                finish_first.set()
                 self.lock.acquire()
 
         def __exit__(self, *_args):
             self.lock.release()
 
     monkeypatch.setattr(managed_identity, "_identity_lock", ObservedLock())
-    replace_bundle = managed_identity._replace_managed_identity_bundle
-
-    def scheduled_replace(state, secrets):
-        if not first_entered.is_set():
-            first_entered.set()
-            assert start_first.wait(10)
-            return replace_bundle(state, secrets)
-        second_entered.set()
-        assert first_private.wait(10)
-        try:
-            return replace_bundle(state, secrets)
-        finally:
-            finish_first.set()
-
-    monkeypatch.setattr(managed_identity, "_replace_managed_identity_bundle", scheduled_replace)
     real_set = EncryptedFileSecretStore.set
 
     def scheduled_set(store, key, value):
+        if key == managed_identity.MANAGED_IDENTITY_ACTIVE_SEED_SECRET:
+            first_entered.set()
+            assert start_first.wait(10)
         real_set(store, key, value)
-        if key == managed_identity.MANAGED_DEVICE_PRIVATE_KEY_SECRET and not first_private.is_set():
-            first_private.set()
-            assert finish_first.wait(10)
 
     monkeypatch.setattr(EncryptedFileSecretStore, "set", scheduled_set)
     app = compose_headless_application(path)
@@ -1569,6 +1559,8 @@ async def test_composed_chat_and_managed_preflight_share_durable_identity(
             assert managed_result.succeeded
         assert len(issued) == 1
         identity = issued[0]
+        assert identity["signature_alg"] == "ml-dsa-44"
+        assert identity["device_public_key"].startswith("ml-dsa-44:")
         if not cancel_preflight:
             assert managed_result.local_identity_revision == identity["installation_id"]
             assert managed_result.local_public_key == identity["device_public_key"]
@@ -1581,6 +1573,10 @@ async def test_composed_chat_and_managed_preflight_share_durable_identity(
         assert loaded.device_public_key == identity["device_public_key"]
         canonical = "\n".join(
             [
+                "puripuly-heart:installation-proof:v2",
+                "ml-dsa-44",
+                "POST",
+                "/v1/puri/token",
                 "puripuly-heart:puri-token:v1",
                 "POST",
                 "/v1/puri/token",
@@ -1605,7 +1601,6 @@ async def test_composed_chat_and_managed_preflight_share_durable_identity(
         )
     finally:
         start_first.set()
-        finish_first.set()
         await asyncio.gather(*tasks, return_exceptions=True)
         await app.stop()
     assert transport._token_owner._token is None

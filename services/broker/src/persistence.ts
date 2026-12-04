@@ -400,6 +400,7 @@ export interface OpenRouterEntitlementRecord {
     | null;
   discord_issue_reserved_at: string | null;
   discord_issue_delivered_at: string | null;
+  discord_legacy_quarantined_at?: string | null;
 }
 
 

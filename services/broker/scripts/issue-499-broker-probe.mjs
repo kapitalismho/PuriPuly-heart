@@ -13,6 +13,7 @@ const require = createRequire(import.meta.url);
 const wrangler = require.resolve('wrangler');
 const appVersion = '1.2.3';
 const endpoint = '/v1/puri/token';
+const proofAlgorithm = 'ml-dsa-44';
 const expectedState = { installations: 18, bound: 18, enrollments: 4, nonces: 76, flood: 80, installation: 77 };
 const expectedErrors = new Map([
   ['bad-signature', [401, 'puri_proof_invalid']], ['replay', [401, 'puri_proof_invalid']],
@@ -82,6 +83,7 @@ async function configure(root, timed) {
   const main = join(broker, timed ? 'scripts/issue-499-broker-d1-timing.mjs' : source.main);
   const config = {
     name: 'issue-499-broker-local', main, compatibility_date: source.compatibility_date,
+    compatibility_flags: source.compatibility_flags,
     placement: { mode: 'off' }, workers_dev: false, preview_urls: false, send_metrics: false,
     vars: { NETWORK_IDENTITY_HMAC_KEY_VERSION: '1' },
     d1_databases: [
@@ -95,20 +97,22 @@ async function configure(root, timed) {
 }
 
 function device(index) {
-  const keys = generateKeyPairSync('ed25519');
+  const keys = generateKeyPairSync(proofAlgorithm);
+  const publicKey = keys.publicKey.export({ format: 'raw-public' }).toString('base64url');
   return { id: `019a3544-3380-7000-8000-${index.toString(16).padStart(12, '0')}`,
-    publicKey: keys.publicKey.export({ format: 'jwk' }).x, privateKey: keys.privateKey };
+    publicKey: `${proofAlgorithm}:${publicKey}`, privateKey: keys.privateKey };
 }
 
 function proof({ id, publicKey, privateKey }, corrupt = false) {
   const signedAt = new Date().toISOString();
   const nonce = randomBytes(32).toString('base64url');
-  const message = ['puripuly-heart:puri-token:v1', 'POST', endpoint, 'puripuly-agent-relay', id, publicKey,
+  const message = ['puripuly-heart:installation-proof:v2', proofAlgorithm, 'POST', endpoint,
+    'puripuly-heart:puri-token:v1', 'POST', endpoint, 'puripuly-agent-relay', id, publicKey,
     appVersion, signedAt, nonce].join('\n');
   const signature = sign(null, Buffer.from(message), privateKey);
   if (corrupt) signature[0] ^= 1;
   return JSON.stringify({ installation_id: id, device_public_key: publicKey, app_version: appVersion,
-    signed_at: signedAt, nonce, signature_alg: 'ed25519', signature: signature.toString('base64url') });
+    signed_at: signedAt, nonce, signature_alg: proofAlgorithm, signature: signature.toString('base64url') });
 }
 
 function validToken(payload, id, secrets, receivedAt) {

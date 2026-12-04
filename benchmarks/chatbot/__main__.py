@@ -11,12 +11,13 @@ from urllib.parse import urlsplit
 from uuid import uuid7
 
 import httpx
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PrivateKey
 
 from puripuly_heart import __version__
 from puripuly_heart.app.adapters.agent_relay_auth import AgentRelayTokenOwner
 from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTransport
 from puripuly_heart.app.ports.agent_chat import AgentServiceError
+from puripuly_heart.core.installation_auth import RotationRequest
 from puripuly_heart.core.managed_identity import ManagedIdentityBundle, encode_base64url
 
 from .execution import (
@@ -562,7 +563,7 @@ async def execute(args) -> int:
         )
         report["broker_origin"] = args.broker
         report["identity_policy"] = (
-            "Fresh in-memory UUIDv7/Ed25519 synthetic installation per attempt; actual AgentRelayTokenOwner signs and refreshes for the same identity within that attempt."
+            "Fresh in-memory UUIDv7/ML-DSA-44 synthetic installation per attempt; actual AgentRelayTokenOwner signs and refreshes for the same identity within that attempt."
         )
         missing = []
         if not args.relay:
@@ -605,23 +606,28 @@ async def execute(args) -> int:
                 subscription_gate = SubscriptionConnectGate()
 
                 def factory(app):
-                    private_key = Ed25519PrivateKey.generate()
+                    private_key = MLDSA44PrivateKey.generate()
                     bundle = ManagedIdentityBundle(
                         installation_id=str(uuid7()),
-                        device_public_key=encode_base64url(
-                            private_key.public_key().public_bytes_raw()
-                        ),
+                        device_public_key="ml-dsa-44:"
+                        + encode_base64url(private_key.public_key().public_bytes_raw()),
                         _private_key=private_key,
                     )
                     app.synthetic_installation_id = bundle.installation_id
 
-                    async def identity():
+                    async def identity(
+                        _origin: str, _rotate: RotationRequest
+                    ) -> ManagedIdentityBundle:
                         return bundle
+
+                    async def installation_id() -> str:
+                        return bundle.installation_id
 
                     broker = urlsplit(args.broker)
                     auth = AgentRelayTokenOwner(
                         lambda: args.broker,
                         identity,
+                        installation_id,
                         app_version=__version__,
                         allow_loopback_http=broker.scheme == "http"
                         and broker.hostname in {"127.0.0.1", "::1"},

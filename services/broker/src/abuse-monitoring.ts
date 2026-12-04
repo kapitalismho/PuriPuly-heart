@@ -43,6 +43,7 @@ interface CommonIssueSuccessInput {
   observedAt: string;
   network: RequestNetworkMetadata;
   deliveryId?: string;
+  finalizationId?: string;
 }
 
 export type RecordIssueSuccessInput = CommonIssueSuccessInput &
@@ -80,6 +81,12 @@ export function prepareIssueSuccessInsert(
             AND status IN ('pending', 'acknowledged')
        )`
     : '';
+  const finalizationGuard = input.finalizationId
+    ? `AND EXISTS (
+         SELECT 1 FROM installation_issue_finalizations
+          WHERE installation_id = ? AND claim_id = ? AND managed_credential_ref = ? AND cleanup_token IS NULL
+       )`
+    : '';
   return db
     .prepare(
       `INSERT INTO broker_issue_success_events (
@@ -101,7 +108,7 @@ ${mode === 'legacy' ? '          ip_hash,\n          ip_prefix_hash,' : mode ===
            SELECT 1 FROM broker_issue_success_events
             WHERE managed_credential_ref = ?
          )
-         ${deliveryGuard}`,
+         ${deliveryGuard} ${finalizationGuard}`,
     )
     .bind(
       issueSubject.issueSource,
@@ -131,6 +138,7 @@ ${mode === 'legacy' ? '          ip_hash,\n          ip_prefix_hash,' : mode ===
       ...(input.deliveryId
         ? [input.deliveryId, input.managedCredentialRef]
         : []),
+      ...(input.finalizationId ? [issueSubject.installationId, input.finalizationId, input.managedCredentialRef] : []),
     );
 }
 
