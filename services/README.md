@@ -1,18 +1,25 @@
 # Cloud services
 
-[Broker](broker/README.md) and [Agent Relay](agent-relay/README.md) are independently deployed sibling Cloudflare Workers, not Python application packages. Broker owns identity and credential release; Relay owns model requests and its usage database. Their service guides own authentication, binding, migration-ordering, and deployment requirements. Directory maintenance does not authorize deployment, secret rotation, or production database operations.
+Two Workers share a source workspace, not a deployment or a database. Start with [Broker](broker/README.md) when a question is about **who may receive a credential**. Start with [Relay](agent-relay/README.md) when it is about **which model request ran and how it was accounted for**. For a tool action that changed application state, the owner is back in the [Python application](../docs/architecture.md#agent-conversation).
+
+The daily usage report is the important exception to database isolation: **Relay writes the records; Broker reads aggregates**. A schema change gets rolled out by the writer before the reader depends on it. Sharing a read binding does not transfer migration ownership.
+
+## Local verification
+
+From the repository root in a Linux-native checkout (including WSL-internal storage), `pnpm install --frozen-lockfile` prepares both Workers. `pnpm typecheck` checks the workspace. Use each service's local tests for behavior. Use a dry-run bundle for packaging: in a credential-free shell with isolated Wrangler configuration and `PRIVATE_RESULTS` outside the checkout,
+
+```sh
+WRANGLER_SEND_METRICS=false CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false \
+  pnpm --filter @puripuly-heart/agent-relay exec wrangler deploy --dry-run \
+  --config wrangler.jsonc --outdir "$PRIVATE_RESULTS/relay-bundle"
+```
+
+This produces local Worker code. It does not inspect deployed bindings. By contrast, the production workflows check the remote target, and the [support storage verifier](agent-relay/README.md#support-reports) reads Cloudflare even in `verify` mode.
 
 ## Local checkout migration
 
-The old root-level service directories moved here. Git moves tracked sources, not ignored local state. Before integrating the layout into an existing development checkout:
+A fresh checkout needs new workspace dependencies. A populated checkout that still uses the former root-level service directories also has **state Git cannot move**:
 
-1. Stop that checkout's local Wrangler/dev/test processes. Inventory each service's `.wrangler/`, `.dev.vars*`, `.env*`, generated configs/types, and any explicit `--persist-to` directory. A clean Git status does not establish that these are absent or disposable.
-2. Preserve any database/state, secret/config files, and unclassified metadata in a private backup outside the checkout. Copy the entire Wrangler state, including SQLite sidecars, only while its owners are stopped. Preserve unrelated root settings and environment files in place.
-3. After integrating tracked sources, copy each service's preserved local state/config/secrets to its own `services/<name>/` directory. Do not overwrite an existing destination or merge competing databases. Keep an external `--persist-to` location unchanged, or explicitly migrate it and update every local caller. Broker and Relay still require matching local Relay database IDs and the same explicit persistence directory for shared local usage reporting; their databases and migration owners remain distinct.
-4. Review retained generated configs privately against the relocated templates. Preserve identities/bindings and local values while correcting repository-relative paths. Do not replace real local values with placeholders, apply migrations, deploy, or invoke `support-storage.mjs configure` merely to move files: that command operates on Cloudflare storage. Even its `verify` command accesses the remote API.
-5. Recreate disposable workspace dependencies in the intended Linux-native checkout, including WSL-internal storage, with `pnpm install --frozen-lockfile` from the repository root. Do not move/copy old service `node_modules`, reuse links into another checkout, or reuse Windows-native packages in Linux. Before removing an obsolete dependency directory, retain unclassified `.cache/wrangler` account metadata or `.mf` metadata; dependencies can be reproduced, local account state must not be silently discarded.
-6. Regenerate disposable Worker types with `pnpm --filter @puripuly-heart/broker run verify:config`. Keep manually changed or unclassified generated files until their ownership is settled. Retain the private backup until the intended local Worker/config/database is confirmed usable; remove only confirmed obsolete task-owned artifacts. Never use a blanket `git clean -fdx`.
-
-A fresh worktree with no inherited service state needs a fresh dependency installation, not a copy of another checkout's databases, secrets, or links. Ignore rules cover dependency roots, Wrangler state/local secrets, generated Worker types, and production configs at the new depth; ignoring a file is not authorization to delete it.
-
-Run typechecks, synthetic service/deployment tests, and `wrangler deploy --dry-run` before considering a deployment. Relay's deployment preparer rejects output anywhere inside the **entire checkout**, including directories outside `services/`; choose a private temporary output directory outside the checkout.
+1. Stop local Wrangler/dev/test processes. Back up each service's complete SQLite state (including sidecars), local secrets/configs, explicit `--persist-to` directories and unclassified metadata privately. Account or Miniflare state can live under an old dependency tree as well as `.wrangler/`.
+2. Restore the right state under `services/broker/` or `services/agent-relay/`. Keep external persistence paths, or update all their callers together. If a destination already contains state, resolve which copy is authoritative before writing. Review retained configs for relative paths while preserving the real identities and bindings.
+3. Reinstall dependencies in the target checkout instead of copying platform-specific links. The Broker's `verify:config` regenerates disposable Worker types. Keep the backup until the intended Worker and database work together. No production migration, secret rotation or deployment is part of a directory move.

@@ -1,74 +1,25 @@
 # Agent Relay
 
-Puri's model-request service is a TypeScript Cloudflare Worker with D1 usage storage and optional R2 support storage. Relay owns model requests, prompts, and protocol contracts. Python owns conversations, app context, and tool execution. [Broker](../broker/README.md#puri-installation-tokens) supplies installation authentication.
-
-See [application ownership](../../docs/architecture.md#agent-conversation) and the [Privacy Policy](../../PRIVACY.md#6-puri-assistant-and-voluntary-support-reports).
+Relay turns an authenticated request into a model call. The Python app owns the conversation, user consent and tool effects. If an approved setting did not take effect, follow the [application operation](../../docs/architecture.md#agent-conversation); if the model got the wrong instructions or tool catalog, follow the Worker bundle.
 
 ## Protocol and Authentication
 
-Every supported endpoint requires a Broker-issued Puri token, including local development. Model requests and support reports have separate admission switches.
-
-Prompts and [protocol contracts](src/contracts.ts) ship with the Worker. Rebuild and restart or deploy after changing them. Deploy new protocols to Relay **before the app release**; retain older protocols while supported apps use them.
-
-## Deployment
-
-Run the manual [deployment workflow](../../.github/workflows/deploy-agent-relay.yml) from `dev` with the reviewed commit and production confirmation. Configuration lives in the workflow and [preparation script](operations/prepare-deployment.mjs).
-
-- Provision an initialized D1 dedicated to Relay before deployment. Leave `apply_migrations` off for code-only updates; pending migrations block deployment.
-- Set `AGENT_SERVICE_ENABLED` and `SUPPORT_REPORTS_ENABLED` explicitly. Set `PHOTO_SERVICE_ENABLED=true` to enable photo translation; deployment defaults it to `false` when unset. Disabling model admission leaves already dispatched work running.
-- Deployment preserves existing Worker secrets and non-owned runtime variables. Enabled chatbot service requires `OPENAI_API_KEY`; enabled photo service requires `PHOTO_OPENAI_API_KEY`. Keep both keys server-only. Photo requests never fall back to the chatbot key. Coordinate shared `PURI_TOKEN_SECRET` rotation with Broker.
-- Committed migrations have no automatic rollback. Authorize database recovery separately.
-- Before deploying Broker's usage-reporting code, apply Relay migration `0008_photo_request_timestamp.sql` and deploy Relay first. It adds nullable `photo_admissions.requested_at` for UTC report attribution; legacy rows keep an approximate date based on `period_start`. Broker's read-only deployment gate rejects the old schema.
-- Share the existing dedicated database ID via `AGENT_USAGE_D1_DATABASE_ID_PRODUCTION` for Broker's `AGENT_USAGE_DB` binding. Keep it distinct from Broker D1. Relay owns these migrations; Broker must never apply its migrations to Relay D1.
-
-The deployment smoke checks authentication and protocol rejection without model calls or report uploads. Live-cost probes require separate authorization.
-
-## Daily Usage Reporting
-
-Broker reuses its existing daily Discord webhook and reads aggregate-only data directly from Relay D1 for the report's UTC calendar date, without a public usage endpoint or new secret. Chatbot counts are recorded response and classification calls, not user questions; photo counts are Relay photo requests. **Cost (USD)** sums recorded `cost_usd`, calculated from recorded usage and configured token rates. Direct personal-key and ChatGPT photo routes outside Relay are excluded.
-
-Nonzero flags show incomplete usage, pending photo requests, or approximate dates for legacy photo records. If usage reads fail, Broker retains the pending daily report for retry instead of sending zero usage. Reporting does not read or expose provider keys.
-
-## Support Reports
-
-Reports upload only after an explicit user click and may contain sensitive conversation and log content. Normal Relay storage and logs exclude message bodies.
-
-Use a developer-only R2 bucket with the [30-day lifecycle](support-lifecycle.json). From `services/agent-relay`, with operations-only Cloudflare credentials:
-
-```sh
-node operations/support-storage.mjs verify puripuly-heart-support-reports
-node operations/support-storage.mjs configure puripuly-heart-support-reports --enabled-config ./wrangler.support-enabled.json
-```
-
-`verify` is read-only. `configure` requires authorization and writes a local config; it does not deploy. Deployment checks bucket privacy and retention.
+[Broker](../broker/README.md#puri-installation-tokens) authenticates the installation; model and support requests require its bearer even on loopback. [Protocol contracts](src/contracts.ts) and [model instructions](prompts/agent/) ship with the **Worker**, not with an already installed Python client. Roll out support for a new client protocol on Relay first. During the transition, old supported clients still speak the old protocol.
 
 ## Local Development
 
-Use a Linux-native checkout and dependencies, including WSL-internal storage. From the repository root:
-
-When updating a populated checkout, first follow the shared [local-state and dependency migration procedure](../README.md#local-checkout-migration). Preserve ignored databases/secrets/configs; do not move old workspace dependency links.
+After [workspace setup](../README.md#local-verification), a contract or tool-schema change can be checked with synthetic requests from the repository root:
 
 ```sh
-pnpm install --frozen-lockfile
 pnpm --filter @puripuly-heart/agent-relay typecheck
 pnpm --filter @puripuly-heart/agent-relay test
-pnpm --filter @puripuly-heart/agent-relay dev --var AGENT_SERVICE_ENABLED:true
 ```
 
-Apply [migrations](migrations/) to isolated local D1. Supply `OPENAI_API_KEY` for chatbot requests, `PHOTO_OPENAI_API_KEY` for photo requests, and the Broker-matching `PURI_TOKEN_SECRET` through the Worker environment, not CLI arguments or the app. To enable local photo translation, also pass `--var PHOTO_SERVICE_ENABLED:true` to the dev command.
-
-Apps default to the public service. Set an explicit override before starting a source app:
-
-```powershell
-$env:PURIPULY_AGENT_RELAY_URL = "http://127.0.0.1:8788/v1/respond"
-uv run python -m puripuly_heart.main
-```
-
-Point `PURIPULY_AGENT_BROKER_URL` at an isolated Broker with the same token secret. Isolate app data, secrets, and runtime resources. Loopback HTTP is source-only; remove overrides to use the public service.
+For an app-to-Worker run, use isolated local D1 with the [Relay migrations](migrations/) and run `pnpm --filter @puripuly-heart/agent-relay dev --var AGENT_SERVICE_ENABLED:true`. In a disposable source-app profile, save `intent.translation.openrouter_broker_base_url` for the isolated Broker. Match `PURIPULY_AGENT_BROKER_URL` to it and set `PURIPULY_AGENT_RELAY_URL` to `http://127.0.0.1:8788/v1/respond` before launch. The agent overrides alone do not redirect managed issuance or authorize installation-key rotation; see [cutover verification](../../docs/verification.md#chatbot). The Workers need the same test `PURI_TOKEN_SECRET`. Real provider credentials can still dispatch a billable request from a local listener.
 
 ## Generated Application Contracts
 
-Python application owners remain authoritative for tool, context-module, and photo contracts. Use the prepared project environment and current-checkout imports. From the repository root, write private temporary comparison outputs first:
+The application defines which tools it can execute and which context it can disclose. To change those contracts, update the Python owner, then compare its generated Relay artifact. From the repository root with `PRIVATE_RESULTS` set to a private directory and `settings-choices.json` taken from the same revision's [`settings choices`](../../docs/cli.md):
 
 ```sh
 PYTHONPATH=src uv run --no-sync python services/agent-relay/generate-tools.py "$PRIVATE_RESULTS/settings-choices.json" --output "$PRIVATE_RESULTS/app-tools.ts"
@@ -76,17 +27,28 @@ PYTHONPATH=src uv run --no-sync python services/agent-relay/generate-context.py 
 PYTHONPATH=src uv run --no-sync python services/agent-relay/generate-photo.py --output "$PRIVATE_RESULTS/photo-contract.json"
 ```
 
-`PRIVATE_RESULTS` must be an existing private directory outside the checkout. The tools generator consumes the application-owned [`settings choices`](../../docs/cli.md) catalog JSON, not benchmark definitions. From `services/agent-relay/`, use `PYTHONPATH=../../src` and the same script basenames. Without `--output`, each generator targets its own script-adjacent `src/` artifact from either working directory; inspect and preserve any unrelated edits before intentionally updating those tracked outputs. Generation does not deploy a Worker.
+Without `--output`, each generator updates its tracked artifact beside the script under `src/`. Generation changes source; rebuilding/restarting the Worker changes what a running client sees.
+
+## Deployment
+
+The guarded [Relay workflow](../../.github/workflows/deploy-agent-relay.yml) takes the reviewed commit and production confirmation on `dev`. Its [preparer](operations/prepare-deployment.mjs) writes outside the checkout and verifies remote R2 settings when support is enabled. Use the [local dry run](../README.md#local-verification) when the question is only whether the Worker bundles.
+
+Chatbot admission, photo translation and support reception have separate switches. Set `AGENT_SERVICE_ENABLED` and `SUPPORT_REPORTS_ENABLED` explicitly; photo defaults off unless `PHOTO_SERVICE_ENABLED=true`. Chatbot and photo use separate server-side keys (`OPENAI_API_KEY` and `PHOTO_OPENAI_API_KEY`); switching off admission does not cancel work already dispatched. The workflow preserves existing secrets and non-owned runtime variables. Its smoke checks authorization/rejection, not successful paid inference or a support upload.
+
+## Daily Usage Reporting
+
+Relay owns its dedicated D1 and [migrations](migrations/). Broker reads aggregates through its `AGENT_USAGE_DB` binding to the same `AGENT_USAGE_D1_DATABASE_ID_PRODUCTION`, not Broker's own DB. For the timestamp rollout, [migration 0008](migrations/0008_photo_request_timestamp.sql) and compatible Relay code precede the Broker reader. [Broker's report guide](../broker/README.md#daily-discord-report) explains what its counts mean. Code-only deployment leaves `apply_migrations` off; pending migrations need an explicit decision because database changes do not roll back with Worker code.
+
+## Support Reports
+
+A user click authorizes a support upload that can contain conversation and logs. This is a separate data path from normal usage accounting. The [privacy policy](../../PRIVACY.md#6-puri-assistant-and-voluntary-support-reports) describes the distinction.
+
+From `services/agent-relay`, `node operations/support-storage.mjs verify <bucket>` reads the **remote** Cloudflare API to check private access and the [30-day lifecycle](support-lifecycle.json). The authorized `configure <bucket> --enabled-config ./wrangler.support-enabled.json` operation writes the **remote lifecycle first**, then creates a local Worker config; it does not deploy it. A local file-write failure is therefore not proof the bucket was unchanged.
 
 ## Scenario Simulator
 
-The development-only [chatbot benchmark](../../benchmarks/chatbot/README.md) owns simulator commands, trusted-context manifests, calibration, private output handling, and evidence limits. It uses synthetic app state, not a live GUI, and is not shipped in the Python application.
+The [chatbot benchmark](../../benchmarks/chatbot/README.md) uses synthetic application state and can capture model input from an emitted Worker. It is a development consumer, not a production dependency. Choose it for wiring, model comparison or judge calibration rather than GUI behavior.
 
 ## Source Map
 
-| Owner | Source |
-| --- | --- |
-| Requests and streaming | [Handler](src/index.ts), [stream](src/stream.ts) |
-| Prompts and tools | [Prompt sources](prompts/agent/), [tool definitions](src/app-tools.ts) |
-| Authentication and usage | [Token verification](src/auth.ts), [usage](src/usage.ts) |
-| Support uploads | [Receiver](src/support.ts), [storage operations](operations/support-storage.mjs) |
+Follow a request through [admission and dispatch](src/index.ts), [streaming](src/stream.ts), and [usage accounting](src/usage.ts). [Support reception](src/support.ts) and [storage configuration](operations/support-storage.mjs) are separate entrypoints.
