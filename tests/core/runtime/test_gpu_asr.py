@@ -1339,7 +1339,7 @@ async def test_scoped_gpu_transcript_precedes_owned_file_cleanup(
     )
     session = await backend.open_session(projection=STTSessionProjection("scoped", "probe"))
     request = _scoped_gpu_request("self", "probe")
-    raw = bytearray(np.array([-32768, -16385, -1, 0, 1, 16385, 32767], dtype="<i2").tobytes())
+    raw = bytearray(np.arange(-32768, 32768, dtype="<i2").tobytes())
     original = bytes(raw)
     await session.begin_turn(request)
     await session.send_turn_audio(

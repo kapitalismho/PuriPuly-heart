@@ -25,7 +25,6 @@ from puripuly_heart.core.asr_worker import (
     ASRWorkerRequestError,
     ASRWorkerTranscription,
 )
-from puripuly_heart.core.audio.format import pcm16le_bytes_to_float32
 from puripuly_heart.core.clock import Clock, SystemClock
 from puripuly_heart.core.diagnostic_validation import stt_startup_failure_code
 from puripuly_heart.core.diagnostics import (
@@ -1734,12 +1733,13 @@ class SharedGpuASRRuntime:
 
 def _write_pcm16_wav(path: Path, samples_f32: np.ndarray | bytes) -> None:
     if isinstance(samples_f32, bytes):
-        clipped = pcm16le_bytes_to_float32(samples_f32)
+        scaled = np.frombuffer(samples_f32, dtype="<i2").astype(np.float32)
+        scaled *= 32767.0 / 32768.0
     else:
-        clipped = np.clip(samples_f32, -1.0, 1.0)
-    clipped *= 32767.0
-    np.rint(clipped, out=clipped)
-    pcm16 = clipped.astype("<i2", order="C")
+        scaled = np.clip(samples_f32, -1.0, 1.0)
+        scaled *= 32767.0
+    np.rint(scaled, out=scaled)
+    pcm16 = scaled.astype("<i2", order="C")
     with wave.open(str(path), "wb") as wav_file:
         wav_file.setnchannels(1)
         wav_file.setsampwidth(2)
