@@ -32,6 +32,8 @@ The launch cell returns immediately; the child PID is **not** proof of readiness
 
 To distinguish a failed save from a failed activation, apply a harmless change in an isolated instance using Settings or [`settings apply`](cli.md#settings-and-runtime-state). Read the terminal result, saved value and effective state. Stop that instance, start a different process on the same state and compare. A preference that survives restart may still point to a provider that could not start. [Account controls](cli.md#credentials-authorization-and-consent) let you inspect sign-in separately from provider readiness.
 
+To check an incoming [OSC setting](vrchat-osc.md), configure Manual mode with two owned loopback ports. Listen on the app’s send port before startup. Echo the parameter’s initial value to the app’s receive port, then send the edit: a different value received during startup synchronization can be ignored. For example, with Korean as the primary language and Local CPU Auto selected, echo `PuriPuly_SelfSrcLang2=255`, then send `7` (English). Check `settings current` for the saved `en` and the UDP reply for `255` (inactive). This checks the app and wire, not a VRChat menu.
+
 For changes to a control itself, exercise it in the assembled client. For example, follow a distinctive Settings card through scrolling, a reversal and a tab switch. A restored visible anchor answers the navigation question; callback counts and frame timings explain cost, not what was visible. The [wheel investigation](https://github.com/kapitalismho/PuriPuly-heart/issues/563) has the matched-input measurement method.
 
 ## Speech recognition and translation
