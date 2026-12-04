@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import socket
+import sys
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -63,18 +64,113 @@ from puripuly_heart.domain.models import Transcript, Translation
 from tests.app.test_overlay_process_manager import FakeOverlayManagedProcess
 
 
-def isolated_settings(path):
+def isolated_settings(path, *, osc=None):
     settings = AppSettingsVNext()
     settings = replace(
         settings,
         intent=replace(
             settings.intent,
             secrets=SecretsIntent(backend="encrypted_file", encrypted_file_path="secrets.json"),
-            osc=replace(settings.intent.osc, connection_mode="off"),
+            osc=osc if osc is not None else replace(settings.intent.osc, connection_mode="off"),
             telemetry=replace(settings.intent.telemetry, enabled=False),
         ),
     )
     path.write_text(json.dumps(to_dict(settings)), encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows control instance lease")
+@pytest.mark.asyncio
+async def test_failed_shared_control_publication_holds_settings_until_osc_receiver_retires(
+    tmp_path, monkeypatch
+):
+    from puripuly_heart.app.services.osc.control_runtime import OscControlIntegrationOwner
+    from puripuly_heart.cli.host import HostedApplication
+    from puripuly_heart.cli.transport import request
+    from puripuly_heart.config.settings_vnext.schema import OscIntent
+    from puripuly_heart.core.control_instance import InstanceAlreadyRunning, acquire, discover
+
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    settings = tmp_path / "settings.json"
+    with (
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sink,
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reservation,
+    ):
+        sink.bind(("127.0.0.1", 0))
+        reservation.bind(("127.0.0.1", 0))
+        send_port = sink.getsockname()[1]
+        receive_port = reservation.getsockname()[1]
+        address = ("127.0.0.1", receive_port)
+        isolated_settings(
+            settings,
+            osc=OscIntent(
+                connection_mode="manual",
+                port=send_port,
+                send_port=send_port,
+                receive_port=receive_port,
+            ),
+        )
+        reservation.close()
+
+        draining = asyncio.Event()
+        release_receiver = asyncio.Event()
+        close_osc = OscControlIntegrationOwner.close
+
+        async def hold_receiver(owner):
+            draining.set()
+            await release_receiver.wait()
+            await close_osc(owner)
+
+        monkeypatch.setattr(OscControlIntegrationOwner, "close", hold_receiver)
+        with acquire(settings) as lease:
+            host = HostedApplication(compose_headless_application(settings), lease)
+            publish = lease.publish
+            failure = OSError("synthetic error after writing the discovery record")
+            reported = []
+
+            def interrupted_publish(**endpoint):
+                publish(**endpoint)
+                raise failure
+
+            monkeypatch.setattr(lease, "publish", interrupted_publish)
+            start = asyncio.create_task(host.start(report_failure=reported.append))
+            try:
+                await asyncio.wait_for(draining.wait(), timeout=5)
+                assert reported == [failure]
+                assert discover(settings) is None
+                assert not start.done()
+                with pytest.raises(InstanceAlreadyRunning):
+                    with acquire(settings):
+                        pass
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as contender:
+                    with pytest.raises(OSError):
+                        contender.bind(address)
+                release_receiver.set()
+                with pytest.raises(OSError) as caught:
+                    await asyncio.wait_for(start, timeout=5)
+                assert caught.value is failure
+            finally:
+                release_receiver.set()
+                await asyncio.gather(start, return_exceptions=True)
+                await host.close()
+
+        with acquire(settings) as replacement_lease:
+            replacement = HostedApplication(
+                compose_headless_application(settings), replacement_lease
+            )
+            try:
+                await replacement.start()
+                endpoint = discover(settings)
+                assert endpoint is not None
+                assert endpoint.instance_id != host.instance_id
+                status = await request(endpoint, "query", {"name": "app.status", "values": {}})
+                assert status["instance_id"] == replacement.instance_id
+                osc = await request(endpoint, "query", {"name": "osc.status", "values": {}})
+                assert osc["ports"] == [send_port, receive_port]
+            finally:
+                await replacement.close()
+        assert discover(settings) is None
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as contender:
+            contender.bind(address)
 
 
 class ObservedLock(asyncio.Lock):
