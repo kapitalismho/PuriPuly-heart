@@ -1,6 +1,6 @@
 # Route panel: direct original vs Peer recognition through VRChat (one PC)
 
-Investigation [#497](https://github.com/kapitalismho/PuriPuly-heart/issues/497), input to the deferred [#498](https://github.com/kapitalismho/PuriPuly-heart/issues/498). Follows the [owner policy](https://github.com/kapitalismho/PuriPuly-heart/issues/497#issuecomment-7214970163). This panel replaces the strict exact-word gates of the earlier [voice-delay smoke](voice_delay.md) and [segment panels](segment_original_panel_results.md) with one large capture, scored several ways. No app change, MT, P2P transport or paid call.
+Investigation [#497](https://github.com/kapitalismho/PuriPuly-heart/issues/497), input to [#498](https://github.com/kapitalismho/PuriPuly-heart/issues/498). Follows the [owner policy](https://github.com/kapitalismho/PuriPuly-heart/issues/497#issuecomment-7214970163). This panel replaces the strict exact-word gates of the earlier [voice-delay smoke](voice_delay.md) and [segment panels](segment_original_panel_results.md) with one large capture, scored several ways. No app change, MT, P2P transport or paid call.
 
 ## Question
 

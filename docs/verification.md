@@ -66,6 +66,10 @@ For **VRChat voice delay alone**, use the [two-profile measurement runbook](../b
 
 For **voice delay, endpoint timing and recognition accuracy together**, use the [route panel](../benchmarks/p2p/route_panel.md). It is one capture of public clips through the same two-profile setup, scored offline on both routes. Gemini Transcribe scoring uses the provider key from the local environment file.
 
+For **direct-connection reachability, relay paths, liveness timing and recovery**, use the [network lab](../benchmarks/p2p/netlab.md). It runs the pinned Hyperswarm stack in Linux network namespaces (WSL2 works) with simulated NATs and a private DHT. It does not cover real ISP NATs, the public DHT, Windows networking or VRChat.
+
+For **what two accounts' VRChat logs agree on** (instance ID, roster, own ID, join and leave timing), use the [two-account roster check](../benchmarks/p2p/decision.md#two-accounts-in-one-instance-result). Start `roster_check.py watch` before both `--profile` clients, then move the accounts; `status` checks each step and `analyse` writes the rows. It reads logs only: no Puri, network or third player.
+
 ## Captions and output
 
 **Inputs and observations:** Caption/output settings, CLI `overlay` and `osc` controls/status, [manual text](cli.md#manual-text), and the actual desktop overlay, SteamVR overlay, or VRChat chatbox. [Output ownership](architecture.md#output-and-context), [native interfaces](../native/overlay/README.md), and [OSC documentation](vrchat-osc.md) define destination boundaries.
