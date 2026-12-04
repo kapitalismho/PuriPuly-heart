@@ -459,9 +459,9 @@ async def test_soniox_terminal_cleanup_keeps_final_runs_equal_to_emitted_text() 
         json.dumps(
             {
                 "tokens": [
-                    {"text": ". ", "language": "ja", "is_final": True, "end_ms": 100},
+                    {"text": "\t. ", "language": "ja", "is_final": True, "end_ms": 100},
                     {"text": "あ", "language": "ja", "is_final": True, "end_ms": 110},
-                    {"text": "你", "language": "zh", "is_final": True, "end_ms": 120},
+                    {"text": "你  ", "language": "zh", "is_final": True, "end_ms": 120},
                     {"text": "<fin>", "is_final": True},
                 ]
             }
