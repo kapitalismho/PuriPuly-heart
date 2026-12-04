@@ -971,15 +971,13 @@ class ApplicationControlOwner:
 
         async with self._resource_lock:
             async with self._lock:
-                current = self.application.compatibility_settings()
-                if current is None:
+                previous = self.application.compatibility_settings()
+                if previous is None:
                     raise RuntimeError("settings not loaded")
                 if not is_current():
-                    return False, current, current
-                previous = copy.deepcopy(current)
-                updated = mutator(copy.deepcopy(current))
+                    return False, previous, previous
+                updated = mutator(copy.deepcopy(previous))
                 result = await self.application._settings.apply_settings(updated)
-                self._current_revision()
                 return result, previous, updated
 
     def capabilities(self) -> dict:
