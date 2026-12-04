@@ -111,7 +111,7 @@ async def _resumed(ws, last_request, *, token):
 
 @pytest.mark.asyncio
 async def test_missing_pong_during_audio_replays_only_pending_suffix_and_reuses_stream():
-    audio_written_on_original = asyncio.Event()
+    pending_audio_received = asyncio.Event()
     replayed = asyncio.Event()
     original_closed = asyncio.Event()
     original_close_codes = []
@@ -129,18 +129,17 @@ async def test_missing_pong_during_audio_replays_only_pending_suffix_and_reuses_
                     frame = await ws.recv()
                     if isinstance(frame, bytes):
                         sent_on_original.append(frame)
-                        if frame == b"unacknowledged-b":
-                            audio_written_on_original.set()
+                        if len(sent_on_original) == 3:
+                            pending_audio_received.set()
                         continue
                     ping = json.loads(frame)
+                    pong_id = ping["id"]
+                    if pending_audio_received.is_set():
+                        pong_id -= 1
+                    await ws.send(json.dumps({"type": "pong", "id": pong_id}))
                     if not acknowledged and sent_on_original == [b"accepted"]:
-                        await ws.send(json.dumps({"type": "pong", "id": ping["id"]}))
                         await _result(ws, 1, _token("first", 0, 60, "1"))
                         acknowledged = True
-                    elif not acknowledged:
-                        await ws.send(json.dumps({"type": "pong", "id": ping["id"]}))
-                    else:
-                        await ws.send(json.dumps({"type": "pong", "id": ping["id"] - 1}))
             except ConnectionClosed:
                 original_close_codes.append(ws.close_code)
                 original_closed.set()
@@ -168,9 +167,9 @@ async def test_missing_pong_during_audio_replays_only_pending_suffix_and_reuses_
             await _send_audio(session, request, b"accepted", 1)
             first = await _next(session)
             assert first.text == "first"
-            await _send_audio(session, request, b"unacknowledged-a", 2)
-            await _send_audio(session, request, b"unacknowledged-b", 3)
-            await asyncio.wait_for(audio_written_on_original.wait(), timeout=1)
+            for payload in (b"unacknowledged-a", b"unacknowledged-b"):
+                await session.send_audio(payload)
+            await asyncio.wait_for(pending_audio_received.wait(), timeout=1)
             await asyncio.wait_for(replayed.wait(), timeout=2)
             await asyncio.wait_for(original_closed.wait(), timeout=1)
             await _seal(session, request)
