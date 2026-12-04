@@ -12,6 +12,7 @@ from puripuly_heart.core import network_clients
 from puripuly_heart.core.llm.latency import current_attempt
 from puripuly_heart.core.observability import ProviderObservationPort
 from puripuly_heart.domain.models import Translation
+from puripuly_heart.providers.llm.chat_completions import decode_chat_completion_text
 from puripuly_heart.providers.llm.error_details import LLMResponseError
 from puripuly_heart.providers.llm.messages import build_translation_user_message
 
@@ -40,42 +41,6 @@ def _build_user_message(
     return build_translation_user_message(
         text=text, context=context, scene_participant_count=scene_participant_count
     )
-
-
-def _extract_message_content(content: object) -> str:
-    if isinstance(content, str):
-        result = content.strip()
-        if result:
-            return result
-        raise LLMResponseError(
-            "DeepSeek response contained empty message content", provider="deepseek"
-        )
-
-    if isinstance(content, list):
-        parts: list[str] = []
-        for item in content:
-            if isinstance(item, dict):
-                text = item.get("text")
-                if isinstance(text, str) and text.strip():
-                    parts.append(text.strip())
-        if parts:
-            return "\n".join(parts)
-
-    raise LLMResponseError("DeepSeek response did not contain message content", provider="deepseek")
-
-
-def _has_length_finish_reason(data: object) -> bool:
-    if not isinstance(data, dict):
-        return False
-
-    choices = data.get("choices")
-    if not isinstance(choices, list):
-        return False
-
-    for choice in choices:
-        if isinstance(choice, dict) and choice.get("finish_reason") == "length":
-            return True
-    return False
 
 
 class DeepSeekClient(Protocol):
@@ -285,22 +250,14 @@ class HttpxDeepSeekClient:
             raise LLMResponseError("DeepSeek response was not an object", provider="deepseek")
         if observation is not None:
             observation.record_openai_response(data)
-        choices = data.get("choices", [])
-        if not isinstance(choices, list) or not choices:
-            raise LLMResponseError("DeepSeek response did not contain choices", provider="deepseek")
-        if _has_length_finish_reason(data):
-            raise LLMResponseError(
-                "DeepSeek response was truncated by max_tokens limit", provider="deepseek"
-            )
-
-        if not isinstance(choices[0], dict):
-            raise LLMResponseError("DeepSeek response choice was malformed", provider="deepseek")
-        message = choices[0].get("message", {})
-        if not isinstance(message, dict):
-            raise LLMResponseError("DeepSeek response message was malformed", provider="deepseek")
-        result = _extract_message_content(message.get("content"))
-
-        return result
+        return decode_chat_completion_text(
+            data,
+            provider="deepseek",
+            label="DeepSeek",
+            length_limit="max_tokens",
+            malformed_choice="choice was malformed",
+            malformed_message="message was malformed",
+        )
 
     async def close(self) -> None:
         async with self._client_lock:
