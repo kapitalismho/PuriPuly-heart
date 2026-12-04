@@ -698,6 +698,124 @@ def test_real_setup_does_not_rename_a_foreign_backup(tmp_path, compiler, intrusi
 
 
 @WINDOWS
+def test_real_setup_preserves_a_conflicting_receipt(tmp_path, compiler):
+    with _sources(tmp_path / "sources") as (url, _):
+        manifests = _synthetic_manifests(tmp_path / "sources", url)
+        manifest = next(m for m in manifests if m.model_id == GIGAAM_MODEL_ID)
+        probe = _compile(tmp_path / "setup", compiler, manifests)
+        assert _run(probe, "/provision=1")["success"] is True
+        model = probe["profile"] / "models" / manifest.install_dirname
+        backup = model.with_name(model.name + ".backup")
+        for location in ("install", "backup"):
+            target = model.rename(backup) if location == "backup" else model
+            target_id = target.stat().st_ino
+            receipt = target / manifest.installed_manifest_filename
+            identity = json.loads(receipt.read_bytes())
+            weight = target / manifest.files[0].relative_path
+            pinned = weight.read_bytes()
+
+            for key in ("model_id", "engine", "install_dirname"):
+                foreign = json.dumps(identity | {key: "foreign-identity"}).encode("utf-8")
+                receipt.write_bytes(foreign)
+                assert _run(probe, "/provision=1")["success"] is False, (location, key)
+                assert target.stat().st_ino == target_id
+                assert receipt.read_bytes() == foreign
+                assert weight.read_bytes() == pinned
+                assert not (model if target == backup else backup).exists()
+
+            stale = identity | {"selected_revision": "c" * 40}
+            receipt.write_text(json.dumps(stale), encoding="utf-8")
+            weight.write_bytes(b"x" * len(pinned))
+            assert _run(probe, "/provision=1")["success"] is True, location
+            installed = validate_local_stt_install(model, manifest=manifest)
+            assert installed.selected_source == "huggingface"
+            assert not backup.exists()
+            assert not list(model.parent.glob("*.staging-*"))
+
+
+@WINDOWS
+def test_real_setup_preserves_receipt_when_parser_cannot_determine_ownership(tmp_path, compiler):
+    with _sources(tmp_path / "sources") as (url, _):
+        manifests = _synthetic_manifests(tmp_path / "sources", url)
+        manifest = next(m for m in manifests if m.model_id == GIGAAM_MODEL_ID)
+        probe = _compile(tmp_path / "setup", compiler, manifests)
+        assert _run(probe, "/provision=1")["success"] is True
+        model = probe["profile"] / "models" / manifest.install_dirname
+        receipt = model / manifest.installed_manifest_filename
+        deep = b'{"extra":' + b"[" * 1100 + b"0" + b"]" * 1100 + b"}"
+        receipt.write_bytes(deep)
+        assert _run(probe, "/provision=1")["success"] is False
+        assert receipt.read_bytes() == deep
+
+        receipt.write_bytes(b"{incomplete")
+        assert _run(probe, "/provision=1")["success"] is True
+        assert validate_local_stt_install(model, manifest=manifest).selected_source == "huggingface"
+
+
+@WINDOWS
+def test_real_setup_retries_after_interrupted_backup_cleanup(tmp_path, compiler):
+    def set_acl(path, *arguments):
+        subprocess.run(["icacls", str(path), *arguments], capture_output=True, check=True)
+
+    with _sources(tmp_path / "sources") as (url, _):
+        manifests = _synthetic_manifests(tmp_path / "sources", url)
+        manifest = next(m for m in manifests if m.model_id == GIGAAM_MODEL_ID)
+        probe = _compile(tmp_path / "setup", compiler, manifests)
+        assert _run(probe, "/provision=1")["success"] is True
+        root = probe["profile"] / "models"
+        model = root / manifest.install_dirname
+        backup = model.with_name(model.name + ".backup")
+        receipt_name = manifest.installed_manifest_filename
+        weight_path = manifest.files[0].relative_path
+        old_id = model.stat().st_ino
+        damaged = b"x" * manifest.files[0].size_bytes
+        (model / weight_path).write_bytes(damaged)
+        (model / weight_path).chmod(0o444)
+        try:
+            set_acl(model / weight_path, "/deny", "*S-1-1-0:(WA)")
+            assert _run(probe, "/provision=1", "/TASKS=redownloadasr")["success"] is False
+            installed = validate_local_stt_install(model, manifest=manifest)
+            assert installed.selected_source == "huggingface"
+            assert not backup.exists()
+            (residue,) = root.glob(f"{model.name}.staging-*")
+            assert re.fullmatch(r"\.staging-is-[0-9A-Z]{10}", residue.name[len(model.name) :])
+            assert residue.stat().st_ino == old_id
+            assert (residue / weight_path).is_file()
+            assert not (residue / receipt_name).exists()
+
+            outside = tmp_path / "outside"
+            outside.mkdir()
+            subprocess.run(
+                ["cmd.exe", "/d", "/c", "mklink", "/J", str(backup), str(outside)],
+                capture_output=True,
+                check=True,
+            )
+            try:
+                assert _run(probe, "/provision=1", "/TASKS=redownloadasr")["success"] is False
+                assert backup.is_junction()
+                assert not list(outside.iterdir())
+            finally:
+                if backup.is_junction():
+                    backup.rmdir()
+
+            backup.mkdir()
+            assert _run(probe, "/provision=1", "/TASKS=redownloadasr")["success"] is True
+            installed = validate_local_stt_install(model, manifest=manifest)
+            assert installed.selected_source == "huggingface"
+            assert not backup.exists()
+            assert residue.stat().st_ino == old_id
+        finally:
+            for path in (model, backup, *root.glob(f"{model.name}.staging-*")):
+                if not path.exists() or path.stat().st_ino != old_id:
+                    continue
+                weight = path / weight_path
+                if weight.is_file():
+                    set_acl(weight, "/remove:d", "*S-1-1-0")
+                    weight.chmod(0o666)
+        assert (residue / weight_path).read_bytes() == damaged
+
+
+@WINDOWS
 def test_full_setup_compiles_current_model_include_and_emits_canonical_product_metadata(
     tmp_path, compiler
 ):

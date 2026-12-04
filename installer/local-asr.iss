@@ -3,6 +3,7 @@ type
     Attributes, CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh,
       VolumeSerial, SizeHigh, SizeLow, LinkCount, IndexHigh, IndexLow: DWORD;
   end;
+  TAsrReceiptOwnership = (AsrReceiptUnknown, AsrReceiptUnproven, AsrReceiptOwned, AsrReceiptForeign);
 
 var
   DownloadPage: TDownloadWizardPage;
@@ -18,6 +19,7 @@ var
 
 const
   LocalSttDiskSpaceMargin = 67108864;
+  AsrReceiptInput = 'PURIPULY_SETUP_ASR_RECEIPT_INPUT';
 
 #include LocalASRModelsInclude
 function AsrCreateFile(Name: String; Access, Sharing: DWORD; Security: NativeUInt;
@@ -33,6 +35,8 @@ function AsrGetFileAttributes(Name: String): DWORD;
   external 'GetFileAttributesW@kernel32.dll stdcall';
 function AsrGetFileInformation(Handle: THandle; var Info: TAsrFileInformation): Boolean;
   external 'GetFileInformationByHandle@kernel32.dll stdcall';
+function AsrSetEnvironmentVariable(Name, Value: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
 function AsrPathIsPlain(Path: String): Boolean;
 var
@@ -242,6 +246,60 @@ begin
     (Trim(Normalized) = Trim(AsrInstalledManifest(ModelIndex, 'hf_mirror')));
 end;
 
+function InspectAsrReceiptOwnership(BaseDir: String; ModelIndex: Integer): TAsrReceiptOwnership;
+var
+  ReceiptPath: String;
+  PreviousInput: String;
+  Script: String;
+  ResultCode: Integer;
+begin
+  Result := AsrReceiptUnknown;
+  ReceiptPath := AddBackslash(BaseDir) + 'installed-manifest.json';
+  if AsrGetFileAttributes(ReceiptPath) = $FFFFFFFF then begin
+    if DLLGetLastError = 2 then Result := AsrReceiptUnproven;
+    exit;
+  end;
+  if not AsrPathIsPlain(ReceiptPath) or not AsrFileIsPlain(ReceiptPath) then exit;
+  if AsrInstalledIdentityMatches(BaseDir, ModelIndex) then begin
+    Result := AsrReceiptOwned;
+    exit;
+  end;
+  Script :=
+    '$ErrorActionPreference=''Stop'';' +
+    '$p,$expected=$env:' + AsrReceiptInput + ' -split [char]10,2;' +
+    '$json=[Windows.Data.Json.JsonValue,Windows.Data.Json,ContentType=WindowsRuntime];' +
+    '$status=[Windows.Data.Json.JsonError,Windows.Data.Json,ContentType=WindowsRuntime];' +
+    '$bytes=[IO.File]::ReadAllBytes($p);' +
+    'try {$text=[Text.UTF8Encoding]::new($false,$true).GetString($bytes)}' +
+    'catch [Text.DecoderFallbackException] {exit 23};' +
+    'if ($text.StartsWith([string][char]0xfeff,[StringComparison]::Ordinal)) {$text=$text.Substring(1)};' +
+    'try {$value=$json::Parse($text)} catch {' +
+    'if ($status::GetJsonStatus($_.Exception.InnerException.HResult) -eq ''InvalidJsonString'') {exit 23};throw};' +
+    'if ($value.ValueType -ne ''Object'') {exit 23};' +
+    '$found=$value.GetObject();$wanted=$json::Parse($expected).GetObject();$same=$true;' +
+    'foreach ($key in @(''model_id'',''engine'',''install_dirname'')) {' +
+    '$field=$found.GetNamedValue($key,$null);' +
+    'if (($null -eq $field) -or ($field.ValueType -ne ''String'')) {$same=$false;continue};' +
+    '$identity=$field.GetString();if ($identity.Length -eq 0) {$same=$false;continue};' +
+    'if (![string]::Equals($identity,$wanted.GetNamedString($key),[StringComparison]::Ordinal)) {exit 24}' +
+    '};if ($same) {exit 20};exit 23';
+  PreviousInput := GetEnv(AsrReceiptInput);
+  if not AsrSetEnvironmentVariable(AsrReceiptInput, ReceiptPath + #10 +
+    AsrInstalledManifest(ModelIndex, 'huggingface')) then exit;
+  try
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -Command "' + Script + '"', '',
+      SW_HIDE, ewWaitUntilTerminated, ResultCode) then exit;
+  finally
+    AsrSetEnvironmentVariable(AsrReceiptInput, PreviousInput);
+  end;
+  case ResultCode of
+    20: Result := AsrReceiptOwned;
+    23: Result := AsrReceiptUnproven;
+    24: Result := AsrReceiptForeign;
+  end;
+end;
+
 function ValidateAsrModelPayload(BaseDir: String; ModelIndex: Integer; VerifyHashes: Boolean): Boolean;
 var
   FileIndex: Integer;
@@ -321,10 +379,12 @@ begin
     Log('Local STT model directory contains protected entries or could not be inspected: ' + BaseDir);
     exit;
   end;
-  if AsrInstalledIdentityMatches(BaseDir, ModelIndex) then
-    Result := True
-  else
-    Result := ValidateAsrModelPayload(BaseDir, ModelIndex, True);
+  case InspectAsrReceiptOwnership(BaseDir, ModelIndex) of
+    AsrReceiptOwned: Result := True;
+    AsrReceiptUnproven: Result := ValidateAsrModelPayload(BaseDir, ModelIndex, True);
+    AsrReceiptForeign: Log('Local STT receipt belongs to a different model: ' + BaseDir);
+    AsrReceiptUnknown: Log('Local STT receipt could not be verified: ' + BaseDir);
+  end;
   if not Result then Log('Local STT model ownership could not be verified: ' + BaseDir);
 end;
 
@@ -337,6 +397,23 @@ begin
   end;
   if not AsrOwnedEntries(Path, '', ModelIndex) then exit;
   Result := DelTree(Path, True, True, True);
+end;
+
+function NewAsrResiduePath(InstallDir: String): String;
+begin
+  Result := InstallDir + '.staging-' +
+    ExtractFileName(GenerateUniqueName(ExtractFileDir(InstallDir), ''));
+end;
+
+function DiscardAsrBackup(BackupDir, InstallDir: String; ModelIndex: Integer): Boolean;
+var
+  ResidueDir: String;
+begin
+  Result := False;
+  ResidueDir := NewAsrResiduePath(InstallDir);
+  if FileOrDirExists(ResidueDir) or not AsrPathIsPlain(ResidueDir) then exit;
+  if not RenameFile(BackupDir, ResidueDir) then exit;
+  Result := RemoveAsrOwnedDirectory(ResidueDir, ModelIndex);
 end;
 
 function PromoteLocalSttInstallTo(StagingDir, InstallDir: String; ModelIndex: Integer): Boolean;
@@ -353,10 +430,12 @@ begin
   if HasInstall then
     if not AsrCanReplaceInstall(InstallDir, ModelIndex) then exit;
   HasBackup := DirExists(BackupDir);
+  if HasBackup then
+    if RemoveDir(BackupDir) then HasBackup := False;
   if HasBackup then begin
     if not AsrCanReplaceInstall(BackupDir, ModelIndex) then exit;
     if HasInstall then
-      if not RemoveAsrOwnedDirectory(BackupDir, ModelIndex) then exit;
+      if not DiscardAsrBackup(BackupDir, InstallDir, ModelIndex) then exit;
   end;
   if HasInstall then begin
     if not RenameFile(InstallDir, BackupDir) then exit;
@@ -366,7 +445,7 @@ begin
   if not Result then Log('Local STT model promotion failed: ' + InstallDir);
   if not HasBackup then exit;
   if Result then begin
-    if not RemoveAsrOwnedDirectory(BackupDir, ModelIndex) then begin
+    if not DiscardAsrBackup(BackupDir, InstallDir, ModelIndex) then begin
       Log('Local STT model promoted; backup deletion remains pending.');
       Result := False;
     end;
@@ -385,8 +464,7 @@ var
 begin
   Result := False;
   SourceFailed := False;
-  StagingDir := GetAsrModelInstallDir(ModelIndex) + '.staging-' +
-    ExtractFileName(GenerateUniqueName(ExtractFileDir(GetAsrModelInstallDir(ModelIndex)), ''));
+  StagingDir := NewAsrResiduePath(GetAsrModelInstallDir(ModelIndex));
   if DirExists(StagingDir) or FileExists(StagingDir) or not AsrPathIsPlain(StagingDir) then exit;
   try
     if not ForceDirectories(StagingDir) then exit;
