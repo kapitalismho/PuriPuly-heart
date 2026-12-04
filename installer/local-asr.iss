@@ -172,7 +172,7 @@ begin
   end;
 end;
 
-function DownloadLocalSttFile(Url: String; BaseName: String; ExpectedSize: Int64; DisplayName: String): Boolean;
+function DownloadLocalSttFile(Url, BaseName, ExpectedSha256: String; ExpectedSize: Int64; DisplayName: String): Boolean;
 begin
   Result := False;
   if DownloadPage.AbortedByUser then begin
@@ -182,7 +182,7 @@ begin
   LocalSttCurrentFileExpectedBytes := ExpectedSize;
   LocalSttCurrentFileLabel := DisplayName;
   try
-    DownloadTemporaryFile(Url, BaseName, '', @DownloadLocalSttProgress);
+    DownloadTemporaryFile(Url, BaseName, ExpectedSha256, @DownloadLocalSttProgress);
   except
     if LocalSttProgressFailed then begin
       RaiseException(GetExceptionMessage);
@@ -325,7 +325,7 @@ begin
       else
         Url := AsrPrimaryUrl(ModelIndex, FileIndex);
       TemporaryName := 'asr-' + IntToStr(ModelIndex) + '-' + IntToStr(FileIndex) + '.download';
-      if not DownloadLocalSttFile(Url, TemporaryName,
+      if not DownloadLocalSttFile(Url, TemporaryName, AsrFileSha256(ModelIndex, FileIndex),
         AsrFileSize(ModelIndex, FileIndex), AsrModelId(ModelIndex)) then begin
         SourceFailed := not DownloadPage.AbortedByUser;
         exit;

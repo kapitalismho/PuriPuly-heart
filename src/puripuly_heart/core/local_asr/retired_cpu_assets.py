@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +10,14 @@ from pathlib import Path
 from .local_stt_assets import default_local_stt_model_root
 from .local_stt_runtime_installer import LocalSTTProvisioningLease
 
+_GIGAAM_V3_MODEL_ID = "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu"
 _RETIRED_PAYLOADS = {
+    _GIGAAM_V3_MODEL_ID: {
+        "gigaam-v3-e2e-ctc-Q8_0.gguf": (
+            272151136,
+            "9ccce4750dc813a493d96ca15ee251712bedec15ac9a02fa3d2bd732f08ae5eb",
+        ),
+    },
     "orukeet-q8-0-transcribe-cpu": {
         "transcribe-cpp/orukeet-Q8_0.gguf": (
             739508608,
@@ -60,6 +68,7 @@ _RETIRED_PAYLOADS = {
 }
 RETIRED_CPU_ASR_MODEL_IDS = frozenset(_RETIRED_PAYLOADS)
 _RETIRED_ENGINES = {
+    _GIGAAM_V3_MODEL_ID: "transcribe.cpp-cpu",
     "orukeet-q8-0-transcribe-cpu": "transcribe.cpp-cpu",
     "qwen3-asr-0.6b-int8-sherpa": "sherpa-onnx",
     "parakeet-tdt-0.6b-v3-int8-sherpa": "sherpa-onnx",
@@ -96,13 +105,20 @@ def _candidate_model_id(name: str) -> str | None:
         if name in {model_id, f"{model_id}.backup"}:
             return model_id
         if name in {
-            f"{model_id}.staging-{source}" for source in _RETIRED_SETUP_STAGING_SOURCES[model_id]
+            f"{model_id}.staging-{source}"
+            for source in _RETIRED_SETUP_STAGING_SOURCES.get(model_id, ())
         }:
             return model_id
         for suffix in (".staging-", ".deleting-"):
             if name.startswith(f"{model_id}{suffix}"):
                 token = name[len(model_id) + len(suffix) :]
                 if len(token) == 32 and all(char in "0123456789abcdef" for char in token):
+                    return model_id
+                if (
+                    model_id == _GIGAAM_V3_MODEL_ID
+                    and suffix == ".staging-"
+                    and re.fullmatch(r"is-[0-9A-Z]{10}", token)
+                ):
                     return model_id
     return None
 

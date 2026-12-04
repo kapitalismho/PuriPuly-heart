@@ -19,6 +19,7 @@ import pytest
 
 from puripuly_heart.config.settings_vnext.schema import VNEXT_SETTINGS_SCHEMA_VERSION
 from puripuly_heart.core.local_asr.local_stt_assets import (
+    GIGAAM_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
     LocalSTTAssetSource,
     load_local_stt_asset_manifest,
@@ -476,17 +477,41 @@ $logText = Get-Content -LiteralPath $LogPath -Raw
 
 @WINDOWS
 @pytest.mark.parametrize("language", ["english", "chinesesimplified"])
-def test_real_setup_downloads_promotes_and_preserves_valid_install_on_size_failure(
+def test_real_setup_downloads_pinned_assets_and_preserves_valid_install_on_failure(
     tmp_path, compiler, language
 ):
     source = tmp_path / "sources"
     with _sources(source) as (url, state):
         manifests = _synthetic_manifests(source, url)
         probe = _compile(tmp_path / "setup", compiler, manifests, language)
+        root = probe["profile"] / "models"
+        if language == "chinesesimplified":
+            old_id = "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu"
+            retired = root / old_id
+            retired.mkdir(parents=True)
+            (retired / "installed-manifest.json").write_text(
+                json.dumps(
+                    {
+                        "manifest_version": 1,
+                        "model_id": old_id,
+                        "engine": "transcribe.cpp-cpu",
+                        "install_dirname": old_id,
+                        "selected_source": "huggingface",
+                        "selected_revision": "59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (retired / "gigaam-v3-e2e-ctc-Q8_0.gguf").write_bytes(b"installed v3 model")
+            state["primary"] = state["mirror"] = "corrupt"
+            assert _run(probe, "/provision=1")["success"] is False
+            assert not (root / GIGAAM_MODEL_ID).exists()
+            assert not list(root.glob("*.staging-*"))
+            state["requests"].clear()
+            state["mirror"] = "good"
         state["primary"] = "missing"
         first = _run(probe, "/provision=1")
         assert first["success"] is True
-        root = probe["profile"] / "models"
         by_id = {manifest.model_id: manifest for manifest in manifests}
         ready = inspect_required_cpu_model_installs(root, manifests=by_id)
         assert ready.cpu_auto_available
@@ -514,11 +539,8 @@ def test_real_setup_downloads_promotes_and_preserves_valid_install_on_size_failu
         assert not list(root.glob("*.backup"))
         assert not list(root.glob("*.staging-*"))
         state["primary"] = state["mirror"] = "corrupt"
-        assert _run(probe, "/provision=1", "/TASKS=redownloadasr")["success"] is True
-        for manifest in manifests:
-            for asset in manifest.files:
-                installed = root / manifest.install_dirname / asset.relative_path
-                assert installed.read_bytes() == b"x" * asset.size_bytes
+        assert _run(probe, "/provision=1", "/TASKS=redownloadasr")["success"] is False
+        assert all(path.read_bytes() == payload for path, payload in originals.items())
         before_reuse = len(state["requests"])
         assert _run(probe, "/provision=1")["success"] is True
         assert len(state["requests"]) == before_reuse

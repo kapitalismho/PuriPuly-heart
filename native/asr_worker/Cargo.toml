@@ -19,7 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
-transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev = "af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982", default-features = false, features = ["vulkan", "dynamic-backends"] }
+transcribe-cpp = { git = "https://github.com/handy-computer/transcribe.cpp", rev = "009bcf1ce218f8fd5be88ee255ce456bce246610", default-features = false, features = ["vulkan", "dynamic-backends"] }
 
 [dev-dependencies]
 tempfile = "3"

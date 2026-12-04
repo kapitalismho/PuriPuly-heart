@@ -146,7 +146,7 @@ def test_native_child_consumes_production_bundle_resources_without_installed_wri
         "data/THIRD_PARTY_NOTICES.txt",
         "data/licenses/PYTHON-3.14.10-LICENSE.txt",
         "data/models/granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu.manifest.json",
-        "data/models/gigaam-v3-e2e-ctc-q8-0-transcribe-cpu.manifest.json",
+        "data/models/gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.manifest.json",
         "data/diagnostics/eung.wav",
     )
     prompt_paths = (
@@ -208,7 +208,10 @@ resources = [
     layout.package_resource("data", "licenses", "PYTHON-3.14.10-LICENSE.txt"),
     layout.package_resource("data", "diagnostics", "eung.wav"),
 ]
-manifest = local_stt_assets.load_local_stt_asset_manifest()
+manifests = [
+    local_stt_assets.load_local_stt_asset_manifest(model_id)
+    for model_id in (local_stt_assets.GRANITE_MODEL_ID, local_stt_assets.GIGAAM_MODEL_ID)
+]
 with wave.open(str(resources[-1]), "rb") as speech:
     speech_format = [speech.getnchannels(), speech.getsampwidth(), speech.getframerate(), speech.getnframes()]
 resources.extend(layout.package_resource(path) for path in prompt_paths)
@@ -225,7 +228,7 @@ print(json.dumps({
     ],
     "prompt": prompt,
     "font_url": fonts.font_asset_path(fonts.FONT_FAMILY_NOTO_SANS_CJK_JP),
-    "manifest_id": manifest.model_id,
+    "manifest_ids": [manifest.model_id for manifest in manifests],
     "locales": i18n.available_locales(),
     "title": i18n.t("app.title"),
     "speech_format": speech_format,
@@ -267,10 +270,10 @@ print(json.dumps({
     assert "## Examples" not in result["prompt"]
     assert result["speech_format"] == [1, 2, 22050, 26336]
     assert result["font_url"] == "/fonts/NotoSansCJK-Medium.ttc"
-    assert (
-        result["manifest_id"]
-        == json.loads((SOURCE_ROOT / resource_paths[4]).read_text(encoding="utf-8"))["model_id"]
-    )
+    assert result["manifest_ids"] == [
+        json.loads((SOURCE_ROOT / relative).read_text(encoding="utf-8"))["model_id"]
+        for relative in resource_paths[4:6]
+    ]
     assert sorted(result["locales"]) == sorted(
         path.stem for path in (SOURCE_ROOT / "data/i18n").glob("*.json")
     )

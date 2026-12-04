@@ -1280,7 +1280,7 @@ async def test_ensure_local_stt_installed_redownloads_structurally_valid_but_che
     model_root = temp_dir / "appdata" / "models"
     install_dir = model_root / manifest.install_dirname
     install_dir.mkdir(parents=True)
-    (install_dir / "model.int8.onnx").write_bytes(b"corrupt-existing-model")
+    (install_dir / "model.int8.onnx").write_bytes(b"x" * len(model_bytes))
     (install_dir / "tokenizer").mkdir()
     (install_dir / "tokenizer" / "tokens.txt").write_bytes(token_bytes)
     _write_manifest_file(

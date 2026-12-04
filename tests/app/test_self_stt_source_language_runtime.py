@@ -285,7 +285,7 @@ def test_cloud_source_language_is_owned_by_self_provider_identity(
     (
         (STTProviderName.LOCAL_GRANITE, "en", "en-US"),
         (STTProviderName.LOCAL_GRANITE, "en", "ja"),
-        (STTProviderName.LOCAL_GIGAAM, "ru", "ru-RU"),
+        (STTProviderName.LOCAL_GIGAAM, "ru", "en-US"),
         (STTProviderName.LOCAL_FUN_ASR_NANO, "zh-CN", "zh-TW"),
         (STTProviderName.LOCAL_FUN_ASR_MLT_NANO, "ko", "ko-KR"),
         (STTProviderName.LOCAL_QWEN_GPU, "ko", "ja"),
@@ -315,13 +315,17 @@ def test_local_cpu_auto_model_identity_changes_with_source_language() -> None:
     assert build_self_stt_provider_signature(english) != build_self_stt_provider_signature(japanese)
 
 
-@pytest.mark.parametrize("channel", ["self", "peer"])
+@pytest.mark.parametrize(
+    ("channel", "peer_source_mode"),
+    [("self", "manual"), ("peer", "manual"), ("peer", "auto")],
+)
 @pytest.mark.parametrize(
     ("provider", "language", "model_id", "language_hint"),
     [
         (STTProviderName.LOCAL_GRANITE, "en", GRANITE_MODEL_ID, None),
         (STTProviderName.LOCAL_GRANITE, "ja", GRANITE_MODEL_ID, None),
-        (STTProviderName.LOCAL_GIGAAM, "ru", GIGAAM_MODEL_ID, None),
+        (STTProviderName.LOCAL_GIGAAM, "ru-RU", GIGAAM_MODEL_ID, None),
+        (STTProviderName.LOCAL_GIGAAM, "en-US", GIGAAM_MODEL_ID, None),
         (STTProviderName.LOCAL_CPU_AUTO, "en", GRANITE_MODEL_ID, None),
         (STTProviderName.LOCAL_CPU_AUTO, "ru", GIGAAM_MODEL_ID, None),
         (STTProviderName.LOCAL_CPU_AUTO, "ja", PARAKEET_JAPANESE_MODEL_ID, "ja"),
@@ -331,6 +335,7 @@ def test_local_cpu_auto_model_identity_changes_with_source_language() -> None:
 )
 def test_channel_local_model_configuration_preserves_language_and_native_conditioning(
     channel: str,
+    peer_source_mode: Literal["manual", "auto"],
     provider: STTProviderName,
     language: str,
     model_id: str,
@@ -344,7 +349,7 @@ def test_channel_local_model_configuration_preserves_language_and_native_conditi
             peer_stt=replace(settings.intent.peer_stt, provider=provider.value),
             languages=replace(
                 settings.intent.languages,
-                peer_source_mode="manual",
+                peer_source_mode=peer_source_mode,
                 peer_source_language=language,
             ),
         ),
@@ -648,7 +653,7 @@ async def test_running_cloud_source_language_change_handoffs_new_backend() -> No
     [
         (STTProviderName.LOCAL_QWEN_GPU, "ko", "ja", "ja"),
         (STTProviderName.LOCAL_GRANITE, "en", "ja", None),
-        (STTProviderName.LOCAL_GIGAAM, "ru", "ru-RU", None),
+        (STTProviderName.LOCAL_GIGAAM, "ru", "en-US", None),
     ],
 )
 async def test_running_local_source_language_change_handoffs_scoped_backend(
