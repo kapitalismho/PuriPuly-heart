@@ -69,6 +69,21 @@ def positive_int(value: str) -> int:
     return number
 
 
+def add_scenario_selection(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--case",
+        action="append",
+        dest="cases",
+        metavar="ID",
+        help="Include an individual scenario by ID. Repeat to add more cases.",
+    )
+    command.add_argument(
+        "--selection",
+        choices=sorted(SELECTIONS),
+        help="Include a named group of scenarios. Combine with --case; overlaps count once.",
+    )
+
+
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(
         description="Issue #332 bounded synthetic Agent Chat simulator. No GUI or microphone. Controlled smoke is never live evaluation evidence."
@@ -77,8 +92,7 @@ def parser() -> argparse.ArgumentParser:
     run = commands.add_parser(
         "run", help=f"Default: all {len(SCENARIOS)} cases, exactly 3 logical runs each"
     )
-    run.add_argument("--case", action="append", dest="cases")
-    run.add_argument("--selection", choices=sorted(SELECTIONS))
+    add_scenario_selection(run)
     run.add_argument("--split", choices=["development", "heldout"])
     run.add_argument("--context-mode", choices=["selected", "full"], default="selected")
     run.add_argument("--relay", default=os.environ.get("PURIPULY_SIMULATOR_RELAY"))
@@ -132,10 +146,13 @@ def parser() -> argparse.ArgumentParser:
     smoke = commands.add_parser(
         "smoke",
         help="No-network controlled responses through actual owner/adapters/HTTP transport; not live passes",
+        description=(
+            "By default, --case and --selection choose the offline scenarios. With --relay, "
+            "only the fixed recognition-capture-off wiring check runs, regardless of selection."
+        ),
     )
     smoke.add_argument("--output", default="agent-chat-simulator-smoke.json")
-    smoke.add_argument("--case", action="append", dest="cases")
-    smoke.add_argument("--selection", choices=sorted(SELECTIONS))
+    add_scenario_selection(smoke)
     smoke.add_argument("--context-mode", choices=["selected", "full"], default="selected")
     smoke.add_argument(
         "--relay",
