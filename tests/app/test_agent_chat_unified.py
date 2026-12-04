@@ -7,13 +7,15 @@ import pytest
 
 from puripuly_heart.app.services.agent_chat.context import AgentActivity, collect_agent_context
 from puripuly_heart.app.services.agent_chat.conversation import AgentConversation
-from puripuly_heart.app.services.agent_chat.execution import validate_app_request
+from puripuly_heart.app.services.agent_chat.execution import validate, validate_app_request
 from puripuly_heart.app.services.agent_chat.modules import model_context
 from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
+from puripuly_heart.core.lifecycle import LifecycleScope
 from tests.app.test_agent_chat import Records, Responses, answer
 from tests.app.test_agent_chat_control_execution import ExecutionControl, tools_for
 from tests.app.test_agent_chat_tools import catalog as catalog
 from tests.app.test_diagnostic_consumers import PRIVATE, HistorySink, failure
+from tests.core.test_lifecycle_scope import RecordingDiagnosticsSink
 
 
 def call(identity, family, action, **arguments):
@@ -168,6 +170,75 @@ async def test_failed_read_blocks_later_action_and_recovers_on_next_turn(catalog
         assert len(transport.requests) == 4
     finally:
         await asyncio.wait_for(owner.close(), 3)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("topic", "prior_reads"), [("diagnostics", 0), ("operation", 1)])
+async def test_mixed_batch_preflights_only_the_leading_context_reads(
+    catalog, monkeypatch, topic, prior_reads
+):
+    reads = []
+
+    class TrackedControl(ExecutionControl):
+        async def query(self, name, arguments):
+            if name == "overlay.status" and owner.snapshot.phase == "working":
+                reads.append(name)
+            return await super().query(name, arguments)
+
+    def validate_tool(arguments, schema):
+        if arguments.get("operation_id") == "synthetic-validator-failure":
+            raise OverflowError("synthetic validation failure")
+        validate(arguments, schema)
+
+    monkeypatch.setattr("puripuly_heart.app.services.agent_chat.owner.validate", validate_tool)
+    sink = RecordingDiagnosticsSink()
+    monkeypatch.setattr(
+        "puripuly_heart.app.services.agent_chat.owner.LifecycleScope",
+        lambda name: LifecycleScope(name, diagnostics_sink=sink),
+    )
+    control = TrackedControl(catalog)
+    control.query_values["overlay.status"] = {"output": {"lifecycle": "off"}}
+    transport = Responses(
+        batch(
+            call("before", "read_app", "output"),
+            call("validation", "read_app", topic, operation_id="synthetic-validator-failure"),
+            call("no-command", "set_app", "overlay", enabled=True),
+        ),
+        batch(
+            call("fresh-read", "read_app", "output"),
+            call("fresh-command", "set_app", "overlay", enabled=True),
+        ),
+        answer(),
+    )
+    owner = AgentChatOwner(control, transport, localize=str)
+    await owner.start()
+    try:
+        with pytest.raises(OverflowError, match="synthetic validation failure"):
+            await owner.send("Check and enable the overlay.")
+        outputs = [
+            item["call_id"]
+            for item in owner.report_archive
+            if item.get("type") == "function_call_output"
+        ]
+        assert (reads, outputs, control.submissions) == (
+            ["overlay.status"] * prior_reads,
+            ["before"] * prior_reads,
+            [],
+        )
+        assert len(transport.requests) == 1
+
+        fresh = await owner.send("Check and enable the overlay again.")
+        assert fresh.status == "completed"
+        read, commanded = fresh.tool_results
+        assert read.call_id == "fresh-read" and read.status in {"observed", "unchanged"}
+        assert commanded.call_id == "fresh-command" and commanded.status == "applied"
+        assert commanded.result["receipt"]["terminal"] is True
+        assert reads == ["overlay.status"] * (prior_reads + 1)
+        assert control.submissions == [
+            {"command": "overlay.set", "arguments": {"enabled": True}, "revision": None}
+        ]
+    finally:
+        await owner.close()
 
 
 @pytest.mark.asyncio

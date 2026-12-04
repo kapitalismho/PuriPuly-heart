@@ -1374,19 +1374,27 @@ class AgentChatOwner:
                     calls += len(function_calls)
                     actions = app_actions() if any(args is not None for _, args in parsed) else ()
                     prepared = []
-                    if len(function_calls) > 1 and all(
-                        call.get("name") == "read_app" for call in function_calls
-                    ):
-                        for call, arguments in parsed:
-                            resolved = self._prepare_call(call, arguments, actions)
-                            prepared.append(resolved)
-                            if isinstance(resolved, dict) or resolved[0].handler != "context":
-                                break
-                        else:
-                            reads = [arguments for _, arguments in prepared]
-                            self._active_tool = ("read_app", reads[0]["topic"])
-                            await self._execute_parallel_reads(function_calls, reads, generation)
-                            continue
+                    serial_head = None
+                    for call, arguments in parsed:
+                        if call.get("name") != "read_app" or arguments is None:
+                            break
+                        try:
+                            action = select_app_action("read_app", arguments, actions)
+                        except ValueError:
+                            serial_head = self._invalid_tool_fields()
+                            break
+                        if action.handler != "context":
+                            serial_head = action
+                            break
+                        resolved = self._prepare_call(call, arguments, selected=action)
+                        if isinstance(resolved, dict):
+                            serial_head = resolved
+                            break
+                        prepared.append(resolved)
+                    if len(prepared) == len(function_calls) and len(prepared) > 1:
+                        self._active_tool = ("read_app", prepared[0][1]["topic"])
+                        await self._execute_parallel_reads(function_calls, prepared, generation)
+                        continue
                     blocked = None
                     for index, (call, arguments) in enumerate(parsed):
                         self._require_current(generation)
@@ -1396,11 +1404,15 @@ class AgentChatOwner:
                                 call, None, {"status": "not_executed", "code": blocked}
                             )
                             continue
-                        resolved = (
-                            prepared[index]
-                            if index < len(prepared)
-                            else self._prepare_call(call, arguments, actions)
-                        )
+                        if index < len(prepared):
+                            resolved = prepared[index]
+                        else:
+                            resolved = self._prepare_call(
+                                call,
+                                arguments,
+                                actions,
+                                selected=serial_head if index == len(prepared) else None,
+                            )
                         result = await self._execute_call(call, resolved, generation)
                         self._require_current(generation)
                         status = result["status"]
@@ -1488,14 +1500,14 @@ class AgentChatOwner:
                 self._schedule_notices()
 
     async def _execute_parallel_reads(
-        self, calls: list[dict], reads: list[dict], generation: int
+        self, calls: list[dict], reads: list[tuple[AppAction, dict]], generation: int
     ) -> None:
         self._publish("working")
         contexts = await asyncio.gather(
-            *(self._context(**arguments) for arguments in reads), return_exceptions=True
+            *(self._context(**arguments) for _, arguments in reads), return_exceptions=True
         )
         self._require_current(generation)
-        for call, arguments, context in zip(calls, reads, contexts, strict=True):
+        for call, (_, arguments), context in zip(calls, reads, contexts, strict=True):
             topic = arguments["topic"]
             if isinstance(context, BaseException):
                 failure = {"status": "unavailable", "code": "tool_unavailable"}
@@ -1512,22 +1524,32 @@ class AgentChatOwner:
         self._publish("thinking")
 
     @staticmethod
+    def _invalid_tool_fields() -> dict:
+        return {
+            "status": "rejected",
+            "code": "invalid_tool_call",
+            "explanation": "Choose a supported action and supply only its applicable fields; omit nulls.",
+        }
+
     def _prepare_call(
-        call: dict, arguments: dict | None, actions: tuple[AppAction, ...] | None = None
+        self,
+        call: dict,
+        arguments: dict | None,
+        actions: tuple[AppAction, ...] | None = None,
+        *,
+        selected: AppAction | dict | None = None,
     ) -> tuple[AppAction, dict] | dict:
         if arguments is None:
             return {"status": "rejected", "code": "invalid_tool_call"}
+        if isinstance(selected, dict):
+            return selected
         try:
-            action = select_app_action(call["name"], arguments, actions)
+            action = selected or select_app_action(call["name"], arguments, actions)
             if action.settings:
                 return action, arguments
             validate(arguments, action.schema({}))
         except ValueError:
-            return {
-                "status": "rejected",
-                "code": "invalid_tool_call",
-                "explanation": "Choose a supported action and supply only its applicable fields; omit nulls.",
-            }
+            return self._invalid_tool_fields()
         return action, action.arguments(arguments)
 
     async def _execute_call(
