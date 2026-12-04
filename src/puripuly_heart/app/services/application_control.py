@@ -3394,7 +3394,7 @@ class ApplicationControlOwner:
             materialize_language_selection,
             materialize_prompt_apply_intent,
             materialize_provider_apply_intent,
-            settings_view_surface_snapshots,
+            translation_selection_snapshot,
         )
 
         updated = canonical
@@ -3436,7 +3436,7 @@ class ApplicationControlOwner:
                 "translation.connection_history",
                 "translation.previous_llm_model",
             }:
-                selection = settings_view_surface_snapshots(updated)[0].translation
+                selection = translation_selection_snapshot(updated)
                 model = TranslationModel(value) if key == "translation.model" else selection.model
                 if key == "translation.connection":
                     connection = TranslationConnection(value)

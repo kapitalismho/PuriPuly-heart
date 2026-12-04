@@ -1038,7 +1038,7 @@ class UiApplicationBoundary:
 
         from puripuly_heart.app.ports.settings_view import TranslationSelectionEdit
         from puripuly_heart.app.services.settings.settings_application import (
-            settings_view_surface_snapshots,
+            translation_selection_snapshot,
         )
         from puripuly_heart.config.translation_values import (
             TranslationConnection,
@@ -1048,7 +1048,7 @@ class UiApplicationBoundary:
         settings = self.compatibility_settings()
         if settings is None:
             return None
-        selection = settings_view_surface_snapshots(settings)[0].translation
+        selection = translation_selection_snapshot(settings)
         model = TranslationModel.GPT_6_LUNA
         connection = TranslationConnection.CHATGPT
         if selection.model == model and selection.connection == connection:

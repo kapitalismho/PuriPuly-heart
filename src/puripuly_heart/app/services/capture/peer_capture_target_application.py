@@ -13,7 +13,7 @@ from puripuly_heart.app.ports.settings_view import GeneralSettingsSnapshot
 from puripuly_heart.app.ports.ui_models import OptionItem
 from puripuly_heart.app.services.canonical_settings_persistence import SettingsOwner
 from puripuly_heart.app.services.settings.settings_application import (
-    settings_view_surface_snapshots,
+    general_settings_snapshot,
 )
 from puripuly_heart.config.capture_target_resolution import (
     resolve_desktop_audio_capture_target,
@@ -160,7 +160,7 @@ class PeerCaptureTargetApplicationOwner:
         self.warning_reset()
         if await self.runtime_effects.apply_capture_target(next_settings):
             self._publish_result("settings_commit_success_runtime_applied")
-        _provider, general, _prompt, _overlay = settings_view_surface_snapshots(next_settings)
+        general = general_settings_snapshot(next_settings)
         with contextlib.suppress(Exception):
             self.settings_presentation_sink(general)
 

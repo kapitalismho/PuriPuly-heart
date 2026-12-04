@@ -63,10 +63,15 @@ from puripuly_heart.app.services.provider.provider_settings import (
 )
 from puripuly_heart.app.services.settings.settings_application import (
     SettingsApplicationOwner,
+    general_settings_snapshot,
     materialize_immediate_settings_intent,
     materialize_prompt_apply_intent,
     materialize_provider_apply_intent,
+    overlay_settings_snapshot,
+    prompt_settings_snapshot,
+    provider_settings_snapshot,
     settings_view_surface_snapshots,
+    translation_selection_snapshot,
 )
 from puripuly_heart.app.services.settings.settings_projection import (
     SettingsProjectionOwner,
@@ -409,10 +414,9 @@ class UiSettingsRuntimeAdapter:
         settings = self.settings.canonical
         if settings is None:
             return False
-        provider, _general, prompt, _overlay = settings_view_surface_snapshots(settings)
         return self.projection.refresh_after_openrouter_pkce_success(
-            provider=provider,
-            prompt=prompt,
+            provider=provider_settings_snapshot(settings),
+            prompt=prompt_settings_snapshot(settings),
             compatibility_settings=settings,
         ).loaded
 
@@ -473,13 +477,13 @@ class UiSettingsRuntimeAdapter:
         settings = self.settings.canonical
         if settings is None:
             return None
-        return settings_view_surface_snapshots(settings)[3]
+        return overlay_settings_snapshot(settings)
 
     def general_snapshot(self) -> GeneralSettingsSnapshot | None:
         settings = self.settings.canonical
         if settings is None:
             return None
-        return settings_view_surface_snapshots(settings)[1]
+        return general_settings_snapshot(settings)
 
 
 @dataclass(slots=True)
@@ -672,21 +676,11 @@ class UiProviderRuntimeAdapter:
         alias = target_settings.intent.translation.openrouter_selection_alias
         if alias is None:
             return None
-        provider, _general, _prompt, _overlay = settings_view_surface_snapshots(target_settings)
+        selection = translation_selection_snapshot(target_settings)
         return OpenRouterPkceTarget(
             OpenRouterSelectionAlias(alias),
             provider_intent=ProviderApplyIntent(
-                (
-                    TranslationSelectionEdit(
-                        provider.translation,
-                        (
-                            (
-                                provider.translation.model,
-                                provider.translation.connection,
-                            ),
-                        ),
-                    ),
-                )
+                (TranslationSelectionEdit(selection, ((selection.model, selection.connection),)),)
             ),
             system_prompt=resolve_system_prompt(
                 target_settings.intent.prompts.system_prompt_override
