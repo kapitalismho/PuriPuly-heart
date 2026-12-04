@@ -5,6 +5,7 @@ import hashlib
 import json
 import threading
 from dataclasses import replace
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -34,6 +35,7 @@ from tests.app.test_managed_gemma_translation import RecordingRuntime, _readines
 from tests.core.runtime.test_local_asr_provisioning import (
     MutableProvisioningBackend,
     _all_states,
+    _installed,
     _owner,
 )
 
@@ -532,9 +534,6 @@ async def test_asset_conflicts_refuse_prepare_and_delete_then_allow_them_after_s
 async def test_cancelled_deletion_retains_real_lease_until_worker_settles(
     tmp_path, monkeypatch, kind, boundary
 ):
-    from puripuly_heart.core import model_install_removal
-    from puripuly_heart.core.runtime import local_asr_provisioning
-
     if kind == "gemma":
         spec, _contents = _small_gemma(monkeypatch, tmp_path)
         owner = ManagedGemmaTranslationOwner(
@@ -554,10 +553,17 @@ async def test_cancelled_deletion_retains_real_lease_until_worker_settles(
             return owner.delete_model(model_id)
 
     install.mkdir(parents=True)
-    (install / "old").write_bytes(b"old")
+    if kind == "asr":
+        manifest = load_local_stt_asset_manifest(model_id)
+        (install / manifest.files[0].relative_path).write_bytes(b"old")
+        (install / manifest.installed_manifest_filename).write_text(
+            json.dumps(_installed(model_id).to_dict()), encoding="utf-8"
+        )
+    else:
+        (install / "old").write_bytes(b"old")
     entered, release, exited = threading.Event(), threading.Event(), threading.Event()
     acquire = installer.LocalSTTProvisioningLease.acquire
-    remove = model_install_removal.remove_model_install_dir
+    rename = Path.rename
     acquired_leases = []
 
     def gated_acquire(**kwargs):
@@ -572,18 +578,17 @@ async def test_cancelled_deletion_retains_real_lease_until_worker_settles(
                 exited.set()
         return lease
 
-    def gated_remove(path):
-        if boundary == "delete":
+    def gated_rename(path, target):
+        if path == install and boundary == "delete":
             entered.set()
             try:
                 assert release.wait(5)
             finally:
                 exited.set()
-        return remove(path)
+        return rename(path, target)
 
     monkeypatch.setattr(installer.LocalSTTProvisioningLease, "acquire", gated_acquire)
-    monkeypatch.setattr(model_install_removal, "remove_model_install_dir", gated_remove)
-    monkeypatch.setattr(local_asr_provisioning, "remove_model_install_dir", gated_remove)
+    monkeypatch.setattr(Path, "rename", gated_rename)
     task = asyncio.create_task(operation())
     try:
         assert await asyncio.to_thread(entered.wait, 5)

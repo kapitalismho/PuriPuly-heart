@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -13,7 +14,7 @@ if TYPE_CHECKING:
     from puripuly_heart.core.messages import ErrorDiagnostics
 
 GRANITE_MODEL_ID = "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu"
-GIGAAM_MODEL_ID = "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu"
+GIGAAM_MODEL_ID = "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu"
 FUN_ASR_NANO_MODEL_ID = "fun-asr-nano-2512-q8-0-transcribe-cpu"
 FUN_ASR_MLT_NANO_MODEL_ID = "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu"
 LOCAL_STT_INSTALLED_MANIFEST_FILENAME = "installed-manifest.json"
@@ -334,13 +335,19 @@ def _validate_required_model_files(
 ) -> None:
     for asset in manifest.files:
         asset_path = model_dir / asset.relative_path
-        if not asset_path.is_file():
-            if asset_path.exists():
-                raise LocalSTTManifestInvalidError(
-                    f"required model path is not a file: {asset.relative_path}"
-                )
+        try:
+            info = asset_path.stat()
+        except OSError as exc:
             raise LocalSTTManifestInvalidError(
                 f"missing required model file: {asset.relative_path}"
+            ) from exc
+        if not stat.S_ISREG(info.st_mode):
+            raise LocalSTTManifestInvalidError(
+                f"required model path is not a file: {asset.relative_path}"
+            )
+        if asset.size_bytes is not None and info.st_size != asset.size_bytes:
+            raise LocalSTTManifestInvalidError(
+                f"size mismatch for required model file: {asset.relative_path}"
             )
         if verify_checksums and _sha256_file(asset_path) != asset.sha256:
             raise LocalSTTManifestInvalidError(

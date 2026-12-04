@@ -249,6 +249,6 @@ def test_direct_granite_support_includes_japanese(language: str) -> None:
     assert local_cpu_model_supports_language(GRANITE_MODEL_ID, language)
 
 
-@pytest.mark.parametrize("language", ["en", "uk", "bg", "zh", "ja"])
-def test_direct_gigaam_does_not_claim_non_russian_languages(language: str) -> None:
+@pytest.mark.parametrize("language", ["uk", "bg", "zh", "ja", "auto"])
+def test_direct_gigaam_rejects_unsupported_languages(language: str) -> None:
     assert not local_cpu_model_supports_language(GIGAAM_MODEL_ID, language)
