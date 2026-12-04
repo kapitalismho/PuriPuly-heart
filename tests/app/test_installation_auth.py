@@ -14,7 +14,11 @@ from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PublicKey
 from puripuly_heart.app.ports.agent_chat import AgentServiceError, AgentTransportError
 from puripuly_heart.app.wiring import wiring_agent_chat
 from puripuly_heart.core.installation_auth import InstallationAuth
-from puripuly_heart.core.managed_credential import credential_binding_secret, managed_key_secret
+from puripuly_heart.core.managed_credential import (
+    ManagedCredentialBinding,
+    credential_binding_secret,
+    managed_key_secret,
+)
 from puripuly_heart.core.managed_identity import (
     MANAGED_DEVICE_PRIVATE_KEY_SECRET,
     MANAGED_DEVICE_PUBLIC_KEY_SECRET,
@@ -197,7 +201,7 @@ async def test_agent_only_rotates_at_configured_primary_and_reconciles_provision
 
 
 @pytest.mark.parametrize(
-    "profile", ["qq_only", "mixed", "legacy_unsourced", "discord_credential", "discord_pending"]
+    "profile", ["qq_only", "mixed", "legacy_unbound", "discord_credential", "discord_pending"]
 )
 async def test_agent_unregistered_uses_claim_provenance_without_changing_qq(
     isolated_home, monkeypatch, profile
@@ -236,8 +240,10 @@ async def test_agent_unregistered_uses_claim_provenance_without_changing_qq(
 
         if profile == "mixed":
             state.local_managed_claim_sources = ("discord", "qq")
-        elif profile == "legacy_unsourced":
+        elif profile == "legacy_unbound":
             state.local_managed_claim_sources = ()
+            store.delete(credential_binding_secret("qq"))
+            qq_binding = None
         elif profile == "discord_credential":
             store.set(managed_key_secret("discord"), "historical-discord-key")
         elif profile == "discord_pending":
@@ -265,6 +271,90 @@ async def test_agent_unregistered_uses_claim_provenance_without_changing_qq(
         assert state.installation_id == INSTALLATION
         assert store.get(managed_key_secret("qq")) == qq_key
         assert store.get(credential_binding_secret("qq")) == qq_binding
+    finally:
+        await auth.close()
+        await release.close()
+
+
+@pytest.mark.parametrize(
+    "receipt", ["exact", "wrong_ref", "wrong_installation", "wrong_key", "pending_ack"]
+)
+async def test_agent_uses_exact_legacy_qq_receipt_from_retained_release_recovery(
+    isolated_home, monkeypatch, receipt
+):
+    owner, store, _, broker, release, _ = component(isolated_home, "qq")
+    configure_primary(owner, PRIMARY)
+    state = release.managed_state
+    old_public = legacy_identity(state, store)
+    operation_id, _ = pending(owner, store, "qq", stage_ack=False)
+    broker.statuses = [broker.resumed_delivery()]
+    monkeypatch.delenv("PURIPULY_AGENT_BROKER_URL", raising=False)
+    monkeypatch.setattr(wiring_agent_chat, "create_secret_store", lambda *_a, **_kw: store)
+    calls = []
+    replacement = None
+
+    def respond(request):
+        nonlocal replacement
+        calls.append(request.url.path)
+        body = json.loads(request.content)
+        if request.url.path == ROTATE:
+            replacement = body["new_public_key"]
+            return httpx.Response(200, json=rotation_reply(body, old_public, "unregistered"))
+        assert request.url.path == TOKEN
+        verify_token(body, replacement)
+        return token_response()
+
+    auth = token_owner(owner, respond, release.installation_auth)
+    try:
+        recovered = await release.prepare_for_translation(allow_authorization=False)
+        assert recovered.behavior == ManagedOpenRouterReleaseBehavior.READY
+        assert recovered.api_key == broker.key
+        assert [name for name, _ in broker.calls] == ["status", "ack"]
+        assert broker.ack_observations == [(True, True)]
+        assert state.local_managed_claim_sources == ("qq",)
+        assert not state.pending_delivery_ack_source and not state.pending_managed_operation_id
+        binding_key = credential_binding_secret("qq")
+        key_name = managed_key_secret("qq")
+        binding = ManagedCredentialBinding.decode(store.get(binding_key))
+        assert binding is not None and binding.matches(
+            credential=store.get(key_name),
+            source="qq",
+            installation_id=INSTALLATION,
+            operation_id=operation_id,
+            delivery_id=broker.delivery,
+            managed_credential_ref=state.active_managed_credential_ref,
+        )
+        state.local_managed_claim_sources = ()
+        if receipt == "wrong_ref":
+            store.set(binding_key, replace(binding, managed_credential_ref="older-ref").encode())
+        elif receipt == "wrong_installation":
+            store.set(
+                binding_key,
+                replace(binding, installation_id="01961ad7-a7c1-7000-8000-0123456789ac").encode(),
+            )
+        elif receipt == "wrong_key":
+            store.set(key_name, "unrelated-qq-key")
+        elif receipt == "pending_ack":
+            state.pending_delivery_ack_source = "qq"
+            state.pending_delivery_ack_delivery_id = binding.delivery_id
+            state.pending_delivery_ack_managed_credential_ref = binding.managed_credential_ref
+            state.pending_delivery_ack_expires_at = FUTURE
+        state.persist()
+        before = state.snapshot()
+        key, record = store.get(key_name), store.get(binding_key)
+
+        if receipt == "exact":
+            assert await auth.get_token() == "synthetic-token"
+            assert calls == [ROTATE, TOKEN]
+            assert load_existing_managed_identity_bundle(state, store).device_public_key == replacement
+            assert (await release.ensure_key_for_llm_start()).api_key == broker.key
+        else:
+            with pytest.raises(AgentServiceError, match="service_authentication_failed"):
+                await auth.get_token()
+            assert calls == [ROTATE]
+            assert load_existing_managed_identity_bundle(state, store).device_public_key == old_public
+        assert state.snapshot() == before
+        assert store.get(key_name) == key and store.get(binding_key) == record
     finally:
         await auth.close()
         await release.close()
@@ -323,6 +413,10 @@ async def test_retained_release_fails_closed_and_recovers_same_proof_pair(
     try:
         result = await release.ensure_key_for_llm_start()
         assert result.behavior != ManagedOpenRouterReleaseBehavior.READY
+        if first_result == "absent_with_claim":
+            assert result.behavior == ManagedOpenRouterReleaseBehavior.STOP
+            assert result.message_key == "discord_auth.error.action_required"
+            assert result.diagnostics.code == "managed_identity_recovery_required"
         assert not issues
         assert len(rotations) == (2 if first_result == "timeout" else 1)
         assert state.release_token == "synthetic-old-release"
@@ -346,8 +440,18 @@ async def test_retained_release_fails_closed_and_recovers_same_proof_pair(
         await release.close()
 
 
+class InterruptedRotationBody(httpx.AsyncByteStream):
+    def __init__(self, *chunks: bytes) -> None:
+        self.chunks = chunks
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            yield chunk
+        raise httpx.ReadError("synthetic interrupted response body")
+
+
 @pytest.mark.parametrize("consumer", ["agent", "retained"])
-@pytest.mark.parametrize("failure", ["edge", "html", "tls", "ca_file", "proxy"])
+@pytest.mark.parametrize("failure", ["edge", "html", "interrupted_html", "tls", "ca_file", "proxy"])
 async def test_rotation_distinguishes_transport_rejections_and_recovers(
     isolated_home, monkeypatch, caplog, consumer, failure
 ):
@@ -386,6 +490,12 @@ async def test_rotation_distinguishes_transport_rejections_and_recovers(
                 return httpx.Response(
                     403, headers={"content-type": "text/plain"}, text=f"<html>{private}</html>"
                 )
+            if fail == "interrupted_html":
+                return httpx.Response(
+                    403,
+                    headers={"content-type": "text/plain"},
+                    stream=InterruptedRotationBody(b"<ht", b"ml>" + private.encode()),
+                )
             if fail == "tls":
                 raise httpx.ConnectError(private, request=request) from ssl.SSLCertVerificationError(
                     private
@@ -423,6 +533,7 @@ async def test_rotation_distinguishes_transport_rejections_and_recovers(
             assert caught.value.code == {
                 "edge": "edge_challenge",
                 "html": "unexpected_html",
+                "interrupted_html": "unexpected_html",
                 "tls": "tls_failed",
                 "ca_file": "tls_failed",
                 "proxy": "proxy_failed",
@@ -436,7 +547,7 @@ async def test_rotation_distinguishes_transport_rejections_and_recovers(
                 assert result.behavior == ManagedOpenRouterReleaseBehavior.RETRY
             diagnostics = result.diagnostics.failure_diagnostics
         assert diagnostics is not None
-        if failure in {"edge", "html"}:
+        if failure in {"edge", "html", "interrupted_html"}:
             assert diagnostics.status_code == 403
             assert diagnostics.category == "invalid_response"
             assert diagnostics.fields["response_shape"] == (
@@ -580,7 +691,11 @@ async def test_agent_reconciles_committed_rotation_after_local_write_failure(
             rotations.append(body)
             receipt = rotation_reply(body, old_public, "committed")
             if len(rotations) == 1:
-                raise httpx.ReadTimeout("response lost after commit", request=request)
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "application/json"},
+                    stream=InterruptedRotationBody(b'{"installation_id":'),
+                )
             return httpx.Response(200, json=receipt)
         assert request.url.path == TOKEN
         verify_token(body, rotations[0]["new_public_key"])

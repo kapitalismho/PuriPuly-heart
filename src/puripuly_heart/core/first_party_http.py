@@ -19,7 +19,7 @@ def response_media_type(response: httpx.Response) -> str:
     return response.headers.get("content-type", "").partition(";")[0].strip().lower()
 
 
-def response_evidence(response: httpx.Response, *, body: bytes = b"") -> dict[str, str]:
+def response_evidence(response: httpx.Response, *, body: bytes | bytearray = b"") -> dict[str, str]:
     fields = {}
     ray = response.headers.get("cf-ray", "")
     if is_cf_ray(ray):

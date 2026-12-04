@@ -18,6 +18,7 @@ from puripuly_heart.app.ports.broker_client import (
     ManagedOperationStatusResult,
 )
 from puripuly_heart.app.ports.managed_identity_state import ManagedIdentityStatePort
+from puripuly_heart.app.services.managed.managed_auth_claims import record_local_managed_claim_source
 from puripuly_heart.app.services.managed.managed_operation import (
     MANAGED_OPERATION_RESUME_TOKEN_SECRET,
     MANAGED_OPERATION_SOURCE_DISCORD,
@@ -671,6 +672,8 @@ class ManagedOpenRouterReleaseService:
         snapshot = state.snapshot()
         clear_operation = operation_source == source and operation_id == binding.operation_id
         state.active_managed_credential_ref = binding.managed_credential_ref
+        if source == "qq":
+            record_local_managed_claim_source(state, source)
         state.pending_delivery_ack_source = None
         state.pending_delivery_ack_delivery_id = None
         state.pending_delivery_ack_managed_credential_ref = None
@@ -1347,6 +1350,8 @@ class ManagedOpenRouterReleaseService:
                     operation_status=status.operation_status,
                 )
             state.active_managed_credential_ref = binding.managed_credential_ref
+            if source == "qq":
+                record_local_managed_claim_source(state, source)
             await run_owned_thread_call(state.persist)
             await run_owned_thread_call(
                 partial(self._clear_pending_managed_operation, preserve_active_credential=True)

@@ -22,7 +22,11 @@ from puripuly_heart.core.first_party_http import (
     response_media_type,
 )
 from puripuly_heart.core.http_client_logging import suppress_http_client_logs
-from puripuly_heart.core.managed_credential import credential_binding_secret, managed_key_secret
+from puripuly_heart.core.managed_credential import (
+    ManagedCredentialBinding,
+    credential_binding_secret,
+    managed_key_secret,
+)
 from puripuly_heart.core.managed_identity import (
     INSTALLATION_ROTATION_PATH,
     ManagedIdentityBundle,
@@ -195,12 +199,18 @@ async def _read_rotation_response(response: httpx.Response) -> Mapping[str, obje
     ):
         body = bytearray()
         oversized = False
-        async for chunk in response.aiter_bytes(chunk_size=4096):
+        async for chunk in response.aiter_bytes():
+            check_prefix = len(body) < 512
             if len(body) + len(chunk) > 4096:
                 oversized = True
+                if check_prefix:
+                    body.extend(chunk[: 512 - len(body)])
+            else:
+                body.extend(chunk)
+            if check_prefix:
+                fields.update(response_evidence(response, body=body))
+            if oversized or "response_shape" in fields:
                 break
-            body.extend(chunk)
-        fields.update(response_evidence(response, body=bytes(body[:512])))
         if not oversized and "response_shape" not in fields and media_type == "application/json":
             try:
                 payload = json.loads(body, object_pairs_hook=_rotation_result_object)
@@ -368,16 +378,6 @@ def _has_installation_key_binding(state: ManagedIdentityStatePort, secrets: Secr
             )
         )
         or (
-            not sources
-            and any(
-                (
-                    state.active_managed_credential_ref,
-                    state.active_managed_expires_at,
-                    state.founder_letter_seen_credential_ref,
-                )
-            )
-        )
-        or (
             state.pending_delivery_ack_source != "qq"
             and any(
                 (
@@ -408,4 +408,33 @@ def _has_installation_key_binding(state: ManagedIdentityStatePort, secrets: Secr
                 OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET,
             )
         )
+        or (
+            not sources
+            and any(
+                (
+                    state.active_managed_credential_ref,
+                    state.active_managed_expires_at,
+                    state.founder_letter_seen_credential_ref,
+                )
+            )
+            and not _has_acknowledged_qq_projection(state, secrets)
+        )
+    )
+
+
+def _has_acknowledged_qq_projection(state: ManagedIdentityStatePort, secrets: SecretStore) -> bool:
+    ref = state.active_managed_credential_ref
+    if (
+        not ref
+        or state.pending_delivery_ack_source is not None
+        or state.pending_managed_operation_id is not None
+        or state.founder_letter_seen_credential_ref not in (None, ref)
+    ):
+        return False
+    binding = ManagedCredentialBinding.decode(secrets.get(credential_binding_secret("qq")))
+    return binding is not None and binding.matches(
+        credential=secrets.get(managed_key_secret("qq")),
+        source="qq",
+        installation_id=state.installation_id,
+        managed_credential_ref=ref,
     )
