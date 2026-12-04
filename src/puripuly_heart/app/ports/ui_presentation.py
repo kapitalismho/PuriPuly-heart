@@ -162,8 +162,6 @@ class UiPresentationPort(Protocol):
         self, general: GeneralSettingsSnapshot
     ) -> None: ...
 
-    def set_settings_local_cpu_auto_available(self, available: bool) -> None: ...
-
     def set_settings_managed_key_state(
         self,
         *,

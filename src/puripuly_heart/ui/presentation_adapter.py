@@ -387,12 +387,6 @@ class FletUiPresentationAdapter:
         if callable(refresh):
             refresh(general)
 
-    def set_settings_local_cpu_auto_available(self, available: bool) -> None:
-        settings_view = getattr(self._app, "view_settings", None)
-        setter = getattr(settings_view, "set_local_cpu_auto_available", None)
-        if callable(setter):
-            setter(available)
-
     def set_settings_managed_key_state(
         self,
         *,

@@ -50,7 +50,6 @@ def test_presentation_adapter_exposes_only_named_destinations_and_events() -> No
         ),
         set_overlay_calibration=lambda value: events.append(("calibration", value)),
         refresh_loopback_capture_target=lambda value: events.append(("capture-target", value)),
-        set_local_cpu_auto_available=lambda value: events.append(("cpu-auto", value)),
         set_managed_key_state=lambda **kwargs: events.append(("managed-key", kwargs)),
         set_overlay_peer_contract=lambda value: events.append(("settings-overlay-contract", value)),
     )
@@ -162,7 +161,6 @@ def test_presentation_adapter_projects_semantic_dashboard_and_settings_outputs(
         or SettingsRenderResult(True),
         set_overlay_calibration=lambda value: events.append(("calibration", value)),
         refresh_loopback_capture_target=lambda value: events.append(("capture-target", value)),
-        set_local_cpu_auto_available=lambda value: events.append(("cpu-auto", value)),
         set_managed_key_state=lambda **kwargs: events.append(("managed-key", kwargs)),
     )
     logs = ConversationHistory()
@@ -237,7 +235,6 @@ def test_presentation_adapter_projects_semantic_dashboard_and_settings_outputs(
     ).loaded
     adapter.set_settings_overlay_calibration(calibration)
     adapter.refresh_settings_loopback_capture_target(general)
-    adapter.set_settings_local_cpu_auto_available(True)
     adapter.set_settings_managed_key_state(
         visible=True,
         remaining_percent=50,

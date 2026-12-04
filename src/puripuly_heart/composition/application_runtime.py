@@ -955,7 +955,6 @@ def compose_application_runtime(
     def on_provisioning_state(
         snapshot: LocalASRProvisioningSnapshot,
     ) -> None:
-        presentation.set_settings_local_cpu_auto_available(snapshot.cpu_auto_available)
         require_gpu().observe_provisioning(snapshot)
         require_local_asr().adapters.notice.sync()
 

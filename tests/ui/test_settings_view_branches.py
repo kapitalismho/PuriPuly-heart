@@ -284,21 +284,18 @@ def test_settings_rejects_malformed_osc_ports_without_mutating_snapshot() -> Non
     assert view._general_snapshot == general
 
 
-def test_cpu_auto_remains_selectable_with_install_guidance_when_models_are_missing(
+def test_cpu_stt_picker_uses_only_the_model_name_for_gigaam_and_keeps_cpu_auto_selectable(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
     view, _store = _make_settings_view(monkeypatch, settings_events)
 
-    unavailable = view._stt_option_item(STTProviderName.LOCAL_CPU_AUTO)
-    assert unavailable.disabled is False
-    assert t("local_stt.cpu_auto_install_hint") in unavailable.description
-    assert view._peer_stt_option_item(STTProviderName.LOCAL_CPU_AUTO).disabled is False
+    for option_item in (view._classified_stt_option_item, view._classified_peer_stt_option_item):
+        gigaam = option_item(STTProviderName.LOCAL_GIGAAM)
+        assert gigaam.description == ""
 
-    view.set_local_cpu_auto_available(True)
-    available = view._stt_option_item(STTProviderName.LOCAL_CPU_AUTO)
-    assert available.disabled is False
-    assert available.description == t("provider.local_cpu_auto.description")
-    assert view._peer_stt_option_item(STTProviderName.LOCAL_CPU_AUTO).disabled is False
+        cpu_auto = option_item(STTProviderName.LOCAL_CPU_AUTO)
+        assert cpu_auto.disabled is False
+        assert cpu_auto.description == t("provider.local_cpu_auto.description")
 
 
 def test_telemetry_card_loads_state_and_toggles_enabled(
