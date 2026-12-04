@@ -108,6 +108,7 @@ class FakeDisplayCard:
         as_translation: bool = False,
         utterance_id=None,
         animate: bool = True,
+        enter: bool = True,
     ) -> None:
         _ = letter_spacing
         self._showing_status = False
@@ -884,7 +885,7 @@ def test_dashboard_download_progress_updates_text_without_replaying_notice(
 
 
 @pytest.mark.parametrize("superseded", [False, True])
-def test_dashboard_manual_echo_does_not_reenter_optimistically_displayed_text(
+def test_dashboard_manual_submit_enters_and_echo_keeps_the_entrance(
     monkeypatch: pytest.MonkeyPatch, superseded: bool
 ) -> None:
     view = dashboard_module.DashboardView()
@@ -899,16 +900,18 @@ def test_dashboard_manual_echo_does_not_reenter_optimistically_displayed_text(
         view._on_submit("typed message")
         assert submissions == [("You", "typed message")]
         assert card._display_text.value == "typed message"
-        assert holder.opacity == 1.0
+        assert holder.opacity == 0.0
 
         if superseded:
             view.set_display_text("a newer notice", is_error=True, animate=False)
+            assert holder.opacity == 1.0
 
         echo_id = uuid4()
         view.set_display_text("typed message", language_code="ko", utterance_id=echo_id)
         assert card._display_text.value == "typed message"
-        assert holder.opacity == (0.0 if superseded else 1.0)
+        assert holder.opacity == 0.0
         page.drain(0.05)
+        assert holder.opacity == 1.0
 
         view.set_display_text("typed message, revised", language_code="ko", utterance_id=echo_id)
         assert holder.opacity == 1.0

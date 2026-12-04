@@ -379,7 +379,7 @@ class DashboardView(ft.Column):
             self.on_toggle_translation(self.is_translation_on)
 
     def _on_submit(self, text: str):
-        self.set_display_text(text, language_code=self._source_lang_code, animate=False)
+        self.set_display_text(text, language_code=self._source_lang_code)
         if self.on_send_message:
             self._pending_submit_echo = text
             self.on_send_message("You", text)
@@ -845,8 +845,7 @@ class DashboardView(ft.Column):
         self._pending_submit_echo = None
         self._primary_display_revision += 1
         self._current_display_text = text
-        if utterance_id is not None:
-            animate = animate and pending_echo != text
+        echo = utterance_id is not None and pending_echo == text
         face = self._typeface(language_code)
         self.display_card.set_display(
             text,
@@ -857,6 +856,7 @@ class DashboardView(ft.Column):
             as_translation=as_translation,
             utterance_id=utterance_id,
             animate=animate,
+            enter=not echo,
         )
 
     def set_display_translation_text(

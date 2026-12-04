@@ -327,6 +327,7 @@ class DisplayCard(ft.Container):
         as_translation: bool = False,
         utterance_id: UUID | None = None,
         animate: bool = True,
+        enter: bool = True,
     ):
         """Show source text and start a new turn, dropping any prior translation."""
         _ = is_error
@@ -356,7 +357,7 @@ class DisplayCard(ft.Container):
         self._display_turn.size_cap = _display_layout_for_length(
             _weighted_len(_apply_debug_prefix(text or "", debug_prefix))
         )[0]
-        self._sync_display(enter=new_turn, animate=animate)
+        self._sync_display(enter=new_turn and enter, animate=animate)
 
     def set_display_translation(
         self,
