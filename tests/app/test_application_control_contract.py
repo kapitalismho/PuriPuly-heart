@@ -148,26 +148,28 @@ async def test_failed_shared_control_publication_holds_settings_until_osc_receiv
                 with pytest.raises(OSError) as caught:
                     await asyncio.wait_for(start, timeout=5)
                 assert caught.value is failure
+                with acquire(settings) as replacement_lease:
+                    replacement = HostedApplication(
+                        compose_headless_application(settings), replacement_lease
+                    )
+                    try:
+                        await replacement.start()
+                        endpoint = discover(settings)
+                        assert endpoint is not None
+                        assert endpoint.instance_id != host.instance_id
+                        status = await request(
+                            endpoint, "query", {"name": "app.status", "values": {}}
+                        )
+                        assert status["instance_id"] == replacement.instance_id
+                        osc = await request(endpoint, "query", {"name": "osc.status", "values": {}})
+                        assert osc["ports"] == [send_port, receive_port]
+                    finally:
+                        await replacement.close()
             finally:
                 release_receiver.set()
                 await asyncio.gather(start, return_exceptions=True)
                 await host.close()
 
-        with acquire(settings) as replacement_lease:
-            replacement = HostedApplication(
-                compose_headless_application(settings), replacement_lease
-            )
-            try:
-                await replacement.start()
-                endpoint = discover(settings)
-                assert endpoint is not None
-                assert endpoint.instance_id != host.instance_id
-                status = await request(endpoint, "query", {"name": "app.status", "values": {}})
-                assert status["instance_id"] == replacement.instance_id
-                osc = await request(endpoint, "query", {"name": "osc.status", "values": {}})
-                assert osc["ports"] == [send_port, receive_port]
-            finally:
-                await replacement.close()
         assert discover(settings) is None
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as contender:
             contender.bind(address)

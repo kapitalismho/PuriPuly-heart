@@ -146,6 +146,10 @@ def parser() -> argparse.ArgumentParser:
     smoke = commands.add_parser(
         "smoke",
         help="No-network controlled responses through actual owner/adapters/HTTP transport; not live passes",
+        description=(
+            "By default, --case and --selection choose the offline scenarios. With --relay, "
+            "only the fixed recognition-capture-off wiring check runs, regardless of selection."
+        ),
     )
     smoke.add_argument("--output", default="agent-chat-simulator-smoke.json")
     add_scenario_selection(smoke)
