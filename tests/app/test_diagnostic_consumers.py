@@ -27,6 +27,7 @@ from puripuly_heart.core.diagnostics import (
     serialize_diagnostics,
 )
 from puripuly_heart.core.llm.fallback_racing import LLMProviderRaceError
+from puripuly_heart.core.llm.index_translate import IndexServiceUnavailableError
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.domain.models import Translation
 from tests.app.test_agent_chat import Records, Responses, answer
@@ -134,6 +135,33 @@ async def test_compound_probe_cause_survives_receipt_history_tools_summary_and_b
             assert [item["status_code"] for item in value["causes"]] == [403, 403, 404]
         assert PRIVATE not in json.dumps([receipt, history, context, projected, meta])
         assert "configured_provider" not in receipt and "model" not in cause["fields"]
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_support_bundle_identifies_index_provider_for_both_timed_out_attempts():
+    failure = LLMProviderRaceError(tuple(IndexServiceUnavailableError("timeout") for _ in range(2)))
+    control, runtime = control_for(ControlledBackend(failure=failure))
+    control.application._runtime_logging = HistorySink(control.instance_id)
+    try:
+        await submit_probe(control)
+        bundle = build_support_bundle(
+            ticket="PP-0123456789ABCDEF",
+            app_version="synthetic",
+            summary="Translation timed out",
+            diagnostics=await recent_diagnostics(control),
+            archive=(),
+            log_snapshot=None,
+        )
+        meta = json.loads(contents(bundle, missing_log=True)["meta.json"])
+        (record,) = meta["diagnostics"]["records"]
+        assert record["code"] == "provider.compound_failure"
+        assert record["fields"]["provider"] == "index_translate"
+        assert [(cause["code"], cause["fields"]["provider"]) for cause in record["causes"]] == [
+            ("provider.timeout", "index_translate"),
+            ("provider.timeout", "index_translate"),
+        ]
     finally:
         await runtime.close()
 
