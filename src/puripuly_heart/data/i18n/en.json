@@ -781,6 +781,7 @@
   "agent_chat.report.failed": "Failed",
   "agent_chat.report.retry": "Send again",
   "agent_chat.report.contact": "DM ticket on X",
+  "agent_chat.report.sent": "Your report's sent! DM this ticket number to @kapitalismho on X so the developer can reach you if needed. {ticket}",
   "agent_chat.account.login": "Sign in",
   "agent_chat.account.usage": "View usage",
   "agent_chat.ask_puri": "Ask Puri",

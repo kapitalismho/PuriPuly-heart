@@ -293,7 +293,10 @@ class AgentChatOwner:
                 raise AgentTransportError("invalid_support_receipt")
             report.status = "sent"
             report.bundle = None
-            self.archive_support_report(f"[app notice] support_report sent ticket={report.ticket}")
+            self.archive_support_report(f"[app notice] support_report sent ticket={ticket}")
+            self._conversation.display(
+                "assistant", self._localize("agent_chat.report.sent").replace("{ticket}", ticket)
+            )
             return {"status": "sent", "ticket": report.ticket}
         except asyncio.CancelledError:
             report.status = "failed"

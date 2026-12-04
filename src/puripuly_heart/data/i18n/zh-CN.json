@@ -781,6 +781,7 @@
   "agent_chat.report.failed": "失败",
   "agent_chat.report.retry": "重新发送",
   "agent_chat.report.contact": "在 X 私信",
+  "agent_chat.report.sent": "报告发出去啦！把这个编号私信给 X 上的 @kapitalismho，方便开发者联系你。 {ticket}",
   "agent_chat.account.login": "登录",
   "agent_chat.account.usage": "查看用量",
   "agent_chat.ask_puri": "问问 Puri",
