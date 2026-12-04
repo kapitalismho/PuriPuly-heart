@@ -43,13 +43,6 @@ _DEFAULT_QUIESCENCE_S = 2.0
 _VRCHAT_EXECUTABLE_BASENAME = "vrchat.exe"
 
 
-def _by_path(found: tuple[VrchatSceneLogCandidate, ...], path: Path) -> VrchatSceneLogCandidate:
-    for candidate in found:
-        if candidate.path == path:
-            return candidate
-    raise LookupError("selected log vanished before replay")
-
-
 def _create_time_of(instance_id: str | None) -> float | None:
     if not isinstance(instance_id, str):
         return None
@@ -377,13 +370,13 @@ class VrchatSceneService(SceneSnapshotProvider):
         if selected is None:
             return
         try:
-            events = await run_owned_thread_call(lambda: tailer.begin_replay(selected))
+            events = await run_owned_thread_call(lambda: tailer.begin_replay(selected.path))
         except Exception as error:
             self._mark_file_failure(generation, error)
             return
         if not self._fresh(generation) or tailer is not self._tailer:
             return
-        self._log_candidate = _by_path(found, selected)
+        self._log_candidate = selected
         self._apply_events(events)
         self._touch()
         self._settle_if_quiet(generation)
@@ -401,11 +394,8 @@ class VrchatSceneService(SceneSnapshotProvider):
         if selected is None:
             if current is None:
                 return
-        elif current is None:
-            await self._rebuild(generation, tailer, _by_path(found, selected))
-            return
-        elif selected != current.path and _is_newer(_by_path(found, selected), current):
-            await self._rebuild(generation, tailer, _by_path(found, selected))
+        elif current is None or (selected.path != current.path and _is_newer(selected, current)):
+            await self._rebuild(generation, tailer, selected)
             return
         try:
             events = await run_owned_thread_call(tailer.read_new_lines)
