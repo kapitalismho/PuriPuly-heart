@@ -829,6 +829,58 @@ async def test_manual_output_wait_allows_safe_mutations_but_orders_provider_tran
 
 
 @pytest.mark.asyncio
+async def test_queued_ui_intent_rechecks_authority_after_cli_locale_apply(offline, monkeypatch):
+    app = compose_headless_application(offline)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    checked = asyncio.Event()
+    current = True
+    queued = None
+    settings_adapter = type(app._settings)
+    original = settings_adapter.apply_settings
+
+    async def gated_apply(settings, *args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await original(settings, *args, **kwargs)
+
+    def is_current():
+        checked.set()
+        return current
+
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("isolated-ui-admission")
+        monkeypatch.setattr(settings_adapter, "apply_settings", gated_apply)
+        locale = await control.submit(
+            "settings.apply", {"changes": {"locale": "ja"}}, request_id="gated-locale"
+        )
+        await asyncio.wait_for(entered.wait(), 5)
+        queued = asyncio.create_task(
+            app.apply_settings_intent(LocaleSettingsIntent("ko"), admission_current=is_current)
+        )
+        await asyncio.wait_for(checked.wait(), 5)
+        assert not queued.done()
+        current = False
+        release.set()
+        assert (await control.wait(locale["operation_id"], timeout=5))["status"] == "applied"
+        assert await asyncio.wait_for(queued, 5) is False
+        settings = (await control.query("settings.current", {}))["settings"]["intent"]
+        assert settings["ui"]["locale"] == "ja"
+
+        await asyncio.wait_for(app.apply_settings_intent(LocaleSettingsIntent("ko")), 5)
+        settings = (await control.query("settings.current", {}))["settings"]["intent"]
+        assert settings["ui"]["locale"] == "ko"
+    finally:
+        release.set()
+        if queued is not None:
+            queued.cancel()
+            await asyncio.gather(queued, return_exceptions=True)
+        await app.stop()
+
+
+@pytest.mark.asyncio
 async def test_long_output_wait_orders_cli_overlay_audio_and_gui_settings_capture(
     offline, monkeypatch
 ):
@@ -1099,9 +1151,9 @@ async def test_gpu_discovery_receipt_follows_owner_snapshot(offline):
     [
         ("qq", "local_llm", "ollama", "byok", False),
         ("discord", "gemma4_26b_31b", "openrouter", "byok", False),
-        ("qq", "deepseek_v4_flash", "managed", "managed", False),
-        ("discord", "deepseek_v4_flash", "managed_china", "managed", False),
-        ("qq", "deepseek_v4_flash", "managed_china", "managed", True),
+        ("qq", "deepseek_v4_flash_41", "managed", "managed", False),
+        ("discord", "deepseek_v4_flash_41", "managed_china", "managed", False),
+        ("qq", "deepseek_v4_flash_41", "managed_china", "managed", True),
         ("discord", "gemma4_26b_31b", "managed", "managed", True),
         ("openrouter", "gemma4_26b_31b", "openrouter", "byok", True),
     ],
@@ -1179,7 +1231,7 @@ async def test_logout_restores_active_translation_after_failed_persistence_and_h
             base.intent,
             translation=replace(
                 base.intent.translation,
-                model="deepseek_v4_flash",
+                model="deepseek_v4_flash_41",
                 connection="managed_china",
                 openrouter_selected_source="managed",
             ),
@@ -2209,10 +2261,13 @@ async def test_failed_26b_enable_stays_off_without_implicit_retry_and_recovers_e
         async def wait_until_ready(self, *, timeout_s):
             assert timeout_s > 0
 
-        async def prepare_prefix(self, *, system_prompt, slot_id):
+        async def prepare_prefix(self, *, system_prompt, slot_id, completion=None):
             prefixes.append((system_prompt, slot_id))
 
-        async def wait_slot_idle(self, *, slot_id):
+        async def wait_slot_processing(self, *, slot_id):
+            return None
+
+        async def wait_slot_idle(self, *, slot_id, task_id=None):
             assert slot_id in range(3)
 
         async def translate(self, **kwargs):

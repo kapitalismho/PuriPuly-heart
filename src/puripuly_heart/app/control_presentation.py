@@ -28,6 +28,11 @@ _DEFINITIONS = {
     "overlay.target": ("settings.overlay.caption_location", "overlay", "overlay"),
     "overlay.translation.enabled": ("settings.overlay.show_translation", "boolean", "overlay"),
     "overlay.peer_original.enabled": ("settings.overlay.show_peer_original", "boolean", "overlay"),
+    "overlay.vr_compatibility_mode": (
+        "settings.overlay.target.steamvr_compatibility",
+        "boolean",
+        "overlay",
+    ),
     "overlay.background_alpha": (
         "settings.overlay.desktop.background_alpha.title",
         "transparency",
@@ -64,6 +69,11 @@ _DEFINITIONS = {
     "stt.custom.endpoint": ("settings.custom_stt.endpoint", "private", "api"),
     "stt.custom.model": ("settings.custom_stt.model", "private", "api"),
     "stt.custom.extra_json": ("settings.custom_stt.extra", "private", "api"),
+    "stt.custom.realtime_profile": (
+        "settings.custom_stt.realtime_profile",
+        "realtime_profile",
+        "api",
+    ),
     "stt.elevenlabs_scribe.enable_speaker_diarization": (
         "settings.speaker_diarization",
         "boolean",
@@ -119,6 +129,7 @@ _CANONICAL_PATHS = {
     "overlay.target": "overlay.target",
     "overlay.translation.enabled": "overlay.show_translation",
     "overlay.peer_original.enabled": "overlay.show_peer_original",
+    "overlay.vr_compatibility_mode": "overlay.vr_compatibility_mode",
     "overlay.background_alpha": "overlay.desktop_flet.visual.background_alpha",
     "overlay.swap_caption_languages": "overlay.desktop_flet.swap_caption_languages",
     "overlay.desktop_size": "overlay.desktop_flet.size_preset",
@@ -147,6 +158,7 @@ for _field in (
     "local_llm.model",
     "stt.custom.endpoint",
     "stt.custom.model",
+    "stt.custom.realtime_profile",
     "stt.provider",
     "peer_stt.provider",
     "stt.cloud_free_tier_providers",
@@ -338,6 +350,7 @@ def setting_value_text(
         "size": "settings.overlay.desktop.size.option",
         "connection": "settings.translation_connection",
         "region": "region",
+        "realtime_profile": "settings.custom_stt.realtime_profile",
     }
     if kind in prefixes:
         return _translated(f"{prefixes[kind]}.{text}", text, localize)

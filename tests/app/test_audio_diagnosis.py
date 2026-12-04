@@ -32,9 +32,11 @@ def candidate(index: int, *, current: bool = False) -> AudioDiagnosticCandidate:
 
 
 @pytest.fixture(autouse=True)
-def bounded_diagnosis(monkeypatch):
-    monkeypatch.setattr(audio_test, "AUDIO_DIAGNOSE_CANDIDATE_TIMEOUT_S", 0.025)
-    monkeypatch.setattr(audio_test, "DIAGNOSTIC_CLEANUP_TIMEOUT_S", 0.1)
+def diagnosis_deadline_overrides():
+    with pytest.MonkeyPatch.context() as deadlines:
+        deadlines.setattr(audio_test, "AUDIO_DIAGNOSE_CANDIDATE_TIMEOUT_S", 0.025)
+        deadlines.setattr(audio_test, "DIAGNOSTIC_CLEANUP_TIMEOUT_S", 0.1)
+        yield deadlines
 
 
 def diagnose(harness, candidates, openers, *, planned=None):
@@ -203,8 +205,10 @@ async def test_cancel_drains_source_before_capture_restoration():
 
 
 @pytest.mark.asyncio
-async def test_repeated_cancel_cannot_interrupt_close_or_restore_early(monkeypatch):
-    monkeypatch.setattr(audio_test, "DIAGNOSTIC_CLEANUP_TIMEOUT_S", 1.0)
+async def test_repeated_cancel_cannot_interrupt_close_or_restore_early(
+    diagnosis_deadline_overrides,
+):
+    diagnosis_deadline_overrides.setattr(audio_test, "DIAGNOSTIC_CLEANUP_TIMEOUT_S", 1.0)
     harness = Harness()
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -643,14 +647,17 @@ async def test_pause_failure_keeps_original_failure_and_capture_cleanup_debt():
 @pytest.mark.asyncio
 async def test_real_native_partial_open_failure_cannot_hide_cleanup_or_restore_capture(
     monkeypatch,
+    diagnosis_deadline_overrides,
 ):
+    diagnosis_deadline_overrides.undo()
     streams = []
 
     class Stream:
         samplerate = 48000
+        release_allowed = False
 
         def __init__(self, **_kwargs):
-            self.release_allowed = False
+            self.closed = False
             streams.append(self)
 
         def start(self):
@@ -662,6 +669,7 @@ async def test_real_native_partial_open_failure_cannot_hide_cleanup_or_restore_c
         def close(self):
             if not self.release_allowed:
                 raise OSError("private secondary native close failure")
+            self.closed = True
 
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(InputStream=Stream))
     harness = Harness()
@@ -671,23 +679,26 @@ async def test_real_native_partial_open_failure_cannot_hide_cleanup_or_restore_c
         allow_channel_fallback=False,
     )
     route = replace(candidate(7, current=True), input_device="Desk Mic")
-    result = await harness.owner.diagnose(
-        candidates=(route,),
-        plan_factory=lambda _route: replace(harness.plan("self"), opener=opener),
-        input_host_api="Windows WASAPI",
-        input_device="Desk Mic",
-    )
-    diagnosis = result["diagnosis"]
-    assert result["status"] == "failed" and not diagnosis["cleanup_complete"]
-    assert diagnosis["candidates"][0]["failure_code"] == "source_open_failed"
-    assert diagnosis["candidates"][0]["cleanup_complete"] is False
-    assert len(streams) == 1
-    assert harness.owner.runtime_for("self").source is not None
-    assert harness.control.enabled == {"self": False, "peer": False}
-    assert diagnosis["restoration"] == {"self": "cleanup_pending", "peer": "cleanup_pending"}
-    assert "private" not in json.dumps(result)
-    streams[0].release_allowed = True
-    await harness.owner.stop()
+    try:
+        result = await harness.owner.diagnose(
+            candidates=(route,),
+            plan_factory=lambda _route: replace(harness.plan("self"), opener=opener),
+            input_host_api="Windows WASAPI",
+            input_device="Desk Mic",
+        )
+        diagnosis = result["diagnosis"]
+        assert result["status"] == "failed" and not diagnosis["cleanup_complete"]
+        assert diagnosis["candidates"][0]["failure_code"] == "source_open_failed"
+        assert diagnosis["candidates"][0]["cleanup_complete"] is False
+        assert len(streams) == 1
+        assert harness.owner.runtime_for("self").source is not None
+        assert harness.control.enabled == {"self": False, "peer": False}
+        assert diagnosis["restoration"] == {"self": "cleanup_pending", "peer": "cleanup_pending"}
+        assert "private" not in json.dumps(result)
+    finally:
+        Stream.release_allowed = True
+        await harness.owner.stop()
+    assert streams[0].closed
     assert not harness.owner.active
     assert harness.control.enabled == {"self": True, "peer": True}
 
@@ -718,9 +729,9 @@ async def test_preexisting_native_capture_debt_is_not_reported_as_completed_clea
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancelled", (False, True))
 async def test_blocked_native_capture_pause_is_bounded_owned_and_cannot_revive_later_user_off(
-    monkeypatch, cancelled
+    diagnosis_deadline_overrides, cancelled
 ):
-    monkeypatch.setattr(audio_test, "DIAGNOSTIC_CLEANUP_TIMEOUT_S", 0.025)
+    diagnosis_deadline_overrides.setattr(audio_test, "DIAGNOSTIC_CLEANUP_TIMEOUT_S", 0.025)
     harness = Harness()
     entered = asyncio.Event()
     release = asyncio.Event()

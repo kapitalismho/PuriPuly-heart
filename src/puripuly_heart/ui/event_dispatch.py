@@ -7,6 +7,7 @@ import logging
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Protocol
+from uuid import UUID
 
 from puripuly_heart.core.conversation_history import ConversationHistory
 from puripuly_heart.core.diagnostic_validation import (
@@ -25,7 +26,7 @@ from puripuly_heart.core.openrouter.managed_openrouter_release import (
     ManagedOpenRouterUserFacingError,
 )
 from puripuly_heart.domain.events import SelfTurnPresentation, STTSessionState, UIEvent
-from puripuly_heart.domain.models import OSCMessage, Translation
+from puripuly_heart.domain.models import OSCMessage, Transcript, Translation
 from puripuly_heart.ui.event_mapping import map_ui_event
 from puripuly_heart.ui.event_projection import (
     EventProjectionContext,
@@ -49,6 +50,7 @@ class DashboardEventDestination(Protocol):
         *,
         language_code: str | None = None,
         debug_prefix: str | None = None,
+        utterance_id: UUID | None = None,
     ) -> bool | None: ...
 
     def publish_translation(
@@ -57,6 +59,7 @@ class DashboardEventDestination(Protocol):
         *,
         language_code: str | None = None,
         debug_prefix: str | None = None,
+        utterance_id: UUID | None = None,
     ) -> bool | None: ...
 
     def publish_self_turn(self, snapshot: SelfTurnPresentation) -> bool | None: ...
@@ -106,6 +109,7 @@ class AppDashboardEventDestination:
         *,
         language_code: str | None = None,
         debug_prefix: str | None = None,
+        utterance_id: UUID | None = None,
     ) -> bool:
         dashboard = self._dashboard
         if dashboard is None:
@@ -114,6 +118,7 @@ class AppDashboardEventDestination:
             text,
             language_code=language_code,
             debug_prefix=debug_prefix,
+            utterance_id=utterance_id,
         )
         return True
 
@@ -123,6 +128,7 @@ class AppDashboardEventDestination:
         *,
         language_code: str | None = None,
         debug_prefix: str | None = None,
+        utterance_id: UUID | None = None,
     ) -> bool:
         dashboard = self._dashboard
         if dashboard is None:
@@ -131,6 +137,7 @@ class AppDashboardEventDestination:
             text,
             language_code=language_code,
             debug_prefix=debug_prefix,
+            utterance_id=utterance_id,
         )
         return True
 
@@ -347,12 +354,19 @@ class UIEventBridge:
             return bool(self._is_translation_enabled_callback())
         return False
 
-    def _projection_context(self) -> EventProjectionContext:
+    def _projection_context(
+        self, event: UIEvent, *, include_translation_enabled: bool = False
+    ) -> EventProjectionContext:
+        if event.channel == "peer":
+            if isinstance(event.payload, Transcript):
+                return EventProjectionContext(source_language=event.transcript_language)
+            if isinstance(event.payload, Translation):
+                return EventProjectionContext(target_language=event.payload.target_language)
         source_lang, target_lang = self._get_language_codes()
         return EventProjectionContext(
             source_language=source_lang,
             target_language=target_lang,
-            translation_enabled=self._translation_enabled(),
+            translation_enabled=include_translation_enabled and self._translation_enabled(),
         )
 
     def _emit_dashboard_translation_applied_diagnostic(
@@ -456,7 +470,7 @@ class UIEventBridge:
             return
 
         if mapped.kind == "self_turn":
-            projection = self.projection_service.project(mapped, self._projection_context())
+            projection = self.projection_service.project(mapped, EventProjectionContext())
             snapshot = projection.self_turn
             if snapshot is None:
                 return
@@ -474,7 +488,7 @@ class UIEventBridge:
             return
 
         if mapped.kind == "transcript":
-            projection = self.projection_service.project(mapped, self._projection_context())
+            projection = self.projection_service.project(mapped, self._projection_context(event))
             if projection.transcript is None:
                 return
             transcript_projection = projection.transcript
@@ -484,6 +498,7 @@ class UIEventBridge:
                         transcript_projection.text,
                         language_code=transcript_projection.language_code,
                         debug_prefix=transcript_projection.debug_prefix,
+                        utterance_id=transcript_projection.utterance_id,
                     )
                 except Exception as exc:
                     self._record_output_failure(event, "dashboard", exc)
@@ -503,7 +518,7 @@ class UIEventBridge:
             return
 
         if mapped.kind == "translation":
-            projection = self.projection_service.project(mapped, self._projection_context())
+            projection = self.projection_service.project(mapped, self._projection_context(event))
             if projection.translation is None:
                 return
             translation_projection = projection.translation
@@ -514,6 +529,7 @@ class UIEventBridge:
                         translation_projection.text,
                         language_code=translation_projection.language_code,
                         debug_prefix=translation_projection.debug_prefix,
+                        utterance_id=translation_projection.utterance_id,
                     )
                 except Exception as exc:
                     dashboard_published = False
@@ -540,7 +556,9 @@ class UIEventBridge:
             return
 
         if mapped.kind == "osc" and isinstance(mapped.payload, OSCMessage):
-            projection = self.projection_service.project(mapped, self._projection_context())
+            projection = self.projection_service.project(
+                mapped, self._projection_context(event, include_translation_enabled=True)
+            )
             self.history_destination.append_entry(
                 "VRChat",
                 mapped.payload.text,

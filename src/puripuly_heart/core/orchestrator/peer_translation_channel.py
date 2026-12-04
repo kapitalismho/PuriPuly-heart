@@ -61,6 +61,7 @@ from puripuly_heart.core.stt.backend import (
     STTProviderEpochEnded,
     STTProviderTurnTerminal,
     STTProviderTurnUpdate,
+    STTRecognitionPreviewDeadline,
     STTRecognitionUnit,
     STTRecognitionUnitTerminal,
 )
@@ -378,26 +379,6 @@ class PeerTranslationChannelOwner:
         self._retired_local_vad_ids.clear()
         self._clear_latency_state(channel="peer")
 
-    def _remember_context_entry(
-        self,
-        text: str,
-        timestamp: float,
-        *,
-        config_snapshot: TranslationRuntimeConfigSnapshot | None = None,
-        runtime: ChannelRuntime | None = None,
-        source_language: str | None = None,
-    ) -> None:
-        runtime = runtime or self.runtime
-        if runtime.channel != "peer":
-            raise ValueError("Peer translation owner received a non-Peer runtime")
-        self.translation_requests.remember_context(
-            text,
-            timestamp,
-            channel=runtime.channel,
-            config_snapshot=config_snapshot,
-            source_language=source_language,
-        )
-
     async def observe_source_activity(
         self,
         *,
@@ -563,6 +544,28 @@ class PeerTranslationChannelOwner:
             STTFinalEvent(utterance_id=transcript.utterance_id, transcript=transcript)
         )
 
+    async def handle_recognition_preview_deadline(
+        self, event: STTRecognitionPreviewDeadline
+    ) -> None:
+        stream = event.stream
+        provider_id = stream.recognizer_id or (
+            str(stream.settings_scope[0]) if stream.settings_scope else ""
+        )
+        if (
+            not self._accepting_events
+            or stream.channel != "peer"
+            or provider_id != "gemini_transcribe"
+        ):
+            return
+        remembered = self._native_caption_orders.get(event.unit_id)
+        if remembered is not None and remembered[0] != stream:
+            return
+        await self.cloud_captions.set_preview_deadline(
+            event.unit_id,
+            scope=(stream.activation_generation, stream.capture_epoch, stream.provider_epoch_id),
+            expires_at_s=event.expires_at_s,
+        )
+
     async def handle_recognition_unit_terminal(self, event: STTRecognitionUnitTerminal) -> None:
         if event.unit.identity.stream.channel != "peer":
             raise ValueError("Peer translation owner received non-Peer recognition unit")
@@ -599,6 +602,9 @@ class PeerTranslationChannelOwner:
         self._require_ingress()
         if receipt.identity != terminal.identity.segment:
             raise ValueError("provider terminal receipt identity mismatch")
+        if terminal.is_current is not None and not terminal.is_current():
+            await self.cloud_captions.retire(receipt.identity.segment_id)
+            return None
         if terminal.outcome not in {"final", "degraded"} or not terminal.text:
             await self.cloud_captions.retire(receipt.identity.segment_id)
             self.diagnostics.emit(
@@ -750,7 +756,7 @@ class PeerTranslationChannelOwner:
                     native_segment=native_segment,
                 )
                 return
-            await self.cloud_captions.withdraw(event.transcript.utterance_id)
+            await self.cloud_captions.retire(event.transcript.utterance_id)
             configuration = self.translation_runtime_config_snapshot().value
             self.diagnostics.emit(
                 RuntimeDiagnostic(
@@ -791,7 +797,7 @@ class PeerTranslationChannelOwner:
         return is_cloud_final_stt_provider(provider_id) and self._cloud_translation_enabled()
 
     async def handle_provider_update(self, event: STTProviderTurnUpdate) -> None:
-        if event.is_current is not None and not event.is_current():
+        if not self._accepting_events or (event.is_current is not None and not event.is_current()):
             return
         identity = event.identity
         provider_id = identity.recognizer_id or (
@@ -829,39 +835,12 @@ class PeerTranslationChannelOwner:
                 identity.provider_epoch_id,
             ),
             config=self.translation_runtime_config_snapshot(),
+            source_is_current=event.is_current,
         )
 
     def _require_ingress(self) -> None:
         if not self._accepting_events:
             raise RuntimeError("Peer translation ingress is closed")
-
-    async def _handle_peer_final_transcript(
-        self,
-        transcript: Transcript,
-        *,
-        parent_utterance_id: UUID,
-        source: str,
-    ) -> None:
-        runtime = self.runtime
-        bundle = runtime.get_or_create_bundle(transcript.utterance_id)
-        bundle.with_transcript(transcript)
-        self._remember_source(transcript.utterance_id, source, channel="peer")
-        await self.output_projection.publish_ui(
-            TranslationUiMessage(
-                event_type=UIEventType.TRANSCRIPT_FINAL,
-                utterance_id=transcript.utterance_id,
-                payload=transcript,
-                source=source,
-                publication_generation=transcript.publication_generation,
-                source_order=transcript.source_order,
-                parent_utterance_id=parent_utterance_id,
-            )
-        )
-        self._record_latency_stage(
-            channel="peer",
-            utterance_id=transcript.utterance_id,
-            stage="stt_final",
-        )
 
     async def on_child_created(self, child: TranslationTurnChild) -> None:
         if child.channel != "peer":
@@ -870,10 +849,29 @@ class PeerTranslationChannelOwner:
             parent_utterance_id=child.parent_utterance_id,
             peer_turn_id=child.utterance_id,
         )
-        await self._handle_peer_final_transcript(
-            child.transcript,
-            parent_utterance_id=child.parent_utterance_id,
-            source=child.source,
+        transcript = child.transcript
+        runtime = self.runtime
+        bundle = runtime.get_or_create_bundle(transcript.utterance_id)
+        bundle.with_transcript(transcript)
+        self._remember_source(transcript.utterance_id, child.source, channel="peer")
+        await self.output_projection.publish_ui(
+            TranslationUiMessage(
+                event_type=UIEventType.TRANSCRIPT_FINAL,
+                utterance_id=transcript.utterance_id,
+                payload=transcript,
+                source=child.source,
+                transcript_language=self.output_projection.conversation_source_language(
+                    "peer", child.detected_language, child.config_snapshot.value
+                ),
+                publication_generation=transcript.publication_generation,
+                source_order=transcript.source_order,
+                parent_utterance_id=child.parent_utterance_id,
+            )
+        )
+        self._record_latency_stage(
+            channel="peer",
+            utterance_id=transcript.utterance_id,
+            stage="stt_final",
         )
 
     async def process_child(
@@ -892,16 +890,12 @@ class PeerTranslationChannelOwner:
             if child.target_language == "und"
             else child.target_language
         )
+        request = self._translation_process_request(child, target_language)
+        prepared = self._prepared_requests.get(child.utterance_id)
         if child.precomputed_translation is not None:
-            prepared = self._prepared_requests.get(child.utterance_id)
-            if prepared is None:
-                self._remember_context_entry(
-                    child.transcript.text,
-                    self.clock.now(),
-                    config_snapshot=config_snapshot,
-                    runtime=runtime,
-                    source_language=child.precomputed_translation.source_language,
-                )
+            self.translation_requests.remember_precomputed(
+                request, child.precomputed_translation, prepared=prepared
+            )
             result = TranslationTurnProcessResult(
                 "translated",
                 TranslationOutputSubmission(
@@ -928,9 +922,9 @@ class PeerTranslationChannelOwner:
             )
         else:
             result = await self.translation_requests.process(
-                self._translation_process_request(child, target_language),
+                request,
                 cancellation_requested=cancellation_requested,
-                prepared=self._prepared_requests.get(child.utterance_id),
+                prepared=prepared,
             )
         if cancellation_requested():
             raise asyncio.CancelledError

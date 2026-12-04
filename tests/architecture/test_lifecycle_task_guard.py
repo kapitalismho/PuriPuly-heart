@@ -79,6 +79,26 @@ TASK_CREATION_REVIEWS = (
         "ApplicationShutdownCoordinator owns bounded callback and diagnostic tasks, cancels them on deadlines, and awaits terminal cleanup",
     ),
     *_reviews(
+        "app/services/photo_application.py",
+        {"PhotoApplicationOwner.close": 1},
+        "PhotoApplicationOwner retains one drain task and waits for it to settle even if the close caller is cancelled",
+    ),
+    *_reviews(
+        "app/services/photo_application.py",
+        {"PhotoApplicationOwner._watch": 2},
+        "Each watch iteration retains one policy waiter and one lifecycle waiter, then cancels and joins both before the next iteration",
+    ),
+    *_reviews(
+        "core/photo/lifecycle.py",
+        {"PhotoLifecycle._run": 2},
+        "Each photo attempt retains the pull-gated preparation and provider preopen tasks; its finally cancels and shield-drains both before releasing the connection",
+    ),
+    *_reviews(
+        "core/photo/lifecycle.py",
+        {"PhotoLifecycle._close_connection": 1},
+        "Each close retains one connection-close task in wait_for_owned_future, which drains it even through repeated caller cancellation",
+    ),
+    *_reviews(
         "app/services/canonical_settings_persistence.py",
         {"SettingsOwner.persist_async": 1},
         "SettingsOwner locally shield-awaits the thread persistence task, including after cancellation, before releasing the call boundary",
@@ -124,6 +144,11 @@ TASK_CREATION_REVIEWS = (
         {"GuiControlBoundary.start": 1},
         "Bounded grandfathering: GUI stop cancels its retained stop-request watcher without joining it; this is existing incomplete lifetime enforcement",
         classification="legacy_exception",
+    ),
+    *_reviews(
+        "cli/host.py",
+        {"HostedApplication.start": 1},
+        "HostedApplication retains and drains failed-start cleanup before releasing settings ownership, even when its caller is cancelled",
     ),
     *_reviews(
         "cli/host.py",
@@ -198,6 +223,12 @@ TASK_CREATION_REVIEWS = (
         "core/local_translation/runtime.py",
         {"ManagedGemmaRuntimeOwner._wait_for_startup": 2},
         "ManagedGemmaRuntimeOwner races readiness against process exit and cancels plus gathers both local waiters in finally",
+    ),
+    *_reviews(
+        "core/local_translation/runtime.py",
+        {"ManagedGemmaRuntimeOwner._await_server_work": 1},
+        "Only a cancelled translation with a pending completion starts a retirement observer. "
+        "The runtime tracks and shield-drains it alongside the request before releasing capacity.",
     ),
     *_reviews(
         "core/local_translation/runtime.py",
@@ -506,8 +537,17 @@ TASK_CREATION_REVIEWS = (
     *_reviews(
         "providers/stt/soniox.py",
         {"_SonioxSession.start": 3},
-        "Soniox session owns send/receive/keepalive tasks under provider session close semantics",
-        classification="legacy_exception",
+        "The Soniox session retains its writer, reader and protocol liveness tasks; close cancels and joins all three before confirming release",
+    ),
+    *_reviews(
+        "providers/stt/soniox.py",
+        {"_SonioxSession._try_recover": 1},
+        "The Soniox session shares one bounded recovery task across transport faults; revocation cancels it and close joins it before releasing any late socket",
+    ),
+    *_reviews(
+        "providers/stt/soniox.py",
+        {"_SonioxSession._close_socket": 1},
+        "The Soniox session retains one shielded close task and the associated socket through caller cancellation; recovery cannot dial until close succeeds",
     ),
     *_reviews(
         "release_evidence/local_asr_production_composition.py",
@@ -540,6 +580,11 @@ TASK_CREATION_REVIEWS = (
         "Flet subtab shell uses the page task runner for one bounded scroll restoration callback required by the asynchronous scroll API",
         classification="legacy_exception",
         family=BARE_RUN_TASK,
+    ),
+    *_reviews(
+        "ui/app.py",
+        {"TranslatorApp._settle_window_theme_write": 1},
+        "The main window owns the serialized theme write until settlement, including during shutdown and before window destruction",
     ),
     *_reviews(
         "ui/desktop_overlay.py",

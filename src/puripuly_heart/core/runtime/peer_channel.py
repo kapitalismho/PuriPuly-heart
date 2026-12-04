@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
+from bisect import insort
 from collections import deque
 from dataclasses import dataclass, replace
 from typing import Awaitable, Callable, Literal, Protocol, cast
@@ -204,7 +205,6 @@ class _QueuedVadEvent:
     context_pcm_samples: int
     opens_segment: bool
     closes_segment: bool
-    sealed_at_dispatch_s: float | None
 
 
 class _GenerationGuardedVadSink:
@@ -229,6 +229,9 @@ class _GenerationGuardedVadSink:
         )
         self.provider_ingress_ready = provider_ingress_ready
         self._queue: deque[_QueuedVadEvent] = deque()
+        self._queued_segment_starts: set[UUID] = set()
+        self._sealed_segments: list[tuple[float, int, UUID]] = []
+        self._queued_vad_events = 0
         self._wake = asyncio.Event()
         self._worker: asyncio.Task[None] | None = None
         self._expiry_task: asyncio.Task[None] | None = None
@@ -354,6 +357,9 @@ class _GenerationGuardedVadSink:
                     self._release_event_accounting(self._queue.popleft())
                 except Exception as exc:
                     failures.append(exc)
+            self._queued_segment_starts.clear()
+            self._sealed_segments.clear()
+            self._queued_vad_events = 0
             self._started_segment_ids.clear()
         PeerCaptureSessionOwner._raise_cleanup_failures("peer VAD dispatch abort failed", failures)
 
@@ -423,16 +429,28 @@ class _GenerationGuardedVadSink:
         if queued.pcm_samples == 0:
             self._queued_control_events += 1
 
-        now = asyncio.get_running_loop().time()
-        self._retire_expired_whole_segments(now)
-        self._enforce_segment_budget()
+        if not isinstance(event, OwnedStreamInput):
+            self._queued_vad_events += 1
+        segment_id = queued.segment_id
+        if segment_id is not None and queued.segment_order is not None:
+            if queued.opens_segment:
+                self._queued_segment_starts.add(segment_id)
+            elif queued.closes_segment and segment_id in self._queued_segment_starts:
+                insort(
+                    self._sealed_segments,
+                    (asyncio.get_running_loop().time(), queued.segment_order, segment_id),
+                )
+        if self._sealed_segments:
+            now = asyncio.get_running_loop().time()
+            self._retire_expired_whole_segments(now)
+            if len(self._sealed_segments) > self._MAX_WHOLE_UNSENT_SEGMENTS:
+                self._retire_oldest_segment(failure_reason="overload")
         self._validate_pcm_accounting()
         if self._queued_control_events > self._MAX_RESERVED_CONTROL_EVENTS:
             raise RuntimeError("peer VAD dispatch exceeded the control event budget")
-        self._arm_expiry_timer()
-        await self._observe_pending_source_work(
-            any(not isinstance(item.event, OwnedStreamInput) for item in self._queue)
-        )
+        if self._sealed_segments or self._expiry_task is not None:
+            self._arm_expiry_timer()
+        await self._observe_pending_source_work(self._queued_vad_events > 0)
         self._wake.set()
         await asyncio.sleep(0)
 
@@ -448,13 +466,24 @@ class _GenerationGuardedVadSink:
                 await self._wake.wait()
                 continue
             queued = self._queue.popleft()
+            is_stream_input = isinstance(queued.event, OwnedStreamInput)
+            if not is_stream_input:
+                self._queued_vad_events -= 1
             ledger = None
             try:
+                if queued.opens_segment and queued.segment_id is not None:
+                    self._queued_segment_starts.discard(queued.segment_id)
+                    for index, (_, _, segment_id) in enumerate(self._sealed_segments):
+                        if segment_id == queued.segment_id:
+                            del self._sealed_segments[index]
+                            if not self._sealed_segments:
+                                self._arm_expiry_timer()
+                            break
                 if not self.runtime.is_current_generation(self.capture_generation.value):
                     continue
                 ledger = self.runtime.segment_ledger
                 if (
-                    not isinstance(queued.event, OwnedStreamInput)
+                    not is_stream_input
                     and ledger is not None
                     and queued.segment_id is not None
                     and ledger.is_segment_terminal(queued.segment_id)
@@ -465,8 +494,10 @@ class _GenerationGuardedVadSink:
                     continue
                 if queued.opens_segment and queued.segment_id is not None:
                     self._started_segment_ids.add(queued.segment_id)
-                if isinstance(queued.event, OwnedStreamInput):
-                    await cast(_VadSink, self.sink).handle_stream_input(queued.event)
+                if is_stream_input:
+                    await cast(_VadSink, self.sink).handle_stream_input(
+                        cast(OwnedStreamInput, queued.event)
+                    )
                 else:
                     await cast(_VadSink, self.sink).handle_owned_vad_event(queued.event)
             except Exception as exc:
@@ -486,72 +517,27 @@ class _GenerationGuardedVadSink:
                 self._release_event_accounting(queued)
                 if queued.closes_segment and queued.segment_id is not None:
                     self._started_segment_ids.discard(queued.segment_id)
-                await self._observe_pending_source_work(
-                    any(not isinstance(item.event, OwnedStreamInput) for item in self._queue)
-                )
-
-    def _enforce_segment_budget(self) -> None:
-        candidates = self._whole_unsent_sealed_segments()
-        while len(candidates) > self._MAX_WHOLE_UNSENT_SEGMENTS:
-            self._retire_segment(candidates[0][2], failure_reason="overload")
-            candidates = self._whole_unsent_sealed_segments()
+                await self._observe_pending_source_work(self._queued_vad_events > 0)
 
     def _validate_pcm_accounting(self) -> None:
         if self._queued_pcm_samples > self._queued_content_samples + self._queued_context_samples:
             raise RuntimeError("peer VAD dispatch received PCM without owned range accounting")
 
-    def _whole_unsent_sealed_segments(self) -> list[tuple[float, int, UUID]]:
-        opened: dict[UUID, int] = {}
-        sealed: dict[UUID, tuple[float, int]] = {}
-        for queued in self._queue:
-            segment_id = queued.segment_id
-            segment_order = queued.segment_order
-            if segment_id is None or segment_order is None:
-                continue
-            if queued.opens_segment:
-                opened[segment_id] = segment_order
-            if queued.closes_segment and queued.sealed_at_dispatch_s is not None:
-                sealed[segment_id] = (queued.sealed_at_dispatch_s, segment_order)
-        return sorted(
-            (
-                sealed_at,
-                segment_order,
-                segment_id,
-            )
-            for segment_id, segment_order in opened.items()
-            if segment_id not in self._started_segment_ids
-            and (sealed_entry := sealed.get(segment_id)) is not None
-            for sealed_at, _ in (sealed_entry,)
-        )
-
     def _retire_expired_whole_segments(self, now: float) -> None:
-        for sealed_at, _segment_order, segment_id in self._whole_unsent_sealed_segments():
-            if now - sealed_at >= self._SEALED_SEGMENT_TTL_S:
-                self._retire_segment(
-                    segment_id,
-                    failure_reason="expired_before_recognition",
-                    sealed_at=sealed_at,
-                    now=now,
-                )
+        ttl_s = self._SEALED_SEGMENT_TTL_S
+        while self._sealed_segments and now - self._sealed_segments[0][0] >= ttl_s:
+            self._retire_oldest_segment(failure_reason="expired_before_recognition", now=now)
 
-    def _retire_segment(
-        self,
-        segment_id: UUID,
-        *,
-        failure_reason: str,
-        sealed_at: float | None = None,
-        now: float | None = None,
-    ) -> None:
+    def _retire_oldest_segment(self, *, failure_reason: str, now: float | None = None) -> None:
+        sealed_at, _, segment_id = self._sealed_segments.pop(0)
+        self._queued_segment_starts.remove(segment_id)
         retained: deque[_QueuedVadEvent] = deque()
-        removed = False
         for queued in self._queue:
             if queued.segment_id == segment_id:
-                removed = True
+                self._queued_vad_events -= 1
                 self._release_event_accounting(queued)
             else:
                 retained.append(queued)
-        if not removed:
-            return
         self._queue = retained
         receipt = self.runtime.record_segment_terminal(
             segment_id,
@@ -559,11 +545,7 @@ class _GenerationGuardedVadSink:
             text_authority="none",
             failure_reason=failure_reason,
         )
-        sealed_wait_ms = (
-            max(0, int((now - sealed_at) * 1000))
-            if sealed_at is not None and now is not None
-            else None
-        )
+        sealed_wait_ms = max(0, int((now - sealed_at) * 1000)) if now is not None else None
         with contextlib.suppress(Exception):
             logger.info(
                 "[Recognition] terminal channel=peer utterance_id=%s generation=%s provider=%s "
@@ -583,9 +565,10 @@ class _GenerationGuardedVadSink:
             )
 
     def _arm_expiry_timer(self) -> None:
-        candidates = self._whole_unsent_sealed_segments()
         deadline = (
-            min(item[0] for item in candidates) + self._SEALED_SEGMENT_TTL_S if candidates else None
+            self._sealed_segments[0][0] + self._SEALED_SEGMENT_TTL_S
+            if self._sealed_segments
+            else None
         )
         expiry_task = self._expiry_task
         if (
@@ -652,7 +635,6 @@ class _GenerationGuardedVadSink:
                 context_pcm_samples=context_samples,
                 opens_segment=False,
                 closes_segment=False,
-                sealed_at_dispatch_s=None,
             )
         raw_event = getattr(event, "event")
         segment = getattr(event, "segment")
@@ -687,7 +669,6 @@ class _GenerationGuardedVadSink:
             context_pcm_samples=context_pcm_samples,
             opens_segment=opens_segment,
             closes_segment=closes_segment,
-            sealed_at_dispatch_s=(asyncio.get_running_loop().time() if closes_segment else None),
         )
 
 
@@ -839,7 +820,7 @@ class PeerCaptureSessionOwner:
             failure_reason=(self._last_failure.reason if self._last_failure is not None else None),
             admission_reason=self._admission_reason,
             target_reason=self._last_failure_unavailable_reason,
-            retry_available=self._retry_required_capture_target is not None,
+            retry_available=self._can_retry_process_capture(self._config),
             has_source=self._audio_source is not None,
             has_vad=self._vad is not None,
             has_loop_task=self._loop_task is not None,
@@ -948,20 +929,9 @@ class PeerCaptureSessionOwner:
         )
         if ledger is None:
             return ()
-        snapshot = next(
-            (item for item in ledger.snapshots if item.identity.segment_id == identity.segment_id),
-            None,
-        )
-        existing_receipt = next(
-            (
-                receipt
-                for receipt in ledger.terminal_receipts
-                if receipt.identity.segment_id == identity.segment_id
-            ),
-            None,
-        )
-        if existing_receipt is not None:
+        if ledger.is_segment_terminal(identity.segment_id):
             return ()
+        snapshot = ledger.segment_snapshot(identity.segment_id)
         if snapshot is None or snapshot.identity != identity:
             return ()
         self._provider_terminal_events[identity.segment_id] = terminal
@@ -994,11 +964,8 @@ class PeerCaptureSessionOwner:
     ) -> tuple[tuple[AudioSegmentTerminalReceipt, STTProviderTurnTerminal], ...]:
         segment = terminal.identity.segment
         for ledger in reversed(self._segment_ledgers):
-            if not ledger.contains_segment(segment.segment_id):
-                continue
-            if not any(item.identity == segment for item in ledger.snapshots) and not any(
-                receipt.identity == segment for receipt in ledger.terminal_receipts
-            ):
+            snapshot = ledger.segment_snapshot(segment.segment_id)
+            if snapshot is None or snapshot.identity != segment:
                 continue
             if terminal.outcome == "submitted":
                 ledger.terminalize(
@@ -1220,7 +1187,7 @@ class PeerCaptureSessionOwner:
                 )
                 return self.snapshot
         except asyncio.CancelledError:
-            if self._is_superseded(generation):
+            if generation != self._generation or self._closed:
                 return self.snapshot
             raise
         finally:
@@ -1356,6 +1323,13 @@ class PeerCaptureSessionOwner:
             self._notify_state_changed()
             return self.snapshot
 
+    def _can_retry_process_capture(self, config: PeerCaptureSessionConfig | None) -> bool:
+        return (
+            self._state is PeerCaptureSessionState.FAULTED
+            and config is not None
+            and config.capture_target == self._retry_required_capture_target
+        )
+
     async def retry_process_capture(
         self,
         *,
@@ -1376,11 +1350,7 @@ class PeerCaptureSessionOwner:
         if target_config is None:
             return False
         async with self._lock:
-            if (
-                target_config.capture_target.kind != "process"
-                or self._retry_required_capture_target != target_config.capture_target
-                or self._state is not PeerCaptureSessionState.FAULTED
-            ):
+            if not self._can_retry_process_capture(target_config):
                 return False
             self._generation += 1
             generation = self._generation
@@ -1388,7 +1358,6 @@ class PeerCaptureSessionOwner:
             self._generation_operation = (generation, provider_operation)
             self._config = target_config
             self._desired_active = True
-            self._retry_required_capture_target = None
             self._mutation_observations[asyncio.current_task()] = _MutationObservation(
                 generation, True, requires_setup_authority=False
             )
@@ -1688,6 +1657,7 @@ class PeerCaptureSessionOwner:
                 return
         source = None
         provider_ready = False
+        startup_failure_reason = PeerCaptureFailureReason.PROVIDER_FAILED
         load_started_at = self.clock.now()
         try:
             admission = await self._admission.admit(config)
@@ -1721,9 +1691,8 @@ class PeerCaptureSessionOwner:
             self._target_status = PeerCaptureTargetStatus.RESOLVED
             self._emit_event(PeerCaptureDiagnosticEvent.TARGET_CHANGED)
             try:
-                source = self._source_factory(config, resolution.target)
-                if inspect.isawaitable(source):
-                    source = await source
+                opening = self._source_factory(config, resolution.target)
+                source = await opening if inspect.isawaitable(opening) else opening
             except asyncio.CancelledError:
                 raise
             except AudioSourceOpenFailure as exc:
@@ -1755,10 +1724,16 @@ class PeerCaptureSessionOwner:
             if superseded:
                 await self._close_if_possible(source)
                 return
-            await self._cancel_loop(old_loop)
-            if old_segment_ledger is not None:
-                self._cancel_segment_ledger(old_segment_ledger)
-            await self._close_if_possible(old_source)
+            startup_failure_reason = PeerCaptureFailureReason.CLEANUP_FAILED
+            try:
+                await self._cancel_loop(old_loop)
+                if old_segment_ledger is not None:
+                    self._cancel_segment_ledger(old_segment_ledger)
+                await self._close_if_possible(old_source)
+            except BaseException:
+                self._retain_retired_source(old_source)
+                raise
+            startup_failure_reason = PeerCaptureFailureReason.PROVIDER_FAILED
             async with self._lock:
                 superseded = self._is_superseded(generation)
                 if not superseded:
@@ -1885,6 +1860,7 @@ class PeerCaptureSessionOwner:
                 if not should_release:
                     self._provider_signature = config.provider_signature
                     self._provider_status = PeerCaptureProviderStatus.READY
+                    self._retry_required_capture_target = None
                     self._state = PeerCaptureSessionState.RUNNING
                     self._last_failure = None
                     provider_ingress_ready.set()
@@ -1893,6 +1869,17 @@ class PeerCaptureSessionOwner:
                 return
             self._emit_event(PeerCaptureDiagnosticEvent.PROVIDER_CHANGED)
             self._notify_state_changed()
+        except asyncio.CancelledError:
+            if source is not None and self._audio_source is not source:
+                try:
+                    await self._close_if_possible(source)
+                except asyncio.CancelledError:
+                    self._retain_retired_source(source)
+                    raise
+                except Exception as exc:
+                    self._retain_retired_source(source)
+                    self._log_loop_exception("cleanup_failed", exc, generation=generation)
+            raise
         except Exception as exc:
             if isinstance(
                 exc,
@@ -1907,7 +1894,7 @@ class PeerCaptureSessionOwner:
             elif provider_ready:
                 reason = self._failure_reason_from_startup_exception(config, exc)
             else:
-                reason = PeerCaptureFailureReason.PROVIDER_FAILED
+                reason = startup_failure_reason
             await self._fault_current_generation_locked(
                 generation,
                 config=config,
@@ -2140,6 +2127,7 @@ class PeerCaptureSessionOwner:
         detached_source: object | None = None,
         failure_observed: bool = False,
     ) -> None:
+        self._retain_retired_source(detached_source)
         current_task = asyncio.current_task()
         defer_diagnostic = current_task is not None and self._loop_task is current_task
         diagnostic = None
@@ -2226,11 +2214,7 @@ class PeerCaptureSessionOwner:
             except Exception as exc:
                 failures.append(exc)
         if detached_source is not None:
-            await self._attempt_cleanup(
-                failures,
-                lambda: self._close_if_possible(detached_source),
-                retain_on_failure=lambda: self._retain_retired_source(detached_source),
-            )
+            await self._retry_retired_cleanup_debt(failures, (detached_source,))
         try:
             await self._attempt_cleanup(
                 failures,
@@ -2289,12 +2273,16 @@ class PeerCaptureSessionOwner:
         if release_mode != "drain" and segment_ledger is not None:
             self._retire_publication_generation(segment_ledger.activation_generation)
         prior_cleanup_debt = tuple(self._retired_sources)
-        await self._attempt_cleanup(failures, lambda: self._cancel_loop(loop_task))
-        await self._attempt_cleanup(
-            failures,
-            lambda: self._close_if_possible(source),
-            retain_on_failure=lambda: self._retain_retired_source(source),
-        )
+        try:
+            await self._attempt_cleanup(failures, lambda: self._cancel_loop(loop_task))
+            await self._attempt_cleanup(
+                failures,
+                lambda: self._close_if_possible(source),
+                retain_on_failure=lambda: self._retain_retired_source(source),
+            )
+        except asyncio.CancelledError:
+            self._retain_retired_source(source)
+            raise
         if cancel_segments and segment_ledger is not None:
             self._cancel_segment_ledger(segment_ledger)
         await self._retry_retired_cleanup_debt(failures, prior_cleanup_debt)
@@ -2551,12 +2539,9 @@ class PeerCaptureSessionOwner:
 
     def _effective_segment_settings(self) -> AudioSegmentSettingsSnapshot | None:
         ledger = self._segment_ledger
-        if ledger is None:
+        if ledger is None or ledger.current_open_segment_id is None:
             return None
-        open_segment = next(
-            (snapshot for snapshot in ledger.snapshots if snapshot.state == "open"),
-            None,
-        )
+        open_segment = ledger.segment_snapshot(ledger.current_open_segment_id)
         return open_segment.settings if open_segment is not None else None
 
     def _effective_delivery_profile(self) -> str | None:

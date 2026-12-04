@@ -1,5 +1,7 @@
 import inspect
-from typing import Callable
+from dataclasses import replace
+from typing import Callable, Literal
+from uuid import UUID
 
 import flet as ft
 
@@ -15,15 +17,18 @@ from puripuly_heart.app.ports.ui_models import (
 from puripuly_heart.config.runtime_resolution import stt_supports_peer_auto_detection
 from puripuly_heart.core.language import get_all_language_options
 from puripuly_heart.domain.events import SelfTurnPresentation
+from puripuly_heart.ui import motion
 from puripuly_heart.ui.components.display_card import DisplayCard, choose_input_hint_key
 from puripuly_heart.ui.components.language_card import LanguageCard
 from puripuly_heart.ui.components.language_modal import LanguageModal
 from puripuly_heart.ui.components.power_button import PowerButton
 from puripuly_heart.ui.dashboard.capture import (
+    CaptureChannelPresentation,
     DashboardCaptureControls,
     capture_presentation_from_contract,
 )
 from puripuly_heart.ui.dashboard.capture_notices import (
+    CaptureNotice,
     gpu_capture_action_label,
     gpu_capture_notice,
     local_asr_capture_notice,
@@ -77,6 +82,8 @@ class DashboardView(ft.Column):
     def __init__(self):
         super().__init__(expand=True, spacing=DASHBOARD_SHELL_SPACING)
 
+        self._motion_scope = motion.MotionScope()
+
         # State
         self.is_connected = False
         self._connection_status = "disconnected"
@@ -113,6 +120,7 @@ class DashboardView(ft.Column):
         self._process_capture_warning_text = ""
         self._current_display_text: str | None = None
         self._primary_display_revision = 0
+        self._pending_submit_echo: str | None = None
         self._process_capture_warning_display_revision: int | None = None
 
         # Current language settings
@@ -167,6 +175,7 @@ class DashboardView(ft.Column):
             on_submit=self._on_submit,
             on_input_focus_change=self._set_message_input_focused,
             on_input_activity=self._on_message_input_activity,
+            motion_scope=self._motion_scope,
         )
         self.language_card = LanguageCard(
             on_self_source_click=self._open_source_dialog,
@@ -176,6 +185,7 @@ class DashboardView(ft.Column):
             on_peer_target_click=self._open_peer_target_dialog,
             on_peer_swap_click=self._swap_peer_languages,
             on_self_secondary_target_click=self._open_secondary_target_dialog,
+            motion_scope=self._motion_scope,
         )
         self._refresh_language_card()
         self._update_input_font()
@@ -199,6 +209,10 @@ class DashboardView(ft.Column):
         self.main_surface = surface.main_surface
         self.shell_content = surface.shell_content
         self.controls = [surface.root]
+
+    def will_unmount(self) -> None:
+        self._message_input_focused = False
+        self._motion_scope.reset(update=False)
 
     @property
     def stt_button(self) -> ft.Control:
@@ -277,13 +291,15 @@ class DashboardView(ft.Column):
             is_starting=self._translation_is_starting,
         )
 
-    def _sync_overlay_peer_buttons(self) -> None:
-        self._capture_controls.apply_presentation(
-            capture_presentation_from_contract(self._overlay_peer_contract)
-        )
+    def _sync_overlay_peer_buttons(self, *, animate: bool = True) -> None:
+        presentation = capture_presentation_from_contract(self._overlay_peer_contract)
         if self._peer_showing_warning:
-            self._capture_controls.apply_peer_capture_state(enabled=False, warning=True)
-        self._sync_notice()
+            presentation = replace(
+                presentation,
+                peer=CaptureChannelPresentation(enabled=False, warning=True),
+            )
+        self._capture_controls.apply_presentation(presentation)
+        self._sync_notice(animate=animate)
 
     def _restore_status_display(self) -> None:
         status = getattr(self, "_connection_status", "disconnected") or "disconnected"
@@ -352,8 +368,9 @@ class DashboardView(ft.Column):
             self.on_toggle_translation(self.is_translation_on)
 
     def _on_submit(self, text: str):
-        self.set_display_text(text, language_code=self._source_lang_code)
+        self.set_display_text(text, language_code=self._source_lang_code, animate=False)
         if self.on_send_message:
+            self._pending_submit_echo = text
             self.on_send_message("You", text)
 
     def _set_message_input_focused(self, focused: bool) -> None:
@@ -446,7 +463,7 @@ class DashboardView(ft.Column):
         self._source_lang_code = lang_code
         self._add_to_recent(lang_code)
         self._update_input_font()
-        self._refresh_language_card()
+        self._refresh_language_card(animate_change=True)
         self._notify_language_change()
 
     def _on_target_select(self, lang_code: str):
@@ -455,7 +472,7 @@ class DashboardView(ft.Column):
         if self._secondary_target_lang_code == lang_code:
             self._secondary_target_lang_code = ""
         self._add_to_recent(lang_code)
-        self._refresh_language_card()
+        self._refresh_language_card(animate_change=True)
         self._notify_language_change()
 
     def _on_secondary_target_select(self, lang_code: str):
@@ -467,25 +484,25 @@ class DashboardView(ft.Column):
             return
         self._secondary_target_lang_code = lang_code
         self._add_to_recent(lang_code)
-        self._refresh_language_card()
+        self._refresh_language_card(animate_change=True)
         self._notify_language_change()
 
     def _on_peer_source_select(self, lang_code: str):
         if lang_code == PEER_SOURCE_MODE_AUTO:
             self._peer_source_mode = PEER_SOURCE_MODE_AUTO
-            self._refresh_language_card()
+            self._refresh_language_card(animate_change=True)
             self._notify_language_change()
             return
         self._peer_source_mode = "manual"
         self._peer_source_lang_code = "" if lang_code == self._source_lang_code else lang_code
         self._add_to_recent(lang_code)
-        self._refresh_language_card()
+        self._refresh_language_card(animate_change=True)
         self._notify_language_change()
 
     def _on_peer_target_select(self, lang_code: str):
         self._peer_target_lang_code = "" if lang_code == self._target_lang_code else lang_code
         self._add_to_recent(lang_code)
-        self._refresh_language_card()
+        self._refresh_language_card(animate_change=True)
         self._notify_language_change()
 
     def _swap_languages(self):
@@ -497,7 +514,7 @@ class DashboardView(ft.Column):
         if self._secondary_target_lang_code == self._target_lang_code:
             self._secondary_target_lang_code = ""
         self._update_input_font()
-        self._refresh_language_card()
+        self._refresh_language_card(swap="self")
         self._notify_language_change()
 
     def _swap_peer_languages(self):
@@ -505,14 +522,14 @@ class DashboardView(ft.Column):
             manual_peer_source = self._peer_source_lang_code or self._source_lang_code
             self._peer_source_lang_code = self._effective_peer_target_lang_code()
             self._peer_target_lang_code = manual_peer_source
-            self._refresh_language_card()
+            self._refresh_language_card(swap="peer")
             self._notify_language_change()
             return
         current_peer_source = self._effective_peer_source_lang_code()
         current_peer_target = self._effective_peer_target_lang_code()
         self._peer_source_lang_code = current_peer_target
         self._peer_target_lang_code = current_peer_source
-        self._refresh_language_card()
+        self._refresh_language_card(swap="peer")
         self._notify_language_change()
 
     def recent_language_codes(self) -> list[str]:
@@ -550,7 +567,12 @@ class DashboardView(ft.Column):
     def _effective_peer_target_lang_code(self) -> str:
         return self._peer_target_lang_code or self._target_lang_code
 
-    def _refresh_language_card(self) -> None:
+    def _refresh_language_card(
+        self,
+        *,
+        swap: Literal["self", "peer"] | None = None,
+        animate_change: bool = False,
+    ) -> None:
         self.language_card.set_languages(
             language_name(self._source_lang_code),
             language_name(self._target_lang_code),
@@ -565,6 +587,8 @@ class DashboardView(ft.Column):
                 if self._secondary_target_lang_code
                 else ""
             ),
+            swap=swap,
+            animate_change=animate_change,
         )
 
     def set_status(self, status: str, *, replace_content: bool = False) -> None:
@@ -577,6 +601,7 @@ class DashboardView(ft.Column):
             letter_spacing=status_face.letter_spacing,
             replace_content=replace_content,
         ):
+            self._pending_submit_echo = None
             self._primary_display_revision += 1
             self._current_display_text = None
 
@@ -742,10 +767,16 @@ class DashboardView(ft.Column):
         is_error: bool = False,
         debug_prefix: str | None = None,
         as_translation: bool = False,
+        utterance_id: UUID | None = None,
+        animate: bool = True,
     ) -> None:
         """Update the display card primary line with new text."""
+        pending_echo = self._pending_submit_echo
+        self._pending_submit_echo = None
         self._primary_display_revision += 1
         self._current_display_text = text
+        if utterance_id is not None:
+            animate = animate and pending_echo != text
         face = self._typeface(language_code)
         self.display_card.set_display(
             text,
@@ -754,6 +785,8 @@ class DashboardView(ft.Column):
             letter_spacing=face.letter_spacing,
             debug_prefix=debug_prefix,
             as_translation=as_translation,
+            utterance_id=utterance_id,
+            animate=animate,
         )
 
     def set_display_translation_text(
@@ -762,14 +795,17 @@ class DashboardView(ft.Column):
         *,
         language_code: str | None = None,
         debug_prefix: str | None = None,
+        utterance_id: UUID | None = None,
     ) -> None:
         """Update the display card translation line."""
+        self._pending_submit_echo = None
         face = self._typeface(language_code)
         self.display_card.set_display_translation(
             text,
             font_family=face.font_family,
             letter_spacing=face.letter_spacing,
             debug_prefix=debug_prefix,
+            utterance_id=utterance_id,
         )
 
     def set_self_turn(self, snapshot: SelfTurnPresentation) -> None:
@@ -782,6 +818,7 @@ class DashboardView(ft.Column):
                 and snapshot.revision <= previous.revision
             ):
                 return
+        self._pending_submit_echo = None
         self._self_turn_snapshot = snapshot
         self._primary_display_revision += 1
         self._current_display_text = snapshot.source_text
@@ -801,7 +838,7 @@ class DashboardView(ft.Column):
             translation_face=self._typeface(
                 primary.target_language if translation is not None else snapshot.source_language
             ),
-            new_turn=previous is None or previous.utterance_id != snapshot.utterance_id,
+            utterance_id=snapshot.utterance_id,
         )
 
     def set_managed_auth_pending(self, pending: bool) -> None:
@@ -857,33 +894,21 @@ class DashboardView(ft.Column):
         self._overlay_session_fallback_notice_active = bool(active)
         self._sync_notice()
 
-    def _current_local_stt_notice(self) -> tuple[str | None, str | None]:
-        notice = local_asr_capture_notice(
-            status=self._local_stt_notice_status,
-            percent=self._local_stt_notice_percent,
-            model_id=self._local_stt_notice_model_id,
-        )
-        if notice is None:
-            return None, None
-        return notice.text, notice.tone
-
-    def _current_overlay_failure_notice(self) -> tuple[str | None, str | None]:
+    def _current_overlay_failure_notice(self) -> CaptureNotice | None:
         contract = self._overlay_peer_contract
         if contract is None:
-            return None, None
+            return None
 
         overlay = contract.overlay
         if overlay.state != "warning" or not overlay.failure_reason:
-            return None, None
+            return None
 
         status_text = t("settings.overlay.status.failed", default="failed")
-        reason_text = t(
-            f"settings.overlay.failure.{overlay.failure_reason}",
-            default=overlay.failure_reason,
-        )
+        reason_key = f"settings.overlay.failure.{overlay.failure_reason}"
+        reason_text = t(reason_key, default=overlay.failure_reason)
         if overlay.failure_reason in OVERLAY_FAILURE_REASON_ONLY_NOTICE_REASONS:
-            return reason_text, "error"
-        return (
+            return CaptureNotice(reason_text, "error", (reason_key,))
+        return CaptureNotice(
             t(
                 "settings.overlay.status.failed_with_reason",
                 status=status_text,
@@ -891,39 +916,39 @@ class DashboardView(ft.Column):
                 default=f"{status_text}: {reason_text}",
             ),
             "error",
+            (reason_key,),
         )
 
-    def _notice_candidates(self) -> dict[str, tuple[str, str | None, str | None]]:
-        candidates: dict[str, tuple[str, str | None, str | None]] = {}
+    def _notice_candidates(self) -> dict[str, CaptureNotice]:
+        candidates: dict[str, CaptureNotice] = {}
         if self._managed_auth_pending:
-            candidates["managed_auth"] = (t("dashboard.managed_auth_pending"), "info", None)
-        notice_text, tone = self._current_local_stt_notice()
-        if notice_text is not None:
-            candidates["local_stt"] = (notice_text, tone, None)
+            key = "dashboard.managed_auth_pending"
+            candidates["managed_auth"] = CaptureNotice(t(key), "info", (key,))
+        local_stt_notice = local_asr_capture_notice(
+            status=self._local_stt_notice_status,
+            percent=self._local_stt_notice_percent,
+            model_id=self._local_stt_notice_model_id,
+        )
+        if local_stt_notice is not None:
+            candidates["local_stt"] = local_stt_notice
         gpu_notice = gpu_capture_notice(self._gpu_notice)
         if gpu_notice is not None:
-            candidates["gpu"] = (gpu_notice.text, gpu_notice.tone, gpu_notice.action)
+            candidates["gpu"] = gpu_notice
         managed_gemma_notice = managed_gemma_capture_notice(self._managed_gemma_notice)
         if managed_gemma_notice is not None:
-            candidates["managed_gemma"] = (
-                managed_gemma_notice.text,
-                managed_gemma_notice.tone,
-                None,
-            )
+            candidates["managed_gemma"] = managed_gemma_notice
         if self._overlay_session_fallback_notice_active:
-            candidates["overlay_fallback"] = (
-                t("dashboard.overlay_session_fallback_desktop"),
-                "info",
-                None,
-            )
+            key = "dashboard.overlay_session_fallback_desktop"
+            candidates["overlay_fallback"] = CaptureNotice(t(key), "info", (key,))
         if self._vrchat_osc_notice_active:
-            candidates["vrchat_osc"] = (t("dashboard.vrchat_osc_disabled"), "warning", None)
-        overlay_text, overlay_tone = self._current_overlay_failure_notice()
-        if overlay_text is not None:
-            candidates["overlay_failure"] = (overlay_text, overlay_tone, None)
+            key = "dashboard.vrchat_osc_disabled"
+            candidates["vrchat_osc"] = CaptureNotice(t(key), "warning", (key,))
+        overlay_notice = self._current_overlay_failure_notice()
+        if overlay_notice is not None:
+            candidates["overlay_failure"] = overlay_notice
         return candidates
 
-    def _sync_notice(self) -> None:
+    def _sync_notice(self, *, animate: bool = True) -> None:
         if not hasattr(self, "display_card"):
             return
         candidates = self._notice_candidates()
@@ -954,36 +979,30 @@ class DashboardView(ft.Column):
             selected = min(candidates, key=self._notice_started.__getitem__) if candidates else None
         self._visible_notice_source = selected
         if selected is None:
-            self.display_card.set_notice(None, None)
+            self.display_card.set_notice(None, animate=animate)
             return
-        text, tone, _ = candidates[selected]
-        gpu_action = None if self._gpu_notice is None else self._gpu_notice.action
-        action_label = gpu_capture_action_label(gpu_action if selected == "gpu" else None)
-        on_action = (
-            None
-            if selected != "gpu" or gpu_action is None
-            else lambda: self._run_gpu_notice_action(gpu_action)
-        )
+        notice = candidates[selected]
+        action = notice.action
         yields_to_content = (
             selected in OVERLAY_YIELDING_NOTICE_SOURCES or selected == download_source
         )
-        try:
-            self.display_card.set_notice(
-                text,
-                tone,
-                action_label=action_label,
-                on_action=on_action,
-                yields_to_content=yields_to_content,
-            )
-        except TypeError:
-            self.display_card.set_notice(text, tone)
+        self.display_card.set_notice(
+            notice.text,
+            notice.tone,
+            action_label=gpu_capture_action_label(action),
+            on_action=(None if action is None else lambda: self._run_gpu_notice_action(action)),
+            yields_to_content=yields_to_content,
+            animate=animate,
+            identity=notice.identity,
+        )
 
     def apply_locale(self) -> None:
+        self._motion_scope.reset()
         self._capture_controls.apply_locale()
         self.trans_button.set_label(t("dashboard.trans_label"))
         self._sync_stt_button_state()
         self._sync_translation_button_state()
-        self._sync_overlay_peer_buttons()
+        self._sync_overlay_peer_buttons(animate=False)
         ui_face = self._typeface(None)
         input_face = self._typeface(self._source_lang_code)
         self.display_card.apply_locale(
@@ -994,11 +1013,11 @@ class DashboardView(ft.Column):
         )
         self._refresh_language_card()
         if not self._process_capture_warning_active and self._stt_showing_warning:
-            self.set_display_text(t("dashboard.warn_stt_key"), as_translation=True)
+            self.set_display_text(t("dashboard.warn_stt_key"), as_translation=True, animate=False)
         elif not self._process_capture_warning_active and self._peer_showing_warning:
-            self.set_display_text(t("dashboard.warn_stt_key"), as_translation=True)
+            self.set_display_text(t("dashboard.warn_stt_key"), as_translation=True, animate=False)
         elif not self._process_capture_warning_active and self._translation_showing_warning:
-            self.set_display_text(t("dashboard.warn_llm_key"), as_translation=True)
+            self.set_display_text(t("dashboard.warn_llm_key"), as_translation=True, animate=False)
 
     def set_recent_languages(self, source: list[str], target: list[str]) -> None:
         """Load the shared recent queue from the stored source and target lists."""

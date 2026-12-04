@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
@@ -161,6 +161,7 @@ class ManagedConnectionAuthService:
     claim_guard: ManagedAuthClaimGuard | None = None
     delivery_ack_service: ManagedKeyDeliveryAckService | None = None
     managed_state: ManagedIdentityStatePort | None = None
+    recover_local_installation_id: Callable[[], Awaitable[str]] | None = None
 
     async def authorize(self, request: ManagedConnectionAuthRequest) -> TransactionResult:
         token = _operation_evidence.set(())
@@ -201,6 +202,10 @@ class ManagedConnectionAuthService:
         if recovery_result is not None:
             return recovery_result
 
+        resumed_result = await self._recover_pending_operation(request)
+        if resumed_result is not None:
+            return resumed_result
+
         claim_result = await self._preflight_claim_source()
         if claim_result is not None:
             return claim_result
@@ -210,12 +215,6 @@ class ManagedConnectionAuthService:
             return identity_result
 
         emit_progress(request.progress_sink, "preparing")
-        resumed_result = await self._recover_pending_operation(
-            request,
-            identity_result=identity_result,
-        )
-        if resumed_result is not None:
-            return resumed_result
         discord_result = await self._start_discord_auth(request)
         if isinstance(discord_result, TransactionResult):
             return discord_result
@@ -247,7 +246,7 @@ class ManagedConnectionAuthService:
             )
         return await self._finalize_issued_credential(
             request=request,
-            identity_result=identity_result,
+            installation_id=operation.installation_id,
             broker_result=broker_result,
             settings_values=settings_values,
         )
@@ -256,7 +255,7 @@ class ManagedConnectionAuthService:
         self,
         *,
         request: ManagedConnectionAuthRequest,
-        identity_result: ManagedIdentityPreflightResult,
+        installation_id: str,
         broker_result: BrokerIssueResult,
         settings_values: Mapping[str, object],
     ) -> TransactionResult:
@@ -345,7 +344,7 @@ class ManagedConnectionAuthService:
                     exception=exc,
                 )
         managed = {
-            "installation_id": identity_result.local_identity_revision,
+            "installation_id": installation_id,
             "active_managed_credential_ref": broker_result.managed_credential_ref,
             "active_managed_expires_at": broker_result.expires_at,
         }
@@ -380,7 +379,7 @@ class ManagedConnectionAuthService:
             state.active_managed_expires_at = broker_result.expires_at
             state.persist()
         await self._store_managed_user_identifier(
-            identity_result=identity_result, broker_result=broker_result
+            installation_id=installation_id, broker_result=broker_result
         )
         if metadata is not None:
             assert service is not None
@@ -564,8 +563,6 @@ class ManagedConnectionAuthService:
     async def _recover_pending_operation(
         self,
         request: ManagedConnectionAuthRequest,
-        *,
-        identity_result: ManagedIdentityPreflightResult,
     ) -> TransactionResult | None:
         state = self._managed_state()
         if state is None:
@@ -573,8 +570,12 @@ class ManagedConnectionAuthService:
         pending = read_pending_operation(state)
         if pending is None:
             return None
-        installation_id = identity_result.local_identity_revision or state.installation_id
-        installation_id = installation_id.strip() if isinstance(installation_id, str) else ""
+        installation_id = state.installation_id.strip()
+        if not installation_id and self.recover_local_installation_id is not None:
+            try:
+                installation_id = await self.recover_local_installation_id()
+            except Exception as exc:
+                _retain_secondary(_observe_managed_failure("managed_identity_preflight", exc))
         if not installation_id or pending.installation_id != installation_id:
             return _operation_action_required_result(
                 request,
@@ -607,7 +608,7 @@ class ManagedConnectionAuthService:
         emit_progress(request.progress_sink, "recovering")
         return await self._drive_operation_recovery(
             request,
-            identity_result=identity_result,
+            identity_result=None,
             discord_result=None,
             operation=pending,
             resume_token=resume_token,
@@ -759,7 +760,7 @@ class ManagedConnectionAuthService:
         self,
         request: ManagedConnectionAuthRequest,
         *,
-        identity_result: ManagedIdentityPreflightResult,
+        identity_result: ManagedIdentityPreflightResult | None,
         discord_result: DiscordAuthResult | None,
         operation: ManagedOperationIdentity,
         resume_token: str,
@@ -815,6 +816,7 @@ class ManagedConnectionAuthService:
                         and not reissue_used
                         and (unknown_outcome or resume_authorized_seen)
                     ):
+                        assert identity_result is not None
                         reissue_used = True
                         reissued = await self._issue_managed_connection(
                             request=request,
@@ -826,7 +828,7 @@ class ManagedConnectionAuthService:
                         if not isinstance(reissued, TransactionResult):
                             return await self._finalize_issued_credential(
                                 request=request,
-                                identity_result=identity_result,
+                                installation_id=operation.installation_id,
                                 broker_result=reissued,
                                 settings_values=settings_values,
                             )
@@ -870,7 +872,6 @@ class ManagedConnectionAuthService:
             if probe.operation_status == "ACTIVE":
                 return await self._recover_active_operation(
                     request,
-                    identity_result=identity_result,
                     operation=operation,
                     probe=probe,
                 )
@@ -878,14 +879,13 @@ class ManagedConnectionAuthService:
             if converted is not None:
                 return await self._finalize_issued_credential(
                     request=request,
-                    identity_result=identity_result,
+                    installation_id=operation.installation_id,
                     broker_result=converted,
                     settings_values=settings_values,
                 )
             if probe.client_action == "acknowledge_delivery":
                 acknowledged = await self._recover_acknowledge_delivery(
                     request,
-                    identity_result=identity_result,
                     operation=operation,
                     resume_token=resume_token,
                     settings_values=settings_values,
@@ -919,7 +919,7 @@ class ManagedConnectionAuthService:
                     if resumed_converted is not None:
                         return await self._finalize_issued_credential(
                             request=request,
-                            identity_result=identity_result,
+                            installation_id=operation.installation_id,
                             broker_result=resumed_converted,
                             settings_values=settings_values,
                         )
@@ -928,6 +928,7 @@ class ManagedConnectionAuthService:
                         and discord_result is not None
                         and not reissue_used
                     ):
+                        assert identity_result is not None
                         reissue_used = True
                         reissued = await self._issue_managed_connection(
                             request=request,
@@ -939,7 +940,7 @@ class ManagedConnectionAuthService:
                         if not isinstance(reissued, TransactionResult):
                             return await self._finalize_issued_credential(
                                 request=request,
-                                identity_result=identity_result,
+                                installation_id=operation.installation_id,
                                 broker_result=reissued,
                                 settings_values=settings_values,
                             )
@@ -967,7 +968,6 @@ class ManagedConnectionAuthService:
         self,
         request: ManagedConnectionAuthRequest,
         *,
-        identity_result: ManagedIdentityPreflightResult,
         operation: ManagedOperationIdentity,
         probe: ManagedOperationStatusResult,
     ) -> TransactionResult:
@@ -1043,7 +1043,6 @@ class ManagedConnectionAuthService:
         self,
         request: ManagedConnectionAuthRequest,
         *,
-        identity_result: ManagedIdentityPreflightResult,
         operation: ManagedOperationIdentity,
         resume_token: str,
         settings_values: Mapping[str, object],
@@ -1106,7 +1105,7 @@ class ManagedConnectionAuthService:
             if converted is not None:
                 return await self._finalize_issued_credential(
                     request=request,
-                    identity_result=identity_result,
+                    installation_id=operation.installation_id,
                     broker_result=converted,
                     settings_values=settings_values,
                 )
@@ -1420,11 +1419,11 @@ class ManagedConnectionAuthService:
     async def _store_managed_user_identifier(
         self,
         *,
-        identity_result: ManagedIdentityPreflightResult,
+        installation_id: str,
         broker_result: BrokerIssueResult,
     ) -> None:
         user_id = _normalize_managed_user_identifier(broker_result.openrouter_user_id)
-        installation_id = _normalize_optional_text(identity_result.local_identity_revision)
+        installation_id = _normalize_optional_text(installation_id)
         if user_id is None or installation_id is None:
             return
         try:

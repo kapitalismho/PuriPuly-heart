@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
@@ -16,6 +18,7 @@ from puripuly_heart.core.local_translation.runtime import (
     ManagedGemmaMetrics,
     ManagedGemmaResponse,
 )
+from puripuly_heart.providers.llm import managed_gemma
 from puripuly_heart.providers.llm.managed_gemma import (
     HttpxManagedGemmaTransport,
     ManagedGemmaLLMProvider,
@@ -263,8 +266,35 @@ async def test_http_transport_restore_miss_returns_false() -> None:
 
 
 @pytest.mark.asyncio
-async def test_readiness_timeout_retains_last_validated_http_failure():
+async def test_readiness_retries_only_health_at_the_startup_interval(monkeypatch):
+    delays = []
+    routes = []
+
+    async def sleep(delay):
+        delays.append(delay)
+
+    def handler(request):
+        routes.append(request.url.path)
+        return httpx.Response(503 if len(routes) == 1 else 200)
+
+    monkeypatch.setattr(
+        managed_gemma,
+        "asyncio",
+        SimpleNamespace(get_running_loop=asyncio.get_running_loop, sleep=sleep),
+    )
     transport = HttpxManagedGemmaTransport("http://127.0.0.1:38191", poll_interval_s=0.001)
+    async with httpx.AsyncClient(
+        base_url=transport.base_url, transport=httpx.MockTransport(handler)
+    ) as client:
+        transport._client = client
+        await transport.wait_until_ready(timeout_s=1)
+    assert routes == ["/health", "/health"]
+    assert delays == [0.15]
+
+
+@pytest.mark.asyncio
+async def test_readiness_timeout_retains_last_validated_http_failure():
+    transport = HttpxManagedGemmaTransport("http://127.0.0.1:38191")
     transport._client = httpx.AsyncClient(
         base_url=transport.base_url,
         transport=httpx.MockTransport(lambda _request: httpx.Response(503)),

@@ -13,7 +13,7 @@ import {
 import { DEFAULT_BROKER_ABUSE_CONTROLS } from '../src/persistence';
 import { deleteExpiredPuriProofNonces } from '../src/puri-token';
 import { readAbuseControls } from './test-support/abuse-controls';
-import { createDeviceKeyPair, type DeviceKeyPair } from './test-support/ed25519';
+import { createDeviceKeyPair, type DeviceKeyPair } from './test-support/installation-proof';
 import { readBrokerMigrationSql } from './test-support/migrations';
 import { createTestBrokerEnv, insertEntitlement, type TestBrokerEnv } from './test-support/sqlite-d1';
 
@@ -36,19 +36,30 @@ async function proof(key: DeviceKeyPair, overrides: Record<string, string> = {},
   const request = {
     installation_id: installationId, device_public_key: key.devicePublicKey,
     app_version: '1.2.3', signed_at: new Date().toISOString(), nonce: randomBase64Url(32),
-    signature_alg: 'ed25519', ...overrides,
+    signature_alg: key.algorithm, ...overrides,
   };
-  const payload = [domain, 'POST', '/v1/puri/token', 'puripuly-agent-relay',
+  const v1 = [domain, 'POST', '/v1/puri/token', 'puripuly-agent-relay',
     request.installation_id, request.device_public_key, request.app_version, request.signed_at, request.nonce].join('\n');
-  const signature = await crypto.subtle.sign('Ed25519', key.privateKey, encoder.encode(payload));
+  const payload = key.algorithm === 'ml-dsa-44'
+    ? `puripuly-heart:installation-proof:v2\nml-dsa-44\nPOST\n/v1/puri/token\n${v1}`
+    : v1;
+  const signature = await crypto.subtle.sign(key.privateKey.algorithm, key.privateKey, encoder.encode(payload));
   return { ...request, signature: encodeBase64Url(new Uint8Array(signature)) };
 }
 
 function post(env: TestBrokerEnv, request: unknown, ip = '203.0.113.33') {
+  return postText(env, JSON.stringify(request), ip);
+}
+
+function postText(env: TestBrokerEnv, body: string, ip = '203.0.113.33') {
   return app.request('http://broker.test/v1/puri/token', {
-    method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip },
-    body: JSON.stringify(request),
+    method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip }, body,
   }, env);
+}
+
+function paddedJson(request: unknown, byteLength: number) {
+  const json = JSON.stringify(request);
+  return json + ' '.repeat(byteLength - Buffer.byteLength(json));
 }
 
 function registeredInstallation(env: TestBrokerEnv, id: string, key: DeviceKeyPair) {
@@ -124,7 +135,7 @@ describe('Puri installation token boundary', () => {
 
   it.each(['active', 'expired', 'revoked', 'pending_release'] as const)('does not gate Puri on %s managed entitlement or alter managed state', async (status) => {
     const env = environment();
-    const key = await createDeviceKeyPair();
+    const key = await createDeviceKeyPair('ed25519');
     env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version,
       hardware_hash, hardware_hash_salt_version, challenge, challenge_expires_at, challenge_salt_version)
       VALUES (?, ?, 'old-version', 'hardware', 7, 'challenge', '2026-10-30T12:04:00.000Z', 7)`).run(installationId, key.devicePublicKey);
@@ -182,6 +193,54 @@ describe('Puri installation token boundary', () => {
     expect((await post(env, { ...request, nonce: `${request.nonce}=` })).status).toBe(400);
     expect((await post(env, { ...request, app_version: 'x'.repeat(5000) })).status).toBe(413);
     expect((await app.request('http://broker.test/v1/puri/token', { method: 'POST', body: '{' }, env)).status).toBe(400);
+  });
+
+  it('requires upgrade for an unbound legacy key and honors the old cap for an existing binding', async () => {
+    const env = environment();
+    const key = await createDeviceKeyPair('ed25519');
+    const request = await proof(key);
+    const absent = await post(env, request);
+    expect(absent.status).toBe(426);
+    expect(await absent.json()).toMatchObject({
+      error: { code: 'invalid_request', class: 'terminal', subcode: 'installation_upgrade_required' },
+    });
+    expect(env.__db.prepare('SELECT installation_id FROM installations').all()).toEqual([]);
+    expect(enrollments(env)).toEqual({ count: 0 });
+
+    env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version)
+      VALUES (?, ?, 'trial-version')`).run(installationId, key.devicePublicKey);
+    expect((await postText(env, paddedJson(request, 4097))).status).toBe(413);
+    expect((await postText(env, paddedJson(request, 4096))).status).toBe(200);
+    expect((await post(env, request)).status).toBe(401);
+    expect(enrollments(env)).toEqual({ count: 1 });
+  });
+
+  it('does not turn an abandoned and retention-expired legacy preflight into a Puri enrollment', async () => {
+    const env = environment();
+    const key = await createDeviceKeyPair('ed25519');
+    env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, last_seen_at,
+      challenge, challenge_expires_at, challenge_salt_version)
+      VALUES (?, ?, 'trial-version', '2026-10-28T12:00:00.000Z', 'abandoned', '2026-10-28T12:01:00.000Z', 1)`)
+      .run(installationId, key.devicePublicKey);
+    expect((await post(env, await proof(key))).status).toBe(426);
+    expect(env.__db.prepare('SELECT installation_id FROM installations').all()).toEqual([]);
+    expect(enrollments(env)).toEqual({ count: 0 });
+  });
+
+  it('counts ML-DSA request bytes and rejects v1-only, mislabeled, or unknown-algorithm proofs', async () => {
+    const env = environment();
+    const key = await createDeviceKeyPair();
+    const request = await proof(key, { app_version: '𐐷'.repeat(64) });
+    expect((await postText(env, paddedJson(request, 6145))).status).toBe(413);
+    expect((await post(env, { ...request, signature_alg: 'ed25519' })).status).toBe(413);
+    expect((await post(env, { ...request, signature_alg: 'ml-dsa-65' })).status).toBe(400);
+    const legacyTranscript = ['puripuly-heart:puri-token:v1', 'POST', '/v1/puri/token',
+      'puripuly-agent-relay', request.installation_id, request.device_public_key,
+      request.app_version, request.signed_at, request.nonce].join('\n');
+    const wrong = await crypto.subtle.sign(key.privateKey.algorithm, key.privateKey, encoder.encode(legacyTranscript));
+    expect((await post(env, { ...request, signature: encodeBase64Url(new Uint8Array(wrong)) })).status).toBe(401);
+    expect((await postText(env, paddedJson(request, 6144))).status).toBe(200);
+    expect(enrollments(env)).toEqual({ count: 1 });
   });
 
   it('preserves both unique binding directions and rejects registration races', async () => {
@@ -310,14 +369,124 @@ describe('Puri installation token boundary', () => {
     expect(env.__db.prepare('SELECT COUNT(*) AS count FROM installations').get()).toEqual({ count: 0 });
   });
 
-  it('retains installation revocation hooks and their existing entitlement side effect', async () => {
+  it.each([
+    { mode: 'missing', value: null, first: 'raw', withoutRaw: 200 },
+    { mode: 'dual write', value: '{"phase":"dual_write"}', first: 'raw', withoutRaw: 409 },
+    { mode: 'invalid state', value: 'null', first: 'raw', withoutRaw: 409 },
+    { mode: 'keyed only', value: '{"phase":"keyed_only"}', first: 'keyed', withoutRaw: 409 },
+  ])('preserves active IP hook matching and priority in $mode mode', async ({ value, first, withoutRaw }) => {
     const env = environment();
+    const ip = '203.0.113.33';
+    const [{ digest }] = await deriveStableNetworkIdentityDigest(resolveNetworkIdentitySecrets(env)!, ip, 'ip');
+    if (value === null) {
+      env.__db.prepare("DELETE FROM broker_config WHERE key = 'network_identity_migration'").run();
+    } else {
+      env.__db.prepare("UPDATE broker_config SET value = ? WHERE key = 'network_identity_migration'").run(value);
+    }
+    const insert = env.__db.prepare(`INSERT INTO broker_abuse_subject_hooks
+      (hook_kind, subject_type, subject_value, outcome_code, outcome_class, reason, active, expires_at)
+      VALUES (?, 'ip', ?, 'trial_not_eligible', 'security_fail', ?, ?, ?)`);
+    insert.run('revocation', ip, 'expired', 1, new Date().toISOString());
+    insert.run('revocation', digest, 'inactive', 0, null);
+    insert.run('denylist', ip, 'raw', 1, null);
+    insert.run('denylist', digest, 'keyed', 1, null);
+    const key = await createDeviceKeyPair();
+    const blocked = await post(env, await proof(key), ip);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ error: { message: first } });
+    env.__db.prepare("DELETE FROM broker_abuse_subject_hooks WHERE reason = 'raw'").run();
+    const onlyKeyed = await post(env, await proof(key), ip);
+    expect(onlyKeyed.status).toBe(withoutRaw);
+    if (withoutRaw === 409) {
+      expect(await onlyKeyed.json()).toMatchObject({ error: { message: 'keyed' } });
+    }
+  });
+
+  it('honors a cutover after the flood gate without sending the raw IP in the keyed hook lookup', async () => {
+    const ip = '203.0.113.33';
+    const hookParams: unknown[][] = [];
+    const env = environment({
+      beforeRun: ({ sql, params }) => {
+        if (sql.includes('INSERT INTO puri_token_rate_limits') && params[0] === 'ip_flood') {
+          env.__db.prepare(`UPDATE broker_config SET value = '{"phase":"keyed_only"}'
+            WHERE key = 'network_identity_migration'`).run();
+        }
+      },
+      afterAll: ({ sql, params }) => {
+        if (sql.includes('FROM broker_abuse_subject_hooks')) hookParams.push(params);
+      },
+    });
+    env.__db.prepare(`UPDATE broker_config SET value = '{"phase":"dual_write"}'
+      WHERE key = 'network_identity_migration'`).run();
+    env.__db.prepare(`INSERT INTO broker_abuse_subject_hooks
+      (hook_kind, subject_type, subject_value, outcome_code, outcome_class)
+      VALUES ('denylist', 'ip', ?, 'trial_not_eligible', 'security_fail')`).run(ip);
+    expect((await post(env, await proof(await createDeviceKeyPair()), ip)).status).toBe(200);
+    expect(hookParams).toHaveLength(1);
+    expect(hookParams[0]).not.toContain(ip);
+  });
+
+  it('keeps the legacy hook decision when the migration read is unavailable and recovers when it returns', async () => {
+    const ip = '203.0.113.33';
+    let unavailable = true;
+    const checkMigrationRead = ({ sql }: { sql: string }) => {
+      if (unavailable && sql.includes("'network_identity_migration'")) {
+        throw new Error('synthetic migration read failure');
+      }
+    };
+    const env = environment({ beforeRun: checkMigrationRead, beforeFirst: checkMigrationRead });
+    env.__db.prepare(`INSERT INTO broker_abuse_subject_hooks
+      (hook_kind, subject_type, subject_value, outcome_code, outcome_class)
+      VALUES ('denylist', 'ip', ?, 'trial_not_eligible', 'security_fail')`).run(ip);
+    const request = await proof(await createDeviceKeyPair());
+    expect((await post(env, request, ip)).status).toBe(409);
+    unavailable = false;
+    expect((await post(env, request, ip)).status).toBe(200);
+  });
+
+  it('never treats a failed hook read as a successful check', async () => {
+    let failedReadsRemaining = 2;
+    let reads = 0;
+    const env = environment({ afterAll: ({ sql }) => {
+      if (sql.includes('FROM broker_abuse_subject_hooks')) {
+        reads += 1;
+        if (failedReadsRemaining > 0) {
+          failedReadsRemaining -= 1;
+          throw new Error('synthetic hook read failure');
+        }
+      }
+    } });
+    env.__db.prepare(`INSERT INTO broker_abuse_subject_hooks
+      (hook_kind, subject_type, subject_value, outcome_code, outcome_class)
+      VALUES ('denylist', 'installation_id', ?, 'trial_not_eligible', 'security_fail')`).run(installationId);
+    const request = await proof(await createDeviceKeyPair());
+    expect((await post(env, request)).status).toBe(500);
+    expect(reads).toBe(2);
+    failedReadsRemaining = 1;
+    expect((await post(env, request)).status).toBe(409);
+    expect(reads).toBe(4);
+    expect(env.__db.prepare('SELECT COUNT(*) AS count FROM puri_proof_nonces').get()).toEqual({ count: 0 });
+    env.__db.prepare("UPDATE broker_abuse_subject_hooks SET active = 0 WHERE subject_type = 'installation_id'").run();
+    expect((await post(env, request)).status).toBe(200);
+  });
+
+  it('retains installation revocation hooks and their existing entitlement side effect', async () => {
+    let hookReads = 0;
+    const env = environment({ afterAll: ({ sql }) => {
+      if (sql.includes('FROM broker_abuse_subject_hooks')) hookReads += 1;
+    } });
     const key = await createDeviceKeyPair();
     registeredInstallation(env, installationId, key);
     insertEntitlement(env, { installation_id: installationId, status: 'active', budget_usd: 3 });
     env.__db.prepare(`INSERT INTO broker_abuse_subject_hooks
       (hook_kind, subject_type, subject_value, outcome_code, outcome_class)
+      VALUES ('denylist', 'installation_id', ?, 'trial_not_eligible', 'security_fail')`).run(installationId);
+    env.__db.prepare(`INSERT INTO broker_abuse_subject_hooks
+      (hook_kind, subject_type, subject_value, outcome_code, outcome_class)
       VALUES ('revocation', 'installation_id', ?, 'trial_not_eligible', 'security_fail')`).run(installationId);
+    expect((await post(env, await proof(key, {}, 'invalid-domain'))).status).toBe(401);
+    expect(hookReads).toBe(0);
+    expect(env.__db.prepare('SELECT status FROM openrouter_entitlements').get()).toEqual({ status: 'active' });
     expect((await post(env, await proof(key))).status).toBe(409);
     expect(env.__db.prepare('SELECT status FROM openrouter_entitlements').get()).toEqual({ status: 'revoked' });
     expect(env.__db.prepare('SELECT COUNT(*) AS count FROM puri_proof_nonces').get()).toEqual({ count: 0 });
@@ -628,10 +797,13 @@ describe('Puri installation token boundary', () => {
         env.__db.prepare(`UPDATE broker_config SET value = json_set(value, '$.puriEnrollmentShortIp', json(?),
           '$.puriTokenIp.maxRequests', ?) WHERE key = 'abuse_controls'`).run(JSON.stringify(preset), operatorFlood);
       }
-      const established = await createDeviceKeyPair();
-      const pending = await createDeviceKeyPair();
+      const established = await createDeviceKeyPair('ed25519');
+      const pending = await createDeviceKeyPair('ed25519');
       registeredInstallation(env, installationId, established);
-      expect((await preEnroll(env, otherId, pending)).status).toBe(200);
+      env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, last_seen_at,
+        challenge, challenge_expires_at, challenge_salt_version)
+        VALUES (?, ?, '1.2.3', ?, 'retained-preflight', '2026-10-30T12:05:00.000Z', 1)`)
+        .run(otherId, pending.devicePublicKey, new Date().toISOString());
       env.__db.prepare(`INSERT INTO puri_proof_nonces (installation_id, nonce, expires_at)
         VALUES (?, 'retained-nonce', '2026-10-30T12:05:00.000Z')`).run(installationId);
       env.__db.prepare(`INSERT INTO puri_token_rate_limits
@@ -660,6 +832,8 @@ describe('Puri installation token boundary', () => {
       });
       expect(['installations', 'puri_proof_nonces', 'puri_token_rate_limits']
         .map((table) => env.__db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all())).toEqual(tables);
+      env.__db.exec(readBrokerMigrationSql('0031_photo_managed_access.sql'));
+      env.__db.exec(readBrokerMigrationSql('0032_installation_key_rotation.sql'));
       expect((await post(env, await proof(established))).status).toBe(200);
       expect(enrollments(env)).toEqual({ count: 0 });
       expect((await post(env, await proof(pending, { installation_id: otherId }))).status).toBe(200);

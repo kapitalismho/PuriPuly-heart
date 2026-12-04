@@ -29,6 +29,7 @@ _RECOGNITION_CAUSES = frozenset(
         "gemini_write_failed",
         "gemini_connection_ended",
         "gemini_go_away",
+        "gemini_preview_stalled",
         "gemini_write_cancelled",
         "gemini_recognition_buffer_overflow",
         "provider_final_timeout",
@@ -54,6 +55,14 @@ _RECOGNITION_CAUSES = frozenset(
         "soniox_write_failed",
         "soniox_receive_failed",
         "soniox_keepalive_failed",
+        "soniox_reconnect_offer_timeout",
+        "soniox_reconnect_timeout",
+        "soniox_reconnect_exhausted",
+        "soniox_reconnect_cleanup_failed",
+        "soniox_reconnect_refused",
+        "deepgram_service_error",
+        "soniox_connection_replaced",
+        "soniox_replay_buffer_overflow",
         "soniox_connection_ended",
         "soniox_stream_finished",
         "soniox_idle_authoritative_text",
@@ -140,6 +149,33 @@ def recognition_cause(reason: str | None) -> str:
     if category in _RECOGNITION_CAUSES:
         return category
     return "unclassified"
+
+
+def gemini_daily_quota_error(exc: BaseException) -> bool:
+    for cause in transport_exception_chain(exc):
+        if getattr(cause, "code", None) != 429:
+            continue
+        payload = getattr(cause, "details", None)
+        if not isinstance(payload, dict):
+            continue
+        error = payload.get("error", payload)
+        details = error.get("details") if isinstance(error, dict) else None
+        if not isinstance(details, list):
+            continue
+        for detail in details:
+            if not isinstance(detail, dict) or detail.get("@type") != (
+                "type.googleapis.com/google.rpc.QuotaFailure"
+            ):
+                continue
+            violations = detail.get("violations")
+            if isinstance(violations, list) and any(
+                isinstance(violation, dict)
+                and isinstance(quota_id := violation.get("quotaId"), str)
+                and "perday" in quota_id.lower()
+                for violation in violations
+            ):
+                return True
+    return False
 
 
 def retryable_transport_failure(exception: BaseException | None) -> bool:

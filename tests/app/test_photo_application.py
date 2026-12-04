@@ -457,6 +457,14 @@ async def test_disabled_owner_never_observes_captures_and_resume_skips_disabled_
         await owner.wait_policy_applied()
         assert watcher.starts == 2
         assert owner.lifecycle.snapshot["photo"] is None
+        watcher.emit(captured(tmp_path, "resumed.png"))
+        await eventually(lambda: owner.lifecycle.snapshot["photo"] is not None)
+        resumed = owner.lifecycle.snapshot["photo"]
+        assert resumed["path"].endswith("resumed.png")
+        assert owner.lifecycle.pull(resumed["photo_id"], "authorized-after-resume")
+        await eventually(lambda: owner.lifecycle.snapshot["photo"]["phase"] == "completed")
+        assert owner.lifecycle.snapshot["photo"]["blocks"][0]["translation"] == "translated"
+        assert owner.lifecycle.request_starts == 1
     finally:
         await owner.close()
 
@@ -571,7 +579,7 @@ async def test_offer_expires_and_retention_cleans_up_without_policy_notification
             lambda: owner.lifecycle.snapshot["photo"] is not None
             and owner.lifecycle.snapshot["photo"]["phase"] == "expired"
         )
-        watcher.emit(captured(tmp_path, "translated.png"))
+        watcher.emit(captured(tmp_path, "translated.png", observed=int(time.monotonic())))
         await eventually(
             lambda: owner.lifecycle.snapshot["photo"]["path"].endswith("translated.png")
         )
@@ -582,6 +590,7 @@ async def test_offer_expires_and_retention_cleans_up_without_policy_notification
         owner.lifecycle._clock = lambda: retained.capture.observed_monotonic + 599.9
         owner.lifecycle.hidden(photo_id)
         await eventually(lambda: not owner.lifecycle._changed_event.is_set())
+        assert owner.lifecycle.snapshot["photo"]["photo_id"] == photo_id
         owner.lifecycle._clock = lambda: retained.capture.observed_monotonic + 600
         await eventually(lambda: owner.lifecycle.snapshot["photo"] is None)
         await eventually(lambda: discarded.await_count == 1)

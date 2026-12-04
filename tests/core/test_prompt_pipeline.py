@@ -5,9 +5,8 @@ from uuid import uuid4
 
 import pytest
 
-from puripuly_heart.config.prompts import _reset_prompt_cache_for_tests
+from puripuly_heart.config.prompts import _reset_prompt_cache_for_tests, resolve_system_prompt
 from puripuly_heart.core.clock import FakeClock
-from puripuly_heart.core.orchestrator.translation_request import DirectTranslationRequest
 from puripuly_heart.domain.models import Translation
 from tests.helpers.translation_owners import compose_translation_test_harness
 
@@ -112,7 +111,7 @@ async def test_translation_renders_dynamic_prompt_placeholders() -> None:
     assert fake_llm.last_prompt is not None
     assert "Korean|English|self|" in fake_llm.last_prompt
     assert "Use contractions" in fake_llm.last_prompt
-    assert "Context Use Example" in fake_llm.last_prompt
+    assert "[self] 아까 그분 목소리 진짜 좋았는데." in fake_llm.last_prompt
     assert "${inputChannel}" not in fake_llm.last_prompt
     assert "${targetLanguageRules}" not in fake_llm.last_prompt
     assert "${translationExamples}" not in fake_llm.last_prompt
@@ -140,7 +139,7 @@ def test_translation_renders_peer_runtime_dynamic_prompt_placeholders() -> None:
     assert "English|Japanese|peer|" in prompt
     assert "Korean|English" not in prompt
     assert "タメ口" in prompt
-    assert "Context Use Example" in prompt
+    assert "[peer] I met someone new in the hub earlier." in prompt
     assert "${sourceName}" not in prompt
     assert "${targetName}" not in prompt
     assert "${inputChannel}" not in prompt
@@ -228,13 +227,11 @@ async def test_detected_peer_language_drives_prompt_context_and_request() -> Non
         target_language="ja",
     )
 
-    await harness.translation_requests.translate(
-        DirectTranslationRequest(
-            utterance_id=uuid4(),
-            text="你好",
-            channel="peer",
-            detected_language="zh",
-        )
+    await harness.process_translation(
+        uuid4(),
+        "你好",
+        runtime=harness.peer_runtime,
+        detected_language="zh",
     )
 
     assert fake_llm.last_prompt == "Chinese|Japanese"
@@ -331,7 +328,7 @@ async def test_translation_request_does_not_read_prompt_files_after_warmup(monke
         clock=FakeClock(),
         source_language="en",
         target_language="ja",
-        system_prompt="${sourceName}|${targetName}|${targetLanguageRules}",
+        system_prompt=resolve_system_prompt(None),
     )
 
     def fail_read(_path):
@@ -342,5 +339,6 @@ async def test_translation_request_does_not_read_prompt_files_after_warmup(monke
     await harness.process_translation(uuid4(), "hello")
 
     assert fake_llm.last_prompt is not None
-    assert "English|Japanese" in fake_llm.last_prompt
+    assert "Source: English\nTarget: Japanese\nChannel: self" in fake_llm.last_prompt
     assert "タメ口" in fake_llm.last_prompt
+    assert "## Examples" not in fake_llm.last_prompt

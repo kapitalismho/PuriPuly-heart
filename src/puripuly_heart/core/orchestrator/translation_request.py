@@ -59,11 +59,6 @@ from puripuly_heart.core.vrchat_scene import SceneSnapshotProvider, VrchatSceneS
 from puripuly_heart.domain.events import UIEventType
 from puripuly_heart.domain.models import ChannelId, Translation
 
-_PEER_TURN_CONTEXT_INSTRUCTION = (
-    "Current peer turn is reference only. Translate only <input>, returning only "
-    "the translation of that segment."
-)
-
 
 def render_translation_system_prompt(
     template: str,
@@ -74,6 +69,7 @@ def render_translation_system_prompt(
     input_channel: ChannelId = "self",
     source_specified: bool = True,
     peer_request_kind: Literal["final", "preview", "repair", "continuation"] = "final",
+    has_peer_turn_reference: bool = False,
 ) -> str:
     return render_translation_prompt_template(
         template,
@@ -81,9 +77,8 @@ def render_translation_system_prompt(
         target_name=get_llm_language_name(target_language),
         input_channel=input_channel,
         source_specified=source_specified,
-        peer_request_kind=(
-            peer_request_kind if peer_request_kind in {"preview", "continuation"} else "normal"
-        ),
+        peer_request_kind=peer_request_kind,
+        has_peer_turn_reference=has_peer_turn_reference,
     )
 
 
@@ -138,8 +133,6 @@ class TranslationRequestPort(Protocol):
 
     def get_valid_context(self) -> list[ContextEntry]: ...
 
-    def format_context(self, context: list[ContextEntry]) -> str: ...
-
     def remember_context(
         self,
         text: str,
@@ -150,7 +143,28 @@ class TranslationRequestPort(Protocol):
         source_language: str | None = None,
         target_language: str | None = None,
         origin: str | None = None,
+        utterance_id: UUID | None = None,
+        revision: int = 0,
+        generation: int | None = None,
+        source_index: int = 0,
     ) -> None: ...
+
+    def remember_precomputed(
+        self,
+        request: TranslationProcessRequest,
+        translation: Translation,
+        *,
+        prepared: PreparedTranslationRequest | None,
+    ) -> None: ...
+
+    def snapshot_context(
+        self,
+        *,
+        channel: ChannelId,
+        config_snapshot: TranslationRuntimeConfigSnapshot | None = None,
+        exclude_utterance_ids: frozenset[UUID] = frozenset(),
+        detected_language: str | None = None,
+    ) -> tuple[ContextEntry, ...]: ...
 
     def prepare(
         self,
@@ -164,7 +178,8 @@ class TranslationRequestPort(Protocol):
         parent_utterance_id: UUID | None = None,
         target_index: int | None = None,
         peer_request_kind: Literal["final", "preview", "repair", "continuation"] = "final",
-        peer_context_texts: tuple[str, ...] | None = None,
+        frozen_context_entries: tuple[ContextEntry, ...] | None = None,
+        has_peer_turn_reference: bool = False,
     ) -> PreparedTranslationRequest: ...
 
     def admit(
@@ -184,8 +199,6 @@ class TranslationRequestPort(Protocol):
         target_language: str,
         configuration: TranslationRuntimeConfig,
     ) -> TerminalTranslationFailure | None: ...
-
-    async def translate(self, request: DirectTranslationRequest) -> Translation: ...
 
     async def process(
         self,
@@ -212,18 +225,6 @@ class PreparedTranslationRequest:
     scene_snapshot: VrchatSceneSnapshot = field(default_factory=VrchatSceneSnapshot)
     provider_generation: int | None = None
     context_texts: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class DirectTranslationRequest:
-    utterance_id: UUID
-    text: str
-    channel: ChannelId = "self"
-    record_latency: bool = True
-    detected_language: str | None = None
-    target_language: str | None = None
-    config_snapshot: TranslationRuntimeConfigSnapshot | None = None
-    expected_provider_generation: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +256,9 @@ class TranslationProcessRequest:
     terminal_failure: TerminalTranslationFailure | None = field(
         default=None, repr=False, compare=False
     )
+    source_revision: int = 0
+    source_index: int = 0
+    draft: bool = False
 
     def __post_init__(self) -> None:
         if (self.turn_generation is None) != (self.turn_order is None):
@@ -290,7 +294,7 @@ class TranslationProcessRequest:
                 raise ValueError("invalid Peer publication identity")
 
 
-class StaleProviderCompletion(Exception):
+class _StaleProviderCompletion(Exception):
     pass
 
 
@@ -418,12 +422,8 @@ class TranslationRequestOwner:
         return self.context_resolver.get_entries(
             runtime=self.self_runtime,
             source_language=self.source_language_for("self", configuration),
-            target_language=self.target_language_for("self", configuration),
             configuration=configuration,
         )
-
-    def format_context(self, context: list[ContextEntry]) -> str:
-        return self.context_resolver.format_entries(context)
 
     def remember_context(
         self,
@@ -435,6 +435,10 @@ class TranslationRequestOwner:
         source_language: str | None = None,
         target_language: str | None = None,
         origin: str | None = None,
+        utterance_id: UUID | None = None,
+        revision: int = 0,
+        generation: int | None = None,
+        source_index: int = 0,
     ) -> None:
         runtime = self.runtime_for_channel(channel)
         config_snapshot = config_snapshot or self.config_snapshot()
@@ -445,10 +449,132 @@ class TranslationRequestOwner:
             source_language=source_language or self.source_language_for(channel, configuration),
             target_language=target_language or self.target_language_for(channel, configuration),
             origin=origin,
+            utterance_id=utterance_id,
+            revision=revision,
+            generation=generation,
+            source_index=source_index,
             max_entries=max(
                 configuration.context_max_entries,
                 configuration.integrated_context_max_entries,
             ),
+        )
+
+    @staticmethod
+    def _records_history(request: TranslationProcessRequest) -> bool:
+        return (
+            not request.draft
+            and not request.prestarted
+            and not request.peer_caption_revision
+            and request.peer_request_kind in ("final", "repair")
+        )
+
+    @staticmethod
+    def _history_generation(request: TranslationProcessRequest) -> int | None:
+        return (
+            request.publication_generation if request.channel == "peer" else request.turn_generation
+        )
+
+    @staticmethod
+    def _history_source_index(request: TranslationProcessRequest) -> int:
+        return request.sequence if request.channel == "peer" else request.source_index
+
+    def _remember_source(
+        self,
+        request: TranslationProcessRequest,
+        timestamp: float,
+        source_language: str | None,
+    ) -> None:
+        self.remember_context(
+            request.text,
+            timestamp,
+            channel=request.channel,
+            config_snapshot=request.config_snapshot,
+            source_language=source_language,
+            target_language=request.target_language,
+            origin=request.turn_kind,
+            utterance_id=request.parent_utterance_id,
+            revision=request.source_revision,
+            generation=self._history_generation(request),
+            source_index=self._history_source_index(request),
+        )
+
+    def _remember_result(
+        self,
+        request: TranslationProcessRequest,
+        translation: Translation,
+    ) -> None:
+        if (
+            translation.utterance_id != request.utterance_id
+            or translation.channel != request.channel
+            or translation.target_language != request.target_language
+            or (translation.source_text and translation.source_text != request.text)
+        ):
+            return
+        self.runtime_for_channel(request.channel).remember_translation(
+            utterance_id=request.parent_utterance_id,
+            revision=request.source_revision,
+            generation=self._history_generation(request),
+            target_language=request.target_language,
+            text=translation.text,
+            source_index=self._history_source_index(request),
+            source_text=request.text,
+        )
+
+    def remember_precomputed(
+        self,
+        request: TranslationProcessRequest,
+        translation: Translation,
+        *,
+        prepared: PreparedTranslationRequest | None,
+    ) -> None:
+        if not self._records_history(request):
+            return
+        if prepared is None:
+            self._remember_source(request, self.clock.now(), translation.source_language)
+        self._remember_result(request, translation)
+
+    def snapshot_context(
+        self,
+        *,
+        channel: ChannelId,
+        config_snapshot: TranslationRuntimeConfigSnapshot | None = None,
+        exclude_utterance_ids: frozenset[UUID] = frozenset(),
+        detected_language: str | None = None,
+    ) -> tuple[ContextEntry, ...]:
+        configuration = (config_snapshot or self.config_snapshot()).value
+        request_source = self._request_source_language(
+            channel, detected_language=detected_language, configuration=configuration
+        )
+        source_language = (
+            request_source[0]
+            if request_source
+            else self.source_language_for(channel, configuration)
+        )
+        return self._snapshot_context(
+            channel, source_language, configuration, exclude_utterance_ids
+        )
+
+    def _snapshot_context(
+        self,
+        channel: ChannelId,
+        source_language: str,
+        configuration: TranslationRuntimeConfig,
+        exclude_utterance_ids: frozenset[UUID],
+    ) -> tuple[ContextEntry, ...]:
+        other_channel: ChannelId = "self" if channel == "peer" else "peer"
+        other_source_language = self.source_language_for(other_channel, configuration)
+        if configuration.peer_source_mode == "auto":
+            if channel == "peer":
+                source_language = "auto"
+            else:
+                other_source_language = "auto"
+        return self.context_resolver.snapshot_integrated(
+            runtime=self.runtime_for_channel(channel),
+            other_runtime=self.runtime_for_channel(other_channel),
+            source_language=source_language,
+            other_source_language=other_source_language,
+            configuration=configuration,
+            exclude_utterance_ids=exclude_utterance_ids,
         )
 
     def prepare(
@@ -463,7 +589,8 @@ class TranslationRequestOwner:
         parent_utterance_id: UUID | None = None,
         target_index: int | None = None,
         peer_request_kind: Literal["final", "preview", "repair", "continuation"] = "final",
-        peer_context_texts: tuple[str, ...] | None = None,
+        frozen_context_entries: tuple[ContextEntry, ...] | None = None,
+        has_peer_turn_reference: bool = False,
     ) -> PreparedTranslationRequest:
         config_snapshot = config_snapshot or self.config_snapshot()
         configuration = config_snapshot.value
@@ -478,26 +605,18 @@ class TranslationRequestOwner:
         source_specified = source_name != UNSPECIFIED_SOURCE_TEXT_REF
         if context_policy != "integrated_preferred":
             raise ValueError("unsupported translation context policy")
-        runtime = self.runtime_for_channel(channel)
         target_language = target_language or self.target_language_for(channel, configuration)
-        other_channel: ChannelId = "self" if channel == "peer" else "peer"
-        other_runtime = self.runtime_for_channel(other_channel)
-        context_texts, context, applied_mode = self.context_resolver.resolve_selected_for_request(
-            runtime=runtime,
-            other_runtime=other_runtime,
-            source_language=source_language,
-            target_language=target_language,
-            other_source_language=self.source_language_for(other_channel, configuration),
-            other_target_language=self.target_language_for(other_channel, configuration),
-            configuration=configuration,
-        )
-        if channel == "peer" and peer_context_texts is not None:
-            context_texts = peer_context_texts
-            context = self.format_context(
-                [
-                    ContextEntry(item, source_language, target_language, self.clock.now(), "peer")
-                    for item in context_texts
-                ]
+        entries = frozen_context_entries
+        if entries is None:
+            entries = self._snapshot_context(
+                channel,
+                source_language,
+                configuration,
+                (
+                    frozenset({parent_utterance_id})
+                    if parent_utterance_id is not None
+                    else frozenset()
+                ),
             )
         return PreparedTranslationRequest(
             system_prompt=render_translation_system_prompt(
@@ -508,19 +627,22 @@ class TranslationRequestOwner:
                 input_channel=channel,
                 source_specified=source_specified,
                 peer_request_kind=peer_request_kind,
+                has_peer_turn_reference=has_peer_turn_reference,
             ),
-            context=context,
+            context=self.context_resolver.render(entries, target_language),
             requested_at=self.clock.now(),
-            applied_context_mode=applied_mode,
+            applied_context_mode="integrated",
             source_language=source_language,
             target_language=target_language,
             scene_snapshot=self._scene_snapshot(),
-            context_texts=context_texts,
+            context_texts=tuple(entry.text for entry in entries),
         )
 
     def admit(
         self,
         requests: tuple[TranslationProcessRequest, ...],
+        *,
+        has_peer_turn_reference: bool = False,
     ) -> Mapping[UUID, PreparedTranslationRequest]:
         prepared_requests: list[tuple[TranslationProcessRequest, PreparedTranslationRequest]] = []
         for request in requests:
@@ -540,20 +662,14 @@ class TranslationRequestOwner:
                     config_snapshot=request.config_snapshot,
                     parent_utterance_id=request.parent_utterance_id,
                     target_index=request.target_index,
+                    has_peer_turn_reference=has_peer_turn_reference,
                 )
             except _UnmappedDetectedLanguage:
                 continue
             prepared_requests.append((request, prepared))
         for request, prepared in prepared_requests:
-            self.remember_context(
-                request.text,
-                prepared.requested_at,
-                channel=request.channel,
-                config_snapshot=request.config_snapshot,
-                source_language=prepared.source_language,
-                target_language=prepared.target_language,
-                origin=request.turn_kind,
-            )
+            if self._records_history(request):
+                self._remember_source(request, prepared.requested_at, prepared.source_language)
         return {request.utterance_id: prepared for request, prepared in prepared_requests}
 
     def admit_peer(
@@ -575,12 +691,13 @@ class TranslationRequestOwner:
         if provider_request is None:
             return {}
         backend, generation = provider_request
-        prepared = self.admit(requests)
+        has_reference = isinstance(backend, LlmTranslationBackend) and len(requests) > 1
+        prepared = self.admit(requests, has_peer_turn_reference=has_reference)
         if not prepared:
             return prepared
         parent_prepared = next(iter(prepared.values()))
         reference = ""
-        if isinstance(backend, LlmTranslationBackend) and len(requests) > 1:
+        if has_reference:
             reference = "\n".join(
                 f"{request.sequence} / language={request.detected_language or 'unknown'}: "
                 f"{json.dumps(request.text, ensure_ascii=False)}"
@@ -592,88 +709,19 @@ class TranslationRequestOwner:
             if item is None:
                 continue
             context = item.context
-            system_prompt = item.system_prompt
             if reference:
                 context = (
                     f"{context}\n\n[Current peer turn; target segment={request.sequence}]\n"
                     f"{reference}"
                 ).lstrip()
-                system_prompt = f"{system_prompt.rstrip()}\n\n{_PEER_TURN_CONTEXT_INSTRUCTION}"
             result[request.utterance_id] = replace(
                 item,
                 context=context,
-                system_prompt=system_prompt,
                 requested_at=parent_prepared.requested_at,
                 scene_snapshot=parent_prepared.scene_snapshot,
                 provider_generation=generation,
             )
         return result
-
-    async def translate(self, request: DirectTranslationRequest) -> Translation:
-        config_snapshot = request.config_snapshot or self.config_snapshot()
-        provider_request = self._capture_provider_request()
-        if provider_request is None:
-            raise RuntimeError("translation backend is not configured")
-        backend, generation = provider_request
-        if (
-            request.expected_provider_generation is not None
-            and generation != request.expected_provider_generation
-        ):
-            raise StaleProviderCompletion
-        prepared = self.prepare(
-            request.text,
-            channel=request.channel,
-            detected_language=request.detected_language,
-            target_language=request.target_language,
-            config_snapshot=config_snapshot,
-        )
-        if request.record_latency:
-            self._record_latency(request.channel, request.utterance_id, "llm_request_start")
-        with observe_request(
-            sink=self.diagnostics.runtime_logging,
-            utterance_id=request.utterance_id,
-            channel=request.channel,
-            kind=request.channel if request.record_latency else "speculative",
-            source_language=prepared.source_language,
-            target_language=prepared.target_language,
-            provider_generation=generation,
-            input_chars=len(request.text),
-            prompt_chars=len(prepared.system_prompt),
-            context_chars=len(prepared.context),
-            clock=self.clock.now,
-        ) as observation:
-            try:
-                try:
-                    raw_translation = await backend.translate(
-                        TranslationBackendRequest(
-                            utterance_id=request.utterance_id,
-                            text=request.text,
-                            system_prompt=prepared.system_prompt,
-                            source_language=prepared.source_language,
-                            target_language=prepared.target_language,
-                            context=prepared.context,
-                            scene_participant_count=_scene_participant_count(
-                                prepared.scene_snapshot
-                            ),
-                        )
-                    )
-                except Exception:
-                    self._raise_if_stale_provider_request(backend, generation)
-                    raise
-                self._raise_if_stale_provider_request(backend, generation)
-                if request.record_latency:
-                    self._record_latency(request.channel, request.utterance_id, "llm_done")
-                return self._normalize_translation(
-                    raw_translation,
-                    channel=request.channel,
-                    text=request.text,
-                    source_language=prepared.source_language,
-                    target_language=prepared.target_language,
-                )
-            except StaleProviderCompletion:
-                if observation is not None:
-                    observation.status = "stale"
-                raise
 
     async def process(
         self,
@@ -761,29 +809,13 @@ class TranslationRequestOwner:
                     target_index=request.target_index,
                     peer_request_kind=request.peer_request_kind,
                 )
-                self.remember_context(
-                    request.text,
-                    prepared.requested_at,
-                    channel=request.channel,
-                    config_snapshot=request.config_snapshot,
-                    source_language=source_language,
-                    target_language=request.target_language,
-                    origin=request.turn_kind,
-                )
+                if self._records_history(request):
+                    self._remember_source(request, prepared.requested_at, source_language)
             elif prepared.target_language != request.target_language:
                 raise ValueError("prepared translation target mismatch")
             applied_mode = prepared.applied_context_mode
             context_texts = prepared.context_texts
-            self._record_latency(
-                request.channel,
-                request.utterance_id,
-                "llm_request_start",
-                parent_utterance_id=request.parent_utterance_id,
-                target_index=request.target_index,
-                turn_generation=request.turn_generation,
-                turn_order=request.turn_order,
-                target_language=request.target_language,
-            )
+            self._record_latency(request, "llm_request_start")
             with observe_request(
                 sink=self.diagnostics.runtime_logging,
                 utterance_id=request.utterance_id,
@@ -832,23 +864,14 @@ class TranslationRequestOwner:
                         source_language=source_language,
                         target_language=request.target_language,
                     )
-                except StaleProviderCompletion:
+                except _StaleProviderCompletion:
                     if observation is not None:
                         observation.status = "stale"
                     raise
-            self._record_latency(
-                request.channel,
-                request.utterance_id,
-                "llm_done",
-                parent_utterance_id=request.parent_utterance_id,
-                target_index=request.target_index,
-                turn_generation=request.turn_generation,
-                turn_order=request.turn_order,
-                target_language=request.target_language,
-            )
+            self._record_latency(request, "llm_done")
         except asyncio.CancelledError:
             raise
-        except StaleProviderCompletion:
+        except _StaleProviderCompletion:
             return self._result(
                 request,
                 "failed",
@@ -880,6 +903,8 @@ class TranslationRequestOwner:
                 context_texts=context_texts,
                 terminal_failure=terminal_failure if request.prestarted else None,
             )
+        if self._records_history(request):
+            self._remember_result(request, translation)
         return TranslationTurnProcessResult(
             "translated",
             TranslationOutputSubmission(
@@ -963,7 +988,7 @@ class TranslationRequestOwner:
             provider=provider,
             generation=generation,
         ):
-            raise StaleProviderCompletion
+            raise _StaleProviderCompletion
 
     def _request_source_language(
         self,
@@ -1026,26 +1051,19 @@ class TranslationRequestOwner:
 
     def _record_latency(
         self,
-        channel: ChannelId,
-        utterance_id: UUID,
+        request: TranslationProcessRequest,
         stage: str,
-        *,
-        parent_utterance_id: UUID | None = None,
-        target_index: int | None = None,
-        target_language: str | None = None,
-        turn_generation: int | None = None,
-        turn_order: int | None = None,
     ) -> None:
         self.diagnostics.record_latency_stage(
             LatencyStageDiagnostic(
-                channel=channel,
-                utterance_id=utterance_id,
+                channel=request.channel,
+                utterance_id=request.utterance_id,
                 stage=stage,
-                parent_utterance_id=parent_utterance_id,
-                target_index=target_index,
-                target_language=target_language,
-                turn_generation=turn_generation,
-                turn_order=turn_order,
+                parent_utterance_id=request.parent_utterance_id,
+                target_index=request.target_index,
+                target_language=request.target_language,
+                turn_generation=request.turn_generation,
+                turn_order=request.turn_order,
             )
         )
 
@@ -1150,9 +1168,7 @@ class TranslationRequestOwner:
 
 
 __all__ = [
-    "DirectTranslationRequest",
     "PreparedTranslationRequest",
-    "StaleProviderCompletion",
     "TranslationProcessRequest",
     "TranslationProviderGenerationPort",
     "TranslationRequestOwner",

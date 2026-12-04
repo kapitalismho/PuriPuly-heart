@@ -8,9 +8,12 @@ import os
 import socketserver
 import sys
 import threading
-from contextlib import contextmanager
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, contextmanager, suppress
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
 
 import psutil
 import pytest
@@ -34,10 +37,13 @@ from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
     LocalSTTRuntimeInstallCancelled,
     LocalSTTRuntimeInstallError,
     RuntimeLocalSTTStatusUpdate,
+    cleanup_local_stt_install_residue,
     ensure_local_stt_installed,
 )
+from puripuly_heart.core.local_asr.local_stt_transfer_scratch import TransferScratch
 from puripuly_heart.core.network_diagnostics import safe_transport_fields
 from puripuly_heart.core.runtime import LocalSTTDownloadRuntime
+from tests.core.test_deleting_residue_cleanup import _link_directory
 from tests.core.test_external_network import (
     isolated_network_environment as isolated_network_environment,
 )
@@ -107,7 +113,9 @@ def file_server(tmp_path: Path):
 
 
 @contextmanager
-def _xet_advertising_file_server(payload: bytes, *, fail_native: bool = False):
+def _xet_advertising_file_server(
+    payload: bytes, *, fail_native: bool = False, fail_http: bool = False
+):
     requests: list[tuple[str, str]] = []
     started = threading.Event()
     release = threading.Event()
@@ -181,6 +189,9 @@ def _xet_advertising_file_server(payload: bytes, *, fail_native: bool = False):
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+                return
+            if fail_http and self.path != "/xorb":
+                self.send_error(404)
                 return
             content = wire if self.path == "/xorb" else payload
             self.send_response(206 if self.path == "/xorb" else 200)
@@ -353,6 +364,257 @@ raise SystemExit(run_huggingface_xet_worker(
         assert proxied == []
 
 
+@pytest.mark.asyncio
+async def test_failed_real_xet_cache_settles_before_verified_mirror_fallback(tmp_path, monkeypatch):
+    payload = b"controlled mirror payload"
+    manifest = _gpu_manifest(payload)
+    monkeypatch.setenv("HF_HUB_DISABLE_XET", "0")
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    monkeypatch.setenv("NO_PROXY", "*")
+    for name in ("SSL_CERT_FILE", "SSL_CERT_DIR", "HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    observed = tmp_path / "observed.jsonl"
+    body = tmp_path / "body.gguf"
+    body.write_bytes(payload)
+    script = """
+import functools, json, os, pathlib, sys
+import httpx
+from puripuly_heart.core.local_asr.local_stt_huggingface_xet_adapter import run_huggingface_xet_worker
+from puripuly_heart.core.local_translation import public_download
+
+request_path, events, observed, body = map(pathlib.Path, sys.argv[1:])
+request = json.loads(request_path.read_text())
+if request["endpoint"] == "https://hf-mirror.com":
+    def respond(req):
+        assert req.url.host == "hf-mirror.com" and req.headers["Range"] == "bytes=0-"
+        return httpx.Response(200, content=body.read_bytes())
+
+    public_download.download_public_file = functools.partial(
+        public_download.download_public_file,
+        client_factory=lambda **kwargs: httpx.Client(
+            transport=httpx.MockTransport(respond), trust_env=False, **kwargs
+        ),
+    )
+exit_code = run_huggingface_xet_worker(request_path=request_path, event_path=events)
+scratch = pathlib.Path(request["local_dir"])
+with observed.open("a", encoding="utf-8") as handle:
+    handle.write(json.dumps({
+        "pid": os.getpid(),
+        "endpoint": request["endpoint"],
+        "scratch": str(scratch),
+        "logs": any((scratch / ".cache/xet/logs").glob("*.log")),
+        "exit": exit_code,
+    }) + "\\n")
+raise SystemExit(exit_code)
+"""
+    adapter = HuggingFaceXetDownloadAdapter(
+        worker_command_factory=lambda _request, request_path, event_path: [
+            sys.executable,
+            "-c",
+            script,
+            str(request_path),
+            str(event_path),
+            str(observed),
+            str(body),
+        ]
+    )
+    root = tmp_path / "models"
+    stale_cache = root / f"{manifest.install_dirname}.staging-{'a' * 32}" / ".cache"
+    stale_cache.mkdir(parents=True)
+    marker = stale_cache / "private.txt"
+    marker.write_bytes(b"unrelated")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    external = outside / "external.wav"
+    external.write_bytes(b"keep")
+    link = stale_cache / "linked"
+    _link_directory(link, outside)
+    try:
+        assert cleanup_local_stt_install_residue(model_root=root, manifests=(manifest,)) == ()
+        with _xet_advertising_file_server(payload, fail_native=True, fail_http=True) as (
+            endpoint,
+            requests,
+            _started,
+            _release,
+        ):
+            monkeypatch.setenv("HF_ENDPOINT", endpoint)
+            installed = await ensure_local_stt_installed(
+                manifest=manifest, model_root=root, huggingface_downloader=adapter
+            )
+        assert ("GET", "/v2/reconstructions/" + "b" * 64) in requests
+        assert installed.selected_source == "hf_mirror"
+        assert (root / manifest.install_dirname / manifest.files[0].relative_path).read_bytes() == (
+            payload
+        )
+        attempts = [json.loads(line) for line in observed.read_text().splitlines()]
+        assert [(a["endpoint"], a["exit"]) for a in attempts] == [
+            (None, 1),
+            (None, 1),
+            ("https://hf-mirror.com", 0),
+        ]
+        assert attempts[0]["logs"]
+        assert len({a["scratch"] for a in attempts}) == 3
+        assert all(not psutil.pid_exists(a["pid"]) for a in attempts)
+        assert not list(root.glob(".hf-xet-transfer-*"))
+        assert list(root.glob("*.staging-*")) == [stale_cache.parent]
+        assert marker.read_bytes() == b"unrelated"
+        assert link.exists() and external.read_bytes() == b"keep"
+    finally:
+        if os.name == "nt":
+            link.rmdir()
+        else:
+            link.unlink()
+
+
+@pytest.mark.asyncio
+async def test_qwen_retry_reclaims_space_after_orphaned_worker_settles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = b"controlled interrupted download" * 65536
+    manifest = _gpu_manifest(payload)
+    root = tmp_path / "models"
+    root.mkdir()
+    monkeypatch.setenv("HF_HUB_DISABLE_XET", "1")
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    monkeypatch.setenv("NO_PROXY", "*")
+    for name in ("SSL_CERT_FILE", "SSL_CERT_DIR", "HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    script = """
+import asyncio, os, pathlib, sys
+from tests.core.test_local_stt_huggingface_xet_adapter import _gpu_manifest
+from puripuly_heart.core.local_asr.local_stt_runtime_installer import ensure_local_stt_installed
+root = pathlib.Path(sys.argv[1])
+(root / "provisioner.pid").write_text(str(os.getpid()), encoding="ascii")
+asyncio.run(ensure_local_stt_installed(
+    manifest=_gpu_manifest(b"controlled interrupted download" * 65536),
+    model_root=root,
+))
+"""
+    with _xet_advertising_file_server(payload) as (endpoint, requests, started, release):
+        monkeypatch.setenv("HF_ENDPOINT", endpoint)
+        parent = await asyncio.create_subprocess_exec(sys.executable, "-c", script, str(root))
+        provisioner = None
+        workers = []
+        try:
+            assert await asyncio.to_thread(started.wait, 10)
+            provisioner = psutil.Process(
+                int((root / "provisioner.pid").read_text(encoding="ascii"))
+            )
+            workers = [
+                child
+                for child in provisioner.children(recursive=True)
+                if "hf-xet-download-worker" in child.cmdline()
+            ]
+            assert workers
+            (scratch,) = (path for path in root.glob(".hf-xet-transfer-*") if path.is_dir())
+            provisioner.kill()
+            await asyncio.wait_for(parent.wait(), timeout=5)
+            assert any(worker.is_running() for worker in workers)
+            assert scratch.exists()
+            assert scratch not in cleanup_local_stt_install_residue(
+                model_root=root, manifests=(manifest,)
+            )
+            assert scratch.exists()
+            prior_requests = requests.copy()
+            adapter = HuggingFaceXetDownloadAdapter()
+            capacity_checks: list[bool] = []
+
+            def capacity(_path: Path) -> SimpleNamespace:
+                enough = not scratch.exists()
+                capacity_checks.append(enough)
+                return SimpleNamespace(free=len(payload) + 64 * 1024**2 if enough else 0)
+
+            monkeypatch.setattr("shutil.disk_usage", capacity)
+            with pytest.raises(LocalSTTRuntimeInstallError, match="earlier worker") as failure:
+                await ensure_local_stt_installed(
+                    manifest=manifest, model_root=root, huggingface_downloader=adapter
+                )
+            assert failure.value.failure_code == "task_busy"
+            assert requests == prior_requests
+            release.set()
+            deadline = asyncio.get_running_loop().time() + 5
+            for worker in workers:
+                while worker.is_running():
+                    try:
+                        if worker.status() == psutil.STATUS_ZOMBIE:
+                            break
+                    except psutil.NoSuchProcess:
+                        break
+                    assert asyncio.get_running_loop().time() < deadline
+                    await asyncio.sleep(0.02)
+            assert scratch.exists()
+            assert requests == prior_requests
+            install = await ensure_local_stt_installed(
+                manifest=manifest, model_root=root, huggingface_downloader=adapter
+            )
+            assert capacity_checks == [True]
+            assert not scratch.exists() and not list(root.glob(".hf-xet-transfer-*"))
+            assert install.selected_source == "huggingface"
+            assert (
+                root / manifest.install_dirname / manifest.files[0].relative_path
+            ).read_bytes() == (payload)
+        finally:
+            release.set()
+            if provisioner is not None:
+                with suppress(psutil.NoSuchProcess):
+                    provisioner.kill()
+            if parent.returncode is None:
+                parent.kill()
+                await parent.wait()
+            for worker in workers:
+                with suppress(psutil.NoSuchProcess):
+                    worker.kill()
+
+
+def test_startup_sweeps_matched_transfer_without_touching_lookalike_or_foreign_contents(
+    tmp_path: Path,
+) -> None:
+    manifest = _gpu_manifest(b"unused")
+    stage = tmp_path / f"{manifest.install_dirname}.staging-{uuid4().hex}"
+    relative = Path("remote/model-q6-k.gguf")
+    owned = TransferScratch.allocate(stage, relative)
+    partial = (owned.payload / relative).with_suffix(".gguf.partial")
+    partial.parent.mkdir()
+    partial.write_bytes(b"incomplete")
+    foreign = TransferScratch.allocate(stage, relative)
+    sentinel = foreign.payload / ".cache" / "notes.txt"
+    sentinel.write_bytes(b"keep")
+    replaced = TransferScratch.allocate(stage, relative)
+    replacement = replaced.payload / ".cache" / "xet"
+    replacement.rename(tmp_path / "old-cache")
+    replacement.mkdir()
+    replacement_sentinel = replacement / "notes.txt"
+    replacement_sentinel.write_bytes(b"replacement")
+    lookalike = tmp_path / f".hf-xet-transfer-{uuid4().hex}"
+    lookalike.mkdir()
+    lookalike_sentinel = lookalike / "request.json"
+    lookalike_sentinel.write_bytes(b"lookalike")
+    receipt = json.loads(owned.lease.read_bytes()[1:])
+    receipt["transfer"] = lookalike.name
+    lookalike.with_suffix(".lease").write_bytes(b"\0" + json.dumps(receipt).encode("utf-8"))
+    linked = TransferScratch.allocate(stage, relative)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    external = outside / "kept.txt"
+    external.write_bytes(b"external")
+    xet_link = linked.payload / ".cache" / "xet" / "linked"
+    _link_directory(xet_link, outside)
+    try:
+        assert cleanup_local_stt_install_residue(model_root=tmp_path, manifests=(manifest,)) == (
+            owned.directory,
+        )
+        assert not owned.directory.exists() and not owned.lease.exists()
+        assert sentinel.read_bytes() == b"keep"
+        assert replacement_sentinel.read_bytes() == b"replacement"
+        assert lookalike_sentinel.read_bytes() == b"lookalike"
+        assert xet_link.exists() and external.read_bytes() == b"external"
+    finally:
+        if os.name == "nt":
+            xet_link.rmdir()
+        else:
+            xet_link.unlink()
+
+
 def _gpu_manifest(payload: bytes, *, modelscope_url: str = "") -> LocalSTTAssetManifest:
     sources = {
         "huggingface": LocalSTTAssetSource(
@@ -399,7 +661,6 @@ class _FakeDownloader:
             raise LocalSTTDownloadPortError("fixture failure")
         target = request.local_dir / request.remote_path
         target.parent.mkdir(parents=True, exist_ok=True)
-        (request.local_dir / ".cache" / "huggingface").mkdir(parents=True)
         for downloaded in (3, 2, len(self.payload)):
             if on_progress is not None:
                 on_progress(
@@ -479,28 +740,107 @@ async def test_gpu_huggingface_failure_preserves_http_source_fallback(
     assert installed.selected_source == "modelscope"
 
 
-@pytest.mark.asyncio
-async def test_gpu_huggingface_cancel_stops_helper_and_never_promotes(tmp_path: Path) -> None:
+@pytest.fixture
+def shutdown_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     pid_path = tmp_path / "worker.pid"
-    script = (
-        "import json,os,pathlib,sys,time;"
-        "event=pathlib.Path(sys.argv[2]);"
-        "cache=pathlib.Path(sys.argv[1]).parent/'.cache';"
-        "cache.mkdir(parents=True);"
-        "held=(cache/'held.lock').open('w');"
-        "pathlib.Path(r'" + str(pid_path) + "').write_text(str(os.getpid()));"
-        "event.write_text(json.dumps({'type':'progress','downloaded_bytes':1,'total_bytes':100})+'\\n');"
-        "time.sleep(60)"
+    script = """
+import json
+import os
+import pathlib
+import sys
+import time
+
+request, event, ready = map(pathlib.Path, sys.argv[1:])
+payload = json.loads(request.read_text(encoding="utf-8"))
+metadata = pathlib.Path(payload["local_dir"]) / ".cache" / "huggingface" / "download" / payload["remote_path"]
+metadata.parent.mkdir(parents=True)
+with metadata.with_name(metadata.name + ".lock").open("w"):
+    event.write_text(
+        json.dumps({"type": "progress", "downloaded_bytes": 1, "total_bytes": 100}) + "\\n"
     )
+    pending = request.parent / f"{ready.name}.tmp"
+    pending.write_text(str(os.getpid()), encoding="ascii")
+    pending.replace(ready)
+    time.sleep(60)
+"""
+    workers: list[asyncio.subprocess.Process] = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def capture_worker(*command, **kwargs):
+        process = await spawn(*command, **kwargs)
+        if command[1:3] == ("-c", script):
+            workers.append(process)
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", capture_worker)
     adapter = HuggingFaceXetDownloadAdapter(
         worker_command_factory=lambda _request, request_path, event_path: [
-            sys.executable,
+            getattr(sys, "_base_executable", None) or sys.executable,
             "-c",
             script,
             str(request_path),
             str(event_path),
+            str(pid_path),
         ]
     )
+    return pid_path, adapter, workers
+
+
+@asynccontextmanager
+async def _ready_shutdown_worker(
+    pid_path: Path,
+    workers: list[asyncio.subprocess.Process],
+    task: asyncio.Task[object],
+    cancel_event: threading.Event,
+) -> AsyncIterator[int]:
+    try:
+        try:
+            async with asyncio.timeout(5):
+                while True:
+                    if workers:
+                        try:
+                            worker_pid = int(pid_path.read_text(encoding="ascii"))
+                        except FileNotFoundError:
+                            pass
+                        else:
+                            break
+                    await asyncio.sleep(0.01)
+        except TimeoutError:
+            raise AssertionError(
+                f"Xet test worker did not publish its PID in 5 seconds: {pid_path.name}"
+            ) from None
+        assert psutil.pid_exists(worker_pid), f"Xet test worker {worker_pid} exited before shutdown"
+        yield worker_pid
+    except BaseException as failure:
+        cancel_event.set()
+        try:
+            if not task.done():
+                await asyncio.wait({task}, timeout=12)
+            for worker in workers:
+                if worker.returncode is None:
+                    with suppress(ProcessLookupError):
+                        worker.kill()
+                    await asyncio.wait_for(worker.wait(), timeout=2)
+            if not task.done():
+                await asyncio.wait({task}, timeout=2)
+        except OSError as cleanup_failure:
+            failure.add_note(f"Xet test worker cleanup failed: {cleanup_failure!r}")
+        if not task.done():
+            failure.add_note("Xet test install task did not settle during cleanup")
+        elif not task.cancelled():
+            task_failure = task.exception()
+            if task_failure is not None and not isinstance(
+                task_failure, LocalSTTRuntimeInstallCancelled
+            ):
+                failure.add_note(f"Xet test install task failed during cleanup: {task_failure!r}")
+        raise
+
+
+@pytest.mark.asyncio
+async def test_gpu_huggingface_cancel_stops_helper_and_never_promotes(
+    tmp_path: Path, shutdown_worker
+) -> None:
+    pid_path, adapter, workers = shutdown_worker
     cancel_event = threading.Event()
     statuses: list[RuntimeLocalSTTStatusUpdate] = []
     manifest = _gpu_manifest(b"expected-model")
@@ -513,43 +853,26 @@ async def test_gpu_huggingface_cancel_stops_helper_and_never_promotes(tmp_path: 
             huggingface_downloader=adapter,
         )
     )
-    while not pid_path.exists():
-        await asyncio.sleep(0.01)
-    worker_pid = int(pid_path.read_text())
+    async with _ready_shutdown_worker(pid_path, workers, task, cancel_event) as worker_pid:
+        cancel_event.set()
+        with pytest.raises(LocalSTTRuntimeInstallCancelled):
+            await asyncio.wait_for(asyncio.shield(task), timeout=2)
+        status_count = len(statuses)
+        await asyncio.sleep(0.1)
 
-    cancel_event.set()
-    with pytest.raises(LocalSTTRuntimeInstallCancelled):
-        await asyncio.wait_for(task, timeout=2)
-    status_count = len(statuses)
-    await asyncio.sleep(0.1)
-
-    assert not psutil.pid_exists(worker_pid)
-    assert len(statuses) == status_count
-    assert not (tmp_path / manifest.install_dirname).exists()
-    assert not tuple(tmp_path.rglob(".hf-xet-*"))
+        assert not psutil.pid_exists(worker_pid)
+        assert adapter.child_states == ()
+        assert len(statuses) == status_count
+        assert not (tmp_path / manifest.install_dirname).exists()
+        assert not tuple(tmp_path.rglob(".hf-xet-*"))
+        assert not tuple(tmp_path.glob("*.staging-*"))
 
 
 @pytest.mark.asyncio
 async def test_runtime_close_leaves_no_huggingface_xet_helper_or_late_status(
-    tmp_path: Path,
+    tmp_path: Path, shutdown_worker
 ) -> None:
-    pid_path = tmp_path / "close-worker.pid"
-    script = (
-        "import json,os,pathlib,sys,time;"
-        "event=pathlib.Path(sys.argv[2]);"
-        "pathlib.Path(r'" + str(pid_path) + "').write_text(str(os.getpid()));"
-        "event.write_text(json.dumps({'type':'progress','downloaded_bytes':1,'total_bytes':100})+'\\n');"
-        "time.sleep(60)"
-    )
-    adapter = HuggingFaceXetDownloadAdapter(
-        worker_command_factory=lambda _request, request_path, event_path: [
-            sys.executable,
-            "-c",
-            script,
-            str(request_path),
-            str(event_path),
-        ]
-    )
+    pid_path, adapter, workers = shutdown_worker
     manifest = _gpu_manifest(b"expected-model")
     runtime = LocalSTTDownloadRuntime(cancel_timeout_s=2)
     statuses: list[RuntimeLocalSTTStatusUpdate] = []
@@ -564,27 +887,27 @@ async def test_runtime_close_leaves_no_huggingface_xet_helper_or_late_status(
         )
 
     task = runtime.start(origin="test", run_download=run_download)
-    while not pid_path.exists():
-        await asyncio.sleep(0.01)
-    worker_pid = int(pid_path.read_text())
-    assert len(adapter.child_states) == 1
-    diagnostic_worker_pid = int(adapter.child_states[0].split("pid=", 1)[1].split(":", 1)[0])
-    assert psutil.pid_exists(diagnostic_worker_pid)
+    cancel_event = runtime.cancel_event
+    assert cancel_event is not None
+    async with _ready_shutdown_worker(pid_path, workers, task, cancel_event) as worker_pid:
+        assert len(adapter.child_states) == 1
+        diagnostic = adapter.child_states[0]
+        assert int(diagnostic.split("pid=", 1)[1].split(":", 1)[0]) == worker_pid
 
-    await runtime.close()
-    status_count = len(statuses)
-    await asyncio.sleep(0.1)
+        await runtime.close()
+        status_count = len(statuses)
+        await asyncio.sleep(0.1)
 
-    assert task.done()
-    assert not psutil.pid_exists(worker_pid)
-    assert adapter.child_states == ()
-    assert not psutil.pid_exists(diagnostic_worker_pid)
-    assert len(statuses) == status_count
-    assert not (tmp_path / manifest.install_dirname).exists()
-    assert not tuple(tmp_path.rglob(".hf-xet-*"))
+        assert task.done()
+        assert not psutil.pid_exists(worker_pid)
+        assert adapter.child_states == ()
+        assert len(statuses) == status_count
+        assert not (tmp_path / manifest.install_dirname).exists()
+        assert not tuple(tmp_path.rglob(".hf-xet-*"))
+        assert not tuple(tmp_path.glob("*.staging-*"))
 
 
-def test_worker_uses_token_false_local_dir_and_removes_hf_metadata(
+def test_worker_uses_token_false_and_preserves_existing_hf_cache(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -592,6 +915,9 @@ def test_worker_uses_token_false_local_dir_and_removes_hf_metadata(
     request_path = tmp_path / "request.json"
     event_path = tmp_path / "events.jsonl"
     calls: list[dict[str, object]] = []
+    sentinel = local_dir / ".cache" / "kept.txt"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_bytes(b"foreign")
 
     def fake_download(**kwargs):
         calls.append({**kwargs, "xet_cache": os.environ.get("HF_XET_CACHE")})
@@ -628,7 +954,7 @@ def test_worker_uses_token_false_local_dir_and_removes_hf_metadata(
     assert calls[0]["token"] is False
     assert calls[0]["local_dir"] == local_dir.resolve()
     assert calls[0]["xet_cache"] == str(local_dir.resolve() / ".cache" / "xet")
-    assert not (local_dir / ".cache").exists()
+    assert sentinel.read_bytes() == b"foreign"
     messages = [json.loads(line) for line in event_path.read_text(encoding="utf-8").splitlines()]
     assert messages[0]["type"] == "progress"
     assert messages[-1]["type"] == "complete"
@@ -824,6 +1150,9 @@ else:
         expected_size_bytes=None,
         on_recovery=recoveries.append,
     )
+    foreign = request.local_dir / ".cache" / "sentinel.txt"
+    foreign.parent.mkdir(parents=True)
+    foreign.write_bytes(b"keep existing cache")
     if recovered:
         downloaded = await adapter.download(request, cancel_event=None, on_progress=None)
         assert downloaded.read_bytes() == b"verified-fixture"
@@ -846,4 +1175,5 @@ else:
     assert private not in json.dumps(serialize_diagnostics(diagnostics))
     assert str(tmp_path) not in json.dumps(serialize_diagnostics(diagnostics))
     assert adapter.child_states == ()
+    assert foreign.read_bytes() == b"keep existing cache"
     assert not tuple(request.local_dir.glob(".hf-xet-*"))

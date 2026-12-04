@@ -3,3 +3,9 @@
 /src/puripuly_heart/data/licenses/DART-BRIDGE-*-LICENSE.txt -text
 /benchmarks/asr/inputs/*.json -text
 /benchmarks/asr/inputs/*.jsonl -text
+/benchmarks/translation/experiments/488/candidates/P2-flat/translation_prompt*.md text eol=lf
+/benchmarks/translation/experiments/488/candidates/P2-flat/peer_*_instruction.md text eol=lf
+/benchmarks/translation/experiments/488/candidates/P2-flat/prompt-rules/target-language/*.md text eol=lf
+/src/puripuly_heart/data/prompts/translation_prompt*.md text eol=lf
+/src/puripuly_heart/data/prompts/peer_*_instruction.md text eol=lf
+/src/puripuly_heart/data/prompts/prompt-rules/target-language/*.md text eol=lf

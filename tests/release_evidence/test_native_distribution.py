@@ -76,50 +76,103 @@ def test_native_layout_rejects_ambiguous_archive_ownership(
         NativeArtifactLayout.load(altered)
 
 
+@pytest.fixture
+def locked_scroll_wheel(tmp_path: Path) -> tuple[Path, Path, str]:
+    repo = tmp_path / "checkout with spaces"
+    wheel = repo / "extensions/puri_scroll/wheels/puri_scroll-0.2.0-py3-none-any.whl"
+    wheel.parent.mkdir(parents=True)
+    wheel.write_bytes(b"selected wheel bytes")
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    (repo / "uv.lock").write_text(
+        '[[package]]\nname = "puri-scroll"\nversion = "0.2.0"\n'
+        f'source = {{ path = "{wheel.relative_to(repo).as_posix()}" }}\n'
+        f'wheels = [{{ filename = "{wheel.name}", hash = "sha256:{digest}" }}]\n',
+        encoding="utf-8",
+    )
+    return repo, wheel, digest
+
+
+def _wheel_requirement(repo: Path, wheel: Path, digest: str) -> str:
+    return f"./{wheel.relative_to(repo).as_posix()} \\\n    --hash=sha256:{digest}\n"
+
+
 def test_requirement_filter_removes_viewer_and_replaces_soxr_as_whole_stanzas(
-    tmp_path: Path,
+    tmp_path: Path, locked_scroll_wheel: tuple[Path, Path, str]
 ) -> None:
+    repo, wheel, digest = locked_scroll_wheel
     source = tmp_path / "requirements.txt"
     destination = tmp_path / "native.txt"
     source.write_text(
         "# generated\n"
         "flet==1.0.0 \\\n    --hash=sha256:flet\n"
         "flet-desktop==1.0.0 \\\n    --hash=sha256:viewer\n"
-        "six==1.17.0 \\\n    --hash=sha256:six\n"
+        + _wheel_requirement(repo, wheel, digest)
+        + "six==1.17.0 \\\n    --hash=sha256:six\n"
         "proc-tap==1.1.1 ; platform_machine == 'AMD64' \\\n    --hash=sha256:proc\n"
         "psutil==7.2.2 ; sys_platform == 'win32' \\\n    --hash=sha256:psutil\n"
         "scipy==1.18.0 ; platform_machine == 'AMD64' \\\n    --hash=sha256:scipy\n"
         "jeepney==0.9.0 ; sys_platform == 'linux' \\\n    --hash=sha256:jeepney\n"
-        "soxr==1.1.0 \\\n    --hash=sha256:soxr\n"
+        "soxr==1.2.0 \\\n    --hash=sha256:soxr\n"
         "    # via product\n",
         encoding="utf-8",
     )
 
-    filter_requirements(source, destination)
+    filter_requirements(source, destination, repo)
     requirements = {
         requirement.name: requirement
         for line in destination.read_text(encoding="utf-8").splitlines()
         if line and not line[0].isspace() and not line.startswith("#")
         for requirement in [Requirement(line.rstrip().removesuffix("\\").strip())]
     }
-    assert set(requirements) == {"flet", "six", "proc-tap", "psutil", "scipy"}
+    assert set(requirements) == {"flet", "puri-scroll", "six", "proc-tap", "psutil", "scipy"}
+    assert requirements["puri-scroll"].url == wheel.as_uri()
+    assert (
+        f"puri-scroll @ {wheel.as_uri()} \\\n    --hash=sha256:{digest}"
+        in destination.read_text(encoding="utf-8")
+    )
     for requirement in requirements.values():
         assert requirement.marker is None or requirement.marker.evaluate(
             {"platform_machine": "x86_64", "sys_platform": "win32"}
         )
 
 
+def test_fixture_installs_hash_pinned_wheel_and_dependency_closure(
+    tmp_path: Path, locked_scroll_wheel: tuple[Path, Path, str]
+) -> None:
+    repo, wheel, digest = locked_scroll_wheel
+    source = tmp_path / "export.txt"
+    destination = tmp_path / "fixture" / "requirements.txt"
+    source.write_text(
+        _wheel_requirement(repo, wheel, digest)
+        + "flet==1.1.4 \\\n    --hash=sha256:flet\n"
+        + "httpx==0.28.1 ; sys_platform != 'emscripten' \\\n    --hash=sha256:httpx\n",
+        encoding="utf-8",
+    )
+    filter_requirements(source, destination, repo, for_flet_fixture=True)
+
+    assert destination.read_text(encoding="utf-8") == (
+        "--only-binary :all:\n"
+        f"puri-scroll @ {wheel.as_uri()} \\\n    --hash=sha256:{digest}\n"
+        "flet==1.1.4 \\\n    --hash=sha256:flet\n"
+        "httpx==0.28.1 \\\n    --hash=sha256:httpx\n"
+    )
+
+    wheel.write_bytes(b"different same-version wheel bytes")
+    with pytest.raises(ValueError, match="differs from uv.lock"):
+        filter_requirements(source, destination, repo, for_flet_fixture=True)
+
+
 def test_finalized_soxr_wheel_owns_both_native_runtime_files(tmp_path: Path) -> None:
     source = tmp_path / "source.whl"
-    destination = tmp_path / "soxr-1.1.0-cp312-abi3-win_amd64.whl"
+    destination = tmp_path / "soxr-1.2.0-cp312-abi3-win_amd64.whl"
     dll = tmp_path / "soxr.dll"
     pyd = b"native-extension"
     dll.write_bytes(b"runtime-dll")
-    record_name = "soxr-1.1.0.dist-info/RECORD"
+    record_name = "soxr-1.2.0.dist-info/RECORD"
     members = {
         "soxr/__init__.py": b"",
         "soxr/soxr_ext.pyd": pyd,
-        "soxr-1.1.0.dist-info/METADATA": b"Name: soxr\nVersion: 1.1.0\n",
+        "soxr-1.2.0.dist-info/METADATA": b"Name: soxr\nVersion: 1.2.0\n",
     }
     rows = [[name, _record_digest(data), str(len(data))] for name, data in members.items()]
     rows.append([record_name, "", ""])

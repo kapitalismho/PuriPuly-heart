@@ -1,77 +1,38 @@
 # Native Overlay
 
-Windows Rust runtime for SteamVR captions and a separate photo process. Python owns application policy and child-process lifecycle. Native code owns OpenVR presentation and photo pixel work. Desktop captions use a separate Python renderer.
-
-See the [architecture](../../docs/architecture.md) for ownership across the application and the [CLI guide](../../docs/cli.md) for controls.
-
-## Ownership
-
-| Owner | Responsibility |
-| --- | --- |
-| Python presenter | Caption content, identity, ordering, styles, fragments and expiry |
-| Python runtime and bridge | Target selection, authenticated sessions, child supervision and recovery |
-| Native caption runtime | Snapshot rendering, GPU readiness, OpenVR placement and presentation retries |
-| Python photo owner | Capture, pull authorization, provider requests, retention and child supervision |
-| Native photo runtime | Independent OpenVR session, image preparation and layered composition |
+One Windows executable serves two different clients: the SteamVR caption presenter and the photo translator. Desktop captions use a Python renderer. Choose the path by what disappeared: **caption text or expiry** belongs to the [presenter](../../src/puripuly_heart/core/overlay/presenter.py); **a correct caption at the wrong place or with stale pixels** belongs to the [native runtime](src/runtime.rs). The [system map](../../docs/architecture.md#data-handoffs) traces what arrives before either.
 
 ## Compatibility Boundary
 
-Python and native must agree on manifests, protocols and advertised capabilities. Change both sides together. Caption contracts live in the Python [protocol](../../src/puripuly_heart/core/overlay/protocol.py) and [manifest](../../src/puripuly_heart/core/overlay/manifest.py), with native validation in [bridge](src/bridge.rs) and [manifest](src/manifest.rs).
+A caption manifest starts the child; the authenticated bridge then sends snapshots of the current scene. Python decides which caption and revision are current. Native decides how to draw and submit that snapshot to OpenVR. A presentation retry can repair the texture without renewing an expired caption. **VR (Compatibility Mode)** changes the retry behavior for SteamVR captions, not the text or the photo process.
 
-Snapshots replace the scene. Native rejects stale revisions and renders Python's selected content. Presentation retries cannot renew caption lifetime or revive removed content. Python owns startup, recovery and cleanup.
+For a wire change, compare the [Python protocol](../../src/puripuly_heart/core/overlay/protocol.py) with the [native bridge](src/bridge.rs). For a startup change, compare the [Python manifest](../../src/puripuly_heart/core/overlay/manifest.py) with the [native manifest](src/manifest.rs). The default caption manifest can run without the compatibility option; explicitly requesting it requires a child that understands it.
 
 ## Photo Runtime Boundary
 
-The executable runs the photo role in a separate process with `--role photo --config <photo-manifest>`. Caption and photo lifecycles are independent. Photo uses its own [manifest](src/photo/manifest.rs) and [authenticated bridge](../../src/puripuly_heart/core/photo/bridge.py).
-
-Python authorizes provider requests; no image leaves the PC before a valid pull. Native prepares images and renders complete translation blocks. Block geometry uses floating-point coordinates in the original photo.
-
-[Windows Setup](../../installer/photo-model.iss) provisions the required model. Python supplies model and ONNX Runtime paths to the child. Model provenance and licenses are in the [third-party notices](../../src/puripuly_heart/data/THIRD_PARTY_NOTICES.txt).
+The photo child prepares images and composites translated blocks. The [Python owner](../../src/puripuly_heart/core/photo/lifecycle.py) controls the authorized pull, the provider request, and whether its result is still current. When only pixels are wrong, reuse a known image and translation instead of sending a new request. When the wrist offer or pull is wrong, exercise the live [photo bridge](../../src/puripuly_heart/core/photo/bridge.py) and headset interaction instead.
 
 ### Offline Rendering
 
-Run the native image pipeline without a provider or OpenVR:
+From a staged overlay directory, render a supplied job with:
 
 ```powershell
-PuriPulyHeartOverlay.exe --role photo --offline <job.json>
+.\PuriPulyHeartOverlay.exe --role photo --offline C:\work\photo-job.json
 ```
 
-Define jobs with the [offline runner's schema](src/photo/offline.rs). Jobs contain image/model paths and translation blocks in original-photo coordinates.
+The [job reader](src/photo/offline.rs) takes the original image, output directory, local segmentation model, ONNX Runtime DLL, and translated [blocks](src/photo/state.rs). Boxes use corners in **original image pixels**, even when the working image is scaled. [Windows Setup](../../installer/photo-model.iss) provisions the model for the app; a standalone run needs its own accessible model/runtime paths and rendering font.
 
-The runner writes image artifacts and `metadata.json`. Keep outputs private for personal photos. Offline pixels and timing are not physical headset evidence.
+Compare `original.png` with `erased.png` to investigate masking, then `erased.png` with `composite.png` for typesetting. `metadata.json` describes the resulting render. These artifacts let two builds process identical input on a Windows graphics device without a live provider or OpenVR session. For physical presentation, see [image verification](../../docs/verification.md#image-translation).
 
 ## Build and Verification
 
-Run from the repository root on Windows. Use the compiler in [rust-toolchain.toml](../../rust-toolchain.toml) and Windows build tools. Cross-language tests need the locked Python development environment. A short target path avoids MSBuild path limits.
+From the repository root on Windows, build the executable with the [pinned Rust toolchain](../../rust-toolchain.toml), Visual Studio C++ tools and Windows SDK. A short target path avoids MSBuild path limits:
 
 ```powershell
-uv sync --locked --extra dev --python 3.14.10
-$overlayTarget = Join-Path $env:TEMP 'puripuly-overlay-tests'
-cargo test --locked --manifest-path native/overlay/Cargo.toml --target-dir $overlayTarget -- --skip windows_graphics_
-
-$fontDir = Join-Path $overlayTarget 'debug/deps/puripuly_heart/data/fonts'
-New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
-Copy-Item -LiteralPath 'src/puripuly_heart/data/fonts/NotoSansCJK-Medium.ttc' -Destination $fontDir -Force
-cargo test --locked --manifest-path native/overlay/Cargo.toml --target-dir $overlayTarget windows_graphics_ -- --test-threads=1
-
-cargo build --locked --manifest-path native/overlay/Cargo.toml --release --bin PuriPulyHeartOverlay --target-dir $overlayTarget
-New-Item -ItemType Directory -Force -Path build/overlay | Out-Null
-Copy-Item (Join-Path $overlayTarget 'release/PuriPulyHeartOverlay.exe') build/overlay/PuriPulyHeartOverlay.exe -Force
-Copy-Item third_party/openvr/win64/openvr_api.dll build/overlay/openvr_api.dll -Force
-Copy-Item third_party/openvr/win64/openvr_api.dll.sha256 build/overlay/openvr_api.dll.sha256 -Force
-.\build\overlay\PuriPulyHeartOverlay.exe --check-startup-contract
+$target = Join-Path $env:TEMP 'ovt'
+cargo build --locked --manifest-path native/overlay/Cargo.toml --release --bin PuriPulyHeartOverlay --target-dir $target
 ```
 
-Graphics tests use the executable-relative bundled-font path shown above; release-mode tests need `release/deps` instead of `debug/deps`. When staging elsewhere, keep the trusted OpenVR DLL and `.sha256` sidecar beside the executable.
+For a source launch, stage `$target/release/PuriPulyHeartOverlay.exe` in `build/overlay/`, with the [OpenVR DLL and checksum sidecar](../../third_party/openvr/win64/) beside it. For an isolated renderer, place the [bundled font](../../third_party/noto-sans-cjk/README.md) at `puripuly_heart/data/fonts/NotoSansCJK-Medium.ttc` relative to its executable. For Rust graphics tests that base is `debug/deps` or `release/deps`, not the checkout. The [Overlay CI job](../../.github/workflows/pr-ci.yml) contains the test staging and serial graphics invocation; [release packaging](../../.github/workflows/release-native.yml) assembles the installed layout.
 
-The [Overlay CI job](../../.github/workflows/pr-ci.yml) owns the Rust and Python integration check selection.
-
-## Source Map
-
-| Question | Read |
-| --- | --- |
-| Caption policy | [Presenter](../../src/puripuly_heart/core/overlay/presenter.py) |
-| Caption process and session ownership | [Python runtime](../../src/puripuly_heart/core/runtime/overlay.py), [bridge](../../src/puripuly_heart/core/overlay/bridge.py) |
-| Native caption rendering | [Runtime](src/runtime.rs), [renderer](src/renderer/) |
-| Photo requests and supervision | [Application owner](../../src/puripuly_heart/app/services/photo_application.py), [lifecycle](../../src/puripuly_heart/core/photo/lifecycle.py) |
-| Native photo processing | [Runtime](src/photo/runtime.rs), [image pipeline](src/photo/worker.rs) |
+To identify which contract the staged executable advertises, run `.\PuriPulyHeartOverlay.exe --check-startup-contract` for captions or `.\PuriPulyHeartOverlay.exe --role photo --check-startup-contract` for photos. These queries report capabilities without drawing anything.

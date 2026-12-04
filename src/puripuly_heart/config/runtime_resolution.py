@@ -14,7 +14,6 @@ from puripuly_heart.config.llm_profiles import (
     OPENROUTER_CREDENTIAL_SOURCE_BYOK,
     OPENROUTER_CREDENTIAL_SOURCE_MANAGED,
     OPENROUTER_CREDENTIAL_SOURCE_NONE,
-    OPENROUTER_MODEL_DEEPSEEK_V4_FLASH,
     OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41,
     OPENROUTER_MODEL_GEMMA_4_26B_A4B_IT,
     OPENROUTER_MODEL_GEMMA_4_31B_IT,
@@ -25,6 +24,8 @@ from puripuly_heart.config.llm_profiles import (
     openrouter_alias_for_fields,
 )
 from puripuly_heart.config.provider_values import (
+    CUSTOM_STT_REALTIME_LEGACY,
+    CUSTOM_STT_REALTIME_PROFILES,
     ELEVENLABS_SCRIBE_STT_MODEL,
     normalize_stt_provider,
 )
@@ -50,7 +51,6 @@ from puripuly_heart.config.resolved import (
 
 TRANSLATION_MODEL_INDEX_TRANSLATE_35B: Final = "index_translate_35b"
 TRANSLATION_MODEL_GEMMA4_26B_31B: Final = "gemma4_26b_31b"
-TRANSLATION_MODEL_DEEPSEEK_V4_FLASH: Final = "deepseek_v4_flash"
 TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41: Final = "deepseek_v4_flash_41"
 TRANSLATION_MODEL_GPT_6_LUNA: Final = "gpt_6_luna"
 TRANSLATION_MODEL_QWEN_38_FLASH: Final = "qwen38_flash"
@@ -67,7 +67,6 @@ _LOSER_GRACE_MS: Final = 50
 TranslationModelName: TypeAlias = Literal[
     "index_translate_35b",
     "gemma4_26b_31b",
-    "deepseek_v4_flash",
     "deepseek_v4_flash_41",
     "gpt_6_luna",
     "qwen38_flash",
@@ -80,7 +79,6 @@ TranslationModelName: TypeAlias = Literal[
 TRANSLATION_MODELS: Final[tuple[TranslationModelName, ...]] = (
     TRANSLATION_MODEL_INDEX_TRANSLATE_35B,
     TRANSLATION_MODEL_GEMMA4_26B_31B,
-    TRANSLATION_MODEL_DEEPSEEK_V4_FLASH,
     TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41,
     TRANSLATION_MODEL_GPT_6_LUNA,
     TRANSLATION_MODEL_QWEN_38_FLASH,
@@ -96,6 +94,7 @@ TRANSLATION_CONNECTION_MANAGED: Final = "managed"
 TRANSLATION_CONNECTION_MANAGED_CHINA: Final = "managed_china"
 TRANSLATION_CONNECTION_CHATGPT: Final = "chatgpt"
 TRANSLATION_CONNECTION_OPENROUTER: Final = "openrouter"
+TRANSLATION_CONNECTION_OPENROUTER_KOREA: Final = "openrouter_korea"
 TRANSLATION_CONNECTION_OFFICIAL_BYOK: Final = "official_byok"
 TRANSLATION_CONNECTION_OLLAMA: Final = "ollama"
 TRANSLATION_CONNECTION_CPU: Final = "cpu"
@@ -108,6 +107,7 @@ TranslationConnectionName: TypeAlias = Literal[
     "managed_china",
     "chatgpt",
     "openrouter",
+    "openrouter_korea",
     "official_byok",
     "ollama",
     "cpu",
@@ -120,6 +120,7 @@ TRANSLATION_CONNECTIONS: Final[tuple[TranslationConnectionName, ...]] = (
     TRANSLATION_CONNECTION_MANAGED_CHINA,
     TRANSLATION_CONNECTION_CHATGPT,
     TRANSLATION_CONNECTION_OPENROUTER,
+    TRANSLATION_CONNECTION_OPENROUTER_KOREA,
     TRANSLATION_CONNECTION_OFFICIAL_BYOK,
     TRANSLATION_CONNECTION_OLLAMA,
     TRANSLATION_CONNECTION_CPU,
@@ -134,8 +135,8 @@ TRANSLATION_CONNECTIONS_BY_MODEL: Final[
         TRANSLATION_MODEL_GEMMA4_26B_31B: (
             TRANSLATION_CONNECTION_MANAGED,
             TRANSLATION_CONNECTION_OPENROUTER,
+            TRANSLATION_CONNECTION_OPENROUTER_KOREA,
         ),
-        TRANSLATION_MODEL_DEEPSEEK_V4_FLASH: (TRANSLATION_CONNECTION_OPENROUTER,),
         TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41: (
             TRANSLATION_CONNECTION_MANAGED,
             TRANSLATION_CONNECTION_MANAGED_CHINA,
@@ -206,7 +207,7 @@ LLM_PROVIDERS: Final[tuple[str, ...]] = (
 
 INDEX_TRANSLATE_MODEL: Final = "Index-Translate-35B-A3B"
 OPENAI_MODEL_GPT_6_LUNA: Final = "gpt-6-luna"
-DEEPSEEK_MODEL_V4_FLASH: Final = "deepseek-flash"
+DEEPSEEK_MODEL_FLASH: Final = "deepseek-flash"
 QWEN_MODEL_35_FLASH: Final = "qwen3.5-flash"
 QWEN_MODEL_38_FLASH: Final = "qwen3.8-flash"
 LOCAL_LLM_BACKEND_OLLAMA: Final = "ollama"
@@ -312,17 +313,14 @@ _OPENROUTER_MODELS: Final[tuple[str, ...]] = (
     OPENROUTER_MODEL_GEMMA_4_26B_A4B_IT,
     OPENROUTER_MODEL_GEMMA_4_31B_IT,
     OPENROUTER_MODEL_QWEN_35_FLASH_02_23,
-    OPENROUTER_MODEL_DEEPSEEK_V4_FLASH,
     OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41,
     OPENROUTER_MODEL_GPT_6_LUNA,
 )
 _OPENROUTER_ROUTING_MODES: Final[tuple[str, ...]] = ("latency",)
 _OPENROUTER_PROVIDER_ROUTINGS: Final[tuple[str, ...]] = (
     "default",
-    "deepseek_only",
     "gemma4_26b_31b_latency",
-    "deepseek_v4_flash_latency",
-    "deepseek_v4_flash_china",
+    "gemma4_31b_korea",
     "deepseek_v4_flash_41_strict",
     "gemma4_31b_modelrun_only",
 )
@@ -594,14 +592,8 @@ def _translation_connection_from_openrouter_source(
     selected_source: OpenRouterSource,
     *,
     model: TranslationModelName,
-    provider_routing: str,
 ) -> TranslationConnectionName:
     if selected_source == OPENROUTER_SOURCE_MANAGED:
-        if model == TRANSLATION_MODEL_DEEPSEEK_V4_FLASH and provider_routing in {
-            "deepseek_only",
-            "deepseek_v4_flash_china",
-        }:
-            return TRANSLATION_CONNECTION_MANAGED_CHINA
         return TRANSLATION_CONNECTION_MANAGED
     if selected_source == OPENROUTER_SOURCE_BYOK:
         return TRANSLATION_CONNECTION_OPENROUTER
@@ -680,7 +672,7 @@ class OpenRouterRuntimeIntent:
 
 @dataclass(frozen=True, slots=True)
 class DirectProviderRuntimeIntent:
-    deepseek_v4_flash_model: str = DEEPSEEK_MODEL_V4_FLASH
+    deepseek_flash_model: str = DEEPSEEK_MODEL_FLASH
     qwen_38_flash_model: str = QWEN_MODEL_38_FLASH
     qwen_region: str = QWEN_REGION_BEIJING
     qwen_connection: AlibabaConnection | None = None
@@ -763,6 +755,7 @@ class STTRuntimeIntent:
     custom_stt_endpoint: str = ""
     custom_stt_model: str = ""
     custom_stt_extra: Mapping[str, ResolvedOptionValue] = field(default_factory=_empty_options)
+    custom_stt_realtime_profile: str = CUSTOM_STT_REALTIME_LEGACY
     rolling_members: tuple[str, ...] = (STT_PROVIDER_GEMINI_TRANSCRIBE,)
 
     def __post_init__(self) -> None:
@@ -918,6 +911,7 @@ class OverlayRuntimeIntent:
     target: str = OVERLAY_TARGET_STEAMVR
     show_translation: bool = True
     show_peer_original: bool = True
+    vr_compatibility_mode: bool = False
     calibration: Mapping[str, ResolvedOptionValue] = field(default_factory=_empty_options)
     desktop_overlay_options: Mapping[str, ResolvedOptionValue] = field(
         default_factory=_empty_options
@@ -933,6 +927,7 @@ class OverlayRuntimeIntent:
         object.__setattr__(self, "enabled", bool(self.enabled))
         object.__setattr__(self, "show_translation", bool(self.show_translation))
         object.__setattr__(self, "show_peer_original", bool(self.show_peer_original))
+        object.__setattr__(self, "vr_compatibility_mode", bool(self.vr_compatibility_mode))
         object.__setattr__(
             self,
             "calibration",
@@ -1056,13 +1051,18 @@ def derive_translation_runtime_intent_from_compatibility(
             concurrency_limit=concurrency,
         )
     if provider == PROVIDER_OPENROUTER:
+        if provider_routing == "gemma4_31b_korea":
+            return TranslationRuntimeIntent(
+                model=TRANSLATION_MODEL_GEMMA4_26B_31B,
+                connection=TRANSLATION_CONNECTION_OPENROUTER_KOREA,
+                concurrency_limit=concurrency,
+            )
         if provider_routing == "gemma4_26b_31b_latency":
             return TranslationRuntimeIntent(
                 model=TRANSLATION_MODEL_GEMMA4_26B_31B,
                 connection=_translation_connection_from_openrouter_source(
                     openrouter_source,
                     model=TRANSLATION_MODEL_GEMMA4_26B_31B,
-                    provider_routing=provider_routing,
                 ),
                 concurrency_limit=concurrency,
             )
@@ -1075,25 +1075,7 @@ def derive_translation_runtime_intent_from_compatibility(
                 connection=_translation_connection_from_openrouter_source(
                     openrouter_source,
                     model=TRANSLATION_MODEL_GEMMA4_26B_31B,
-                    provider_routing=provider_routing,
                 ),
-                concurrency_limit=concurrency,
-            )
-        if openrouter_model_value == OPENROUTER_MODEL_DEEPSEEK_V4_FLASH:
-            connection = _translation_connection_from_openrouter_source(
-                openrouter_source,
-                model=TRANSLATION_MODEL_DEEPSEEK_V4_FLASH,
-                provider_routing=provider_routing,
-            )
-            model = TRANSLATION_MODEL_DEEPSEEK_V4_FLASH
-            if connection in (
-                TRANSLATION_CONNECTION_MANAGED,
-                TRANSLATION_CONNECTION_MANAGED_CHINA,
-            ):
-                model = TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41
-            return TranslationRuntimeIntent(
-                model=model,
-                connection=connection,
                 concurrency_limit=concurrency,
             )
         if openrouter_model_value == OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41:
@@ -1102,7 +1084,6 @@ def derive_translation_runtime_intent_from_compatibility(
                 connection=_translation_connection_from_openrouter_source(
                     openrouter_source,
                     model=TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41,
-                    provider_routing=provider_routing,
                 ),
                 concurrency_limit=concurrency,
             )
@@ -1112,7 +1093,6 @@ def derive_translation_runtime_intent_from_compatibility(
                 connection=_translation_connection_from_openrouter_source(
                     openrouter_source,
                     model=TRANSLATION_MODEL_OPENROUTER_QWEN_35_FLASH,
-                    provider_routing=provider_routing,
                 ),
                 concurrency_limit=concurrency,
             )
@@ -1123,8 +1103,8 @@ def derive_translation_runtime_intent_from_compatibility(
                 concurrency_limit=concurrency,
             )
         return TranslationRuntimeIntent(
-            model=TRANSLATION_MODEL_DEEPSEEK_V4_FLASH,
-            connection=_default_translation_connection(TRANSLATION_MODEL_DEEPSEEK_V4_FLASH),
+            model=TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41,
+            connection=TRANSLATION_CONNECTION_OPENROUTER,
             concurrency_limit=concurrency,
         )
     if provider == PROVIDER_OPENAI:
@@ -1165,8 +1145,8 @@ def derive_translation_runtime_intent_from_compatibility(
             == QWEN_MODEL_35_FLASH
         ):
             return TranslationRuntimeIntent(
-                model=TRANSLATION_MODEL_DEEPSEEK_V4_FLASH,
-                connection=_default_translation_connection(TRANSLATION_MODEL_DEEPSEEK_V4_FLASH),
+                model=TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41,
+                connection=TRANSLATION_CONNECTION_OPENROUTER,
                 concurrency_limit=concurrency,
             )
         return TranslationRuntimeIntent(
@@ -1404,6 +1384,10 @@ def resolve_stt_config(intent: STTRuntimeIntent) -> ResolvedSTTConfig:
             "compatibility": compatibility,
             "extra": _freeze_option_mapping(cast(Mapping[str, object], intent.custom_stt_extra)),
         }
+        if mode == "realtime":
+            if intent.custom_stt_realtime_profile not in CUSTOM_STT_REALTIME_PROFILES:
+                raise ValueError("Unsupported Custom Realtime profile")
+            provider_options["realtime_profile"] = intent.custom_stt_realtime_profile
 
     return ResolvedSTTConfig(
         channel=cast(str, intent.channel),
@@ -1439,6 +1423,7 @@ def resolve_overlay_config(intent: OverlayRuntimeIntent) -> ResolvedOverlayConfi
         target=cast(str, intent.target),
         show_translation=intent.show_translation,
         show_peer_original=intent.show_peer_original,
+        vr_compatibility_mode=intent.vr_compatibility_mode,
         calibration=intent.calibration,
         desktop_overlay_options=intent.desktop_overlay_options,
     )
@@ -1480,6 +1465,14 @@ def _resolve_translation_target(
         )
 
     if translation.model == TRANSLATION_MODEL_GEMMA4_26B_31B:
+        if translation.connection == TRANSLATION_CONNECTION_OPENROUTER_KOREA:
+            return _resolved_openrouter_target(
+                model=OPENROUTER_MODEL_GEMMA_4_31B_IT,
+                source=OPENROUTER_SOURCE_BYOK,
+                openrouter=openrouter,
+                provider_routing="gemma4_31b_korea",
+                managed_credential_kind=OPENROUTER_MANAGED_CREDENTIAL_STANDARD,
+            )
         return _resolved_openrouter_target(
             model=OPENROUTER_MODEL_GEMMA_4_26B_A4B_IT,
             models=(
@@ -1495,28 +1488,11 @@ def _resolve_translation_target(
             ),
         )
 
-    if translation.model == TRANSLATION_MODEL_DEEPSEEK_V4_FLASH:
-        provider_routing = (
-            "deepseek_v4_flash_china"
-            if translation.connection == TRANSLATION_CONNECTION_MANAGED_CHINA
-            else "deepseek_v4_flash_latency"
-        )
-        return _resolved_openrouter_target(
-            model=OPENROUTER_MODEL_DEEPSEEK_V4_FLASH,
-            source=_openrouter_source_for_translation(translation.connection, openrouter),
-            openrouter=openrouter,
-            provider_routing=provider_routing,
-            managed_credential_kind=_openrouter_managed_credential_kind_for_translation(
-                translation.connection,
-                openrouter,
-            ),
-        )
-
     if translation.model == TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41:
         if translation.connection == TRANSLATION_CONNECTION_OFFICIAL_BYOK:
             return _resolved_direct_provider_target(
                 provider=PROVIDER_DEEPSEEK,
-                model=direct.deepseek_v4_flash_model,
+                model=direct.deepseek_flash_model,
                 credential=_required_credential(
                     CREDENTIAL_SOURCE_SECRET_STORE,
                     CREDENTIAL_REF_DEEPSEEK_BYOK,
@@ -1597,15 +1573,36 @@ def _resolve_translation_target(
 
 def _fallback_plan_for_target(
     target: ResolvedLLMTarget,
+    *,
+    translation: TranslationRuntimeIntent | None = None,
+    openrouter: OpenRouterRuntimeIntent | None = None,
 ) -> ResolvedLLMFallbackPlan:
+    fallback_target = target
+    if (
+        translation is not None
+        and openrouter is not None
+        and translation.model == TRANSLATION_MODEL_GEMMA4_26B_31B
+        and translation.connection == TRANSLATION_CONNECTION_OPENROUTER_KOREA
+    ):
+        fallback_target = _resolved_openrouter_target(
+            model=OPENROUTER_MODEL_GEMMA_4_26B_A4B_IT,
+            models=(
+                OPENROUTER_MODEL_GEMMA_4_26B_A4B_IT,
+                OPENROUTER_MODEL_GEMMA_4_31B_IT,
+            ),
+            source=OPENROUTER_SOURCE_BYOK,
+            openrouter=openrouter,
+            provider_routing="gemma4_26b_31b_latency",
+            managed_credential_kind=OPENROUTER_MANAGED_CREDENTIAL_STANDARD,
+        )
     return ResolvedLLMFallbackPlan(
-        target=target,
-        timeout_ms=0 if target.provider == PROVIDER_CHATGPT else _FIRST_HEDGE_DELAY_MS,
+        target=fallback_target,
+        timeout_ms=0 if fallback_target.provider == PROVIDER_CHATGPT else _FIRST_HEDGE_DELAY_MS,
         force_managed_wrapper=(
-            target.provider == PROVIDER_OPENROUTER
-            and target.credential.source == CREDENTIAL_SOURCE_MANAGED
+            fallback_target.provider == PROVIDER_OPENROUTER
+            and fallback_target.credential.source == CREDENTIAL_SOURCE_MANAGED
         ),
-        start_on_primary_error=target.provider != PROVIDER_INDEX_TRANSLATE,
+        start_on_primary_error=fallback_target.provider != PROVIDER_INDEX_TRANSLATE,
     )
 
 
@@ -1653,10 +1650,14 @@ def resolve_llm_config(runtime_input: RuntimeResolutionInput) -> ResolvedLLMConf
         TRANSLATION_MODEL_MANAGED_GEMMA_26B,
         TRANSLATION_MODEL_LOCAL_LLM,
     ):
-        fallback_plan = _fallback_plan_for_target(primary)
+        fallback_plan = _fallback_plan_for_target(
+            primary,
+            translation=translation,
+            openrouter=openrouter,
+        )
         attempts.append(
             ResolvedLLMAttemptPlan(
-                target=primary,
+                target=fallback_plan.target,
                 start_after_ms=fallback_plan.start_after_ms,
                 start_on_primary_error=fallback_plan.start_on_primary_error,
             )
@@ -1696,7 +1697,7 @@ __all__ = [
     "CREDENTIAL_REF_QWEN_BEIJING",
     "CREDENTIAL_REF_QWEN_SINGAPORE",
     "CREDENTIAL_REF_SONIOX_STT",
-    "DEEPSEEK_MODEL_V4_FLASH",
+    "DEEPSEEK_MODEL_FLASH",
     "DEEPGRAM_STT_MODEL_NOVA_3",
     "ELEVENLABS_SCRIBE_STT_MODEL",
     "OPENAI_MODEL_GPT_6_LUNA",
@@ -1777,9 +1778,9 @@ __all__ = [
     "TRANSLATION_CONNECTION_OLLAMA",
     "TRANSLATION_CONNECTION_CUSTOM_HTTP",
     "TRANSLATION_CONNECTION_OPENROUTER",
+    "TRANSLATION_CONNECTION_OPENROUTER_KOREA",
     "TRANSLATION_CONNECTIONS",
     "TRANSLATION_CONNECTIONS_BY_MODEL",
-    "TRANSLATION_MODEL_DEEPSEEK_V4_FLASH",
     "TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41",
     "TRANSLATION_MODEL_GPT_6_LUNA",
     "TRANSLATION_MODEL_QWEN_38_FLASH",

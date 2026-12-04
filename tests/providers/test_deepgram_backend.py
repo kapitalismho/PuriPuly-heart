@@ -11,8 +11,6 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from deepgram import AsyncDeepgramClient
-from deepgram.environment import DeepgramClientEnvironment
 from websockets.asyncio.server import serve
 from websockets.exceptions import InvalidStatus
 from websockets.frames import Frame, Opcode
@@ -22,6 +20,8 @@ from websockets.server import ServerProtocol
 from puripuly_heart.core import network_clients
 from puripuly_heart.core.error_messages import format_error_report_for_log, stt_failure_report
 from puripuly_heart.core.stt.backend import STTSessionProjection
+from puripuly_heart.core.stt.rolling import classify_deepgram_error
+from puripuly_heart.providers.stt import sdk_network
 from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
 from tests.core.test_external_network import certificates as certificates
 from tests.core.test_external_network import (
@@ -33,17 +33,21 @@ from tests.providers.test_deepgram_reuse import _next, _request, _seal
 
 
 @pytest.fixture
-def created_http_clients(monkeypatch: pytest.MonkeyPatch):
-    clients = []
-    original = httpx.AsyncClient.__init__
+def tls_preparations(monkeypatch: pytest.MonkeyPatch):
+    selections = []
+    original = network_clients.select_tls
 
-    def record(client, *args, **kwargs):
-        original(client, *args, **kwargs)
-        clients.append(client)
+    def select():
+        selection = original()
+        selections.append(selection)
+        return selection
 
-    monkeypatch.setattr(httpx.AsyncClient, "__init__", record)
-    yield clients
-    assert all(client.is_closed for client in clients)
+    def unexpected_http_client(*args, **kwargs):
+        pytest.fail("SDK streaming must not prepare an unused HTTP client")
+
+    monkeypatch.setattr(network_clients, "select_tls", select)
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", unexpected_http_client)
+    return selections
 
 
 @pytest.mark.asyncio
@@ -125,16 +129,8 @@ async def test_deepgram_backend_verify_api_key_raises_on_http_error(
     assert caught.value.response.status_code == 401
 
 
-def local_sdk_client(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
-    def client(**kwargs):
-        return AsyncDeepgramClient(
-            **kwargs,
-            environment=DeepgramClientEnvironment(
-                base=url, production=url, agent=url, agent_rest=url
-            ),
-        )
-
-    monkeypatch.setattr("deepgram.AsyncDeepgramClient", client)
+def local_listen_endpoint(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    monkeypatch.setattr(sdk_network, "_DEEPGRAM_LISTEN_URL", url + "/v1/listen")
 
 
 @pytest.mark.asyncio
@@ -142,7 +138,7 @@ async def test_scoped_deepgram_real_tls_failure_reaches_safe_report_without_star
     certificates,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    created_http_clients,
+    tls_preparations,
 ) -> None:
     root, _, contexts = certificates
     monkeypatch.setenv("SSL_CERT_FILE", str(root))
@@ -152,7 +148,7 @@ async def test_scoped_deepgram_real_tls_failure_reaches_safe_report_without_star
         reached_handler.set()
 
     async with serve(handler, "127.0.0.1", 0, ssl=contexts["valid"]) as server:
-        local_sdk_client(monkeypatch, f"wss://127.0.0.1:{server.sockets[0].getsockname()[1]}")
+        local_listen_endpoint(monkeypatch, f"wss://127.0.0.1:{server.sockets[0].getsockname()[1]}")
         backend = DeepgramRealtimeSTTBackend(
             api_key="synthetic-private-key",
             language="en",
@@ -183,7 +179,7 @@ async def test_scoped_deepgram_real_tls_failure_reaches_safe_report_without_star
         assert "synthetic-private-key" not in rendered + caplog.text
         assert str(root) not in rendered + caplog.text
         assert all(record.exc_info is None for record in caplog.records)
-    assert len(created_http_clients) == 1
+    assert len(tls_preparations) == 1
     assert not any(task.get_name().startswith("deepgram") for task in asyncio.all_tasks())
 
 
@@ -199,7 +195,7 @@ async def test_scoped_deepgram_real_tls_failure_reaches_safe_report_without_star
 async def test_scoped_deepgram_real_sdk_audio_control_result_reuse_and_closure(
     certificates,
     monkeypatch: pytest.MonkeyPatch,
-    created_http_clients,
+    tls_preparations,
     model,
     keyterms,
     expected_keyterms,
@@ -225,18 +221,31 @@ async def test_scoped_deepgram_real_sdk_audio_control_result_reuse_and_closure(
                     keepalive.set()
                 elif control == "Finalize":
                     finalizations += 1
+                    if finalizations == 1:
+                        await socket.send(
+                            json.dumps(
+                                {
+                                    "type": "FutureEvent",
+                                    "channel": {"alternatives": [{"transcript": "not speech"}]},
+                                    "is_final": True,
+                                    "from_finalize": True,
+                                }
+                            )
+                        )
+                        await socket.send(b"future binary event")
                     if finalizations < 3:
                         result = _deepgram_result(
                             "recognized" if finalizations == 1 else "", from_finalize=True
                         )
                         await socket.send(result.model_dump_json())
                 elif control == "CloseStream":
+                    await socket.send(_deepgram_result("closing tail").model_dump_json())
                     await socket.close()
         finally:
             closed.set()
 
     async with loopback_websocket_server(handler, ssl=contexts["valid"]) as server:
-        local_sdk_client(monkeypatch, f"wss://localhost:{server.sockets[0].getsockname()[1]}")
+        local_listen_endpoint(monkeypatch, f"wss://localhost:{server.sockets[0].getsockname()[1]}")
         backend = DeepgramRealtimeSTTBackend(
             api_key="synthetic-key",
             language="en",
@@ -270,8 +279,10 @@ async def test_scoped_deepgram_real_sdk_audio_control_result_reuse_and_closure(
             request = _request(3)
             await session.begin_turn(request)
             await _seal(session, request)
+            assert (await _next(session)).text == "closing tail"
             terminal = await _next(session)
             assert terminal.epoch_disposition == "retire"
+            assert (terminal.outcome, terminal.text) == ("final", "closing tail")
             await asyncio.wait_for(closed.wait(), 1)
         finally:
             await asyncio.wait_for(session.close(), 1)
@@ -288,18 +299,23 @@ async def test_scoped_deepgram_real_sdk_audio_control_result_reuse_and_closure(
         assert parse_qs(urlsplit(path).query).get("keyterm") == expected_keyterms
         assert headers["Authorization"] == "Token synthetic-key"
         assert headers["x-deepgram-session-id"]
-    assert len(created_http_clients) == 1
+    assert len(tls_preparations) == 1
     assert not any(task.get_name().startswith("deepgram") for task in asyncio.all_tasks())
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", [300, 301, 302, 303, 307, 308, 401])
+@pytest.mark.parametrize(
+    "status, native_code",
+    [(code, None) for code in (300, 301, 302, 303, 307, 308, 401, 402, 429)]
+    + [(402, "ASR_PAYMENT_REQUIRED"), (403, "INSUFFICIENT_PERMISSIONS")],
+)
 async def test_deepgram_rejects_redirect_or_auth_before_second_contact_and_closes(
     certificates,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    created_http_clients,
+    tls_preparations,
     status,
+    native_code,
 ) -> None:
     from deepgram.core.api_error import ApiError
 
@@ -321,7 +337,13 @@ async def test_deepgram_rejects_redirect_or_auth_before_second_contact_and_close
 
         def reject(connection, request):
             origins.append(connection)
-            response = connection.respond(status, "rejected")
+            response = connection.respond(
+                status,
+                json.dumps(
+                    {"err_code": native_code or "unknown-origin", "err_msg": "private-body"}
+                ),
+            )
+            response.headers["dg-error"] = "private-provider-header"
             response.headers["Location"] = destination_url
             return response
 
@@ -333,17 +355,24 @@ async def test_deepgram_rejects_redirect_or_auth_before_second_contact_and_close
             process_request=reject,
         ) as server:
             url = f"wss://localhost:{server.sockets[0].getsockname()[1]}"
-            local_sdk_client(monkeypatch, url)
+            local_listen_endpoint(monkeypatch, url)
             backend = DeepgramRealtimeSTTBackend(api_key="private-api-key", language="en")
             with pytest.raises(ApiError) as caught:
                 await asyncio.wait_for(backend.open_session(), 2)
             assert caught.value.status_code == status
             assert isinstance(caught.value.__cause__, InvalidStatus)
-            assert caught.value.body == (
-                "Websocket initialized with invalid credentials."
-                if status == 401
-                else "Unexpected error when initializing websocket connection."
-            )
+            assert caught.value.headers is None
+            if native_code is not None:
+                assert caught.value.body == {"err_code": native_code}
+            else:
+                assert caught.value.body == (
+                    "Websocket initialized with invalid credentials."
+                    if status == 401
+                    else "Unexpected error when initializing websocket connection."
+                )
+            assert "private-api-key" not in str(caught.value)
+            assert "private-body" not in str(caught.value)
+            assert "private-provider-header" not in str(caught.value)
             assert len(origins) == 1
             await asyncio.wait_for(origins[0].wait_closed(), 1)
             assert not destination_contacts
@@ -354,11 +383,16 @@ async def test_deepgram_rejects_redirect_or_auth_before_second_contact_and_close
                 channel="self",
             )
             assert report.diagnostics.fields["transport"] == "wss"
+            if status == 402:
+                assert report.diagnostics.category == ("quota" if native_code else "unknown")
+                assert classify_deepgram_error(caught.value) == (
+                    "quota" if native_code else "transient"
+                )
             rendered = format_error_report_for_log(report, sink="persisted_logs")
             for private in ("private-api-key", destination_url, url, str(root)):
                 assert private not in rendered + caplog.text
             assert all(record.exc_info is None for record in caplog.records)
-    assert len(created_http_clients) == 1
+    assert len(tls_preparations) == 1
     assert not any(task.get_name().startswith("deepgram") for task in asyncio.all_tasks())
 
 
@@ -386,11 +420,6 @@ async def test_scoped_deepgram_missing_open_preserves_timeout_or_cancellation_an
             closed.set()
 
     monkeypatch.setattr("puripuly_heart.providers.stt.sdk_network.deepgram_listen_connect", connect)
-    monkeypatch.setattr(
-        network_clients,
-        "external_async_client",
-        lambda **kwargs: httpx.AsyncClient(trust_env=False),
-    )
     backend = DeepgramRealtimeSTTBackend(
         api_key="synthetic-key",
         language="en",
@@ -423,7 +452,7 @@ async def test_scoped_deepgram_missing_open_preserves_timeout_or_cancellation_an
 async def test_scoped_deepgram_pending_tls_cancellation_keeps_event_loop_responsive(
     certificates,
     monkeypatch: pytest.MonkeyPatch,
-    created_http_clients,
+    tls_preparations,
 ) -> None:
     root, _, _ = certificates
     monkeypatch.setenv("SSL_CERT_FILE", str(root))
@@ -457,7 +486,7 @@ async def test_scoped_deepgram_pending_tls_cancellation_keeps_event_loop_respons
         heartbeat = None
         opening = None
         try:
-            local_sdk_client(monkeypatch, f"wss://127.0.0.1:{listener.getsockname()[1]}")
+            local_listen_endpoint(monkeypatch, f"wss://127.0.0.1:{listener.getsockname()[1]}")
             backend = DeepgramRealtimeSTTBackend(
                 api_key="synthetic-key",
                 language="en",
@@ -489,7 +518,7 @@ async def test_scoped_deepgram_pending_tls_cancellation_keeps_event_loop_respons
                 await asyncio.wait_for(opening, 3)
             assert not release_time
             assert not server_errors
-            assert len(created_http_clients) == 1
+            assert len(tls_preparations) == 1
             assert not any(task.get_name().startswith("deepgram") for task in asyncio.all_tasks())
         finally:
             release.set()
@@ -510,7 +539,7 @@ async def test_scoped_deepgram_pending_tls_cancellation_keeps_event_loop_respons
 async def test_deepgram_real_tls_duplex_legacy_results_finalize_and_stop(
     certificates,
     monkeypatch: pytest.MonkeyPatch,
-    created_http_clients,
+    tls_preparations,
 ):
     root, _, contexts = certificates
     monkeypatch.setenv("SSL_CERT_FILE", str(root))
@@ -537,7 +566,7 @@ async def test_deepgram_real_tls_duplex_legacy_results_finalize_and_stop(
             closed.set()
 
     async with serve(handler, "::1", 0, ssl=contexts["valid"]) as server:
-        local_sdk_client(monkeypatch, f"wss://localhost:{server.sockets[0].getsockname()[1]}")
+        local_listen_endpoint(monkeypatch, f"wss://localhost:{server.sockets[0].getsockname()[1]}")
         session = await asyncio.wait_for(
             DeepgramRealtimeSTTBackend(api_key="synthetic-key", language="en").open_session(), 2
         )
@@ -566,7 +595,7 @@ async def test_deepgram_real_tls_duplex_legacy_results_finalize_and_stop(
                 collecting.cancel()
                 await asyncio.gather(collecting, return_exceptions=True)
             await session.close()
-    assert len(created_http_clients) == 1
+    assert len(tls_preparations) == 1
     assert not any(task.get_name().startswith("deepgram") for task in asyncio.all_tasks())
 
 
@@ -635,7 +664,7 @@ async def unanswered_deepgram_peer(context):
 async def test_deepgram_unanswered_close_terminates_real_transport_within_owner_budget(
     certificates,
     monkeypatch: pytest.MonkeyPatch,
-    created_http_clients,
+    tls_preparations,
     writer_blocked,
     cancel,
 ):
@@ -658,7 +687,7 @@ async def test_deepgram_unanswered_close_terminates_real_transport_within_owner_
         disconnected,
         media,
     ):
-        local_sdk_client(monkeypatch, f"wss://localhost:{port}")
+        local_listen_endpoint(monkeypatch, f"wss://localhost:{port}")
         session = await asyncio.wait_for(
             DeepgramRealtimeSTTBackend(api_key="synthetic-key", language="en").open_session(), 2
         )
@@ -706,7 +735,7 @@ async def test_deepgram_unanswered_close_terminates_real_transport_within_owner_
             assert protocol.transport.is_closing()
             assert protocol.connection_lost_waiter.done()
             assert websocket_keepalive_task.done()
-            assert all(client.is_closed for client in created_http_clients)
+            assert len(tls_preparations) == 1
             if not cancel:
                 assert session.cleanup_diagnostics is not None
                 assert session.cleanup_diagnostics.fields["cleanup_confirmed"] is True
@@ -729,9 +758,6 @@ async def test_deepgram_unanswered_close_terminates_real_transport_within_owner_
                         "peer_disconnected": disconnected.is_set(),
                         "protocol": protocol.state.name,
                         "websocket_keepalive_done": websocket_keepalive_task.done(),
-                        "http_clients_closed": all(
-                            client.is_closed for client in created_http_clients
-                        ),
                     }
                 )
             )
@@ -742,3 +768,36 @@ async def test_deepgram_unanswered_close_terminates_real_transport_within_owner_
             await session.close()
             if writes:
                 await asyncio.gather(*writes, return_exceptions=True)
+
+
+async def test_deepgram_prejoin_interrupt_reaches_socket_while_write_pending(
+    certificates, monkeypatch
+):
+    from deepgram.listen.v1.socket_client import AsyncV1SocketClient
+
+    root, _, contexts = certificates
+    monkeypatch.setenv("SSL_CERT_FILE", str(root))
+    write_started = asyncio.Event()
+
+    async def send_media(client, message):
+        write_started.set()
+        await client._websocket.wait_closed()
+        raise ConnectionError("transport released before write completed")
+
+    monkeypatch.setattr(AsyncV1SocketClient, "send_media", send_media)
+    async with unanswered_deepgram_peer(contexts["valid"]) as (port, _, disconnected, media):
+        local_listen_endpoint(monkeypatch, f"wss://localhost:{port}")
+        backend = DeepgramRealtimeSTTBackend(api_key="synthetic-key", language="en")
+        async with asyncio.timeout(2):
+            session = await backend.open_session()
+            write = asyncio.create_task(session._write_payload(b"blocked"))
+            try:
+                await write_started.wait()
+                assert not write.done()
+                session.interrupt_pending_writes()
+                await disconnected.wait()
+            finally:
+                await session.close()
+                result = (await asyncio.gather(write, return_exceptions=True))[0]
+            assert isinstance(result, (ConnectionError, RuntimeError))
+            assert media.empty()

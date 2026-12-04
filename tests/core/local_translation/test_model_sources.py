@@ -91,39 +91,28 @@ def payload(tmp_path):
     )
 
 
-def test_mirror_rejects_external_redirect_without_contacting_it(tmp_path):
-    requests = []
-
-    def respond(request):
-        requests.append(request)
-        assert "authorization" not in request.headers
-        return httpx.Response(
-            302, headers={"Location": "https://huggingface.co/file?secret=do-not-log"}
-        )
-
-    def factory(**kw):
-        return httpx.Client(transport=httpx.MockTransport(respond), **kw)
-
-    with pytest.raises(LocalSTTDownloadPortError) as error:
-        download_public_file(payload(tmp_path), on_progress=lambda _: None, client_factory=factory)
-    assert error.value.failure_code == "mirror_redirect_external"
-    assert len(requests) == 1
-    assert "do-not-log" not in str(error.value)
-
-
-def test_project_mirror_resumes_through_same_origin_redirect(tmp_path):
+@pytest.mark.parametrize(
+    "destination",
+    [
+        "https://cdn-lfs.hf-mirror.com/cached/a.gguf",
+        "https://us.aws.cdn.hf.co/xet-bridge-us/a.gguf",
+        "/cached/a.gguf",
+    ],
+)
+def test_mirror_resumes_through_https_redirects(tmp_path, destination):
     (tmp_path / "a.gguf.partial").write_bytes(b"aa")
     request_payload = payload(tmp_path)
-    request_payload["endpoint"] = "https://hf-mirror.net"
     requests = []
 
     def respond(request):
         requests.append(request)
         assert "authorization" not in request.headers
         assert request.headers["range"] == "bytes=2-"
-        if request.url.path == "/repo/model/resolve/pin/a.gguf":
-            return httpx.Response(302, headers={"Location": "/cached/a.gguf"})
-        assert request.url.path == "/cached/a.gguf"
+        if (
+            request.url.host == "hf-mirror.com"
+            and request.url.path == "/repo/model/resolve/pin/a.gguf"
+        ):
+            return httpx.Response(302, headers={"Location": destination})
         return httpx.Response(206, headers={"content-range": "bytes 2-3/4"}, content=b"aa")
 
     def factory(**kwargs):
@@ -137,24 +126,34 @@ def test_project_mirror_resumes_through_same_origin_redirect(tmp_path):
     assert not (tmp_path / "a.gguf.partial").exists()
 
 
-@pytest.mark.parametrize("destination", ["https://hf-mirror.com/file", "http://hf-mirror.net/file"])
-def test_project_mirror_rejects_cross_mirror_or_insecure_redirect(tmp_path, destination):
-    request_payload = payload(tmp_path)
-    request_payload["endpoint"] = "https://hf-mirror.net"
+@pytest.mark.parametrize(
+    "destination",
+    ["http://hf-mirror.com/file?secret=do-not-log", "http://cdn-lfs.hf-mirror.com/file"],
+)
+def test_mirror_rejects_insecure_redirect_without_contacting_it(tmp_path, destination):
     requests = []
 
     def respond(request):
         requests.append(request)
+        assert "authorization" not in request.headers
         return httpx.Response(302, headers={"Location": destination})
 
     def factory(**kwargs):
         return httpx.Client(transport=httpx.MockTransport(respond), **kwargs)
 
     with pytest.raises(LocalSTTDownloadPortError) as error:
-        download_public_file(request_payload, on_progress=lambda _: None, client_factory=factory)
+        download_public_file(payload(tmp_path), on_progress=lambda _: None, client_factory=factory)
     assert error.value.failure_code == "mirror_redirect_external"
     assert len(requests) == 1
+    assert "do-not-log" not in str(error.value)
     assert not (tmp_path / "a.gguf").exists()
+
+
+def test_mirror_rejects_unsupported_legacy_endpoint(tmp_path):
+    request_payload = payload(tmp_path)
+    request_payload["endpoint"] = "https://hf-mirror.net"
+    with pytest.raises(ValueError, match="Unsupported mirror"):
+        download_public_file(request_payload, on_progress=lambda _: None)
 
 
 @pytest.mark.parametrize(
@@ -357,7 +356,7 @@ async def test_local_import_uses_selected_models_current_manifest(tmp_path, spec
 
 @pytest.mark.parametrize(
     "source,endpoint",
-    [("huggingface", None), ("hf_mirror", "https://hf-mirror.net")],
+    [("huggingface", None), ("hf_mirror", "https://hf-mirror.com")],
 )
 async def test_explicit_gemma_source_preserves_endpoint_and_never_falls_back(
     tmp_path, monkeypatch, source, endpoint

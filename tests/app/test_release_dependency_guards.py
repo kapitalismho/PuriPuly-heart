@@ -20,7 +20,7 @@ from puripuly_heart.core.overlay.openvr_vendor import (
 )
 from tests.helpers.paths import REPO_ROOT as ROOT
 
-PINNED_SOXR_SPECIFIER = "soxr==1.1.0"
+PINNED_SOXR_SPECIFIER = "soxr==1.2.0"
 SOXR_LICENSE_TEXT_RELATIVE_PATH = "src/puripuly_heart/data/licenses/COPYING.LGPL-2.1.txt"
 OPENVR_VENDOR_DLL_RELATIVE_PATH = "third_party/openvr/win64/openvr_api.dll"
 OPENVR_VENDOR_SHA256_RELATIVE_PATH = "third_party/openvr/win64/openvr_api.dll.sha256"
@@ -123,7 +123,7 @@ def test_production_export_includes_locked_httpx_socks_transport(tmp_path: Path)
         text=True,
     )
     filtered = tmp_path / "native-requirements.txt"
-    filter_requirements(exported, filtered)
+    filter_requirements(exported, filtered, ROOT)
     requirements = {
         Requirement(line.split(" \\", 1)[0]).name: Requirement(line.split(" \\", 1)[0])
         for line in filtered.read_text(encoding="utf-8").splitlines()
@@ -153,7 +153,7 @@ def test_uv_lock_pins_soxr_version() -> None:
     )
 
     assert match is not None
-    assert match.group(1) == "1.1.0"
+    assert match.group(1) == PINNED_SOXR_SPECIFIER.removeprefix("soxr==")
 
 
 def test_uv_lock_includes_python_soxr_build_backend_packages() -> None:

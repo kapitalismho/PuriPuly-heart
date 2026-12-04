@@ -312,9 +312,7 @@ def test_settings_view_llm_modal_lists_logical_translation_models_once(
         "settings.translation_model.gpt_6_luna.description"
     )
     assert managed[TranslationModel.GPT_6_LUNA.value].description
-    deepseek_v4_flash = managed[TranslationModel.DEEPSEEK_V4_FLASH.value]
-    assert deepseek_v4_flash.section == t("settings.translation_model.section.others")
-    assert deepseek_v4_flash.description == ""
+    assert "deepseek_v4_flash" not in values
     deepseek_v4_flash_41 = managed[TranslationModel.DEEPSEEK_V4_FLASH_41.value]
     assert deepseek_v4_flash_41.section == t("settings.translation_model.section.recommended_cloud")
     assert deepseek_v4_flash_41.description == t(
@@ -364,23 +362,16 @@ def test_settings_view_llm_modal_lists_logical_translation_models_once(
         t("settings.translation_model.section.others"),
     ]
 
-    others_options = [
-        option
-        for option in options
-        if option.section == t("settings.translation_model.section.others")
-    ]
-    assert others_options[0] is deepseek_v4_flash
-    assert all(option.value != cloud_gemma.value for option in others_options)
 
-
-def test_combined_gemma_connection_modal_lists_managed_and_openrouter(
-    monkeypatch, settings_events
+@pytest.mark.parametrize(
+    "connection",
+    [TranslationConnection.OPENROUTER.value, TranslationConnection.OPENROUTER_KOREA.value],
+)
+def test_combined_gemma_connection_modal_lists_supported_connections(
+    monkeypatch, selection_locale, settings_events, connection
 ) -> None:
-    settings = _settings(
-        model="gemma4_26b_31b",
-        connection="openrouter",
-        history={"gemma4_26b_31b": "openrouter"},
-    )
+    model = TranslationModel.GEMMA4_26B_31B.value
+    settings = _settings(model=model, connection=connection, history={model: connection})
     view = _make_settings_view(monkeypatch)
     settings_events.load(view, settings, config_path=Path("settings.json"))
     attach_dummy_page(monkeypatch, view)
@@ -398,12 +389,24 @@ def test_combined_gemma_connection_modal_lists_managed_and_openrouter(
 
     view._on_translation_connection_click(None)
 
-    assert [option.value for option in captured["options"]] == [
+    options = captured["options"]
+    assert [option.value for option in options] == [
         TranslationConnection.MANAGED.value,
         TranslationConnection.OPENROUTER.value,
+        TranslationConnection.OPENROUTER_KOREA.value,
     ]
-    assert captured["current"] == TranslationConnection.OPENROUTER.value
-    assert all(option.description == "" for option in captured["options"])
+    assert [option.label for option in options] == [
+        t("settings.translation_connection.managed"),
+        t("settings.translation_connection.openrouter"),
+        t("settings.translation_connection.openrouter_korea"),
+    ]
+    assert captured["current"] == connection
+    assert captured["show_description"] is True
+    korea_description = t(
+        "settings.translation_connection.openrouter_korea.description", default=""
+    )
+    assert korea_description
+    assert [option.description for option in options] == ["", "", korea_description]
 
 
 def test_luna_connection_modal_describes_chatgpt_connection(monkeypatch, settings_events) -> None:
@@ -441,35 +444,9 @@ def test_luna_connection_modal_describes_chatgpt_connection(monkeypatch, setting
     assert descriptions[TranslationConnection.CHATGPT.value]
 
 
-@pytest.mark.parametrize(
-    ("model", "expected_connections"),
-    [
-        (
-            TranslationModel.DEEPSEEK_V4_FLASH,
-            [TranslationConnection.OPENROUTER],
-        ),
-        (
-            TranslationModel.DEEPSEEK_V4_FLASH_41,
-            [
-                TranslationConnection.MANAGED,
-                TranslationConnection.MANAGED_CHINA,
-                TranslationConnection.OPENROUTER,
-                TranslationConnection.OFFICIAL_BYOK,
-            ],
-        ),
-    ],
-)
-def test_deepseek_connection_modal_exposes_version_specific_choices(
-    monkeypatch,
-    model: TranslationModel,
-    expected_connections: list[TranslationConnection],
-    settings_events,
-) -> None:
-    connection = (
-        TranslationConnection.OPENROUTER
-        if model == TranslationModel.DEEPSEEK_V4_FLASH
-        else TranslationConnection.MANAGED
-    )
+def test_deepseek_41_connection_modal_exposes_all_routes(monkeypatch, settings_events) -> None:
+    model = TranslationModel.DEEPSEEK_V4_FLASH_41
+    connection = TranslationConnection.MANAGED
     settings = _settings(
         model=model.value,
         connection=connection.value,
@@ -491,7 +468,10 @@ def test_deepseek_connection_modal_exposes_version_specific_choices(
     view._on_translation_connection_click(None)
 
     assert [option.value for option in captured["options"]] == [
-        connection.value for connection in expected_connections
+        TranslationConnection.MANAGED.value,
+        TranslationConnection.MANAGED_CHINA.value,
+        TranslationConnection.OPENROUTER.value,
+        TranslationConnection.OFFICIAL_BYOK.value,
     ]
     assert captured["current"] == connection.value
 

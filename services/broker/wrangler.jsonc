@@ -2,6 +2,10 @@
   "name": "puripuly-heart-broker",
   "main": "src/index.ts",
   "compatibility_date": "2026-04-08",
+  "compatibility_flags": ["webcrypto_modern_algorithms"],
+  "placement": {
+    "mode": "smart"
+  },
   "d1_databases": [
     {
       "binding": "BROKER_DB",

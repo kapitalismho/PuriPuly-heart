@@ -42,6 +42,7 @@ from puripuly_heart.ui.overlay_peer_contract import (
 from puripuly_heart.ui.views.dashboard import DashboardView
 from puripuly_heart.ui.views.settings import SettingsView
 from tests.helpers.ui_application import compose_test_ui_application_boundary
+from tests.ui.test_motion import LoopPage, Mount
 
 
 def _make_process_warning_view(
@@ -300,14 +301,11 @@ def test_settings_modal_renders_process_section_before_device_and_hides_descript
     assert "hidden" not in left_labels + right_labels
 
 
-def test_settings_modal_multi_select_toggles_without_closing() -> None:
-    closed: list[bool] = []
+def test_settings_modal_multi_select_toggles_without_closing(monkeypatch) -> None:
+    page = LoopPage()
     changes: list[tuple[str, ...]] = []
     modal = SettingsModal(
-        page=SimpleNamespace(
-            pop_dialog=lambda: closed.append(True),
-            show_dialog=lambda *_a, **_k: None,
-        ),
+        page=page,
         title="Cloud Free Tier",
         options=[
             OptionItem(value="gemini_transcribe", label="Gemini 3.5 Transcribe"),
@@ -318,17 +316,29 @@ def test_settings_modal_multi_select_toggles_without_closing() -> None:
         multi_select=True,
         on_selection_change=lambda values: changes.append(values),
     )
-    modal._selected = {"gemini_transcribe"}
+    try:
+        modal.open(("gemini_transcribe",))
+        first, _, last = modal._option_list.controls
+        for card in (first, last):
+            Mount(monkeypatch, card, page)
 
-    modal._select("deepgram")
-    modal._select("gemini_transcribe")
-    modal._select("deepgram")
+        last.on_click(None)
+        assert changes == [("gemini_transcribe", "deepgram")]
+        assert last.scale == 0.96
+        page.drain(0.08)
+        assert last.scale == 1.02
+        page.drain(0.17)
+        assert last.scale == 1.0
+        assert modal._option_list.controls[-1] is last
 
-    assert closed == []
-    assert changes == [
-        ("gemini_transcribe", "deepgram"),
-        ("deepgram",),
-    ]
+        first.on_click(None)
+        last.on_click(None)
+        page.drain(0.16)
+        assert first.scale == last.scale == 1.0
+        assert changes == [("gemini_transcribe", "deepgram"), ("deepgram",)]
+        assert page.closed == []
+    finally:
+        page.loop.close()
 
 
 def test_settings_modal_renders_unsectioned_options_without_loading_section() -> None:

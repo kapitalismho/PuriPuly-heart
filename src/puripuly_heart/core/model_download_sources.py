@@ -4,7 +4,7 @@ from typing import Literal
 
 ModelDownloadSource = Literal["huggingface", "modelscope", "hf_mirror"]
 MODEL_DOWNLOAD_SOURCES: tuple[ModelDownloadSource, ...] = ("huggingface", "modelscope", "hf_mirror")
-HF_MIRROR_ENDPOINT = "https://hf-mirror.net"
+HF_MIRROR_ENDPOINT = "https://hf-mirror.com"
 _CHINESE_LOCALES = frozenset({"zh-cn", "zh-hk", "zh-hant-hk"})
 
 

@@ -12,7 +12,9 @@ LOCAL_ASR_MODEL_LABEL_KEYS = {
     "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu": (
         "local_stt.model.granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu"
     ),
-    "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu": "local_stt.model.gigaam-v3-e2e-ctc-q8-0-transcribe-cpu",
+    "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu": (
+        "local_stt.model.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu"
+    ),
     "fun-asr-nano-2512-q8-0-transcribe-cpu": "local_stt.model.fun-asr-nano-2512-q8-0-transcribe-cpu",
     "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu": (
         "local_stt.model.fun-asr-mlt-nano-2512-q8-0-transcribe-cpu"
@@ -83,6 +85,7 @@ MANAGED_GEMMA_NOTICE_TONES = {
 class CaptureNotice:
     text: str
     tone: str | None
+    identity: tuple[str, ...]
     action: GpuNoticeAction | None = None
 
 
@@ -103,12 +106,18 @@ def local_asr_capture_notice(
             if status == "downloading" and percent is not None
             else t(targeted_key, model=model)
         )
-        return CaptureNotice(text=text, tone=LOCAL_ASR_NOTICE_TONES.get(status))
+        return CaptureNotice(
+            text=text,
+            tone=LOCAL_ASR_NOTICE_TONES.get(status),
+            identity=(targeted_key, model_id or ""),
+        )
 
     notice_key = LOCAL_ASR_NOTICE_KEYS.get(status)
     if notice_key is None:
         return None
-    return CaptureNotice(text=t(notice_key), tone=LOCAL_ASR_NOTICE_TONES.get(status))
+    return CaptureNotice(
+        text=t(notice_key), tone=LOCAL_ASR_NOTICE_TONES.get(status), identity=(notice_key,)
+    )
 
 
 def gpu_capture_notice(notice: GpuDashboardNotice | None) -> CaptureNotice | None:
@@ -119,6 +128,7 @@ def gpu_capture_notice(notice: GpuDashboardNotice | None) -> CaptureNotice | Non
     return CaptureNotice(
         text=text,
         tone=GPU_NOTICE_TONES.get(notice.status, "info"),
+        identity=(key, notice.action or ""),
         action=notice.action,
     )
 
@@ -146,7 +156,7 @@ def managed_gemma_capture_notice(
     return CaptureNotice(
         text=text,
         tone=MANAGED_GEMMA_NOTICE_TONES[notice.status],
-        action=None,
+        identity=(key,),
     )
 
 

@@ -161,7 +161,6 @@ from puripuly_heart.app.wiring import (
     runtime_pipeline_inputs_from_vnext,
 )
 from puripuly_heart.app.wiring.wiring_agent_chat import (
-    AGENT_RELAY_URL,
     compose_agent_transport,
     compose_relay_token_owner,
 )
@@ -184,6 +183,7 @@ from puripuly_heart.app.wiring.wiring_composition import (
     create_vrchat_osc_presence_probe_owner,
     create_windows_desktop_work_area,
 )
+from puripuly_heart.app.wiring.wiring_installation_broker import agent_broker_url
 from puripuly_heart.app.wiring.wiring_local_asr_application import (
     LocalASRApplicationRuntime,
     compose_local_asr_application,
@@ -237,12 +237,14 @@ from puripuly_heart.config.provider_values import (
 )
 from puripuly_heart.config.resolved import OVERLAY_TARGET_STEAMVR
 from puripuly_heart.config.runtime_resolution import stt_supports_peer_auto_detection
+from puripuly_heart.config.service_endpoints import DEFAULT_PHOTO_RELAY_ENDPOINT
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationModel
 from puripuly_heart.core.chatgpt.session import ChatGptSession
 from puripuly_heart.core.clipboard.watcher import create_clipboard_watcher
 from puripuly_heart.core.clock import SystemClock
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry
+from puripuly_heart.core.installation_auth import InstallationAuth
 from puripuly_heart.core.lifecycle import (
     SHUTDOWN_PHASE_FREEZE_INGRESS,
     SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL,
@@ -401,6 +403,7 @@ def _copy_provider_prompt_apply_fields(
                 target.intent.stt,
                 provider=source.intent.stt.provider,
                 cloud_free_tier_providers=list(source.intent.stt.cloud_free_tier_providers),
+                custom=copy.deepcopy(source.intent.stt.custom),
                 elevenlabs_scribe=replace(
                     target.intent.stt.elevenlabs_scribe,
                     enable_speaker_diarization=(
@@ -1836,21 +1839,23 @@ def compose_application_runtime(
         ),
     )
 
-    relay_token_owner = compose_relay_token_owner(settings=settings, config_path=config_path)
+    installation_auth = InstallationAuth()
+    relay_token_owner = compose_relay_token_owner(
+        settings=settings, config_path=config_path, installation_auth=installation_auth
+    )
     photo_source = current_runtime_layout().host_kind == "source"
+    relay_override = os.environ.get("PURIPULY_AGENT_RELAY_URL")
     photo_provider = PhotoProviderAdapter(
         session=chatgpt_session,
         secret_store=create_settings_secret_store,
         token_owner=relay_token_owner,
         installation_id=relay_token_owner.installation_id,
-        broker_base_url=lambda: (
-            os.environ.get("PURIPULY_AGENT_BROKER_URL")
-            or settings.require_canonical().intent.translation.openrouter_broker_base_url
+        broker_base_url=lambda: agent_broker_url(settings.require_canonical()),
+        relay_endpoint=(
+            DEFAULT_PHOTO_RELAY_ENDPOINT
+            if relay_override is None
+            else relay_override.removesuffix("/respond") + "/photo"
         ),
-        relay_endpoint=os.environ.get("PURIPULY_AGENT_RELAY_URL", AGENT_RELAY_URL).removesuffix(
-            "/respond"
-        )
-        + "/photo",
         allow_loopback_http=photo_source,
         benchmark_route=os.environ.get("PURIPULY_PHOTO_BENCHMARK_ROUTE") if photo_source else None,
         selected_route=lambda: (
@@ -1909,9 +1914,13 @@ def compose_application_runtime(
             return
         await run_owned_thread_call(lambda: recycle_captured_photo(capture))
 
-    async def photo_status() -> PhotoStatusSnapshot:
+    async def photo_status(*, refresh: bool = True) -> PhotoStatusSnapshot:
         kind = photo_route_kind(await photo_provider.resolve_route())
-        allowance = await photo_provider.allowance()
+        if kind != "managed":
+            return PhotoStatusSnapshot(kind)
+        allowance = (
+            await photo_provider.allowance() if refresh else photo_provider.cached_allowance()
+        )
         if allowance is None:
             return PhotoStatusSnapshot(kind)
         return PhotoStatusSnapshot(kind, remaining=allowance[0], allowance=allowance[1])
@@ -1959,7 +1968,7 @@ def compose_application_runtime(
                     "deepseek": "deepseek",
                 }.get(provider)
             elif (
-                translation.connection == "openrouter"
+                translation.connection in {"openrouter", "openrouter_korea"}
                 and translation.openrouter_selected_source == "byok"
             ):
                 verification_provider = "openrouter"
@@ -2036,6 +2045,7 @@ def compose_application_runtime(
     managed_account = compose_managed_account(
         config_path=config_path,
         settings=settings,
+        installation_auth=installation_auth,
         provider_settings=require_provider_settings(),
         provider_runtime=provider_runtime.runtime,
         verifier=require_provider_verifier(),

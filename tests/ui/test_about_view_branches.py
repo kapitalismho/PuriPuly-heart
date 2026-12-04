@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import struct
 import types
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from puripuly_heart.ui import i18n as i18n_module
 from puripuly_heart.ui.views import about as about_module
 from puripuly_heart.ui.views.about import AboutView
 from tests.helpers.paths import SOURCE_ROOT
+from tests.ui.test_motion import LoopPage, Mount
 
 
 def _collect_click_handlers(control) -> list:
@@ -56,8 +58,9 @@ def test_about_view_uses_shared_card_wrapper_defaults(monkeypatch: pytest.Monkey
 
     view = AboutView()
 
-    default_cards = [*_row_cards(view.controls[0]), *_row_cards(view.controls[1])]
-    full_width_cards = [view.controls[2], view.controls[3]]
+    controls = view.content.controls
+    default_cards = [*_row_cards(controls[0]), *_row_cards(controls[1])]
+    full_width_cards = [controls[2], controls[3]]
 
     assert len(default_cards) == 4
     assert all(isinstance(card, SharedCardWrapper) for card in default_cards)
@@ -79,7 +82,7 @@ def test_about_view_link_actions_handle_missing_page_gracefully(
 
     view = AboutView()
     click_handlers = []
-    for control in view.controls:
+    for control in view.content.controls:
         click_handlers.extend(_collect_click_handlers(control))
 
     for handler in click_handlers:
@@ -90,6 +93,19 @@ def test_about_view_link_actions_handle_missing_page_gracefully(
     assert "https://github.com/misyaguziya/VRCT" in opened
     assert "https://github.com/naeruru/mimiuchi" in opened
     assert "https://github.com/febilly/Yakutan" in opened
+    assert "https://x.com/SUI32C" in opened
+    assert "https://www.nagikokoro.best/" in opened
+    assert "https://github.com/kascr" in opened
+    assert "https://vrchat.com/home/user/usr_250dc79b-edbe-4d1d-be71-c7f2cd207ea6" in opened
+    assert "https://discord.com/users/859837257917136918" in opened
+    assert "https://x.com/NUN1EL" in opened
+    assert "https://x.com/39eri_vr" in opened
+    assert "https://github.com/fzcfweasdferttgg-png" in opened
+    assert "https://vrchat.com/home/user/usr_7d77c22e-bc62-472f-acf3-33a3ab71ec57" in opened
+    assert "https://x.com/nunu2991" in opened
+    assert "https://www.instagram.com/moena1213?fqnt=MWNnMnJzemRsZ3o2MQ%3D%3D" in opened
+    assert "https://vrchat.com/home/user/usr_39788233-af01-47a4-92da-c5ee39b20e06" in opened
+    assert "https://github.com/KOZ39" in opened
 
 
 def test_about_view_special_thanks_names_render_from_i18n(
@@ -111,7 +127,7 @@ def test_about_view_special_thanks_names_render_from_i18n(
         "about.special_thanks.name.ephedrine": "localized:Ephedrine",
         "about.special_thanks.name.eri": "localized:~ eri ~",
         "about.special_thanks.name.tsuyu_shiro": "localized:梅雨Shiro",
-        "about.special_thanks.name.garanshiro": "localized:garanshiro",
+        "about.special_thanks.name.xxxxxshiro": "localized:xxxxxShiro",
         "about.special_thanks.name.koz39": "localized:KOZ39",
     }
 
@@ -124,7 +140,9 @@ def test_about_view_special_thanks_names_render_from_i18n(
     view = AboutView()
 
     rendered_names = [
-        value for value in _collect_text_values(view.controls[2]) if value.startswith("localized:")
+        value
+        for value in _collect_text_values(view.content.controls[2])
+        if value.startswith("localized:")
     ]
     assert rendered_names == list(localized_names.values())
 
@@ -145,7 +163,7 @@ def test_about_view_special_thanks_name_keys_exist_in_locale_bundles(locale: str
         "about.special_thanks.name.eri": "~ eri ~",
         "about.special_thanks.name.fzcfweasdferttgg_png": "fzcfweasdferttgg-png",
         "about.special_thanks.name.tsuyu_shiro": "梅雨Shiro",
-        "about.special_thanks.name.garanshiro": "garanshiro",
+        "about.special_thanks.name.xxxxxshiro": "xxxxxShiro",
         "about.special_thanks.name.koz39": "KOZ39",
     }
 
@@ -155,28 +173,89 @@ def test_about_view_special_thanks_name_keys_exist_in_locale_bundles(locale: str
         assert bundle.get(key) == expected_name
 
 
-def test_about_view_hover_handlers_and_locale_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_about_view_version_developer_and_inspired_motion_and_reset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(about_module, "_get_profile_image_path", lambda: "")
     monkeypatch.setattr(about_module, "_load_third_party_notices", lambda: "licenses")
     monkeypatch.setattr(AboutView, "update", lambda self: setattr(self, "_updated", True))
     view = AboutView()
 
-    text = types.SimpleNamespace(color=about_module.COLOR_ON_BACKGROUND, update=lambda: None)
-    evt = types.SimpleNamespace(control=types.SimpleNamespace(content=text), data="true")
-    view._on_name_hover(evt)
-    assert text.color == about_module.COLOR_PRIMARY
-    evt.data = "false"
-    view._on_link_hover(evt)
-    assert text.color == about_module.COLOR_ON_BACKGROUND
-    evt.data = "true"
-    view._on_version_hover(evt)
-    assert text.color == about_module.COLOR_PRIMARY
-    evt.data = "false"
-    view._on_link_hover(evt)
-    assert text.color == about_module.COLOR_ON_BACKGROUND
+    _, version_card = _row_cards(view.content.controls[0])
+    developer_card, inspired_card = _row_cards(view.content.controls[1])
+    version_label = version_card.content.content.controls[1].content
+    developer_row = developer_card.content.content.controls[1].content
+    developer_avatar = developer_row.controls[0]
+    developer_label = developer_row.controls[2]
+    inspired_links = inspired_card.content.content.controls[1].content.controls
 
-    view.apply_locale()
-    assert getattr(view, "_updated", False) is True
+    page = LoopPage()
+    try:
+        for control in (
+            version_card,
+            version_label,
+            developer_card,
+            developer_avatar,
+            developer_label,
+            inspired_card,
+            *inspired_links,
+            *(link.content for link in inspired_links),
+        ):
+            Mount(monkeypatch, control, page)
+
+        version_card.on_hover(types.SimpleNamespace(control=version_card, data="true"))
+        assert version_card.scale == 1.01
+        assert version_label.color == about_module.COLOR_PRIMARY
+        version_card.on_tap_down(types.SimpleNamespace(control=version_card))
+        assert version_card.scale == 0.97
+        page.drain(0.12)
+        assert version_card.scale == 1.01
+
+        developer_card.on_hover(types.SimpleNamespace(control=developer_card, data="true"))
+        assert developer_card.scale == 1.01
+        assert developer_avatar.scale == 1.03
+        assert developer_avatar.animate_scale == ft.Animation(200, ft.AnimationCurve.EASE_OUT_BACK)
+        assert developer_label.color == about_module.COLOR_PRIMARY
+        developer_card.on_tap_down(types.SimpleNamespace(control=developer_card))
+        assert developer_card.scale == 0.97
+        page.drain(0.12)
+        assert developer_card.scale == 1.01
+
+        inspired_card.on_hover(types.SimpleNamespace(control=inspired_card, data="true"))
+        assert inspired_card.scale == 1.01
+        link = inspired_links[0]
+        assert link.width == float("inf")
+        link.on_hover(types.SimpleNamespace(control=link, data="true"))
+        assert link.content.color == about_module.COLOR_PRIMARY
+        assert link.content.scale is None
+        link.on_tap_down(types.SimpleNamespace(control=link))
+        assert link.scale == 0.97
+
+        view.will_unmount()
+        page.drain(0.20)
+        assert version_card.scale == 1.0
+        assert version_label.color == about_module.COLOR_ON_BACKGROUND
+        assert developer_card.scale == 1.0
+        assert developer_avatar.scale == 1.0
+        assert developer_label.color == about_module.COLOR_ON_BACKGROUND
+        assert inspired_card.scale == 1.0
+        assert link.scale == 1.0
+        assert link.content.color == about_module.COLOR_ON_BACKGROUND
+
+        developer_card.on_hover(types.SimpleNamespace(control=developer_card, data="true"))
+        developer_card.on_tap_down(types.SimpleNamespace(control=developer_card))
+        inspired_card.on_hover(types.SimpleNamespace(control=inspired_card, data="true"))
+        link.on_hover(types.SimpleNamespace(control=link, data="true"))
+        view.apply_locale()
+        page.drain(0.20)
+        assert getattr(view, "_updated", False) is True
+        assert developer_card.scale == 1.0
+        assert developer_avatar.scale == 1.0
+        assert developer_label.color == about_module.COLOR_ON_BACKGROUND
+        assert inspired_card.scale == 1.0
+        assert link.content.color == about_module.COLOR_ON_BACKGROUND
+    finally:
+        page.loop.close()
 
 
 def _walk_controls(control) -> list:
@@ -192,7 +271,7 @@ def _walk_controls(control) -> list:
 def _special_thanks_grid_rows(view: AboutView) -> list:
     return [
         control
-        for control in _walk_controls(view.controls[2])
+        for control in _walk_controls(view.content.controls[2])
         if isinstance(control, ft.Row) and control.spacing == 24
     ]
 
@@ -212,7 +291,7 @@ def test_about_view_special_thanks_lays_out_people_three_per_row_in_one_card(
 
     view = AboutView()
 
-    section = view.controls[2]
+    section = view.content.controls[2]
     rows = _special_thanks_grid_rows(view)
     people = _special_thanks_people(view)
 
@@ -254,11 +333,34 @@ def test_about_view_special_thanks_person_highlights_name_and_opens_url_when_set
 
     for person in (linked, unlinked):
         name = person.data
-        name.update = lambda: None
+        avatar = person.content.controls[0]
+        person.update = lambda: None
         person.on_hover(types.SimpleNamespace(control=person, data="true"))
         assert name.color == about_module.COLOR_PRIMARY
+        assert avatar.scale == 1.08
         person.on_hover(types.SimpleNamespace(control=person, data="false"))
         assert name.color == about_module.COLOR_ON_BACKGROUND
+        assert avatar.scale == 1.0
+        assert avatar.animate_scale == ft.Animation(200, ft.AnimationCurve.EASE_OUT_BACK)
+
+
+def test_about_view_unmount_clears_special_thanks_hover_without_a_pointer_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(about_module, "_get_profile_image_path", lambda: "")
+    monkeypatch.setattr(about_module, "_load_third_party_notices", lambda: "licenses")
+    view = AboutView()
+    person = _special_thanks_people(view)[0]
+    avatar = person.content.controls[0]
+    person.update = lambda: None
+    person.on_hover(types.SimpleNamespace(control=person, data="true"))
+    assert person.data.color == about_module.COLOR_PRIMARY
+    assert avatar.scale == 1.08
+
+    view.will_unmount()
+
+    assert person.data.color == about_module.COLOR_ON_BACKGROUND
+    assert avatar.scale == 1.0
 
 
 def test_about_view_special_thanks_avatar_uses_bundled_image_or_initial(
@@ -295,6 +397,87 @@ def test_about_view_special_thanks_avatar_uses_bundled_image_or_initial(
     assert avatar_of(with_image).src == "C:/avatars/with.png"
     assert isinstance(avatar_of(without_image), ft.Text)
     assert avatar_of(without_image).value == "E"
+
+
+def test_about_view_special_thanks_bundled_entries_use_avatars_and_https_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(about_module, "_get_profile_image_path", lambda: "")
+    monkeypatch.setattr(about_module, "_load_third_party_notices", lambda: "licenses")
+    monkeypatch.setattr(about_module.webbrowser, "open", lambda url: opened.append(url))
+
+    expected_bundled = {
+        "SUI_32C": ("sui_32c.png", "https://x.com/SUI32C"),
+        "Nagikokoro": ("nagikokoro.png", "https://www.nagikokoro.best/"),
+        "motoka96": ("motoka96.png", None),
+        "_Ykol魚": ("ykol.png", None),
+        "kascr_": ("kascr.png", "https://github.com/kascr"),
+        "Just Monika V": ("just_monika_v.png", None),
+        "FLUVIA": (
+            "fluvia.png",
+            "https://vrchat.com/home/user/usr_250dc79b-edbe-4d1d-be71-c7f2cd207ea6",
+        ),
+        "Han โชเล่ย์": ("han_chole.png", None),
+        "EA_PE": ("ea_pe.png", "https://discord.com/users/859837257917136918"),
+        "Ephedrine": ("ephedrine.png", "https://x.com/NUN1EL"),
+        "~ eri ~": ("eri.png", "https://x.com/39eri_vr"),
+        "fzcfweasdferttgg-png": (
+            "fzcfweasdferttgg_png.png",
+            "https://github.com/fzcfweasdferttgg-png",
+        ),
+        "Welcius": (
+            "welcius.png",
+            "https://vrchat.com/home/user/usr_7d77c22e-bc62-472f-acf3-33a3ab71ec57",
+        ),
+        "nunu299": ("nunu299.png", "https://x.com/nunu2991"),
+        "梅雨Shiro": (
+            "tsuyu_shiro.png",
+            "https://www.instagram.com/moena1213?fqnt=MWNnMnJzemRsZ3o2MQ%3D%3D",
+        ),
+        "xxxxxShiro": (
+            "xxxxxshiro.png",
+            "https://vrchat.com/home/user/usr_39788233-af01-47a4-92da-c5ee39b20e06",
+        ),
+        "KOZ39": ("koz39.png", "https://github.com/KOZ39"),
+    }
+
+    view = AboutView()
+    people_by_name = {person.data.value: person for person in _special_thanks_people(view)}
+
+    for display_name, (image_file, expected_url) in expected_bundled.items():
+        person = people_by_name[display_name]
+        avatar = person.content.controls[0].content
+        assert isinstance(avatar, ft.Image)
+        assert Path(avatar.src) == SOURCE_ROOT / "data" / "pictures" / "special_thanks" / image_file
+        assert Path(avatar.src).is_file()
+
+        opened.clear()
+        handlers = _collect_click_handlers(person)
+        if expected_url is None:
+            assert handlers == []
+        else:
+            assert expected_url.startswith("https://")
+            assert len(handlers) == 1
+            handlers[0](None)
+            assert opened == [expected_url]
+
+
+def test_special_thanks_bundled_avatars_are_pngs_within_size_limit() -> None:
+    avatar_dir = SOURCE_ROOT / "data" / "pictures" / "special_thanks"
+    bundled = sorted(path for path in avatar_dir.iterdir() if path.is_file())
+    known_files = {entry.image_file for entry in about_module.SPECIAL_THANKS_ENTRIES}
+
+    assert bundled
+    for path in bundled:
+        assert path.suffix == ".png"
+        assert path.name in known_files
+        header = path.read_bytes()[:24]
+        assert header[:8] == b"\x89PNG\r\n\x1a\n"
+        assert header[12:16] == b"IHDR"
+        width, height = struct.unpack(">II", header[16:24])
+        assert 0 < width <= 256
+        assert 0 < height <= 256
 
 
 def test_special_thanks_image_path_requires_a_bundled_file(

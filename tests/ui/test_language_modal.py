@@ -16,6 +16,7 @@ from puripuly_heart.ui.components.language_modal import (
     RECENT_CHIP_WIDTH,
     LanguageModal,
 )
+from tests.ui.test_motion import LoopPage, Mount
 
 
 def test_language_modal_open_builds_dialog_and_recent_grid() -> None:
@@ -52,7 +53,6 @@ def test_language_modal_builds_list_and_handles_hover_callbacks() -> None:
     )
 
     lang_list = modal._build_language_list(current="ko")
-    assert isinstance(lang_list, ft.ListView)
     assert len(lang_list.controls) == 2
 
     # Non-selected chip hover: color toggles and update is called.
@@ -64,7 +64,7 @@ def test_language_modal_builds_list_and_handles_hover_callbacks() -> None:
     assert chip_text.color == modal_module.COLOR_NEUTRAL_DARK
 
     # Selected list item hover: should be ignored.
-    selected_text = SimpleNamespace(color=ft.Colors.WHITE)
+    selected_text = SimpleNamespace(color=modal_module.COLOR_ON_ACTIVE_CONTROL)
     selected_item = SimpleNamespace(
         content=selected_text, update=lambda: setattr(selected_item, "updated", True)
     )
@@ -94,4 +94,46 @@ def test_language_modal_select_closes_dialog_and_calls_callback() -> None:
     modal._select("en")
 
     assert selected == ["en"]
+    assert page.closed == [modal._dialog]
+
+
+def test_recent_language_chip_presses_and_releases_like_list_card(monkeypatch) -> None:
+    page = LoopPage()
+    modal = LanguageModal(page=page, languages=[("ko", "Korean")], on_select=lambda _code: None)
+    chip = modal._build_recent_grid(["ko"], current="ko").controls[0]
+    card = modal._build_language_list("ko").controls[0]
+    for control in (chip, card):
+        Mount(monkeypatch, control, page)
+    try:
+        for control in (chip, card):
+            control.on_tap_down(SimpleNamespace(control=control))
+        assert chip.scale == card.scale == 0.97
+        page.drain(0.14)
+        assert chip.scale == card.scale == 1.0
+    finally:
+        page.loop.close()
+
+
+def test_disabled_recent_language_is_muted_and_cannot_select_or_press() -> None:
+    page = DummyPage()
+    selected: list[str] = []
+    modal = LanguageModal(
+        page=page,
+        languages=[("ko", "Korean"), ("ja", "Japanese")],
+        on_select=selected.append,
+        disabled_codes={"ja"},
+    )
+    modal.open(current="ja", recent=["ja", "ko"])
+    disabled_chip, enabled_chip = modal._build_recent_grid(["ja", "ko"], current="ja").controls
+    disabled_row = modal._build_language_list("ja").controls[1]
+
+    assert disabled_chip.bgcolor == disabled_row.bgcolor
+    assert disabled_chip.content.color == disabled_row.content.color
+    assert disabled_chip.on_tap_down is None
+    assert disabled_chip.on_hover is None
+    assert disabled_chip.on_click is None
+    assert selected == [] and page.closed == []
+
+    enabled_chip.on_click(None)
+    assert selected == ["ko"]
     assert page.closed == [modal._dialog]

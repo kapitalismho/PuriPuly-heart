@@ -9,7 +9,7 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from puripuly_heart.app.language_selection import LanguageSelectionChange
@@ -88,6 +88,10 @@ from puripuly_heart.core.orchestrator.self_translation_channel import TextSubmis
 from puripuly_heart.core.runtime.github_star_prompt import GithubStarPromptRuntime
 from puripuly_heart.core.runtime.oauth import OAuthRuntime
 from puripuly_heart.core.updater import check_for_update
+
+if TYPE_CHECKING:
+    from puripuly_heart.app.services.application_control import ApplicationControlOwner
+
 
 UI_APPLICATION_USER_INTENT_METHODS = frozenset(
     {
@@ -250,15 +254,9 @@ def _guard_application_intent(method: Callable[..., Any]) -> Callable[..., Any]:
                     )
             if toggle_intent is not None:
                 return await control.run_runtime_toggle(toggle_intent, apply)
-            if (
-                method.__name__ not in _ORDERED_INTENTS
-                or control is None
-                or control.lock_owned_by_current_task()
-            ):
+            if control is None or method.__name__ not in _ORDERED_INTENTS:
                 return await apply()
-            async with control._resource_lock:
-                async with control._lock:
-                    return await apply()
+            return await control.run_ordered_ui_mutation(apply)
 
         @functools.wraps(method)
         async def invoke_async(self, *args: Any, **kwargs: Any) -> Any:
@@ -307,7 +305,7 @@ class UiApplicationBoundary:
         settings_secrets: SettingsSecretsPort,
         osc_state_publisher: Callable[[], object] | None = None,
         output_status_provider: Callable[[], dict[str, dict[str, object]]] | None = None,
-        photo_status_provider: Callable[[], Awaitable[PhotoStatusSnapshot]] | None = None,
+        photo_status_provider: Callable[..., Awaitable[PhotoStatusSnapshot]] | None = None,
         http_extension_registry: object | None = None,
         scene_observation_provider: Callable[[], dict[str, object] | None] | None = None,
         runtime_control_authority: Callable[[str, asyncio.Task | None], bool | None] | None = None,
@@ -351,7 +349,7 @@ class UiApplicationBoundary:
             *compose_application_runtime_shutdown_callbacks(runtime_shutdown),
         )
         self._application_lifecycle: ApplicationShutdownCoordinator | None = None
-        self._control: ApplicationControl | None = None
+        self._control: ApplicationControlOwner | None = None
         self._agent_chat: AgentChatPort | None = None
         self._presentation_close: Callable[[], Awaitable[None]] | None = None
 
@@ -400,7 +398,7 @@ class UiApplicationBoundary:
             raise RuntimeError("application control is not composed")
         return self._control
 
-    def attach_control(self, control: ApplicationControl) -> None:
+    def attach_control(self, control: ApplicationControlOwner) -> None:
         self._control = control
 
     def agent_chat(self) -> AgentChatPort | None:
@@ -446,10 +444,10 @@ class UiApplicationBoundary:
     def effective_osc_ports(self) -> tuple[int | None, int | None]:
         return self._runtime_shutdown.effective_osc_ports()
 
-    async def photo_status(self) -> PhotoStatusSnapshot:
+    async def photo_status(self, *, refresh: bool = True) -> PhotoStatusSnapshot:
         if self._photo_status_provider is None:
             return PhotoStatusSnapshot(None)
-        return await self._photo_status_provider()
+        return await self._photo_status_provider(refresh=refresh)
 
     def output_status(self) -> dict[str, dict[str, object]]:
         if self._output_status_provider is None:
@@ -1032,15 +1030,15 @@ class UiApplicationBoundary:
     def cancel_chatgpt_sign_in(self) -> None:
         self._provider.cancel_chatgpt_sign_in()
 
-    def chatgpt_sign_in_required(self) -> bool:
-        return bool(self._provider.chatgpt_sign_in_required())
+    def chatgpt_sign_in_required(self, *, snapshot: ChatGptAccountSnapshot | None = None) -> bool:
+        return bool(self._provider.chatgpt_sign_in_required(snapshot=snapshot))
 
     async def select_chatgpt_translation(self) -> object:
         from dataclasses import replace
 
         from puripuly_heart.app.ports.settings_view import TranslationSelectionEdit
         from puripuly_heart.app.services.settings.settings_application import (
-            settings_view_surface_snapshots,
+            translation_selection_snapshot,
         )
         from puripuly_heart.config.translation_values import (
             TranslationConnection,
@@ -1050,7 +1048,7 @@ class UiApplicationBoundary:
         settings = self.compatibility_settings()
         if settings is None:
             return None
-        selection = settings_view_surface_snapshots(settings)[0].translation
+        selection = translation_selection_snapshot(settings)
         model = TranslationModel.GPT_6_LUNA
         connection = TranslationConnection.CHATGPT
         if selection.model == model and selection.connection == connection:

@@ -96,7 +96,7 @@ pub(crate) struct ImagePipeline {
     source_key: Option<(String, String)>,
     attempt: u64,
     working: Option<Arc<WorkingPhoto>>,
-    processor: Option<MaskProcessor>,
+    processor: Option<Result<MaskProcessor, &'static str>>,
     candidates: HashSet<u64>,
     prepared: HashMap<u64, PendingRegion>,
     completed: HashSet<u64>,
@@ -372,6 +372,9 @@ impl ImagePipeline {
                 }) {
                     return Ok(());
                 }
+                if preparation.source.is_none() && self.processor.is_none() && is_current() {
+                    self.processor = Some(self.load_mask_processor());
+                }
             }
             if let (Some(_), Some(lines)) = (&preparation.source, preparation.source_line_count) {
                 if !self.prepared.contains_key(&preparation.block_id) {
@@ -439,6 +442,18 @@ impl ImagePipeline {
         }
     }
 
+    fn load_mask_processor(&self) -> Result<MaskProcessor, &'static str> {
+        let model = self
+            .config
+            .model_path()
+            .map_err(|_| "mask_model_unavailable")?;
+        if !model.is_file() {
+            return Err("mask_model_missing");
+        }
+        MaskProcessor::new(&model, self.config.runtime_path.as_deref())
+            .map_err(|_| "mask_runtime_unavailable")
+    }
+
     fn prepare_region(
         &mut self,
         working: &WorkingPhoto,
@@ -446,22 +461,18 @@ impl ImagePipeline {
         lines: u32,
     ) -> Result<PreparedRegion, &'static str> {
         if self.processor.is_none() {
-            let model = self
-                .config
-                .model_path()
-                .map_err(|_| "mask_model_unavailable")?;
-            if !model.is_file() {
-                self.failed = true;
-                return Err("mask_model_missing");
-            }
-            self.processor = Some(
-                MaskProcessor::new(&model, self.config.runtime_path.as_deref())
-                    .map_err(|_| "mask_runtime_unavailable")?,
-            );
+            self.processor = Some(self.load_mask_processor());
         }
-        self.processor
-            .as_mut()
-            .unwrap()
+        let processor = match self.processor.as_mut().unwrap() {
+            Ok(processor) => processor,
+            Err(code) => {
+                if *code == "mask_model_missing" {
+                    self.failed = true;
+                }
+                return Err(*code);
+            }
+        };
+        processor
             .prepare(
                 working,
                 mapped_rect(bbox, working),

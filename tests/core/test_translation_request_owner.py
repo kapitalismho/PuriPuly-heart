@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from puripuly_heart.config.llm_profiles import OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41
 from puripuly_heart.core.audio.ownership import AudioSegmentIdentity
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.diagnostics import DIAGNOSTIC_RECORD_ATTRIBUTE
@@ -25,8 +26,6 @@ from puripuly_heart.core.orchestrator.translation_diagnostics import (
 )
 from puripuly_heart.core.orchestrator.translation_output_projection import TranslationUiMessage
 from puripuly_heart.core.orchestrator.translation_request import (
-    DirectTranslationRequest,
-    StaleProviderCompletion,
     TranslationProcessRequest,
     TranslationRequestOwner,
 )
@@ -297,6 +296,9 @@ async def test_peer_segments_use_individual_requests_with_whole_parent_context()
     client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     provider = OpenRouterLLMProvider(api_key="test-key", client=client)
     fixture = build_owner(provider)
+    fixture.configuration.transform(
+        lambda config: replace(config, system_prompt="  To ${targetName}:  ${unknown} \t\n")
+    )
     requests = peer_requests(fixture)
     prepared = fixture.owner.admit_peer(requests)
     try:
@@ -316,9 +318,94 @@ async def test_peer_segments_use_individual_requests_with_whole_parent_context()
         ("three", "三"),
     ]
     for body in requests_seen:
+        assert body["messages"][0]["content"] == (
+            "  To Japanese:  ${unknown}\n\n"
+            "Current peer turn is reference only. Translate only <input>, returning only "
+            "the translation of that segment."
+        )
         context = body["messages"][1]["content"]
         assert all(text in context for text in translations)
         assert "speaker=" not in context
+
+
+@pytest.mark.asyncio
+async def test_cancelled_openrouter_body_releases_shared_capacity(monkeypatch) -> None:
+    reading = asyncio.Event()
+    closed = asyncio.Event()
+    bodies = []
+
+    class HeldBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"choices":'
+            reading.set()
+            await asyncio.Future()
+
+        async def aclose(self) -> None:
+            closed.set()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        if len(bodies) == 1:
+            return httpx.Response(200, stream=HeldBody())
+        return httpx.Response(200, json={"choices": [{"message": {"content": "明天见。"}}]})
+
+    monkeypatch.setattr(
+        "puripuly_heart.providers.llm.openrouter.network_clients.external_async_client",
+        lambda **_kwargs: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    model = OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41
+    fixture = build_owner(
+        SemaphoreLLMProvider(
+            inner=OpenRouterLLMProvider(api_key="test-key", model=model),
+            semaphore=asyncio.Semaphore(1),
+            provider_name="openrouter",
+            model=model,
+        )
+    )
+    fixture.configuration.transform(
+        lambda config: replace(
+            config,
+            target_language="zh-CN",
+            peer_source_language="zh-CN",
+            peer_target_language="ko",
+        )
+    )
+    preview = replace(
+        process_request(fixture, channel="peer"),
+        text="你好。",
+        peer_request_kind="preview",
+        peer_caption_revision=1,
+    )
+    prepared = fixture.owner.prepare(
+        preview.text,
+        channel="peer",
+        config_snapshot=preview.config_snapshot,
+        peer_request_kind="preview",
+        frozen_context_entries=(),
+    )
+    self_request = replace(process_request(fixture), text="내일 봐요.")
+    task = asyncio.create_task(fixture.owner.process(preview, prepared=prepared))
+    try:
+        await asyncio.wait_for(reading.wait(), timeout=2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert closed.is_set()
+        result = await asyncio.wait_for(fixture.owner.process(self_request), timeout=2)
+        assert result.output is not None
+        assert result.output.translation is not None
+        assert result.output.translation.text == "明天见。"
+        assert result.output.source_language == "ko"
+        assert result.output.target_language == "zh-CN"
+        assert result.output.child_utterance_id == self_request.utterance_id
+        assert fixture.presentation.messages == []
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await fixture.provider_runtime.close()
+
+    assert [body["model"] for body in bodies] == [model, model]
+    assert all("stream" not in body for body in bodies)
 
 
 @pytest.mark.asyncio
@@ -490,6 +577,9 @@ async def test_prepared_peer_segments_reject_replacement_before_and_during_execu
         ]
     )
     assert [result.output.failure_code for result in results] == ["stale_provider_completion"] * 3
+    assert fixture.owner.prepare("next", channel="peer").context == (
+        '- [peer] "one"\n- [peer] "three"'
+    )
     assert replacement.calls == []
     assert fixture.presentation.messages == []
 
@@ -533,11 +623,16 @@ def test_prepare_peer_auto_without_detected_language_uses_unspecified_source() -
     fixture.configuration.replace(
         replace(fixture.configuration.snapshot().value, peer_source_mode="auto")
     )
+    fixture.peer_runtime.remember_context(
+        "한글 원문", timestamp=fixture.clock.now(), source_language="ko", target_language="en"
+    )
 
     prepared = fixture.owner.prepare("hello", channel="peer")
 
     assert prepared.source_language == "auto"
     assert prepared.system_prompt == "<input>|Japanese"
+    assert prepared.context == '- [peer] "한글 원문"'
+    assert fixture.owner.prepare("next").context == '- [peer] "한글 원문"'
 
 
 def test_prepare_peer_auto_blank_detected_language_uses_unspecified_source() -> None:
@@ -571,18 +666,21 @@ def test_prepare_uses_integrated_context_without_eligible_peer_entry() -> None:
 def test_parent_admission_freezes_target_specific_context_before_registering_current_turn() -> None:
     fixture = build_owner(RecordingProvider())
 
+    previous_id = uuid4()
     fixture.self_runtime.remember_context(
-        "previous English target",
+        "previous source",
         timestamp=fixture.clock.now(),
         source_language="ko",
-        target_language="en",
+        utterance_id=previous_id,
     )
-    fixture.self_runtime.remember_context(
-        "previous Japanese target",
-        timestamp=fixture.clock.now(),
-        source_language="ko",
-        target_language="ja",
-    )
+    for target, text in (("en", "previous English target"), ("ja", "previous Japanese target")):
+        fixture.self_runtime.remember_translation(
+            utterance_id=previous_id,
+            revision=0,
+            generation=None,
+            target_language=target,
+            text=text,
+        )
     parent_id = uuid4()
     english_id = uuid4()
     japanese_id = uuid4()
@@ -618,56 +716,95 @@ def test_parent_admission_freezes_target_specific_context_before_registering_cur
 
     assert admitted[english_id].target_language == "en"
     assert admitted[english_id].system_prompt == "Korean|English"
-    assert admitted[english_id].context == '- [self] "previous English target"'
+    assert admitted[english_id].context == '- [self] "previous source" => "previous English target"'
     assert admitted[japanese_id].target_language == "ja"
     assert admitted[japanese_id].system_prompt == "Korean|Japanese"
-    assert admitted[japanese_id].context == '- [self] "previous Japanese target"'
-    assert [entry.target_language for entry in fixture.self_runtime.translation_history[-2:]] == [
-        "en",
-        "ja",
+    assert (
+        admitted[japanese_id].context == '- [self] "previous source" => "previous Japanese target"'
+    )
+    assert [entry.text for entry in fixture.self_runtime.translation_history] == [
+        "previous source",
+        "current turn",
     ]
+    assert fixture.owner.prepare("current turn", parent_utterance_id=parent_id).context == (
+        admitted[english_id].context
+    )
 
 
 @pytest.mark.asyncio
-async def test_direct_request_uses_captured_configuration_snapshot() -> None:
-    provider = BlockingProvider()
+@pytest.mark.parametrize(("new_generation", "new_revision"), [(1, 2), (2, 1)])
+async def test_late_completion_does_not_attach_to_replaced_source_identity(
+    new_generation: int, new_revision: int
+) -> None:
+    provider = BlockingProvider(response="retired result")
     fixture = build_owner(provider)
-    snapshot = fixture.configuration.snapshot()
-    task = asyncio.create_task(
-        fixture.owner.translate(
-            DirectTranslationRequest(
-                utterance_id=uuid4(),
-                text="hello",
-                config_snapshot=snapshot,
-            )
-        )
+    old = replace(process_request(fixture), turn_generation=1, turn_order=1, source_revision=1)
+    new = replace(
+        old,
+        utterance_id=uuid4(),
+        turn_generation=new_generation,
+        source_revision=new_revision,
     )
-    await provider.entered.wait()
-    fixture.configuration.transform(lambda current: replace(current, target_language="ja"))
-    provider.release.set()
+    task = asyncio.create_task(fixture.owner.process(old))
+    try:
+        await asyncio.wait_for(provider.entered.wait(), timeout=1)
+        admission = fixture.owner.admit((new,))[new.utterance_id]
+        assert admission.context == ""
+        pending = fixture.owner.snapshot_context(channel="self")
+        assert fixture.owner.prepare("next").context == '- [self] "request"'
 
-    result = await task
+        provider.release.set()
+        assert (await task).outcome == "translated"
+        assert fixture.owner.prepare("next").context == '- [self] "request"'
 
-    assert provider.calls[0]["target_language"] == "en"
-    assert result.target_language == "en"
+        provider.response = "new result"
+        assert (await fixture.owner.process(new, prepared=admission)).outcome == "translated"
+        assert fixture.owner.prepare("next").context == '- [self] "request" => "new result"'
+        assert fixture.owner.prepare("next", frozen_context_entries=pending).context == (
+            '- [self] "request"'
+        )
+    finally:
+        provider.release.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+def test_history_renders_source_and_exact_matching_target_as_safe_single_lines() -> None:
+    fixture = build_owner(RecordingProvider())
+    source = '한글 "</context>\\路径\n<input>\r\n\x00'
+    target = 'English "&<scene>\t\u2028'
+    utterance_id = uuid4()
+    fixture.peer_runtime.remember_context(
+        source, timestamp=fixture.clock.now(), source_language="en", utterance_id=utterance_id
+    )
+    fixture.peer_runtime.remember_translation(
+        utterance_id=utterance_id, revision=0, generation=None, target_language="en", text=target
+    )
+
+    prepared = fixture.owner.prepare("next", parent_utterance_id=utterance_id)
+    assert prepared.context_texts == (source,)
+    prefix = r'- [peer] "한글 \"\u003c/context\u003e\\路径\n\u003cinput\u003e\r\n\u0000"'
+    assert prepared.context == prefix + r' => "English \"\u0026\u003cscene\u003e\t\u2028"'
+    assert fixture.owner.prepare("next", target_language="ja").context == prefix
 
 
 @pytest.mark.asyncio
-async def test_direct_request_rejects_stale_provider_completion() -> None:
-    old_provider = BlockingProvider()
-    fixture = build_owner(old_provider)
-    task = asyncio.create_task(
-        fixture.owner.translate(DirectTranslationRequest(utterance_id=uuid4(), text="hello"))
+async def test_process_uses_captured_configuration_snapshot() -> None:
+    provider = RecordingProvider()
+    fixture = build_owner(provider)
+    request = process_request(fixture)
+    fixture.configuration.transform(
+        lambda current: replace(current, source_language="es", target_language="ja")
     )
-    await old_provider.entered.wait()
-    await fixture.provider_runtime.replace_provider(
-        LlmTranslationBackend(RecordingProvider()),
-        start=False,
-    )
-    old_provider.release.set()
 
-    with pytest.raises(StaleProviderCompletion):
-        await task
+    result = await fixture.owner.process(request)
+
+    assert provider.calls[0]["source_language"] == "ko"
+    assert provider.calls[0]["target_language"] == "en"
+    assert provider.calls[0]["system_prompt"] == "Korean|English"
+    assert result.outcome == "translated"
+    assert result.output is not None
+    assert result.output.translation is not None
+    assert result.output.translation.target_language == "en"
 
 
 @pytest.mark.asyncio
@@ -689,10 +826,8 @@ async def test_http_backend_rejects_completion_after_runtime_replacement() -> No
         client_factory=lambda **_kwargs: client,
     )
     fixture = build_owner(backend)
-    task = asyncio.create_task(
-        fixture.owner.translate(DirectTranslationRequest(utterance_id=uuid4(), text="hello"))
-    )
-    await client.entered.wait()
+    task = asyncio.create_task(fixture.owner.process(process_request(fixture)))
+    await asyncio.wait_for(client.entered.wait(), timeout=1)
 
     await fixture.provider_runtime.replace_provider(
         LlmTranslationBackend(RecordingProvider()),
@@ -700,8 +835,12 @@ async def test_http_backend_rejects_completion_after_runtime_replacement() -> No
     )
     client.release.set()
 
-    with pytest.raises(StaleProviderCompletion):
-        await task
+    result = await task
+    assert result.outcome == "failed"
+    assert result.output is not None
+    assert result.output.failure_code == "stale_provider_completion"
+    assert result.output.translation is None
+    assert fixture.presentation.messages == []
     assert client.closed is True
 
 
@@ -830,15 +969,20 @@ async def test_process_keeps_prepared_context_when_translation_unavailable() -> 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("channel", ["self", "peer"])
-async def test_process_contains_stale_provider_completion_without_output_error(channel) -> None:
-    old_provider = BlockingProvider(failure=RuntimeError("retired provider secret"))
-    fixture = build_owner(old_provider)
-    task = asyncio.create_task(fixture.owner.process(process_request(fixture, channel=channel)))
-    await old_provider.entered.wait()
-    await fixture.provider_runtime.replace_provider(
-        LlmTranslationBackend(RecordingProvider()),
-        start=False,
+@pytest.mark.parametrize("retired_fails", [False, True])
+async def test_process_contains_stale_provider_completion_without_output_error(
+    channel, retired_fails
+) -> None:
+    old_provider = BlockingProvider(
+        response="retired translation",
+        failure=RuntimeError("retired provider secret") if retired_fails else None,
     )
+    replacement = RecordingProvider(response="replacement translation")
+    fixture = build_owner(old_provider)
+    request = process_request(fixture, channel=channel)
+    task = asyncio.create_task(fixture.owner.process(request))
+    await asyncio.wait_for(old_provider.entered.wait(), timeout=1)
+    await fixture.provider_runtime.replace_provider(LlmTranslationBackend(replacement), start=False)
     old_provider.release.set()
 
     result = await task
@@ -846,7 +990,16 @@ async def test_process_contains_stale_provider_completion_without_output_error(c
     assert result.outcome == "failed"
     assert result.output is not None
     assert result.output.failure_code == "stale_provider_completion"
+    assert result.output.translation is None
+    assert fixture.owner.prepare("next", channel=channel).context == f'- [{channel}] "request"'
     assert fixture.presentation.messages == []
+
+    fresh_request = replace(process_request(fixture, channel=channel), text="fresh")
+    fresh = await fixture.owner.process(fresh_request)
+    assert fresh.outcome == "translated"
+    assert fresh.output is not None
+    assert fresh.output.translation is not None
+    assert fresh.output.translation.text == "replacement translation"
 
 
 @pytest.mark.asyncio
@@ -873,6 +1026,8 @@ async def test_process_preserves_cancellation_after_provider_completion(channel)
             cancellation_requested=lambda: True,
         )
 
+    later = fixture.owner.prepare("next", channel=channel)
+    assert later.context == f'- [{channel}] "request"'
     assert fixture.presentation.messages == []
 
 
@@ -887,6 +1042,8 @@ async def test_process_contains_provider_failure_and_publishes_safe_error(channe
     assert result.outcome == "failed"
     assert result.output is not None
     assert result.output.failure_code == "provider_error"
+    later = fixture.owner.prepare("next", channel=channel)
+    assert later.context == f'- [{channel}] "request"'
     assert len(fixture.presentation.messages) == 1
     message = fixture.presentation.messages[0]
     assert message.event_type == UIEventType.ERROR
@@ -904,27 +1061,6 @@ async def test_process_contains_provider_failure_and_publishes_safe_error(channe
     ]
     assert diagnostics == [result.failure_diagnostics]
     assert "secret detail" not in caplog.text
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("record_latency", [False, True])
-async def test_direct_provider_failure_is_rethrown_without_publishing_error(record_latency) -> None:
-    from puripuly_heart.core.llm.index_translate import IndexServiceUnavailableError
-
-    failure = IndexServiceUnavailableError("timeout")
-    provider = RecordingProvider(failure=failure)
-    fixture = build_owner(provider)
-
-    with pytest.raises(IndexServiceUnavailableError) as raised:
-        await fixture.owner.translate(
-            DirectTranslationRequest(
-                utterance_id=uuid4(), text="synthetic", record_latency=record_latency
-            )
-        )
-
-    assert raised.value is failure
-    assert len(provider.calls) == 1
-    assert fixture.presentation.messages == []
 
 
 @pytest.mark.asyncio
@@ -986,10 +1122,8 @@ async def test_index_prestarted_failure_is_consumed_once_at_final_admission(
     assert diagnostics == [final.failure_diagnostics]
     assert "secret terminal Index request" not in caplog.text
     runtime = fixture.owner.runtime_for_channel(channel)
-    assert [entry.text for entry in runtime.translation_history] == [
-        "request",
-        "request",
-    ]
+    assert [entry.text for entry in runtime.translation_history] == [request.text]
+    assert runtime.translation_history[0].translation_for(request.target_language) is None
 
 
 @pytest.mark.asyncio

@@ -1,5 +1,3 @@
-import { Buffer } from 'node:buffer';
-
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import app from '../src/index';
@@ -8,7 +6,7 @@ import {
   signCanonicalIssueRequest,
   signCanonicalStatusRequest,
   signCanonicalVerifyRequest,
-} from './test-support/ed25519';
+} from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import {
   createPendingReleaseSession,
@@ -26,7 +24,6 @@ interface ChallengeHardeningCase {
   field: 'installation_id' | 'app_version';
   body: {
     installation_id: string;
-    device_public_key: string;
     app_version: string;
   };
   message: string;
@@ -62,7 +59,6 @@ describe('broker signed input hardening', () => {
         field: 'installation_id',
         body: {
           installation_id: 'install-control\nvalue',
-          device_public_key: Buffer.alloc(32, 7).toString('base64url'),
           app_version: '1.2.3',
         },
         message: 'installation_id must not contain control characters or newlines',
@@ -71,7 +67,6 @@ describe('broker signed input hardening', () => {
         field: 'app_version',
         body: {
           installation_id: 'install-control-app-version',
-          device_public_key: Buffer.alloc(32, 7).toString('base64url'),
           app_version: '1.2.3\tbeta',
         },
         message: 'app_version must not contain control characters or newlines',
@@ -80,7 +75,6 @@ describe('broker signed input hardening', () => {
         field: 'installation_id',
         body: {
           installation_id: '   ',
-          device_public_key: Buffer.alloc(32, 7).toString('base64url'),
           app_version: '1.2.3',
         },
         message: 'installation_id must not be blank or whitespace-only',
@@ -89,7 +83,6 @@ describe('broker signed input hardening', () => {
         field: 'app_version',
         body: {
           installation_id: 'install-whitespace-app-version',
-          device_public_key: Buffer.alloc(32, 7).toString('base64url'),
           app_version: '   ',
         },
         message: 'app_version must not be blank or whitespace-only',
@@ -99,6 +92,7 @@ describe('broker signed input hardening', () => {
       message,
     }: ChallengeHardeningCase) => {
       const env = createTestBrokerEnv();
+      const { devicePublicKey } = await createDeviceKeyPair();
 
       const routeResponse = await app.request(
         'http://broker.test/v1/trial/challenge',
@@ -107,7 +101,7 @@ describe('broker signed input hardening', () => {
           headers: {
             'content-type': 'application/json',
           },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ ...body, device_public_key: devicePublicKey }),
         },
         env,
       );

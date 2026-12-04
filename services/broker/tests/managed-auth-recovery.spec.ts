@@ -9,6 +9,7 @@ import { createManagedKeyDelivery } from '../src/managed-key-delivery';
 import { createTestBrokerEnv, seedRequestEvent } from './test-support/sqlite-d1';
 import { ACK_PATH, RESUME_PATH, STATUS_PATH, controlledProvider, deferred, seedRecoverableOperation, workerPost } from './test-support/managed-recovery';
 import { MANAGED_CLEANUP_RETRY_MS } from '../src/managed-cleanup';
+import { createDeviceKeyPair } from './test-support/installation-proof';
 
 const now = new Date('2026-10-17T10:00:00.000Z');
 
@@ -277,6 +278,32 @@ describe.each(['discord', 'qq'] as const)('%s managed recovery safety', (source)
 });
 
 describe('source-specific resume policy', () => {
+  it('requires the stored Discord installation key to match the operation before retry issuance', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(now);
+    const env = createTestBrokerEnv(); const provider = controlledProvider(); vi.stubGlobal('fetch', provider.fetchImpl);
+    const seeded = await seedRecoverableOperation(env, 'discord', now);
+    await reconcileUnknownAttempt(env.BROKER_DB, env.OPENROUTER_MANAGEMENT_API_KEY, seeded.operation, now, provider.fetchImpl);
+    const replaceBinding = env.__db.prepare('UPDATE installations SET device_public_key = ? WHERE installation_id = ?');
+    const { devicePublicKey: differentKey } = await createDeviceKeyPair('ed25519');
+    replaceBinding.run(differentKey, seeded.installationId);
+    const providerCalls = provider.calls.length;
+    const blocked = await workerPost(env, RESUME_PATH, seeded.authority);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ ok: false, code: 'invalid_request', message: 'operation installation binding changed' });
+    expect(provider.calls).toHaveLength(providerCalls);
+    expect(await getManagedOperation(env.BROKER_DB, seeded.operationId)).toMatchObject({ state: 'RETRY_READY', attempt_count: 1 });
+
+    replaceBinding.run(seeded.operation.device_public_key, seeded.installationId);
+    const resumed = await workerPost(env, RESUME_PATH, seeded.authority);
+    expect(resumed.status).toBe(200);
+    const delivered = await resumed.json() as Record<string, string>;
+    expect(delivered.openrouter_api_key).toBe('sk-controlled-1');
+    const ack = await workerPost(env, ACK_PATH, { delivery_id: delivered.delivery_id, managed_credential_ref: delivered.managed_credential_ref, delivery_ack_token: delivered.delivery_ack_token });
+    expect(ack.status).toBe(200);
+    expect(provider.creates).toBe(1);
+    expect(await getManagedOperation(env.BROKER_DB, seeded.operationId)).toMatchObject({ state: 'ACTIVE', attempt_count: 2 });
+  });
+
   it.each(['denylist', 'reputation', 'revocation'] as const)('checks current Discord %s hooks but excludes internal recovery from user velocity accounting', async (hook) => {
     vi.useFakeTimers(); vi.setSystemTime(now);
     const env = createTestBrokerEnv(); const provider = controlledProvider(); vi.stubGlobal('fetch', provider.fetchImpl);
@@ -284,11 +311,14 @@ describe('source-specific resume policy', () => {
     env.__db.prepare(`INSERT INTO broker_abuse_subject_hooks (hook_kind, subject_type, subject_value, outcome_code, outcome_class, active, reason) VALUES (?, 'installation_id', ?, 'trial_not_eligible', 'terminal', 1, 'controlled policy')`).run(hook, seeded.installationId);
     const blocked = await workerPost(env, RESUME_PATH, seeded.authority);
     expect(blocked.status).toBe(409); expect(provider.creates).toBe(0);
+    expect(await blocked.json()).toMatchObject({ error: { code: 'trial_not_eligible' } });
     env.__db.prepare('DELETE FROM broker_abuse_subject_hooks').run();
     env.__db.prepare(`INSERT INTO broker_velocity_cap_hooks (subject_type, subject_value, max_requests, window_minutes, outcome_code, outcome_class, active) VALUES ('installation_id', ?, 1, 60, 'rate_limited', 'retryable', 1)`).run(seeded.installationId);
     for (const endpoint of [STATUS_PATH, RESUME_PATH, ACK_PATH]) for (let index = 0; index < 4; index++) await seedRequestEvent(env, { endpoint: `POST ${endpoint}`, installationId: seeded.installationId, observedAt: now.toISOString() });
     for (let index = 0; index < 2; index++) await seedRequestEvent(env, { endpoint: 'POST /v1/auth/discord/start', installationId: seeded.installationId, observedAt: now.toISOString() });
-    expect((await workerPost(env, RESUME_PATH, seeded.authority)).status).toBe(429);
+    const limited = await workerPost(env, RESUME_PATH, seeded.authority);
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toMatchObject({ error: { code: 'rate_limited' } });
     expect(provider.creates).toBe(0);
     env.__db.prepare("DELETE FROM broker_request_events WHERE endpoint = 'POST /v1/auth/discord/start'").run();
     const recovered = await workerPost(env, RESUME_PATH, seeded.authority);

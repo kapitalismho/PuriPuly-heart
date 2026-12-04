@@ -7,7 +7,6 @@ from uuid import uuid4
 
 import numpy as np
 import pytest
-from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
 from puripuly_heart.core.audio.format import float32_to_pcm16le_bytes
@@ -19,6 +18,7 @@ from puripuly_heart.core.stt.backend import (
 )
 from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine
 from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart
+from puripuly_heart.domain.events import UIEventType
 from puripuly_heart.providers.stt.qwen_audio import QwenAudioStreamingSTTBackend
 from tests.core.test_self_translation_low_latency import FakeLLMProvider
 from tests.core.test_stt_scoped_engine import settings, span, wait_until, watchdogs
@@ -73,16 +73,22 @@ async def run_comparison(channel, overlapping):
     finishers = set()
     loop = asyncio.get_running_loop()
     started = loop.time()
+    provider_time = 0.0
+    successor_pcm = asyncio.Event()
 
     def mark(event, task):
         trace.append((event, task["order"], round(loop.time() - started, 6)))
 
     async def finish(socket, task):
-        await asyncio.sleep(0.06 if task["order"] == 1 else 0.005)
+        nonlocal provider_time
+        if overlapping and task["order"] == 1:
+            await successor_pcm.wait()
         await socket.send(
             json.dumps(native(task["id"], 2, " tail. ", begin_time=500, end_time=1000))
         )
         mark("terminal", task)
+        if not overlapping:
+            provider_time += 1.0
         await socket.send(json.dumps(control(task["id"], "task-finished")))
 
     async def handler(socket):
@@ -94,6 +100,8 @@ async def run_comparison(channel, overlapping):
                 task["pcm"].append(message)
                 mark("pcm", task)
                 if len(task["pcm"]) == 1:
+                    if task["order"] == 2:
+                        successor_pcm.set()
                     await socket.send(
                         json.dumps(native(task["id"], 1, " Same ", begin_time=0, end_time=500))
                     )
@@ -160,7 +168,7 @@ async def run_comparison(channel, overlapping):
             language_hints=("en",),
             sample_rate_hz=16000,
             hotwords=(),
-            websocket_factory=connect,
+            monotonic_clock=lambda: provider_time,
             task_finish_timeout_s=1,
         )
         engine = ScopedRecognitionEngine(
@@ -175,6 +183,8 @@ async def run_comparison(channel, overlapping):
             await harness.start()
             harness.output_runtime.activate_peer_generation(1)
             for index, segment in enumerate(inputs, 1):
+                if not overlapping:
+                    provider_time = (index - 1) * 30.0
                 for event in segment:
                     await engine.handle_owned_vad_event(event)
                 if not overlapping:
@@ -183,11 +193,13 @@ async def run_comparison(channel, overlapping):
             if channel == "peer":
                 await harness.peer_owner.cloud_captions.wait_for_idle()
             await harness.translation_turns.wait_for_idle()
+            assert all(terminal.outcome == "final" for terminal in terminals), [
+                (terminal.failure_reason, terminal.failure_diagnostics) for terminal in terminals
+            ]
             wire = [b"".join(task["pcm"]) for task in tasks]
             assert wire == expected
-            assert len(tasks) == 3 and len(connections) == 2
+            assert len(tasks) == len({task["id"] for task in tasks}) == 3
             assert [terminal.text for terminal in terminals] == [" Same  tail. "] * 3
-            assert all(terminal.outcome == "final" for terminal in terminals)
             assert [terminal.identity.segment.segment_order for terminal in terminals] == [1, 2, 3]
             for terminal in terminals:
                 observed = [update for update in updates if update.identity == terminal.identity]
@@ -205,6 +217,17 @@ async def run_comparison(channel, overlapping):
                 and [call["text"] for call in llm.calls] == [" Same  tail. "] * 3
             )
             assert all(len(terminal.recognition_origins) == 2 for terminal in terminals)
+            utterance_ids = {call["utterance_id"] for call in llm.calls}
+            assert len(utterance_ids) == 3
+            await wait_until(
+                lambda: {
+                    event.utterance_id
+                    for event in harness.ui_events._queue
+                    if event.type is UIEventType.TRANSLATION_DONE
+                    and event.payload.text == llm.response_text
+                }
+                == utterance_ids
+            )
             a_finish = next(at for event, order, at in trace if event == "finish" and order == 1)
             a_terminal = next(
                 at for event, order, at in trace if event == "terminal" and order == 1
@@ -226,15 +249,21 @@ async def run_comparison(channel, overlapping):
                 "trace": trace,
             }
         finally:
+            successor_pcm.set()
             await engine.close()
             await harness.stop()
             if finishers:
                 await asyncio.gather(*finishers)
+            for socket in connections:
+                await asyncio.wait_for(socket.wait_closed(), timeout=1)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("channel", ["self", "peer"])
-async def test_real_websocket_owner_handover_matches_serial_local_input_without_extra_work(channel):
+async def test_real_websocket_owner_handover_matches_serial_local_input_without_extra_work(
+    channel, monkeypatch
+):
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
     serial = await run_comparison(channel, False)
     handover = await run_comparison(channel, True)
     for field in (
@@ -250,3 +279,5 @@ async def test_real_websocket_owner_handover_matches_serial_local_input_without_
         "QWEN_HANDOVER_SAME_INPUT "
         + json.dumps({"serial": serial, "handover": handover}, sort_keys=True)
     )
+    assert serial["connections"] == 1
+    assert handover["connections"] == 2

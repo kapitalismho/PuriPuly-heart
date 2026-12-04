@@ -23,6 +23,10 @@ export async function deleteExpiredChallengePreflightInstallations(
            AND challenge_expires_at IS NOT NULL
            AND challenge_salt_version IS NOT NULL
            AND NOT EXISTS (
+             SELECT 1 FROM installation_key_rotations
+              WHERE installation_key_rotations.installation_id = installations.installation_id
+           )
+           AND NOT EXISTS (
              SELECT 1
                FROM openrouter_entitlements
               WHERE openrouter_entitlements.installation_id = installations.installation_id

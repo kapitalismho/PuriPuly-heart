@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from puripuly_heart.app.ports.broker_client import ManagedKeyDeliveryAckResult
@@ -30,7 +31,13 @@ from puripuly_heart.core.managed_credential import (
     ManagedCredentialBinding,
     credential_binding_secret,
 )
-from puripuly_heart.core.managed_identity import ensure_managed_identity_bundle
+from puripuly_heart.core.managed_identity import (
+    ensure_managed_identity_bundle,
+    load_existing_managed_identity_bundle,
+)
+from puripuly_heart.core.openrouter.managed_openrouter_broker_client import (
+    HttpManagedOpenRouterBrokerClient,
+)
 from puripuly_heart.core.openrouter.managed_openrouter_release import (
     ManagedOpenRouterDiscordStartSuccess,
     ManagedOpenRouterFingerprintSalt,
@@ -67,6 +74,8 @@ def _canonical_settings(settings: ReleaseSettings) -> AppSettingsVNext:
 
 @dataclass
 class FakeManagedReleaseClient:
+    base_url = "https://broker.invalid"
+
     challenge_result: object | None = None
     verify_result: object | None = None
     issue_result: object | None = None
@@ -218,7 +227,7 @@ class FailingAckTokenSetSecretStore(InMemorySecretStore):
 
 def _make_service(
     *,
-    client: FakeManagedReleaseClient,
+    client: FakeManagedReleaseClient | HttpManagedOpenRouterBrokerClient,
     settings: ReleaseSettings | None = None,
     secrets: InMemorySecretStore | None = None,
     persist_calls: list[tuple[str | None, str | None]] | None = None,
@@ -520,7 +529,7 @@ async def test_prepare_for_translation_short_circuits_when_managed_key_exists() 
 async def test_managed_china_prepare_uses_only_qq_key_with_active_entitlement_state() -> None:
     settings = ReleaseSettings()
     settings.openrouter.selected_source = OpenRouterCredentialSource.MANAGED
-    settings.translation.model = TranslationModel.DEEPSEEK_V4_FLASH
+    settings.translation.model = TranslationModel.DEEPSEEK_V4_FLASH_41
     settings.translation.connection = TranslationConnection.MANAGED_CHINA
     settings.managed_identity.active_managed_credential_ref = "managed-ref-qq"
     settings.managed_identity.active_managed_expires_at = "2026-08-03T06:00:00.000Z"
@@ -543,7 +552,7 @@ async def test_managed_china_prepare_survives_missing_active_entitlement_state_w
 ):
     settings = ReleaseSettings()
     settings.openrouter.selected_source = OpenRouterCredentialSource.MANAGED
-    settings.translation.model = TranslationModel.DEEPSEEK_V4_FLASH
+    settings.translation.model = TranslationModel.DEEPSEEK_V4_FLASH_41
     settings.translation.connection = TranslationConnection.MANAGED_CHINA
     secrets = InMemorySecretStore()
     secrets.set(OPENROUTER_MANAGED_QQ_API_KEY_SECRET, "qq-managed-key")
@@ -564,7 +573,7 @@ async def test_managed_china_prepare_does_not_start_standard_discord_challenge_w
 ):
     settings = ReleaseSettings()
     settings.openrouter.selected_source = OpenRouterCredentialSource.MANAGED
-    settings.translation.model = TranslationModel.DEEPSEEK_V4_FLASH
+    settings.translation.model = TranslationModel.DEEPSEEK_V4_FLASH_41
     settings.translation.connection = TranslationConnection.MANAGED_CHINA
     settings.managed_identity.active_managed_credential_ref = "managed-ref-qq"
     secrets = InMemorySecretStore()
@@ -584,7 +593,7 @@ async def test_managed_china_llm_start_requires_qq_auth_without_standard_fallbac
 ):
     settings = ReleaseSettings()
     settings.openrouter.selected_source = OpenRouterCredentialSource.MANAGED
-    settings.translation.model = TranslationModel.DEEPSEEK_V4_FLASH
+    settings.translation.model = TranslationModel.DEEPSEEK_V4_FLASH_41
     settings.translation.connection = TranslationConnection.MANAGED_CHINA
     settings.managed_identity.active_managed_credential_ref = "managed-ref-qq"
     secrets = InMemorySecretStore()
@@ -1795,6 +1804,57 @@ async def test_issue_restart_clears_release_state_without_switching_sources() ->
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cf_mitigated", [None, "challenge"])
+async def test_http_issue_recovers_genuine_rejection_without_resetting_on_edge_challenge(
+    cf_mitigated,
+):
+    settings = ReleaseSettings()
+    secrets = InMemorySecretStore()
+    ensure_managed_identity_bundle(
+        ManagedIdentityStateAdapter(settings, lambda _updated: None), secrets
+    )
+    settings.managed_identity.release_token = "release-token-1"
+    settings.managed_identity.release_token_expires_at = "2026-04-08T06:15:00.000Z"
+    _set_verified_snapshot(settings)
+    before = settings.managed_identity.verified_hardware_hash
+    requests = []
+
+    def issue(request):
+        requests.append(request.url.path)
+        headers = {} if cf_mitigated is None else {"CF-Mitigated": cf_mitigated}
+        return httpx.Response(
+            401,
+            headers=headers,
+            json={
+                "error": {
+                    "code": "challenge_invalid",
+                    "class": "security_fail",
+                    "subcode": "release_token_invalid",
+                    "message": "release_token does not match the active release session",
+                }
+            },
+        )
+
+    client = HttpManagedOpenRouterBrokerClient(
+        base_url="https://puripuly-broker.salee.sarl", transport=httpx.MockTransport(issue)
+    )
+    service, _, _ = _make_service(client=client, settings=settings, secrets=secrets)
+    try:
+        result = await service.ensure_key_for_llm_start()
+        assert len(requests) == 1 and requests[0].endswith("/issue")
+        if cf_mitigated is None:
+            assert result.behavior == ManagedOpenRouterReleaseBehavior.RESTART
+            assert settings.managed_identity.release_token is None
+            assert settings.managed_identity.verified_hardware_hash is None
+        else:
+            assert result.behavior == ManagedOpenRouterReleaseBehavior.RETRY
+            assert settings.managed_identity.release_token == "release-token-1"
+            assert settings.managed_identity.verified_hardware_hash == before
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
 async def test_issue_challenge_expired_subcode_restarts_and_clears_state() -> None:
     settings = ReleaseSettings()
     settings.openrouter.selected_source = OpenRouterCredentialSource.MANAGED
@@ -2026,7 +2086,7 @@ async def test_issue_non_trial_code_with_revoked_lifecycle_stops_with_contact_co
 
 
 @pytest.mark.asyncio
-async def test_issue_restarts_when_identity_bundle_regenerates_before_issue() -> None:
+async def test_retained_issue_does_not_regenerate_missing_existing_identity() -> None:
     settings = ReleaseSettings()
     settings.openrouter.selected_source = OpenRouterCredentialSource.MANAGED
     settings.managed_identity.installation_id = "018f1f56-9f2d-7abc-9def-1234567890ab"
@@ -2049,7 +2109,10 @@ async def test_issue_restarts_when_identity_bundle_regenerates_before_issue() ->
 
     result = await service.ensure_key_for_llm_start()
 
-    assert result.behavior == ManagedOpenRouterReleaseBehavior.RESTART
+    assert result.behavior == ManagedOpenRouterReleaseBehavior.STOP
+    assert result.diagnostics.code == "managed_identity_recovery_required"
+    assert settings.managed_identity.installation_id == "018f1f56-9f2d-7abc-9def-1234567890ab"
+    assert settings.managed_identity.release_token == "release-token-1"
     assert client.calls == []
 
 
@@ -2271,7 +2334,7 @@ async def test_prepare_for_translation_preserves_identity_on_binding_mismatch_se
     assert result.behavior == ManagedOpenRouterReleaseBehavior.STOP
     assert result.message_key == "discord_auth.error.action_required"
     assert settings.managed_identity.installation_id == first_bundle.installation_id
-    assert secrets.get("managed_device_public_key") == first_bundle.device_public_key
+    assert load_existing_managed_identity_bundle(service.managed_state, secrets) == first_bundle
     assert settings.managed_identity.release_token is None
     assert settings.managed_identity.release_token_expires_at is None
     assert secrets.get(OPENROUTER_MANAGED_API_KEY_SECRET) is None

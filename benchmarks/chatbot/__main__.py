@@ -11,12 +11,13 @@ from urllib.parse import urlsplit
 from uuid import uuid7
 
 import httpx
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PrivateKey
 
 from puripuly_heart import __version__
 from puripuly_heart.app.adapters.agent_relay_auth import AgentRelayTokenOwner
 from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTransport
 from puripuly_heart.app.ports.agent_chat import AgentServiceError
+from puripuly_heart.core.installation_auth import RotationRequest
 from puripuly_heart.core.managed_identity import ManagedIdentityBundle, encode_base64url
 
 from .execution import (
@@ -44,7 +45,7 @@ from .runner import (
     run_case,
     write_json,
 )
-from .scenarios import SCENARIOS, select_scenarios
+from .scenarios import SCENARIOS, SELECTIONS, select_scenarios
 
 
 def load_json(path: str) -> dict:
@@ -68,6 +69,21 @@ def positive_int(value: str) -> int:
     return number
 
 
+def add_scenario_selection(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--case",
+        action="append",
+        dest="cases",
+        metavar="ID",
+        help="Include an individual scenario by ID. Repeat to add more cases.",
+    )
+    command.add_argument(
+        "--selection",
+        choices=sorted(SELECTIONS),
+        help="Include a named group of scenarios. Combine with --case; overlaps count once.",
+    )
+
+
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(
         description="Issue #332 bounded synthetic Agent Chat simulator. No GUI or microphone. Controlled smoke is never live evaluation evidence."
@@ -76,7 +92,7 @@ def parser() -> argparse.ArgumentParser:
     run = commands.add_parser(
         "run", help=f"Default: all {len(SCENARIOS)} cases, exactly 3 logical runs each"
     )
-    run.add_argument("--case", action="append", dest="cases")
+    add_scenario_selection(run)
     run.add_argument("--split", choices=["development", "heldout"])
     run.add_argument("--context-mode", choices=["selected", "full"], default="selected")
     run.add_argument("--relay", default=os.environ.get("PURIPULY_SIMULATOR_RELAY"))
@@ -130,9 +146,13 @@ def parser() -> argparse.ArgumentParser:
     smoke = commands.add_parser(
         "smoke",
         help="No-network controlled responses through actual owner/adapters/HTTP transport; not live passes",
+        description=(
+            "By default, --case and --selection choose the offline scenarios. With --relay, "
+            "only the fixed recognition-capture-off wiring check runs, regardless of selection."
+        ),
     )
     smoke.add_argument("--output", default="agent-chat-simulator-smoke.json")
-    smoke.add_argument("--case", action="append", dest="cases")
+    add_scenario_selection(smoke)
     smoke.add_argument("--context-mode", choices=["selected", "full"], default="selected")
     smoke.add_argument(
         "--relay",
@@ -388,7 +408,7 @@ async def execute(args) -> int:
             context_mode=args.context_mode,
             relay_contexts=relay_contexts,
         )
-        cases = select_scenarios(args.cases)
+        cases = select_scenarios(args.cases, selection=args.selection)
         report.update(planned_scenarios=len(cases), planned_runs=len(cases))
         models = ControlledModels()
         for case in cases:
@@ -538,7 +558,7 @@ async def execute(args) -> int:
             write_json(args.output, samples)
             print(json.dumps({"status": samples["status"], "output": args.output}))
             return 0 if samples["status"] == "rejudged_same20" else 2
-        cases = select_scenarios(args.cases, args.split)
+        cases = select_scenarios(args.cases, args.split, args.selection)
         report = report_header(
             relay=args.relay,
             build=args.relay_build,
@@ -560,7 +580,7 @@ async def execute(args) -> int:
         )
         report["broker_origin"] = args.broker
         report["identity_policy"] = (
-            "Fresh in-memory UUIDv7/Ed25519 synthetic installation per attempt; actual AgentRelayTokenOwner signs and refreshes for the same identity within that attempt."
+            "Fresh in-memory UUIDv7/ML-DSA-44 synthetic installation per attempt; actual AgentRelayTokenOwner signs and refreshes for the same identity within that attempt."
         )
         missing = []
         if not args.relay:
@@ -603,23 +623,28 @@ async def execute(args) -> int:
                 subscription_gate = SubscriptionConnectGate()
 
                 def factory(app):
-                    private_key = Ed25519PrivateKey.generate()
+                    private_key = MLDSA44PrivateKey.generate()
                     bundle = ManagedIdentityBundle(
                         installation_id=str(uuid7()),
-                        device_public_key=encode_base64url(
-                            private_key.public_key().public_bytes_raw()
-                        ),
+                        device_public_key="ml-dsa-44:"
+                        + encode_base64url(private_key.public_key().public_bytes_raw()),
                         _private_key=private_key,
                     )
                     app.synthetic_installation_id = bundle.installation_id
 
-                    async def identity():
+                    async def identity(
+                        _origin: str, _rotate: RotationRequest
+                    ) -> ManagedIdentityBundle:
                         return bundle
+
+                    async def installation_id() -> str:
+                        return bundle.installation_id
 
                     broker = urlsplit(args.broker)
                     auth = AgentRelayTokenOwner(
                         lambda: args.broker,
                         identity,
+                        installation_id,
                         app_version=__version__,
                         allow_loopback_http=broker.scheme == "http"
                         and broker.hostname in {"127.0.0.1", "::1"},

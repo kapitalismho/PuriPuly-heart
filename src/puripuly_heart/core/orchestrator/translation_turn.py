@@ -383,6 +383,7 @@ class TranslationTurnChild:
     )
     preparation_failure: Exception | None = field(default=None, repr=False, compare=False)
     canonical_attempt: bool = False
+    source_revision: int = 0
 
     @property
     def channel(self) -> ChannelId:
@@ -551,6 +552,7 @@ class TranslationTurnLifecycleOwner:
         Callable[[SelfTurnPresentation, TranslationTurnRequest], Awaitable[None]] | None
     ) = None
     prepare_draft_child: Callable[[TranslationTurnChild], TranslationTurnChild] | None = None
+    on_draft_translation_ready: Callable[[TranslationTurnChild, Translation], None] | None = None
     _speculative_parent_id: UUID | None = field(default=None, init=False)
     policy: TranslationRuntimePolicy = field(default_factory=TranslationRuntimePolicy)
     _parents: dict[UUID, _TranslationTurnParent] = field(default_factory=dict)
@@ -706,12 +708,6 @@ class TranslationTurnLifecycleOwner:
                 request,
                 transcript=replace(request.transcript, created_at=previous.transcript.created_at),
             )
-        children = tuple(
-            replace(child, draft=True, provider_generation=provider_generation)
-            for child in self._build_children(
-                request, turn_generation=parent.turn_generation, turn_order=parent.turn_order
-            )
-        )
         reusable = bool(
             previous is not None
             and parent.children
@@ -727,8 +723,21 @@ class TranslationTurnLifecycleOwner:
             and previous.target_languages == request.target_languages
         )
         changed = previous is None or previous.transcript.text != request.transcript.text
+        source_revision = parent.source_revision
         if not parent.children or changed or not reusable:
-            parent.source_revision += 1
+            source_revision += 1
+        children = tuple(
+            replace(
+                child,
+                draft=True,
+                provider_generation=provider_generation,
+                source_revision=source_revision,
+            )
+            for child in self._build_children(
+                request, turn_generation=parent.turn_generation, turn_order=parent.turn_order
+            )
+        )
+        parent.source_revision = source_revision
         if not reusable:
             for task in parent.operations.values():
                 if not task.done():
@@ -788,6 +797,8 @@ class TranslationTurnLifecycleOwner:
         async with lock:
             if self.on_parent_admitted is not None:
                 await self.on_parent_admitted(parent.children)
+            for child in parent.children:
+                self._record_draft_translation(child, parent.results.get(child.target_index))
         if not self._self_speech_slots.locked():
             await self._self_speech_slots.acquire()
             parent.canonical_slot = True
@@ -888,9 +899,24 @@ class TranslationTurnLifecycleOwner:
         parent.result_revisions[child.target_index] = parent.source_revision
         if child.canonical_attempt:
             parent.final_attempts.add(child.target_index)
+        if parent.source_closed:
+            self._record_draft_translation(current, result)
         await self._publish_draft(parent)
         parent.results_changed.set()
         return result
+
+    def _record_draft_translation(
+        self, child: TranslationTurnChild, result: TranslationTurnProcessResult | None
+    ) -> None:
+        if (
+            self.on_draft_translation_ready is not None
+            and result is not None
+            and result.outcome == "translated"
+            and result.output is not None
+            and result.output.translation is not None
+            and not self.is_child_cancellation_requested(child)
+        ):
+            self.on_draft_translation_ready(child, result.output.translation)
 
     async def _publish_draft(self, parent: _TranslationTurnParent) -> None:
         request = parent.draft_request
@@ -1056,6 +1082,7 @@ class TranslationTurnLifecycleOwner:
                     parent.results[child.target_index] = result
                     parent.result_revisions[child.target_index] = parent.source_revision
                     parent.final_attempts.add(child.target_index)
+                    self._record_draft_translation(child, result)
                     await self._publish_draft(parent)
                 if result.output is not None:
                     result = replace(

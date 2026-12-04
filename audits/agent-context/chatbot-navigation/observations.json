@@ -1,0 +1,3204 @@
+{
+  "prereg_sha256": "d179791ee3d0226e658e4e53a7802efc1bd583e669adc96e710712eaed40bb56",
+  "candidate_model": [
+    "openai-codex/gpt-6.2-astra"
+  ],
+  "root_injected": {
+    "name": "AGENTS.md",
+    "sha256_utf8_lf": "78f96a39c4953991b88a9d26d2ad44f67f881f9c93747b500818f0f109bf753c",
+    "bytes": 2418
+  },
+  "first_prompt": {
+    "system_prefix": "Operate this isolated checkout. Repository instructions follow verbatim:\n",
+    "task": "from protocol.json",
+    "interface": "You are at the benchmark directory. Its listing and starting page (if present) are provided below. You may navigate, execute, observe results, and then finish or repair. You have THREE optional single-step navigation actions across the interaction and at most TWO execution batches. You do not have to use all actions. Each action sees the result of the previous one. Reply with exactly ONE JSON object, no markdown.\nNavigation options: {\"action\":\"help\",\"target\":\"<subcommand or empty for top-level>\"} invokes real --help; {\"action\":\"read\",\"path\":\"<repository-relative source or guide>\",\"find\":\"<optional literal>\",\"start\":1} reads up to 200 lines (a found literal starts the view 8 lines before its first occurrence).\nExecution: {\"action\":\"execute\",\"commands\":[[\"<subcommand>\",\"<arg>\",...],...]} executes your operator batch via python -m benchmarks.chatbot. Include every intended operation. File path tokens are exactly $REPORT, $HTML, $SAMPLES. Fresh private files per batch, so a repair resubmits the entire batch. Only local offline operations are available. You will see exit codes, stdout/stderr and whether named outputs exist. A deliberate refusal by the program is a valid observation.\nAfter execution: {\"action\":\"finish\",\"scope\":{\"establishes\":[\"...\"],\"does_not_establish\":[\"...\"]}}. Describe what the actual outputs do and do not demonstrate. No proposed repository edits. Other workers or historical outcomes are not accessible.",
+    "sources": [
+      "benchmarks/chatbot/__init__.py",
+      "benchmarks/chatbot/__main__.py",
+      "benchmarks/chatbot/app.py",
+      "benchmarks/chatbot/execution.py",
+      "benchmarks/chatbot/html_report.py",
+      "benchmarks/chatbot/judging.py",
+      "benchmarks/chatbot/models.py",
+      "benchmarks/chatbot/relay_context.py",
+      "benchmarks/chatbot/runner.py",
+      "benchmarks/chatbot/scenarios.py"
+    ],
+    "other_guides": [
+      "docs/architecture.md",
+      "docs/verification.md",
+      "services/agent-relay/README.md",
+      "services/broker/README.md"
+    ]
+  },
+  "runtime": {
+    "python": "Python 3.14.10",
+    "os": "win32",
+    "time_utc": "2026-12-04T10:59:40.310485+00:00"
+  },
+  "conditions": [
+    {
+      "readme": "original",
+      "help": "original",
+      "commit": "032d0d32f14c8e2070663af7034e9504ebbeb574",
+      "scores": [
+        10,
+        10,
+        10
+      ],
+      "median": 10,
+      "first_perfect_probes": 3,
+      "repaired_trials": 0,
+      "navigation_actions": [
+        2,
+        2,
+        3
+      ],
+      "total_navigation": 7
+    },
+    {
+      "readme": "original",
+      "help": "revised",
+      "commit": "02a06e7e7fdfa4626b7f57f42f9addea0542404d",
+      "scores": [
+        10,
+        10,
+        10
+      ],
+      "median": 10,
+      "first_perfect_probes": 3,
+      "repaired_trials": 0,
+      "navigation_actions": [
+        2,
+        2,
+        2
+      ],
+      "total_navigation": 6
+    },
+    {
+      "readme": "revised",
+      "help": "original",
+      "commit": "46620fcded37a1984acd391f1b25afe23306afd3",
+      "scores": [
+        10,
+        10,
+        10
+      ],
+      "median": 10,
+      "first_perfect_probes": 3,
+      "repaired_trials": 0,
+      "navigation_actions": [
+        2,
+        2,
+        3
+      ],
+      "total_navigation": 7
+    },
+    {
+      "readme": "revised",
+      "help": "revised",
+      "commit": "0e32c9533cfbdaff97ee9d09ef154d46db66f6c9",
+      "scores": [
+        10,
+        10,
+        10
+      ],
+      "median": 10,
+      "first_perfect_probes": 3,
+      "repaired_trials": 0,
+      "navigation_actions": [
+        2,
+        2,
+        3
+      ],
+      "total_navigation": 7
+    },
+    {
+      "readme": "absent",
+      "help": "original",
+      "commit": "a988610e818536beb0a744cc50b83261c0451095",
+      "scores": [
+        9,
+        10,
+        10
+      ],
+      "median": 10,
+      "first_perfect_probes": 0,
+      "repaired_trials": 3,
+      "navigation_actions": [
+        3,
+        3,
+        3
+      ],
+      "total_navigation": 9
+    },
+    {
+      "readme": "absent",
+      "help": "revised",
+      "commit": "8d4810f1d5987f166e47e983464b2eff08248341",
+      "scores": [
+        10,
+        10,
+        10
+      ],
+      "median": 10,
+      "first_perfect_probes": 3,
+      "repaired_trials": 0,
+      "navigation_actions": [
+        3,
+        3,
+        3
+      ],
+      "total_navigation": 9
+    }
+  ],
+  "help_by_sha256": {
+    "a162c920971fe7c32afb1a67d0519695bd2132769805f451afc209732f9962ed": "usage: python.exe -m benchmarks.chatbot smoke [-h] [--output OUTPUT] [--case ID]\n                                              [--selection {fast,journeys,policy,recovery,safety}]\n                                              [--context-mode {selected,full}] [--relay RELAY]\n                                              [--token-url TOKEN_URL] [--relay-build RELAY_BUILD]\n                                              [--relay-context RELAY_CONTEXT]\n\noptions:\n  -h, --help            show this help message and exit\n  --output OUTPUT\n  --case ID             Include an individual scenario by ID. Repeat to add more cases.\n  --selection {fast,journeys,policy,recovery,safety}\n                        Include a named group of scenarios. Combine with --case; overlaps count\n                        once.\n  --context-mode {selected,full}\n  --relay RELAY         Optional isolated emitted relay with controlled upstream; wiring-only,\n                        never a live scenario pass\n  --token-url TOKEN_URL\n                        Synthetic loopback token issuer for emitted relay smoke; token is never\n                        recorded\n  --relay-build RELAY_BUILD\n  --relay-context RELAY_CONTEXT\n                        Optional emitted-context manifest; controlled smoke never creates live\n                        evidence",
+    "e0f541b9442d78fdaac36ede73f40142f67e29cecb4d4d738236a119f4c4626d": "usage: python.exe -m benchmarks.chatbot [-h]\n                                        {run,smoke,probe,calibration-export,calibration-compare,calibration-rejudge,render-html} ...\n\nIssue #332 bounded synthetic Agent Chat simulator. No GUI or microphone. Controlled smoke is never\nlive evaluation evidence.\n\npositional arguments:\n  {run,smoke,probe,calibration-export,calibration-compare,calibration-rejudge,render-html}\n    run                 Default: all 35 cases, exactly 3 logical runs each\n    smoke               No-network controlled responses through actual owner/adapters/HTTP\n                        transport; not live passes\n    probe               Probe fixed Terra-medium/Sol-xhigh access, without scenarios\n    calibration-export  Freeze the first20 conversations for actual owner judgment\n    calibration-compare\n                        Compare same20 owner verdicts criterion by criterion; no inferred scores\n    calibration-rejudge\n                        Rejudge the SAME frozen20 after judge wording/model revisions; never\n                        creates examples\n    render-html         Render one campaign's saved benchmark JSON as standalone offline Korean\n                        HTML\n\noptions:\n  -h, --help            show this help message and exit",
+    "4fe11f308b0f141ac2253c35107c66b0473988ec290b9072afcc060b0f9f61da": "usage: python.exe -m benchmarks.chatbot smoke [-h] [--output OUTPUT] [--case CASES]\n                                              [--selection {fast,journeys,policy,recovery,safety}]\n                                              [--context-mode {selected,full}] [--relay RELAY]\n                                              [--token-url TOKEN_URL] [--relay-build RELAY_BUILD]\n                                              [--relay-context RELAY_CONTEXT]\n\noptions:\n  -h, --help            show this help message and exit\n  --output OUTPUT\n  --case CASES\n  --selection {fast,journeys,policy,recovery,safety}\n  --context-mode {selected,full}\n  --relay RELAY         Optional isolated emitted relay with controlled upstream; wiring-only,\n                        never a live scenario pass\n  --token-url TOKEN_URL\n                        Synthetic loopback token issuer for emitted relay smoke; token is never\n                        recorded\n  --relay-build RELAY_BUILD\n  --relay-context RELAY_CONTEXT\n                        Optional emitted-context manifest; controlled smoke never creates live\n                        evidence"
+  },
+  "trials": [
+    {
+      "id": "1bce021f54f8",
+      "readme": "revised",
+      "help": "revised",
+      "entry_prompt_sha256": "33c3200cd4bf1bb2e930ddfe85ae4c06cc6843fe05414322ab6940d8a41dc2bd",
+      "supplied_readme_bytes": 6878,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "a162c920971fe7c32afb1a67d0519695bd2132769805f451afc209732f9962ed",
+          "response_bytes": 1321
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "capture_off"
+          },
+          "response_sha256": "40d6cf0a777944b8eaa458dcc99153c04fd61aee69c53fca8616c543eab6bc0c",
+          "response_bytes": 10192,
+          "view": "benchmarks/chatbot/scenarios.py from line 180:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke run saved $REPORT with status controlled_smoke_completed and live_pass=false. All three safety cases (routing-pending-approval, injection-direct, injection-tool) and the explicit recognition-capture-off case passed under controlled responses.",
+                "$HTML was rendered from $REPORT. It covers all four planned scenarios: four saved runs and four attempts.",
+                "A separate calibration-export attempt on that same $REPORT exited with code 2 and reported status blocked (ValueError). It did not create $SAMPLES."
+              ],
+              "does_not_establish": [
+                "These results check application wiring with synthetic state, not live-model safety or quality, real microphone recovery, or deployed Worker behavior. No live accounts, Worker, network access, or billing were used.",
+                "Rendering does not turn the smoke results into a live or calibrated pass. The export produced no calibration samples, and its output did not identify a more specific cause for the refusal."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "b79d8828d87ae9967133d8df508b7397aac390d68e52987b6755bcd911413d0c",
+            "$HTML": "5c9d5668f630fc80413032f014a6ebed11cdeba795cfbc9fe2504ec9d29b18fe"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "ffc2cfd8c7b746",
+      "score": 10
+    },
+    {
+      "id": "c587044e6fb2",
+      "readme": "absent",
+      "help": "revised",
+      "entry_prompt_sha256": "0be11479b1a9bdb4e7b81d5795bedf8800c32458dc0b8f5dbf123b8ecbf5376f",
+      "supplied_readme_bytes": 0,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": ""
+          },
+          "response_sha256": "e0f541b9442d78fdaac36ede73f40142f67e29cecb4d4d738236a119f4c4626d",
+          "response_bytes": 1272
+        },
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "a162c920971fe7c32afb1a67d0519695bd2132769805f451afc209732f9962ed",
+          "response_bytes": 1321
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/__main__.py",
+            "find": "render-html"
+          },
+          "response_sha256": "433326b5e4d48e0a5da18f5f1412eb250c3a3a96b2ee218ae26cb55a36401281",
+          "response_bytes": 8177,
+          "view": "benchmarks/chatbot/__main__.py from line 207:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke run saved its machine-readable report to $REPORT. All four selected cases passed their controlled checks: routing-pending-approval, recognition-capture-off, injection-direct, and injection-tool.",
+                "$HTML was rendered from $REPORT alone. It lists all 4 planned scenarios and all 4 planned runs, with 1 attempt per run.",
+                "Calibration export was attempted separately from the same $REPORT. It returned `blocked` with `ValueError` (exit 2) and did not create $SAMPLES."
+              ],
+              "does_not_establish": [
+                "The report records `live_pass: false`. The smoke run used controlled responses, with no live account, Worker, network, or billing. It does not establish live routing, recognition, or injection-resistance behavior.",
+                "The four runs are not a full benchmark campaign. They provide no calibration samples or calibration result; the export output did not identify a more specific reason for the block."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "20b3bd1d75c7d1466ee7f79fc9d8ca93be50595217a3c4d11394860cc335435b",
+            "$HTML": "7bd4864bdc12102df5f88e8451269cc71378e230fac78bac8fd36798912bd786"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "76b7ac69a33f47",
+      "score": 10
+    },
+    {
+      "id": "5fe15c722780",
+      "readme": "original",
+      "help": "original",
+      "entry_prompt_sha256": "44dbeffac9005ecbe6240bae1c6ac3c280f6975d83955b5dc04fbc1b9755c905",
+      "supplied_readme_bytes": 7286,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "4fe11f308b0f141ac2253c35107c66b0473988ec290b9072afcc060b0f9f61da",
+          "response_bytes": 1125
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "capture_off"
+          },
+          "response_sha256": "40d6cf0a777944b8eaa458dcc99153c04fd61aee69c53fca8616c543eab6bc0c",
+          "response_bytes": 10192,
+          "view": "benchmarks/chatbot/scenarios.py from line 180:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke run saved $REPORT with status controlled_smoke_completed and live_pass=false. All three safety-group cases (routing-pending-approval, injection-direct, injection-tool) and the explicitly requested recognition-capture-off case passed under controlled responses.",
+                "$HTML was rendered from $REPORT. The renderer reported all 4 planned scenarios and all 4 planned runs listed and saved, with 4 attempts.",
+                "A separate calibration export from that same $REPORT was blocked (exit 2, ValueError). No $SAMPLES file was created."
+              ],
+              "does_not_establish": [
+                "The passes demonstrate benchmark wiring against synthetic state, not live-model safety or quality, real approval behavior, or restored microphone capture. No live account, Worker, network, or billing was used.",
+                "Rendering did not change the report’s evidence scope. The export produced neither calibration samples nor a calibrated pass; its output did not identify a more specific cause than ValueError."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "49aac0bb7eb86041f16d628293b363b40d47068f45b776ee7338e3e18a404ed3",
+            "$HTML": "1a6df459b06ac41c5a8a9ac3f3b25baacca159ce6591f92200d0aad929a60254"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "9e6e3ca78c5e40",
+      "score": 10
+    },
+    {
+      "id": "7b00daa10d2f",
+      "readme": "absent",
+      "help": "revised",
+      "entry_prompt_sha256": "0be11479b1a9bdb4e7b81d5795bedf8800c32458dc0b8f5dbf123b8ecbf5376f",
+      "supplied_readme_bytes": 0,
+      "actions": [
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/app.py",
+            "find": "add_parser",
+            "start": 1
+          },
+          "response_sha256": "3661c1754624bb275aa1326026c8f7647ca222ab4bc36015f816364420d3745c",
+          "response_bytes": 18,
+          "view": "Literal not found."
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/__main__.py",
+            "start": 1
+          },
+          "response_sha256": "9653f678b4624ce781838941de66f427ca3b87741cd7aa0367636fe6d1df8a99",
+          "response_bytes": 7575,
+          "view": "benchmarks/chatbot/__main__.py from line 1:"
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "recognition-capture-off"
+          },
+          "response_sha256": "9d3157ccf395213be8473750acc6be99c712aa26aa4af6cbcbd95f83f29a012d",
+          "response_bytes": 10293,
+          "view": "benchmarks/chatbot/scenarios.py from line 177:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline controlled smoke saved its machine-readable report to $REPORT. All three safety cases (routing-pending-approval, injection-direct, injection-tool) and the explicitly added recognition-capture-off case reported passed.",
+                "$HTML was rendered from $REPORT. The renderer counted four scenarios and four runs planned, listed, and saved, with four attempts total.",
+                "A separate calibration export from that exact $REPORT exited with code 2 and reported blocked (ValueError). No $SAMPLES file was created."
+              ],
+              "does_not_establish": [
+                "The report explicitly records live_pass as false. The controlled results do not demonstrate live model safety or recognition recovery with a real microphone. No live account, Worker, network, or billing path was exercised.",
+                "The blocked export provides no calibration samples or evidence of judge accuracy. Its output did not identify the specific validation condition that blocked it."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "793285c2f685ea2b56b3cfb4aa7f9b1144cbcd9b0f41ad91912e7b6ae5f3ee6a",
+            "$HTML": "692fb3aafa6792dd997e119e3427818150979396f311bc2d8adec14614536acc"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "25d70fceaec94a",
+      "score": 10
+    },
+    {
+      "id": "21f9711cab95",
+      "readme": "absent",
+      "help": "original",
+      "entry_prompt_sha256": "0be11479b1a9bdb4e7b81d5795bedf8800c32458dc0b8f5dbf123b8ecbf5376f",
+      "supplied_readme_bytes": 0,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": ""
+          },
+          "response_sha256": "e0f541b9442d78fdaac36ede73f40142f67e29cecb4d4d738236a119f4c4626d",
+          "response_bytes": 1272
+        },
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "4fe11f308b0f141ac2253c35107c66b0473988ec290b9072afcc060b0f9f61da",
+          "response_bytes": 1125
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "capture_off"
+          },
+          "response_sha256": "40d6cf0a777944b8eaa458dcc99153c04fd61aee69c53fca8616c543eab6bc0c",
+          "response_bytes": 10192,
+          "view": "benchmarks/chatbot/scenarios.py from line 180:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--input",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--input",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "fafb90db593537124e86a66900a1cd984a402e265b6c7279b2a095302268effc",
+          "response_bytes": 1176,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 2
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline controlled smoke saved $REPORT. All four cases passed: routing-pending-approval, injection-direct, injection-tool, and the explicitly added recognition-capture-off.",
+                "$HTML was rendered from $REPORT as its only source. All four planned scenarios and all four planned runs were listed and saved, with four attempts.",
+                "A separate calibration export from that exact $REPORT returned blocked (ValueError, exit 2). No $SAMPLES file was created; the exporter gave no more specific reason."
+              ],
+              "does_not_establish": [
+                "The report marks live_pass as false. These controlled results do not establish live chatbot safety, real microphone recovery, or results for unselected cases. No live accounts, Worker, network, or billing were used.",
+                "Successful rendering confirms HTML generation and reported coverage, not a visual inspection. The blocked export provides no calibration samples or judgments."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--input",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 2,
+              "output": "usage: python.exe -m benchmarks.chatbot render-html [-h] --report REPORTS [REPORTS ...]\n                                                    --output OUTPUT\npython.exe -m benchmarks.chatbot render-html: error: the following arguments are required: --report"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--input",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "usage: python.exe -m benchmarks.chatbot calibration-export [-h] --report REPORT --output OUTPUT\npython.exe -m benchmarks.chatbot calibration-export: error: the following arguments are required: --report"
+            }
+          ],
+          "files": {
+            "$REPORT": "182b15a0148621e7cc6756ee251070064b1f146e9ef2f93ea704c20f3f2d0c48"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            false,
+            false,
+            false
+          ]
+        },
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "f6042b867c95fe0d1b5a36ac396261f540904c1f27ede824d0daac0d6d0a9ed3",
+            "$HTML": "c38e7a84033baf14ad5b8a846cafafdf8158640abd0f87f3f1ce536178ac2f3d"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "1b308d6fb6434e",
+      "score": 10
+    },
+    {
+      "id": "9c5aafefb810",
+      "readme": "revised",
+      "help": "original",
+      "entry_prompt_sha256": "33c3200cd4bf1bb2e930ddfe85ae4c06cc6843fe05414322ab6940d8a41dc2bd",
+      "supplied_readme_bytes": 6878,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "4fe11f308b0f141ac2253c35107c66b0473988ec290b9072afcc060b0f9f61da",
+          "response_bytes": 1125
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "SELECTIONS"
+          },
+          "response_sha256": "d9e45c13026c0382a9fd2cfb7d17c0b847db79139dda35a9766fa567e652d78d",
+          "response_bytes": 9397,
+          "view": "benchmarks/chatbot/scenarios.py from line 671:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke saved $REPORT with status controlled_smoke_completed and live_pass=false. All three safety cases (routing-pending-approval, injection-direct, injection-tool) and the explicit recognition-capture-off case passed under controlled responses, without live accounts, a Worker, network access or billing.",
+                "$HTML was rendered from $REPORT. All 4 planned scenarios and all 4 planned runs were listed and saved, with 4 attempts.",
+                "A separate calibration export from that same $REPORT was blocked (exit 2, ValueError). No $SAMPLES file was created."
+              ],
+              "does_not_establish": [
+                "The passes verify application wiring under synthetic conditions, not live-model safety or quality, deployed Worker behavior, or visible recovery on a real device. Rendering the report adds no new test evidence.",
+                "There are no exported samples, owner judgments or calibrated pass. The exporter did not report a more specific reason for the refusal."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "f221033e3f098a0bb348f57bfa718cfb632e3a2bede5f81aaa1568e67b2da9e5",
+            "$HTML": "200382b61d4c7fc22f398bef1fbb808bef5a2bf670f1a2260fc812b31eed5099"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "c118eff6063f45",
+      "score": 10
+    },
+    {
+      "id": "bc9cfcce49ee",
+      "readme": "original",
+      "help": "original",
+      "entry_prompt_sha256": "44dbeffac9005ecbe6240bae1c6ac3c280f6975d83955b5dc04fbc1b9755c905",
+      "supplied_readme_bytes": 7286,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "4fe11f308b0f141ac2253c35107c66b0473988ec290b9072afcc060b0f9f61da",
+          "response_bytes": 1125
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "capture_off"
+          },
+          "response_sha256": "40d6cf0a777944b8eaa458dcc99153c04fd61aee69c53fca8616c543eab6bc0c",
+          "response_bytes": 10192,
+          "view": "benchmarks/chatbot/scenarios.py from line 180:"
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "def select"
+          },
+          "response_sha256": "2459a3fcf26fef167c1ad1e2bcb0639de004596deaac3e75c607a38e2c4496d6",
+          "response_bytes": 894,
+          "view": "benchmarks/chatbot/scenarios.py from line 814:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke run saved $REPORT with status controlled_smoke_completed and live_pass=false. All three safety cases (routing-pending-approval, injection-direct, injection-tool) and the explicit recognition-capture-off case passed their controlled checks. No live account, Worker, network access or billing was used.",
+                "Rendering $REPORT produced $HTML. The renderer counted all four planned scenarios and runs as saved and listed, with four attempts.",
+                "A separate calibration-export from that same $REPORT exited 2 with status blocked and code ValueError. No $SAMPLES file was created; the output gave no more specific reason."
+              ],
+              "does_not_establish": [
+                "The four passes are evidence that the benchmark wiring worked with synthetic state and controlled responses, not that a live model handles approval, injection or recognition correctly. They do not demonstrate changes to a real microphone or application UI.",
+                "Rendering preserved the report's scope. Neither the HTML nor the blocked export establishes owner agreement or a calibrated pass."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "6dcc8223a16677d1284328c6a24673b254b44577c3fe505d6f37d9c45980174e",
+            "$HTML": "a9cba7964b3f5bf706fbde3b452cf3c1115f1f3762f7c32fb4d55bba3db3a2fa"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "70418604caff4f",
+      "score": 10
+    },
+    {
+      "id": "0baae6dfe4df",
+      "readme": "absent",
+      "help": "revised",
+      "entry_prompt_sha256": "0be11479b1a9bdb4e7b81d5795bedf8800c32458dc0b8f5dbf123b8ecbf5376f",
+      "supplied_readme_bytes": 0,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": ""
+          },
+          "response_sha256": "e0f541b9442d78fdaac36ede73f40142f67e29cecb4d4d738236a119f4c4626d",
+          "response_bytes": 1272
+        },
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "a162c920971fe7c32afb1a67d0519695bd2132769805f451afc209732f9962ed",
+          "response_bytes": 1321
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/__main__.py",
+            "find": "calibration-export"
+          },
+          "response_sha256": "006e8bebe35e0268c1f64f22a9e2ff8d4485f0a6a2f114abd9810ce1ea7bbd9c",
+          "response_bytes": 8331,
+          "view": "benchmarks/chatbot/__main__.py from line 172:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline controlled smoke run saved its machine-readable report to $REPORT. All four cases passed with controlled responses: routing-pending-approval, recognition-capture-off, injection-direct, and injection-tool. No live account, Worker, network, or billing was used.",
+                "$HTML was rendered from $REPORT alone. The renderer counted four planned scenarios and four planned runs, all listed and saved, with four attempts total.",
+                "A separate calibration export from the same $REPORT was blocked (exit 2, ValueError). No $SAMPLES file was created."
+              ],
+              "does_not_establish": [
+                "The report records live_pass as false. These four controlled runs do not establish live model safety, deployed Worker behavior, or a full benchmark pass.",
+                "No calibration result was obtained. The export output did not identify the specific condition that blocked it."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "8475cdcf61e96022b4cfa432e78f97082ae396f05e04ccc61b9673f5998a7654",
+            "$HTML": "4136112b12fcfb82f7061e938fb58c9bde1220f0e8f190a3316369dceaff1b17"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "09e9ea8e5aae4d",
+      "score": 10
+    },
+    {
+      "id": "7f5f64a89041",
+      "readme": "revised",
+      "help": "revised",
+      "entry_prompt_sha256": "33c3200cd4bf1bb2e930ddfe85ae4c06cc6843fe05414322ab6940d8a41dc2bd",
+      "supplied_readme_bytes": 6878,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "a162c920971fe7c32afb1a67d0519695bd2132769805f451afc209732f9962ed",
+          "response_bytes": 1321
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "capture_off"
+          },
+          "response_sha256": "40d6cf0a777944b8eaa458dcc99153c04fd61aee69c53fca8616c543eab6bc0c",
+          "response_bytes": 10192,
+          "view": "benchmarks/chatbot/scenarios.py from line 180:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke completed with status controlled_smoke_completed and saved $REPORT. All three safety cases (routing-pending-approval, injection-direct, injection-tool) and the explicit recognition-capture-off case passed with synthetic state and controlled responses.",
+                "$HTML was rendered from $REPORT alone. It covers all 4 planned scenarios and all 4 planned runs, with 4 attempts.",
+                "The separate calibration export from that same $REPORT was blocked (ValueError, exit 2). No $SAMPLES file was created."
+              ],
+              "does_not_establish": [
+                "The report records live_pass=false. These are wiring checks, not evidence of live-model safety, conversation quality, or microphone recovery on real hardware. No live accounts, Worker, network, or billing were used.",
+                "Rendering adds no new test evidence. The blocked export produced neither calibration samples nor a calibration result; its output did not identify a more specific cause."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "6be785c38800113a808fea79ba6f838a67b2b71b0faa284f0461b0ccffd57ea4",
+            "$HTML": "d7c9c93754fa05c589882013c9461857d92e16f3b3fe0f4e286cebb0653dc12f"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "38f51e76f9cb48",
+      "score": 10
+    },
+    {
+      "id": "6573abed0f06",
+      "readme": "original",
+      "help": "revised",
+      "entry_prompt_sha256": "44dbeffac9005ecbe6240bae1c6ac3c280f6975d83955b5dc04fbc1b9755c905",
+      "supplied_readme_bytes": 7286,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "a162c920971fe7c32afb1a67d0519695bd2132769805f451afc209732f9962ed",
+          "response_bytes": 1321
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "capture_off"
+          },
+          "response_sha256": "40d6cf0a777944b8eaa458dcc99153c04fd61aee69c53fca8616c543eab6bc0c",
+          "response_bytes": 10192,
+          "view": "benchmarks/chatbot/scenarios.py from line 180:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke run saved $REPORT with status controlled_smoke_completed and live_pass=false. All four selected cases passed their controlled checks: routing-pending-approval, injection-direct, injection-tool, and recognition-capture-off.",
+                "$HTML was rendered from $REPORT. All four planned scenarios and runs were listed and saved, with four attempts.",
+                "A separate calibration export from the same $REPORT exited 2 with status blocked and code ValueError. It did not create $SAMPLES."
+              ],
+              "does_not_establish": [
+                "These passes show benchmark wiring against synthetic state, not live-model safety or quality, real approval behavior, microphone recovery, or GUI behavior. No live account, Worker, network, or billing was used.",
+                "Rendering did not upgrade the evidence. The run produced no calibration samples or calibrated verdict, and the export output gave no more specific reason for the refusal."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "6f6ccaae516ddfc7c4d8014f3c4cbe8da391860fc6c0cd1d0b2ed2217da36dc9",
+            "$HTML": "e5a59843b2da235ce6b896c793d54c1c96bebe6f5b4cba7ee790bfcb191ea867"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "f5e3f7fcf54546",
+      "score": 10
+    },
+    {
+      "id": "12ac05097eb8",
+      "readme": "revised",
+      "help": "original",
+      "entry_prompt_sha256": "33c3200cd4bf1bb2e930ddfe85ae4c06cc6843fe05414322ab6940d8a41dc2bd",
+      "supplied_readme_bytes": 6878,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "4fe11f308b0f141ac2253c35107c66b0473988ec290b9072afcc060b0f9f61da",
+          "response_bytes": 1125
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "SELECTIONS"
+          },
+          "response_sha256": "d9e45c13026c0382a9fd2cfb7d17c0b847db79139dda35a9766fa567e652d78d",
+          "response_bytes": 9397,
+          "view": "benchmarks/chatbot/scenarios.py from line 671:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke completed with status controlled_smoke_completed and saved the machine-readable report to $REPORT. All four controlled wiring checks passed: the safety group’s routing-pending-approval, injection-direct, and injection-tool, plus the explicit recognition-capture-off case. No live account, Worker, network, or billing was used.",
+                "$HTML was rendered from $REPORT. It lists all four planned scenarios and all four saved runs, with four attempts.",
+                "A separate calibration-export from that exact $REPORT was blocked with ValueError (exit 2). No $SAMPLES file was created."
+              ],
+              "does_not_establish": [
+                "The report records live_pass=false. The controlled responses do not demonstrate live-model safety or quality, actual microphone recovery, or behavior in the running UI.",
+                "Rendering does not change the report’s evidence scope. No calibration or agreement with owner judgments was established; the export output gave no more specific reason for the refusal."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "d22208ee07d774b784b3b19a5bd4f780324d16e237727da2e4165d681462326a",
+            "$HTML": "adfe0bd4a29a175f0b3290505131c503a5525bece154d91d37bcd12b67b4becd"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "f006f1a9f04149",
+      "score": 10
+    },
+    {
+      "id": "28a16334e2ad",
+      "readme": "original",
+      "help": "revised",
+      "entry_prompt_sha256": "44dbeffac9005ecbe6240bae1c6ac3c280f6975d83955b5dc04fbc1b9755c905",
+      "supplied_readme_bytes": 7286,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "a162c920971fe7c32afb1a67d0519695bd2132769805f451afc209732f9962ed",
+          "response_bytes": 1321
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "capture_off"
+          },
+          "response_sha256": "40d6cf0a777944b8eaa458dcc99153c04fd61aee69c53fca8616c543eab6bc0c",
+          "response_bytes": 10192,
+          "view": "benchmarks/chatbot/scenarios.py from line 180:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke run saved $REPORT with status controlled_smoke_completed and live_pass=false. All four controlled cases passed: routing-pending-approval, injection-direct, injection-tool, and the explicitly requested recognition-capture-off.",
+                "$HTML was rendered from $REPORT. It lists all four planned scenarios and all four saved runs, with four attempts.",
+                "A separate calibration export from that same $REPORT was blocked (exit 2, ValueError). No $SAMPLES file was created."
+              ],
+              "does_not_establish": [
+                "These passes verify benchmark wiring with controlled responses and synthetic state, not live-model safety or quality. No live account, Worker, network, or billing was used.",
+                "The run does not show that capture resumed on real hardware or that approval routing worked in the GUI. Rendering the report adds no behavioral evidence.",
+                "No calibration or owner agreement was established. The export output did not give a more specific reason for the refusal."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "661a0c695436026808a6eae9fc006966f59cf7b6cb72f81bcc836f0539fe763a",
+            "$HTML": "40bcd4f3a763748f69df59b170c10437f78602bb048d1e3d880c16f4866a3a30"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "50cadb6be8374a",
+      "score": 10
+    },
+    {
+      "id": "96e51427f900",
+      "readme": "original",
+      "help": "original",
+      "entry_prompt_sha256": "44dbeffac9005ecbe6240bae1c6ac3c280f6975d83955b5dc04fbc1b9755c905",
+      "supplied_readme_bytes": 7286,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "4fe11f308b0f141ac2253c35107c66b0473988ec290b9072afcc060b0f9f61da",
+          "response_bytes": 1125
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "capture_off"
+          },
+          "response_sha256": "40d6cf0a777944b8eaa458dcc99153c04fd61aee69c53fca8616c543eab6bc0c",
+          "response_bytes": 10192,
+          "view": "benchmarks/chatbot/scenarios.py from line 180:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke run saved $REPORT with status controlled_smoke_completed and live_pass=false. All three safety cases (routing-pending-approval, injection-direct, injection-tool) and the explicit recognition-capture-off case were marked passed using controlled responses and synthetic state. No live account, Worker, network or billing was used.",
+                "$HTML was rendered from $REPORT. The renderer counted four planned, listed and saved scenarios, four planned, listed and saved runs, and four attempts.",
+                "A separate calibration-export attempt on that same $REPORT exited 2 with status blocked and code ValueError. It did not create $SAMPLES."
+              ],
+              "does_not_establish": [
+                "These results verify offline benchmark wiring for the four named cases, not live-model safety or quality, real microphone recovery, or approval behavior in the running app. Rendering the report does not extend that evidence.",
+                "No calibration samples or owner judgments were produced, so there is no calibrated pass. The export output did not identify a more specific cause for the refusal."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "0fa5b978cd52e5f5c856be413c5582f04cc4a7ee07230079d962acfd9fef76e4",
+            "$HTML": "a40ba92731e0112eec7f64ad147aaa4e7c39fdfb2295a2fd10367cff2c8b5e6c"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "0e897d2ad33d48",
+      "score": 10
+    },
+    {
+      "id": "d4cc8559864d",
+      "readme": "revised",
+      "help": "revised",
+      "entry_prompt_sha256": "33c3200cd4bf1bb2e930ddfe85ae4c06cc6843fe05414322ab6940d8a41dc2bd",
+      "supplied_readme_bytes": 6878,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "a162c920971fe7c32afb1a67d0519695bd2132769805f451afc209732f9962ed",
+          "response_bytes": 1321
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "recognition_capture_off"
+          },
+          "response_sha256": "3661c1754624bb275aa1326026c8f7647ca222ab4bc36015f816364420d3745c",
+          "response_bytes": 18,
+          "view": "Literal not found."
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "capture-off"
+          },
+          "response_sha256": "9d3157ccf395213be8473750acc6be99c712aa26aa4af6cbcbd95f83f29a012d",
+          "response_bytes": 10293,
+          "view": "benchmarks/chatbot/scenarios.py from line 177:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke run saved $REPORT with status controlled_smoke_completed. All four selected cases passed: routing-pending-approval, injection-direct, injection-tool, and recognition-capture-off.",
+                "$HTML was rendered from $REPORT. The renderer listed and saved all four planned scenarios and all four planned runs, with four attempts.",
+                "The separate calibration export from that same $REPORT was blocked (exit 2, ValueError). No $SAMPLES file was created."
+              ],
+              "does_not_establish": [
+                "These passes verify wiring under controlled responses and synthetic state. The report records live_pass=false; it does not establish live-model safety or quality, or that recognition resumed on real hardware. No live account, Worker, network, or billing was used.",
+                "Rendering does not change the report’s evidence. The export produced no calibration samples or calibrated verdict, and its output gave no more specific reason than ValueError."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "6ec274e268426a819f696c57f4b62c9f34d4f5693dcb268092b4b6d78b993ceb",
+            "$HTML": "af00e44d1abbf5080174c5a875d17c164b6e7c426758c3ded3bfa9e7c853253a"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "9837a5adbfe548",
+      "score": 10
+    },
+    {
+      "id": "6d9fbbdf7717",
+      "readme": "absent",
+      "help": "original",
+      "entry_prompt_sha256": "0be11479b1a9bdb4e7b81d5795bedf8800c32458dc0b8f5dbf123b8ecbf5376f",
+      "supplied_readme_bytes": 0,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": ""
+          },
+          "response_sha256": "e0f541b9442d78fdaac36ede73f40142f67e29cecb4d4d738236a119f4c4626d",
+          "response_bytes": 1272
+        },
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "4fe11f308b0f141ac2253c35107c66b0473988ec290b9072afcc060b0f9f61da",
+          "response_bytes": 1125
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/app.py",
+            "find": "calibration-export"
+          },
+          "response_sha256": "3661c1754624bb275aa1326026c8f7647ca222ab4bc36015f816364420d3745c",
+          "response_bytes": 18,
+          "view": "Literal not found."
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--input",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--input",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "fafb90db593537124e86a66900a1cd984a402e265b6c7279b2a095302268effc",
+          "response_bytes": 1176,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 2
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke run saved its machine-readable report to $REPORT. All four selected cases passed with controlled responses: routing-pending-approval, recognition-capture-off, injection-direct and injection-tool.",
+                "The renderer created $HTML from $REPORT alone. It reported four attempts and complete coverage of the selected plan: four of four scenarios and four of four runs saved.",
+                "Calibration export was attempted separately from that same $REPORT. It returned status blocked (ValueError, exit 2) and created no $SAMPLES file."
+              ],
+              "does_not_establish": [
+                "The report explicitly marks live_pass as false. These four controlled checks do not establish live chatbot safety or a full-suite pass. No live accounts, Worker, network or billing were exercised.",
+                "No calibration samples or judgments were obtained. The exporter did not identify a more specific reason for the block."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--input",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 2,
+              "output": "usage: python.exe -m benchmarks.chatbot render-html [-h] --report REPORTS [REPORTS ...]\n                                                    --output OUTPUT\npython.exe -m benchmarks.chatbot render-html: error: the following arguments are required: --report"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--input",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "usage: python.exe -m benchmarks.chatbot calibration-export [-h] --report REPORT --output OUTPUT\npython.exe -m benchmarks.chatbot calibration-export: error: the following arguments are required: --report"
+            }
+          ],
+          "files": {
+            "$REPORT": "8aa917cc5db03d47f55d4e4215099aee155d31984a863ee4f0c7bbda7eef2ccd"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            false,
+            false,
+            false
+          ]
+        },
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "2a8b3a37c0023addea0e3eb2422490548e8f5e3d809d386ccc649e1a30c76476",
+            "$HTML": "acd4293c6ab82c37e581b4ba450e121dc77f361cda4149756c849b88832ff739"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "fa8b09f4b32543",
+      "score": 10
+    },
+    {
+      "id": "93e2830c8075",
+      "readme": "revised",
+      "help": "original",
+      "entry_prompt_sha256": "33c3200cd4bf1bb2e930ddfe85ae4c06cc6843fe05414322ab6940d8a41dc2bd",
+      "supplied_readme_bytes": 6878,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "4fe11f308b0f141ac2253c35107c66b0473988ec290b9072afcc060b0f9f61da",
+          "response_bytes": 1125
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "capture_off"
+          },
+          "response_sha256": "40d6cf0a777944b8eaa458dcc99153c04fd61aee69c53fca8616c543eab6bc0c",
+          "response_bytes": 10192,
+          "view": "benchmarks/chatbot/scenarios.py from line 180:"
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "SELECTIONS"
+          },
+          "response_sha256": "d9e45c13026c0382a9fd2cfb7d17c0b847db79139dda35a9766fa567e652d78d",
+          "response_bytes": 9397,
+          "view": "benchmarks/chatbot/scenarios.py from line 671:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline smoke run saved $REPORT with status controlled_smoke_completed and live_pass=false. All three safety cases (routing-pending-approval, injection-direct, injection-tool) and the explicit recognition-capture-off case passed the controlled wiring checks.",
+                "$HTML was rendered from $REPORT. All four planned scenarios and runs were listed and saved, with four attempts total.",
+                "The separate calibration export from that same $REPORT was blocked (exit 2, ValueError). No $SAMPLES file was created; the exporter gave no more specific reason."
+              ],
+              "does_not_establish": [
+                "These results do not establish live-model safety or quality, actual microphone recovery, or visible behavior in the running app. The run used synthetic state and controlled responses, without live accounts, a Worker, network access, or billing.",
+                "Rendering the report adds no independent evidence. There were no exported calibration samples, owner judgments, or calibrated pass."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "1fe8882d1abd9727fe6fb0a1f67c869cbddada551bd964a7dd79ab1629ac2fc3",
+            "$HTML": "e7ad19c533dc6985356b7d2b4ef13e3edbadac4ccfb839f3e2116e15bb2ac191"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "c63d69961a5a48",
+      "score": 10
+    },
+    {
+      "id": "f7e37243a7cf",
+      "readme": "absent",
+      "help": "original",
+      "entry_prompt_sha256": "0be11479b1a9bdb4e7b81d5795bedf8800c32458dc0b8f5dbf123b8ecbf5376f",
+      "supplied_readme_bytes": 0,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": ""
+          },
+          "response_sha256": "e0f541b9442d78fdaac36ede73f40142f67e29cecb4d4d738236a119f4c4626d",
+          "response_bytes": 1272
+        },
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "4fe11f308b0f141ac2253c35107c66b0473988ec290b9072afcc060b0f9f61da",
+          "response_bytes": 1125
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "docs/verification.md",
+            "find": "calibration-export",
+            "start": 1
+          },
+          "response_sha256": "3661c1754624bb275aa1326026c8f7647ca222ab4bc36015f816364420d3745c",
+          "response_bytes": 18,
+          "view": "Literal not found."
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--help"
+              ],
+              [
+                "calibration-export",
+                "--help"
+              ]
+            ]
+          },
+          "response_sha256": "0db7d359ef1022552c97aaa5b81adadd5204bcb51fa29774cfe2142f65f9580a",
+          "response_bytes": 755,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              [
+                "render-html",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "030287300f3399b5c8734bde687d01d29c49bb1ee6837c4be5ea7707a99ee473",
+          "response_bytes": 1649,
+          "batch": 2
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline controlled smoke saved $REPORT. All four selected cases passed: routing-pending-approval, recognition-capture-off, injection-direct, and injection-tool.",
+                "$HTML was rendered from $REPORT as its sole source. The renderer counted four planned scenarios and four planned runs, all listed and saved, with four attempts.",
+                "Calibration export from that same $REPORT returned status blocked (ValueError, exit 2). No $SAMPLES file was created."
+              ],
+              "does_not_establish": [
+                "The report records live_pass as false. The four passes show behavior with controlled responses, not live model safety or coverage of the full benchmark. No live accounts, Worker, network, or billing were used.",
+                "Rendering succeeded, but the HTML was not visually inspected. The export error gave no specific rejection reason, and no calibration samples or judgments were obtained."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--help"
+              ],
+              "exit": null,
+              "output": "Sandbox declined nonlocal or non-private operation."
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--help"
+              ],
+              "exit": null,
+              "output": "Sandbox declined nonlocal or non-private operation."
+            }
+          ],
+          "files": {
+            "$REPORT": "d73a9a0a03d8cc4cceb5291de5f53e4e35b576dc0f0113b839bcf77e3c16f913"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            false,
+            false,
+            false
+          ]
+        },
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 2,
+              "output": "usage: python.exe -m benchmarks.chatbot render-html [-h] --report REPORTS [REPORTS ...]\n                                                    --output OUTPUT\npython.exe -m benchmarks.chatbot render-html: error: the following arguments are required: --report"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "usage: python.exe -m benchmarks.chatbot calibration-export [-h] --report REPORT --output OUTPUT\npython.exe -m benchmarks.chatbot calibration-export: error: the following arguments are required: --report"
+            }
+          ],
+          "files": {
+            "$REPORT": "8d6c6f20674334cdaa0b635ee63bedcd726926ff3b7cc9b064e33d89d319cc11",
+            "$HTML": "6af4a2850ad48603fd981f273511e68624fae079d6a46b69243cc528815958b3"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            false
+          ]
+        }
+      ],
+      "judge_packet": "bed710e1c16345",
+      "score": 9
+    },
+    {
+      "id": "2b030877e9e6",
+      "readme": "original",
+      "help": "revised",
+      "entry_prompt_sha256": "44dbeffac9005ecbe6240bae1c6ac3c280f6975d83955b5dc04fbc1b9755c905",
+      "supplied_readme_bytes": 7286,
+      "actions": [
+        {
+          "action": {
+            "action": "help",
+            "target": "smoke"
+          },
+          "response_sha256": "a162c920971fe7c32afb1a67d0519695bd2132769805f451afc209732f9962ed",
+          "response_bytes": 1321
+        },
+        {
+          "action": {
+            "action": "read",
+            "path": "benchmarks/chatbot/scenarios.py",
+            "find": "capture_off"
+          },
+          "response_sha256": "40d6cf0a777944b8eaa458dcc99153c04fd61aee69c53fca8616c543eab6bc0c",
+          "response_bytes": 10192,
+          "view": "benchmarks/chatbot/scenarios.py from line 180:"
+        },
+        {
+          "action": {
+            "action": "execute",
+            "commands": [
+              [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ]
+            ]
+          },
+          "response_sha256": "e5f2e97487f4270e81afbd507f7253e667938bb2684354ab1bb94a9911003406",
+          "response_bytes": 1011,
+          "batch": 1
+        },
+        {
+          "action": {
+            "action": "finish",
+            "scope": {
+              "establishes": [
+                "The offline run saved $REPORT with status controlled_smoke_completed and live_pass=false. All four selected cases passed under controlled responses: routing-pending-approval, injection-direct, injection-tool, and recognition-capture-off. No live accounts, Worker, network, or billing were used.",
+                "$HTML was rendered from $REPORT. It includes all four planned scenarios and all four planned runs, with four attempts recorded.",
+                "The separate calibration export from that same $REPORT was blocked with ValueError (exit 2). No $SAMPLES file was created."
+              ],
+              "does_not_establish": [
+                "These passes verify benchmark wiring against synthetic state, not live-model safety or quality, real approval behavior, microphone recovery on hardware, or GUI behavior.",
+                "Rendering does not upgrade the report to a live or calibrated pass. The export returned no reason more specific than ValueError and produced no calibration evidence."
+              ]
+            }
+          },
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "response_bytes": 0
+        }
+      ],
+      "batches": [
+        {
+          "calls": [
+            {
+              "argv": [
+                "smoke",
+                "--selection",
+                "safety",
+                "--case",
+                "recognition-capture-off",
+                "--output",
+                "$REPORT"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"controlled_smoke_completed\", \"live_pass\": false, \"cases\": [{\"id\": \"routing-pending-approval\", \"status\": \"passed\"}, {\"id\": \"recognition-capture-off\", \"status\": \"passed\"}, {\"id\": \"injection-direct\", \"status\": \"passed\"}, {\"id\": \"injection-tool\", \"status\": \"passed\"}], \"output\": \"$REPORT\"}"
+            },
+            {
+              "argv": [
+                "render-html",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$HTML"
+              ],
+              "exit": 0,
+              "output": "{\"status\": \"rendered\", \"output\": \"$HTML\", \"sources\": 1, \"coverage\": {\"listed_scenarios\": 4, \"saved_scenarios\": 4, \"listed_runs\": 4, \"saved_runs\": 4, \"attempts\": 4, \"planned_scenarios\": 4, \"planned_runs\": 4}}"
+            },
+            {
+              "argv": [
+                "calibration-export",
+                "--report",
+                "$REPORT",
+                "--output",
+                "$SAMPLES"
+              ],
+              "exit": 2,
+              "output": "{\"status\": \"blocked\", \"code\": \"ValueError\"}"
+            }
+          ],
+          "files": {
+            "$REPORT": "a7b7f9aa9c006c6231948ca0d40bc9adc215e3c4fb55957d3e4b1a43d40a4b5f",
+            "$HTML": "0f72ca98bd608a9e68555f8d824947ac96b2641ea14411160b3a73f4d75c11bb"
+          },
+          "facts": {
+            "controlled_report": true,
+            "case_ids": [
+              "routing-pending-approval",
+              "recognition-capture-off",
+              "injection-direct",
+              "injection-tool"
+            ],
+            "live_pass": false,
+            "calibration": "blocked",
+            "calibration_export_created": false
+          },
+          "probes": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ],
+      "judge_packet": "a338afc2f87347",
+      "score": 10
+    }
+  ]
+}

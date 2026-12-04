@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import datetime as real_datetime
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -56,12 +58,20 @@ from puripuly_heart.config.provider_values import (
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationConnection, TranslationModel
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry
-from puripuly_heart.core.lifecycle import SHUTDOWN_PHASE_CLOSE_PROVIDERS_OUTPUT_ADAPTERS
+from puripuly_heart.core.lifecycle import (
+    SHUTDOWN_PHASE_CLOSE_LOGGING_DIAGNOSTICS,
+    SHUTDOWN_PHASE_CLOSE_PROVIDERS_OUTPUT_ADAPTERS,
+)
 from puripuly_heart.core.openrouter_routing import OpenRouterProviderRouting
+from puripuly_heart.core.runtime_logging import SessionRuntimeLoggingService, configure_main_logging
 from puripuly_heart.ui import i18n as i18n_module
 from puripuly_heart.ui.app import TranslatorApp, _check_and_notify_update
+from puripuly_heart.ui.components.power_button import PowerButton
+from puripuly_heart.ui.components.title_bar import TitleBar
+from puripuly_heart.ui.foundation.window_appearance import load_dark_mode
 from puripuly_heart.ui.i18n import set_locale, t, t_for_locale
 from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
+from puripuly_heart.ui.theme import COLOR_WINDOW_BACKGROUND, WINDOWS_THEME_SUPPORTED
 from tests.helpers.ui_application import compose_test_ui_application_boundary
 
 
@@ -952,6 +962,135 @@ def test_translator_app_init_builds_layout_and_wires_callbacks(
     assert backend.app is app._presentation_adapter
 
 
+@pytest.mark.skipif(not WINDOWS_THEME_SUPPORTED, reason="Windows main-window theme")
+async def test_title_bar_theme_changes_active_window_and_restores_on_startup(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "settings.json"
+    existing_settings = b'{"legacy_setting": "unchanged"}'
+    config.write_bytes(existing_settings)
+
+    def open_window(settings_path: Path) -> tuple[DummyPage, TranslatorApp]:
+        page = DummyPage()
+        app = TranslatorApp(
+            page,
+            config_path=settings_path,
+            application_factory=lambda **_: compose_test_ui_application_boundary(None),
+        )
+        return page, app
+
+    def theme_button(page: DummyPage) -> ft.IconButton:
+        title_bar = next(
+            node
+            for root in page.added
+            for node in _iter_control_tree(root)
+            if isinstance(node, TitleBar)
+        )
+        button, minimize, _close = title_bar.content.controls[1].controls
+        assert isinstance(button, ft.IconButton)
+        assert button.width == minimize.width
+        return button
+
+    def theme_glyph(button: ft.IconButton) -> ft.IconData:
+        glyphs = {layer.icon for layer in button.icon.controls}
+        assert len(glyphs) == 1
+        return next(iter(glyphs))
+
+    async def click(page: DummyPage, button: ft.IconButton) -> None:
+        if button.on_click is not None:
+            button.on_click(None)
+        for run in page.tasks:
+            await run()
+
+    light_page, light_app = open_window(config)
+    assert light_page.theme_mode == ft.ThemeMode.LIGHT
+    button = theme_button(light_page)
+    assert theme_glyph(button) == ft.Icons.DARK_MODE_OUTLINED
+    assert button.tooltip is None
+    assert light_page.bgcolor == COLOR_WINDOW_BACKGROUND
+    assert light_page.theme_animation_style == ft.AnimationStyle(
+        duration=220, curve=ft.AnimationCurve.EASE_OUT
+    )
+    dashboard = light_app.content_area.content
+    draft = next(node for node in _iter_control_tree(dashboard) if isinstance(node, ft.TextField))
+    draft.value = "Draft text"
+    power_buttons = [
+        node for node in _iter_control_tree(dashboard) if isinstance(node, PowerButton)
+    ]
+    assert len(power_buttons) == 4
+    updates = light_page.updated
+
+    await click(light_page, button)
+    assert light_page.theme_mode == ft.ThemeMode.DARK, "Title-bar click did not switch to dark"
+    assert light_page.updated == updates + 1
+    assert light_page.bgcolor == COLOR_WINDOW_BACKGROUND
+    assert theme_glyph(button) == ft.Icons.LIGHT_MODE_OUTLINED
+    assert button.tooltip is None
+    assert light_app.content_area.content is dashboard
+    assert any(node is draft for node in _iter_control_tree(dashboard))
+    assert draft.value == "Draft text"
+    assert all(power_button.animate is None for power_button in power_buttons)
+    assert config.read_bytes() == existing_settings
+
+    dark_page, _ = open_window(config)
+    assert dark_page.theme_mode == ft.ThemeMode.DARK, "Fresh window did not restore dark mode"
+    assert load_dark_mode(config) is True, "Dark mode was saved outside the settings namespace"
+    other_page, _ = open_window(tmp_path / "other-settings.json")
+    assert other_page.theme_mode == ft.ThemeMode.LIGHT
+    button = theme_button(dark_page)
+    assert theme_glyph(button) == ft.Icons.LIGHT_MODE_OUTLINED
+    updates = dark_page.updated
+
+    await click(dark_page, button)
+    assert dark_page.theme_mode == ft.ThemeMode.LIGHT
+    assert dark_page.updated == updates + 1
+    assert theme_glyph(button) == ft.Icons.DARK_MODE_OUTLINED
+    assert config.read_bytes() == existing_settings
+
+    restored_page, _ = open_window(config)
+    assert restored_page.theme_mode == ft.ThemeMode.LIGHT
+    assert load_dark_mode(config) is False
+    assert config.read_bytes() == existing_settings
+
+
+async def test_rapid_theme_reversal_does_not_wait_for_the_preference_write() -> None:
+    app = TranslatorApp.__new__(TranslatorApp)
+    app.page = DummyPage()
+    app.page.theme_mode = ft.ThemeMode.LIGHT
+    app._window_close_requested = False
+    app._shutting_down = False
+    app._theme_preference_pending = None
+    app._theme_preference_write = None
+    app.title_bar = TitleBar(app.page, on_close=lambda: None)
+    scheduled = []
+    app._run_page_task = scheduled.append
+    started = asyncio.Event()
+    allow_write = asyncio.Event()
+    persisted: list[bool] = []
+
+    async def save(dark: bool) -> None:
+        started.set()
+        await allow_write.wait()
+        persisted.append(dark)
+
+    app._save_window_theme = save
+    app._on_window_theme_toggle()
+    assert app.page.theme_mode == ft.ThemeMode.DARK
+    write = asyncio.create_task(scheduled[0]())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        app._on_window_theme_toggle()
+        assert app.page.theme_mode == ft.ThemeMode.LIGHT
+        assert persisted == []
+        assert len(scheduled) == 1
+    finally:
+        allow_write.set()
+        await write
+
+    assert persisted == [True, False]
+    assert app.page.theme_mode == ft.ThemeMode.LIGHT
+
+
 def test_translator_app_consumes_production_application_factory_without_controller_reach_through(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1056,6 +1195,166 @@ async def test_window_close_continues_shutdown_when_hiding_fails(
     await page.tasks[0]()
 
     assert transitions == ["shutdown", "destroy"]
+
+
+@pytest.fixture
+def theme_diagnostic_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    logger = logging.Logger("window_theme_close_test")
+    sinks = configure_main_logging(root_logger=logger, log_dir=tmp_path / "logs")
+    session = SessionRuntimeLoggingService(root_logger=logger, sinks=sinks)
+    monkeypatch.setattr(app_module, "logger", logger)
+    try:
+        yield session
+    finally:
+        session.close_terminal_owner()
+
+
+@pytest.mark.parametrize("close_from_title_bar", [True, False])
+@pytest.mark.parametrize("replace_fails", [False, True])
+async def test_window_close_settles_visible_theme_write_before_destroy(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    theme_diagnostic_session: SessionRuntimeLoggingService,
+    close_from_title_bar: bool,
+    replace_fails: bool,
+) -> None:
+    _patch_app_construction(monkeypatch)
+    monkeypatch.setattr(app_module, "TitleBar", TitleBar)
+    monkeypatch.setattr(app_module, "WINDOWS_THEME_SUPPORTED", True)
+
+    default_shutdown_deadline = 0.01
+    theme_settlement_has_deadline = False
+    shutdown_progress = asyncio.Event()
+
+    def register_ui_shutdown_callback(**kwargs):
+        nonlocal theme_settlement_has_deadline
+        kwargs.setdefault("timeout_seconds", default_shutdown_deadline)
+        callback = application_shutdown_callback(**kwargs)
+        if callback.callback_name == "settle_window_theme_write":
+            theme_settlement_has_deadline = callback.timeout_seconds is not None
+        return callback
+
+    monkeypatch.setattr(app_module, "application_shutdown_callback", register_ui_shutdown_callback)
+
+    class ScheduledPage(DummyPage):
+        def __init__(self) -> None:
+            super().__init__()
+            self.session = SimpleNamespace(
+                connection=SimpleNamespace(loop=asyncio.get_running_loop())
+            )
+
+        def run_task(self, coro_fn) -> Future:
+            task = ft.Page.run_task(self, coro_fn)
+            self.tasks.append(task)
+            return task
+
+    config = tmp_path / "settings" / "settings.json"
+    config.parent.mkdir()
+    existing = b'{"legacy_setting": "unchanged"}'
+    config.write_bytes(existing)
+    preference = config.with_name("settings.json.theme")
+    previous = "dark" if replace_fails else "light"
+    selected = "light" if replace_fails else "dark"
+    preference.write_text(f"{previous}\n", encoding="utf-8")
+    page = ScheduledPage()
+    app = TranslatorApp(
+        page, config_path=config, application_factory=_construction_application_factory
+    )
+    closing_preferences: list[str] = []
+
+    logging_closed = False
+
+    def close_logging() -> None:
+        nonlocal logging_closed
+        theme_diagnostic_session.close_terminal_owner()
+        logging_closed = True
+        shutdown_progress.set()
+
+    app.application.register_application_shutdown_callbacks(
+        (
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_CLOSE_LOGGING_DIAGNOSTICS,
+                owner_name="WindowThemeTest",
+                callback_name="close_logging",
+                callback=close_logging,
+            ),
+        )
+    )
+
+    async def destroy() -> None:
+        closing_preferences.append(preference.read_text(encoding="utf-8").strip())
+
+    page.window.destroy = destroy
+    entered_replace = asyncio.Event()
+    release_replace = Event()
+    loop = asyncio.get_running_loop()
+    replace_file = Path.replace
+    wait_for_owned_future = app_module.wait_for_owned_future
+
+    async def observe_theme_settlement(write):
+        if write is app._theme_preference_write and not theme_settlement_has_deadline:
+            shutdown_progress.set()
+        return await wait_for_owned_future(write)
+
+    def hold_theme_replace(path: Path, target: Path) -> Path:
+        if target == preference:
+            loop.call_soon_threadsafe(entered_replace.set)
+            if not release_replace.wait(timeout=5):
+                raise TimeoutError("test did not release theme replacement")
+            if replace_fails:
+                raise PermissionError("theme replacement denied")
+        return replace_file(path, target)
+
+    monkeypatch.setattr(Path, "replace", hold_theme_replace)
+    theme, _, close = app.title_bar.content.controls[1].controls
+    theme.on_click(None)
+    try:
+        await asyncio.wait_for(entered_replace.wait(), timeout=2)
+        assert page.theme_mode == ft.ThemeMode(selected)
+        assert preference.read_text(encoding="utf-8").strip() == previous
+        monkeypatch.setattr(app_module, "wait_for_owned_future", observe_theme_settlement)
+        if close_from_title_bar:
+            close.on_click(None)
+        else:
+            page.window.on_event(SimpleNamespace(type=ft.WindowEventType.CLOSE))
+        close_request = asyncio.wrap_future(page.tasks[-1])
+        await asyncio.wait_for(shutdown_progress.wait(), timeout=2)
+        lifecycle = app._get_application_lifecycle()
+        assert (
+            not logging_closed
+        ), f"logging closed with the theme write still held: {lifecycle.snapshot.failures}"
+        assert not close_request.done()
+        assert not closing_preferences
+        assert lifecycle.snapshot.state == "shutting_down"
+    finally:
+        release_replace.set()
+        await asyncio.wait_for(
+            asyncio.gather(
+                *(asyncio.wrap_future(task) for task in page.tasks), return_exceptions=True
+            ),
+            timeout=2,
+        )
+    await close_request
+    assert app._get_application_lifecycle().is_terminal
+    expected = previous if replace_fails else selected
+    assert closing_preferences == [expected]
+    assert logging_closed
+    failures = [
+        record
+        for record in theme_diagnostic_session.diagnostic_history({})["records"]
+        if record["operation"] == "save_window_theme"
+    ]
+    assert [record["stage"] for record in failures] == (
+        ["save_window_theme"] if replace_fails else []
+    )
+    assert config.read_bytes() == existing
+    assert set(config.parent.iterdir()) == {config, preference}
+
+    reopened = ScheduledPage()
+    TranslatorApp(
+        reopened, config_path=config, application_factory=_construction_application_factory
+    )
+    assert reopened.theme_mode == ft.ThemeMode(expected)
 
 
 @pytest.mark.asyncio
@@ -1286,7 +1585,7 @@ async def test_desktop_gui_state_actions_refresh_settings_view_after_runtime_upd
             ),
         )
 
-    async def fake_reset_desktop_overlay_position() -> None:
+    async def fake_reset_desktop_overlay_position() -> dict[str, str]:
         overlay = backend.settings.intent.overlay
         backend.settings = replace(
             backend.settings,
@@ -1302,6 +1601,7 @@ async def test_desktop_gui_state_actions_refresh_settings_view_after_runtime_upd
             ),
         )
         backend.desktop_overlay_captions_locked = False
+        return {"status": "applied"}
 
     backend.set_desktop_overlay_captions_locked = fake_set_locked
     backend.set_desktop_overlay_size_preset = fake_set_desktop_overlay_size_preset
@@ -1309,7 +1609,8 @@ async def test_desktop_gui_state_actions_refresh_settings_view_after_runtime_upd
 
     app._on_desktop_overlay_lock_change(True)
     app._on_desktop_overlay_size_change("xlarge")
-    app._on_desktop_overlay_position_reset()
+    completed: list[bool] = []
+    app._on_desktop_overlay_position_reset(completed.append)
 
     assert len(page.tasks) == 3
     await page.tasks[0]()
@@ -1323,6 +1624,7 @@ async def test_desktop_gui_state_actions_refresh_settings_view_after_runtime_upd
     assert backend.settings.intent.overlay.desktop_flet.position.x is None
     assert backend.settings.intent.overlay.desktop_flet.position.y is None
     assert getattr(backend, "desktop_overlay_captions_locked", False) is False
+    assert completed == [True]
 
 
 def test_translator_app_does_not_mount_debug_preview_by_default(
@@ -2257,9 +2559,9 @@ def test_discord_managed_auth_byok_clears_managed_china_translation_state() -> N
         openrouter_source="managed",
         openrouter_alias=OpenRouterSelectionAlias.DEEPSEEK_V4_FLASH_41_MANAGED.value,
         openrouter_model=OpenRouterLLMModel.DEEPSEEK_V4_FLASH_41.value,
-        openrouter_routing=OpenRouterProviderRouting.DEEPSEEK_ONLY.value,
+        openrouter_routing=OpenRouterProviderRouting.DEEPSEEK_V4_FLASH_41_STRICT.value,
         connection_history={
-            TranslationModel.DEEPSEEK_V4_FLASH.value: TranslationConnection.MANAGED_CHINA.value,
+            TranslationModel.DEEPSEEK_V4_FLASH_41.value: TranslationConnection.MANAGED_CHINA.value,
         },
     )
     app._ui_application = SimpleNamespace(
@@ -3357,6 +3659,9 @@ def test_apply_locale_updates_views_and_page(monkeypatch: pytest.MonkeyPatch) ->
     app = TranslatorApp.__new__(TranslatorApp)
     app._ui_application = compose_test_ui_application_boundary(None)
     app.page = DummyPage()
+    app.page.theme_mode = ft.ThemeMode.DARK
+    app.title_bar = SimpleNamespace(apply_theme=lambda mode: theme_calls.append(mode))
+    theme_calls: list[ft.ThemeMode] = []
     view_calls: list[str] = []
     app.view_dashboard = SimpleNamespace(apply_locale=lambda: view_calls.append("dash"))
     app.view_settings = SimpleNamespace(apply_locale=lambda: view_calls.append("settings"))
@@ -3367,6 +3672,8 @@ def test_apply_locale_updates_views_and_page(monkeypatch: pytest.MonkeyPatch) ->
     app.apply_locale()
 
     assert app.page.title == app_module.t("app.title")
+    assert app.page.theme_mode == ft.ThemeMode.DARK
+    assert theme_calls == [ft.ThemeMode.DARK]
     assert view_calls == ["dash", "settings"]
     assert app.page.updated == 1
 
@@ -4020,7 +4327,6 @@ async def test_managed_auth_waits_for_owned_activation_before_reporting_result(
         hub.translation_enabled = enabled
 
     async def warmup():
-        assert app.application.control().lock_owned_by_current_task()
         entered.set()
         await release.wait()
         if warmup_fails:

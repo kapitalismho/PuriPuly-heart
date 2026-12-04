@@ -271,6 +271,52 @@ class OverlayPresenter(OverlaySink):
         )
         return None if entry is None else self._fragment_state(entry)
 
+    def peer_caption_translation_is_shown(
+        self,
+        utterance_id: UUID,
+        publication_generation: int,
+        revision: int,
+        target_language: str,
+        text: str,
+    ) -> bool:
+        parent = self._entries.get(("peer", utterance_id))
+        if (
+            parent is None
+            or parent.peer_publication_generation != publication_generation
+            or parent.peer_caption_revision != revision
+            or not parent.peer_caption_final
+            or not self._peer_parent_is_current(parent)
+            or parent.peer_partition_is_source
+            or parent.translation_language != target_language
+            or parent.translation_text != text
+            or not parent.translation_update_id
+        ):
+            return False
+        fragments = parent.peer_fragments
+        blocks = self.snapshot().blocks
+        if not fragments or len(fragments) > len(blocks):
+            return False
+        visible: set[int] = set()
+        for block in blocks:
+            if (
+                block.update_id != parent.translation_update_id
+                or block.primary_language != target_language
+            ):
+                continue
+            entry = self._entry_for_block(block.id)
+            if entry is not parent and not (
+                isinstance(entry, PeerFragmentRegistration) and entry.parent is parent
+            ):
+                continue
+            index = entry.peer_translation_index
+            if (
+                index is not None
+                and index < len(fragments)
+                and block.primary_text == fragments[index]
+            ):
+                visible.add(index)
+        return len(visible) == len(fragments)
+
     def _fragment_state(self, entry: OverlayPresentationEntry) -> PeerFragmentState:
         return PeerFragmentState(
             logical_id=entry.peer_parent_id or entry.utterance_id,
@@ -298,12 +344,21 @@ class OverlayPresenter(OverlaySink):
             if existing is not None:
                 return existing
             self._expire_closed_entries(now=self.clock.now())
+            self._discard_revoked_peer_pending()
             event = self._acceptance.normalize_sequence(event, self._entries)
+            registration = self._peer_registration_context.get(event.event_id)
+            replaces_expired_preview = (
+                registration is not None
+                and registration.generation == event.turn_generation
+                and self._acceptance.can_replace_expired_peer_preview(event)
+            )
             peer_fragments = self._presentation_state.peer_fragment_plan(
                 event, translation_enabled=self.translation_enabled
             )
             rejection_reason = self._application_rejection_reason(
-                event, peer_fragments=peer_fragments
+                event,
+                peer_fragments=peer_fragments,
+                replaces_expired_preview=replaces_expired_preview,
             )
             if rejection_reason is not None:
                 receipt = OverlayApplicationReceipt(
@@ -343,8 +398,15 @@ class OverlayPresenter(OverlaySink):
                 )
                 self._acceptance.remember_receipt(receipt_event, receipt)
 
+            if replaces_expired_preview:
+                self._acceptance.consume_expired_peer_preview(
+                    self._entry_key(event.channel, event.utterance_id)
+                )
             await self._emit_serialized(
-                event, peer_fragments=peer_fragments, on_accepted=remember_application
+                event,
+                peer_fragments=peer_fragments,
+                on_accepted=remember_application,
+                replaces_expired_preview=replaces_expired_preview,
             )
             return receipt
 
@@ -496,6 +558,7 @@ class OverlayPresenter(OverlaySink):
                 and entry.peer_pending
                 and not entry.caption_staged
                 and not entry.peer_dormant
+                and (entry.peer_preview_is_current is None or entry.peer_preview_is_current())
             ),
             key=lambda entry: entry.appearance_seq,
             default=None,
@@ -568,6 +631,7 @@ class OverlayPresenter(OverlaySink):
         *,
         peer_fragments: PeerFragmentPlan | None = None,
         on_accepted: Callable[[], None] | None = None,
+        replaces_expired_preview: bool = False,
     ) -> None:
         key = (event.channel, event.utterance_id)
         previous = self._entries.get(key)
@@ -582,6 +646,8 @@ class OverlayPresenter(OverlaySink):
         changed = self._apply_event(event, peer_fragments=peer_fragments)
         entry = self._entries.get(key)
         registration = self._peer_registration_context.get(event.event_id)
+        if isinstance(event, TranslationStreamUpdate) and entry is not None:
+            entry.peer_preview_is_current = event.peer_preview_is_current
         if registration is not None and entry is not None:
             entry.peer_publication_generation = registration.generation
             entry.peer_is_current = registration.is_current
@@ -600,7 +666,7 @@ class OverlayPresenter(OverlaySink):
                     if entry.peer_pending:
                         entry.visible_since = None
                         entry.last_meaningful_visible_at = None
-                if registration.started_at is not None:
+                if registration.started_at is not None and not replaces_expired_preview:
                     entry.peer_registered_at = registration.started_at
         self._acceptance.record_entry_ordering(event, self._entries)
         attribution_only = (
@@ -619,15 +685,24 @@ class OverlayPresenter(OverlaySink):
             on_accepted()
 
     def _application_rejection_reason(
-        self, event: OverlayEventUnion, *, peer_fragments: PeerFragmentPlan | None = None
+        self,
+        event: OverlayEventUnion,
+        *,
+        peer_fragments: PeerFragmentPlan | None = None,
+        replaces_expired_preview: bool = False,
     ) -> str | None:
-        self._discard_revoked_peer_pending()
         registration = self._peer_registration_context.get(event.event_id)
         if registration is not None and (
             registration.generation <= self._retired_peer_generation
             or (registration.is_current is not None and not registration.is_current())
         ):
             return "publication_revoked"
+        if (
+            isinstance(event, TranslationStreamUpdate)
+            and event.peer_preview_is_current is not None
+            and not event.peer_preview_is_current()
+        ):
+            return "peer_preview_expired"
         entry = self._entries.get((event.channel, event.utterance_id))
         if (
             entry is not None
@@ -660,6 +735,7 @@ class OverlayPresenter(OverlaySink):
             self._entries,
             closed=self._closing or self._closed,
             peer_fragments=peer_fragments,
+            replaces_expired_preview=replaces_expired_preview,
         )
 
     async def update_calibration(self, calibration: OverlayCalibration) -> None:
@@ -758,13 +834,14 @@ class OverlayPresenter(OverlaySink):
             )
         self._drain_presentation_state_removals()
 
-    async def begin_native_retry_epoch(self, *, enabled: bool) -> None:
+    async def begin_runtime_epoch(self, *, native_fresh_retry: bool = False) -> None:
         async with self._ownership_transition_lock:
-            self.native_retry_enabled = bool(enabled) and not self._closing and not self._closed
-            self._retry_projection.begin(
-                enabled=self.native_retry_enabled,
-                snapshot=self.snapshot(),
-            )
+            enable_retry = native_fresh_retry and not self._closing and not self._closed
+            if enable_retry:
+                self._retry_projection.begin(enabled=True, snapshot=self.snapshot())
+            elif self.native_retry_enabled:
+                self._retry_projection.reset()
+            self.native_retry_enabled = enable_retry
             await self._publish_if_changed(force_protocol_publish=True)
             self._rearm_expiration_tasks_from_original_deadlines()
 
@@ -1145,7 +1222,8 @@ class OverlayPresenter(OverlaySink):
                 on_accepted()
             return
 
-        self._retry_projection.prune(next_blocks)
+        if self.native_retry_enabled:
+            self._retry_projection.prune(next_blocks)
         self._revision += 1
         snapshot = self._presentation_state.generate_snapshot(
             revision=self._revision,
@@ -1521,12 +1599,23 @@ class OverlayPresenter(OverlaySink):
     def _record_removed_entry(self, record: OverlayEntryRemovalRecord) -> None:
         key = record.key
         entry = record.entry
-        if entry.peer_parent_id is not None:
+        if isinstance(entry, PeerFragmentRegistration):
             return
-        self._acceptance.retire_entry(key)
         seq = record.tombstone_seq if record.tombstone_seq is not None else entry.closed_seq
         if record.reason == "expired" and entry.ever_visible:
             self._acceptance.remember_scene_terminal(key, record.reason)
+            lifetime = entry.peer_preview_lifetime
+            if (
+                lifetime is not None
+                and lifetime.is_frozen_at(record.now)
+                and not entry.peer_preview_was_evicted
+                and not entry.retained_hidden
+                and entry.closed_seq is None
+                and self._peer_parent_is_current(entry)
+            ):
+                self._acceptance.remember_expired_peer_preview(
+                    key, lifetime, revision=entry.peer_caption_revision, seq=entry.last_updated_seq
+                )
         if record.reason in {
             "evicted_by_newer_turn",
             "absorbed_by_repair",
@@ -1538,6 +1627,7 @@ class OverlayPresenter(OverlaySink):
             self._acceptance.remember_scene_terminal(key, record.reason)
         if seq is not None:
             self._acceptance.remember_tombstone(key, seq)
+        self._acceptance.retire_entry(key)
 
     def _cancel_expiration_task(self, key: tuple[str, UUID]) -> None:
         task = self._expiration_tasks.pop(key, None)

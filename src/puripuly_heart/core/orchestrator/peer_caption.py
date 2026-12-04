@@ -33,7 +33,11 @@ from puripuly_heart.core.orchestrator.translation_turn import (
     _translation_turn_child_id,
 )
 from puripuly_heart.core.overlay.peer_caption_layout import estimate_peer_translation_lines
-from puripuly_heart.core.overlay.sink import PeerCaptionLineage, PeerCaptionRevision
+from puripuly_heart.core.overlay.sink import (
+    PeerCaptionLineage,
+    PeerCaptionRevision,
+    PeerPreviewLifetime,
+)
 from puripuly_heart.core.speaker_identity import (
     PeerSpeakerIdentityAllocator,
     native_peer_attribution,
@@ -177,9 +181,9 @@ class _Caption:
     source_language: str | None = None
     source: str = ""
     revision: int = 0
-    shown_revision: int = 0
-    displayed_revision: int = 0
-    context: tuple[str, ...] | None = None
+    published_revision: int = 0
+    accepted_revision: int = 0
+    context: tuple[ContextEntry, ...] | None = None
     last_final_at: float | None = None
     sealed: AudioSegmentSnapshot | None = None
     superseded: tuple[UUID, ...] = ()
@@ -199,6 +203,8 @@ class _Caption:
     required_lineage_members: tuple[UUID, ...] = ()
     history_after: UUID | None = None
     history_removals: tuple[UUID, ...] = ()
+    preview_lifetime: PeerPreviewLifetime | None = None
+    translating_task: asyncio.Task[None] | None = field(default=None, repr=False)
 
 
 @dataclass(slots=True)
@@ -214,6 +220,13 @@ class _Segment:
     timer: asyncio.Task[None] | None = None
     pending: str | None = None
     closed: bool = False
+    preview_frozen: bool = False
+    source_is_current: Callable[[], bool] | None = None
+
+    @property
+    def preview_deadline_at(self) -> float | None:
+        lifetime = self.caption.preview_lifetime
+        return lifetime.deadline_at if lifetime is not None else None
 
 
 @dataclass(slots=True)
@@ -230,6 +243,7 @@ class PeerCaptionOwner:
     max_requests: int = 32
     request_timeout_s: float = 30.0
     _segments: dict[UUID, _Segment] = field(default_factory=dict)
+    _preview_deadlines: dict[UUID, tuple[tuple[object, ...], float]] = field(default_factory=dict)
     _last: _Caption | None = None
     _tail: asyncio.Event | None = None
     _completed: OrderedDict[UUID, None] = field(default_factory=OrderedDict)
@@ -264,6 +278,7 @@ class PeerCaptionOwner:
         await self._scope.close()
         self._scope = LifecycleScope("PeerCaptionOwner")
         self._segments.clear()
+        self._preview_deadlines.clear()
         self._last = None
         self._tail = None
         self._completed.clear()
@@ -273,6 +288,7 @@ class PeerCaptionOwner:
     async def drain(self) -> None:
         for utterance_id in tuple(self._segments):
             self.abandon(utterance_id)
+        self._preview_deadlines.clear()
         await self.wait_for_idle()
 
     async def wait_for_idle(self) -> None:
@@ -309,21 +325,91 @@ class PeerCaptionOwner:
         self._tail = caption.admitted
         return caption
 
-    def _context(self, config: TranslationRuntimeConfigSnapshot) -> tuple[str, ...]:
-        source = self.requests.source_language_for("peer", config.value)
+    def _snapshot_context(
+        self,
+        caption: _Caption,
+        config: TranslationRuntimeConfigSnapshot,
+        *,
+        all_eligible: bool = False,
+    ) -> tuple[ContextEntry, ...]:
+        if all_eligible:
+            config = replace(config, value=replace(config.value, integrated_context_max_entries=0))
+        return self.requests.snapshot_context(
+            channel="peer",
+            config_snapshot=config,
+            exclude_utterance_ids=frozenset((caption.utterance_id,)),
+            detected_language=caption.source_language,
+        )
+
+    def _continuation_context(
+        self, caption: _Caption, previous: _Caption, config: TranslationRuntimeConfigSnapshot
+    ) -> tuple[ContextEntry, ...] | None:
+        context = self._snapshot_context(caption, config)
+        index = next(
+            (i for i in range(len(context) - 1, -1, -1) if context[i].channel == "peer"), -1
+        )
+        if index < 0:
+            if not context:
+                return None
+            eligible = self._snapshot_context(caption, config, all_eligible=True)
+            entry = next((entry for entry in reversed(eligible) if entry.channel == "peer"), None)
+            if entry is None:
+                return None
+            context = (entry, *context[1:])
+            index = 0
+        entry = context[index]
+        if (
+            entry.utterance_id != previous.utterance_id
+            or entry.generation != previous.generation
+            or entry.revision != previous.revision
+        ):
+            return None
         target = self.requests.target_language_for("peer", config.value)
-        return tuple(
-            entry.text
-            for entry in self.runtime.translation_history
-            if self.clock.now() - entry.timestamp < 60.0
-            and (
-                config.value.peer_source_mode == "auto"
-                or not entry.source_language
-                or entry.source_language == source
-            )
-            and (not entry.target_language or entry.target_language == target)
-            and entry.text.strip()
-        )[-5:]
+        text = entry.translation_for(target)
+        if text is not None and not self.output.output_runtime.peer_caption_translation_is_shown(
+            previous.utterance_id, previous.generation, previous.revision, target, text
+        ):
+            entry = entry.without_translations()
+            return (*context[:index], entry, *context[index + 1 :])
+        return context
+
+    def _revalidate_frozen_context(
+        self,
+        context: tuple[ContextEntry, ...],
+        config: TranslationRuntimeConfigSnapshot,
+    ) -> tuple[ContextEntry, ...]:
+        target = self.requests.target_language_for("peer", config.value)
+        cutoff = self.clock.now() - config.value.integrated_context_time_window_s
+        updated: list[ContextEntry] | None = None
+        for index, entry in enumerate(context):
+            if entry.timestamp <= cutoff and entry.translation_for(target) is not None:
+                if updated is None:
+                    updated = list(context)
+                updated[index] = entry.without_translations()
+        return tuple(updated) if updated is not None else context
+
+    def _history_entry(
+        self,
+        caption: _Caption,
+        config: TranslationRuntimeConfigSnapshot,
+        prepared: PreparedTranslationRequest | None = None,
+    ) -> ContextEntry:
+        assert caption.last_final_at is not None
+        return ContextEntry(
+            caption.source,
+            prepared.source_language if prepared is not None else caption.source_language or "",
+            self.requests.target_language_for("peer", config.value),
+            caption.last_final_at,
+            channel="peer",
+            utterance_id=caption.utterance_id,
+            revision=caption.revision,
+            generation=caption.generation,
+        )
+
+    def _trim_history(self, config: TranslationRuntimeConfigSnapshot) -> None:
+        limit = config.value.integrated_context_max_entries
+        if limit > 0:
+            del self.runtime.translation_history[:-limit]
 
     def _prepare(
         self,
@@ -332,8 +418,11 @@ class PeerCaptionOwner:
         kind: PeerRequestKind,
         config: TranslationRuntimeConfigSnapshot,
     ) -> PreparedTranslationRequest | None:
-        if caption.context is None:
-            caption.context = self._context(config)
+        context = caption.context
+        if context is None:
+            context = caption.context = self._snapshot_context(caption, config)
+        elif kind != "continuation":
+            context = self._revalidate_frozen_context(context, config)
         try:
             prepared = self.requests.prepare(
                 source,
@@ -341,11 +430,63 @@ class PeerCaptionOwner:
                 config_snapshot=config,
                 detected_language=caption.source_language,
                 peer_request_kind=kind,
-                peer_context_texts=caption.context,
+                frozen_context_entries=context,
             )
         except _UnmappedDetectedLanguage:
             return None
         return replace(prepared, provider_generation=self.requests.provider_generation)
+
+    async def set_preview_deadline(
+        self, utterance_id: UUID, *, scope: tuple[object, ...], expires_at_s: float
+    ) -> None:
+        if self.is_completed(utterance_id):
+            return
+        segment = self._segments.get(utterance_id)
+        if segment is None:
+            self._preview_deadlines.setdefault(utterance_id, (scope, expires_at_s))
+            return
+        lifetime = segment.caption.preview_lifetime
+        if (
+            lifetime is None
+            or segment.caption.scope != scope
+            or segment.closed
+            or lifetime.deadline_at is not None
+        ):
+            return
+        lifetime.deadline_at = expires_at_s
+        if not self._preview_is_current(segment):
+            await self._freeze_preview(segment)
+            return
+        if expires_at_s < segment.next_check_at:
+            if segment.timer is not None:
+                segment.timer.cancel()
+            self._start_preview_timer(segment)
+
+    def _preview_is_current(self, segment: _Segment) -> bool:
+        return (
+            not segment.closed
+            and not segment.preview_frozen
+            and (segment.source_is_current is None or segment.source_is_current())
+            and (
+                segment.preview_deadline_at is None
+                or self.clock.now() < segment.preview_deadline_at
+            )
+        )
+
+    def _start_preview_timer(self, segment: _Segment) -> None:
+        phase = "refresh" if segment.preview_deadline_at is None else "deadline"
+        segment.timer = self._start(
+            self._timer(segment), f"peer:timer:{segment.caption.utterance_id}:{phase}"
+        )
+
+    async def _freeze_preview(self, segment: _Segment) -> None:
+        segment.preview_frozen = True
+        segment.pending = None
+        if segment.timer is not None and segment.timer is not asyncio.current_task():
+            segment.timer.cancel()
+        if segment.preview_task is not None:
+            segment.preview_task.cancel()
+        await self.output.output_runtime.freeze_peer_caption_preview(segment.caption.utterance_id)
 
     async def partial(
         self,
@@ -354,6 +495,7 @@ class PeerCaptionOwner:
         provider_id: str,
         scope: tuple[object, ...],
         config: TranslationRuntimeConfigSnapshot,
+        source_is_current: Callable[[], bool] | None = None,
     ) -> None:
         if not self.output.output_runtime.peer_publication_is_authorized(
             transcript.publication_generation, transcript.source_order
@@ -361,9 +503,19 @@ class PeerCaptionOwner:
             return
         if transcript.utterance_id in self._completed:
             return
+        segment = self._segments.get(transcript.utterance_id)
+        deadline = None
+        if segment is not None:
+            if not self._preview_is_current(segment):
+                return
+        elif provider_id == "gemini_transcribe":
+            remembered = self._preview_deadlines.get(transcript.utterance_id)
+            if remembered is not None and remembered[0] == scope:
+                deadline = remembered[1]
+                if self.clock.now() >= deadline:
+                    return
         if len(transcript.text) > self.max_source_chars:
             raise ValueError("Peer partial text capacity exceeded")
-        segment = self._segments.get(transcript.utterance_id)
         if not transcript.text.strip():
             if segment is not None and provider_id != "qwen_audio":
                 segment.caption.revision += 1
@@ -386,6 +538,8 @@ class PeerCaptionOwner:
                 scope,
                 track_scribe_lineage=provider_id == _SCRIBE_SOURCE and diarization,
             )
+            if provider_id == "gemini_transcribe":
+                caption.preview_lifetime = PeerPreviewLifetime(deadline)
             if not diarization:
                 caption.speaker_assignment = SpeakerAssignment(
                     SpeakerAttribution("non_diarized"),
@@ -397,49 +551,64 @@ class PeerCaptionOwner:
                 started + 5.0,
                 transcript.text,
                 config,
+                source_is_current=source_is_current,
             )
             self._segments[transcript.utterance_id] = segment
-            segment.timer = self._start(
-                self._timer(segment), f"peer:timer:{transcript.utterance_id}"
-            )
+            self._preview_deadlines.pop(transcript.utterance_id, None)
+            self._start_preview_timer(segment)
         segment.partial = transcript.text
 
     async def _timer(self, segment: _Segment) -> None:
-        while not segment.closed:
-            await asyncio.sleep(max(0.0, segment.next_check_at - self.clock.now()))
-            await self.check_previews()
+        while not segment.closed and not segment.preview_frozen:
+            wake_at = segment.next_check_at
+            if segment.preview_deadline_at is not None:
+                wake_at = min(wake_at, segment.preview_deadline_at)
+            await asyncio.sleep(max(0.0, wake_at - self.clock.now()))
+            await self._check_preview(segment)
 
     def _translation_active(self) -> bool:
         return self.requests.provider_available and self.requests.translation_enabled_for("peer")
 
     async def check_previews(self) -> None:
         for segment in tuple(self._segments.values()):
-            if segment.closed or self.clock.now() < segment.next_check_at:
-                continue
-            segment.next_check_at = self.clock.now() + 4.0
-            if not self._translation_active():
-                continue
-            source = preview_source(segment.partial)
-            if len(segment.partial) > segment.last_partial_length and len(source) > len(
-                segment.last_preview_source
-            ):
-                segment.last_partial_length = len(segment.partial)
-                segment.last_preview_source = source
-                segment.pending = source
-            if segment.pending is not None and (
-                segment.preview_task is None or segment.preview_task.done()
-            ):
-                segment.preview_task = self._start(
-                    self._previews(segment), f"peer:preview:{segment.caption.utterance_id}"
-                )
+            await self._check_preview(segment)
+
+    async def _check_preview(self, segment: _Segment) -> None:
+        if segment.closed or segment.preview_frozen:
+            return
+        if not self._preview_is_current(segment):
+            await self._freeze_preview(segment)
+            return
+        now = self.clock.now()
+        if now < segment.next_check_at:
+            return
+        segment.next_check_at = now + 4.0
+        if not self._translation_active():
+            return
+        source = preview_source(segment.partial)
+        if len(segment.partial) > segment.last_partial_length and len(source) > len(
+            segment.last_preview_source
+        ):
+            segment.last_partial_length = len(segment.partial)
+            segment.last_preview_source = source
+            segment.pending = source
+        if segment.pending is not None and (
+            segment.preview_task is None or segment.preview_task.done()
+        ):
+            segment.preview_task = self._start(
+                self._previews(segment), f"peer:preview:{segment.caption.utterance_id}"
+            )
 
     async def _previews(self, segment: _Segment) -> None:
-        while segment.pending is not None and not segment.closed:
+        while segment.pending is not None and self._preview_is_current(segment):
             if not self._translation_active():
                 return
             source, segment.pending = segment.pending, None
             prepared = self._prepare(segment.caption, source, "preview", segment.config)
             await self._slots.acquire()
+            if not self._preview_is_current(segment):
+                self._slots.release()
+                return
             if not self._translation_active():
                 self._slots.release()
                 if segment.pending is None:
@@ -460,9 +629,11 @@ class PeerCaptionOwner:
                 assignment=segment.caption.speaker_assignment,
                 admitted=segment.caption.admitted,
                 predecessor=segment.caption.predecessor,
+                peer_preview_lifetime=segment.caption.preview_lifetime,
             )
 
     def abandon(self, utterance_id: UUID) -> None:
+        self._preview_deadlines.pop(utterance_id, None)
         segment = self._segments.pop(utterance_id, None)
         if segment is None:
             return
@@ -473,14 +644,8 @@ class PeerCaptionOwner:
             if task is not None:
                 task.cancel()
 
-    async def withdraw(self, utterance_id: UUID) -> None:
-        self._complete(utterance_id)
-        if utterance_id not in self._segments:
-            return
-        self.abandon(utterance_id)
-        await self.output.supersede_peer_caption_previews((utterance_id,))
-
     def _complete(self, utterance_id: UUID) -> None:
+        self._preview_deadlines.pop(utterance_id, None)
         self._completed[utterance_id] = None
         while len(self._completed) > 4096:
             self._completed.popitem(last=False)
@@ -511,10 +676,14 @@ class PeerCaptionOwner:
                 peer_caption_revision=caption.revision,
                 peer_superseded_unit_ids=caption.superseded,
                 speaker_assignment=caption.speaker_assignment,
-            )
+            ),
+            peer_preview_lifetime=caption.preview_lifetime,
         )
 
     async def retire_epoch(self, provider_epoch_id: str) -> None:
+        for utterance_id, (scope, _deadline) in tuple(self._preview_deadlines.items()):
+            if scope[-1:] == (provider_epoch_id,):
+                self._complete(utterance_id)
         for utterance_id, segment in tuple(self._segments.items()):
             if segment.caption.scope[-1:] == (provider_epoch_id,):
                 await self.retire(utterance_id)
@@ -810,18 +979,15 @@ class PeerCaptionOwner:
                 if not native_speakers:
                     self._tail = caption.admitted
             elif action == "continuation":
-                kind = "continuation"
-                if scribe_commit is not None:
-                    caption.scribe_continues = previous.utterance_id
-                    caption.scribe_continuity = previous_key
-                else:
-                    caption.continuity_key = continuity_key
-                current = list(self._context(config))
-                if current and current[-1] == previous.source:
-                    current[-1] = previous.source
-                else:
-                    current.append(previous.source)
-                caption.context = tuple(current[-5:])
+                context = self._continuation_context(caption, previous, config)
+                if context is not None:
+                    kind = "continuation"
+                    caption.context = context
+                    if scribe_commit is not None:
+                        caption.scribe_continues = previous.utterance_id
+                        caption.scribe_continuity = previous_key
+                    else:
+                        caption.continuity_key = continuity_key
         caption.source = source
         caption.last_final_at = self.clock.now()
         if scribe_family is not None and caption not in scribe_family.captions:
@@ -830,25 +996,17 @@ class PeerCaptionOwner:
         caption.revision += 1
         if caption.scribe_family is not None:
             caption.required_lineage_members = ()
+            self._cancel_scribe_translation(caption)
         self._last = caption
+        self.runtime.invalidate_context_translation(caption.utterance_id)
         prepared = self._prepare(caption, source, kind, config)
         self.runtime.translation_history[:] = [
             entry
             for entry in self.runtime.translation_history
             if entry.utterance_id != caption.utterance_id
         ]
-        self.runtime.translation_history.append(
-            ContextEntry(
-                source,
-                (prepared.source_language if prepared is not None else caption.source_language),
-                self.requests.target_language_for("peer", config.value),
-                self.clock.now(),
-                "peer",
-                "peer",
-                caption.utterance_id,
-            )
-        )
-        del self.runtime.translation_history[:-5]
+        self.runtime.translation_history.append(self._history_entry(caption, config, prepared))
+        self._trim_history(config)
         revision = caption.revision
         superseded = caption.superseded
         request_assignment = caption.speaker_assignment
@@ -898,6 +1056,11 @@ class PeerCaptionOwner:
                 detected_language=request_language,
                 admitted=request_admission,
                 predecessor=request_predecessor,
+                peer_preview_lifetime=(
+                    caption.preview_lifetime
+                    if caption.provider_id == provider_id and caption.scope == scope
+                    else None
+                ),
             ),
             f"peer:{kind}:{caption.utterance_id}:{revision}",
         )
@@ -1035,6 +1198,7 @@ class PeerCaptionOwner:
             layout.append((caption, fragment, overlaps, content_changed))
         removed = tuple(caption for caption in old if caption not in reused)
         for caption in removed:
+            self.runtime.invalidate_context_translation(caption.utterance_id)
             caption.revision += 1
             for replacement, _fragment, overlaps, _changed in layout:
                 if caption in overlaps:
@@ -1051,14 +1215,24 @@ class PeerCaptionOwner:
         )
         repairs: list[tuple[_Caption, PreparedTranslationRequest | None, asyncio.Event]] = []
         patches: list[_Caption] = []
-        inherited_context = root.context or ()
+        original_contexts = {caption: caption.context or () for caption in old}
+        old_ids = {caption.utterance_id for caption in old}
+        previous_entries = {
+            entry.utterance_id: entry
+            for entry in self.runtime.translation_history
+            if entry.utterance_id in old_ids
+        }
+        revised_entries: list[ContextEntry] = []
+        changed_history_ids: set[UUID] = set()
+        context_limit = family.config.value.integrated_context_max_entries
         predecessor = root.predecessor
         previous: _Caption | None = None
         for index, (caption, fragment, overlaps, content_changed) in enumerate(layout):
+            history_entry = previous_entries.get(caption.utterance_id)
             if not content_changed and caption.source_runs == fragment.final_speaker_runs:
                 previous = caption
                 predecessor = caption.admitted
-                inherited_context = (*inherited_context, caption.source)[-5:]
+                revised_entries.append(history_entry or self._history_entry(caption, family.config))
                 continue
             assignment = self.speaker_identities.observe(
                 fragment, child_sequence=index, native_speakers=True, late=True
@@ -1073,6 +1247,7 @@ class PeerCaptionOwner:
             caption.source_runs = fragment.final_speaker_runs
             caption.continuity_key = assignment.attribution.key
             if content_changed:
+                self.runtime.invalidate_context_translation(caption.utterance_id)
                 caption.scribe_continues = overlaps[0].scribe_continues
                 caption.revision += 1
                 caption.source = fragment.text
@@ -1092,8 +1267,29 @@ class PeerCaptionOwner:
                         if uid != caption.utterance_id
                     )
                 )
-                if caption.context is None:
-                    caption.context = inherited_context
+                original_context = original_contexts.get(caption, original_contexts[overlaps[0]])
+                original_members = {
+                    entry.utterance_id: entry
+                    for entry in original_context
+                    if entry.channel == "peer" and entry.utterance_id in old_ids
+                }
+                context = [
+                    entry
+                    for entry in original_context
+                    if entry.channel != "peer" or entry.utterance_id not in old_ids
+                ]
+                for prior in revised_entries:
+                    frozen = original_members.get(prior.utterance_id)
+                    if (
+                        frozen is not None
+                        and frozen.generation == prior.generation
+                        and frozen.revision == prior.revision
+                    ):
+                        context.append(frozen)
+                    elif prior.utterance_id in changed_history_ids:
+                        context.append(prior)
+                context.sort(key=lambda entry: entry.timestamp)
+                caption.context = tuple(context[-context_limit:] if context_limit > 0 else context)
                 caption.predecessor = predecessor
                 caption.history_after = previous.utterance_id if previous is not None else None
                 covered = tuple(item for item in overlaps if item in removed)
@@ -1113,25 +1309,27 @@ class PeerCaptionOwner:
                     )
                 )
                 prepared = self._prepare(caption, caption.source, "repair", family.config)
+                history_entry = self._history_entry(caption, family.config, prepared)
+                changed_history_ids.add(caption.utterance_id)
                 admission = asyncio.Event()
                 caption.final_admissions.add(admission)
                 repairs.append((caption, prepared, admission))
             elif (
                 changed_assignment
-                and caption.displayed_revision
+                and caption.accepted_revision
                 and caption.lineage is not None
                 and self._scribe_member_is_live(caption)
             ):
                 patches.append(caption)
             previous = caption
             predecessor = admission if content_changed else caption.admitted
-            inherited_context = (*inherited_context, caption.source)[-5:]
+            revised_entries.append(history_entry or self._history_entry(caption, family.config))
         if self._last in old:
             self._last = next_captions[-1]
             if tail_was_in_family:
                 self._tail = predecessor or self._last.admitted
         if repairs:
-            self._revise_scribe_context(old, next_captions, family.config)
+            self._revise_scribe_context(old_ids, revised_entries, family.config)
             boundaries = {
                 prior.utterance_id: caption.utterance_id
                 for caption, _fragment, overlaps, _changed in layout
@@ -1141,7 +1339,10 @@ class PeerCaptionOwner:
                 for member in retained.captions:
                     if member.scribe_continues in boundaries:
                         member.scribe_continues = boundaries[member.scribe_continues]
+        for caption in removed:
+            self._cancel_scribe_translation(caption)
         for caption, prepared, admission in repairs:
+            self._cancel_scribe_translation(caption)
             self._start(
                 self._execute_scribe_request(
                     caption,
@@ -1268,39 +1469,29 @@ class PeerCaptionOwner:
 
     def _revise_scribe_context(
         self,
-        old: tuple[_Caption, ...],
-        current: tuple[_Caption, ...],
+        old_ids: set[UUID],
+        revised: list[ContextEntry],
         config: TranslationRuntimeConfigSnapshot,
     ) -> None:
         history = self.runtime.translation_history
-        ids = {caption.utterance_id for caption in old}
-        indexes = [index for index, entry in enumerate(history) if entry.utterance_id in ids]
-        if not indexes:
+        first = next(
+            (index for index, entry in enumerate(history) if entry.utterance_id in old_ids),
+            None,
+        )
+        if first is None:
             return
-        previous = {entry.utterance_id: entry for entry in history if entry.utterance_id in ids}
-        target = self.requests.target_language_for("peer", config.value)
-        revised = [
-            ContextEntry(
-                caption.source,
-                caption.source_language
-                or (previous.get(caption.utterance_id) or history[indexes[0]]).source_language,
-                target,
-                (
-                    caption.last_final_at
-                    if caption.last_final_at is not None
-                    else history[indexes[0]].timestamp
-                ),
-                "peer",
-                "peer",
-                caption.utterance_id,
-            )
-            for caption in current
-        ]
-        history[indexes[0] :] = [
+        history[first:] = [
             *revised,
-            *(entry for entry in history[indexes[0] :] if entry.utterance_id not in ids),
+            *(entry for entry in history[first:] if entry.utterance_id not in old_ids),
         ]
-        del history[:-5]
+        self._trim_history(config)
+
+    @staticmethod
+    def _cancel_scribe_translation(caption: _Caption) -> None:
+        task = caption.translating_task
+        if task is not None and not task.cancelling():
+            caption.translating_task = None
+            task.cancel()
 
     @staticmethod
     def _settle_scribe_admission(caption: _Caption) -> None:
@@ -1377,7 +1568,7 @@ class PeerCaptionOwner:
                 config,
                 publication_generation=caption.generation,
                 source_order=caption.source_order,
-                peer_caption_revision=caption.displayed_revision,
+                peer_caption_revision=caption.accepted_revision,
                 speaker_assignment=assignment,
                 peer_lineage_revision=PeerCaptionRevision(
                     lineage,
@@ -1407,13 +1598,18 @@ class PeerCaptionOwner:
         *,
         admitted: asyncio.Event,
         predecessor: asyncio.Event | None,
+        peer_preview_lifetime: PeerPreviewLifetime | None = None,
     ) -> None:
         epoch = self._epoch
         scribe_plan = caption.scribe_family is not None
         required_members = caption.required_lineage_members
 
         def is_current() -> bool:
-            return epoch == self._epoch and (not scribe_plan or caption.revision == revision)
+            return (
+                epoch == self._epoch
+                and (not scribe_plan or caption.revision == revision)
+                and (segment is None or self._preview_is_current(segment))
+            )
 
         source_language = prepared.source_language if prepared is not None else detected_language
         target_language = self.requests.target_language_for("peer", config.value)
@@ -1446,7 +1642,14 @@ class PeerCaptionOwner:
             )
             try:
                 async with asyncio.timeout(self.request_timeout_s):
-                    result = await self.requests.process(request, prepared=prepared)
+                    task = asyncio.current_task() if scribe_plan and kind != "preview" else None
+                    if task is not None:
+                        caption.translating_task = task
+                    try:
+                        result = await self.requests.process(request, prepared=prepared)
+                    finally:
+                        if task is not None and caption.translating_task is task:
+                            caption.translating_task = None
                 submission = result.output
                 if submission is None:
                     raise RuntimeError("Peer translation completed without output")
@@ -1468,7 +1671,7 @@ class PeerCaptionOwner:
                     peer_request_kind=kind,
                     peer_caption_revision=revision,
                     peer_superseded_unit_ids=superseded,
-                    context_texts=caption.context,
+                    context_texts=prepared.context_texts if prepared is not None else None,
                 )
             if not is_current():
                 return
@@ -1492,11 +1695,7 @@ class PeerCaptionOwner:
             )
             if submission.failure_code == "stale_provider_completion":
                 return
-            if (
-                not is_current()
-                or (segment is not None and segment.closed)
-                or revision < caption.displayed_revision
-            ):
+            if not is_current() or revision < caption.accepted_revision:
                 return
             if kind == "preview" and (
                 submission.translation is None or revision < caption.revision
@@ -1506,27 +1705,51 @@ class PeerCaptionOwner:
                 caption.utterance_id, caption.generation, caption.source_order
             ):
                 return
-            caption.displayed_revision = revision
-            await self.output.project_peer_overlay(submission)
+            if (
+                kind != "preview"
+                and revision == caption.revision
+                and submission.translation is not None
+            ):
+                self.runtime.remember_translation(
+                    utterance_id=caption.utterance_id,
+                    revision=revision,
+                    generation=caption.generation,
+                    target_language=target_language,
+                    text=submission.translation.text,
+                )
+            caption.accepted_revision = revision
+            await self.output.project_peer_overlay(
+                submission,
+                peer_preview_is_current=(
+                    is_current
+                    if segment is not None
+                    and (
+                        segment.source_is_current is not None
+                        or caption.provider_id == "gemini_transcribe"
+                    )
+                    else None
+                ),
+                peer_preview_lifetime=peer_preview_lifetime,
+            )
             if predecessor is not None and not admitted.is_set():
                 await predecessor.wait()
             if (
                 not is_current()
-                or revision < caption.displayed_revision
+                or revision < caption.accepted_revision
                 or not self.output.output_runtime.peer_publication_is_authorized(
                     caption.generation, caption.source_order
                 )
             ):
                 return
-            caption.shown_revision = revision
             await self.output.project_peer_caption(submission, overlay_projected=True)
+            caption.published_revision = max(caption.published_revision, revision)
         finally:
             if scribe_plan:
                 if kind != "preview" and revision == caption.revision:
                     self._settle_scribe_admission(caption)
             elif (
-                kind != "preview" and revision >= caption.displayed_revision
-            ) or caption.shown_revision:
+                kind != "preview" and revision >= caption.accepted_revision
+            ) or caption.published_revision:
                 admitted.set()
                 caption.admitted.set()
                 for utterance_id in superseded:

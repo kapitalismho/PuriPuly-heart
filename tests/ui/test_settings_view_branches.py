@@ -5,11 +5,18 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from math import isfinite
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import flet as ft
+import msgpack
 import pytest
+from flet.messaging.connection import Connection
+from flet.messaging.protocol import PatchControlBody, configure_encode_object_for_msgpack
+from flet.messaging.session import Session
+from flet.pubsub.pubsub_hub import PubSubHub
 
 pytest.importorskip("flet")
 
@@ -17,6 +24,7 @@ from puripuly_heart.app.ports.chatgpt_account import ChatGptAccountSnapshot
 from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerificationOutcome
 from puripuly_heart.app.ports.settings_view import (
     CustomSttEndpointEdit,
+    OverlayTargetSettingsIntent,
     OverlayTranslationSettingsIntent,
     PeerSttProviderEdit,
     PhotoStatusSnapshot,
@@ -61,6 +69,7 @@ from puripuly_heart.config.settings_vnext.schema import (
 from puripuly_heart.config.translation_values import TranslationConnection, TranslationModel
 from puripuly_heart.core.openrouter_routing import OpenRouterProviderRouting
 from puripuly_heart.ui import i18n as i18n_module
+from puripuly_heart.ui import motion
 from puripuly_heart.ui.app import TranslatorApp
 from puripuly_heart.ui.components import subtab_shell as subtab_shell_module
 from puripuly_heart.ui.components.bottom_nav import BottomNavBar
@@ -68,12 +77,13 @@ from puripuly_heart.ui.fonts import font_for_language
 from puripuly_heart.ui.gpu_device import GpuDeviceOption
 from puripuly_heart.ui.i18n import language_name, t
 from puripuly_heart.ui.overlay_calibration import OverlayCalibration
-from puripuly_heart.ui.theme import COLOR_NEUTRAL_DARK
+from puripuly_heart.ui.theme import COLOR_NEUTRAL_DARK, COLOR_ON_BACKGROUND, COLOR_PRIMARY
 from puripuly_heart.ui.views import settings as settings_view
 from tests.helpers.flet_page import attach_dummy_page
 from tests.helpers.osc_presentation import osc_control_presentation_state
 from tests.helpers.settings_view import apply_provider_intent
 from tests.helpers.ui_application import compose_test_ui_application_boundary
+from tests.ui.test_motion import LoopPage, Mount
 
 
 def _llm(pending) -> str:
@@ -600,7 +610,7 @@ def _row_cards(container: ft.Container) -> list[ft.Control]:
 
 
 def _subtab_controls(view: settings_view.SettingsView, key: str) -> list[ft.Control]:
-    return list(view._settings_subtab_shell.body_by_key[key].controls)
+    return list(view._settings_subtab_shell.body_by_key[key].content.controls)
 
 
 def _layout_cards(control: ft.Control) -> list[ft.Control]:
@@ -728,14 +738,16 @@ def _overlay_tab_card(view: settings_view.SettingsView, title: str) -> ft.Contro
     raise AssertionError(f"overlay tab card not found: {title}")
 
 
-def _iter_control_tree(control: ft.Control):
+def _iter_control_tree(control: ft.Control, *, visible_only: bool = False):
+    if visible_only and not control.visible:
+        return
     yield control
     content = getattr(control, "content", None)
     if content is not None:
-        yield from _iter_control_tree(content)
+        yield from _iter_control_tree(content, visible_only=visible_only)
     controls = getattr(control, "controls", None) or []
     for child in controls:
-        yield from _iter_control_tree(child)
+        yield from _iter_control_tree(child, visible_only=visible_only)
 
 
 def _control_labels(control: ft.Control) -> list[str]:
@@ -951,6 +963,38 @@ def test_update_api_visibility_tracks_provider_and_region(
     assert view._alibaba_key_singapore.visible is True
 
 
+def test_soniox_result_after_provider_hide_and_show_updates_without_motion(
+    monkeypatch: pytest.MonkeyPatch, settings_events
+) -> None:
+    local_provider = STTProviderName.LOCAL_FUN_ASR_MLT_NANO
+    settings = _vnext(stt_provider=STTProviderName.SONIOX, peer_stt_provider=local_provider)
+    view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
+    page = LoopPage()
+    field = view._soniox_key
+    icon = field._status_icon
+    for control in (field, field._text_field, icon):
+        Mount(monkeypatch, control, page)
+
+    async def verify(provider: str, _key: str) -> ProviderCredentialVerificationOutcome:
+        view._on_stt_selected(local_provider.value)
+        assert not field.visible
+        view._on_stt_selected(STTProviderName.SONIOX.value)
+        assert field.visible
+        return ProviderCredentialVerificationOutcome(status="verified", provider=provider)
+
+    view.on_verify_api_key = verify
+    try:
+        assert field.visible
+        field.value = "synthetic-key"
+        page.loop.run_until_complete(field.controller.verify_direct(field.value))
+
+        assert icon.icon == ft.Icons.CHECK_CIRCLE_ROUNDED
+        assert icon.scale == 1.0
+        assert not motion.is_animating(icon)
+    finally:
+        page.loop.close()
+
+
 def test_update_api_visibility_shows_openrouter_key(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
@@ -976,7 +1020,7 @@ def test_update_api_visibility_shows_deepseek_key(
 ) -> None:
     settings = _vnext(
         llm="deepseek",
-        model=TranslationModel.DEEPSEEK_V4_FLASH.value,
+        model=TranslationModel.DEEPSEEK_V4_FLASH_41.value,
         connection=TranslationConnection.OFFICIAL_BYOK.value,
     )
 
@@ -1044,7 +1088,7 @@ def test_load_from_settings_shows_managed_usage_bar_in_managed_key_card(
             True,
         ),
         (
-            TranslationModel.DEEPSEEK_V4_FLASH,
+            TranslationModel.DEEPSEEK_V4_FLASH_41,
             TranslationConnection.MANAGED_CHINA,
             OpenRouterCredentialSource.MANAGED,
             None,
@@ -2090,19 +2134,25 @@ def test_on_peer_stt_selected_updates_provider_and_pipeline_flags(
 
 
 @pytest.mark.parametrize(
-    "provider",
-    (
-        STTProviderName.LOCAL_FUN_ASR_MLT_NANO,
-        STTProviderName.LOCAL_GRANITE,
-        STTProviderName.LOCAL_GIGAAM,
-    ),
+    ("provider", "language", "supported"),
+    [
+        (STTProviderName.LOCAL_FUN_ASR_MLT_NANO, "en", True),
+        (STTProviderName.LOCAL_GRANITE, "en", True),
+        (STTProviderName.LOCAL_GIGAAM, "ru", True),
+        (STTProviderName.LOCAL_GIGAAM, "en", True),
+        (STTProviderName.LOCAL_GIGAAM, "ja", False),
+    ],
 )
 @pytest.mark.parametrize("peer", (False, True))
 def test_local_stt_menu_choice_changes_only_the_selected_channel(
-    monkeypatch: pytest.MonkeyPatch, settings_events, provider: STTProviderName, peer: bool
+    monkeypatch: pytest.MonkeyPatch,
+    settings_events,
+    provider: STTProviderName,
+    language: str,
+    supported: bool,
+    peer: bool,
 ) -> None:
     settings = AppSettingsVNext()
-    language = "ru" if provider == STTProviderName.LOCAL_GIGAAM else "en"
     settings = replace(
         settings,
         intent=replace(
@@ -2125,6 +2175,8 @@ def test_local_stt_menu_choice_changes_only_the_selected_channel(
     ):
         monkeypatch.setattr(control, "update", lambda: None)
     captured: dict[str, object] = {}
+    warnings: list[str] = []
+    view.show_snackbar = lambda message, _color: warnings.append(message)
 
     class DummyModal:
         def __init__(self, _page, _title, options, on_select, **_kwargs):
@@ -2144,6 +2196,7 @@ def test_local_stt_menu_choice_changes_only_the_selected_channel(
     option = next(option for option in captured["options"] if option.value == provider.value)
     assert option.disabled is False
     captured["select"](option.value)
+    assert warnings == ([] if supported else [t("local_stt.language_unsupported")])
 
     pending = view.build_provider_apply_settings()
     assert pending is not None
@@ -2545,6 +2598,37 @@ def test_on_translation_connection_selected_updates_openrouter_model_and_prompt_
     assert view.has_provider_changes is True
 
 
+def test_settings_view_selects_openrouter_korea_for_gemma(
+    monkeypatch,
+    settings_events,
+) -> None:
+    settings = _vnext(
+        AppSettingsVNext(),
+        llm="openai",
+        model=TranslationModel.GPT_6_LUNA.value,
+        connection=TranslationConnection.OFFICIAL_BYOK.value,
+    )
+    view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
+
+    view._on_llm_selected(TranslationModel.GEMMA4_26B_31B.value)
+    view._on_translation_connection_selected(TranslationConnection.OPENROUTER_KOREA.value)
+
+    pending = view.build_provider_apply_settings()
+    assert pending is not None
+    applied = apply_provider_intent(settings_events.settings, pending)
+    translation = applied.intent.translation
+    assert translation.model == TranslationModel.GEMMA4_26B_31B.value
+    assert translation.connection == TranslationConnection.OPENROUTER_KOREA.value
+    assert translation.openrouter_model == OpenRouterLLMModel.GEMMA_4_31B_IT.value
+    assert (
+        translation.openrouter_provider_routing == OpenRouterProviderRouting.GEMMA4_31B_KOREA.value
+    )
+    assert translation.openrouter_selected_source == OpenRouterCredentialSource.BYOK.value
+    assert (
+        translation.openrouter_selection_alias == OpenRouterSelectionAlias.GEMMA4_26B_31B_BYOK.value
+    )
+
+
 def test_translation_selection_preserves_all_staged_history_and_unrelated_latest_entry(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
@@ -2634,7 +2718,7 @@ def test_on_llm_selected_restores_saved_connection_history(
         apply_provider_intent(
             settings_events.settings, pending
         ).intent.translation.deepseek.llm_model
-        == DeepSeekLLMModel.DEEPSEEK_V4_FLASH.value
+        == DeepSeekLLMModel.FLASH.value
     )
     assert view._llm_text.content.value == t("provider.deepseek_v4_flash_41")
     assert view._translation_connection_text.content.value == t(
@@ -2837,55 +2921,20 @@ def test_on_llm_selected_openrouter_provider_value_defaults_to_gemma_managed(
     assert view._llm_text.content.value == t("provider.gemma4_26b_31b")
 
 
-def test_on_llm_selected_sets_deepseek_managed_connection_and_label(
+def test_saved_deepseek_41_displays_its_openrouter_connection(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
     settings = _vnext(
-        llm="openai",
-        model=TranslationModel.GPT_6_LUNA.value,
-        connection=TranslationConnection.OFFICIAL_BYOK.value,
+        model=TranslationModel.DEEPSEEK_V4_FLASH_41.value,
+        connection=TranslationConnection.OPENROUTER.value,
     )
-    settings = _vnext(settings, system_prompt="G")
 
     view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
-    view._on_llm_selected(TranslationModel.DEEPSEEK_V4_FLASH.value)
 
-    pending = view.build_provider_apply_settings()
-
-    assert pending is not None
-    assert (
-        apply_provider_intent(settings_events.settings, pending).intent.translation.model
-        == TranslationModel.DEEPSEEK_V4_FLASH.value
-    )
-    assert (
-        apply_provider_intent(settings_events.settings, pending).intent.translation.connection
-        == TranslationConnection.OPENROUTER.value
-    )
-    assert (
-        _llm(apply_provider_intent(settings_events.settings, pending))
-        == LLMProviderName.OPENROUTER.value
-    )
-    assert (
-        apply_provider_intent(
-            settings_events.settings, pending
-        ).intent.translation.openrouter_selection_alias
-        == OpenRouterSelectionAlias.DEEPSEEK_V4_FLASH_BYOK.value
-    )
-    assert (
-        apply_provider_intent(settings_events.settings, pending).intent.translation.openrouter_model
-        == OpenRouterLLMModel.DEEPSEEK_V4_FLASH.value
-    )
-    assert (
-        apply_provider_intent(
-            settings_events.settings, pending
-        ).intent.translation.openrouter_selected_source
-        == OpenRouterCredentialSource.BYOK.value
-    )
-    assert view._llm_text.content.value == t("provider.deepseek_v4_flash")
+    assert view._llm_text.content.value == t("provider.deepseek_v4_flash_41")
     assert view._translation_connection_text.content.value == t(
         "settings.translation_connection.openrouter"
     )
-    assert view._prompt_editor.value == "G"
 
 
 def test_on_llm_selected_stages_byok_without_mutating_managed_identity_snapshot(
@@ -3420,12 +3469,24 @@ def test_on_llm_selected_stages_byok_even_when_legacy_openrouter_key_exists(
     )
 
 
+@pytest.mark.parametrize(
+    ("model", "expected_alias"),
+    [
+        (TranslationModel.GPT_6_LUNA, OpenRouterSelectionAlias.GPT_6_LUNA_BYOK),
+        (TranslationModel.DEEPSEEK_V4_FLASH_41, OpenRouterSelectionAlias.DEEPSEEK_V4_FLASH_41_BYOK),
+    ],
+)
 def test_openrouter_pkce_button_requests_auth_for_current_byok_selection(
-    monkeypatch: pytest.MonkeyPatch, settings_events
+    monkeypatch: pytest.MonkeyPatch,
+    settings_events,
+    model: TranslationModel,
+    expected_alias: OpenRouterSelectionAlias,
 ) -> None:
-    settings = AppSettingsVNext()
-    settings = _vnext(settings, llm=LLMProviderName.OPENAI)
-    settings = _vnext(settings, system_prompt="G")
+    settings = _vnext(
+        model=model,
+        connection=TranslationConnection.OFFICIAL_BYOK,
+        system_prompt="G",
+    )
     view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
     requested: list[object] = []
     view.on_request_openrouter_pkce = requested.append
@@ -3433,7 +3494,7 @@ def test_openrouter_pkce_button_requests_auth_for_current_byok_selection(
     view._on_translation_connection_selected(TranslationConnection.OPENROUTER.value)
     view._on_openrouter_pkce_click(None)
 
-    assert requested[0].selection_alias == OpenRouterSelectionAlias.GPT_6_LUNA_BYOK
+    assert requested[0].selection_alias == expected_alias
     assert requested[0].system_prompt == "G"
     assert any(
         isinstance(edit, TranslationSelectionEdit) for edit in requested[0].provider_intent.edits
@@ -3858,6 +3919,44 @@ def test_photo_route_shows_only_its_own_card(
         t("settings.photo.model.title"),
         t("settings.photo.route.title"),
     ]
+
+
+@pytest.mark.parametrize("route", ["gemini", "openai"])
+def test_photo_result_after_credential_card_hide_and_show_updates_without_motion(
+    monkeypatch: pytest.MonkeyPatch, settings_events, route: str
+) -> None:
+    settings = AppSettingsVNext()
+    settings = replace(
+        settings,
+        intent=replace(settings.intent, photo=replace(settings.intent.photo, route=route)),
+    )
+    view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
+    view._settings_subtab_shell.select_tab("photo")
+    page = LoopPage()
+    field = getattr(view, f"_photo_{route}_key")
+    card = getattr(view, f"_photo_{route}_card")
+    icon = field._status_icon
+    for control in (field, field._text_field, icon):
+        Mount(monkeypatch, control, page)
+
+    async def verify(provider: str, _key: str) -> ProviderCredentialVerificationOutcome:
+        view._on_photo_route_selected("managed")
+        assert not card.visible
+        view._on_photo_route_selected(route)
+        assert card.visible
+        return ProviderCredentialVerificationOutcome(status="verified", provider=provider)
+
+    view.on_verify_api_key = verify
+    try:
+        assert card.visible
+        field.value = "synthetic-key"
+        page.loop.run_until_complete(field.controller.verify_direct(field.value))
+
+        assert icon.icon == ft.Icons.CHECK_CIRCLE_ROUNDED
+        assert icon.scale == 1.0
+        assert not motion.is_animating(icon)
+    finally:
+        page.loop.close()
 
 
 @pytest.mark.parametrize(
@@ -4286,22 +4385,70 @@ def test_desktop_gui_caption_location_selector_updates_settings_with_localized_c
 
     assert captured["title"] == t("settings.overlay.caption_location")
     assert captured["show_description"] is True
-    assert [option.value for option in captured["options"]] == ["steamvr", "desktop"]
+    assert [option.value for option in captured["options"]] == [
+        "steamvr",
+        "steamvr_compatibility",
+        "desktop",
+    ]
     assert [option.label for option in captured["options"]] == [
         t("settings.overlay.target.steamvr"),
+        t("settings.overlay.target.steamvr_compatibility"),
         t("settings.overlay.target.desktop"),
     ]
+    assert [option.description for option in captured["options"]] == ["", "", ""]
     assert captured["current"] == "steamvr"
+
+    captured_on_select = captured["on_select"]
+    assert callable(captured_on_select)
+    captured_on_select("steamvr_compatibility")
+
+    assert settings.intent.overlay.target == "steamvr"
+    assert settings.intent.overlay.vr_compatibility_mode is False
+    assert settings_events.settings.intent.overlay.target == "steamvr"
+    assert settings_events.settings.intent.overlay.vr_compatibility_mode is True
+    assert view._overlay_target_button.content.value == t(
+        "settings.overlay.target.steamvr_compatibility"
+    )
+    assert len(changed) == 1
+    assert changed[0].intent.overlay.target == "steamvr"
+    assert changed[0].intent.overlay.vr_compatibility_mode is True
+
+    view._on_overlay_target_click(None)
+    assert captured["current"] == "steamvr_compatibility"
 
     captured_on_select = captured["on_select"]
     assert callable(captured_on_select)
     captured_on_select("desktop")
 
-    assert settings.intent.overlay.target == "steamvr"
     assert settings_events.settings.intent.overlay.target == "desktop"
+    assert settings_events.settings.intent.overlay.vr_compatibility_mode is False
     assert view._overlay_target_button.content.value == t("settings.overlay.target.desktop")
+    assert len(changed) == 2
+    assert changed[1].intent.overlay.target == "desktop"
+    assert changed[1].intent.overlay.vr_compatibility_mode is False
+
+
+def test_desktop_reselection_clears_saved_vr_compatibility(
+    monkeypatch: pytest.MonkeyPatch, settings_events
+) -> None:
+    settings = AppSettingsVNext()
+    settings = replace(
+        settings,
+        intent=replace(
+            settings.intent,
+            overlay=replace(settings.intent.overlay, target="desktop", vr_compatibility_mode=True),
+        ),
+    )
+    view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
+    changed: list[AppSettingsVNext] = []
+    settings_events.on_change = changed.append
+
+    view._on_overlay_target_selected("desktop")
+    view._on_overlay_target_selected("desktop")
+
     assert len(changed) == 1
     assert changed[0].intent.overlay.target == "desktop"
+    assert changed[0].intent.overlay.vr_compatibility_mode is False
 
 
 def test_desktop_gui_product_standard_cards_show_current_values_and_desktop_only_controls(
@@ -4395,7 +4542,7 @@ def test_desktop_gui_background_transparency_card_adjusts_in_ten_percent_steps(
 
     assert view._desktop_overlay_background_alpha_value_text.value == "50%"
 
-    view._on_desktop_overlay_background_alpha_step(0.1)
+    view._desktop_overlay_background_alpha_increase_button.on_click(None)
 
     assert settings_events.settings is not None
     assert (
@@ -4406,8 +4553,8 @@ def test_desktop_gui_background_transparency_card_adjusts_in_ten_percent_steps(
     assert settings.intent.overlay.desktop_flet.visual.background_alpha == pytest.approx(0.5)
     assert changed[-1] is not settings
 
-    view._on_desktop_overlay_background_alpha_step(-0.1)
-    view._on_desktop_overlay_background_alpha_step(-0.1)
+    view._desktop_overlay_background_alpha_decrease_button.on_click(None)
+    view._desktop_overlay_background_alpha_decrease_button.on_click(None)
 
     assert (
         settings_events.settings.intent.overlay.desktop_flet.visual.background_alpha
@@ -4446,8 +4593,8 @@ def test_desktop_gui_background_transparency_card_clamps_to_zero_and_one(
     view, _ = _make_settings_view(monkeypatch, settings_events)
     settings_events.load(view, settings, config_path=Path("settings.json"))
 
-    view._on_desktop_overlay_background_alpha_step(0.1)
-    view._on_desktop_overlay_background_alpha_step(0.1)
+    view._desktop_overlay_background_alpha_increase_button.on_click(None)
+    view._desktop_overlay_background_alpha_increase_button.on_click(None)
 
     assert settings_events.settings is not None
     assert (
@@ -4477,14 +4624,328 @@ def test_desktop_gui_background_transparency_card_clamps_to_zero_and_one(
         config_path=Path("settings.json"),
     )
     view._sync_desktop_overlay_main_controls()
-    view._on_desktop_overlay_background_alpha_step(-0.1)
-    view._on_desktop_overlay_background_alpha_step(-0.1)
+    view._desktop_overlay_background_alpha_decrease_button.on_click(None)
+    view._desktop_overlay_background_alpha_decrease_button.on_click(None)
 
     assert (
         settings_events.settings.intent.overlay.desktop_flet.visual.background_alpha
         == pytest.approx(1.0)
     )
     assert view._desktop_overlay_background_alpha_value_text.value == "0%"
+
+
+@pytest.fixture
+def settings_motion_page():
+    page = LoopPage()
+    yield page
+    page.loop.close()
+
+
+@pytest.mark.parametrize("field", ["distance", "background_alpha"])
+def test_stepper_limit_rechecks_and_shakes_without_applying(
+    monkeypatch: pytest.MonkeyPatch, settings_events, settings_motion_page: LoopPage, field: str
+) -> None:
+    settings = _vnext(
+        overlay_target="desktop" if field == "background_alpha" else "steamvr",
+        overlay_background_alpha=0.0,
+        overlay_distance=2.0,
+    )
+    view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
+    card_name = "_overlay_distance" if field == "distance" else "_desktop_overlay_background_alpha"
+    card = getattr(view, f"{card_name}_card")
+    lane = getattr(view, f"{card_name}_increase_button")
+    glyph = getattr(view, f"{card_name}_increase_glyph")
+    label = getattr(view, f"{card_name}_value_text")
+    for control in (card, glyph, label):
+        Mount(monkeypatch, control, settings_motion_page)
+    updates = Mount(monkeypatch, view, settings_motion_page)
+    applies: list[None] = []
+    view.on_overlay_calibration_apply = lambda: applies.append(None) or OverlayCalibration()
+
+    if field == "distance":
+        view.set_overlay_calibration(OverlayCalibration(distance=1.95))
+        lane.on_tap_down(None)
+        assert card.scale == motion.BOUNCE_SCALE
+        view.set_overlay_calibration(OverlayCalibration(distance=2.0))
+        lane.on_click(None)
+        assert card.offset.x == motion.SHAKE_AMPLITUDE
+
+    for _ in range(2):
+        lane.on_tap_down(None)
+        assert card.offset.x == motion.SHAKE_AMPLITUDE
+        assert card.offset.transform_hit_tests is False
+        lane.on_click(None)
+    assert card.scale == 1.0
+    assert glyph.offset == label.offset == ft.Offset(0, 0)
+    assert label.opacity == 1.0
+    assert label.value == ("2.00" if field == "distance" else "100%")
+    assert settings_events.immediate_intents == []
+    assert applies == []
+    assert updates.updates == 0
+
+    settings_motion_page.drain(0.31)
+    assert card.offset == ft.Offset(0, 0)
+
+
+def test_hovered_toggle_keeps_its_label_and_settles_to_pointer_leave(
+    monkeypatch: pytest.MonkeyPatch, settings_events, settings_motion_page: LoopPage
+) -> None:
+    view, _ = _make_settings_view(monkeypatch, settings_events, settings=AppSettingsVNext())
+    card = view._overlay_translation_card
+    action = view._overlay_translation_button
+    label = action.content
+    for control in (card, label):
+        Mount(monkeypatch, control, settings_motion_page)
+    settings_events.on_change = lambda incoming: settings_events.load(
+        view, incoming, config_path=Path("settings.json")
+    )
+    enter = SimpleNamespace(data="true", control=action)
+    leave = SimpleNamespace(data="false", control=action)
+
+    card.on_hover(enter)
+    action.on_hover(enter)
+    assert card.scale == motion.HOVER_LIFT_SCALE
+    assert label.color == COLOR_PRIMARY
+    action.on_click(None)
+    assert card.scale == motion.BOUNCE_SCALE
+    assert action.content is label and isinstance(label, ft.Text)
+    assert label.value == t("settings.option.off")
+    assert label.offset.y == -motion.TEXT_SWAP_OFFSET and label.opacity == 0.0
+    action.on_click(None)
+    assert label.value == t("settings.option.on")
+    assert label.offset.y == motion.TEXT_SWAP_OFFSET and label.opacity == 0.0
+
+    card.on_hover(leave)
+    action.on_hover(leave)
+    settings_motion_page.drain(0.12)
+    assert card.scale == 1.0
+    assert label.color == COLOR_ON_BACKGROUND
+    assert label.offset == ft.Offset(0, 0) and label.opacity == 1.0
+    assert settings_events.immediate_intents == [
+        OverlayTranslationSettingsIntent(False),
+        OverlayTranslationSettingsIntent(True),
+    ]
+
+
+@pytest.mark.parametrize("native_return_started", [False, True])
+def test_vr_reset_retires_step_roll_before_publishing_default(
+    monkeypatch: pytest.MonkeyPatch,
+    settings_events,
+    settings_motion_page: LoopPage,
+    native_return_started: bool,
+) -> None:
+    view, _ = _make_settings_view(monkeypatch, settings_events, settings=AppSettingsVNext())
+    view._settings_subtab_shell.select_tab("overlay")
+    label = view._overlay_distance_value_text
+    glyph = view._overlay_distance_increase_glyph
+    card = view._overlay_distance_card
+    for control in (view, card, label, glyph, view._overlay_vr_reset_card):
+        Mount(monkeypatch, control, settings_motion_page)
+    displayed = []
+    monkeypatch.setattr(
+        label, "update", lambda: displayed.append((label.value, label.offset.x, label.opacity))
+    )
+
+    lane = view._overlay_distance_increase_button
+    lane.on_tap_down(None)
+    lane.on_click(None)
+    assert displayed[-1] == ("1.15", -motion.TEXT_SWAP_OFFSET, 0.0)
+    assert glyph.offset.x == motion.NUDGE_DISTANCE
+    if native_return_started:
+        settings_motion_page.drain(0.11)
+        assert label.animate_offset == motion.TEXT_SWAP
+        assert glyph.animate_offset == motion.NUDGE_RETURN
+
+    view._overlay_vr_reset_button.on_click(None)
+    assert [state for state in displayed if state[0] == "1.10"] == [("1.10", 0.0, 1.0)]
+    assert label.animate_offset == label.animate_opacity == glyph.animate_offset == motion.INSTANT
+    assert glyph.offset == ft.Offset(0, 0)
+    assert card.scale == 1.0
+    assert (
+        settings_events.settings.intent.overlay.calibration.distance
+        == OverlayCalibration().distance
+    )
+
+    settings_motion_page.drain(0.37)
+    assert [state for state in displayed if state[0] == "1.10"] == [
+        ("1.10", 0.0, 1.0),
+        ("1.10", motion.TEXT_SWAP_OFFSET, 0.0),
+        ("1.10", 0.0, 1.0),
+    ]
+
+
+@pytest.mark.parametrize(
+    "superseding", [None, "step", "reset", "snapshot", "locale", "subtab", "unmount"]
+)
+def test_vr_position_reset_cascades_only_current_changed_cards(
+    monkeypatch: pytest.MonkeyPatch,
+    settings_events,
+    settings_motion_page: LoopPage,
+    superseding: str | None,
+) -> None:
+    settings = _vnext(overlay_distance=1.35, overlay_offset_y=0.5)
+    view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
+    view._settings_subtab_shell.select_tab("overlay")
+    distance = view._overlay_distance_value_text
+    vertical = view._overlay_offset_y_value_text
+    down = view._overlay_offset_y_increase_glyph
+    reset = view._overlay_vr_reset_card
+    for control in (view, distance, vertical, down, reset):
+        Mount(monkeypatch, control, settings_motion_page)
+    distance_card = Mount(monkeypatch, view._overlay_distance_card, settings_motion_page)
+    vertical_card = Mount(monkeypatch, view._overlay_offset_y_card, settings_motion_page)
+    untouched_card = Mount(monkeypatch, view._overlay_offset_x_card, settings_motion_page)
+    rolls = []
+
+    def observe_roll(label, field, axis):
+        if label.opacity == 0.0:
+            rolls.append((field, getattr(label.offset, axis), label.value))
+
+    monkeypatch.setattr(distance, "update", lambda: observe_roll(distance, "distance", "x"))
+    monkeypatch.setattr(vertical, "update", lambda: observe_roll(vertical, "vertical", "y"))
+
+    view._overlay_vr_reset_button.on_click(None)
+    assert reset.scale == motion.BOUNCE_SCALE
+    assert distance.value == "1.10" and vertical.value == "-0.45"
+    assert settings_events.settings.intent.overlay.calibration == OverlayCalibration()
+
+    expected = ("1.10", "-0.45")
+    if superseding == "step":
+        lane = view._overlay_offset_y_increase_button
+        lane.on_tap_down(None)
+        lane.on_click(None)
+        assert down.offset.y == motion.NUDGE_DISTANCE
+        assert down.offset.transform_hit_tests is False
+        assert vertical.offset.y == -motion.TEXT_SWAP_OFFSET
+        expected = ("1.10", "-0.40")
+    elif superseding == "reset":
+        view._overlay_vr_reset_button.on_click(None)
+    elif superseding == "snapshot":
+        view.set_overlay_calibration(OverlayCalibration(distance=1.55, offset_y=0.75))
+        expected = ("1.55", "0.75")
+    elif superseding == "locale":
+        view.apply_locale()
+    elif superseding == "subtab":
+        view._settings_subtab_shell.select_tab("general")
+        view._settings_subtab_shell.select_tab("overlay")
+    elif superseding == "unmount":
+        view.will_unmount()
+        view.did_mount()
+
+    settings_motion_page.drain(0.37)
+    assert (distance.value, vertical.value) == expected
+    assert untouched_card.updates == 0
+    if superseding is None:
+        assert rolls == [
+            ("distance", motion.TEXT_SWAP_OFFSET, "1.10"),
+            ("vertical", motion.TEXT_SWAP_OFFSET, "-0.45"),
+        ]
+    elif superseding == "step":
+        assert rolls == [("vertical", -motion.TEXT_SWAP_OFFSET, "-0.40")]
+    else:
+        assert rolls == []
+    assert distance_card.updates == (2 if superseding is None else 0)
+    assert vertical_card.updates == (2 if superseding in {None, "step"} else 0)
+    assert all(
+        label.offset == ft.Offset(0, 0) and label.opacity == 1 for label in (distance, vertical)
+    )
+
+
+@pytest.mark.parametrize("confirmation", ["confirmed", "failed", "superseded", "adjusted"])
+def test_desktop_position_reset_cascades_only_when_unlocking(
+    monkeypatch: pytest.MonkeyPatch,
+    settings_events,
+    settings_motion_page: LoopPage,
+    confirmation: str,
+) -> None:
+    view, _ = _make_settings_view(
+        monkeypatch, settings_events, settings=_vnext(overlay_target="desktop")
+    )
+    label = view._desktop_overlay_lock_button.content
+    card = view._desktop_overlay_lock_card
+    reset = view._overlay_desktop_reset_card
+    for control in (view, reset):
+        Mount(monkeypatch, control, settings_motion_page)
+    lock_motion = Mount(monkeypatch, card, settings_motion_page)
+    offsets = []
+    Mount(monkeypatch, label, settings_motion_page)
+    monkeypatch.setattr(label, "update", lambda: offsets.append(label.offset.y))
+    view.set_overlay_runtime_state(
+        "running", overlay_target="desktop", desktop_captions_locked=True
+    )
+    completion_callbacks = []
+    view.on_desktop_overlay_position_reset = completion_callbacks.append
+
+    view._overlay_desktop_reset_button.on_click(None)
+    assert reset.scale == motion.BOUNCE_SCALE
+    settings_motion_page.drain(0.14)
+    view.sync_desktop_overlay_settings(view._overlay_snapshot)
+    assert label.value == t("settings.overlay.desktop.lock.value.locked")
+    assert lock_motion.updates == 0
+    assert offsets == []
+
+    if confirmation == "superseded":
+        view._overlay_desktop_reset_button.on_click(None)
+    elif confirmation == "adjusted":
+        size_requests = []
+        view.on_desktop_overlay_size_change = size_requests.append
+        view._on_desktop_overlay_size_selected("xlarge")
+        assert size_requests == ["xlarge"]
+    unlocked = confirmation != "failed"
+    view.set_overlay_runtime_state(
+        "running", overlay_target="desktop", desktop_captions_locked=not unlocked
+    )
+    if confirmation == "confirmed":
+        settings_motion_page.drain(0.10)
+        assert offsets == []
+        assert lock_motion.updates == 0
+    completion_callbacks[0](unlocked)
+    if confirmation == "superseded":
+        completion_callbacks[1](False)
+    settings_motion_page.drain(0.20)
+
+    assert label.value == t(
+        "settings.overlay.desktop.lock.value.move"
+        if unlocked
+        else "settings.overlay.desktop.lock.value.locked"
+    )
+    if confirmation == "confirmed":
+        assert offsets == [-motion.TEXT_SWAP_OFFSET, 0]
+        assert lock_motion.updates == 2
+        view._overlay_desktop_reset_button.on_click(None)
+        completion_callbacks[1](False)
+        settings_motion_page.drain(0.20)
+        assert offsets.count(-motion.TEXT_SWAP_OFFSET) == 1 and offsets[-1] == 0
+        assert card.scale == motion.rest_scale(card)
+        assert not motion.is_animating(card)
+    else:
+        assert offsets == []
+        assert lock_motion.updates == 0
+
+
+def test_snapshot_hydration_and_locale_do_not_replay_card_entrances(
+    monkeypatch: pytest.MonkeyPatch, settings_events, settings_motion_page: LoopPage
+) -> None:
+    view, _ = _make_settings_view(monkeypatch, settings_events)
+    label = view._overlay_translation_button.content
+    card = view._overlay_translation_card
+    for control in (view, card):
+        Mount(monkeypatch, control, settings_motion_page)
+    Mount(monkeypatch, label, settings_motion_page)
+    opacities = []
+    monkeypatch.setattr(label, "update", lambda: opacities.append(label.opacity))
+    monkeypatch.setattr(view, "update", lambda: opacities.append(label.opacity))
+    settings = AppSettingsVNext()
+    settings_events.load(view, settings, config_path=Path("settings.json"))
+    view.apply_locale()
+    view.sync_desktop_overlay_settings(replace(view._overlay_snapshot, show_translation=False))
+    view.apply_locale()
+    settings_motion_page.drain()
+
+    assert label.value == t("settings.option.off")
+    assert label.opacity == 1.0
+    assert opacities and set(opacities) == {1.0}
+    assert card.scale == 1.0
 
 
 def test_desktop_gui_size_selection_persists_and_emits_settings(
@@ -4809,7 +5270,7 @@ def test_desktop_gui_runtime_position_reset_defers_to_callback_without_stale_emi
     view, _ = _make_settings_view(monkeypatch, settings_events)
     settings_events.load(view, settings, config_path=Path("settings.json"))
     settings_events.on_change = lambda incoming: changed.append(incoming)
-    view.on_desktop_overlay_position_reset = lambda: desktop_resets.append(True)
+    view.on_desktop_overlay_position_reset = lambda _complete: desktop_resets.append(True)
 
     view._on_desktop_overlay_position_reset(None)
 
@@ -5196,61 +5657,91 @@ def test_general_tab_peer_vad_card_contains_peer_fields_only(
     assert not _tree_contains_control(peer_vad_card, view._vad_slider)
 
 
-def test_overlay_tab_uses_target_specific_unit_card_rows(
+def test_overlay_tab_exposes_target_controls_and_applies_compatibility_mode_option(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
-    view, _ = _make_settings_view(monkeypatch, settings_events)
+    settings = AppSettingsVNext()
+    view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
+    assert not hasattr(view, "_overlay_vr_compatibility_card")
+    assert not hasattr(view, "_overlay_vr_compatibility_button")
+    assert t("settings.overlay.target.steamvr_compatibility") not in _overlay_tab_card_titles(view)
 
-    overlay_titles = _overlay_tab_card_titles(view)
-    overlay_controls = _subtab_controls(view, "overlay")
+    shared_controls = (
+        view._overlay_target_button,
+        view._overlay_translation_button,
+        view._overlay_peer_original_button,
+    )
+    steamvr_controls = (
+        view._overlay_anchor_button,
+        view._overlay_distance_increase_button,
+        view._overlay_offset_x_increase_button,
+        view._overlay_offset_y_increase_button,
+        view._overlay_text_scale_text,
+        view._overlay_vr_reset_button,
+    )
+    desktop_controls = (
+        view._desktop_overlay_size_button,
+        view._desktop_overlay_lock_button,
+        view._desktop_overlay_background_alpha_increase_button,
+        view._desktop_overlay_swap_caption_languages_button,
+        view._overlay_desktop_reset_button,
+    )
 
-    assert overlay_titles == [
-        t("settings.overlay.caption_location"),
-        t("settings.overlay.show_translation"),
-        t("settings.overlay.show_peer_original"),
-        t("settings.overlay.calibration.anchor"),
-        t("settings.overlay.calibration.distance"),
-        t("settings.overlay.calibration.offset_x"),
-        t("settings.overlay.calibration.offset_y"),
-        t("settings.overlay.calibration.text_scale"),
-        t("settings.overlay.position_reset.vr.title"),
-    ]
-    assert len(overlay_controls) == 6
-    assert _row_card_titles(overlay_controls[0]) == [
-        t("settings.overlay.caption_location"),
-        t("settings.overlay.show_translation"),
-        t("settings.overlay.show_peer_original"),
-    ]
-    assert _row_card_titles(overlay_controls[1]) == [
-        t("settings.overlay.calibration.anchor"),
-        t("settings.overlay.calibration.distance"),
-        t("settings.overlay.calibration.offset_x"),
-    ]
-    assert _row_card_titles(overlay_controls[2]) == [
-        t("settings.overlay.calibration.offset_y"),
-        t("settings.overlay.calibration.text_scale"),
-        t("settings.overlay.position_reset.vr.title"),
-    ]
-    assert _row_card_titles(overlay_controls[3]) == [
-        t("settings.overlay.desktop.size.title"),
-        t("settings.overlay.desktop.lock.title"),
-        t("settings.overlay.desktop.background_alpha.title"),
-    ]
-    assert _row_card_titles(overlay_controls[4]) == [
-        t("settings.overlay.desktop.swap_caption_languages.title"),
-        t("settings.overlay.position_reset.desktop.title"),
-    ]
-    assert len(_layout_cards(overlay_controls[5])) == 3
-    assert [getattr(card, "visible", True) for card in _layout_cards(overlay_controls[5])] == [
-        True,
-        True,
-        True,
-    ]
-    assert overlay_controls[1].visible is True
-    assert overlay_controls[2].visible is True
-    assert overlay_controls[3].visible is False
-    assert overlay_controls[4].visible is False
-    assert overlay_controls[5].visible is False
+    def visible_controls() -> set[int]:
+        return {
+            id(control)
+            for row in _subtab_controls(view, "overlay")
+            for control in _iter_control_tree(row, visible_only=True)
+        }
+
+    steamvr = visible_controls()
+    assert all(id(control) in steamvr for control in (*shared_controls, *steamvr_controls))
+    assert all(id(control) not in steamvr for control in desktop_controls)
+    assert id(view._desktop_overlay_status_card) not in steamvr
+    assert view._overlay_target_button.content.value == t("settings.overlay.target.steamvr")
+
+    view._on_overlay_target_selected("steamvr_compatibility")
+    assert settings_events.immediate_intents[-1] == OverlayTargetSettingsIntent(
+        "steamvr", vr_compatibility_mode=True
+    )
+    assert settings_events.settings.intent.overlay.target == "steamvr"
+    assert settings_events.settings.intent.overlay.vr_compatibility_mode is True
+    assert view._overlay_target_button.content.value == t(
+        "settings.overlay.target.steamvr_compatibility"
+    )
+    steamvr_compat = visible_controls()
+    assert all(id(control) in steamvr_compat for control in (*shared_controls, *steamvr_controls))
+    assert all(id(control) not in steamvr_compat for control in desktop_controls)
+
+    view._on_overlay_target_selected("desktop")
+    assert settings_events.immediate_intents[-1] == OverlayTargetSettingsIntent(
+        "desktop", vr_compatibility_mode=False
+    )
+    desktop = visible_controls()
+    assert all(id(control) in desktop for control in (*shared_controls, *desktop_controls))
+    assert all(id(control) not in desktop for control in steamvr_controls)
+    assert id(view._desktop_overlay_status_card) not in desktop
+    assert settings_events.settings.intent.overlay.target == "desktop"
+    assert settings_events.settings.intent.overlay.vr_compatibility_mode is False
+    assert view._overlay_target_button.content.value == t("settings.overlay.target.desktop")
+
+    view._on_overlay_target_selected("steamvr_compatibility")
+    assert settings_events.immediate_intents[-1] == OverlayTargetSettingsIntent(
+        "steamvr", vr_compatibility_mode=True
+    )
+    assert settings_events.settings.intent.overlay.target == "steamvr"
+    assert settings_events.settings.intent.overlay.vr_compatibility_mode is True
+    assert view._overlay_target_button.content.value == t(
+        "settings.overlay.target.steamvr_compatibility"
+    )
+
+    view._on_overlay_target_selected("steamvr")
+    assert settings_events.immediate_intents[-1] == OverlayTargetSettingsIntent(
+        "steamvr", vr_compatibility_mode=False
+    )
+    assert settings_events.settings.intent.overlay.target == "steamvr"
+    assert settings_events.settings.intent.overlay.vr_compatibility_mode is False
+    assert view._overlay_target_button.content.value == t("settings.overlay.target.steamvr")
 
 
 def test_apply_locale_updates_general_clickable_value_fonts_to_zh_cn(
@@ -5611,21 +6102,28 @@ def test_refresh_prompt_if_empty_displays_default_without_staging_override(
     )
 
 
-def test_on_text_hover_updates_container_once(
-    monkeypatch: pytest.MonkeyPatch, settings_events
+def test_modal_opening_card_keeps_hover_without_bouncing(
+    monkeypatch: pytest.MonkeyPatch, settings_events, settings_motion_page: LoopPage
 ) -> None:
-    view, _ = _make_settings_view(monkeypatch, settings_events)
-    updates: list[str] = []
-    text_control = SimpleNamespace(color=settings_view.COLOR_ON_BACKGROUND)
-    container = SimpleNamespace(
-        content=text_control,
-        update=lambda: updates.append(text_control.color),
-    )
+    view, _ = _make_settings_view(monkeypatch, settings_events, settings=AppSettingsVNext())
+    card = view._overlay_target_card
+    action = view._overlay_target_button
+    label = action.content
+    for control in (view, card, label):
+        Mount(monkeypatch, control, settings_motion_page)
+    colors = []
+    monkeypatch.setattr(label, "update", lambda: colors.append(label.color))
 
-    view._on_text_hover(SimpleNamespace(control=container, data="true"))
+    hover = SimpleNamespace(control=action, data="true")
+    card.on_hover(hover)
+    action.on_hover(hover)
+    action.on_hover(hover)
+    action.on_click(None)
 
-    assert text_control.color == settings_view.COLOR_PRIMARY
-    assert len(updates) == 1
+    assert settings_motion_page.opened
+    assert card.scale == motion.HOVER_LIFT_SCALE
+    assert label.color == COLOR_PRIMARY
+    assert colors == [COLOR_PRIMARY]
 
 
 def test_apply_locale_refreshes_deepseek_api_key_field(
@@ -5783,39 +6281,45 @@ def test_prompt_and_hint_cards_allow_their_content_to_set_height(
     assert all(card.expand is False for card in prompt_cards)
 
 
-def test_settings_unit_card_rows_fit_their_cards(
+def test_fixed_settings_cards_fit_declared_row_bounds(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
-    from puripuly_heart.ui.components.settings.settings_unit_card import SettingsUnitCard
+    from puripuly_heart.ui.components.shared_card_wrapper import SharedCardWrapper
 
     view, _ = _make_settings_view(monkeypatch, settings_events)
 
-    api_cards = [
-        _api_tab_card(view, t("settings.section.stt")),
-        _api_tab_card(view, t("settings.section.peer_stt")),
-        _api_tab_card(view, t("settings.section.translation")),
-        view._translation_connection_card,
-    ]
+    for tab in ("api", "general", "overlay"):
+        for row in _subtab_controls(view, tab):
+            row_height = getattr(row, "height", None)
+            if row_height is not None:
+                assert isfinite(row_height) and row_height > 0
+            for card in _iter_control_tree(row):
+                if not isinstance(card, SharedCardWrapper) or card.height is None:
+                    continue
+                assert isfinite(card.height) and card.height > 0
+                if row_height is not None:
+                    assert card.height <= row_height
 
-    general_cards = [
-        _general_tab_card(view, t("settings.section.ui")),
-        _general_tab_card(view, t("settings.chatbox_include_source")),
-        _general_tab_card(view, t("settings.clipboard_auto_translate")),
-        _general_tab_card(view, t("settings.vrc_mic_intercept")),
-        _general_tab_card(view, t("settings.osc.connection.title")),
-        _general_tab_card(view, t("settings.audio_host_api")),
-        _general_tab_card(view, t("settings.section.microphone_audio")),
-        _general_tab_card(view, t("settings.section.loopback_audio")),
-        _general_tab_card(view, t("settings.section.self_vad_sensitivity")),
-        _general_tab_card(view, t("settings.section.peer_vad_sensitivity")),
-    ]
-
-    for card in (*api_cards, *general_cards, *_overlay_tab_cards(view)):
-        assert card.height == SettingsUnitCard.DEFAULT_HEIGHT
-        assert card.expand is True
-
-    assert all(getattr(row, "height", None) is None for row in _subtab_controls(view, "general"))
-    assert view._translation_connection_row.height is None
+    for card, action in (
+        (view._overlay_vr_reset_card, view._overlay_vr_reset_button),
+        (view._overlay_desktop_reset_card, view._overlay_desktop_reset_button),
+    ):
+        body = card.content
+        assert _tree_contains_control(body, action)
+        padding = body.padding
+        vertical_padding = (
+            padding.top + padding.bottom if isinstance(padding, ft.Padding) else 2 * (padding or 0)
+        )
+        reserved_height = sum(
+            slot.size if isinstance(slot, ft.Text) else (slot.height or 0)
+            for slot in body.content.controls
+            if slot.visible
+        )
+        action_height = action.height if action.height is not None else action.content.size
+        minimum_height = vertical_padding + reserved_height + action_height
+        assert (
+            card.height >= minimum_height
+        ), f"Action needs at least {minimum_height}px within a {card.height}px card"
 
 
 def test_api_keys_card_allows_its_content_to_set_height(
@@ -6150,6 +6654,48 @@ def test_settings_subtab_shell_preserves_per_tab_scroll_state(
     assert general_body.visible is False
 
 
+async def test_settings_scroll_remembers_offset_without_triggering_page_diff(monkeypatch):
+    ft.context.reset_auto_update()
+    connection = Connection()
+    connection.pubsubhub = PubSubHub()
+    sent = []
+    monkeypatch.setattr(connection, "send_message", sent.append)
+    session = Session(connection)
+    label = ft.Text("Before")
+    button = ft.TextButton("Edit", on_click=lambda: setattr(label, "value", "After"))
+    shell = subtab_shell_module.TextSubtabShell(
+        tabs=[subtab_shell_module.TextSubtab("api", "API", (label, button))]
+    )
+    session.page.controls.append(shell)
+    msgpack.packb(
+        session.get_page_patch(), default=configure_encode_object_for_msgpack(ft.BaseControl)
+    )
+    diff = Mock(wraps=session.patch_control)
+    monkeypatch.setattr(session, "patch_control", diff)
+
+    body = shell.body_by_key["api"]
+    await asyncio.create_task(
+        session.dispatch_event(
+            body._i,
+            "scroll",
+            {
+                "event_type": "update",
+                "pixels": 72.5,
+                "min_scroll_extent": 0,
+                "max_scroll_extent": 300,
+                "viewport_dimension": 100,
+                "scroll_delta": 12.5,
+            },
+        )
+    )
+    assert shell.scroll_offsets["api"] == 72.5
+    diff.assert_not_called()
+
+    await asyncio.create_task(session.dispatch_event(button._i, "click", {}))
+    assert label.value == "After"
+    assert any(isinstance(message.body, PatchControlBody) for message in sent)
+
+
 def test_settings_subtab_shell_restores_scroll_on_tab_switch_for_mounted_body(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
@@ -6189,7 +6735,7 @@ def test_settings_subtab_bar_matches_bottom_nav_family_structure(
         control for control in nav_row.controls if isinstance(control, ft.VerticalDivider)
     ]
 
-    assert isinstance(shell.subtab_bar.content, ft.Row)
+    assert shell.subtab_bar.content is shell.subtab_row
     assert shell.controls[-1] is shell.subtab_bar
     assert shell.spacing == 0
     assert shell.subtab_row.expand is True

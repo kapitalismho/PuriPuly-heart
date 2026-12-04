@@ -1,10 +1,13 @@
 import random
+from collections import OrderedDict
+from dataclasses import dataclass
 from typing import Callable
+from uuid import UUID
 
 import flet as ft
 
+from puripuly_heart.ui import motion
 from puripuly_heart.ui.flet_runtime import (
-    is_control_mounted,
     run_control_method,
     update_control_if_mounted,
 )
@@ -28,6 +31,9 @@ DISPLAY_MESSAGE_WEIGHT = ft.FontWeight.BOLD
 
 DISPLAY_CARD_PADDING = 32
 DISPLAY_INPUT_TEXT_SIZE = 20
+DISPLAY_ENTRANCE_DISTANCE = 5
+DISPLAY_ENTRANCE = ft.Animation(195, ft.AnimationCurve.EASE_OUT_CUBIC)
+DISPLAY_LEGACY_TURN_LIMIT = 1000
 
 DISPLAY_TEXT_WIDTH = 526
 DISPLAY_TEXT_HEIGHT = 210
@@ -100,6 +106,13 @@ def _display_tracking(letter_spacing: float | None) -> float:
     return 0 if letter_spacing is None else letter_spacing
 
 
+@dataclass(slots=True)
+class _TurnDisplay:
+    utterance_id: UUID | None = None
+    size_cap: int | None = None
+    translation_presented: bool = False
+
+
 class DisplayCard(ft.Container):
     """Single-state display card with input field.
 
@@ -113,10 +126,15 @@ class DisplayCard(ft.Container):
         on_submit: Callable[[str], None],
         on_input_focus_change: Callable[[bool], None] | None = None,
         on_input_activity: Callable[[bool], None] | None = None,
+        *,
+        motion_scope: motion.MotionScope | None = None,
     ):
         self._on_submit = on_submit
         self._on_input_focus_change = on_input_focus_change
         self._on_input_activity = on_input_activity
+        self._motion_scope = motion_scope if motion_scope is not None else motion.MotionScope()
+        self._owns_motion_scope = motion_scope is None
+        self._motion_mounted = False
         self._status = "disconnected"
         self._showing_status = True
         self._source_value = _status_label(self._status)
@@ -125,11 +143,15 @@ class DisplayCard(ft.Container):
         self._translation_face: TypeFace | None = None
         self._debug_prefix: str | None = None
         self._notice_value: str | None = None
+        self._notice_identity: tuple[str, ...] | None = None
         self._notice_action: Callable[[], None] | None = None
         self._notice_yields_to_content = False
-        self._turn_size_cap: int | None = None
+        self._legacy_turn = _TurnDisplay()
+        self._legacy_turns: OrderedDict[UUID, _TurnDisplay] = OrderedDict()
+        self._self_turn: _TurnDisplay | None = None
+        self._display_turn = self._legacy_turn
         self._source_as_message = False
-        self._translation_is_visible = False
+        self._showing_notice = False
         self.input_is_focused = False
         self._input_hint_key = DISPLAY_INPUT_HINT_KEY
 
@@ -145,6 +167,14 @@ class DisplayCard(ft.Container):
             no_wrap=False,
             max_lines=initial_max_lines,
             overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        self._display_content = ft.Container(
+            content=self._display_text,
+            expand=True,
+            padding=ft.Padding.only(bottom=DISPLAY_ENTRANCE_DISTANCE),
+            opacity=1.0,
+            animate_opacity=motion.INSTANT,
+            animate=motion.INSTANT,
         )
 
         self._notice_action_button = ft.TextButton(
@@ -183,7 +213,7 @@ class DisplayCard(ft.Container):
         display_region = ft.Container(
             content=ft.Row(
                 [
-                    ft.Container(content=self._display_text, expand=True),
+                    self._display_content,
                     self._notice_action_button,
                 ],
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -230,6 +260,15 @@ class DisplayCard(ft.Container):
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
         )
 
+    def did_mount(self) -> None:
+        self._motion_mounted = True
+
+    def will_unmount(self) -> None:
+        self._motion_mounted = False
+        self.input_is_focused = False
+        if self._owns_motion_scope:
+            self._motion_scope.reset(update=False)
+
     def _handle_submit(self, e):
         text = e.control.value.strip()
         if text:
@@ -266,6 +305,17 @@ class DisplayCard(ft.Container):
     def focus_input(self) -> None:
         run_control_method(self._input_field, "focus")
 
+    def _remember_legacy_turn(self, utterance_id: UUID) -> _TurnDisplay:
+        turn = self._legacy_turns.get(utterance_id)
+        if turn is not None:
+            self._legacy_turns.move_to_end(utterance_id)
+            return turn
+        turn = _TurnDisplay(utterance_id=utterance_id)
+        self._legacy_turns[utterance_id] = turn
+        if len(self._legacy_turns) > DISPLAY_LEGACY_TURN_LIMIT:
+            self._legacy_turns.popitem(last=False)
+        return turn
+
     def set_display(
         self,
         text: str,
@@ -275,9 +325,27 @@ class DisplayCard(ft.Container):
         letter_spacing: float | None = None,
         debug_prefix: str | None = None,
         as_translation: bool = False,
+        utterance_id: UUID | None = None,
+        animate: bool = True,
     ):
         """Show source text and start a new turn, dropping any prior translation."""
         _ = is_error
+        if utterance_id is None:
+            new_turn = (
+                self._showing_status
+                or self._source_value != text
+                or self._source_as_message != bool(as_translation)
+                or self._translation_value is not None
+            )
+            if new_turn:
+                if self._legacy_turn.utterance_id is None:
+                    self._legacy_turn.translation_presented = False
+                else:
+                    self._legacy_turn = _TurnDisplay()
+        else:
+            new_turn = utterance_id not in self._legacy_turns
+            self._legacy_turn = self._remember_legacy_turn(utterance_id)
+        self._display_turn = self._legacy_turn
         self._showing_status = False
         self._source_value = text
         self._source_face = _content_face(font_family, letter_spacing)
@@ -285,10 +353,10 @@ class DisplayCard(ft.Container):
         self._translation_value = None
         self._translation_face = None
         self._debug_prefix = debug_prefix
-        self._turn_size_cap = _display_layout_for_length(
+        self._display_turn.size_cap = _display_layout_for_length(
             _weighted_len(_apply_debug_prefix(text or "", debug_prefix))
         )[0]
-        self._sync_display()
+        self._sync_display(enter=new_turn, animate=animate)
 
     def set_display_translation(
         self,
@@ -297,8 +365,12 @@ class DisplayCard(ft.Container):
         *,
         letter_spacing: float | None = None,
         debug_prefix: str | None = None,
+        utterance_id: UUID | None = None,
     ) -> None:
         """Replace the visible slot with the translation."""
+        if utterance_id is not None:
+            self._legacy_turn = self._remember_legacy_turn(utterance_id)
+        self._display_turn = self._legacy_turn
         self._showing_status = False
         self._source_as_message = False
         self._translation_value = text or None
@@ -315,18 +387,40 @@ class DisplayCard(ft.Container):
         *,
         source_face: TypeFace,
         translation_face: TypeFace,
-        new_turn: bool,
+        utterance_id: UUID,
     ) -> None:
+        turn = self._self_turn
+        new_turn = False
+        if turn is None or turn.utterance_id != utterance_id:
+            new_turn = True
+            turn = _TurnDisplay(
+                utterance_id=utterance_id,
+                size_cap=_display_layout_for_length(_weighted_len(source_text))[0],
+            )
+            self._self_turn = turn
+        translation_text = translation_text or None
+        visible_translation_face = translation_face if translation_text is not None else None
+        if (
+            not new_turn
+            and self._display_turn is turn
+            and not self._showing_status
+            and not self._source_as_message
+            and self._debug_prefix is None
+            and self._source_value == source_text
+            and self._source_face == source_face
+            and self._translation_value == translation_text
+            and self._translation_face == visible_translation_face
+        ):
+            return
+        self._display_turn = turn
         self._showing_status = False
         self._source_as_message = False
         self._source_value = source_text
         self._source_face = source_face
-        self._translation_value = translation_text or None
-        self._translation_face = translation_face if translation_text else None
+        self._translation_value = translation_text
+        self._translation_face = visible_translation_face
         self._debug_prefix = None
-        if new_turn or self._turn_size_cap is None:
-            self._turn_size_cap = _display_layout_for_length(_weighted_len(source_text))[0]
-        self._sync_display()
+        self._sync_display(enter=new_turn)
 
     def set_status(
         self,
@@ -337,6 +431,7 @@ class DisplayCard(ft.Container):
         replace_content: bool = False,
     ) -> bool:
         """Update capture readiness without replacing existing content."""
+        status_changed = not self._showing_status or status != self._status
         self._status = status
         if not self._showing_status and not replace_content:
             return False
@@ -347,8 +442,13 @@ class DisplayCard(ft.Container):
         self._translation_value = None
         self._translation_face = None
         self._debug_prefix = None
-        self._turn_size_cap = None
-        self._sync_display()
+        if self._legacy_turn.utterance_id is not None:
+            self._legacy_turn = _TurnDisplay(
+                translation_presented=self._legacy_turn.translation_presented
+            )
+        self._display_turn = self._legacy_turn
+        self._display_turn.size_cap = None
+        self._sync_display(enter=status_changed)
         return True
 
     def set_notice(
@@ -359,15 +459,28 @@ class DisplayCard(ft.Container):
         action_label: str | None = None,
         on_action: Callable[[], None] | None = None,
         yields_to_content: bool = False,
+        identity: tuple[str, ...] | None = None,
+        animate: bool = True,
     ) -> None:
         _ = tone
-        self._notice_value = text or None
+        text = text or None
+        identity = (identity or (text,)) if text else None
+        notice_changed = identity != self._notice_identity
+        self._notice_identity = identity
+        self._notice_value = text
         self._notice_yields_to_content = bool(yields_to_content) if self._notice_value else False
         self._notice_action = on_action if self._notice_value and action_label else None
-        self._notice_action_button.content = action_label or ""
-        self._notice_action_button.visible = self._notice_action is not None
-        self._sync_display()
-        update_control_if_mounted(self._notice_action_button)
+        label = action_label or ""
+        action_visible = self._notice_action is not None
+        action_changed = (
+            self._notice_action_button.content != label
+            or self._notice_action_button.visible != action_visible
+        )
+        self._notice_action_button.content = label
+        self._notice_action_button.visible = action_visible
+        self._sync_display(notice_changed=notice_changed, animate=animate)
+        if action_changed and self._motion_mounted:
+            update_control_if_mounted(self._notice_action_button)
 
     def _run_notice_action(self) -> None:
         action = self._notice_action
@@ -418,11 +531,11 @@ class DisplayCard(ft.Container):
             self._source_face = _content_face(display_font_family, display_letter_spacing)
             self._translation_value = None
             self._translation_face = None
-            self._sync_display()
+            self._sync_display(animate=False)
 
-            return
-
-    def _sync_display(self) -> tuple[bool, None]:
+    def _sync_display(
+        self, *, enter: bool = False, notice_changed: bool = False, animate: bool = True
+    ) -> None:
         notice_blocks = self._notice_value is not None and (
             not self._notice_yields_to_content or self._showing_status
         )
@@ -442,30 +555,58 @@ class DisplayCard(ft.Container):
             showing_translation = False
             showing_source = not self._showing_status
 
-        self._translation_is_visible = showing_translation
+        same_notice = notice_blocks and self._showing_notice and not notice_changed
+        enter = (
+            notice_blocks != self._showing_notice
+            or (notice_changed if notice_blocks else enter)
+            or (showing_translation and not self._display_turn.translation_presented)
+        )
+        self._showing_notice = notice_blocks
+        if showing_translation:
+            self._display_turn.translation_presented = True
         new_size, new_max_lines = _display_layout_for_length(_weighted_len(visible_text))
-        if showing_translation and self._turn_size_cap is not None:
-            new_size = min(self._turn_size_cap, new_size)
+        size_cap = self._display_turn.size_cap
+        if showing_translation and size_cap is not None:
+            new_size = min(size_cap, new_size)
             new_max_lines = _lines_for_size(new_size)
+
+        show_as_message = showing_translation or not showing_source or self._source_as_message
+        color = DISPLAY_MESSAGE_COLOR if show_as_message else DISPLAY_SOURCE_COLOR
+        weight = DISPLAY_MESSAGE_WEIGHT if show_as_message else DISPLAY_SOURCE_WEIGHT
+        tracking = _display_tracking(face.letter_spacing)
+        if (
+            not (enter and animate)
+            and (animate or not motion.is_animating(self._display_content))
+            and self._display_text.value == visible_text
+            and self._display_text.size == new_size
+            and self._display_text.color == color
+            and self._display_text.weight == weight
+            and self._display_text.font_family == face.font_family
+            and getattr(self._display_text.style, "letter_spacing", None) == tracking
+        ):
+            return
 
         self._display_text.value = visible_text
         self._display_text.size = new_size
         self._display_text.max_lines = new_max_lines
-        show_as_message = showing_translation or not showing_source or self._source_as_message
-        self._display_text.color = (
-            DISPLAY_MESSAGE_COLOR if show_as_message else DISPLAY_SOURCE_COLOR
-        )
-        self._display_text.weight = (
-            DISPLAY_MESSAGE_WEIGHT if show_as_message else DISPLAY_SOURCE_WEIGHT
-        )
+        self._display_text.color = color
+        self._display_text.weight = weight
         self._display_text.font_family = face.font_family
-        self._display_text.style = ft.TextStyle(
-            letter_spacing=_display_tracking(face.letter_spacing)
-        )
+        self._display_text.style = ft.TextStyle(letter_spacing=tracking)
 
-        display_update_issued = is_control_mounted(self._display_text)
-
-        if display_update_issued:
-            self._display_text.update()
-
-        return display_update_issued, None
+        if not self._motion_mounted:
+            return
+        if animate and enter:
+            motion.shift_in(
+                self._display_content,
+                dy=DISPLAY_ENTRANCE_DISTANCE,
+                animation=DISPLAY_ENTRANCE,
+                scope=self._motion_scope,
+            )
+            if motion.is_animating(self._display_content):
+                return
+        elif not (animate and same_notice) and motion.is_animating(self._display_content):
+            motion.cancel(self._display_content, update=False)
+            update_control_if_mounted(self._display_content)
+            return
+        update_control_if_mounted(self._display_text)

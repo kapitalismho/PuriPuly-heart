@@ -11,7 +11,6 @@ from uuid import UUID
 import httpx
 
 from puripuly_heart.config.llm_profiles import (
-    OPENROUTER_MODEL_DEEPSEEK_V4_FLASH,
     OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41,
     OPENROUTER_MODEL_GPT_6_LUNA,
 )
@@ -29,6 +28,10 @@ from puripuly_heart.core.openrouter_routing import (
     OpenRouterRoutingMode,
 )
 from puripuly_heart.domain.models import Translation
+from puripuly_heart.providers.llm.chat_completions import (
+    decode_chat_completion_text,
+    reasoning_token_count,
+)
 from puripuly_heart.providers.llm.error_details import LLMResponseError
 from puripuly_heart.providers.llm.messages import build_translation_user_message
 
@@ -127,130 +130,47 @@ def _build_user_message(
     )
 
 
-def _extract_message_content(content: object) -> str:
-    if isinstance(content, str):
-        result = content.strip()
-        if result:
-            return result
-        raise LLMResponseError(
-            "OpenRouter response contained empty message content", provider="openrouter"
-        )
-
-    if isinstance(content, list):
-        parts: list[str] = []
-        for item in content:
-            if isinstance(item, dict):
-                text = item.get("text")
-                if isinstance(text, str) and text.strip():
-                    parts.append(text.strip())
-        if parts:
-            return "\n".join(parts)
-
-    raise LLMResponseError(
-        "OpenRouter response did not contain message content", provider="openrouter"
-    )
-
-
-def _has_length_finish_reason(data: object) -> bool:
-    if not isinstance(data, dict):
-        return False
-
-    choices = data.get("choices")
-    if not isinstance(choices, list):
-        return False
-
-    for choice in choices:
-        if isinstance(choice, dict) and choice.get("finish_reason") == "length":
-            return True
-    return False
-
-
-def _reasoning_token_count(data: dict[str, object]) -> int | None:
-    usage = data.get("usage")
-    if not isinstance(usage, dict):
-        return None
-    details = usage.get("completion_tokens_details")
-    token_count = (
-        details.get("reasoning_tokens")
-        if isinstance(details, dict)
-        else usage.get("reasoning_tokens")
-    )
-    if isinstance(token_count, int) and not isinstance(token_count, bool) and token_count >= 0:
-        return token_count
-    return None
-
-
 def _build_provider_preferences(
     provider_routing: OpenRouterProviderRouting = OpenRouterProviderRouting.DEFAULT,
     *,
     model: str | None = None,
     models: tuple[str, ...] = (),
 ) -> dict[str, object]:
-    if (
-        model == OPENROUTER_MODEL_DEEPSEEK_V4_FLASH
-        and provider_routing == OpenRouterProviderRouting.DEEPSEEK_V4_FLASH_CHINA
-    ):
-        return {
-            "only": ["baidu/fp8"],
-            "allow_fallbacks": False,
-        }
     if model == OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41:
         return {
-            "only": ["inference-net", "deepseek"],
+            "only": ["inference-net", "morph/fp8"],
             "allow_fallbacks": False,
-        }
-    if model == OPENROUTER_MODEL_DEEPSEEK_V4_FLASH:
-        return {
-            "only": [
-                "makora",
-                "together",
-                "wafer/fast",
-                "baidu/fp8",
-            ],
-            "sort": {"by": "latency", "partition": "none"},
-            "allow_fallbacks": True,
         }
     if provider_routing == OpenRouterProviderRouting.GEMMA4_26B_31B_LATENCY:
         return {
             "only": [
-                "cloudflare",
-                "coreweave/fp4",
-                "deepinfra/turbo",
-                "dekallm/bf16",
-                "nextbit/bf16",
                 "makora",
+                "deepinfra/fp8",
+                "kt",
             ],
+            "max_price": {"prompt": 0.19, "completion": 0.39},
             "sort": {"by": "latency", "partition": "none"},
             "allow_fallbacks": True,
+        }
+    if provider_routing == OpenRouterProviderRouting.GEMMA4_31B_KOREA:
+        return {
+            "only": ["kt"],
+            "allow_fallbacks": False,
         }
     if provider_routing == OpenRouterProviderRouting.GEMMA4_31B_MODELRUN_ONLY:
         return {
-            "only": ["modelrun/fp4"],
+            "only": ["modelrun"],
             "allow_fallbacks": False,
-        }
-    if provider_routing in (
-        OpenRouterProviderRouting.DEEPSEEK_ONLY,
-        OpenRouterProviderRouting.DEEPSEEK_V4_FLASH_LATENCY,
-    ):
-        return {
-            "only": [
-                "makora",
-                "together",
-                "wafer/fast",
-                "baidu/fp8",
-            ],
-            "sort": {"by": "latency", "partition": "none"},
-            "allow_fallbacks": True,
         }
     if provider_routing == OpenRouterProviderRouting.DEEPSEEK_V4_FLASH_41_STRICT:
         return {
-            "only": ["inference-net", "deepseek"],
+            "only": ["inference-net", "morph/fp8"],
             "allow_fallbacks": False,
         }
     if model == "google/gemma-4-26b-a4b-it" and len(models) <= 1:
         return {
             "sort": {"by": "latency"},
-            "only": ["cloudflare", "dekallm/bf16", "nextbit/bf16", "makora"],
+            "only": ["makora", "deepinfra/fp8"],
             "allow_fallbacks": True,
         }
     return {
@@ -567,27 +487,13 @@ class HttpxOpenRouterClient:
             )
         if observation is not None:
             observation.record_openai_response(data)
-        self._last_reasoning_tokens = _reasoning_token_count(data)
-        choices = data.get("choices")
-        if not isinstance(choices, list) or not choices:
-            raise LLMResponseError(
-                "OpenRouter response did not contain choices", provider="openrouter"
-            )
-        if _has_length_finish_reason(data):
-            raise LLMResponseError(
-                "OpenRouter response was truncated by max_tokens limit", provider="openrouter"
-            )
-        first_choice = choices[0]
-        if not isinstance(first_choice, dict):
-            raise LLMResponseError(
-                "OpenRouter response did not contain a valid choice", provider="openrouter"
-            )
-        message = first_choice.get("message")
-        if not isinstance(message, dict):
-            raise LLMResponseError(
-                "OpenRouter response did not contain message content", provider="openrouter"
-            )
-        return _extract_message_content(message.get("content"))
+        self._last_reasoning_tokens = reasoning_token_count(data)
+        return decode_chat_completion_text(
+            data,
+            provider="openrouter",
+            label="OpenRouter",
+            length_limit="max_tokens",
+        )
 
     async def close(self) -> None:
         async with self._client_lock:

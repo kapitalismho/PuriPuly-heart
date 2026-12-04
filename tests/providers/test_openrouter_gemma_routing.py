@@ -28,7 +28,7 @@ def test_openrouter_internal_emergency_uses_single_model_and_modelrun_only() -> 
 
     assert body["model"] == "google/gemma-4-31b-it"
     assert "models" not in body
-    assert body["provider"] == {"only": ["modelrun/fp4"], "allow_fallbacks": False}
+    assert body["provider"] == {"only": ["modelrun"], "allow_fallbacks": False}
 
 
 def test_openrouter_unified_request_uses_models_only() -> None:
@@ -54,17 +54,33 @@ def test_openrouter_unified_request_uses_models_only() -> None:
 def test_gemma_combined_and_internal_emergency_provider_policies() -> None:
     assert _build_provider_preferences(OpenRouterProviderRouting.GEMMA4_26B_31B_LATENCY) == {
         "only": [
-            "cloudflare",
-            "coreweave/fp4",
-            "deepinfra/turbo",
-            "dekallm/bf16",
-            "nextbit/bf16",
             "makora",
+            "deepinfra/fp8",
+            "kt",
         ],
+        "max_price": {"prompt": 0.19, "completion": 0.39},
         "sort": {"by": "latency", "partition": "none"},
         "allow_fallbacks": True,
     }
-    assert _build_provider_preferences(OpenRouterProviderRouting.GEMMA4_31B_MODELRUN_ONLY) == {
-        "only": ["modelrun/fp4"],
+    assert _build_provider_preferences(OpenRouterProviderRouting.GEMMA4_31B_KOREA) == {
+        "only": ["kt"],
         "allow_fallbacks": False,
     }
+    assert _build_provider_preferences(OpenRouterProviderRouting.GEMMA4_31B_MODELRUN_ONLY) == {
+        "only": ["modelrun"],
+        "allow_fallbacks": False,
+    }
+
+
+def test_openrouter_korea_uses_single_31b_model_and_kt_only() -> None:
+    body = _body(
+        HttpxOpenRouterClient(
+            api_key="key",
+            model="google/gemma-4-31b-it",
+            provider_routing=OpenRouterProviderRouting.GEMMA4_31B_KOREA,
+        )
+    )
+
+    assert body["model"] == "google/gemma-4-31b-it"
+    assert "models" not in body
+    assert body["provider"] == {"only": ["kt"], "allow_fallbacks": False}

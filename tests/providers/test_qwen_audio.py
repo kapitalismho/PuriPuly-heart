@@ -223,6 +223,98 @@ async def test_two_slots_are_demand_driven_ready_gated_and_reused_without_replay
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("channel", ["self", "peer"])
+async def test_busy_first_slot_does_not_delay_available_second_socket(channel):
+    session, factory = await open_session(channel)
+    events = []
+    receiver = asyncio.create_task(collect(session, events))
+    try:
+        first, second, third = [request(channel, order) for order in (1, 2, 3)]
+        for index, turn in enumerate((first, second)):
+            await session.begin_turn(turn)
+            await send(session, turn, start=index * 8000)
+            await seal(session, turn)
+        busy, reusable = factory.sockets
+        with pytest.raises(qwen.QwenAudioProtocolError, match="turn capacity exceeded"):
+            await session.begin_turn(third)
+        completed_id = reusable.task_ids[0]
+        await reusable.push(native(completed_id, text="Second"))
+        await reusable.push(control(completed_id, "task-finished"))
+        await wait_until(
+            lambda: any(isinstance(event, STTProviderTurnTerminal) for event in events)
+        )
+
+        await session.begin_turn(third)
+        await send(session, third, start=16000)
+        await seal(session, third)
+        assert factory.sockets == [busy, reusable]
+        third_id = reusable.task_ids[1]
+        assert len({busy.task_ids[0], completed_id, third_id}) == 3
+        await reusable.push(native(completed_id, text="Retired", sentence_id=2))
+        await reusable.push(control(completed_id, "task-finished"))
+        await reusable.push(native(third_id, text="Third"))
+        await reusable.push(control(third_id, "task-finished"))
+        await busy.push(native(busy.task_ids[0], text="First"))
+        await busy.push(control(busy.task_ids[0], "task-finished"))
+        await wait_until(
+            lambda: sum(isinstance(event, STTProviderTurnTerminal) for event in events) == 3
+        )
+        finals = {
+            event.identity: event.text
+            for event in events
+            if isinstance(event, STTProviderTurnTerminal)
+        }
+        assert finals == {
+            first.identity: "First",
+            second.identity: "Second",
+            third.identity: "Third",
+        }
+        assert all(event.text != "Retired" for event in events)
+    finally:
+        await session.close()
+        await receiver
+
+
+@pytest.mark.asyncio
+async def test_no_audio_turn_does_not_extend_socket_age():
+    now = 0.0
+    session, factory = await open_session(monotonic_clock=lambda: now)
+    events = []
+    receiver = asyncio.create_task(collect(session, events))
+    try:
+        first, empty, third = [request(order=order) for order in (1, 2, 3)]
+        await session.begin_turn(first)
+        await send(session, first)
+        await seal(session, first)
+        (old,) = factory.sockets
+        (first_id,) = old.task_ids
+        await old.push(control(first_id, "task-finished"))
+        await wait_until(lambda: len(events) == 1)
+
+        now = 30.0
+        await session.begin_turn(empty)
+        await seal(session, empty)
+        await wait_until(lambda: len(events) == 2)
+        assert events[1].identity == empty.identity and events[1].outcome == "empty"
+        assert old.task_ids == [first_id] and factory.sockets == [old]
+
+        now = 55.0
+        await session.begin_turn(third)
+        await send(session, third, start=16000)
+        await seal(session, third)
+        assert len(factory.sockets) == 2 and old.task_ids == [first_id]
+        fresh = factory.sockets[1]
+        await fresh.push(native(fresh.task_ids[0], text="Fresh"))
+        await fresh.push(control(fresh.task_ids[0], "task-finished"))
+        await wait_until(lambda: len(events) == 4)
+        assert events[-1].identity == third.identity and events[-1].text == "Fresh"
+        await wait_until(lambda: old.closed)
+    finally:
+        await session.close()
+        await receiver
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["self", "peer"])
 async def test_readiness_prevents_binary_and_times_out_without_replay(channel):
     socket = ScriptedSocket(ready=False)
     session, _ = await open_session(channel, SocketFactory([socket]), task_start_timeout_s=0.03)
@@ -725,7 +817,7 @@ async def test_reused_socket_resets_sentence_namespace_and_clock_and_rejects_pre
             req = request(channel, order)
             await session.begin_turn(req)
             await send(session, req, start=order * 8000)
-            socket = factory.sockets[(order - 1) % 2]
+            (socket,) = factory.sockets
             current = socket.task_ids[-1]
             if order == 1:
                 first_task = current
@@ -750,7 +842,6 @@ async def test_reused_socket_resets_sentence_namespace_and_clock_and_rejects_pre
             native_evidence.audio_coverage[0].normalized_start_sample
             for native_evidence in evidence
         ] == [8000, 16000, 24000]
-        assert len(factory.sockets) == 2
     finally:
         await session.close()
         await receiver

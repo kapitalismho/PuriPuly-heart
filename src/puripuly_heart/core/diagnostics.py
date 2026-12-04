@@ -9,6 +9,7 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from dataclasses import fields as dataclass_fields
 from datetime import datetime
 from itertools import islice
@@ -28,6 +29,7 @@ from puripuly_heart.core.diagnostic_validation import (
     QWEN_FAILURE_NUMERIC_FIELDS,
     stt_startup_failure_code,
 )
+from puripuly_heart.core.first_party_http import is_cf_ray
 from puripuly_heart.core.lifecycle import LIFECYCLE_SHUTDOWN_PHASE_ORDER
 from puripuly_heart.core.local_asr.local_stt_assets import (
     LOCAL_QWEN_GPU_MODEL_ID,
@@ -77,6 +79,7 @@ _ID = re.compile(
     r"(?:[a-z][a-z0-9_-]{0,31}-)?"
     r"(?:[0-9a-fA-F]{8,64}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\Z"
 )
+_STEAMVR_VERSION = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}")
 _EXCEPTION_CLASSES = frozenset(
     name
     for name in dir(builtins)
@@ -195,6 +198,20 @@ _ENUM_FIELDS = {
     **QWEN_FAILURE_ENUM_FIELDS,
     **{key: frozenset(values) for key, values in QQ_ENUM_FIELDS.items()},
     "retry_outcome": frozenset({"succeeded", "failed", "cancelled"}),
+    "agent_endpoint": frozenset(
+        {"broker_token", "relay_classify", "relay_response", "relay_support"}
+    ),
+    "agent_failure": frozenset(
+        {
+            "edge_challenge",
+            "unexpected_html",
+            "unexpected_http_status",
+            "invalid_response",
+            "invalid_support_receipt",
+            "stream_interrupted",
+            "stream_invalid",
+        }
+    ),
     "service_code": frozenset(
         {
             "service_authentication_failed",
@@ -379,6 +396,7 @@ _ENUM_FIELDS = {
             "RuntimeLoggingService",
             "ApplicationShutdownCoordinator",
             "ApplicationControlHost",
+            "TranslatorApp",
         }
     ),
     "callback_name": frozenset(
@@ -395,6 +413,7 @@ _ENUM_FIELDS = {
             "emit_diagnostic",
             "freeze",
             "drain_and_close",
+            "settle_window_theme_write",
         }
     ),
     "delivery_ack_status": frozenset(QQ_ENUM_FIELDS["ack_status"]),
@@ -449,6 +468,7 @@ _COMPONENTS = frozenset(
         "application_runtime_logging",
         "provider.stt",
         "provider.llm",
+        "provider.photo",
         "provider.openrouter.auth",
         "provider.runtime",
         "capture.self",
@@ -575,6 +595,7 @@ _BOUNDARIES = (
             "managed_auth_admission",
             "window_center",
             "window_hide",
+            "save_window_theme",
             "ui_task_cleanup",
             "startup_cleanup",
             "update_notification",
@@ -807,6 +828,10 @@ _BOUNDARIES = (
             "persist_qq_pending_delivery_ack",
             "persist_recovered_managed_claim_source",
             "preflight_managed_identity",
+            "photo_broker_access",
+            "photo_broker_token",
+            "photo_relay",
+            "photo_relay_allowance",
             "qq_assert",
             "recover_managed_operation",
             "recover_qq_managed_key_delivery",
@@ -1052,7 +1077,20 @@ _OVERLAY_NATIVE_STAGES = frozenset(
     }
 )
 _ENUM_FIELDS.update({"native_stage": _OVERLAY_NATIVE_STAGES})
-_NUMERIC_FIELDS = _NUMERIC_FIELDS | frozenset({"runtime_build"})
+_ENUM_FIELDS["presentation_classification"] = frozenset(
+    {
+        "terminal_failed",
+        "pose_unavailable",
+        "recovering",
+        "due",
+        "intentional_hidden",
+        "no_drawable_content",
+        "healthy_idle",
+        "unknown",
+    }
+)
+_ENUM_FIELDS["steamvr_scene_app"] = frozenset({"absent", "present", "unknown"})
+_NUMERIC_FIELDS = _NUMERIC_FIELDS | frozenset({"runtime_build", "applied_revision"})
 _BOOLEAN_FIELDS = _BOOLEAN_FIELDS | frozenset({"build_match", "commit_match"})
 _COMPONENTS = _COMPONENTS | frozenset({"audio_test", "stt.provider_runtime"})
 _BOUNDARIES = _BOUNDARIES | frozenset(
@@ -1350,8 +1388,12 @@ def sanitize_diagnostic_fields(
             )
         elif key == "managed_operation_id":
             accepted = is_valid_operation_id(value)
+        elif key == "cf_ray":
+            accepted = is_cf_ray(value)
         elif key in _ENUM_FIELDS:
             accepted = type(value) is str and value in _ENUM_FIELDS[key]
+        elif key == "steamvr_version":
+            accepted = value == "unknown" or is_steamvr_version(value)
         elif key == "recognition_cause" and type(value) is str:
             from puripuly_heart.core.stt.diagnostics import recognition_cause
 
@@ -1387,6 +1429,10 @@ def sanitize_diagnostic_fields(
         else:
             rejected += 1
     return fields, rejected
+
+
+def is_steamvr_version(value: object) -> bool:
+    return type(value) is str and _STEAMVR_VERSION.fullmatch(value) is not None
 
 
 def normalize_diagnostic(
@@ -1773,6 +1819,13 @@ class DiagnosticQueryArgumentsError(ValueError):
     """Deliberate diagnostic query argument rejection, never an execution defect."""
 
 
+@dataclass(frozen=True, slots=True)
+class _RetainedDiagnostic:
+    sequence: int
+    operation_id: str | None
+    payload: str
+
+
 class DiagnosticHistory:
     """Current-run metadata only, independent of file delivery and event subscribers."""
 
@@ -1787,7 +1840,7 @@ class DiagnosticHistory:
         self.instance_id: str | None = None
         self.max_records = max_records
         self.max_bytes = max_bytes
-        self.records: OrderedDict[str, tuple[dict, int]] = OrderedDict()
+        self._records: OrderedDict[str, _RetainedDiagnostic] = OrderedDict()
         self.sequence = 0
         self.retained_bytes = 0
         self.evicted = 0
@@ -1811,23 +1864,27 @@ class DiagnosticHistory:
     def retain(self, diagnostics: ErrorDiagnostics, **kwargs) -> tuple[dict, bool]:
         record = normalize_diagnostic(diagnostics, instance_id=self.instance_id, **kwargs)
         with self._lock:
-            existing = self.records.get(record["diagnostic_id"])
+            existing = self._records.get(record["diagnostic_id"])
             if existing is not None:
                 self.duplicates += 1
-                return json.loads(json.dumps(existing[0])), False
+                return json.loads(existing.payload), False
             self.sequence += 1
             record["diagnostic_sequence"] = self.sequence
-            size = len(json.dumps(record, separators=(",", ":")).encode())
-            while self.records and (
-                len(self.records) >= self.max_records or self.retained_bytes + size > self.max_bytes
+            payload = json.dumps(record, separators=(",", ":"), ensure_ascii=True)
+            size = len(payload)
+            while self._records and (
+                len(self._records) >= self.max_records
+                or self.retained_bytes + size > self.max_bytes
             ):
-                _, (_, removed_size) = self.records.popitem(last=False)
-                self.retained_bytes -= removed_size
+                _, removed = self._records.popitem(last=False)
+                self.retained_bytes -= len(removed.payload)
                 self.evicted += 1
-            self.records[record["diagnostic_id"]] = (record, size)
+            self._records[record["diagnostic_id"]] = _RetainedDiagnostic(
+                self.sequence, record["operation_id"], payload
+            )
             self.retained_bytes += size
             self.rejected_fields += record["detail"]["rejected_fields"]
-            return json.loads(json.dumps(record)), True
+        return json.loads(payload), True
 
     def query(self, arguments: dict) -> dict:
         allowed = {"operation_id", "diagnostic_id", "instance_id", "after", "limit"}
@@ -1854,26 +1911,31 @@ class DiagnosticHistory:
                 raise DiagnosticQueryArgumentsError("invalid diagnostic identity")
         with self._lock:
             oldest = (
-                next(iter(self.records.values()))[0]["diagnostic_sequence"]
-                if self.records
-                else self.sequence + 1
+                next(iter(self._records.values())).sequence if self._records else self.sequence + 1
             )
             foreign = arguments.get("instance_id", self.instance_id) != self.instance_id
             invalid = after > self.sequence
-            matched = (
-                []
-                if foreign or invalid
-                else [
-                    record
-                    for record, _ in self.records.values()
-                    if record["diagnostic_sequence"] > after
-                    and all(
-                        record.get(key) == arguments[key]
-                        for key in ("operation_id", "diagnostic_id")
-                        if key in arguments
+            diagnostic_id = arguments.get("diagnostic_id")
+            operation_id = arguments.get("operation_id")
+            if foreign or invalid or after == self.sequence:
+                matched = []
+            else:
+                if diagnostic_id is None:
+                    candidates = self._records.values()
+                else:
+                    candidate = self._records.get(diagnostic_id)
+                    candidates = (candidate,) if candidate is not None else ()
+                matched = list(
+                    islice(
+                        (
+                            record
+                            for record in candidates
+                            if record.sequence > after
+                            and (operation_id is None or record.operation_id == operation_id)
+                        ),
+                        limit + 1,
                     )
-                ]
-            )
+                )
             selected = matched[:limit]
             result = {
                 "schema_version": DIAGNOSTIC_SCHEMA_VERSION,
@@ -1903,10 +1965,10 @@ class DiagnosticHistory:
                         )
                     )
                 ),
-                "records": selected,
+                "records": [],
                 "oldest_sequence": oldest,
                 "latest_sequence": self.sequence,
-                "next_after": selected[-1]["diagnostic_sequence"] if selected else after,
+                "next_after": selected[-1].sequence if selected else after,
                 "gap": foreign or invalid or after < oldest - 1,
                 "evicted_records": self.evicted,
                 "truncated": len(matched) > limit,
@@ -1919,7 +1981,9 @@ class DiagnosticHistory:
                     "restart_resets_history": True,
                 },
             }
-            return json.loads(json.dumps(result))
+        if selected:
+            result["records"] = json.loads(f"[{','.join(record.payload for record in selected)}]")
+        return result
 
     def health(self) -> dict:
         with self._lock:
@@ -1928,7 +1992,7 @@ class DiagnosticHistory:
                 "instance_id": self.instance_id,
                 "history": {
                     "availability": "retained_current_run" if self.instance_id else "unbound",
-                    "retained_records": len(self.records),
+                    "retained_records": len(self._records),
                     "retained_bytes": self.retained_bytes,
                     "evicted_records": self.evicted,
                     "rejected_fields": self.rejected_fields,

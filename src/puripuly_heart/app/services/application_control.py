@@ -27,6 +27,7 @@ from puripuly_heart.app.ports.settings_view import (
     CustomSttEndpointEdit,
     CustomSttExtraEdit,
     CustomSttModelEdit,
+    CustomSttRealtimeProfileEdit,
     CustomVocabularySettingsIntent,
     DesktopAudioOutputSettingsIntent,
     DesktopOverlayBackgroundAlphaIntent,
@@ -41,6 +42,7 @@ from puripuly_heart.app.ports.settings_view import (
     OverlayPeerOriginalSettingsIntent,
     OverlayTargetSettingsIntent,
     OverlayTranslationSettingsIntent,
+    OverlayVrCompatibilitySettingsIntent,
     PeerExpectedLanguagesIntent,
     PeerSttProviderEdit,
     PeerVadHangoverIntent,
@@ -49,6 +51,7 @@ from puripuly_heart.app.ports.settings_view import (
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
     PhotoRouteSettingsIntent,
+    PhotoStatusSnapshot,
     PromptApplyIntent,
     ProviderApplyIntent,
     QwenBeijingApiHostEdit,
@@ -81,11 +84,12 @@ from puripuly_heart.app.services.translation_probe import (
     translation_probe_direction,
 )
 from puripuly_heart.config.provider_values import (
+    CUSTOM_STT_REALTIME_PROFILES,
     QwenRegion,
     STTProviderName,
     normalize_stt_provider,
 )
-from puripuly_heart.config.settings_vnext.schema import PHOTO_ROUTES, AppSettingsVNext
+from puripuly_heart.config.settings_vnext.schema import PHOTO_ROUTES, AppSettingsVNext, PhotoIntent
 from puripuly_heart.config.translation_values import (
     TranslationConnection,
     TranslationModel,
@@ -184,6 +188,7 @@ QUERIES = {
     "auth.status",
     "overlay.status",
     "osc.status",
+    "photo.status",
     "consent.peer_translation",
     "diagnostics.history",
     "diagnostics.health",
@@ -276,6 +281,7 @@ IMMEDIATE = {
     "overlay.target": lambda v: OverlayTargetSettingsIntent(v),
     "overlay.translation.enabled": lambda v: OverlayTranslationSettingsIntent(v),
     "overlay.peer_original.enabled": lambda v: OverlayPeerOriginalSettingsIntent(v),
+    "overlay.vr_compatibility_mode": lambda v: OverlayVrCompatibilitySettingsIntent(v),
     "overlay.background_alpha": lambda v: DesktopOverlayBackgroundAlphaIntent(v),
     "overlay.swap_caption_languages": lambda v: DesktopOverlaySwapCaptionLanguagesIntent(v),
     "overlay.desktop_size": lambda v: DesktopOverlaySizeIntent(v),
@@ -298,6 +304,7 @@ PROVIDER_EDITS = {
     "stt.custom.endpoint": CustomSttEndpointEdit,
     "stt.custom.model": CustomSttModelEdit,
     "stt.custom.extra_json": CustomSttExtraEdit,
+    "stt.custom.realtime_profile": CustomSttRealtimeProfileEdit,
     "stt.elevenlabs_scribe.enable_speaker_diarization": ScribeSpeakerDiarizationEdit,
     "stt.soniox.enable_speaker_diarization": SonioxSpeakerDiarizationEdit,
     "prompts.system_prompt_override": SystemPromptEdit,
@@ -335,6 +342,7 @@ BOOLEAN_FIELDS = frozenset(
         "vrc_mic_intercept.enabled",
         "overlay.translation.enabled",
         "overlay.peer_original.enabled",
+        "overlay.vr_compatibility_mode",
         "overlay.swap_caption_languages",
         "stt.elevenlabs_scribe.enable_speaker_diarization",
         "stt.soniox.enable_speaker_diarization",
@@ -438,6 +446,29 @@ def _effective_secret_presence(
     return presence
 
 
+def _photo_availability(photo: PhotoIntent | None, status: PhotoStatusSnapshot) -> dict:
+    if photo is None:
+        return {"availability": "unknown"}
+    connected = status.route
+    remaining = status.remaining
+    allowance = status.allowance
+    if not photo.enabled:
+        availability = "off"
+    elif connected is None:
+        availability = "not_connected"
+    elif connected != "managed":
+        availability = "ready"
+    elif remaining is None:
+        availability = "allowance_unknown"
+    else:
+        availability = "allowance_exhausted" if remaining == 0 else "ready"
+    result = {"enabled": photo.enabled, "route": photo.route, "availability": availability}
+    if connected == "managed" and remaining is not None:
+        result["remaining"] = remaining
+        result["allowance"] = allowance
+    return result
+
+
 def _accounts_status(application: object, retain: Callable[..., dict]) -> dict:
     chatgpt = {"available": False, "signed_in": None, "in_progress": None, "sign_in_required": None}
     account = getattr(application, "chatgpt_account_snapshot", None)
@@ -450,7 +481,9 @@ def _accounts_status(application: object, retain: Callable[..., dict]) -> dict:
                 signed_in=snapshot.signed_in if type(snapshot.signed_in) is bool else None,
                 in_progress=snapshot.in_progress if type(snapshot.in_progress) is bool else None,
                 sign_in_required=(
-                    required() if callable(required) and type(snapshot.signed_in) is bool else None
+                    required(snapshot=snapshot)
+                    if callable(required) and type(snapshot.signed_in) is bool
+                    else None
                 ),
             )
             if isinstance(getattr(snapshot, "diagnostics", None), ErrorDiagnostics):
@@ -603,10 +636,10 @@ def _json(
     return str(value)
 
 
-def _private_settings_presence(canonical: object | None) -> dict[str, bool]:
-    if canonical is None:
+def _private_settings_presence(snapshot: dict | None) -> dict[str, bool]:
+    if snapshot is None:
         return {}
-    intent = canonical_snapshot_values(canonical)["intent"]
+    intent = snapshot["intent"]
     result = {}
     for name, descriptor in SETTINGS_PRESENTATION.items():
         if not descriptor.local_only:
@@ -732,9 +765,15 @@ class ApplicationControlOwner:
     _runtime_toggle_changed: asyncio.Event = field(default_factory=asyncio.Event)
     _preempting_runtime_stops: set[asyncio.Task] = field(default_factory=set)
 
-    def lock_owned_by_current_task(self) -> bool:
+    def _lock_owned_by_current_task(self) -> bool:
         task = asyncio.current_task()
         return self._lock_owner is task or task in self._preempting_runtime_stops
+
+    async def run_ordered_ui_mutation[T](self, apply: Callable[[], Awaitable[T]]) -> T:
+        if self._lock_owned_by_current_task():
+            return await apply()
+        async with self._resource_lock, self._lock:
+            return await apply()
 
     def admit_runtime_toggle(self, resource: str, enabled: bool) -> _RuntimeToggleIntent:
         self._runtime_toggle_sequence += 1
@@ -757,7 +796,7 @@ class ApplicationControlOwner:
 
     @asynccontextmanager
     async def runtime_toggle_lock(self, intent: _RuntimeToggleIntent):
-        if self.lock_owned_by_current_task():
+        if self._lock_owned_by_current_task():
             yield
             return
         task = asyncio.current_task()
@@ -972,6 +1011,9 @@ class ApplicationControlOwner:
                     "limit": "integer 1..100, default 50",
                 },
                 "diagnostics.health": {},
+                "photo.status": {
+                    "refresh": "optional boolean; true re-reads today's managed photo allowance"
+                },
             },
             "settings_fields": sorted(SETTINGS_FIELDS),
             "secret_keys": list(_secret_keys(self.application)),
@@ -1194,6 +1236,7 @@ class ApplicationControlOwner:
             "stt.provider": [item.value for item in STTProviderName],
             "peer_stt.provider": [item.value for item in STTProviderName],
             "stt.cloud_free_tier_providers": [item.value for item in CLOUD_FREE_TIER_STT_PROVIDERS],
+            "stt.custom.realtime_profile": list(CUSTOM_STT_REALTIME_PROFILES),
             "translation.model": [item.value for item in TranslationModel],
             "translation.connection": {
                 model.value: [
@@ -1565,18 +1608,20 @@ class ApplicationControlOwner:
                 "events": self.events.delivery_health(),
                 "output": self._output_diagnostic_health(),
             }
-        if arguments:
+        if name == "photo.status":
+            if arguments.keys() - {"refresh"} or type(arguments.get("refresh", False)) is not bool:
+                raise InvalidArgumentsError("photo status accepts only a boolean refresh")
+        elif arguments:
             raise InvalidArgumentsError("query does not accept arguments")
         revision = self._current_revision()
         canonical = self.settings.committed_settings
         base = {"instance_id": self.instance_id, "revision": revision}
         if name == "settings.current":
+            snapshot = canonical_snapshot_values(canonical) if canonical is not None else None
             return {
                 **base,
-                "private_presence": _private_settings_presence(canonical),
-                "settings": (
-                    _redact(canonical_snapshot_values(canonical)) if canonical is not None else None
-                ),
+                "private_presence": _private_settings_presence(snapshot),
+                "settings": _redact(snapshot),
             }
         if name == "settings.choices":
             return await self._settings_choice_catalog(base, canonical)
@@ -1648,6 +1693,14 @@ class ApplicationControlOwner:
                 **base,
                 "ports": self.application.effective_osc_ports(),
                 "output": _json(output["osc"]),
+            }
+        if name == "photo.status":
+            status = await self.application.photo_status(refresh=arguments.get("refresh", False))
+            return {
+                **base,
+                **_photo_availability(
+                    canonical.intent.photo if canonical is not None else None, status
+                ),
             }
         if name == "accounts.status":
             return {**base, **_accounts_status(self.application, self._retain_diagnostic)}
@@ -2738,6 +2791,10 @@ class ApplicationControlOwner:
                 raise PeerCaptureTargetUnavailable("audio target is unavailable")
             return await app.apply_loopback_capture_option(value)
         if command == "audio.retry":
+            components = getattr(self.pipeline, "current", None)
+            peer_capture = components.peer_capture if components is not None else None
+            if peer_capture is None or peer_capture.snapshot.retry_available is not True:
+                return {"status": "rejected", "reason": "no_faulted_process_capture"}
             return await app.retry_peer_process_capture()
         if command == "accounts.managed.refresh":
             refresh = getattr(app, "refresh_managed_account_usage", None)
@@ -3193,7 +3250,7 @@ class ApplicationControlOwner:
             )
             or (
                 provider == "openrouter"
-                and connection == "openrouter"
+                and connection in {"openrouter", "openrouter_korea"}
                 and translation.openrouter_selected_source == "byok"
             )
         )
@@ -3339,7 +3396,7 @@ class ApplicationControlOwner:
             materialize_language_selection,
             materialize_prompt_apply_intent,
             materialize_provider_apply_intent,
-            settings_view_surface_snapshots,
+            translation_selection_snapshot,
         )
 
         updated = canonical
@@ -3381,7 +3438,7 @@ class ApplicationControlOwner:
                 "translation.connection_history",
                 "translation.previous_llm_model",
             }:
-                selection = settings_view_surface_snapshots(updated)[0].translation
+                selection = translation_selection_snapshot(updated)
                 model = TranslationModel(value) if key == "translation.model" else selection.model
                 if key == "translation.connection":
                     connection = TranslationConnection(value)
@@ -3786,7 +3843,7 @@ def _chatgpt_status(application: object, retain: Callable[..., dict]) -> dict:
     return {
         "signed_in": snapshot.signed_in,
         "in_progress": snapshot.in_progress,
-        "sign_in_required": required() if callable(required) else None,
+        "sign_in_required": required(snapshot=snapshot) if callable(required) else None,
         "diagnostics": evidence,
         "diagnostic_id": evidence["diagnostic_id"] if evidence is not None else None,
     }
@@ -3901,6 +3958,8 @@ def _validate_settings_field(
     elif name == "stt.cloud_free_tier_providers":
         allowed = {item.value for item in CLOUD_FREE_TIER_STT_PROVIDERS}
         valid = bool(value) and len(value) == len(set(value)) and set(value) <= allowed
+    elif name == "stt.custom.realtime_profile":
+        valid = value in CUSTOM_STT_REALTIME_PROFILES
     elif name == "translation.model":
         valid = value in {item.value for item in TranslationModel}
     elif name == "translation.connection":

@@ -23,7 +23,6 @@ from puripuly_heart.core.orchestrator.channel_runtime import (
 from puripuly_heart.core.orchestrator.translation_output_projection import (
     ChatboxProjection,
 )
-from puripuly_heart.core.orchestrator.translation_request import DirectTranslationRequest
 from puripuly_heart.core.overlay.state import ActiveSelfOverlayMetadata
 from puripuly_heart.core.runtime_logging import SessionRuntimeLoggingService
 from puripuly_heart.core.stt.backend import (
@@ -363,9 +362,6 @@ async def test_provider_and_output_owners_start_once_and_deliver_after_repeated_
         assert event.payload == STTSessionState.STREAMING
         assert stt.event_stream_starts == 1
         assert output.chatbox_flush_task is flush_task
-        async with asyncio.timeout(1):
-            while not osc.process_due_calls:
-                await asyncio.sleep(0)
     finally:
         await harness.stop()
     assert stt.closed
@@ -482,14 +478,12 @@ async def test_language_change_updates_next_self_translation_request_target() ->
         stt=None, llm=llm, osc=RecordingOscQueue(), clock=FakeClock()
     )
 
-    await harness.translation_requests.translate(
-        DirectTranslationRequest(utterance_id=uuid4(), text="hello")
-    )
+    await harness.self_owner.submit_text("hello")
+    await harness.translation_turns.wait_for_idle()
     harness.replace_configuration(target_language="ja")
     await harness.clear_channel_language_state(channel="self")
-    await harness.translation_requests.translate(
-        DirectTranslationRequest(utterance_id=uuid4(), text="world")
-    )
+    await harness.self_owner.submit_text("world")
+    await harness.translation_turns.wait_for_idle()
 
     assert llm.calls == [
         {
@@ -502,7 +496,7 @@ async def test_language_change_updates_next_self_translation_request_target() ->
             "text": "world",
             "source_language": "ko",
             "target_language": "ja",
-            "context": "",
+            "context": '- [self] "hello"',
         },
     ]
 

@@ -117,6 +117,7 @@ class ProviderSettingsSnapshot:
     custom_stt_endpoint: str
     custom_stt_model: str
     custom_stt_extra_json: str
+    custom_stt_realtime_profile: str
     openrouter_llm_model: OpenRouterLLMModel
     openrouter_selected_source: OpenRouterCredentialSource
     openrouter_selection_alias: OpenRouterSelectionAlias | None
@@ -179,6 +180,7 @@ class OverlaySettingsSnapshot:
     desktop_background_alpha: float
     desktop_swap_caption_languages: bool
     calibration: OverlayCalibrationSnapshot
+    vr_compatibility_mode: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,6 +291,7 @@ class CustomVocabularySettingsIntent:
 @dataclass(frozen=True, slots=True)
 class OverlayTargetSettingsIntent:
     target: str
+    vr_compatibility_mode: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,6 +301,11 @@ class OverlayTranslationSettingsIntent:
 
 @dataclass(frozen=True, slots=True)
 class OverlayPeerOriginalSettingsIntent:
+    enabled: bool
+
+
+@dataclass(frozen=True, slots=True)
+class OverlayVrCompatibilitySettingsIntent:
     enabled: bool
 
 
@@ -346,6 +354,7 @@ ImmediateSettingsIntent: TypeAlias = (
     | OverlayTargetSettingsIntent
     | OverlayTranslationSettingsIntent
     | OverlayPeerOriginalSettingsIntent
+    | OverlayVrCompatibilitySettingsIntent
     | DesktopOverlayBackgroundAlphaIntent
     | DesktopOverlaySwapCaptionLanguagesIntent
     | DesktopOverlaySizeIntent
@@ -446,6 +455,11 @@ class CustomSttExtraEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class CustomSttRealtimeProfileEdit:
+    profile: str
+
+
+@dataclass(frozen=True, slots=True)
 class SystemPromptEdit:
     value: str
 
@@ -469,6 +483,7 @@ ProviderSettingsEdit: TypeAlias = (
     | CustomSttEndpointEdit
     | CustomSttModelEdit
     | CustomSttExtraEdit
+    | CustomSttRealtimeProfileEdit
     | SystemPromptEdit
 )
 
@@ -506,6 +521,7 @@ __all__ = [
     "CustomSttEndpointEdit",
     "CustomSttExtraEdit",
     "CustomSttModelEdit",
+    "CustomSttRealtimeProfileEdit",
     "CustomVocabularySettingsIntent",
     "DesktopAudioOutputSettingsIntent",
     "DesktopOverlayBackgroundAlphaIntent",
@@ -528,6 +544,7 @@ __all__ = [
     "OverlaySettingsSnapshot",
     "OverlayTargetSettingsIntent",
     "OverlayTranslationSettingsIntent",
+    "OverlayVrCompatibilitySettingsIntent",
     "PeerExpectedLanguagesIntent",
     "PeerSttProviderEdit",
     "PeerVadHangoverIntent",

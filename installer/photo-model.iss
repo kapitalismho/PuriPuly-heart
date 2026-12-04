@@ -7,7 +7,7 @@
   #define PhotoModelPrimaryUrl "https://huggingface.co/salee1233/mobilenetv4-text-seg-onnx/resolve/" + PhotoModelRevision + "/mbnv4_text_seg.onnx"
 #endif
 #ifndef PhotoModelMirrorUrl
-  #define PhotoModelMirrorUrl "https://hf-mirror.net/salee1233/mobilenetv4-text-seg-onnx/resolve/" + PhotoModelRevision + "/mbnv4_text_seg.onnx"
+  #define PhotoModelMirrorUrl "https://hf-mirror.com/salee1233/mobilenetv4-text-seg-onnx/resolve/" + PhotoModelRevision + "/mbnv4_text_seg.onnx"
 #endif
 #ifdef SkipPhotoModelProvisioning
   #ifndef InstallerSmokeAppDataRoot
@@ -81,7 +81,7 @@ begin
   TemporaryPath := ExpandConstant('{tmp}\photo-mask.download');
   if FileExists(TemporaryPath) and not DeleteFile(TemporaryPath) then exit;
   LocalSttCompletedDownloadBytes := 0;
-  if not DownloadLocalSttFile(Url, 'photo-mask.download', {#PhotoModelSize},
+  if not DownloadLocalSttFile(Url, 'photo-mask.download', '', {#PhotoModelSize},
     'MobileNetV4 Text Segmentation (ONNX)') then exit;
   Result := ValidateLocalSttAsset(ExpandConstant('{tmp}'), 'photo-mask.download', {#PhotoModelSize});
 end;

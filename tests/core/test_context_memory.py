@@ -8,8 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from puripuly_heart.core.orchestrator.channel_runtime import ChannelRuntime, ContextEntry
-from puripuly_heart.core.orchestrator.context import ContextResolver
+from puripuly_heart.core.orchestrator.channel_runtime import ContextEntry
 from puripuly_heart.domain.events import STTFinalEvent, UIEventType
 from puripuly_heart.domain.models import Transcript, Translation
 from tests.helpers.translation_owners import compose_translation_test_harness
@@ -138,8 +137,7 @@ class TestContextFiltering:
         assert valid[0].text == "second"
         assert valid[1].text == "third"
 
-    def test_context_filters_by_language_pair(self):
-        """Only entries with the current language pair should be included."""
+    def test_context_filters_by_source_language_not_previous_target(self):
         clock = FakeClock(initial_time=10.0)
         harness = compose_translation_test_harness(
             stt=None,
@@ -151,7 +149,7 @@ class TestContextFiltering:
 
         harness.self_runtime.translation_history = [
             ContextEntry(text="wrong", source_language="ja", target_language="en", timestamp=9.0),
-            ContextEntry(text="ok", source_language="ko", target_language="en", timestamp=9.5),
+            ContextEntry(text="ok", source_language="ko", target_language="ja", timestamp=9.5),
         ]
 
         valid = harness.get_valid_context()
@@ -296,72 +294,44 @@ class TestContextInternalPaths:
         )
         harness.self_runtime.remember_context("self only", timestamp=100.0)
 
-        context, mode = harness.translation_requests.context_resolver.resolve_for_request(
-            runtime=harness.self_runtime,
-            other_runtime=harness.peer_runtime,
-            source_language="en",
-            target_language="ko",
-        )
-
-        assert mode == "integrated"
-        assert context == '- [self] "self only"'
+        request = harness.translation_requests.prepare("next")
+        assert request.context == '- [self] "self only"'
 
     def test_context_resolver_formats_integrated_with_channel_prefix(self):
-        self_runtime = compose_translation_test_harness(
-            stt=None,
-            llm=None,
-            osc=FakeOscQueue(),
-            clock=FakeClock(initial_time=112.0),
-        ).self_runtime
-        peer_runtime = compose_translation_test_harness(
-            stt=None,
-            llm=None,
-            osc=FakeOscQueue(),
-            clock=FakeClock(initial_time=112.0),
-        ).peer_runtime
+        harness = compose_translation_test_harness(
+            stt=None, llm=None, osc=FakeOscQueue(), clock=FakeClock(initial_time=112.0)
+        )
+        self_runtime, peer_runtime = harness.self_runtime, harness.peer_runtime
         self_runtime.remember_context("I am ready", timestamp=100.0)
         peer_runtime.remember_context(
             "hello from peer",
             timestamp=105.0,
         )
-        resolver = ContextResolver(clock=FakeClock(initial_time=112.0))
-
-        context, mode = resolver.resolve_for_request(
-            runtime=self_runtime,
-            other_runtime=peer_runtime,
-            source_language="en",
-            target_language="ko",
-        )
-
-        assert mode == "integrated"
-        assert context == ('- [self] "I am ready"\n- [peer] "hello from peer"')
+        request = harness.translation_requests.prepare("next")
+        assert request.context == '- [self] "I am ready"\n- [peer] "hello from peer"'
 
     def test_context_resolver_uses_available_self_context_when_peer_context_is_empty(self):
-        self_runtime = ChannelRuntime(channel="self")
-        peer_runtime = ChannelRuntime(channel="peer")
+        harness = compose_translation_test_harness(
+            stt=None, llm=None, osc=FakeOscQueue(), clock=FakeClock(initial_time=112.0)
+        )
+        self_runtime = harness.self_runtime
         self_runtime.remember_context(
             "safe local line",
             timestamp=100.0,
-            source_language="en",
-            target_language="ko",
+            source_language="ko",
+            target_language="ja",
         )
-        resolver = ContextResolver(clock=FakeClock(initial_time=112.0))
+        request = harness.translation_requests.prepare("next", channel="peer")
+        assert request.context == '- [self] "safe local line"'
 
-        context, mode = resolver.resolve_for_request(
-            runtime=peer_runtime,
-            other_runtime=self_runtime,
-            source_language="en",
-            target_language="ko",
-        )
-
-        assert mode == "integrated"
-        assert context == '- [self] "safe local line"'
-
-    def test_context_resolver_default_integrated_context_uses_60_second_window_and_latest_5_entries(
+    def test_context_resolver_default_integrated_context_uses_60_second_window_and_latest_4_entries(
         self,
     ):
-        self_runtime = ChannelRuntime(channel="self")
-        peer_runtime = ChannelRuntime(channel="peer")
+        clock = FakeClock(initial_time=100.0)
+        harness = compose_translation_test_harness(
+            stt=None, llm=None, osc=FakeOscQueue(), clock=clock, source_language="en"
+        )
+        self_runtime, peer_runtime = harness.self_runtime, harness.peer_runtime
         self_runtime.remember_context(
             "61 seconds old", timestamp=39.0, source_language="en", target_language="ko"
         )
@@ -383,27 +353,17 @@ class TestContextInternalPaths:
         peer_runtime.remember_context(
             "recent 6", timestamp=46.0, source_language="en", target_language="ko"
         )
-        resolver = ContextResolver(clock=FakeClock(initial_time=100.0))
-
-        context, mode = resolver.resolve_for_request(
-            runtime=self_runtime,
-            other_runtime=peer_runtime,
-            source_language="en",
-            target_language="ko",
-            other_source_language="en",
-            other_target_language="ko",
-        )
-
-        assert mode == "integrated"
-        assert "61 seconds old" not in context
-        assert "recent 1" not in context
-        assert context == (
-            '- [peer] "recent 2"\n'
+        request = harness.translation_requests.prepare("next")
+        assert request.context == (
             '- [self] "recent 3"\n'
             '- [peer] "recent 4"\n'
             '- [self] "recent 5"\n'
             '- [peer] "recent 6"'
         )
+
+        clock.advance(3.0)
+        request = harness.translation_requests.prepare("next")
+        assert request.context_texts == ("recent 4", "recent 5", "recent 6")
 
     def test_prepare_llm_request_formats_prompt_and_context(self):
         clock = FakeClock(initial_time=20.0)
@@ -428,15 +388,15 @@ class TestContextInternalPaths:
 
 class TestContextSerializationContract:
     def test_context_serialization_is_stable_as_time_advances(self):
-        entry = ContextEntry(
-            text="hello",
-            source_language="en",
-            target_language="ko",
-            timestamp=100.0,
+        clock = FakeClock(initial_time=105.0)
+        harness = compose_translation_test_harness(
+            stt=None, llm=None, osc=FakeOscQueue(), clock=clock
         )
+        harness.self_runtime.remember_context("hello", timestamp=100.0)
 
-        first = ContextResolver(clock=FakeClock(initial_time=105.0)).format_entries([entry])
-        second = ContextResolver(clock=FakeClock(initial_time=115.0)).format_entries([entry])
+        first = harness.translation_requests.prepare("next").context
+        clock.advance(10)
+        second = harness.translation_requests.prepare("next").context
 
         assert first == '- [self] "hello"'
         assert second == '- [self] "hello"'
@@ -610,9 +570,10 @@ class TestContextLogging:
 
     @pytest.mark.asyncio
     async def test_submit_text_translation_success_updates_bundle_and_events(self):
+        provider = FakeLLMProvider(response_text="OK")
         harness = compose_translation_test_harness(
             stt=None,
-            llm=FakeLLMProvider(response_text="OK"),
+            llm=provider,
             osc=FakeOscQueue(),
             clock=FakeClock(initial_time=1.0),
         )
@@ -637,3 +598,32 @@ class TestContextLogging:
             UIEventType.TRANSLATION_DONE,
             UIEventType.OSC_SENT,
         ]
+
+        await harness.self_owner.submit_text("next turn")
+        await harness.translation_turns.wait_for_idle()
+        assert provider.calls[-1]["context"] == '- [self] "hello" => "OK"'
+
+    @pytest.mark.asyncio
+    async def test_integrated_self_context_uses_ordinary_peer_result_only_for_same_target(self):
+        harness = compose_translation_test_harness(
+            stt=None,
+            llm=FakeLLMProvider(response_text="peer target"),
+            osc=FakeOscQueue(),
+            clock=FakeClock(initial_time=10.0),
+            peer_translation_enabled=True,
+            peer_source_language="fr",
+            peer_target_language="ja",
+        )
+        transcript = Transcript(
+            utterance_id=uuid4(), text="peer source", is_final=True, channel="peer"
+        )
+        try:
+            await harness.dispatch_stt_event(STTFinalEvent(transcript.utterance_id, transcript))
+            await harness.translation_turns.wait_for_idle()
+            requests = harness.translation_requests
+            assert requests.prepare("self request").context == '- [peer] "peer source"'
+            assert requests.prepare("self request", target_language="ja").context == (
+                '- [peer] "peer source" => "peer target"'
+            )
+        finally:
+            await harness.stop()

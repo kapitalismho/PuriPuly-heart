@@ -1,0 +1,299 @@
+ref_id	package	locked_version	npm_latest_tag	upstream_status	license_metadata	lock_role	evidence	lock_entry	action_file	witness	disposition
+CI-A07	@actions/cache	4.1.0	6.3.0	newer-tag	MIT	direct	bundle-source	@actions/cache@4.1.0	dist/index.js	lib/generated/results/api/v1/cache.js (7 strings)	retain-parent
+CI-A07	@actions/core	1.11.1	3.0.1	newer-tag	MIT	direct	bundle-source	@actions/core@1.11.1	dist/index.js	lib/oidc-utils.js (4 strings)	retain-parent
+CI-A07	@actions/exec	1.1.1	3.0.0	newer-tag	MIT	direct	bundle-source	@actions/exec@1.1.1	dist/index.js	lib/toolrunner.js (2 strings)	retain-parent
+CI-A07	@actions/glob	0.1.2	0.7.0	newer-tag	MIT	transitive	lock-only	@actions/glob@0.1.2		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A07	@actions/glob	0.5.0	0.7.0	newer-tag	MIT	direct	source-and-dist	@actions/glob@0.5.0	dist/index.js	lib/internal-globber.js; src/cache-restore/run.ts import	retain-parent
+CI-A07	@actions/http-client	2.2.3	4.0.1	newer-tag	MIT	transitive	lock-only	@actions/http-client@2.2.3		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	@actions/io	1.1.3	3.0.2	newer-tag	MIT	transitive	bundle-source	@actions/io@1.1.3	dist/index.js	lib/io.js (2 strings)	retain-parent
+CI-A07	@azure/abort-controller	1.1.0	2.2.0	newer-tag	MIT	transitive	lock-only	@azure/abort-controller@1.1.0		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A07	@azure/abort-controller	2.1.2	2.2.0	newer-tag	MIT	transitive	lock-only	@azure/abort-controller@2.1.2		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A07	@azure/core-auth	1.10.0	1.11.0	newer-tag	MIT	transitive	bundle-source	@azure/core-auth@1.10.0	dist/index.js	dist/react-native/azureNamedKeyCredential.js (2 strings)	retain-parent
+CI-A07	@azure/core-client	1.10.0	1.11.2	newer-tag	MIT	transitive	bundle-source	@azure/core-client@1.10.0	dist/index.js	dist/react-native/serviceClient.js (2 strings)	retain-parent
+CI-A07	@azure/core-http-compat	2.3.0	2.5.0	newer-tag	MIT	transitive	bundle-source	@azure/core-http-compat@2.3.0	dist/index.js	dist/react-native/util.js (3 strings)	retain-parent
+CI-A07	@azure/core-lro	2.7.2	3.4.2	newer-tag	MIT	transitive	bundle-source	@azure/core-lro@2.7.2	dist/index.js	dist/react-native/legacy/poller.js (3 strings)	retain-parent
+CI-A07	@azure/core-paging	1.6.2	1.7.0	newer-tag	MIT	transitive	lock-only	@azure/core-paging@1.6.2		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	@azure/core-rest-pipeline	1.22.0	1.25.1	newer-tag	MIT	transitive	bundle-source	@azure/core-rest-pipeline@1.22.0	dist/index.js	dist/react-native/policies/auxiliaryAuthenticationHeaderPolicy.js (2 strings)	retain-parent
+CI-A07	@azure/core-tracing	1.3.0	1.4.0	newer-tag	MIT	transitive	bundle-source	@azure/core-tracing@1.3.0	dist/index.js	dist/react-native/tracingContext.js (2 strings)	retain-parent
+CI-A07	@azure/core-util	1.13.0	1.14.0	newer-tag	MIT	transitive	lock-only	@azure/core-util@1.13.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	@azure/core-xml	1.5.0	1.6.1	newer-tag	MIT	transitive	lock-only	@azure/core-xml@1.5.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	@azure/logger	1.3.0	1.4.0	newer-tag	MIT	transitive	lock-only	@azure/logger@1.3.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	@azure/ms-rest-js	2.7.0	2.7.0	same	MIT	transitive	bundle-source	@azure/ms-rest-js@2.7.0	dist/index.js	dist/msRest.browser.min.js (3 strings)	keep-current
+CI-A07	@azure/storage-blob	12.27.0	12.34.0	newer-tag	MIT	transitive	bundle-source	@azure/storage-blob@12.27.0	dist/index.js	dist/index.js (46 strings)	retain-parent
+CI-A07	@fastify/busboy	2.1.1	3.2.7	newer-tag	MIT	transitive	bundle-source	@fastify/busboy@2.1.1	dist/index.js	lib/main.js (4 strings)	retain-parent
+CI-A07	@protobuf-ts/runtime	2.11.1	2.11.1	same	(Apache-2.0 AND BSD-3-Clause)	transitive	bundle-source	@protobuf-ts/runtime@2.11.1	dist/index.js	build/es2015/pb-long.js (7 strings)	keep-current
+CI-A07	@protobuf-ts/runtime-rpc	2.11.1	2.11.1	same	Apache-2.0	transitive	bundle-source	@protobuf-ts/runtime-rpc@2.11.1	dist/index.js	build/es2015/rpc-output-stream.js (2 strings)	keep-current
+CI-A07	@types/expand-tilde	2.0.2	2.0.2	same	MIT	direct	type-only	@types/expand-tilde@2.0.2		@types package; no sources selected	exclude-type-only
+CI-A07	@types/node	22.19.11	26.6.11	newer-tag	MIT	direct	type-only	@types/node@22.19.11		@types package; no sources selected	exclude-type-only
+CI-A07	@typespec/ts-http-runtime	0.3.0	0.3.11	newer-tag	MIT	transitive	bundle-source	@typespec/ts-http-runtime@0.3.0	dist/index.js	dist/react-native/nodeHttpClient.js (7 strings)	retain-parent
+CI-A07	abort-controller	3.0.0	3.0.0	same	MIT	transitive	lock-only	abort-controller@3.0.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	agent-base	7.1.4	9.0.0	newer-tag	MIT	transitive	lock-only	agent-base@7.1.4		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	asynckit	0.4.0	0.5.0	newer-tag	MIT	transitive	lock-only	asynckit@0.4.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	balanced-match	1.0.2	5.0.0	newer-tag	MIT	transitive	lock-only	balanced-match@1.0.2		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	brace-expansion	1.1.12	5.1.2	newer-tag	MIT	transitive	lock-only	brace-expansion@1.1.12		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	call-bind-apply-helpers	1.0.2	1.0.2	same	MIT	transitive	lock-only	call-bind-apply-helpers@1.0.2		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	combined-stream	1.0.8	1.0.8	same	MIT	transitive	lock-only	combined-stream@1.0.8		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	concat-map	0.0.1	0.0.2	newer-tag	MIT	transitive	lock-only	concat-map@0.0.1		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	debug	4.4.1	4.4.3	newer-tag	MIT	transitive	lock-only	debug@4.4.1		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	delayed-stream	1.0.0	1.0.0	same	MIT	transitive	lock-only	delayed-stream@1.0.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	dunder-proto	1.0.1	1.0.1	same	MIT	transitive	lock-only	dunder-proto@1.0.1		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	es-define-property	1.0.1	1.0.1	same	MIT	transitive	lock-only	es-define-property@1.0.1		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	es-errors	1.3.0	1.3.0	same	MIT	transitive	lock-only	es-errors@1.3.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	es-object-atoms	1.1.1	1.1.2	newer-tag	MIT	transitive	lock-only	es-object-atoms@1.1.1		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	es-set-tostringtag	2.1.0	2.1.0	same	MIT	transitive	lock-only	es-set-tostringtag@2.1.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	event-target-shim	5.0.1	6.0.2	newer-tag	MIT	transitive	lock-only	event-target-shim@5.0.1		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	events	3.3.0	3.3.0	same	MIT	transitive	lock-only	events@3.3.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	expand-tilde	2.0.2	2.0.2	same	MIT	direct	source-and-dist	expand-tilde@2.0.2	dist/index.js	index.js: charCodeAt(0)/126	keep-current
+CI-A07	fast-xml-parser	5.2.5	5.12.1	newer-tag	MIT	transitive	bundle-source	fast-xml-parser@5.2.5	dist/index.js	lib/fxparser.min.js (7 strings)	retain-parent
+CI-A07	form-data	2.5.5	4.0.6	newer-tag	MIT	transitive	lock-only	form-data@2.5.5		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	function-bind	1.1.2	1.1.2	same	MIT	transitive	lock-only	function-bind@1.1.2		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	get-intrinsic	1.3.0	1.3.0	same	MIT	transitive	lock-only	get-intrinsic@1.3.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	get-proto	1.0.1	1.0.1	same	MIT	transitive	lock-only	get-proto@1.0.1		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	gopd	1.2.0	1.2.0	same	MIT	transitive	lock-only	gopd@1.2.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	has-symbols	1.1.0	1.1.0	same	MIT	transitive	lock-only	has-symbols@1.1.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	has-tostringtag	1.0.2	1.0.2	same	MIT	transitive	lock-only	has-tostringtag@1.0.2		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	hasown	2.0.2	2.0.4	newer-tag	MIT	transitive	lock-only	hasown@2.0.2		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	homedir-polyfill	1.0.3	1.0.3	same	MIT	transitive	lock-only	homedir-polyfill@1.0.3		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	http-proxy-agent	7.0.2	9.1.0	newer-tag	MIT	transitive	bundle-source	http-proxy-agent@7.0.2	dist/index.js	dist/index.js (3 strings)	retain-parent
+CI-A07	https-proxy-agent	7.0.6	9.1.0	newer-tag	MIT	transitive	bundle-source	https-proxy-agent@7.0.6	dist/index.js	dist/parse-proxy-response.js (5 strings)	retain-parent
+CI-A07	math-intrinsics	1.1.0	1.1.0	same	MIT	transitive	lock-only	math-intrinsics@1.1.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	mime-db	1.52.0	1.54.0	newer-tag	MIT	transitive	lock-only	mime-db@1.52.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	mime-types	2.1.35	3.0.2	newer-tag	MIT	transitive	lock-only	mime-types@2.1.35		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	minimatch	3.1.2	11.0.10	newer-tag	ISC	transitive	bundle-source	minimatch@3.1.2	dist/index.js	minimatch.js (4 strings)	retain-parent
+CI-A07	ms	2.1.3	2.1.3	same	MIT	transitive	lock-only	ms@2.1.3		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	node-fetch	2.7.0	3.3.2	newer-tag	MIT	transitive	lock-only	node-fetch@2.7.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	parse-passwd	1.0.0	1.0.0	same	MIT	transitive	lock-only	parse-passwd@1.0.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	safe-buffer	5.2.1	5.2.1	same	MIT	transitive	lock-only	safe-buffer@5.2.1		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	sax	1.4.1	1.6.1	newer-tag	ISC	transitive	lock-only	sax@1.4.1		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	semver	6.3.1	7.8.6	newer-tag	ISC	transitive	package-family	semver@6.3.1	dist/index.js	semver.js: legacy length and inheritance	hold-exact-copy-gap
+CI-A07	semver	7.8.5	7.8.6	newer-tag	ISC	direct	source-and-dist	semver@7.8.5	dist/index.js	classes/semver.js: prerelease identifier	retain-parent
+CI-A07	strnum	2.1.1	2.5.1	newer-tag	MIT	transitive	lock-only	strnum@2.1.1		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	tr46	0.0.3	7.0.0	newer-tag	MIT	transitive	lock-only	tr46@0.0.3		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	tslib	1.14.1	2.9.1	newer-tag	0BSD	transitive	lock-only	tslib@1.14.1		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A07	tslib	2.8.1	2.9.1	newer-tag	0BSD	transitive	lock-only	tslib@2.8.1		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A07	tunnel	0.0.6	0.0.6	same	MIT	transitive	bundle-source	tunnel@0.0.6	dist/index.js	lib/tunnel.js (4 strings)	keep-current
+CI-A07	undici	5.29.0	8.14.0	newer-tag	MIT	transitive	bundle-source	undici@5.29.0	dist/index.js	lib/core/request.js (24 strings)	retain-parent
+CI-A07	undici-types	6.21.0	8.14.0	newer-tag	MIT	transitive	lock-only	undici-types@6.21.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	uuid	8.3.2	14.0.3	newer-tag	MIT	transitive	lock-only	uuid@8.3.2		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	webidl-conversions	3.0.1	8.0.1	newer-tag	BSD-2-Clause	transitive	lock-only	webidl-conversions@3.0.1		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	whatwg-url	5.0.0	17.3.0	newer-tag	MIT	transitive	lock-only	whatwg-url@5.0.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	xml2js	0.5.0	0.6.2	newer-tag	MIT	transitive	lock-only	xml2js@0.5.0		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	xmlbuilder	11.0.1	15.1.1	newer-tag	MIT	transitive	lock-only	xmlbuilder@11.0.1		no matching module path or distinct source strings	hold-runtime-gap
+CI-A07	yaml	2.7.0	2.9.1	newer-tag	ISC	direct	bundle-source	yaml@2.7.0	dist/index.js	dist/compose/resolve-block-map.js (9 strings)	retain-parent
+CI-A07	zod	3.24.1	4.6.7	newer-tag	MIT	direct	bundle-source	zod@3.24.1	dist/index.js	lib/index.umd.js (3 strings)	retain-parent
+CI-A10	@actions/cache	6.3.0	6.3.0	same	MIT	direct	bundle-source	node_modules/@actions/cache	dist/cache-Dl81DHPs.js	lib/generated/results/api/v1/cache.js (5 strings)	keep-current
+CI-A10	@actions/core	1.11.1	3.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@actions/warpbuild-cache/node_modules/@actions/core		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@actions/core	3.0.1	3.0.1	same	MIT	direct	source-and-dist	node_modules/@actions/core	dist/cleanup-e3M0pm4f.js	lib/core.js + lib/file-command.js; src/cleanup.ts imports core	keep-current
+CI-A10	@actions/exec	1.1.1	3.0.0	newer-tag	MIT	transitive	lock-only	node_modules/@actions/warpbuild-cache/node_modules/@actions/exec		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@actions/exec	3.0.0	3.0.0	same	MIT	direct	source-and-dist	node_modules/@actions/exec	dist/cleanup-e3M0pm4f.js	lib/toolrunner.js; src/utils.ts imports exec	keep-current
+CI-A10	@actions/github	6.0.1	9.1.1	newer-tag	MIT	transitive	bundle-source	node_modules/@actions/github	dist/cache-BzPKClMA.js	lib/internal/utils.js (2 strings)	retain-parent
+CI-A10	@actions/glob	0.1.2	0.7.0	newer-tag	MIT	transitive	lock-only	node_modules/@actions/warpbuild-cache/node_modules/@actions/glob		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@actions/glob	0.7.0	0.7.0	same	MIT	direct	source-and-dist	node_modules/@actions/glob	dist/cleanup-e3M0pm4f.js	lib/internal-globber.js; config.ts direct import	keep-current
+CI-A10	@actions/http-client	2.2.3	4.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@actions/github/node_modules/@actions/http-client		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@actions/http-client	2.2.3	4.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@actions/warpbuild-cache/node_modules/@actions/http-client		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@actions/http-client	4.0.1	4.0.1	same	MIT	transitive	lock-only	node_modules/@actions/http-client		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@actions/io	1.1.3	3.0.2	newer-tag	MIT	transitive	lock-only	node_modules/@actions/warpbuild-cache/node_modules/@actions/io		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@actions/io	3.0.2	3.0.2	same	MIT	direct	source-and-dist	node_modules/@actions/io	dist/cleanup-e3M0pm4f.js	lib/io.js; cleanup.ts direct import	keep-current
+CI-A10	@azure/abort-controller	1.1.0	2.2.0	newer-tag	MIT	transitive	lock-only	node_modules/@azure/abort-controller		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@azure/abort-controller	2.2.0	2.2.0	same	MIT	transitive	lock-only	node_modules/@azure/core-auth/node_modules/@azure/abort-controller		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@azure/abort-controller	2.2.0	2.2.0	same	MIT	transitive	lock-only	node_modules/@azure/core-client/node_modules/@azure/abort-controller		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@azure/abort-controller	2.2.0	2.2.0	same	MIT	transitive	lock-only	node_modules/@azure/core-http-compat/node_modules/@azure/abort-controller		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@azure/abort-controller	2.2.0	2.2.0	same	MIT	transitive	lock-only	node_modules/@azure/core-lro/node_modules/@azure/abort-controller		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@azure/abort-controller	2.2.0	2.2.0	same	MIT	transitive	lock-only	node_modules/@azure/core-rest-pipeline/node_modules/@azure/abort-controller		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@azure/abort-controller	2.2.0	2.2.0	same	MIT	transitive	lock-only	node_modules/@azure/core-util/node_modules/@azure/abort-controller		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@azure/abort-controller	2.2.0	2.2.0	same	MIT	transitive	lock-only	node_modules/@azure/storage-blob/node_modules/@azure/abort-controller		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@azure/abort-controller	2.2.0	2.2.0	same	MIT	transitive	lock-only	node_modules/@azure/storage-common/node_modules/@azure/abort-controller		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@azure/core-auth	1.11.0	1.11.0	same	MIT	transitive	bundle-source	node_modules/@azure/core-auth	dist/cache-BzPKClMA.js	dist/commonjs/azureNamedKeyCredential.js (4 strings)	keep-current
+CI-A10	@azure/core-client	1.11.1	1.11.2	newer-tag	MIT	transitive	bundle-source	node_modules/@azure/core-client	dist/cache-Dl81DHPs.js	dist/react-native/urlHelpers.js (2 strings)	retain-parent
+CI-A10	@azure/core-http-compat	2.5.0	2.5.0	same	MIT	transitive	bundle-source	node_modules/@azure/core-http-compat	dist/cache-Dl81DHPs.js	dist/react-native/util.js (3 strings)	keep-current
+CI-A10	@azure/core-lro	2.7.2	3.4.2	newer-tag	MIT	transitive	bundle-source	node_modules/@azure/core-lro	dist/cache-Dl81DHPs.js	dist/react-native/legacy/poller.js (4 strings)	retain-parent
+CI-A10	@azure/core-paging	1.7.0	1.7.0	same	MIT	transitive	lock-only	node_modules/@azure/core-paging		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@azure/core-rest-pipeline	1.23.0	1.25.1	newer-tag	MIT	transitive	lock-only	node_modules/@azure/core-rest-pipeline		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@azure/core-rest-pipeline	1.25.0	1.25.1	newer-tag	MIT	transitive	lock-only	node_modules/@azure/storage-common/node_modules/@azure/core-rest-pipeline		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@azure/core-tracing	1.4.0	1.4.0	same	MIT	transitive	bundle-source	node_modules/@azure/core-tracing	dist/cache-Dl81DHPs.js	dist/react-native/tracingContext.js (2 strings)	keep-current
+CI-A10	@azure/core-util	1.14.0	1.14.0	same	MIT	transitive	lock-only	node_modules/@azure/core-util		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@azure/core-xml	1.6.0	1.6.1	newer-tag	MIT	transitive	lock-only	node_modules/@azure/core-xml		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@azure/logger	1.4.0	1.4.0	same	MIT	transitive	lock-only	node_modules/@azure/logger		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@azure/ms-rest-js	2.7.0	2.7.0	same	MIT	transitive	bundle-source	node_modules/@azure/ms-rest-js	dist/cache-Dl81DHPs.js	es/lib/serializer.js (3 strings)	keep-current
+CI-A10	@azure/storage-blob	12.31.0	12.34.0	newer-tag	MIT	transitive	bundle-source	node_modules/@azure/storage-blob	dist/cache-Dl81DHPs.js	dist/react-native/utils/constants.js (45 strings)	retain-parent
+CI-A10	@azure/storage-common	12.5.0	12.5.0	same	MIT	transitive	bundle-source	node_modules/@azure/storage-common	dist/cache-Dl81DHPs.js	dist/react-native/crc64.js (138 strings)	keep-current
+CI-A10	@fastify/busboy	2.1.1	3.2.7	newer-tag	MIT	transitive	bundle-source	node_modules/@fastify/busboy	dist/cache-BzPKClMA.js	lib/main.js (4 strings)	retain-parent
+CI-A10	@google-cloud/paginator	5.0.2	7.2.0	newer-tag	Apache-2.0	transitive	lock-only	node_modules/@google-cloud/paginator		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@google-cloud/projectify	4.0.0	6.2.1	newer-tag	Apache-2.0	transitive	lock-only	node_modules/@google-cloud/projectify		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@google-cloud/promisify	4.0.0	6.2.1	newer-tag	Apache-2.0	transitive	lock-only	node_modules/@google-cloud/promisify		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@google-cloud/storage	7.22.0	9.0.0	newer-tag	Apache-2.0	transitive	bundle-source	node_modules/@google-cloud/storage	dist/cache-BzPKClMA.js	build/esm/src/file.js (10 strings)	retain-parent
+CI-A10	@nodable/entities	3.1.0	3.1.0	same	MIT	transitive	bundle-source	node_modules/@nodable/entities	dist/cache-Dl81DHPs.js	src/EntityDecoder.js (2 strings)	keep-current
+CI-A10	@octokit/auth-token	4.0.0	6.0.0	newer-tag	MIT	transitive	bundle-source	node_modules/@octokit/auth-token	dist/cache-BzPKClMA.js	dist-web/index.js (4 strings)	retain-parent
+CI-A10	@octokit/core	5.2.2	7.0.8	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/core		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@octokit/endpoint	9.0.6	11.0.6	newer-tag	MIT	transitive	bundle-source	node_modules/@octokit/endpoint	dist/cache-BzPKClMA.js	dist-web/index.js (5 strings)	retain-parent
+CI-A10	@octokit/graphql	7.1.1	9.0.6	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/graphql		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@octokit/openapi-types	20.0.0	29.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/plugin-paginate-rest/node_modules/@octokit/openapi-types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@octokit/openapi-types	20.0.0	29.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/plugin-rest-endpoint-methods/node_modules/@octokit/openapi-types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@octokit/openapi-types	24.2.0	29.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/openapi-types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@octokit/plugin-paginate-rest	9.2.2	16.0.0	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/plugin-paginate-rest		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@octokit/plugin-rest-endpoint-methods	10.4.1	18.0.0	newer-tag	MIT	transitive	bundle-source	node_modules/@octokit/plugin-rest-endpoint-methods	dist/cache-BzPKClMA.js	dist-web/index.js (13 strings)	retain-parent
+CI-A10	@octokit/request	8.4.1	10.0.19	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/request		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@octokit/request-error	5.1.1	7.1.2	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/request-error		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@octokit/types	12.6.0	18.0.0	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/plugin-paginate-rest/node_modules/@octokit/types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@octokit/types	12.6.0	18.0.0	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/plugin-rest-endpoint-methods/node_modules/@octokit/types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@octokit/types	13.10.0	18.0.0	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	@octokit/webhooks-definitions	3.68.1	3.67.3	newer-than-tag	MIT	transitive	lock-only	node_modules/@octokit/webhooks-definitions		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@protobuf-ts/runtime	2.11.1	2.11.1	same	(Apache-2.0 AND BSD-3-Clause)	transitive	bundle-source	node_modules/@protobuf-ts/runtime	dist/cache-Dl81DHPs.js	build/es2015/pb-long.js (7 strings)	keep-current
+CI-A10	@protobuf-ts/runtime-rpc	2.11.1	2.11.1	same	Apache-2.0	transitive	lock-only	node_modules/@protobuf-ts/runtime-rpc		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@tootallnate/once	2.0.1	3.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@tootallnate/once		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	@types/caseless	0.12.5	0.12.5	same	MIT	transitive	type-only	node_modules/@types/caseless		@types package; no sources selected	exclude-type-only
+CI-A10	@types/node	26.6.5	26.6.11	newer-tag	MIT	transitive	type-only	node_modules/@types/node		@types package; no sources selected	exclude-type-only
+CI-A10	@types/request	2.48.13	2.48.13	same	MIT	transitive	type-only	node_modules/@types/request		@types package; no sources selected	exclude-type-only
+CI-A10	@types/tough-cookie	4.0.5	4.0.5	same	MIT	transitive	type-only	node_modules/@types/tough-cookie		@types package; no sources selected	exclude-type-only
+CI-A10	@typespec/ts-http-runtime	0.3.9	0.3.11	newer-tag	MIT	transitive	bundle-source	node_modules/@typespec/ts-http-runtime	dist/cache-Dl81DHPs.js	dist/esm/nodeHttpClient.js (8 strings)	retain-parent
+CI-A10	abort-controller	3.0.0	3.0.0	same	MIT	transitive	lock-only	node_modules/abort-controller		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	agent-base	6.0.2	9.0.0	newer-tag	MIT	transitive	lock-only	node_modules/axios/node_modules/agent-base		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	agent-base	6.0.2	9.0.0	newer-tag	MIT	transitive	lock-only	node_modules/teeny-request/node_modules/agent-base		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	agent-base	7.1.4	9.0.0	newer-tag	MIT	transitive	lock-only	node_modules/agent-base		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	anynum	1.0.1	1.0.1	same	MIT	transitive	lock-only	node_modules/anynum		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	arrify	2.0.1	3.0.0	newer-tag	MIT	transitive	lock-only	node_modules/arrify		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	async-retry	1.3.3	1.3.3	same	MIT	transitive	lock-only	node_modules/async-retry		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	asynckit	0.4.0	0.5.0	newer-tag	MIT	transitive	lock-only	node_modules/asynckit		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	axios	1.20.0	1.21.1	newer-tag	MIT	transitive	bundle-source	node_modules/axios	dist/cache-BzPKClMA.js	dist/node/axios.cjs (12 strings)	retain-parent
+CI-A10	balanced-match	1.0.2	5.0.0	newer-tag	MIT	transitive	lock-only	node_modules/@actions/warpbuild-cache/node_modules/balanced-match		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	balanced-match	4.0.4	5.0.0	newer-tag	MIT	transitive	lock-only	node_modules/balanced-match		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	base64-js	1.5.1	1.5.1	same	MIT	transitive	lock-only	node_modules/base64-js		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	before-after-hook	2.2.3	4.0.0	newer-tag	Apache-2.0	transitive	lock-only	node_modules/before-after-hook		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	bignumber.js	9.3.1	11.1.5	newer-tag	MIT	transitive	bundle-source	node_modules/bignumber.js	dist/cache-BzPKClMA.js	bignumber.mjs (5 strings)	retain-parent
+CI-A10	brace-expansion	1.1.21	5.1.2	newer-tag	MIT	transitive	lock-only	node_modules/@actions/warpbuild-cache/node_modules/brace-expansion		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	brace-expansion	5.0.12	5.1.2	newer-tag	MIT	transitive	lock-only	node_modules/brace-expansion		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	buffer-equal-constant-time	1.0.1	1.0.1	same	BSD-3-Clause	transitive	lock-only	node_modules/buffer-equal-constant-time		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	call-bind-apply-helpers	1.0.2	1.0.2	same	MIT	transitive	lock-only	node_modules/call-bind-apply-helpers		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	combined-stream	1.0.8	1.0.8	same	MIT	transitive	lock-only	node_modules/combined-stream		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	concat-map	0.0.1	0.0.2	newer-tag	MIT	transitive	lock-only	node_modules/concat-map		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	debug	4.4.3	4.4.3	same	MIT	transitive	bundle-source	node_modules/debug	dist/state-cjs-CkvFUaNy.js	src/browser.js (3 strings)	keep-current
+CI-A10	delayed-stream	1.0.0	1.0.0	same	MIT	transitive	lock-only	node_modules/delayed-stream		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	deprecation	2.3.1	2.3.1	same	ISC	transitive	lock-only	node_modules/deprecation		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	dunder-proto	1.0.1	1.0.1	same	MIT	transitive	lock-only	node_modules/dunder-proto		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	duplexify	4.1.3	4.1.3	same	MIT	transitive	lock-only	node_modules/duplexify		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	ecdsa-sig-formatter	1.0.11	1.0.11	same	Apache-2.0	transitive	bundle-source	node_modules/ecdsa-sig-formatter	dist/cache-BzPKClMA.js	src/ecdsa-sig-formatter.js (8 strings)	keep-current
+CI-A10	end-of-stream	1.4.5	1.4.5	same	MIT	transitive	lock-only	node_modules/end-of-stream		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	es-define-property	1.0.1	1.0.1	same	MIT	transitive	lock-only	node_modules/es-define-property		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	es-errors	1.3.0	1.3.0	same	MIT	transitive	lock-only	node_modules/es-errors		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	es-object-atoms	1.1.2	1.1.2	same	MIT	transitive	lock-only	node_modules/es-object-atoms		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	es-set-tostringtag	2.1.0	2.1.0	same	MIT	transitive	bundle-source	node_modules/es-set-tostringtag	dist/cache-BzPKClMA.js	index.js (2 strings)	keep-current
+CI-A10	event-target-shim	5.0.1	6.0.2	newer-tag	MIT	transitive	lock-only	node_modules/event-target-shim		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	events	3.3.0	3.3.0	same	MIT	transitive	lock-only	node_modules/events		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	extend	3.0.2	3.0.2	same	MIT	transitive	lock-only	node_modules/extend		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	fast-xml-builder	1.3.1	1.3.2	newer-tag	MIT	transitive	bundle-source	node_modules/fast-xml-builder	dist/cache-Dl81DHPs.js	src/fxb.js (3 strings)	retain-parent
+CI-A10	fast-xml-parser	5.11.2	5.12.1	newer-tag	MIT	transitive	bundle-source	node_modules/fast-xml-parser	dist/cache-BzPKClMA.js	lib/fxp.cjs (16 strings)	retain-parent
+CI-A10	follow-redirects	1.16.1	1.16.3	newer-tag	MIT	transitive	bundle-source	node_modules/follow-redirects	dist/cache-BzPKClMA.js	index.js (4 strings)	retain-parent
+CI-A10	form-data	2.5.6	4.0.6	newer-tag	MIT	transitive	lock-only	node_modules/form-data		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	form-data	4.0.6	4.0.6	same	MIT	transitive	lock-only	node_modules/axios/node_modules/form-data		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	function-bind	1.1.2	1.1.2	same	MIT	transitive	bundle-source	node_modules/function-bind	dist/cache-BzPKClMA.js	implementation.js (2 strings)	keep-current
+CI-A10	gaxios	6.7.1	8.3.3	newer-tag	Apache-2.0	transitive	bundle-source	node_modules/gaxios	dist/cache-BzPKClMA.js	build/src/gaxios.js (2 strings)	retain-parent
+CI-A10	gcp-metadata	6.1.1	9.2.3	newer-tag	Apache-2.0	transitive	bundle-source	node_modules/gcp-metadata	dist/cache-BzPKClMA.js	build/src/index.js (6 strings)	retain-parent
+CI-A10	get-intrinsic	1.3.0	1.3.0	same	MIT	transitive	bundle-source	node_modules/get-intrinsic	dist/cache-BzPKClMA.js	index.js (75 strings)	keep-current
+CI-A10	get-proto	1.0.1	1.0.1	same	MIT	transitive	bundle-source	node_modules/get-proto	dist/cache-BzPKClMA.js	index.js (3 strings)	keep-current
+CI-A10	github-actions.warp-cache	1.4.7	1.4.7	same	MIT	direct	bundle-source	node_modules/@actions/warpbuild-cache	dist/cache-BzPKClMA.js	lib/internal/downloadUtils.js (4 strings)	keep-current
+CI-A10	google-auth-library	9.15.1	11.3.4	newer-tag	Apache-2.0	transitive	bundle-source	node_modules/google-auth-library	dist/cache-BzPKClMA.js	build/src/auth/oauth2client.js (17 strings)	retain-parent
+CI-A10	google-logging-utils	0.0.2	2.2.0	newer-tag	Apache-2.0	transitive	lock-only	node_modules/google-logging-utils		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	gopd	1.2.0	1.2.0	same	MIT	transitive	lock-only	node_modules/gopd		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	gtoken	7.1.0	8.0.0	newer-tag	MIT	transitive	bundle-source	node_modules/gtoken	dist/cache-BzPKClMA.js	build/src/index.js (10 strings)	retain-parent
+CI-A10	has-symbols	1.1.0	1.1.0	same	MIT	transitive	lock-only	node_modules/has-symbols		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	has-tostringtag	1.0.2	1.0.2	same	MIT	transitive	lock-only	node_modules/has-tostringtag		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	hasown	2.0.4	2.0.4	same	MIT	transitive	lock-only	node_modules/hasown		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	html-entities	2.6.0	2.6.0	same	MIT	transitive	bundle-source	node_modules/html-entities	dist/cache-BzPKClMA.js	dist/esm/index.js (2 strings)	keep-current
+CI-A10	http-proxy-agent	5.0.0	9.1.0	newer-tag	MIT	transitive	lock-only	node_modules/teeny-request/node_modules/http-proxy-agent		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	http-proxy-agent	7.0.2	9.1.0	newer-tag	MIT	transitive	lock-only	node_modules/http-proxy-agent		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	https-proxy-agent	5.0.1	9.1.0	newer-tag	MIT	transitive	lock-only	node_modules/axios/node_modules/https-proxy-agent		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	https-proxy-agent	5.0.1	9.1.0	newer-tag	MIT	transitive	lock-only	node_modules/teeny-request/node_modules/https-proxy-agent		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	https-proxy-agent	7.0.6	9.1.0	newer-tag	MIT	transitive	lock-only	node_modules/https-proxy-agent		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	inherits	2.0.4	2.0.4	same	ISC	transitive	lock-only	node_modules/inherits		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	is-stream	2.0.1	4.0.1	newer-tag	MIT	transitive	lock-only	node_modules/is-stream		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	is-unsafe	2.0.2	2.0.3	newer-tag	MIT	transitive	bundle-source	node_modules/is-unsafe	dist/cache-Dl81DHPs.js	src/index.js (2 strings)	retain-parent
+CI-A10	json-bigint	1.0.0	1.0.0	same	MIT	transitive	bundle-source	node_modules/json-bigint	dist/cache-BzPKClMA.js	lib/stringify.js (2 strings)	keep-current
+CI-A10	jwa	2.0.1	2.0.1	same	MIT	transitive	bundle-source	node_modules/jwa	dist/cache-BzPKClMA.js	index.js (3 strings)	keep-current
+CI-A10	jws	4.0.1	4.0.1	same	MIT	transitive	bundle-source	node_modules/jws	dist/cache-BzPKClMA.js	lib/verify-stream.js (2 strings)	keep-current
+CI-A10	math-intrinsics	1.1.0	1.1.0	same	MIT	transitive	lock-only	node_modules/math-intrinsics		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	mime	3.0.0	4.1.2	newer-tag	MIT	transitive	bundle-source	node_modules/mime	dist/cache-BzPKClMA.js	types/other.js (268 strings)	retain-parent
+CI-A10	mime-db	1.52.0	1.54.0	newer-tag	MIT	transitive	lock-only	node_modules/mime-db		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	mime-types	2.1.35	3.0.2	newer-tag	MIT	transitive	lock-only	node_modules/mime-types		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	minimatch	10.2.6	11.0.10	newer-tag	BlueOak-1.0.0	transitive	lock-only	node_modules/minimatch		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	minimatch	3.1.5	11.0.10	newer-tag	ISC	transitive	lock-only	node_modules/@actions/warpbuild-cache/node_modules/minimatch		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	ms	2.1.3	2.1.3	same	MIT	transitive	bundle-source	node_modules/ms	dist/state-cjs-CkvFUaNy.js	index.js (2 strings)	keep-current
+CI-A10	node-fetch	2.7.0	3.3.2	newer-tag	MIT	transitive	bundle-source	node_modules/node-fetch	dist/cache-BzPKClMA.js	lib/index.mjs (19 strings)	retain-parent
+CI-A10	once	1.4.0	1.4.0	same	ISC	transitive	lock-only	node_modules/once		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	p-limit	3.1.0	7.3.3	newer-tag	MIT	transitive	lock-only	node_modules/p-limit		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	path-expression-matcher	1.6.2	1.6.2	same	MIT	transitive	lock-only	node_modules/path-expression-matcher		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	proxy-from-env	2.1.0	2.1.0	same	MIT	transitive	lock-only	node_modules/proxy-from-env		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	readable-stream	3.6.2	4.8.0	newer-tag	MIT	transitive	bundle-source	node_modules/readable-stream	dist/cache-BzPKClMA.js	errors.js (8 strings)	retain-parent
+CI-A10	retry	0.13.1	0.13.1	same	MIT	transitive	bundle-source	node_modules/retry	dist/cache-BzPKClMA.js	lib/retry_operation.js (3 strings)	keep-current
+CI-A10	retry-request	7.0.2	9.1.0	newer-tag	MIT	transitive	bundle-source	node_modules/retry-request	dist/cache-BzPKClMA.js	index.js (2 strings)	retain-parent
+CI-A10	safe-buffer	5.2.1	5.2.1	same	MIT	transitive	bundle-source	node_modules/safe-buffer	dist/cache-BzPKClMA.js	index.js (2 strings)	keep-current
+CI-A10	sax	1.6.1	1.6.1	same	BlueOak-1.0.0	transitive	lock-only	node_modules/sax		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	semver	6.3.1	7.8.6	newer-tag	ISC	transitive	lock-only	node_modules/@actions/warpbuild-cache/node_modules/semver		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	semver	7.8.5	7.8.6	newer-tag	ISC	transitive	lock-only	node_modules/semver		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	smol-toml	1.9.1	1.9.1	same	BSD-3-Clause	direct	bundle-source	node_modules/smol-toml	dist/cleanup-e3M0pm4f.js	dist/index.cjs (12 strings)	keep-current
+CI-A10	stream-events	1.0.5	1.0.5	same	MIT	transitive	lock-only	node_modules/stream-events		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	stream-shift	1.0.3	1.0.3	same	MIT	transitive	lock-only	node_modules/stream-shift		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	string_decoder	1.3.0	1.4.0	newer-tag	MIT	transitive	lock-only	node_modules/string_decoder		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	strnum	2.5.1	2.5.1	same	MIT	transitive	lock-only	node_modules/strnum		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	stubs	3.0.0	3.0.0	same	MIT	transitive	lock-only	node_modules/stubs		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	teeny-request	9.0.0	11.1.1	newer-tag	Apache-2.0	transitive	bundle-source	node_modules/teeny-request	dist/cache-BzPKClMA.js	build/src/TeenyStatistics.js (5 strings)	retain-parent
+CI-A10	tr46	0.0.3	7.0.0	newer-tag	MIT	transitive	bundle-source	node_modules/tr46	dist/cache-BzPKClMA.js	index.js (2 strings)	retain-parent
+CI-A10	tslib	1.14.1	2.9.1	newer-tag	0BSD	transitive	lock-only	node_modules/@azure/ms-rest-js/node_modules/tslib		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	tslib	2.8.1	2.9.1	newer-tag	0BSD	transitive	lock-only	node_modules/tslib		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	tunnel	0.0.6	0.0.6	same	MIT	transitive	bundle-source	node_modules/tunnel	dist/cleanup-e3M0pm4f.js	lib/tunnel.js (5 strings)	keep-current
+CI-A10	undici	5.29.0	8.14.0	newer-tag	MIT	transitive	lock-only	node_modules/@actions/github/node_modules/undici		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	undici	5.29.0	8.14.0	newer-tag	MIT	transitive	lock-only	node_modules/@actions/warpbuild-cache/node_modules/undici		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	undici	6.29.1	8.14.0	newer-tag	MIT	transitive	source-and-dist	node_modules/undici	dist/cleanup-e3M0pm4f.js	v6 lib/web, formdata diagnostic not in v5	retain-parent
+CI-A10	undici-types	8.9.0	8.14.0	newer-tag	MIT	transitive	lock-only	node_modules/undici-types		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	universal-user-agent	6.0.1	7.0.3	newer-tag	ISC	transitive	lock-only	node_modules/universal-user-agent		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	util-deprecate	1.0.2	1.0.2	same	MIT	transitive	lock-only	node_modules/util-deprecate		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	uuid	3.4.0	14.0.3	newer-tag	MIT	transitive	lock-only	node_modules/uuid		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	uuid	8.3.2	14.0.3	newer-tag	MIT	transitive	lock-only	node_modules/@azure/ms-rest-js/node_modules/uuid		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	uuid	9.0.1	14.0.3	newer-tag	MIT	transitive	lock-only	node_modules/gaxios/node_modules/uuid		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	uuid	9.0.1	14.0.3	newer-tag	MIT	transitive	lock-only	node_modules/teeny-request/node_modules/uuid		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A10	webidl-conversions	3.0.1	8.0.1	newer-tag	BSD-2-Clause	transitive	bundle-source	node_modules/webidl-conversions	dist/cache-BzPKClMA.js	lib/index.js (6 strings)	retain-parent
+CI-A10	whatwg-url	5.0.0	17.3.0	newer-tag	MIT	transitive	bundle-source	node_modules/whatwg-url	dist/cache-BzPKClMA.js	lib/url-state-machine.js (12 strings)	retain-parent
+CI-A10	wrappy	1.0.2	1.0.2	same	ISC	transitive	lock-only	node_modules/wrappy		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	xml-naming	0.3.0	0.3.1	newer-tag	MIT	transitive	lock-only	node_modules/xml-naming		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	xml2js	0.5.0	0.6.2	newer-tag	MIT	transitive	lock-only	node_modules/xml2js		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	xmlbuilder	11.0.1	15.1.1	newer-tag	MIT	transitive	lock-only	node_modules/xmlbuilder		no matching module path or distinct source strings	hold-runtime-gap
+CI-A10	yocto-queue	0.1.0	1.2.2	newer-tag	MIT	transitive	lock-only	node_modules/yocto-queue		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	@actions/core	3.0.1	3.0.1	same	MIT	direct	source-and-dist	node_modules/@actions/core	dist/index.js	lib/core.js + lib/file-command.js; src/run.ts import	keep-current
+CI-A11	@actions/exec	3.0.0	3.0.0	same	MIT	transitive	lock-only	node_modules/@actions/exec		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	@actions/github	9.1.1	9.1.1	same	MIT	direct	bundle-source	node_modules/@actions/github	dist/index.js	lib/internal/utils.js (2 strings)	keep-current
+CI-A11	@actions/http-client	3.0.2	4.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@actions/http-client		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A11	@actions/http-client	4.0.0	4.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@actions/core/node_modules/@actions/http-client		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A11	@actions/io	3.0.2	3.0.2	same	MIT	transitive	lock-only	node_modules/@actions/io		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	@octokit/auth-token	6.0.0	6.0.0	same	MIT	transitive	bundle-source	node_modules/@octokit/auth-token	dist/index.js	dist-src/index.js (2 strings)	keep-current
+CI-A11	@octokit/core	7.0.6	7.0.8	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/core		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	@octokit/endpoint	11.0.3	11.0.6	newer-tag	MIT	transitive	bundle-source	node_modules/@octokit/endpoint	dist/index.js	dist-bundle/index.js (2 strings)	retain-parent
+CI-A11	@octokit/graphql	9.0.3	9.0.6	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/graphql		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	@octokit/openapi-types	27.0.0	29.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/openapi-types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A11	@octokit/openapi-types	28.0.0	29.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/plugin-retry/node_modules/@octokit/openapi-types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A11	@octokit/openapi-types	28.0.0	29.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/plugin-throttling/node_modules/@octokit/openapi-types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A11	@octokit/openapi-types	28.0.0	29.0.1	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/request-error/node_modules/@octokit/openapi-types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A11	@octokit/plugin-paginate-rest	14.0.0	16.0.0	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/plugin-paginate-rest		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	@octokit/plugin-rest-endpoint-methods	17.0.0	18.0.0	newer-tag	MIT	transitive	bundle-source	node_modules/@octokit/plugin-rest-endpoint-methods	dist/index.js	dist-src/generated/endpoints.js (8 strings)	retain-parent
+CI-A11	@octokit/plugin-retry	8.1.1	8.1.1	same	MIT	direct	lock-only	node_modules/@octokit/plugin-retry		no package import found in Action src; metadata is not bundle evidence	hold-runtime-gap
+CI-A11	@octokit/plugin-throttling	11.0.5	11.0.5	same	MIT	direct	lock-only	node_modules/@octokit/plugin-throttling		no package import found in Action src; metadata is not bundle evidence	hold-runtime-gap
+CI-A11	@octokit/request	10.0.8	10.0.19	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/request		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	@octokit/request-error	7.1.1	7.1.2	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/request-error		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	@octokit/types	16.0.0	18.0.0	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A11	@octokit/types	17.0.0	18.0.0	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/plugin-retry/node_modules/@octokit/types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A11	@octokit/types	17.0.0	18.0.0	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/plugin-throttling/node_modules/@octokit/types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A11	@octokit/types	17.0.0	18.0.0	newer-tag	MIT	transitive	lock-only	node_modules/@octokit/request-error/node_modules/@octokit/types		duplicate version/path; no matching dist path	hold-runtime-gap
+CI-A11	balanced-match	4.0.4	5.0.0	newer-tag	MIT	transitive	lock-only	node_modules/balanced-match		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	before-after-hook	4.0.0	4.0.0	same	Apache-2.0	transitive	lock-only	node_modules/@octokit/core/node_modules/before-after-hook		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	bottleneck	2.19.5	2.19.5	same	MIT	transitive	lock-only	node_modules/bottleneck		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	brace-expansion	5.0.9	5.1.2	newer-tag	MIT	transitive	lock-only	node_modules/brace-expansion		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	fast-content-type-parse	3.0.0	4.0.1	newer-tag	MIT	transitive	bundle-source	node_modules/fast-content-type-parse	dist/index.js	index.js (2 strings)	retain-parent
+CI-A11	glob	13.0.6	15.0.0	newer-tag	BlueOak-1.0.0	direct	bundle-source	node_modules/glob	dist/index.js	dist/esm/index.min.js (6 strings)	retain-parent
+CI-A11	json-with-bigint	3.5.7	3.5.13	newer-tag	MIT	transitive	lock-only	node_modules/json-with-bigint		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	lru-cache	11.2.7	11.5.4	newer-tag	BlueOak-1.0.0	transitive	bundle-source	node_modules/lru-cache	dist/index.js	dist/esm/index.js (9 strings)	retain-parent
+CI-A11	mime-db	1.54.0	1.54.0	same	MIT	transitive	lock-only	node_modules/mime-db		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	mime-types	3.0.2	3.0.2	same	MIT	direct	source-and-dist	node_modules/mime-types	dist/index.js	index.js: extension conflicts; src/github.ts lookup import	keep-current
+CI-A11	minimatch	10.2.4	11.0.10	newer-tag	BlueOak-1.0.0	transitive	lock-only	node_modules/minimatch		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	minipass	7.1.3	7.1.3	same	BlueOak-1.0.0	transitive	bundle-source	node_modules/minipass	dist/index.js	dist/esm/index.js (4 strings)	keep-current
+CI-A11	path-scurry	2.0.2	4.1.0	newer-tag	BlueOak-1.0.0	transitive	lock-only	node_modules/path-scurry		no matching module path or distinct source strings	hold-runtime-gap
+CI-A11	tunnel	0.0.6	0.0.6	same	MIT	transitive	bundle-source	node_modules/tunnel	dist/index.js	lib/tunnel.js (4 strings)	keep-current
+CI-A11	undici	6.28.0	8.14.0	newer-tag	MIT	transitive	bundle-source	node_modules/undici	dist/index.js	lib/core/errors.js (41 strings)	retain-parent
+CI-A11	universal-user-agent	7.0.3	7.0.3	same	ISC	transitive	lock-only	node_modules/universal-user-agent		no matching module path or distinct source strings	hold-runtime-gap

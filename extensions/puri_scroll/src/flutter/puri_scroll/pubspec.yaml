@@ -1,0 +1,16 @@
+name: puri_scroll
+version: 0.2.0
+publish_to: none
+environment:
+  sdk: '>=3.13.7 <4.0.0'
+  flutter: '>=3.47.9'
+dependencies:
+  flutter:
+    sdk: flutter
+  flet: 1.1.4
+  flutter_smooth_wheel_scroll: 0.1.7
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  material_ui: 1.6.0
+  provider: 6.1.5+1

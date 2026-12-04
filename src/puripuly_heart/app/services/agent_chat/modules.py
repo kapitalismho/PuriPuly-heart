@@ -26,7 +26,7 @@ MODULE_DESCRIPTIONS = {
     "accounts": "ChatGPT subscription/sign-in and managed QQ/Discord account readiness, usage and account actions.",
     "languages": "Self and Peer source/target languages, secondary translation and automatic language detection.",
     "output": "Captions, desktop/VR overlays, VRChat chatbox, OSC connection and microphone mute synchronization.",
-    "general": "App UI language, clipboard and anonymous usage-data settings.",
+    "general": "App UI language, clipboard, anonymous usage-data settings, and VR photo translation settings and availability.",
 }
 TOPICS = frozenset({"overview", "diagnostics", *MODULES[1:]})
 MODULE_FIELDS = {
@@ -48,6 +48,7 @@ MODULE_FIELDS = {
         "stt.gpu_device_id",
         "stt.custom.endpoint",
         "stt.custom.model",
+        "stt.custom.realtime_profile",
         "stt.custom.extra_json",
         "custom_vocabulary",
     ),
@@ -80,6 +81,7 @@ MODULE_FIELDS = {
         "overlay.target",
         "overlay.translation.enabled",
         "overlay.peer_original.enabled",
+        "overlay.vr_compatibility_mode",
         "overlay.background_alpha",
         "overlay.swap_caption_languages",
         "overlay.desktop_size",
@@ -125,7 +127,7 @@ _MODULE_QUERIES = {
     "accounts": frozenset({"accounts.status"}),
     "languages": _SETTINGS_QUERIES,
     "output": _SETTINGS_QUERIES | {"overlay.status", "osc.status"},
-    "general": _SETTINGS_QUERIES,
+    "general": _SETTINGS_QUERIES | {"photo.status"},
 }
 _LABEL_SOURCES = {
     "peer_expected_languages": "languages.source",
@@ -174,20 +176,18 @@ def _mapping(value: object) -> Mapping:
     return value if isinstance(value, Mapping) else {}
 
 
+_SETTING_VALUE_PATHS = {
+    **SETTINGS_FIELD_PATHS,
+    **{f"languages.{name}": path for name, path in LANGUAGE_FIELD_PATHS.items()},
+}
+
+
 def setting_values(settings: Mapping) -> dict:
-    values = {
+    return {
         field: deepcopy(settings[path])
-        for field, path in SETTINGS_FIELD_PATHS.items()
+        for field, path in _SETTING_VALUE_PATHS.items()
         if path in settings
     }
-    values.update(
-        {
-            f"languages.{name}": deepcopy(settings[path])
-            for name, path in LANGUAGE_FIELD_PATHS.items()
-            if path in settings
-        }
-    )
-    return values
 
 
 def _static_choices(choices: object) -> bool:
@@ -236,11 +236,7 @@ def _settings(
     catalog = (
         _mapping(snapshot.get("settings_catalog")) if "settings.choices" not in missing else {}
     )
-    values = (
-        setting_values(_mapping(snapshot.get("settings")))
-        if "settings.current" not in missing
-        else {}
-    )
+    values = _mapping(snapshot.get("settings")) if "settings.current" not in missing else {}
     private = _mapping(snapshot.get("local_settings")) if "settings.current" not in missing else {}
     result: dict = {"settings": {}}
     options: dict[str, object] = {}
@@ -257,8 +253,8 @@ def _settings(
             result.setdefault("private", {})[field] = (
                 "saved" if presence is True else "empty" if presence is False else "unknown"
             )
-        elif field in values:
-            result["settings"][field] = values[field]
+        elif (path := _SETTING_VALUE_PATHS.get(field)) is not None and path in values:
+            result["settings"][field] = deepcopy(values[path])
         if descriptor.value_kind in _UNITS:
             entry["unit"] = _UNITS[descriptor.value_kind]
         raw_choices = _mapping(catalog.get(field)).get("choices")
@@ -441,14 +437,30 @@ def _module(snapshot: Mapping, module: str, localize: Callable[[str], str]) -> t
     result, catalog = _settings(snapshot, MODULE_FIELDS[module], localize)
     if module in MODULE_KEYS:
         result.update(_keys(snapshot, module))
-    if module == "translation":
-        managed = _mapping(_mapping(snapshot.get("accounts")).get("managed"))
-        if managed.get("selected") is True:
-            result["managed"] = {
-                key: deepcopy(managed[key])
-                for key in ("provider", "credential_present", "trial", "budget")
-                if key in managed
-            }
+    if module == "translation" and "accounts" in snapshot:
+        accounts = _mapping(snapshot.get("accounts"))
+        managed = _mapping(accounts.get("managed"))
+        chatgpt = _mapping(accounts.get("chatgpt"))
+        result["managed"] = {
+            key: deepcopy(managed[key])
+            for key in ("provider", "selected", "credential_present", "trial", "budget")
+            if key in managed
+        }
+        result["chatgpt"] = {
+            key: chatgpt[key]
+            for key in ("signed_in", "sign_in_required", "in_progress")
+            if key in chatgpt
+        }
+    if module in {"translation", "recognition"}:
+        values = (
+            _mapping(snapshot.get("settings"))
+            if "settings.current" not in snapshot.get("missing", ())
+            else {}
+        )
+        result["input_languages"] = {
+            field: deepcopy(values.get(_SETTING_VALUE_PATHS[field]))
+            for field in ("languages.source", "languages.peer_source", "languages.peer_source_mode")
+        }
     if module == "audio" and isinstance(snapshot.get("audio"), Mapping):
         result["devices"] = {
             key: deepcopy(value)
@@ -459,6 +471,8 @@ def _module(snapshot: Mapping, module: str, localize: Callable[[str], str]) -> t
         result["audio_test"] = deepcopy(snapshot["audio_test"])
     if module == "output" and isinstance(snapshot.get("output"), Mapping):
         result.update(deepcopy(dict(snapshot["output"])))
+    if module == "general" and isinstance(snapshot.get("photo"), Mapping):
+        result["photo"] = deepcopy(dict(snapshot["photo"]))
     return result, catalog
 
 

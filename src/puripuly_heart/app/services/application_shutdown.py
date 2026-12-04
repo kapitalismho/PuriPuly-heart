@@ -118,7 +118,7 @@ class ApplicationShutdownCallback:
     owner_name: str
     callback_name: str
     callback: ApplicationShutdownCallbackFn
-    timeout_seconds: float = DEFAULT_APPLICATION_SHUTDOWN_CALLBACK_TIMEOUT_SECONDS
+    timeout_seconds: float | None = DEFAULT_APPLICATION_SHUTDOWN_CALLBACK_TIMEOUT_SECONDS
 
     def __post_init__(self) -> None:
         if self.phase not in LIFECYCLE_SHUTDOWN_PHASE_ORDER:
@@ -127,7 +127,7 @@ class ApplicationShutdownCallback:
             raise ValueError("Application shutdown owner_name must not be empty")
         if not self.callback_name.strip():
             raise ValueError("Application shutdown callback_name must not be empty")
-        if self.timeout_seconds <= 0:
+        if self.timeout_seconds is not None and self.timeout_seconds <= 0:
             raise ValueError("Application shutdown timeout_seconds must be positive")
 
 
@@ -173,6 +173,7 @@ class ApplicationShutdownCoordinator:
         self._shutdown_phases_completed = False
         self._active_callback: ApplicationShutdownCallback | None = None
         self._primary_failure_id: str | None = None
+        self._cleanup_settlement_required = False
 
     @property
     def accepting_intents(self) -> bool:
@@ -223,6 +224,9 @@ class ApplicationShutdownCoordinator:
         else:
             self._callbacks.extend(callbacks)
 
+    def set_cleanup_settlement_required(self, required: bool) -> None:
+        self._cleanup_settlement_required = required
+
     async def shutdown(self) -> ApplicationLifecycleSnapshot:
         task = self._shutdown_task
         if task is None:
@@ -235,6 +239,9 @@ class ApplicationShutdownCoordinator:
             snapshot = await asyncio.shield(task)
         except asyncio.CancelledError:
             raise
+        if self._cleanup_settlement_required and self._timed_out_callback_tasks:
+            await asyncio.wait(self._timed_out_callback_tasks)
+            snapshot = self.snapshot
         if self._terminal_exception is not None:
             raise self._terminal_exception
         return snapshot
@@ -306,6 +313,9 @@ class ApplicationShutdownCoordinator:
                 result = callback.callback(context)
                 if not inspect.isawaitable(result):
                     return
+                if callback.timeout_seconds is None:
+                    await result
+                    return
                 task = asyncio.create_task(
                     self._await_callback(result),
                     name=(
@@ -320,11 +330,15 @@ class ApplicationShutdownCoordinator:
                 )
                 if task not in done:
                     stall_diagnostic = self.capture_stall_diagnostic()
-                    settled_failure = await self._cancel_and_settle_timed_out_task(
-                        task,
-                        timeout_seconds=callback.timeout_seconds,
-                        owner=callback,
-                    )
+                    if self._cleanup_settlement_required:
+                        await asyncio.wait({task})
+                        settled_failure = self._task_exception(task)
+                    else:
+                        settled_failure = await self._cancel_and_settle_timed_out_task(
+                            task,
+                            timeout_seconds=callback.timeout_seconds,
+                            owner=callback,
+                        )
                     raise TimeoutError(
                         "Application shutdown callback exceeded its coordinator deadline"
                     ) from settled_failure
@@ -550,7 +564,7 @@ def application_shutdown_callback(
     owner_name: str,
     callback_name: str,
     callback: Callable[[], Awaitable[None] | None],
-    timeout_seconds: float = DEFAULT_APPLICATION_SHUTDOWN_CALLBACK_TIMEOUT_SECONDS,
+    timeout_seconds: float | None = DEFAULT_APPLICATION_SHUTDOWN_CALLBACK_TIMEOUT_SECONDS,
 ) -> ApplicationShutdownCallback:
     def invoke(_context: ApplicationShutdownContext) -> Awaitable[None] | None:
         return callback()

@@ -268,6 +268,13 @@ async def test_end_to_end_secondary_first_publishes_progressive_parent_snapshots
         assert sum(event.type == UIEventType.TRANSLATION_DONE for event in first_ui_events) == 0
         assert sum(event.type == UIEventType.OSC_SENT for event in first_ui_events) == 1
         assert [event.type for event in overlay.events] == ["self_transcript_final"]
+        requests = harness.translation_requests
+        assert requests.prepare("next turn", target_language="ja").context == (
+            '- [self] "source text" => "translated-ja"'
+        )
+        assert requests.prepare("next turn", target_language="zh-CN").context == (
+            '- [self] "source text"'
+        )
 
         provider.releases[("source text", "zh-CN")].set()
         await harness.translation_turns.wait_for_idle()
@@ -277,6 +284,12 @@ async def test_end_to_end_secondary_first_publishes_progressive_parent_snapshots
         ]
         assert osc.messages[1].target_indexes == (0, 1)
         assert osc.messages[1].target_languages == ("zh-CN", "ja")
+        assert requests.prepare("next turn", target_language="zh-CN").context == (
+            '- [self] "source text" => "translated-zh-CN"'
+        )
+        assert requests.prepare("next turn", target_language="ja").context == (
+            '- [self] "source text" => "translated-ja"'
+        )
         final_ui_events = []
         while not harness.ui_events.empty():
             final_ui_events.append(harness.ui_events.get_nowait())

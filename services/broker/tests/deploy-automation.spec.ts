@@ -52,6 +52,9 @@ describe('broker direct deploy automation', () => {
     const renderedConfig = readFileSync(outputPath, 'utf8');
     const config = JSON.parse(renderedConfig);
     expect(config.name).toBe('puripuly-heart-broker');
+    expect(config.compatibility_flags).toContain('webcrypto_modern_algorithms');
+    expect(config.placement).toEqual({ mode: 'smart' });
+    expect(config.triggers.crons).toEqual(['* * * * *']);
     expect(config.d1_databases).toEqual([
       { binding: 'BROKER_DB', database_name: 'puripuly-heart-broker', database_id: brokerDatabaseId },
       { binding: 'AGENT_USAGE_DB', database_name: 'puripuly-heart-agent-usage', database_id: agentUsageDatabaseId, migrations_dir: '../agent-relay/migrations' },
@@ -448,8 +451,10 @@ function dailyCapWorkflowScript(): string {
 }
 
 function createDailyCapScenario(overrides: Record<string, string | undefined>) {
-  const tempDir = createRepoTempDir();
-  mkdirSync(join(tempDir, 'scripts'));
+  const tempServices = join(createRepoTempDir(), 'services');
+  const tempDir = join(tempServices, 'broker');
+  mkdirSync(join(tempDir, 'scripts'), { recursive: true });
+  writeFileSync(join(tempServices, 'worker-deployment.mjs'), readFileSync(new URL('../../worker-deployment.mjs', import.meta.url)));
   writeFileSync(
     join(tempDir, 'scripts', 'render-production-wrangler-config.mjs'),
     readFileSync(renderWranglerConfigScript),

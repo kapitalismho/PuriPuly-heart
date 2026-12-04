@@ -3,7 +3,7 @@ import {
   signCanonicalIssueRequest,
   signCanonicalVerifyRequest,
   type DeviceKeyPair,
-} from './ed25519';
+} from './installation-proof';
 import type { TestBrokerEnv } from './sqlite-d1';
 import { issueChallenge, postIssue, postVerify } from './trial-api';
 import { vi } from 'vitest';
@@ -16,19 +16,12 @@ export interface MockOpenRouterManagementApiOptions {
   keyHash?: string;
 }
 
-export interface MockOpenRouterManagementApiHandle {
-  childKey: {
-    rawKey: string;
-    hash: string;
-  };
-  fetchMock: ReturnType<typeof vi.fn>;
-}
-
 export async function createPendingReleaseSession(options: {
   env: TestBrokerEnv;
   installationId: string;
   appVersion: string;
   hardwareHash: string;
+  keyPair?: DeviceKeyPair;
   verifySignedAt?: string;
 }): Promise<{
   keyPair: DeviceKeyPair;
@@ -36,7 +29,7 @@ export async function createPendingReleaseSession(options: {
   releaseTokenExpiresAt: string;
   hardwareHash: string;
 }> {
-  const keyPair = await createDeviceKeyPair();
+  const keyPair = options.keyPair ?? await createDeviceKeyPair();
   const challenge = await issueChallenge({
     env: options.env,
     installationId: options.installationId,
@@ -107,7 +100,7 @@ export async function activatePendingReleaseSession(options: {
 
 export function mockOpenRouterManagementApi(
   options: MockOpenRouterManagementApiOptions = {},
-): MockOpenRouterManagementApiHandle {
+) {
   managedChildKeySequence += 1;
   const sequence = managedChildKeySequence;
   const childKey = {

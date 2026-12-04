@@ -986,6 +986,29 @@ async fn actual_native_pipeline() {
         wait_export(&exports, "reopen").await.1["original_uploads"],
         1
     );
+    current.blocks.push(PhotoBlock {
+        block_id: 4,
+        bbox: [25.0, 35.0, 200.0, 80.0],
+        source: "Fresh source".into(),
+        translation: "Fresh result".into(),
+    });
+    send(
+        &mut socket,
+        json!({"type":"photo_snapshot","revision":15,"photo":current}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await["revision"], 15);
+    image_stage(&mut stage_receiver, "composed", Some(1)).await;
+    send(
+        &mut socket,
+        json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"retry-complete"}),
+    )
+    .await;
+    let (_, fresh_metadata) = wait_export(&exports, "retry-complete").await;
+    let fresh_blocks = fresh_metadata["blocks"].as_array().unwrap();
+    assert_eq!(fresh_blocks.len(), 1);
+    assert_eq!(fresh_blocks[0]["block_id"], 4);
+    assert_eq!(fresh_blocks[0]["kept"], false);
     send(&mut socket, json!({"type":"shutdown"})).await;
     assert_eq!(
         receive(&mut socket).await["type"],

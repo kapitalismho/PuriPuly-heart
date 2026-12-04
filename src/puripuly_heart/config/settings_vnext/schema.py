@@ -14,24 +14,26 @@ from puripuly_heart.config.audio_host_api import WINDOWS_WASAPI_COMPATIBILITY_HO
 from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.config.prompts import normalize_system_prompt_override
 from puripuly_heart.config.provider_values import (
+    CUSTOM_STT_REALTIME_LEGACY,
+    CUSTOM_STT_REALTIME_PROFILES,
     ELEVENLABS_SCRIBE_STT_MODEL,
     normalize_cloud_free_tier_providers,
     normalize_stt_provider,
 )
 from puripuly_heart.config.resolved import normalize_legacy_vad_onset_threshold
+from puripuly_heart.config.service_endpoints import DEFAULT_OPENROUTER_BROKER_BASE_URL
 from puripuly_heart.core.translation_policy import (
     FIXED_TRANSLATION_POLICY,
     TranslationRuntimePolicy,
 )
 
-VNEXT_SETTINGS_SCHEMA_VERSION: Final = 57
+VNEXT_SETTINGS_SCHEMA_VERSION: Final = 60
 OSC_DEFAULT_HOST: Final = "127.0.0.1"
 OSC_DEFAULT_SEND_PORT: Final = 9000
 OSC_DEFAULT_RECEIVE_PORT: Final = 9001
 OSC_CONNECTION_MODES: Final = ("automatic", "manual", "off")
 PHOTO_ROUTES: Final = ("managed", "chatgpt", "openai", "gemini")
 
-DEFAULT_OPENROUTER_BROKER_BASE_URL: Final = "https://puripuly-heart-broker.kapitalismho.workers.dev"
 DEFAULT_CUSTOM_VOCAB_TERMS: Final[Mapping[str, tuple[str, ...]]] = {}
 MANAGED_AUTH_CLAIM_SOURCE_DISCORD: Final = "discord"
 MANAGED_AUTH_CLAIM_SOURCE_QQ: Final = "qq"
@@ -392,6 +394,11 @@ class CustomSTTIntent:
     endpoint: str = ""
     model: str = ""
     extra: dict[str, object] = field(default_factory=dict)
+    realtime_profile: str = CUSTOM_STT_REALTIME_LEGACY
+
+    def __post_init__(self) -> None:
+        if self.realtime_profile not in CUSTOM_STT_REALTIME_PROFILES:
+            raise ValueError("Unsupported Custom Realtime profile")
 
 
 @dataclass(frozen=True, slots=True)
@@ -683,6 +690,7 @@ class OverlayIntent:
     target: str = "steamvr"
     show_translation: bool = True
     show_peer_original: bool = True
+    vr_compatibility_mode: bool = False
     calibration: OverlayCalibration = field(default_factory=OverlayCalibration)
     desktop_flet: DesktopFletOverlayIntent = field(default_factory=DesktopFletOverlayIntent)
 

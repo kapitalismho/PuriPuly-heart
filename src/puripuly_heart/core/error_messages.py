@@ -330,10 +330,17 @@ def _failure_report(
 ) -> UserErrorReport:
     preserved = _preserved_diagnostics(exc)
     if isinstance(preserved, ErrorDiagnostics):
-        if isinstance(exc, BaseException):
-            status = preserved.status_code or _status_code(exc)
+        provider_label = _diagnostic_provider(None, str(preserved.fields.get("provider", provider)))
+        if isinstance(exc, BaseException) and not (
+            surface == "stt" and provider_label == "rolling_free"
+        ):
+            status = preserved.status_code or provider_http_status(exc)
             category = (
-                _classify_failure(exc, status_code=status)
+                _classify_failure(
+                    exc,
+                    status_code=status,
+                    infer_payment_quota=_infer_payment_quota(surface, provider_label),
+                )
                 if preserved.category == DIAGNOSTIC_CATEGORY_UNKNOWN
                 else preserved.category
             )
@@ -354,7 +361,6 @@ def _failure_report(
                 },
             )
         preserved = sanitize_diagnostics(preserved)
-        provider_label = _diagnostic_provider(None, str(preserved.fields.get("provider", provider)))
         if preserved.status_code == 402 and provider_label == "openrouter":
             message_key = _openrouter_402_message_key(preserved.fields)
         if provider_label == "chatgpt" and isinstance(exc, BaseException):
@@ -448,8 +454,12 @@ def _failure_report(
                     shared_fields[key] = value
     else:
         provider_label = _diagnostic_provider(exc, provider)
-        status_code = _status_code(exc)
-        category = _classify_failure(exc, status_code=status_code)
+        status_code = provider_http_status(exc)
+        category = _classify_failure(
+            exc,
+            status_code=status_code,
+            infer_payment_quota=_infer_payment_quota(surface, provider_label),
+        )
         retry_after_ms = _retry_after_ms(exc)
         shared_fields = _openrouter_limit_fields(exc) if status_code == 402 else {}
         if status_code == 402 and provider_label == "openrouter":
@@ -549,10 +559,15 @@ def _openrouter_402_message_key(fields: Mapping[str, DiagnosticFieldValue]) -> s
     return "provider.openrouter.payment_required"
 
 
+def _infer_payment_quota(surface: str, provider: str) -> bool:
+    return surface != "stt" or provider not in {"deepgram", "gemini_transcribe", "rolling_free"}
+
+
 def _classify_failure(
     exc: BaseException | None,
     *,
     status_code: int | None,
+    infer_payment_quota: bool,
 ) -> DiagnosticCategory:
     explicit_categories = tuple(
         category
@@ -572,7 +587,9 @@ def _classify_failure(
     if status_code in (500, 502, 503, 504):
         return DIAGNOSTIC_CATEGORY_SERVICE_UNAVAILABLE
     if status_code == 402:
-        return DIAGNOSTIC_CATEGORY_QUOTA
+        if infer_payment_quota:
+            return DIAGNOSTIC_CATEGORY_QUOTA
+        return explicit_categories[0] if explicit_categories else DIAGNOSTIC_CATEGORY_UNKNOWN
     if status_code is not None and 400 <= status_code < 500:
         return DIAGNOSTIC_CATEGORY_INVALID_RESPONSE
 
@@ -598,7 +615,7 @@ def _diagnostic_provider(exc: BaseException | None, fallback: str) -> str:
     return str(fields.get("provider", "unknown"))
 
 
-def _status_code(exc: BaseException | None) -> int | None:
+def provider_http_status(exc: BaseException | None) -> int | None:
     for item in _exception_chain(exc):
         status = getattr(item, "status_code", None)
         if type(status) is int and 100 <= status <= 599:

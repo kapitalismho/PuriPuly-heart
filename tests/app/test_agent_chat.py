@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PrivateKey
 
 from puripuly_heart.app.adapters.agent_relay_auth import AgentRelayTokenOwner
 from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTransport
@@ -29,7 +29,7 @@ from puripuly_heart.app.services.agent_chat.context import (
     AgentActivity,
     collect_agent_context,
 )
-from puripuly_heart.app.services.agent_chat.modules import setting_values
+from puripuly_heart.app.services.agent_chat.modules import model_context, setting_values
 from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
 from puripuly_heart.app.services.application_control_events import ControlEvents
 from puripuly_heart.app.wiring.wiring_agent_chat import compose_agent_transport
@@ -125,6 +125,11 @@ class Records:
                     "remote_delivery": "unacknowledged",
                 },
             },
+            "photo.status": {
+                "enabled": True,
+                "route": "managed",
+                "availability": "allowance_unknown",
+            },
             "secrets.presence": {
                 "presence": {"openai_api_key": True, "custom_name": "PRIVATE-SECRET"}
             },
@@ -201,6 +206,7 @@ def answer(text="Translation is off in the current records. Turn it on in the ap
     }
 
 
+OVERVIEW_QUERIES = 11
 OUTPUT_READ_QUERIES = 7
 
 
@@ -368,6 +374,22 @@ async def test_context_allowlist_recent_priority_and_initial_supported_choices()
     assert translation["secret_presence"] == context["secret_presence"]
     with pytest.raises(ValueError, match="unsupported"):
         await collect_agent_context(records, activity=AgentActivity(), topic="raw_logs")
+
+
+@pytest.mark.asyncio
+async def test_photo_availability_refreshes_only_on_an_explicit_general_read():
+    records = Records()
+    await collect_agent_context(records, activity=AgentActivity())
+    general = await collect_agent_context(records, activity=AgentActivity(), topic="general")
+    assert [arguments for name, arguments in records.queries if name == "photo.status"] == [
+        {},
+        {"refresh": True},
+    ]
+    assert model_context(general, "general")["general"]["photo"] == {
+        "enabled": True,
+        "route": "managed",
+        "availability": "allowance_unknown",
+    }
 
 
 @pytest.mark.asyncio
@@ -733,7 +755,7 @@ async def test_interrupted_responses_never_execute_tools_or_retain_uncommitted_o
         result = await owner.send("Check output")
         assert result.status == "interrupted"
         assert "interrupted" in result.text
-        assert len(records.queries) == 10
+        assert len(records.queries) == OVERVIEW_QUERIES
         await owner.send("Continue")
         items = transport.requests[1]["input"]
         calls = [item for item in items if item.get("type") == "function_call"]
@@ -784,7 +806,7 @@ async def test_duplicate_call_id_does_not_execute_or_break_followup_pairing():
         result = await owner.send("Check output")
         assert result.status == "interrupted"
         assert len(result.tool_results) == 1
-        assert len(records.queries) == 10 + OUTPUT_READ_QUERIES
+        assert len(records.queries) == OVERVIEW_QUERIES + OUTPUT_READ_QUERIES
         await owner.send("Continue")
         items = transport.requests[-1]["input"]
         calls = [item["call_id"] for item in items if item.get("type") == "function_call"]
@@ -806,7 +828,7 @@ async def test_invalid_singleton_arguments_are_rejected_without_reading():
     try:
         result = await owner.send("Check output")
         assert result.status == "completed"
-        assert len(records.queries) == 10
+        assert len(records.queries) == OVERVIEW_QUERIES
         assert len(result.tool_results) == 1
         assert result.tool_results[0].result == {"status": "rejected", "code": "invalid_tool_call"}
     finally:
@@ -933,7 +955,7 @@ async def test_four_read_batches_share_the_ten_call_turn_budget():
     try:
         result = await owner.send("Read current app facts")
         assert result.status == "completed"
-        assert len(records.queries) == 10 + 10 * OUTPUT_READ_QUERIES
+        assert len(records.queries) == OVERVIEW_QUERIES + 10 * OUTPUT_READ_QUERIES
         assert [item.call_id for item in result.tool_results] == [call["call_id"] for call in calls]
         assert [request["allow_tools"] for request in transport.requests] == [
             True,
@@ -962,7 +984,7 @@ async def test_oversized_or_overbudget_batches_execute_no_members(prior_count, b
     try:
         result = await owner.send("Read current app facts")
         assert result.status == "interrupted"
-        assert len(records.queries) == 10 + prior_count * OUTPUT_READ_QUERIES
+        assert len(records.queries) == OVERVIEW_QUERIES + prior_count * OUTPUT_READ_QUERIES
         assert all(item.status == "rejected" for item in result.tool_results[-batch_size:])
         assert [item.result["code"] for item in result.tool_results[-batch_size:]] == [
             "tool_limit"
@@ -984,7 +1006,7 @@ async def test_invalid_batch_call_ids_never_execute_or_enter_followup_history(ba
         result = await owner.send("Check output")
         assert result.status == "interrupted"
         assert not result.tool_results
-        assert len(records.queries) == 10
+        assert len(records.queries) == OVERVIEW_QUERIES
         await owner.send("Continue")
         assert not [
             item
@@ -1008,7 +1030,7 @@ async def test_batch_cannot_reuse_a_prior_call_id_or_execute_its_valid_sibling()
     try:
         result = await owner.send("Check output")
         assert result.status == "interrupted"
-        assert len(records.queries) == 10 + OUTPUT_READ_QUERIES
+        assert len(records.queries) == OVERVIEW_QUERIES + OUTPUT_READ_QUERIES
         assert [item.call_id for item in result.tool_results] == ["prior"]
         await owner.send("Continue")
         items = transport.requests[-1]["input"]
@@ -1044,7 +1066,7 @@ async def test_one_active_turn_shutdown_rejects_late_response_and_drains():
     release.set()
     await owner.close()
     assert active.cancelled()
-    assert len(records.queries) == 10
+    assert len(records.queries) == OVERVIEW_QUERIES
     assert transport.closed
     assert not owner.snapshot.busy
     assert (await owner.send("Later")).status == "unavailable"
@@ -1080,7 +1102,6 @@ async def test_transport_rejects_insecure_routes_authenticates_and_sends_only_fi
     transport = AgentRelayTransport(
         "http://127.0.0.1:8788/v1/respond", Tokens(), allow_loopback_http=True
     )
-    await transport._client.aclose()
     seen = []
     response = answer()
 
@@ -1188,7 +1209,6 @@ async def test_composed_owner_read_only_turn_and_agent_chat_view(tmp_path, monke
             content="".join("data: " + event + "\n\n" for event in frames),
         )
 
-    await actual_transport._client.aclose()
     actual_transport._client = httpx.AsyncClient(transport=httpx.MockTransport(wire))
     actual_transport._token_owner._client = httpx.AsyncClient(transport=httpx.MockTransport(wire))
     try:
@@ -1235,7 +1255,7 @@ async def test_serial_context_tools_reject_eleventh_call_without_executing_it():
     try:
         result = await owner.send("Read current app facts")
         assert result.status == "interrupted"
-        assert len(records.queries) == 10 + 10 * OUTPUT_READ_QUERIES
+        assert len(records.queries) == OVERVIEW_QUERIES + 10 * OUTPUT_READ_QUERIES
         assert result.tool_results[-1].result["code"] == "tool_limit"
         assert [request["allow_tools"] for request in transport.requests] == [True] * 10 + [False]
     finally:
@@ -1282,20 +1302,23 @@ async def test_first_send_and_new_conversation_keep_known_keys_before_auth_conte
 
 @pytest.mark.asyncio
 async def test_token_owner_shares_signing_initialization_and_refreshes_only_in_memory():
-    key = Ed25519PrivateKey.generate()
+    key = MLDSA44PrivateKey.generate()
     bundle = ManagedIdentityBundle(
         installation_id="01961ad7-a7c1-7000-8000-0123456789ab",
-        device_public_key=encode_base64url(key.public_key().public_bytes_raw()),
+        device_public_key="ml-dsa-44:" + encode_base64url(key.public_key().public_bytes_raw()),
         _private_key=key,
     )
     entered, release = asyncio.Event(), asyncio.Event()
     nonces = []
     now = [0.0]
 
-    async def identity():
+    async def identity(_origin, _rotate):
         entered.set()
         await release.wait()
         return bundle
+
+    async def installation_id():
+        return bundle.installation_id
 
     def issue(request):
         body = json.loads(request.content)
@@ -1309,10 +1332,14 @@ async def test_token_owner_shares_signing_initialization_and_refreshes_only_in_m
             "signature",
         }
         assert request.url.path == "/v1/puri/token"
-        assert body["signature_alg"] == "ed25519"
+        assert body["signature_alg"] == "ml-dsa-44"
         assert len(decode_base64url(body["nonce"])) == 32
         canonical = "\n".join(
             [
+                "puripuly-heart:installation-proof:v2",
+                "ml-dsa-44",
+                "POST",
+                "/v1/puri/token",
                 "puripuly-heart:puri-token:v1",
                 "POST",
                 "/v1/puri/token",
@@ -1339,6 +1366,7 @@ async def test_token_owner_shares_signing_initialization_and_refreshes_only_in_m
     owner = AgentRelayTokenOwner(
         lambda: "https://broker.example",
         identity,
+        installation_id,
         app_version="synthetic-version",
         clock=lambda: now[0],
     )
@@ -1424,8 +1452,6 @@ async def test_composed_chat_and_managed_preflight_share_durable_identity(
     first_entered = threading.Event()
     second_entered = threading.Event()
     start_first = threading.Event()
-    first_private = threading.Event()
-    finish_first = threading.Event()
 
     class ObservedLock:
         def __init__(self):
@@ -1434,35 +1460,19 @@ async def test_composed_chat_and_managed_preflight_share_durable_identity(
         def __enter__(self):
             if not self.lock.acquire(blocking=False):
                 second_entered.set()
-                finish_first.set()
                 self.lock.acquire()
 
         def __exit__(self, *_args):
             self.lock.release()
 
     monkeypatch.setattr(managed_identity, "_identity_lock", ObservedLock())
-    replace_bundle = managed_identity._replace_managed_identity_bundle
-
-    def scheduled_replace(state, secrets):
-        if not first_entered.is_set():
-            first_entered.set()
-            assert start_first.wait(10)
-            return replace_bundle(state, secrets)
-        second_entered.set()
-        assert first_private.wait(10)
-        try:
-            return replace_bundle(state, secrets)
-        finally:
-            finish_first.set()
-
-    monkeypatch.setattr(managed_identity, "_replace_managed_identity_bundle", scheduled_replace)
     real_set = EncryptedFileSecretStore.set
 
     def scheduled_set(store, key, value):
+        if key == managed_identity.MANAGED_IDENTITY_ACTIVE_SEED_SECRET:
+            first_entered.set()
+            assert start_first.wait(10)
         real_set(store, key, value)
-        if key == managed_identity.MANAGED_DEVICE_PRIVATE_KEY_SECRET and not first_private.is_set():
-            first_private.set()
-            assert finish_first.wait(10)
 
     monkeypatch.setattr(EncryptedFileSecretStore, "set", scheduled_set)
     app = compose_headless_application(path)
@@ -1505,7 +1515,6 @@ async def test_composed_chat_and_managed_preflight_share_durable_identity(
         )
 
     transport = captured["transport"]
-    await transport._client.aclose()
     transport._client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
     transport._token_owner._client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
     try:
@@ -1550,6 +1559,8 @@ async def test_composed_chat_and_managed_preflight_share_durable_identity(
             assert managed_result.succeeded
         assert len(issued) == 1
         identity = issued[0]
+        assert identity["signature_alg"] == "ml-dsa-44"
+        assert identity["device_public_key"].startswith("ml-dsa-44:")
         if not cancel_preflight:
             assert managed_result.local_identity_revision == identity["installation_id"]
             assert managed_result.local_public_key == identity["device_public_key"]
@@ -1562,6 +1573,10 @@ async def test_composed_chat_and_managed_preflight_share_durable_identity(
         assert loaded.device_public_key == identity["device_public_key"]
         canonical = "\n".join(
             [
+                "puripuly-heart:installation-proof:v2",
+                "ml-dsa-44",
+                "POST",
+                "/v1/puri/token",
                 "puripuly-heart:puri-token:v1",
                 "POST",
                 "/v1/puri/token",
@@ -1586,7 +1601,6 @@ async def test_composed_chat_and_managed_preflight_share_durable_identity(
         )
     finally:
         start_first.set()
-        finish_first.set()
         await asyncio.gather(*tasks, return_exceptions=True)
         await app.stop()
     assert transport._token_owner._token is None

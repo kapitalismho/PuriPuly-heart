@@ -28,7 +28,13 @@ from puripuly_heart.core.chatgpt.oauth import (
     CHATGPT_PLAN_SCOPE,
     CHATGPT_TOKEN_URL,
 )
-from puripuly_heart.core.chatgpt.session import ChatGptSession
+from puripuly_heart.core.chatgpt.session import (
+    CHATGPT_ACCOUNT_SECRET,
+    CHATGPT_CLIENT_ID_SECRET,
+    CHATGPT_REFRESH_TOKEN_SECRET,
+    ChatGptSession,
+)
+from puripuly_heart.core.storage.secrets import InMemorySecretStore
 from puripuly_heart.core.vrchat_scene_service import VrchatSceneService
 from puripuly_heart.providers.llm.chatgpt_plan import ChatGptPlanLLMProvider
 from tests.app.test_chatgpt_account import _id_token, _jwk
@@ -82,6 +88,40 @@ async def test_luna_defaults_to_chatgpt_and_reports_required_sign_in(tmp_path, m
         assert after["in_progress"] is False
         assert after["sign_in_required"] is True
         assert "email" not in after
+
+        signed_in = InMemorySecretStore()
+        signed_in.set(CHATGPT_REFRESH_TOKEN_SECRET, "private-refresh")
+        signed_in.set(CHATGPT_CLIENT_ID_SECRET, "private-client")
+        signed_in.set(CHATGPT_ACCOUNT_SECRET, '{"email": "private-email@example.com"}')
+        signed_out = InMemorySecretStore()
+        session = app._provider.chatgpt.session
+        for query in ("auth.status", "accounts.status"):
+            with monkeypatch.context() as credentials:
+                states = iter((signed_in, signed_out))
+                credentials.setattr(session, "secret_store", states.__next__)
+                current = (await control.query(query, {}))["chatgpt"]
+                assert current["signed_in"] is True and current["sign_in_required"] is False
+                assert "private-" not in json.dumps(current)
+                next_status = (await control.query(query, {}))["chatgpt"]
+                assert next_status["signed_in"] is False and next_status["sign_in_required"] is True
+
+        def unreadable_store():
+            raise PermissionError(13, "private-read-failure")
+
+        with monkeypatch.context() as credentials:
+            credentials.setattr(session, "secret_store", unreadable_store)
+            for query, required in (("auth.status", True), ("accounts.status", None)):
+                status = (await control.query(query, {}))["chatgpt"]
+                assert status["signed_in"] is None and status["sign_in_required"] is required
+                assert status["diagnostics"]["code"] == "chatgpt_secret_read_failed"
+                history = await control.query(
+                    "diagnostics.history", {"diagnostic_id": status["diagnostic_id"]}
+                )
+                assert any(
+                    record["diagnostic_id"] == status["diagnostic_id"]
+                    for record in history["records"]
+                )
+                assert "private-" not in json.dumps((status, history))
     finally:
         await app.stop()
 
@@ -309,7 +349,7 @@ async def test_selecting_chatgpt_translation_switches_to_luna_on_chatgpt(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_signed_in_luna_startup_only_prepares_one_standby_socket(
+async def test_signed_in_luna_keeps_account_when_replacing_standby_socket(
     tmp_path, monkeypatch
 ) -> None:
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
@@ -374,6 +414,13 @@ async def test_signed_in_luna_startup_only_prepares_one_standby_socket(
         assert status["channels"]["peer"]["effective_active"] is False
         assert len(sockets) == 1
         assert sockets[0].close_code is None
+        assert requests == []
+
+        connected.clear()
+        await app.apply_providers(force_rebuild_llm=True, persist_settings=False)
+        await asyncio.wait_for(connected.wait(), timeout=1)
+        assert [socket.close_code for socket in sockets] == [1000, None]
+        assert (await app.control().query("auth.status", {}))["chatgpt"]["signed_in"] is True
         assert requests == []
     finally:
         await app.stop()

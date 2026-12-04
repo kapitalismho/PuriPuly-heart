@@ -9,18 +9,23 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 import flet as ft
+from puri_scroll import PuriListView
 
 from puripuly_heart.app.ports.ui_models import OptionItem
-from puripuly_heart.ui.flet_runtime import is_hover_active
-from puripuly_heart.ui.motion import PRESS, close_modal, press_event, show_modal
+from puripuly_heart.ui import motion
+from puripuly_heart.ui.flet_runtime import is_hover_active, update_control_if_mounted
 from puripuly_heart.ui.theme import (
-    COLOR_BACKGROUND,
+    COLOR_ACTIVE_CONTROL,
     COLOR_NEUTRAL_DARK,
+    COLOR_ON_ACTIVE_CONTROL,
     COLOR_ON_BACKGROUND,
     COLOR_PRIMARY,
     COLOR_SECONDARY,
     COLOR_SURFACE,
+    COLOR_WINDOW_BACKGROUND,
 )
+
+_SELECTION_POP = ft.Animation(220, ft.AnimationCurve.EASE_OUT_BACK)
 
 
 class SettingsModal:
@@ -69,12 +74,15 @@ class SettingsModal:
         self._multi_select = multi_select
         self._on_selection_change = on_selection_change
         self._dialog: ft.AlertDialog | None = None
-        self._option_list: ft.ListView | ft.Row | None = None
-        self._section_lists: list[tuple[ft.ListView, list[str]]] | None = None
+        self._option_list: PuriListView | ft.Row | None = None
+        self._section_lists: list[tuple[PuriListView, list[str]]] | None = None
         self._current: str = ""
         self._selected: set[str] = set()
         self._loading_section: str = ""
         self._partition_left_sections = left_column_sections
+        self._motion = motion.MotionScope()
+        self._multi_cards: dict[str, ft.Container] = {}
+        self._hovered_card: ft.Container | None = None
 
     def open(self, current: str | Sequence[str] = "", *, loading_section: str = "") -> None:
         """Open the settings selection dialog.
@@ -84,6 +92,7 @@ class SettingsModal:
             loading_section: Section label to show as loading placeholder.
                 When set, a spinner is shown for that section instead of options.
         """
+        self._reset_option_motion()
         if isinstance(current, str):
             self._current = current
             self._selected = {current} if current else set()
@@ -125,9 +134,10 @@ class SettingsModal:
             content=modal_content,
             content_padding=0,
             bgcolor=ft.Colors.TRANSPARENT,
+            on_dismiss=self._handle_dismiss,
         )
 
-        show_modal(self._page, self._dialog)
+        motion.show_modal(self._page, self._dialog)
 
     def replace_options(self, options: Sequence[OptionItem]) -> None:
         """Replace the option list after the modal is open.
@@ -135,6 +145,7 @@ class SettingsModal:
         Args:
             options: New list of OptionItem objects.
         """
+        self._reset_option_motion()
         self._options = options
         self._loading_section = ""
         if self._section_lists is not None:
@@ -174,9 +185,9 @@ class SettingsModal:
             return self._build_two_column_list(current, sections)
         return self._build_single_column_list(current)
 
-    def _build_single_column_list(self, current: str) -> ft.ListView:
+    def _build_single_column_list(self, current: str) -> PuriListView:
         items = self._build_option_items(current)
-        self._option_list = ft.ListView(
+        self._option_list = PuriListView(
             controls=items,
             expand=True,
             spacing=12,
@@ -189,7 +200,7 @@ class SettingsModal:
         columns: list[ft.Control] = []
         self._section_lists = []
         for assigned_sections in self._partition_sections(sections, 2):
-            list_view = ft.ListView(
+            list_view = PuriListView(
                 controls=self._build_column_items(current, assigned_sections),
                 expand=True,
                 spacing=12,
@@ -277,15 +288,17 @@ class SettingsModal:
         ) and not option.disabled
 
         if option.disabled:
-            bg_color = COLOR_BACKGROUND
+            bg_color = COLOR_WINDOW_BACKGROUND
             text_color = ft.Colors.with_opacity(0.35, COLOR_NEUTRAL_DARK)
             desc_color = ft.Colors.with_opacity(0.35, COLOR_NEUTRAL_DARK)
             border = None
         else:
-            bg_color = COLOR_PRIMARY if is_selected else COLOR_BACKGROUND
-            text_color = ft.Colors.WHITE if is_selected else COLOR_ON_BACKGROUND
+            bg_color = COLOR_ACTIVE_CONTROL if is_selected else COLOR_WINDOW_BACKGROUND
+            text_color = COLOR_ON_ACTIVE_CONTROL if is_selected else COLOR_ON_BACKGROUND
             desc_color = (
-                ft.Colors.with_opacity(0.8, ft.Colors.WHITE) if is_selected else COLOR_NEUTRAL_DARK
+                ft.Colors.with_opacity(0.8, COLOR_ON_ACTIVE_CONTROL)
+                if is_selected
+                else COLOR_NEUTRAL_DARK
             )
             border = None
 
@@ -318,7 +331,7 @@ class SettingsModal:
                 text_align=ft.TextAlign.CENTER,
             )
 
-        return ft.Container(
+        card = ft.Container(
             content=content,
             bgcolor=bg_color,
             border_radius=16,
@@ -327,12 +340,15 @@ class SettingsModal:
             alignment=ft.Alignment.CENTER,
             on_click=None if option.disabled else lambda e, val=option.value: self._select(val),
             on_hover=None if option.disabled else self._on_item_hover,
-            on_tap_down=None if option.disabled else press_event,
+            on_tap_down=None if option.disabled else self._on_item_tap_down,
             animate=ft.Animation(150, ft.AnimationCurve.EASE_OUT),
-            animate_scale=PRESS,
+            animate_scale=motion.PRESS,
             scale=1.0,
             height=110,
         )
+        if self._multi_select and not option.disabled:
+            self._multi_cards[option.value] = card
+        return card
 
     def _build_loading_placeholder(self) -> ft.Control:
         """Build a loading placeholder with a spinner."""
@@ -345,7 +361,7 @@ class SettingsModal:
                 ],
                 alignment=ft.MainAxisAlignment.CENTER,
             ),
-            bgcolor=COLOR_BACKGROUND,
+            bgcolor=COLOR_WINDOW_BACKGROUND,
             border_radius=16,
             padding=ft.Padding.all(24),
             height=110,
@@ -369,56 +385,51 @@ class SettingsModal:
             padding=ft.Padding.symmetric(horizontal=4),
         )
 
-    def _on_item_hover(self, e: ft.ControlEvent) -> None:
-        """Handle hover effect on option cards."""
-        container = e.control
-        content = container.content
+    def _on_item_tap_down(self, event: ft.ControlEvent) -> None:
+        motion.press(event.control, scope=self._motion)
 
-        is_hovering = is_hover_active(e)
+    def _on_item_hover(self, event: ft.ControlEvent) -> None:
+        card = event.control
+        if is_hover_active(event):
+            self._hovered_card = card
+        elif self._hovered_card is card:
+            self._hovered_card = None
+        if card.bgcolor != COLOR_ACTIVE_CONTROL:
+            self._paint_option_card(card, selected=False)
+            update_control_if_mounted(card)
 
-        # Get text control (could be Text or Column with Text)
+    def _paint_option_card(self, card: ft.Container, *, selected: bool) -> None:
+        hovered = self._hovered_card is card
+        text_color = (
+            COLOR_ON_ACTIVE_CONTROL
+            if selected
+            else (COLOR_PRIMARY if hovered else COLOR_ON_BACKGROUND)
+        )
+        card.bgcolor = COLOR_ACTIVE_CONTROL if selected else COLOR_WINDOW_BACKGROUND
+        content = card.content
         if isinstance(content, ft.Text):
-            text_control = content
-            desc_control = None
-        elif isinstance(content, ft.Column) and content.controls:
-            text_control = content.controls[0]
-            desc_control = content.controls[1] if len(content.controls) > 1 else None
+            content.color = text_color
         else:
-            return
-
-        # If text is white, it's selected. Don't hover.
-        is_selected = text_control.color == ft.Colors.WHITE
-
-        if not is_selected:
-            if is_hovering:
-                text_control.color = COLOR_PRIMARY
-                if desc_control:
-                    desc_control.color = COLOR_PRIMARY
-            else:
-                text_control.color = COLOR_ON_BACKGROUND
-                if desc_control:
-                    desc_control.color = COLOR_NEUTRAL_DARK
-
-            container.update()
+            title, detail = content.controls
+            title.color = text_color
+            detail.color = (
+                ft.Colors.with_opacity(0.8, COLOR_ON_ACTIVE_CONTROL)
+                if selected
+                else COLOR_PRIMARY if hovered else COLOR_NEUTRAL_DARK
+            )
 
     def _selected_values(self) -> tuple[str, ...]:
         return tuple(option.value for option in self._options if option.value in self._selected)
 
-    def _refresh_option_cards(self) -> None:
-        if self._section_lists is not None:
-            for list_view, assigned_sections in self._section_lists:
-                list_view.controls = self._build_column_items(self._current, assigned_sections)
-                try:
-                    list_view.update()
-                except Exception:
-                    pass
-            return
-        if self._option_list is not None and hasattr(self._option_list, "controls"):
-            self._option_list.controls = self._build_option_items(self._current)
-            try:
-                self._option_list.update()
-            except Exception:
-                pass
+    def _reset_option_motion(self) -> None:
+        self._motion.reset(update=False)
+        self._hovered_card = None
+        self._multi_cards.clear()
+
+    def _handle_dismiss(self, event: ft.ControlEvent) -> None:
+        if event.control is self._dialog:
+            self._reset_option_motion()
+            self._dialog = None
 
     def _select(self, value: str) -> None:
         """Handle option selection."""
@@ -429,10 +440,18 @@ class SettingsModal:
                 self._selected.remove(value)
             else:
                 self._selected.add(value)
-            self._refresh_option_cards()
+            card = self._multi_cards.get(value)
+            if card is not None:
+                self._paint_option_card(card, selected=value in self._selected)
+                motion.pop(
+                    card, start=0.96, peak=1.02, animation=_SELECTION_POP, scope=self._motion
+                )
+                if not motion.is_animating(card):
+                    update_control_if_mounted(card)
             if self._on_selection_change is not None:
                 self._on_selection_change(self._selected_values())
             return
         if self._dialog:
-            close_modal(self._page, self._dialog)
+            self._reset_option_motion()
+            motion.close_modal(self._page, self._dialog)
         self._on_select(value)

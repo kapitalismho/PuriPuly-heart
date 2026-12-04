@@ -1206,7 +1206,9 @@ async def composed_osc_agent(tmp_path, monkeypatch, request):
             stt=replace(settings.intent.stt, provider="deepgram"),
             peer_stt=replace(settings.intent.peer_stt, provider="deepgram"),
             translation=replace(
-                settings.intent.translation, model="deepseek_v4_flash", connection="official_byok"
+                settings.intent.translation,
+                model="deepseek_v4_flash_41",
+                connection="official_byok",
             ),
         ),
     )
@@ -2509,7 +2511,7 @@ async def test_native_accounts_query_reads_existing_usage_without_refresh_or_acc
         chatgpt_account_snapshot=lambda: ChatGptAccountSnapshot(
             signed_in=True, email="PRIVATE-EMAIL", in_progress=False
         ),
-        chatgpt_sign_in_required=lambda: False,
+        chatgpt_sign_in_required=lambda *, snapshot: False,
     )
     owner = ApplicationControlOwner.__new__(ApplicationControlOwner)
     owner.application = application
@@ -2589,7 +2591,7 @@ async def test_effective_credentials_include_runtime_environment_and_legacy_sour
 async def test_native_account_unknown_credentials_are_not_signed_out(signed_in):
     application = SimpleNamespace(
         chatgpt_account_snapshot=lambda: ChatGptAccountSnapshot(signed_in=signed_in),
-        chatgpt_sign_in_required=lambda: True,
+        chatgpt_sign_in_required=lambda *, snapshot: True,
     )
     owner = ApplicationControlOwner.__new__(ApplicationControlOwner)
     owner.application = application

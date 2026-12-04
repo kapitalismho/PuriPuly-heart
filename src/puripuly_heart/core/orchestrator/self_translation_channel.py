@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -88,6 +89,19 @@ from puripuly_heart.domain.models import Transcript, Translation
 from puripuly_heart.domain.recognition import RecognitionTextOrigin
 
 _PROMO_INTERVAL_SEC = 300.0
+_UNSPACED_SCRIPT_NAME_PREFIXES = (
+    "BOPOMOFO ",
+    "CJK ",
+    "HALFWIDTH KATAKANA ",
+    "HIRAGANA ",
+    "IDEOGRAPHIC ",
+    "KATAKANA ",
+    "THAI ",
+)
+
+
+def _is_unspaced_script_char(char: str) -> bool:
+    return bool(char) and unicodedata.name(char, "").startswith(_UNSPACED_SCRIPT_NAME_PREFIXES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +182,7 @@ class SelfTranslationChannelOwner:
         self._task_scope = LifecycleScope("SelfTranslationChannelOwner")
         self.translation_turns.on_draft_updated = self._on_draft_updated
         self.translation_turns.prepare_draft_child = self._prepare_draft_child
+        self.translation_turns.on_draft_translation_ready = self._remember_draft_translation
 
     @property
     def merge_buffer(self) -> _MergeBuffer | None:
@@ -799,6 +814,9 @@ class SelfTranslationChannelOwner:
                     source_language=prepared.source_language,
                     target_language=child.target_language,
                     origin="self",
+                    utterance_id=child.parent_utterance_id,
+                    revision=child.source_revision,
+                    generation=child.turn_generation,
                 )
             return
         if not self.output_projection.admit_self_turn(children):
@@ -840,16 +858,9 @@ class SelfTranslationChannelOwner:
                     prepared, provider_generation=self.translation_requests.provider_generation
                 )
         if child.precomputed_translation is not None:
-            if prepared is None:
-                self.translation_requests.remember_context(
-                    child.transcript.text,
-                    self.clock.now(),
-                    channel="self",
-                    config_snapshot=child.config_snapshot,
-                    source_language=child.precomputed_translation.source_language,
-                    target_language=target_language,
-                    origin=child.turn_kind,
-                )
+            self.translation_requests.remember_precomputed(
+                request, child.precomputed_translation, prepared=prepared
+            )
             return TranslationTurnProcessResult(
                 "translated",
                 TranslationOutputSubmission(
@@ -1175,6 +1186,13 @@ class SelfTranslationChannelOwner:
             terminal_failure=child.precomputed_failure,
             operation_id=child.operation_id,
             request_id=child.request_id,
+            source_revision=child.source_revision,
+            source_index=(
+                child.transcript.source_text_range[0]
+                if child.transcript.source_text_range is not None
+                else 0
+            ),
+            draft=child.draft,
         )
 
     def _send_stt_connected_notification(self) -> None:
@@ -1325,6 +1343,21 @@ class SelfTranslationChannelOwner:
             return False
         left_ch = left[-1]
         right_ch = right[0]
+        if left_ch in ".,!?;:":
+            if right_ch.isalpha():
+                return not _is_unspaced_script_char(right_ch)
+            if not right_ch.isdigit() or _is_unspaced_script_char(right_ch):
+                return False
+            previous = left[-2] if len(left) > 1 else ""
+            if left_ch == "." and previous.isdecimal() and right_ch.isdecimal():
+                return False
+            if right_ch.isascii() or "０" <= right_ch <= "９":
+                following = next((char for char in right if not char.isdigit()), "")
+                return not any(
+                    char.isalpha() and _is_unspaced_script_char(char)
+                    for char in (previous, following)
+                )
+            return True
         if ord(left_ch) < 128 and ord(right_ch) < 128:
             return left_ch.isalnum() and right_ch.isalnum()
         return (" " in left or " " in right) and left_ch.isalnum() and right_ch.isalnum()
@@ -1720,6 +1753,25 @@ class SelfTranslationChannelOwner:
             child,
             prepared_request=replace(prepared, provider_generation=child.provider_generation),
             preparation_failure=None,
+        )
+
+    def _remember_draft_translation(
+        self, child: TranslationTurnChild, translation: Translation
+    ) -> None:
+        if (
+            translation.utterance_id != child.utterance_id
+            or translation.channel != "self"
+            or translation.target_language != child.target_language
+            or translation.source_text != child.transcript.text
+        ):
+            return
+        self.runtime.remember_translation(
+            utterance_id=child.parent_utterance_id,
+            revision=child.source_revision,
+            generation=child.turn_generation,
+            target_language=child.target_language,
+            text=translation.text,
+            source_text=child.transcript.text,
         )
 
     async def _evaluate_speculative_next_action(self, buffer: _MergeBuffer) -> None:

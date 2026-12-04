@@ -1,6 +1,6 @@
 [package]
 name = "puripuly-heart-overlay"
-version = "2.11.3"
+version = "2.13.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 build = "build.rs"
@@ -14,9 +14,10 @@ name = "PuriPulyHeartOverlay"
 path = "src/main.rs"
 
 [dependencies]
+crossbeam-channel = "0.5.15"
 futures-util = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-28"] }
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

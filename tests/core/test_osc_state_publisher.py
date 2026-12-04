@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import pytest
 
+from puripuly_heart.app.ports.osc_control import OSC_PARAMETER_DEFINITIONS
 from puripuly_heart.app.services.osc.state_publisher import (
     OscCanonicalState,
     OscStatePublisher,
@@ -51,6 +52,28 @@ def test_state_publisher_sends_full_snapshot_then_only_deltas() -> None:
     assert {item.parameter for item in changed} == {"PuriPuly_Trans", "PuriPuly_MuteSync"}
 
 
+@pytest.mark.parametrize(
+    ("state_field", "parameter"),
+    [
+        ("self_capture", "PuriPuly_Talk"),
+        ("peer_capture", "PuriPuly_Listen"),
+        ("translation", "PuriPuly_Trans"),
+        ("captions", "PuriPuly_Captions"),
+        ("peer_source_auto", "PuriPuly_PeerAuto"),
+        ("mute_sync", "PuriPuly_MuteSync"),
+        ("chatbox_source", "PuriPuly_ChatboxSource"),
+    ],
+)
+def test_state_projection_preserves_abi_order_and_boolean_fields(
+    state_field: str, parameter: str
+) -> None:
+    state = replace(OscCanonicalState(), **{state_field: True})
+    values = OscStatePublisher.values_for_state(state)
+
+    assert tuple(values) == tuple(OSC_PARAMETER_DEFINITIONS)
+    assert [name for name, value in values.items() if value is True] == [parameter]
+
+
 def test_state_publisher_full_snapshot_republishes_after_discovery() -> None:
     sender = FakeSender()
     publisher = OscStatePublisher(sender)
@@ -71,7 +94,7 @@ def test_state_publisher_full_snapshot_republishes_after_discovery() -> None:
         (TranslationModel.CUSTOM_HTTP, TranslationConnection.CUSTOM_HTTP, 9),
         (TranslationModel.MANAGED_GEMMA, TranslationConnection.CPU, 10),
         (TranslationModel.MANAGED_GEMMA, TranslationConnection.GPU, 11),
-        (TranslationModel.DEEPSEEK_V4_FLASH, TranslationConnection.OPENROUTER, 3),
+        (TranslationModel.DEEPSEEK_V4_FLASH_41, TranslationConnection.OPENROUTER, 13),
         (TranslationModel.DEEPSEEK_V4_FLASH_41, TranslationConnection.OFFICIAL_BYOK, 13),
     ],
 )

@@ -1,3 +1,4 @@
+import { createServicePage } from '../../service-page';
 import { authenticate, hasTokenSecret } from './auth';
 import { contracts, contractFor, supportedProtocols } from './contracts';
 import { classifierInstructions, outOfScopeInstructions, socialInstructions, workInstructions } from './instructions';
@@ -16,27 +17,39 @@ type Env = UsageEnv & SupportEnv & PhotoEnv & {
   AGENT_SERVICE_ENABLED?: string;
 };
 
+const rootPage = createServicePage(
+  'Agent Relay',
+  'Agent Relay sends requests from the Puri assistant to its model provider and streams replies back to the app. It also handles photo translation requests and support reports that users choose to send.',
+);
+
 const developerMessage = (text: string, breakpoint: Record<string, string> = { mode: 'explicit' }) => ({
   role: 'developer',
   content: [{ type: 'input_text', text, prompt_cache_breakpoint: breakpoint }],
 });
 const prepared = new Map([...contracts].map(([protocol, contract]) => {
-  const work = new Map<number, ReturnType<typeof developerMessage>>();
+  const work = new Map<number, string>();
+  const workOptions = JSON.stringify({
+    tools: contract.tools,
+    reasoning: { effort: 'high' },
+    prompt_cache_options: { mode: 'implicit', ttl: '30m' },
+  }).slice(1, -1);
   return [protocol, {
-    classifierDeveloperMessage: developerMessage(classifierInstructions(contract)),
-    questions: classifierQuestions(contract),
-    workDeveloperMessage(photoAllowance: number) {
-      let message = work.get(photoAllowance);
-      if (!message) {
-        message = developerMessage(workInstructions(contract, photoAllowance), { mode: 'explicit', ttl: '12h' });
-        work.set(photoAllowance, message);
+    classifierPrefix: JSON.stringify({
+      model: 'gpt-6-luna',
+      input: [developerMessage(classifierInstructions(contract))],
+    }).slice(0, -2),
+    classifierSuffix: JSON.stringify({
+      questions: classifierQuestions(contract),
+      prompt_cache_options: { mode: 'explicit', ttl: '30m' },
+    }).slice(1),
+    workRequestPrefix(photoAllowance: number) {
+      let prefix = work.get(photoAllowance);
+      if (prefix === undefined) {
+        const message = developerMessage(workInstructions(contract, photoAllowance), { mode: 'explicit', ttl: '12h' });
+        prefix = `,${workOptions},"input":[${JSON.stringify(message)}`;
+        work.set(photoAllowance, prefix);
       }
-      return message;
-    },
-    workOptions: {
-      tools: contract.tools,
-      reasoning: { effort: 'high' },
-      prompt_cache_options: { mode: 'implicit', ttl: '30m' },
+      return prefix;
     },
   }];
 }));
@@ -70,6 +83,8 @@ function capabilityError(body: unknown, status: number): boolean {
 export default {
   async fetch(request: Request, env: Env, context?: Pick<ExecutionContext, 'waitUntil'>): Promise<Response> {
     const url = new URL(request.url);
+    const page = rootPage(url, request.method);
+    if (page) return page;
     const classification = url.pathname === '/v1/classify';
     const support = url.pathname === '/v1/support';
     const photo = url.pathname === '/v1/photo';
@@ -133,24 +148,32 @@ export default {
     const social = !classification && responseBody.route === 'social';
     const outOfScope = !classification && responseBody.route === 'out_of_scope';
     const noTools = social || outOfScope;
-    const upstreamBody = classification ? {
-      model: 'gpt-6-luna',
-      input: [contract.classifierDeveloperMessage, ...input],
-      safety_identifier: installation,
-      questions: contract.questions,
-      prompt_cache_options: { mode: 'explicit', ttl: '30m' },
-    } : {
-      model: accounting.model,
-      safety_identifier: installation,
-      ...(outOfScope ? outOfScopeOptions : social ? socialOptions : contract.workOptions),
-      input: noTools ? input : [contract.workDeveloperMessage(photoAllowance(env)), ...input],
-      store: false,
-      stream: true,
-      parallel_tool_calls: !noTools,
-      tool_choice: responseBody.allow_tools && !noTools && !accounting.finalAdmission ? 'auto' : 'none',
-      max_output_tokens: 25000,
-      include: ['reasoning.encrypted_content'],
-    };
+    let serializeBody: () => string;
+    if (classification) {
+      serializeBody = () => `${contract.classifierPrefix},${JSON.stringify(input[0])}],"safety_identifier":${JSON.stringify(installation)},${contract.classifierSuffix}`;
+    } else {
+      const identity = { model: accounting.model, safety_identifier: installation };
+      const responseOptions = {
+        store: false,
+        stream: true,
+        parallel_tool_calls: !noTools,
+        tool_choice: responseBody.allow_tools && !noTools && !accounting.finalAdmission ? 'auto' : 'none',
+        max_output_tokens: 25000,
+        include: ['reasoning.encrypted_content'],
+      };
+      if (noTools) {
+        const options = outOfScope ? outOfScopeOptions : socialOptions;
+        serializeBody = () => JSON.stringify({ ...identity, ...options, input, ...responseOptions });
+      } else {
+        const prefix = contract.workRequestPrefix(photoAllowance(env));
+        serializeBody = () => {
+          const head = JSON.stringify(identity).slice(0, -1);
+          const history = JSON.stringify(input).slice(1);
+          const tail = JSON.stringify(responseOptions).slice(1);
+          return `${head}${prefix}${input.length ? ',' : ''}${history},${tail}`;
+        };
+      }
+    }
     let text = '';
     let result: unknown;
     let upstream: Response | undefined;
@@ -163,7 +186,7 @@ export default {
           authorization: `Bearer ${env.OPENAI_API_KEY}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify(upstreamBody),
+        body: serializeBody(),
         signal: abort.signal,
       }));
       if (!classification && upstream.ok) {

@@ -356,18 +356,28 @@ async def test_self_initial_exhaustion_is_three_attempts_and_no_peer_cooldown(fa
 
 
 @pytest.mark.asyncio
-async def test_self_later_successor_failure_keeps_nonrecovery_policy_without_new_short_retries():
+@pytest.mark.parametrize("expired", [False, True])
+async def test_self_later_successor_failure_keeps_nonrecovery_policy_without_new_short_retries(
+    expired,
+):
     first = ScriptedSocket()
     unused = ScriptedSocket()
-    transport = FaultTransport([first, TimeoutError(), unused])
+    transport = FaultTransport([first, TimeoutError(), unused] if expired else [first, unused])
     async with self_capture_pipeline(transport) as env:
         await spoken_turn(env)
         await wait_until(lambda: finish_sent(first))
         await finish(first, "Self admitted initial.")
         await require_final_source(env, "Self admitted initial.")
+        pcm = [frame for frame in first.sent if isinstance(frame, bytes)]
+        if expired:
+            await env.factory.clock.advance_to(55)
+        else:
+            first.auto_ready = False
         await spoken_turn(env, 0.2)
         await wait_until(lambda: not env.owner.snapshot.desired_active)
-        assert transport.attempts == 2
+        assert transport.attempts == (2 if expired else 1)
+        assert len(first.task_ids) == (1 if expired else 2)
+        assert [frame for frame in first.sent if isinstance(frame, bytes)] == pcm
         assert env.factory.delays == []
         assert transport.outcomes == [unused]
         assert terminals(env)[-1].channel_availability is not STTChannelAvailability.RECOVERING

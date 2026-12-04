@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -18,6 +19,7 @@ import pytest
 
 from puripuly_heart.config.settings_vnext.schema import VNEXT_SETTINGS_SCHEMA_VERSION
 from puripuly_heart.core.local_asr.local_stt_assets import (
+    GIGAAM_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
     LocalSTTAssetSource,
     load_local_stt_asset_manifest,
@@ -286,7 +288,7 @@ def test_compiled_identity_and_current_schema_telemetry_reader(tmp_path, compile
             assert observed["path"].replace("\\", "/") == asset.relative_path
             assert observed["size_bytes"] == asset.size_bytes
             assert observed["primary"].startswith("https://huggingface.co/")
-            assert observed["mirror"].startswith("https://hf-mirror.net/")
+            assert observed["mirror"].startswith("https://hf-mirror.com/")
     first = REQUIRED_CPU_LOCAL_STT_MODEL_IDS[0]
     packaged_manifest = probe["package"] / f"app/puripuly_heart/data/models/{first}.manifest.json"
     packaged_manifest.write_bytes(packaged_manifest.read_bytes() + b"\n")
@@ -475,17 +477,41 @@ $logText = Get-Content -LiteralPath $LogPath -Raw
 
 @WINDOWS
 @pytest.mark.parametrize("language", ["english", "chinesesimplified"])
-def test_real_setup_downloads_promotes_and_preserves_valid_install_on_size_failure(
+def test_real_setup_downloads_pinned_assets_and_preserves_valid_install_on_failure(
     tmp_path, compiler, language
 ):
     source = tmp_path / "sources"
     with _sources(source) as (url, state):
         manifests = _synthetic_manifests(source, url)
         probe = _compile(tmp_path / "setup", compiler, manifests, language)
-        state["primary"] = "missing"
+        root = probe["profile"] / "models"
+        if language == "chinesesimplified":
+            old_id = "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu"
+            retired = root / old_id
+            retired.mkdir(parents=True)
+            (retired / "installed-manifest.json").write_text(
+                json.dumps(
+                    {
+                        "manifest_version": 1,
+                        "model_id": old_id,
+                        "engine": "transcribe.cpp-cpu",
+                        "install_dirname": old_id,
+                        "selected_source": "huggingface",
+                        "selected_revision": "59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (retired / "gigaam-v3-e2e-ctc-Q8_0.gguf").write_bytes(b"installed v3 model")
+            state["primary"] = state["mirror"] = "corrupt"
+            assert _run(probe, "/provision=1")["success"] is False
+            assert not (root / GIGAAM_MODEL_ID).exists()
+            assert not list(root.glob("*.staging-*"))
+            state["requests"].clear()
+            state["mirror"] = "good"
+        state["primary"] = "corrupt" if language == "english" else "missing"
         first = _run(probe, "/provision=1")
         assert first["success"] is True
-        root = probe["profile"] / "models"
         by_id = {manifest.model_id: manifest for manifest in manifests}
         ready = inspect_required_cpu_model_installs(root, manifests=by_id)
         assert ready.cpu_auto_available
@@ -513,14 +539,20 @@ def test_real_setup_downloads_promotes_and_preserves_valid_install_on_size_failu
         assert not list(root.glob("*.backup"))
         assert not list(root.glob("*.staging-*"))
         state["primary"] = state["mirror"] = "corrupt"
-        assert _run(probe, "/provision=1", "/TASKS=redownloadasr")["success"] is True
-        for manifest in manifests:
-            for asset in manifest.files:
-                installed = root / manifest.install_dirname / asset.relative_path
-                assert installed.read_bytes() == b"x" * asset.size_bytes
+        assert _run(probe, "/provision=1", "/TASKS=redownloadasr")["success"] is False
+        assert all(path.read_bytes() == payload for path, payload in originals.items())
         before_reuse = len(state["requests"])
         assert _run(probe, "/provision=1")["success"] is True
         assert len(state["requests"]) == before_reuse
+        gigaam = by_id[GIGAAM_MODEL_ID]
+        asset = root / gigaam.install_dirname / gigaam.files[0].relative_path
+        asset.write_bytes(b"x" * gigaam.files[0].size_bytes)
+        state["primary"] = state["mirror"] = "good"
+        assert _run(probe, "/provision=1", "/TASKS=redownloadasr")["success"] is True
+        assert asset.read_bytes() == originals[asset]
+        assert inspect_required_cpu_model_installs(root, manifests=by_id).cpu_auto_available
+        assert not list(root.glob("*.backup"))
+        assert not list(root.glob("*.staging-*"))
 
 
 @WINDOWS
@@ -562,6 +594,225 @@ def test_real_setup_replacement_preserves_unknown_files_inside_known_model_direc
         assert replaced["success"] is False
         assert all(path.read_bytes() == data for path, data in before.items())
         assert sentinel.read_bytes() == b"unknown-neighbor"
+
+
+@WINDOWS
+@pytest.mark.parametrize("bad_receipt", [None, b"{incomplete"], ids=["missing", "damaged"])
+def test_real_setup_repairs_gigaam_only_with_an_identity_proof(tmp_path, compiler, bad_receipt):
+    with _sources(tmp_path / "sources") as (url, _):
+        manifests = _synthetic_manifests(tmp_path / "sources", url)
+        manifest = next(m for m in manifests if m.model_id == GIGAAM_MODEL_ID)
+        probe = _compile(tmp_path / "setup", compiler, manifests)
+        assert _run(probe, "/provision=1")["success"] is True
+        root = probe["profile"] / "models"
+        model = root / manifest.install_dirname
+        receipt = model / manifest.installed_manifest_filename
+        weight = model / manifest.files[0].relative_path
+        pinned = weight.read_bytes()
+        if bad_receipt is None:
+            receipt.unlink()
+        else:
+            receipt.write_bytes(bad_receipt)
+
+        damaged = b"x" * len(pinned)
+        weight.write_bytes(damaged)
+        assert _run(probe, "/provision=1")["success"] is False
+        assert weight.read_bytes() == damaged
+        if bad_receipt is None:
+            assert not receipt.exists()
+        else:
+            assert receipt.read_bytes() == bad_receipt
+        assert not list(root.glob("*.backup"))
+        assert not list(root.glob("*.staging-*"))
+
+        weight.write_bytes(pinned)
+        assert _run(probe, "/provision=1")["success"] is True
+        assert weight.read_bytes() == pinned
+        assert validate_local_stt_install(model, manifest=manifest).selected_source == "huggingface"
+        assert not list(root.glob("*.backup"))
+        assert not list(root.glob("*.staging-*"))
+
+
+@WINDOWS
+@pytest.mark.parametrize("intrusion", ["file", "junction", "hardlink"])
+def test_real_setup_does_not_rename_a_foreign_backup(tmp_path, compiler, intrusion):
+    with _sources(tmp_path / "sources") as (url, _):
+        manifests = _synthetic_manifests(tmp_path / "sources", url)
+        manifest = next(m for m in manifests if m.model_id == GIGAAM_MODEL_ID)
+        probe = _compile(tmp_path / "setup", compiler, manifests)
+        assert _run(probe, "/provision=1")["success"] is True
+        root = probe["profile"] / "models"
+        model = root / manifest.install_dirname
+        backup = model.with_name(model.name + ".backup")
+        model.rename(backup)
+        backup_id = backup.stat().st_ino
+        receipt = backup / manifest.installed_manifest_filename
+        receipt_bytes = receipt.read_bytes()
+        weight = backup / manifest.files[0].relative_path
+        pinned = weight.read_bytes()
+
+        entry = backup / "unrelated"
+        sentinel = entry
+        if intrusion == "junction":
+            outside = tmp_path / "outside"
+            outside.mkdir()
+            subprocess.run(
+                ["cmd.exe", "/d", "/c", "mklink", "/J", str(entry), str(outside)],
+                capture_output=True,
+                check=True,
+            )
+            sentinel = outside / "sentinel"
+        elif intrusion == "hardlink":
+            entry = weight
+            sentinel = tmp_path / "outside.gguf"
+            entry.rename(sentinel)
+            os.link(sentinel, entry)
+        if intrusion != "hardlink":
+            sentinel.write_bytes(b"unknown-neighbor")
+
+        assert _run(probe, "/provision=1")["success"] is False
+        assert not model.exists()
+        assert backup.stat().st_ino == backup_id
+        assert receipt.read_bytes() == receipt_bytes
+        assert weight.read_bytes() == pinned
+        assert not list(root.glob("*.staging-*"))
+        if intrusion == "junction":
+            assert entry.is_junction()
+            assert sentinel.read_bytes() == b"unknown-neighbor"
+            entry.rmdir()
+        else:
+            if intrusion == "hardlink":
+                assert entry.samefile(sentinel)
+                assert sentinel.read_bytes() == pinned
+            else:
+                assert sentinel.read_bytes() == b"unknown-neighbor"
+            entry.unlink()
+            if intrusion == "hardlink":
+                weight.write_bytes(pinned)
+
+        assert _run(probe, "/provision=1")["success"] is True
+        assert validate_local_stt_install(model, manifest=manifest).selected_source == "huggingface"
+        assert (model / manifest.files[0].relative_path).read_bytes() == pinned
+        assert not backup.exists()
+        assert not list(root.glob("*.staging-*"))
+
+
+@WINDOWS
+def test_real_setup_preserves_a_conflicting_receipt(tmp_path, compiler):
+    with _sources(tmp_path / "sources") as (url, _):
+        manifests = _synthetic_manifests(tmp_path / "sources", url)
+        manifest = next(m for m in manifests if m.model_id == GIGAAM_MODEL_ID)
+        probe = _compile(tmp_path / "setup", compiler, manifests)
+        assert _run(probe, "/provision=1")["success"] is True
+        model = probe["profile"] / "models" / manifest.install_dirname
+        backup = model.with_name(model.name + ".backup")
+        for location in ("install", "backup"):
+            target = model.rename(backup) if location == "backup" else model
+            target_id = target.stat().st_ino
+            receipt = target / manifest.installed_manifest_filename
+            identity = json.loads(receipt.read_bytes())
+            weight = target / manifest.files[0].relative_path
+            pinned = weight.read_bytes()
+
+            for key in ("model_id", "engine", "install_dirname"):
+                foreign = json.dumps(identity | {key: "foreign-identity"}).encode("utf-8")
+                receipt.write_bytes(foreign)
+                assert _run(probe, "/provision=1")["success"] is False, (location, key)
+                assert target.stat().st_ino == target_id
+                assert receipt.read_bytes() == foreign
+                assert weight.read_bytes() == pinned
+                assert not (model if target == backup else backup).exists()
+
+            stale = identity | {"selected_revision": "c" * 40}
+            receipt.write_text(json.dumps(stale), encoding="utf-8")
+            weight.write_bytes(b"x" * len(pinned))
+            assert _run(probe, "/provision=1")["success"] is True, location
+            installed = validate_local_stt_install(model, manifest=manifest)
+            assert installed.selected_source == "huggingface"
+            assert not backup.exists()
+            assert not list(model.parent.glob("*.staging-*"))
+
+
+@WINDOWS
+def test_real_setup_preserves_receipt_when_parser_cannot_determine_ownership(tmp_path, compiler):
+    with _sources(tmp_path / "sources") as (url, _):
+        manifests = _synthetic_manifests(tmp_path / "sources", url)
+        manifest = next(m for m in manifests if m.model_id == GIGAAM_MODEL_ID)
+        probe = _compile(tmp_path / "setup", compiler, manifests)
+        assert _run(probe, "/provision=1")["success"] is True
+        model = probe["profile"] / "models" / manifest.install_dirname
+        receipt = model / manifest.installed_manifest_filename
+        deep = b'{"extra":' + b"[" * 1100 + b"0" + b"]" * 1100 + b"}"
+        receipt.write_bytes(deep)
+        assert _run(probe, "/provision=1")["success"] is False
+        assert receipt.read_bytes() == deep
+
+        receipt.write_bytes(b"{incomplete")
+        assert _run(probe, "/provision=1")["success"] is True
+        assert validate_local_stt_install(model, manifest=manifest).selected_source == "huggingface"
+
+
+@WINDOWS
+def test_real_setup_retries_after_interrupted_backup_cleanup(tmp_path, compiler):
+    def set_acl(path, *arguments):
+        subprocess.run(["icacls", str(path), *arguments], capture_output=True, check=True)
+
+    with _sources(tmp_path / "sources") as (url, _):
+        manifests = _synthetic_manifests(tmp_path / "sources", url)
+        manifest = next(m for m in manifests if m.model_id == GIGAAM_MODEL_ID)
+        probe = _compile(tmp_path / "setup", compiler, manifests)
+        assert _run(probe, "/provision=1")["success"] is True
+        root = probe["profile"] / "models"
+        model = root / manifest.install_dirname
+        backup = model.with_name(model.name + ".backup")
+        receipt_name = manifest.installed_manifest_filename
+        weight_path = manifest.files[0].relative_path
+        old_id = model.stat().st_ino
+        damaged = b"x" * manifest.files[0].size_bytes
+        (model / weight_path).write_bytes(damaged)
+        (model / weight_path).chmod(0o444)
+        try:
+            set_acl(model / weight_path, "/deny", "*S-1-1-0:(WA)")
+            assert _run(probe, "/provision=1", "/TASKS=redownloadasr")["success"] is False
+            installed = validate_local_stt_install(model, manifest=manifest)
+            assert installed.selected_source == "huggingface"
+            assert not backup.exists()
+            (residue,) = root.glob(f"{model.name}.staging-*")
+            assert re.fullmatch(r"\.staging-is-[0-9A-Z]{10}", residue.name[len(model.name) :])
+            assert residue.stat().st_ino == old_id
+            assert (residue / weight_path).is_file()
+            assert not (residue / receipt_name).exists()
+
+            outside = tmp_path / "outside"
+            outside.mkdir()
+            subprocess.run(
+                ["cmd.exe", "/d", "/c", "mklink", "/J", str(backup), str(outside)],
+                capture_output=True,
+                check=True,
+            )
+            try:
+                assert _run(probe, "/provision=1", "/TASKS=redownloadasr")["success"] is False
+                assert backup.is_junction()
+                assert not list(outside.iterdir())
+            finally:
+                if backup.is_junction():
+                    backup.rmdir()
+
+            backup.mkdir()
+            assert _run(probe, "/provision=1", "/TASKS=redownloadasr")["success"] is True
+            installed = validate_local_stt_install(model, manifest=manifest)
+            assert installed.selected_source == "huggingface"
+            assert not backup.exists()
+            assert residue.stat().st_ino == old_id
+        finally:
+            for path in (model, backup, *root.glob(f"{model.name}.staging-*")):
+                if not path.exists() or path.stat().st_ino != old_id:
+                    continue
+                weight = path / weight_path
+                if weight.is_file():
+                    set_acl(weight, "/remove:d", "*S-1-1-0")
+                    weight.chmod(0o666)
+        assert (residue / weight_path).read_bytes() == damaged
 
 
 @WINDOWS
@@ -675,3 +926,39 @@ def test_photo_setup_blocks_failed_download_recovers_and_reuses_without_hashing(
         before = len(state["requests"])
         assert _run(probe)["success"] is True
         assert len(state["requests"]) == before
+
+
+@WINDOWS
+def test_photo_setup_reports_transport_failure_and_recovers_via_mirror(tmp_path, compiler):
+    sources = tmp_path / "sources"
+    model = sources / "mirror" / "model.onnx"
+    model.parent.mkdir(parents=True)
+    payload = b"isolated-photo-model" * 16
+    model.write_bytes(payload)
+    with socket.socket() as refused, _sources(sources) as (url, state):
+        refused.bind(("127.0.0.1", 0))
+        port = refused.getsockname()[1]
+        probe = _compile(
+            tmp_path / "setup",
+            compiler,
+            photo=True,
+            defines=(
+                f"/DPhotoModelPrimaryUrl=http://127.0.0.1:{port}/model.onnx",
+                f"/DPhotoModelMirrorUrl={url}/mirror/model.onnx",
+                f"/DPhotoModelSize={len(payload)}",
+            ),
+        )
+        installed = probe["script"].parent / "installed/assets/photo/mbnv4_text_seg.onnx"
+        state["mirror"] = "missing"
+        assert _run(probe, expected_failure=True)["success"] is False
+        assert not installed.exists()
+        log = (probe["profile"] / "setup.log").read_text(encoding="utf-8-sig")
+        marker = "Local STT asset download failed: MobileNetV4 Text Segmentation (ONNX): "
+        reasons = [line.split(marker, 1)[1] for line in log.splitlines() if marker in line]
+        assert len(reasons) == 2, reasons
+        assert reasons[0].startswith("Error sending data: (12029) "), reasons
+        assert reasons[1] == "Download failed: 404 Not Found"
+
+        state["mirror"] = "good"
+        assert _run(probe)["success"] is True
+        assert installed.read_bytes() == payload

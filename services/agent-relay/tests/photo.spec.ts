@@ -390,30 +390,43 @@ The image is ${text} pixels.`);
 
 describe('photo structured-answer message selection', () => {
   it.each([
-    [1, '{"blocks": invalid'], [1, '{"blocks":[]}'],
-    [2, '{"blocks": invalid'], [2, '{"blocks":[]}'],
-  ] as const)('streams only final blocks before terminal completion for protocol %s (%s)', async (version, commentary) => {
+    [1, '{"blocks": invalid', 'legacy', 'Room 77'],
+    [1, '{"blocks":[]}', 'replay', 'Room 7'],
+    [2, '{"blocks": invalid', 'replay', 'Room 7'],
+    [2, '{"blocks":[]}', 'distinct', 'Room 77'],
+  ] as const)('streams only final blocks before terminal completion for protocol %s (%s, %s deltas)', async (version, commentary, mode, translation) => {
     const { db, sqlite } = accountingDatabase();
     let controller: ReadableStreamDefaultController<Uint8Array>;
     const upstream = new ReadableStream<Uint8Array>({ start(value) { controller = value; } });
     const emit = (event: unknown) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
     const fetch = vi.fn().mockResolvedValue(new Response(upstream, { headers: { 'content-type': 'text/event-stream' } }));
     vi.stubGlobal('fetch', fetch);
-    const block = {
-      bbox: [0, 0, 100, 100],
-      source: 'FINAL\n?', translation: '최종\n?',
-    };
-    const first = '{"blocks":[' + JSON.stringify(block);
+    const prefix = '{"blocks":[{"bbox":[0,0,100,100],"source":"FINAL","translation":"Room ';
+    const suffix = '"}';
+    const block = { bbox: [0, 0, 100, 100], source: 'FINAL', translation };
     const comment = message('comment', 'commentary', commentary);
-    const final = message('answer', 'final_answer', first + ']}');
+    const final = message('answer', 'final_answer', JSON.stringify({ blocks: [block] }));
+    const textDelta = (text: string, sequence: number) => mode === 'legacy'
+      ? delta(text, 'answer', 1)
+      : { ...delta(text, 'answer', 1), sequence_number: sequence };
     const response = await relay.fetch(request({
       ...body, photo_protocol: version, ...(version === 1 ? {} : { image_size: [1280, 720] }),
     }), environment(db));
     const reader = response.body!.getReader();
     const read = async () => JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6));
     try {
-      for (const event of [item(comment), delta(commentary, 'comment'), item(comment, 0, true), item(final, 1), delta(first, 'answer', 1)]) emit(event);
-      expect(await read()).toEqual({ type: 'text_delta', text: first });
+      for (const event of [
+        item(comment), delta(commentary, 'comment'), item(comment, 0, true), item(final, 1),
+        textDelta(prefix, 0), textDelta('7', 5), textDelta('7', mode === 'replay' ? 5 : 9),
+        textDelta(suffix, Number.MAX_SAFE_INTEGER),
+      ]) emit(event);
+      const fragments: string[] = [];
+      for (const text of [prefix, '7', ...(mode === 'replay' ? [] : ['7']), suffix]) {
+        const frame = await read();
+        expect(frame).toEqual({ type: 'text_delta', text });
+        fragments.push(frame.text);
+      }
+      expect(JSON.parse(fragments.join('') + ']}').blocks).toEqual([block]);
       expect(sqlite.prepare('SELECT settled FROM photo_admissions').get()!.settled).toBe(0);
       expect(fetch).toHaveBeenCalledTimes(1);
       emit(delta(']}', 'answer', 1));
@@ -430,12 +443,16 @@ describe('photo structured-answer message selection', () => {
     }
   });
 
-  it.each([null, 'final_answer'])('accepts a single initially unphased answer finalized as %s', async (terminalPhase) => {
+  it.each([
+    [null, false], ['final_answer', false], ['final_answer', true],
+  ] as const)('accepts a single initially unphased answer finalized as %s (numbered replay: %s)', async (terminalPhase, replay) => {
     const { db, sqlite } = accountingDatabase();
     const text = '{"blocks":[]}';
     const unphased = message('answer', null, text);
+    const frame = delta(text);
+    const numbered = { ...frame, sequence_number: 5 };
     const fetch = vi.fn().mockResolvedValue(responseEvents({ ...result, output: [{ ...unphased, phase: terminalPhase }] }, [
-      item(unphased), delta(text),
+      item(unphased), ...(replay ? [numbered, numbered] : [frame]),
     ]));
     vi.stubGlobal('fetch', fetch);
     try {
@@ -452,6 +469,8 @@ describe('photo structured-answer message selection', () => {
   const comment = message('comment', 'commentary', '{"blocks":[]}');
   const unphased = message('answer', null, '{"blocks":[]}');
   const other = message('other', null, '{"blocks":[]}');
+  const selected = { ...unphased, phase: 'final_answer' };
+  const numbered = { ...delta('{"blocks":[]}'), sequence_number: 5 };
   it.each([
     { name: 'commentary-only', events: [item(comment), delta('{"blocks":[]}', 'comment')], output: [comment] },
     { name: 'two unphased answers', events: [item(unphased), delta('{"blocks":[]}'), item(other, 1), delta('{"blocks":[]}', 'other', 1)], output: [unphased, other] },
@@ -463,6 +482,28 @@ describe('photo structured-answer message selection', () => {
     { name: 'changed phase', events: [item(comment), item({ ...comment, phase: 'final_answer' }, 0, true)], output: [] },
     { name: 'anonymous ambiguous output', events: [{ type: 'response.output_text.delta', delta: '{"blocks":[]}{"blocks":[]}' }], output: [comment, message()] },
     { name: 'commentary plus unphased message', events: [item(comment), item(unphased, 1), delta('{"blocks":[]}', 'answer', 1)], output: [comment, unphased] },
+    { name: 'stale numbered replay', events: [
+      item(unphased), numbered, { ...numbered, sequence_number: 9, delta: ' ' }, delta(' '), numbered,
+    ], output: [selected] },
+    { name: 'numbered replay with a different item', events: [
+      item(unphased), numbered, item(comment, 1), { ...numbered, item_id: 'comment', output_index: 1 },
+    ], output: [selected, comment] },
+    { name: 'numbered replay after item completion', events: [
+      item(unphased), numbered, item(unphased, 0, true), numbered,
+    ], output: [selected] },
+    ...([
+      ['numbered replay with different text', { delta: ' ' }],
+      ['numbered replay omitting its content index', { content_index: undefined }],
+      ['numbered replay with invalid content index', { content_index: 1 }],
+      ['numbered replay with partial identity', { output_index: undefined }],
+      ['numbered replay with invalid text', { delta: 7 }],
+    ] as const).map(([name, changes]) => ({
+      name, events: [item(unphased), numbered, { ...numbered, ...changes }], output: [selected],
+    })),
+    ...[-1, 5.5, '5', null, true, Number.MAX_SAFE_INTEGER + 1].map((sequence_number) => ({
+      name: `invalid sequence number ${JSON.stringify(sequence_number)}`,
+      events: [item(unphased), { ...numbered, sequence_number }], output: [selected],
+    })),
   ])('rejects $name without publishing structured text or replaying', async ({ events, output }) => {
     const { db, sqlite } = accountingDatabase();
     const fetch = vi.fn().mockResolvedValue(responseEvents({ ...result, output }, events));

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Literal
+from uuid import UUID
 
 from puripuly_heart.core.clock import Clock, SystemClock
 from puripuly_heart.core.orchestrator.channel_runtime import ChannelRuntime, ContextEntry
@@ -12,6 +14,10 @@ from puripuly_heart.core.orchestrator.configuration import (
 )
 
 ContextMode = Literal["integrated"]
+
+_CONTEXT_ESCAPES = {
+    code: f"\\u{code:04x}" for code in (*map(ord, "<>&\u2028\u2029"), *range(0x7F, 0xA0))
+}
 
 
 def _default_config_snapshot_port() -> TranslationRuntimeConfigSnapshotPort:
@@ -39,115 +45,58 @@ class ContextResolver:
         *,
         runtime: ChannelRuntime,
         source_language: str,
-        target_language: str,
         configuration: TranslationRuntimeConfig | None = None,
     ) -> list[ContextEntry]:
         configuration = self._configuration(configuration)
         return runtime.get_valid_context(
             now=self.clock.now(),
             source_language=source_language,
-            target_language=target_language,
             time_window_s=configuration.context_time_window_s,
             max_entries=configuration.context_max_entries,
         )
 
-    def format_entries(self, entries: list[ContextEntry]) -> str:
-        return self._format_entries(entries)
-
-    def resolve_for_request(
+    def snapshot_integrated(
         self,
         *,
         runtime: ChannelRuntime,
         other_runtime: ChannelRuntime,
         source_language: str,
-        target_language: str,
-        other_source_language: str | None = None,
-        other_target_language: str | None = None,
-        configuration: TranslationRuntimeConfig | None = None,
-    ) -> tuple[str, ContextMode]:
-        _texts, formatted, mode = self.resolve_selected_for_request(
-            runtime=runtime,
-            other_runtime=other_runtime,
-            source_language=source_language,
-            target_language=target_language,
-            other_source_language=other_source_language,
-            other_target_language=other_target_language,
-            configuration=configuration,
-        )
-        return formatted, mode
-
-    def resolve_selected_for_request(
-        self,
-        *,
-        runtime: ChannelRuntime,
-        other_runtime: ChannelRuntime,
-        source_language: str,
-        target_language: str,
-        other_source_language: str | None = None,
-        other_target_language: str | None = None,
-        configuration: TranslationRuntimeConfig | None = None,
-    ) -> tuple[tuple[str, ...], str, ContextMode]:
-        configuration = self._configuration(configuration)
-        integrated_entries = self._get_integrated_entries(
-            runtime=runtime,
-            other_runtime=other_runtime,
-            source_language=source_language,
-            target_language=target_language,
-            other_source_language=other_source_language,
-            other_target_language=other_target_language,
-            configuration=configuration,
-        )
-        texts = tuple(entry.text for _, entry in integrated_entries)
-        return texts, self.format_integrated(integrated_entries), "integrated"
-
-    def _format_entries(self, entries: list[ContextEntry]) -> str:
-        if not entries:
-            return ""
-        return "\n".join(self._format_entry(entry) for entry in entries)
-
-    def _format_entry(self, entry: ContextEntry) -> str:
-        label = "peer" if entry.channel == "peer" else "self"
-        return f'- [{label}] "{entry.text}"'
-
-    def format_integrated(self, entries: list[tuple[ChannelRuntime, ContextEntry]]) -> str:
-        if not entries:
-            return ""
-        return "\n".join(self._format_entry(entry) for _, entry in entries)
-
-    def _get_integrated_entries(
-        self,
-        *,
-        runtime: ChannelRuntime,
-        other_runtime: ChannelRuntime,
-        source_language: str,
-        target_language: str,
-        other_source_language: str | None = None,
-        other_target_language: str | None = None,
-        configuration: TranslationRuntimeConfig | None = None,
-    ) -> list[tuple[ChannelRuntime, ContextEntry]]:
-        configuration = self._configuration(configuration)
+        other_source_language: str,
+        configuration: TranslationRuntimeConfig,
+        exclude_utterance_ids: frozenset[UUID] = frozenset(),
+    ) -> tuple[ContextEntry, ...]:
+        now = self.clock.now()
         time_window_s = configuration.integrated_context_time_window_s
         max_entries = configuration.integrated_context_max_entries
-        combined: list[tuple[ChannelRuntime, ContextEntry]] = []
-        other_source_language = (
-            source_language if other_source_language is None else other_source_language
+        combined = runtime.get_valid_context(
+            now=now,
+            source_language=source_language,
+            time_window_s=time_window_s,
+            max_entries=0,
+            exclude_utterance_ids=exclude_utterance_ids,
         )
-        other_target_language = (
-            target_language if other_target_language is None else other_target_language
-        )
-        for channel_runtime, entry_source_language, entry_target_language in (
-            (runtime, source_language, target_language),
-            (other_runtime, other_source_language, other_target_language),
-        ):
-            for entry in channel_runtime.get_valid_context(
-                now=self.clock.now(),
-                source_language=entry_source_language,
-                target_language=entry_target_language,
+        combined.extend(
+            other_runtime.get_valid_context(
+                now=now,
+                source_language=other_source_language,
                 time_window_s=time_window_s,
-                max_entries=max_entries,
-            ):
-                combined.append((channel_runtime, entry))
-        combined.sort(key=lambda item: item[1].timestamp)
-        if max_entries > 0:
-            return combined[-max_entries:]
-        return combined
+                max_entries=0,
+            )
+        )
+        combined.sort(key=lambda entry: entry.timestamp)
+        start = max(0, len(combined) - max_entries) if max_entries > 0 else 0
+        return tuple(combined[start:] if start else combined)
+
+    @staticmethod
+    def render(entries: tuple[ContextEntry, ...], target_language: str) -> str:
+        return "\n".join(_format_context_line(entry, target_language) for entry in entries)
+
+
+def _escape_context_text(text: str) -> str:
+    return json.dumps(text, ensure_ascii=False).translate(_CONTEXT_ESCAPES)
+
+
+def _format_context_line(entry: ContextEntry, target_language: str) -> str:
+    source = f"- [{entry.channel}] {_escape_context_text(entry.text)}"
+    target = entry.translation_for(target_language)
+    return source if target is None else f"{source} => {_escape_context_text(target)}"

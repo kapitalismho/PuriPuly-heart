@@ -5,6 +5,7 @@ import hashlib
 import json
 import threading
 from dataclasses import replace
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -34,6 +35,7 @@ from tests.app.test_managed_gemma_translation import RecordingRuntime, _readines
 from tests.core.runtime.test_local_asr_provisioning import (
     MutableProvisioningBackend,
     _all_states,
+    _installed,
     _owner,
 )
 
@@ -51,7 +53,7 @@ SOURCE_ERRORS = (
 
 @pytest.mark.parametrize("model_id", ASR_IDS)
 @pytest.mark.parametrize("redirect", [False, True])
-async def test_every_asr_mirror_uses_guarded_range_and_preserves_registered_pins(
+async def test_every_asr_mirror_uses_range_redirects_and_preserves_registered_pins(
     tmp_path, monkeypatch, model_id, redirect
 ):
     original = load_local_stt_asset_manifest(model_id)
@@ -67,10 +69,10 @@ async def test_every_asr_mirror_uses_guarded_range_and_preserves_registered_pins
 
     def respond(request):
         requests.append(request)
-        if redirect:
-            if request.url.host == "hf-mirror.net":
-                return httpx.Response(302, headers={"location": "https://huggingface.co/external"})
-            return httpx.Response(200, content=data)
+        if redirect and request.url.host == "hf-mirror.com":
+            return httpx.Response(
+                302, headers={"location": f"https://cdn-lfs.hf-mirror.com{request.url.path}"}
+            )
         return httpx.Response(200, content=data)
 
     def factory(**kwargs):
@@ -96,35 +98,28 @@ async def test_every_asr_mirror_uses_guarded_range_and_preserves_registered_pins
                 client_factory=factory,
             )
 
-    arguments = dict(
+    installed = await installer.ensure_local_stt_installed(
         model_root=tmp_path,
         manifest=manifest,
         preferred_source="hf_mirror",
         huggingface_downloader=PublicDownloader(),
         on_status=updates.append,
     )
-    if redirect:
-        with pytest.raises(installer.LocalSTTRuntimeInstallError) as caught:
-            await installer.ensure_local_stt_installed(**arguments)
-        assert caught.value.failure_code == "mirror_redirect_external"
-        assert not (tmp_path / manifest.install_dirname).exists()
-        assert len(requests) == 1
-    else:
-        installed = await installer.ensure_local_stt_installed(**arguments)
-        source_name = "hf_mirror" if "hf_mirror" in original.sources else "huggingface"
-        source = original.sources[source_name]
-        assert installed.selected_revision == source.revision
-        assert installed.selected_source == "hf_mirror"
-        assert [str(request.url) for request in requests] == [
-            f"https://hf-mirror.net/{source.repo_id}/resolve/{source.revision}/"
-            f"{asset.remote_path_for_source(source_name)}"
-            for asset in original.files
-        ]
-        for asset in original.files:
-            assert (tmp_path / manifest.install_dirname / asset.relative_path).read_bytes() == data
-        assert updates[-1].status == "ready"
-        installer.validate_local_stt_install(tmp_path / manifest.install_dirname, manifest=manifest)
-    assert all(request.url.host == "hf-mirror.net" for request in requests)
+    source_name = "hf_mirror" if "hf_mirror" in original.sources else "huggingface"
+    source = original.sources[source_name]
+    assert installed.selected_revision == source.revision
+    assert installed.selected_source == "hf_mirror"
+    expected_urls = []
+    for asset in original.files:
+        path = f"/{source.repo_id}/resolve/{source.revision}/{asset.remote_path_for_source(source_name)}"
+        expected_urls.append(f"https://hf-mirror.com{path}")
+        if redirect:
+            expected_urls.append(f"https://cdn-lfs.hf-mirror.com{path}")
+    assert [str(request.url) for request in requests] == expected_urls
+    for asset in original.files:
+        assert (tmp_path / manifest.install_dirname / asset.relative_path).read_bytes() == data
+    assert updates[-1].status == "ready"
+    installer.validate_local_stt_install(tmp_path / manifest.install_dirname, manifest=manifest)
     assert all(request.headers.get("range") == "bytes=0-" for request in requests)
     assert all("authorization" not in request.headers for request in requests)
     assert not tuple(tmp_path.glob("*.staging-*"))
@@ -539,9 +534,6 @@ async def test_asset_conflicts_refuse_prepare_and_delete_then_allow_them_after_s
 async def test_cancelled_deletion_retains_real_lease_until_worker_settles(
     tmp_path, monkeypatch, kind, boundary
 ):
-    from puripuly_heart.core import model_install_removal
-    from puripuly_heart.core.runtime import local_asr_provisioning
-
     if kind == "gemma":
         spec, _contents = _small_gemma(monkeypatch, tmp_path)
         owner = ManagedGemmaTranslationOwner(
@@ -561,10 +553,17 @@ async def test_cancelled_deletion_retains_real_lease_until_worker_settles(
             return owner.delete_model(model_id)
 
     install.mkdir(parents=True)
-    (install / "old").write_bytes(b"old")
+    if kind == "asr":
+        manifest = load_local_stt_asset_manifest(model_id)
+        (install / manifest.files[0].relative_path).write_bytes(b"old")
+        (install / manifest.installed_manifest_filename).write_text(
+            json.dumps(_installed(model_id).to_dict()), encoding="utf-8"
+        )
+    else:
+        (install / "old").write_bytes(b"old")
     entered, release, exited = threading.Event(), threading.Event(), threading.Event()
     acquire = installer.LocalSTTProvisioningLease.acquire
-    remove = model_install_removal.remove_model_install_dir
+    rename = Path.rename
     acquired_leases = []
 
     def gated_acquire(**kwargs):
@@ -579,18 +578,17 @@ async def test_cancelled_deletion_retains_real_lease_until_worker_settles(
                 exited.set()
         return lease
 
-    def gated_remove(path):
-        if boundary == "delete":
+    def gated_rename(path, target):
+        if path == install and boundary == "delete":
             entered.set()
             try:
                 assert release.wait(5)
             finally:
                 exited.set()
-        return remove(path)
+        return rename(path, target)
 
     monkeypatch.setattr(installer.LocalSTTProvisioningLease, "acquire", gated_acquire)
-    monkeypatch.setattr(model_install_removal, "remove_model_install_dir", gated_remove)
-    monkeypatch.setattr(local_asr_provisioning, "remove_model_install_dir", gated_remove)
+    monkeypatch.setattr(Path, "rename", gated_rename)
     task = asyncio.create_task(operation())
     try:
         assert await asyncio.to_thread(entered.wait, 5)

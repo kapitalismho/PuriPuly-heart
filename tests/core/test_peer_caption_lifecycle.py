@@ -7,6 +7,9 @@ from uuid import uuid4
 
 import pytest
 
+from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
+    replace_translation_runtime_enabled,
+)
 from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.config.prompts import get_default_prompt
 from puripuly_heart.core.audio.ownership import AudioSegmentTerminalReceipt
@@ -17,7 +20,10 @@ from puripuly_heart.core.orchestrator.peer_caption import join_action, preview_s
 from puripuly_heart.core.orchestrator.translation_channel_callbacks import (
     TranslationChannelOwnerCallbacks,
 )
-from puripuly_heart.core.overlay.peer_caption_layout import estimate_peer_translation_lines
+from puripuly_heart.core.overlay.peer_caption_layout import (
+    estimate_peer_translation_lines,
+    peer_translation_fragments,
+)
 from puripuly_heart.core.overlay.presenter import OverlayPresenter
 from puripuly_heart.core.runtime.local_asr_provider_runtime import LocalASRProviderRuntimeOwner
 from puripuly_heart.core.stt.backend import (
@@ -25,6 +31,7 @@ from puripuly_heart.core.stt.backend import (
     STTProviderTurnIdentity,
     STTProviderTurnTerminal,
     STTProviderTurnUpdate,
+    STTRecognitionPreviewDeadline,
     STTRecognitionUnit,
     STTRecognitionUnitTerminal,
 )
@@ -39,6 +46,7 @@ from tests.core.runtime.test_local_asr_provider_runtime import (
     _resolved_config,
     _wait_until,
 )
+from tests.core.test_peer_caption_fragments import own_speech
 from tests.core.test_peer_overlay_policy import Surface, Timeline, caption
 from tests.helpers.fakes import RecordingOscQueue
 from tests.helpers.translation_owners import compose_translation_test_harness, owned_peer_speech_end
@@ -575,36 +583,225 @@ async def test_merge_preserves_first_context_and_absorbs_preview_atomically(monk
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("r1_only", [False, True])
-async def test_join_above_two_lines_uses_continuation_and_current_context(monkeypatch, r1_only):
+@pytest.mark.parametrize(("r1_only", "expired"), [(False, False), (True, False), (False, True)])
+async def test_join_above_two_lines_uses_continuation_only_with_recent_predecessor(
+    monkeypatch, r1_only, expired
+):
     monkeypatch.setattr(
         "puripuly_heart.core.orchestrator.peer_caption.estimate_peer_translation_lines",
         lambda *_, **__: 3.0,
     )
-    harness, backend, events, clock = setup()
+    timeline = Timeline()
+    presenter = OverlayPresenter(
+        calibration=OverlayCalibration(), clock=timeline.clock, sleep=timeline.sleep
+    )
+    harness, backend, _, clock = setup(overlay_sink=presenter, clock=timeline.clock)
     sealed = replace(
         owned_peer_speech_end(uuid4(), speech_end_at=1).segment, seal_reason="delivery_deadline"
     )
     try:
         await harness.start()
         first = transcript("A closed statement." if r1_only else "The earlier part,", 1)
+        backend.translations[first.text] = "earlier wording"
         await final(harness, first, sealed=sealed)
         await idle(harness)
         clock.advance(0.3)
         second = transcript("The next content.", 2)
         await partial(harness, second)
+        if expired:
+            clock.advance(60)
         await final(harness, second)
         await idle(harness)
-        assert events[-1].utterance_id == second.utterance_id
+        assert backend.calls[-1].utterance_id == second.utterance_id
         assert backend.calls[-1].text == second.text
-        assert "## Peer continuation" in backend.calls[-1].system_prompt
-        assert backend.calls[-1].context == f'- [peer] "{first.text}"'
+        assert ("## Peer Continuation" in backend.calls[-1].system_prompt) is not expired
+        assert backend.calls[-1].context == (
+            "" if expired else f'- [peer] "{first.text}" => "earlier wording"'
+        )
         assert [entry.text for entry in harness.peer_runtime.translation_history] == [
             first.text,
             second.text,
         ]
     finally:
         await harness.stop()
+        await presenter.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("predecessor_state", ["pending", "output-blocked"])
+async def test_continuation_uses_exact_published_predecessor_without_waiting(
+    monkeypatch, predecessor_state
+):
+    monkeypatch.setattr(
+        "puripuly_heart.core.orchestrator.peer_caption.estimate_peer_translation_lines",
+        lambda *_, **__: 3.0,
+    )
+    harness, backend, events, _ = setup()
+    first = transcript("Repeated beginning,", 1)
+    predecessor = transcript(first.text, 2)
+    incoming = transcript("its next span.", 3)
+    projection_type = type(harness.output_projection)
+    project = projection_type.project_peer_overlay
+    projection_started = asyncio.Event()
+    release_projection = asyncio.Event()
+
+    async def hold_predecessor(projection, submission, **kwargs):
+        if submission.child_utterance_id == predecessor.utterance_id:
+            projection_started.set()
+            await release_projection.wait()
+        await project(projection, submission, **kwargs)
+
+    if predecessor_state == "output-blocked":
+        monkeypatch.setattr(projection_type, "project_peer_overlay", hold_predecessor)
+    try:
+        await harness.start()
+        backend.translations[first.text] = "first wording"
+        await final(harness, first)
+        await idle(harness)
+        backend.translations[first.text] = "predecessor wording"
+        backend.block = predecessor_state == "pending"
+        await final(harness, predecessor)
+        await turn_loop()
+        if predecessor_state == "output-blocked":
+            await asyncio.wait_for(projection_started.wait(), 1)
+        else:
+            backend.block = False
+        assert [event.utterance_id for event in events] == [first.utterance_id]
+        await partial(harness, incoming)
+        await final(harness, incoming)
+        await turn_loop()
+        assert [call.utterance_id for call in backend.calls] == [
+            first.utterance_id,
+            predecessor.utterance_id,
+            incoming.utterance_id,
+        ]
+        assert "## Peer Continuation" in backend.calls[-1].system_prompt
+        assert backend.calls[-1].context.splitlines() == [
+            f'- [peer] "{first.text}" => "first wording"',
+            f'- [peer] "{predecessor.text}"',
+        ]
+        assert events[-1].utterance_id == incoming.utterance_id
+        if predecessor_state == "pending":
+            backend.completions[0].set_result(None)
+        release_projection.set()
+        await asyncio.wait_for(idle(harness), 1)
+        translated = []
+        while not harness.ui_events.empty():
+            event = harness.ui_events.get_nowait()
+            if event.type is UIEventType.TRANSLATION_DONE:
+                translated.append(event.utterance_id)
+        assert translated == [first.utterance_id, predecessor.utterance_id, incoming.utterance_id]
+    finally:
+        release_projection.set()
+        await harness.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("predecessor_ready", [False, True])
+async def test_continuation_reserves_one_history_slot_when_self_displaces_predecessor(
+    monkeypatch, predecessor_ready
+):
+    monkeypatch.setattr(
+        "puripuly_heart.core.orchestrator.peer_caption.estimate_peer_translation_lines",
+        lambda *_, **__: 3.0,
+    )
+    timeline = Timeline()
+    presenter = OverlayPresenter(
+        calibration=OverlayCalibration(), clock=timeline.clock, sleep=timeline.sleep
+    )
+    harness, backend, _, clock = setup(overlay_sink=presenter, clock=timeline.clock)
+    predecessor = transcript("The earlier span,", 1)
+    incoming = transcript("its final words.", 2)
+    backend.translations[predecessor.text] = "earlier wording"
+    try:
+        await harness.start()
+        backend.block = not predecessor_ready
+        await final(harness, predecessor)
+        if predecessor_ready:
+            await idle(harness)
+        else:
+            await turn_loop()
+            backend.block = False
+        for index in range(4):
+            clock.advance(0.1)
+            harness.self_runtime.translation_history.append(
+                ContextEntry(f"Self utterance {index}.", "en", "ko", clock.now())
+            )
+        await partial(harness, incoming)
+        await final(harness, incoming)
+        await turn_loop()
+        assert backend.calls[-1].text == incoming.text
+        assert "## Peer Continuation" in backend.calls[-1].system_prompt
+        predecessor_line = f'- [peer] "{predecessor.text}"'
+        if predecessor_ready:
+            predecessor_line += ' => "earlier wording"'
+        assert backend.calls[-1].context.splitlines() == [
+            predecessor_line,
+            *(f'- [self] "Self utterance {i}."' for i in range(1, 4)),
+        ]
+        if not predecessor_ready:
+            backend.completions[0].set_result(None)
+        await asyncio.wait_for(idle(harness), 1)
+    finally:
+        await harness.stop()
+        await presenter.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registered_only", [False, True], ids=["visible-before-ui", "queued"])
+async def test_continuation_target_follows_presenter_not_ordered_publication(
+    monkeypatch, registered_only
+):
+    monkeypatch.setattr(
+        "puripuly_heart.core.orchestrator.peer_caption.estimate_peer_translation_lines",
+        lambda *_, **__: 3.0,
+    )
+    timeline = Timeline()
+    presenter = OverlayPresenter(
+        calibration=OverlayCalibration(), clock=timeline.clock, sleep=timeline.sleep
+    )
+    harness, backend, _, _ = setup(overlay_sink=presenter, clock=timeline.clock)
+    first = transcript("An independent line.", 1)
+    predecessor = transcript("The earlier span,", 2)
+    incoming = transcript("its final words.", 3)
+    backend.translations.update({first.text: "가" * 64, predecessor.text: "earlier wording"})
+    try:
+        await harness.start()
+        backend.block = not registered_only
+        await final(harness, first)
+        if registered_only:
+            await idle(harness)
+            assert len(presenter.snapshot().blocks) == 2
+        else:
+            await turn_loop()
+            backend.block = False
+        await timeline.advance(0.1)
+        await final(harness, predecessor)
+        if registered_only:
+            await idle(harness)
+        else:
+            await turn_loop()
+            await harness.output_runtime.wait_for_peer_output_idle()
+            assert harness.ui_events.empty()
+        assert [
+            block.primary_text
+            for block in presenter.snapshot().blocks
+            if block.id == f"peer:{predecessor.utterance_id}"
+        ] == ([] if registered_only else ["earlier wording"])
+        await partial(harness, incoming)
+        await final(harness, incoming)
+        await turn_loop()
+        assert "## Peer Continuation" in backend.calls[-1].system_prompt
+        predecessor_line = f'- [peer] "{predecessor.text}"'
+        if not registered_only:
+            predecessor_line += ' => "earlier wording"'
+        assert backend.calls[-1].context.splitlines()[-1] == predecessor_line
+        if not registered_only:
+            backend.completions[0].set_result(None)
+        await asyncio.wait_for(idle(harness), 1)
+    finally:
+        await harness.stop()
+        await presenter.close()
 
 
 @pytest.mark.asyncio
@@ -627,7 +824,7 @@ async def test_r1_only_over_four_lines_is_independent(monkeypatch):
         await final(harness, second)
         await idle(harness)
         assert events[-1].utterance_id == second.utterance_id
-        assert "## Peer continuation" not in backend.calls[-1].system_prompt
+        assert "## Peer Continuation" not in backend.calls[-1].system_prompt
     finally:
         await harness.stop()
 
@@ -653,15 +850,24 @@ async def test_chained_repairs_out_of_order_keep_cumulative_absorptions(monkeypa
         await partial(harness, third)
         await final(harness, third)
         await turn_loop()
+        revised_source = "A, second, third."
+        independent = transcript("Independent while repair is pending.", 4)
+        backend.block = False
+        await final(harness, independent)
+        await turn_loop()
+        assert backend.calls[-1].context == f'- [peer] "{revised_source}"'
         backend.completions[1].set_result(None)
         await turn_loop()
         backend.completions[0].set_result(None)
         await idle(harness)
-        assert len(events) == 2
-        assert events[-1].source_text == "A, second, third."
-        assert events[-1].peer_superseded_unit_ids == (second.utterance_id, third.utterance_id)
-        assert [entry.text for entry in harness.peer_runtime.translation_history] == [
-            events[-1].source_text
+        originals = [event for event in events if event.utterance_id == first.utterance_id]
+        assert [event.source_text for event in originals] == [first.text, revised_source]
+        assert originals[-1].peer_superseded_unit_ids == (second.utterance_id, third.utterance_id)
+        await final(harness, transcript("Independent after the repairs.", 5))
+        await idle(harness)
+        assert backend.calls[-1].context.splitlines() == [
+            f'- [peer] "{revised_source}" => "translated:{revised_source}"',
+            f'- [peer] "{independent.text}" => "translated:{independent.text}"',
         ]
     finally:
         await harness.stop()
@@ -694,7 +900,8 @@ async def test_preview_coalesces_one_running_one_latest_and_reset_fences_work():
 
 
 @pytest.mark.asyncio
-async def test_owned_provider_ingress_through_output_contract():
+@pytest.mark.parametrize("terminal_is_current", [True, False], ids=["current", "retired"])
+async def test_owned_provider_ingress_through_output_contract(terminal_is_current):
     harness, backend, events, clock = setup()
     try:
         await harness.start()
@@ -715,18 +922,146 @@ async def test_owned_provider_ingress_through_output_contract():
         await harness.peer_owner.handle_provider_turn_terminal(
             receipt,
             STTProviderTurnTerminal(
-                identity, "final", "Authoritative corrected speech.", text_authority="authoritative"
+                identity,
+                "final",
+                "Authoritative corrected speech.",
+                text_authority="authoritative",
+                is_current=lambda: terminal_is_current,
             ),
         )
         await idle(harness)
         assert events[-1].type == "translation_final"
         assert events[0].utterance_id == events[-1].utterance_id
-        assert [entry.text for entry in harness.peer_runtime.translation_history] == [
-            "Authoritative corrected speech."
-        ]
+        expected_finals = ["Authoritative corrected speech."] if terminal_is_current else []
+        assert events[-1].source_text == (expected_finals[0] if expected_finals else "")
+        assert [entry.text for entry in harness.peer_runtime.translation_history] == expected_finals
+        assert [request.text for request in backend.calls] == [item.text, *expected_finals]
         assert harness.osc.messages == []
     finally:
         await harness.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("neighbor_channel", ["peer", "self"])
+async def test_disabled_translation_replaces_visible_cloud_draft_with_source_only_final(
+    neighbor_channel,
+):
+    timeline, surface = Timeline(), Surface()
+    presenter = OverlayPresenter(
+        calibration=OverlayCalibration(),
+        clock=timeline.clock,
+        sleep=timeline.sleep,
+        bridge=surface,
+    )
+    harness, backend, _, clock = setup(overlay_sink=presenter, clock=timeline.clock)
+    draft, refresh, confirmed = "Provisional wording!", "Unconfirmed wording grows", "Confirmed!"
+    item = transcript(draft, 1)
+    owned = owned_peer_speech_end(item.utterance_id, speech_end_at=9)
+    identity = STTProviderTurnIdentity(
+        owned.segment.identity, "epoch", "turn", ("qwen_audio",), recognizer_id="qwen_audio"
+    )
+    neighbor = (
+        caption(1, uuid4(), "이웃", source="Independent confirmed neighbor")
+        if neighbor_channel == "peer"
+        else own_speech()
+    )
+    draft_id = f"peer:{item.utterance_id}"
+    neighbor_id = f"{neighbor_channel}:{neighbor.utterance_id}"
+    entered, cancelled, release = (asyncio.Event() for _ in range(3))
+
+    async def translate(request):
+        backend.calls.append(request)
+        if request.text == refresh:
+            entered.set()
+            while not release.is_set():
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    cancelled.set()
+            text = "늦은 결과"
+        else:
+            text = "초안"
+        return Translation(utterance_id=request.utterance_id, text=text)
+
+    backend.translate = translate
+    owner = harness.peer_owner
+    try:
+        await harness.start()
+        initial = STTProviderTurnUpdate(identity, 1, "provisional", "replace", draft, observed_at=0)
+        await owner.handle_provider_update(initial)
+        await timeline.advance(5)
+        await owner.cloud_captions.check_previews()
+        await idle(harness)
+        [preview] = surface.snapshots[-1].blocks
+        assert (preview.id, preview.primary_text, preview.secondary_text) == (
+            draft_id,
+            "초안",
+            draft,
+        )
+
+        await owner.handle_provider_update(replace(initial, sequence=2, text=refresh))
+        await timeline.advance(4)
+        await presenter.emit(neighbor)
+        await owner.cloud_captions.check_previews()
+        await asyncio.wait_for(entered.wait(), 1)
+
+        enabled = {block.id: block for block in surface.snapshots[-1].blocks}
+        assert enabled.keys() == {draft_id, neighbor_id}
+        replace_translation_runtime_enabled(harness.configuration, False)
+        await presenter.update_translation_enabled(False)
+        disabled = {block.id: block for block in surface.snapshots[-1].blocks}
+        assert disabled[draft_id].primary_text == draft
+
+        checkpoint = len(surface.snapshots)
+        receipt = AudioSegmentTerminalReceipt(owned.segment.identity, "final", owned.segment, 9.0)
+        await asyncio.wait_for(
+            owner.handle_provider_turn_terminal(
+                receipt,
+                STTProviderTurnTerminal(
+                    identity, "final", confirmed, text_authority="authoritative"
+                ),
+            ),
+            1,
+        )
+        await asyncio.wait_for(cancelled.wait(), 1)
+        await harness.output_runtime.wait_for_peer_output_idle()
+        blocks = {block.id: block for block in surface.snapshots[-1].blocks}
+        assert draft_id not in blocks
+        [source_only] = [block for block in blocks.values() if block.primary_text == confirmed]
+        assert not source_only.secondary_enabled
+        assert source_only.id != draft_id
+        assert blocks == {neighbor_id: disabled[neighbor_id], source_only.id: source_only}
+
+        replace_translation_runtime_enabled(harness.configuration, True)
+        await presenter.update_translation_enabled(True)
+        release.set()
+        await asyncio.wait_for(idle(harness), 1)
+        assert {
+            block.id: block.primary_text
+            or (block.secondary_text if block.secondary_enabled else "")
+            for block in surface.snapshots[-1].blocks
+        } == {
+            neighbor_id: enabled[neighbor_id].primary_text,
+            source_only.id: confirmed,
+        }
+        assert all(
+            block.id != draft_id and block.primary_text != "늦은 결과"
+            for snapshot in surface.snapshots[checkpoint:]
+            for block in snapshot.blocks
+        )
+        finals = []
+        while not harness.ui_events.empty():
+            event = harness.ui_events.get_nowait()
+            if event.channel == "peer" and event.type is UIEventType.TRANSCRIPT_FINAL:
+                finals.append((f"peer:{event.utterance_id}", event.payload.text))
+            assert event.channel != "peer" or event.type is not UIEventType.TRANSLATION_DONE
+        assert finals == [(source_only.id, confirmed)]
+        assert [request.text for request in backend.calls] == [draft, refresh]
+        assert not harness.osc.messages
+    finally:
+        release.set()
+        await harness.stop()
+        await presenter.close()
 
 
 def test_preview_boundary_selection_and_reply_gap_stops():
@@ -797,7 +1132,9 @@ async def test_continuation_caption_can_merge_and_continue_with_its_original_con
         await partial(harness, second)
         await final(harness, second)
         await idle(harness)
-        assert "## Peer continuation" in backend.calls[-1].system_prompt
+        assert "## Peer Continuation" in backend.calls[-1].system_prompt
+        original_context = backend.calls[-1].context
+        assert original_context == f'- [peer] "{first.text}"'
         estimate[0] = 2.0
         third = transcript("and more,", 3)
         await partial(harness, third)
@@ -805,15 +1142,15 @@ async def test_continuation_caption_can_merge_and_continue_with_its_original_con
         await idle(harness)
         assert events[-1].utterance_id == second.utterance_id
         assert backend.calls[-1].text == "the middle, and more,"
-        assert "## Peer continuation" not in backend.calls[-1].system_prompt
-        assert backend.calls[-1].context == f'- [peer] "{first.text}"'
+        assert "## Peer Continuation" not in backend.calls[-1].system_prompt
+        assert backend.calls[-1].context == original_context
         estimate[0] = 3.0
         fourth = transcript("the end.", 4)
         await partial(harness, fourth)
         await final(harness, fourth)
         await idle(harness)
         assert events[-1].utterance_id == fourth.utterance_id
-        assert "## Peer continuation" in backend.calls[-1].system_prompt
+        assert "## Peer Continuation" in backend.calls[-1].system_prompt
         assert backend.calls[-1].context.splitlines()[-1] == '- [peer] "the middle, and more,"'
         assert [entry.text for entry in harness.peer_runtime.translation_history] == [
             first.text,
@@ -869,21 +1206,56 @@ async def test_independent_finals_finishing_reverse_keep_repetition_and_ordered_
 
 
 @pytest.mark.asyncio
-async def test_context_is_five_recent_peer_finals_and_preview_context_is_frozen():
-    harness, backend, events, clock = setup()
+async def test_integrated_peer_context_is_four_recent_turns_with_frozen_preview_and_final():
+    harness, backend, _, clock = setup()
     try:
         await harness.start()
         clock.advance(61)
         harness.peer_runtime.translation_history.append(
             ContextEntry("Expired.", "en", "ko", 0, "peer")
         )
+        harness.peer_runtime.translation_history.append(
+            ContextEntry("Exactly outside TTL.", "en", "ko", 6, "peer")
+        )
+        peer_id = uuid4()
         for index in range(7):
             harness.peer_runtime.translation_history.append(
-                ContextEntry(f"Recent {index}.", "en", "ko", 7, "peer")
+                ContextEntry(
+                    f"Recent {index}.",
+                    "en",
+                    "ko",
+                    7,
+                    "peer",
+                    utterance_id=peer_id if index == 6 else None,
+                )
             )
-        harness.self_runtime.translation_history.append(
-            ContextEntry("Private Self.", "en", "ko", 60)
+        harness.peer_runtime.remember_translation(
+            utterance_id=peer_id,
+            generation=None,
+            revision=0,
+            target_language="ko",
+            text="Ready Peer wording",
         )
+        self_id = uuid4()
+        harness.self_runtime.translation_history.append(
+            ContextEntry(
+                "Other target source.",
+                "en",
+                "ja",
+                60,
+                utterance_id=self_id,
+            )
+        )
+        harness.self_runtime.remember_translation(
+            utterance_id=self_id,
+            generation=None,
+            revision=0,
+            target_language="ja",
+            text="Wrong target wording",
+        )
+        await harness.self_owner.submit_text("Self final.")
+        await asyncio.gather(*harness.self_runtime.translation_tasks.values())
+        backend.calls.clear()
         item = transcript("Observed incomplete", 1)
         await partial(harness, item)
         clock.advance(5)
@@ -891,7 +1263,14 @@ async def test_context_is_five_recent_peer_finals_and_preview_context_is_frozen(
         await idle(harness)
         assert len(backend.calls) == 1
         assert backend.calls[-1].text == item.text
-        expected = "\n".join(f'- [peer] "Recent {index}."' for index in range(2, 7))
+        expected = "\n".join(
+            [
+                '- [peer] "Recent 5."',
+                '- [peer] "Recent 6." => "Ready Peer wording"',
+                '- [self] "Other target source."',
+                '- [self] "Self final." => "translated:Self final."',
+            ]
+        )
         assert backend.calls[-1].context == expected
         harness.peer_runtime.translation_history.append(
             ContextEntry("Later context.", "en", "ko", clock.now(), "peer")
@@ -902,6 +1281,7 @@ async def test_context_is_five_recent_peer_finals_and_preview_context_is_frozen(
         await harness.peer_owner.cloud_captions.check_previews()
         await idle(harness)
         assert clock.now() - 7 > 60
+        expected = expected.replace(' => "Ready Peer wording"', "")
         assert len(backend.calls) == 2
         assert backend.calls[-1].text == growing.text
         assert backend.calls[-1].context == expected
@@ -913,14 +1293,51 @@ async def test_context_is_five_recent_peer_finals_and_preview_context_is_frozen(
         ui = []
         while not harness.ui_events.empty():
             ui.append(harness.ui_events.get_nowait())
-        assert len([event for event in ui if event.type is UIEventType.TRANSLATION_DONE]) == 1
+        assert [
+            event.payload.text
+            for event in ui
+            if event.type is UIEventType.TRANSLATION_DONE and event.payload.channel == "peer"
+        ] == ["translated:Authoritative final."]
         await final(harness, transcript("A new independent sentence.", 2))
         await idle(harness)
         assert len(backend.calls) == 4
         assert backend.calls[-1].text == "A new independent sentence."
-        assert backend.calls[-1].context == (
-            '- [peer] "Later context."\n- [peer] "Authoritative final."'
-        )
+        assert backend.calls[-1].context.splitlines() == [
+            '- [self] "Other target source."',
+            '- [self] "Self final." => "translated:Self final."',
+            '- [peer] "Later context."',
+            '- [peer] "Authoritative final." => "translated:Authoritative final."',
+        ]
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.asyncio
+async def test_peer_final_keeps_frozen_self_target_after_live_history_eviction():
+    harness, backend, _, clock = setup()
+    try:
+        await harness.start()
+        await harness.self_owner.submit_text("Earlier Self turn.")
+        await asyncio.gather(*harness.self_runtime.translation_tasks.values())
+        item = transcript("Provisional Peer source", 1)
+        await partial(harness, item)
+        clock.advance(5)
+        await harness.peer_owner.cloud_captions.check_previews()
+        await idle(harness)
+        frozen = '- [self] "Earlier Self turn." => "translated:Earlier Self turn."'
+        assert backend.calls[-1].context == frozen
+
+        for index in range(4):
+            clock.advance(0.1)
+            await harness.self_owner.submit_text(f"Newer Self turn {index}.")
+            await asyncio.gather(*harness.self_runtime.translation_tasks.values())
+        await final(harness, replace(item, text="Authoritative Peer source."))
+        await idle(harness)
+        assert backend.calls[-1].context == frozen
+
+        await final(harness, transcript("Another Peer turn.", 2))
+        await idle(harness)
+        assert "Earlier Self turn." not in backend.calls[-1].context
     finally:
         await harness.stop()
 
@@ -1004,8 +1421,8 @@ async def test_local_peer_uses_unchanged_per_final_translation_without_preview_o
         await harness.translation_turns.wait_for_idle()
         await harness.output_runtime.wait_for_peer_output_idle()
         assert [call.text for call in backend.calls] == [first.text, second.text]
-        assert all("## Peer provisional" not in call.system_prompt for call in backend.calls)
-        assert all("## Peer continuation" not in call.system_prompt for call in backend.calls)
+        assert all("## Peer Provisional" not in call.system_prompt for call in backend.calls)
+        assert all("## Peer Continuation" not in call.system_prompt for call in backend.calls)
         assert harness.peer_owner.cloud_captions.request_counts == dict.fromkeys(
             ("preview", "final", "repair", "continuation"), 0
         )
@@ -1337,6 +1754,316 @@ def rolling_peer(harness, stream):
         is_current_recognition_stream=lambda _channel, identity: identity == stream,
     )
     return callbacks
+
+
+@pytest.mark.asyncio
+async def test_gemini_preview_deadline_cancels_refresh_and_preserves_shown_caption(
+    preview_timeline,
+):
+    harness, backend, events, clock = setup(clock=preview_timeline.clock)
+    stream = RecognitionStreamIdentity(
+        "peer", 1, 0, "gemini-epoch", ("rolling_free",), "gemini_transcribe"
+    )
+    callbacks = rolling_peer(harness, stream)
+    owner = harness.peer_owner.cloud_captions
+    unit_id = uuid4()
+    initial = STTRecognitionUnit(
+        RecognitionUnitIdentity(stream, unit_id, 1), "Initial preview", is_final=False
+    )
+    refreshed = replace(
+        initial, identity=RecognitionUnitIdentity(stream, unit_id, 2), text="Initial preview grows"
+    )
+    settled = STTRecognitionUnit(
+        RecognitionUnitIdentity(stream, unit_id, 3), "Corrected final source."
+    )
+    try:
+        await harness.start()
+        await callbacks.peer_event_handler(initial)
+        await preview_timeline.advance(5)
+        await idle(harness)
+        assert [event.source_text for event in events] == [initial.text]
+
+        await callbacks.retired_event_handler(
+            STTRecognitionPreviewDeadline(stream, unit_id, clock.now() - 1)
+        )
+        await callbacks.peer_event_handler(
+            STTRecognitionPreviewDeadline(
+                replace(stream, capture_epoch=1), unit_id, clock.now() - 1
+            )
+        )
+        await callbacks.peer_event_handler(refreshed)
+        await preview_timeline.advance(3.75)
+        await callbacks.peer_event_handler(
+            STTRecognitionPreviewDeadline(stream, unit_id, clock.now() + 0.6)
+        )
+        backend.block = True
+        await preview_timeline.advance(0.25)
+        assert [request.text for request in backend.calls] == [initial.text, refreshed.text]
+
+        await preview_timeline.advance(0.35)
+        await idle(harness)
+        assert backend.completions[0].cancelled()
+        assert owner._tasks == set()
+        assert [event.source_text for event in events] == [initial.text]
+        assert harness.peer_runtime.translation_history == []
+
+        backend.block = False
+        await callbacks.peer_event_handler(STTRecognitionUnitTerminal(settled, "final"))
+        await callbacks.peer_event_handler(STTRecognitionUnitTerminal(settled, "final"))
+        await idle(harness)
+        assert [(event.type, event.utterance_id, event.source_text) for event in events] == [
+            ("translation_stream_update", unit_id, initial.text),
+            ("translation_final", unit_id, settled.text),
+        ]
+        assert [entry.text for entry in harness.peer_runtime.translation_history] == [settled.text]
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.asyncio
+async def test_gemini_preview_deadline_prevents_pending_caption_from_rendering(preview_timeline):
+    surface = Surface()
+    presenter = OverlayPresenter(
+        calibration=OverlayCalibration(),
+        clock=preview_timeline.clock,
+        sleep=preview_timeline.sleep,
+        bridge=surface,
+    )
+    harness, backend, _, clock = setup(overlay_sink=presenter, clock=preview_timeline.clock)
+    stream = RecognitionStreamIdentity("peer", 1, 0, "gemini-epoch", ("gemini_transcribe",))
+    callbacks = rolling_peer(harness, stream)
+    unit_id = uuid4()
+    unit = STTRecognitionUnit(
+        RecognitionUnitIdentity(stream, unit_id, 1), "Pending preview", is_final=False
+    )
+    occupant = uuid4()
+    try:
+        await harness.start()
+        await callbacks.peer_event_handler(unit)
+        await preview_timeline.advance(4.75)
+        await presenter.emit(caption(1, occupant, "가" * 64))
+        await callbacks.peer_event_handler(
+            STTRecognitionPreviewDeadline(stream, unit_id, clock.now() + 0.6)
+        )
+        await preview_timeline.advance(0.25)
+        await idle(harness)
+        assert [request.text for request in backend.calls] == [unit.text]
+        assert presenter.peer_fragment_state(unit_id, 0).pending
+
+        await preview_timeline.advance(1)
+        assert all(
+            block.id != f"peer:{unit_id}"
+            for snapshot in surface.snapshots
+            for block in snapshot.blocks
+        )
+
+        settled = STTRecognitionUnit(
+            RecognitionUnitIdentity(stream, unit_id, 2), "Settled late source."
+        )
+        await callbacks.peer_event_handler(STTRecognitionUnitTerminal(settled, "final"))
+        await idle(harness)
+        assert (
+            presenter.snapshot().blocks[-1].id,
+            presenter.snapshot().blocks[-1].primary_text,
+        ) == (
+            f"peer:{unit_id}",
+            f"translated:{settled.text}",
+        )
+    finally:
+        await harness.stop()
+        await presenter.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "preview_size", [10, 64, 130], ids=["single", "split", "split-with-pending-tail"]
+)
+async def test_frozen_gemini_preview_expires_visually_then_native_final_renders_once(
+    preview_timeline, preview_size
+):
+    surface = Surface()
+    presenter = OverlayPresenter(
+        calibration=OverlayCalibration(),
+        clock=preview_timeline.clock,
+        sleep=preview_timeline.sleep,
+        bridge=surface,
+    )
+    harness, backend, _, clock = setup(overlay_sink=presenter, clock=preview_timeline.clock)
+    preview = transcript("The train", 1)
+    settled = replace(preview, text="The train has arrived.")
+    preview_text = "가" * preview_size
+    final_text = "나" * min(preview_size, 64)
+    backend.translations.update({preview.text: preview_text, settled.text: final_text})
+    unit_id = preview.utterance_id
+    block_id = f"peer:{unit_id}"
+    try:
+        await harness.start()
+        await partial(harness, preview, provider="gemini_transcribe")
+        await preview_timeline.advance(5)
+        await idle(harness)
+        preview_fragments = peer_translation_fragments(preview_text)
+        original = [(block.id, block.primary_text) for block in presenter.snapshot().blocks]
+        assert [text for _, text in original] == list(preview_fragments[:2])
+        assert original[0][0] == block_id
+        assert set(surface.expirations.values()) == {13.0}
+        if len(preview_fragments) > 2:
+            assert presenter.peer_fragment_state(unit_id, 2).pending
+
+        await harness.peer_owner.cloud_captions.set_preview_deadline(
+            unit_id, scope=(1, 0, "epoch"), expires_at_s=clock.now() + 0.6
+        )
+        await preview_timeline.advance(0.6)
+        await preview_timeline.advance(7.39)
+        assert [(block.id, block.primary_text) for block in presenter.snapshot().blocks] == original
+        await preview_timeline.advance(0.02)
+        assert presenter.snapshot().blocks == []
+        assert presenter.peer_fragment_states(unit_id) == ()
+        assert harness.peer_runtime.translation_history == []
+        stale_preview = await presenter.emit(
+            caption(100, unit_id, "stale", revision=99, final=False)
+        )
+        assert stale_preview.outcome == "stale"
+
+        await final(harness, settled, provider="gemini_transcribe")
+        await idle(harness)
+        blocks = presenter.snapshot().blocks
+        assert [block.primary_text for block in blocks] == list(
+            peer_translation_fragments(final_text)
+        )
+        assert blocks[0].id == block_id
+        assert [entry.text for entry in harness.peer_runtime.translation_history] == [settled.text]
+        shown = len(surface.snapshots)
+        await final(harness, settled, provider="gemini_transcribe")
+        stale_preview = await presenter.emit(
+            caption(101, unit_id, "stale", revision=99, final=False)
+        )
+        await idle(harness)
+        assert stale_preview.outcome == "stale"
+        assert len(surface.snapshots) == shown
+        assert [request.text for request in backend.calls] == [preview.text, settled.text]
+
+        await preview_timeline.advance(8.01)
+        assert presenter.snapshot().blocks == []
+        await final(harness, settled, provider="gemini_transcribe")
+        stale_preview = await presenter.emit(
+            caption(102, unit_id, "stale", revision=99, final=False)
+        )
+        await idle(harness)
+        assert stale_preview.outcome == "stale"
+        assert presenter.snapshot().blocks == []
+        assert [entry.text for entry in harness.peer_runtime.translation_history] == [settled.text]
+    finally:
+        await harness.stop()
+        await presenter.close()
+
+
+@pytest.mark.asyncio
+async def test_expired_frozen_gemini_preview_renders_joined_final_with_reversed_completions(
+    preview_timeline,
+):
+    surface = Surface()
+    presenter = OverlayPresenter(
+        calibration=OverlayCalibration(),
+        clock=preview_timeline.clock,
+        sleep=preview_timeline.sleep,
+        bridge=surface,
+    )
+    harness, backend, _, clock = setup(overlay_sink=presenter, clock=preview_timeline.clock)
+    first = transcript("Turn left", 1)
+    first_final = replace(first, text="Turn left,")
+    second = transcript("then stop.", 2)
+    joined = f"{first_final.text} {second.text}"
+    backend.translations.update(
+        {first.text: "preview", first_final.text: "older final", joined: "merged final"}
+    )
+    block_id = f"peer:{first.utterance_id}"
+    try:
+        await harness.start()
+        await partial(harness, first, provider="gemini_transcribe")
+        await preview_timeline.advance(5)
+        await idle(harness)
+        assert [(block.id, block.primary_text) for block in presenter.snapshot().blocks] == [
+            (block_id, "preview")
+        ]
+        await harness.peer_owner.cloud_captions.set_preview_deadline(
+            first.utterance_id, scope=(1, 0, "epoch"), expires_at_s=clock.now() + 0.6
+        )
+        await preview_timeline.advance(0.6)
+        await preview_timeline.advance(7.41)
+        assert presenter.snapshot().blocks == []
+
+        backend.block = True
+        await final(harness, first_final, provider="gemini_transcribe")
+        await turn_loop()
+        await partial(harness, second, provider="gemini_transcribe")
+        await final(harness, second, provider="gemini_transcribe")
+        await turn_loop()
+        assert [(request.utterance_id, request.text) for request in backend.calls] == [
+            (first.utterance_id, first.text),
+            (first.utterance_id, first_final.text),
+            (first.utterance_id, joined),
+        ]
+        assert presenter.snapshot().blocks == []
+
+        older, merged = backend.completions
+        merged.set_result(None)
+        await turn_loop()
+        await harness.output_runtime.wait_for_peer_output_idle()
+        assert not older.done()
+        assert [(block.id, block.primary_text) for block in presenter.snapshot().blocks] == [
+            (block_id, "merged final")
+        ]
+        shown = len(surface.snapshots)
+        older.set_result(None)
+        await idle(harness)
+        assert len(surface.snapshots) == shown
+        assert [entry.text for entry in harness.peer_runtime.translation_history] == [joined]
+    finally:
+        await harness.stop()
+        await presenter.close()
+
+
+@pytest.mark.asyncio
+async def test_gemini_delayed_deadline_prevents_first_preview_after_empty_partial():
+    harness, backend, events, clock = setup()
+    stream = RecognitionStreamIdentity("peer", 1, 0, "gemini-epoch", ("gemini_transcribe",))
+    callbacks = rolling_peer(harness, stream)
+    owner = harness.peer_owner.cloud_captions
+    unit_id = uuid4()
+    try:
+        await harness.start()
+        await callbacks.peer_event_handler(
+            STTRecognitionUnit(
+                RecognitionUnitIdentity(stream, unit_id, 1), "", is_final=False, observed_at=0.0
+            )
+        )
+        deadline = STTRecognitionPreviewDeadline(stream, unit_id, clock.now() + 0.6)
+        clock.advance(6)
+        await callbacks.peer_event_handler(deadline)
+        await callbacks.peer_event_handler(
+            STTRecognitionUnit(
+                RecognitionUnitIdentity(stream, unit_id, 2),
+                "Became available during grace",
+                is_final=False,
+                observed_at=0.3,
+            )
+        )
+        await idle(harness)
+        assert backend.calls == []
+        assert owner._segments == {}
+        assert owner._tasks == set()
+
+        settled = STTRecognitionUnit(
+            RecognitionUnitIdentity(stream, unit_id, 3), "Settled without a preview."
+        )
+        await callbacks.peer_event_handler(STTRecognitionUnitTerminal(settled, "final"))
+        await idle(harness)
+        assert [(event.type, event.utterance_id, event.source_text) for event in events] == [
+            ("translation_final", unit_id, settled.text)
+        ]
+        assert owner._preview_deadlines == {}
+    finally:
+        await harness.stop()
 
 
 @pytest.mark.asyncio
@@ -2135,6 +2862,7 @@ async def test_join_estimate_uses_preceding_detected_language_or_configured_fall
         if boundary.startswith("r1")
         else None
     )
+    backend.translations[first_source] = "earlier wording"
     try:
         await harness.start()
         harness.peer_runtime.translation_history.append(
@@ -2158,7 +2886,7 @@ async def test_join_estimate_uses_preceding_detected_language_or_configured_fall
         assert all(
             request.source_language == (detected_language or "auto") for request in backend.calls
         )
-        assert ("## Peer continuation" in backend.calls[-1].system_prompt) == (
+        assert ("## Peer Continuation" in backend.calls[-1].system_prompt) == (
             expected_kind == "continuation"
         )
         assert presenter.snapshot().blocks[-1].id == (
@@ -2167,7 +2895,9 @@ async def test_join_estimate_uses_preceding_detected_language_or_configured_fall
         if expected_kind == "repair":
             assert backend.calls[-1].context == backend.calls[0].context
         else:
-            assert backend.calls[-1].context.endswith(f'- [peer] "{first_source}"')
+            assert backend.calls[-1].context.endswith(
+                f'- [peer] "{first_source}" => "earlier wording"'
+            )
         assert [entry.text for entry in harness.peer_runtime.translation_history] == [
             "Earlier context.",
             *([merged] if expected_kind == "repair" else [first_source, second_source]),

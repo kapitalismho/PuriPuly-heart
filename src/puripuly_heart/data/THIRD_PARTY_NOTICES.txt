@@ -17,12 +17,13 @@ Notable shipped/runtime license families include MIT, Apache-2.0, BSD-3-Clause, 
 
 Runtime/bundled notice-sensitive components:
 - huggingface-hub 2.3.0: Apache-2.0.
-- hf-xet 1.7.0 and its Windows native extension: Apache-2.0.
+- hf-xet 1.7.1: Apache-2.0 for Xet itself. See the license, notices and source materials for the embedded Windows native components below.
 - httpx2 2.16.0 and httpcore2 2.16.0: BSD-3-Clause. Their upstream license payloads remain in the packaged distribution metadata.
-- Flet 1.0.5 and serious_python 5.0.0: Apache-2.0. Native Windows releases retain Flutter's generated dependency notices under data\flutter_assets\NOTICES.Z; the locked Python Flet wheel retains its upstream license metadata.
-- dart-bridge 1.10.0: MIT. The unmodified upstream license is packaged under puripuly_heart\data\licenses\DART-BRIDGE-1.10.0-LICENSE.txt. Source: https://github.com/flet-dev/dart-bridge/tree/v1.10.0 .
+- Flet 1.1.4 and serious_python 6.1.3: Apache-2.0. Native Windows releases retain Flutter's generated dependency notices under data\flutter_assets\NOTICES.Z; the locked Python Flet wheel retains its upstream license metadata.
+- dart-bridge 1.11.0: MIT. The unmodified upstream license is packaged under puripuly_heart\data\licenses\DART-BRIDGE-1.11.0-LICENSE.txt. Source: https://github.com/flet-dev/dart-bridge/tree/v1.11.0 .
+- flutter_smooth_wheel_scroll 0.1.7: MIT, Copyright (c) 2026 Ki Hyun Park. The Windows client uses this library through PuriPuly's scroll extension. Flutter's dependency notices include the license. Source: https://pub.dev/packages/flutter_smooth_wheel_scroll/versions/0.1.7 .
 - soxr / libsoxr: LGPL-2.1-or-later. Windows releases include the LGPL compliance bundle described below. The source-tree license text is `src/puripuly_heart/data/licenses/COPYING.LGPL-2.1.txt`; installed releases stage it under the soxr compliance bundle.
-- python-zeroconf 0.150.0 and its Windows native extension modules: LGPL-2.1-or-later. The exact PyPI source distribution is included in the installed LGPL source bundle described below.
+- python-zeroconf 0.154.0 and its Windows native extension modules: LGPL-2.1-or-later. The exact PyPI source distribution is included in the installed LGPL source bundle described below.
 - certifi: MPL-2.0.
 - NumPy and SciPy binary wheels bundle OpenBLAS, LAPACK, and compiler runtime notices. NumPy carries its wheel-provided notices in the packaged distribution; SciPy's wheel-provided license bundle is included under `puripuly_heart\data\licenses\SCIPY-1.18.0-LICENSE.txt`.
 - CPython 3.14.10: the official distribution LICENSE.txt is packaged under `puripuly_heart\data\licenses\PYTHON-3.14.10-LICENSE.txt`.
@@ -31,22 +32,25 @@ Runtime/bundled notice-sensitive components:
 - sounddevice 0.5.5: releases retain its standard PortAudio runtime and upstream license metadata, but intentionally omit the ASIO-only DLL. `SD_ENABLE_ASIO=1` is unsupported in this distribution.
 - OpenVR runtime DLL: BSD-3-Clause.
 - llama.cpp CPU and Vulkan runtime: MIT.
-- Native Rust overlay/ASR worker dependencies and the Rust standard library retain their upstream licenses. Supplemental aggregate notices are not bundled.
+- Native Rust overlay/ASR worker dependencies and the Rust standard library retain their upstream licenses. The selected ort, ort-sys, libloading and Tokio license texts are in puripuly_heart\data\licenses\NATIVE-RUST-RUNTIME-LICENSES.txt.
 - Noto Sans CJK Medium TTC: SIL Open Font License 1.1.
 - Silero VAD ONNX model: MIT.
 - Smart Turn v3.2 CPU ONNX model: BSD-2-Clause.
 - Bundled fonts: SIL Open Font License 1.1.
 
 Broker runtime direct dependency:
-- Hono: MIT.
+- Hono 4.13.23: MIT (Broker Worker; not part of the Windows installer runtime).
 
 ----
 
 Native photo image processing
 
-The native photo process uses the Rust ort/ort-sys 2.0.0-rc.10 bindings
-(MIT OR Apache-2.0) to load ONNX Runtime dynamically. ONNX Runtime is MIT:
-https://github.com/microsoft/onnxruntime/blob/v1.22.0/LICENSE .
+The native photo process uses the Rust ort/ort-sys 2.0.0-rc.15 bindings
+(MIT OR Apache-2.0) with dynamic loading through libloading 0.9.1 (ISC).
+The bindings request API 28 from the unchanged ONNX Runtime 1.32.0 DLL.
+The runtime's MIT license and third-party notices are included at
+onnxruntime\LICENSE and onnxruntime\ThirdPartyNotices.txt in the packaged
+Python distribution: https://pypi.org/project/onnxruntime/1.32.0/ .
 The photo implementation does not link or distribute OpenCV.
 
 Windows Setup downloads the MobileNetV4 text-segmentation ONNX conversion.
@@ -167,9 +171,13 @@ For package-managed dependencies, the authoritative license texts are distribute
 
 llama.cpp CPU and Vulkan runtime
 Source: https://github.com/ggml-org/llama.cpp
-Pinned release: https://github.com/ggml-org/llama.cpp/releases/tag/b11537
-Pinned commit: 8e2d31e0eb658d0382d3106a61369dff81f0c080
+Pinned release: https://github.com/ggml-org/llama.cpp/releases/tag/b12774 (the nightly corresponding to v1.1.0)
+Pinned commit: 171527522610996f5f0acf12334e185156ca8f44
 License: MIT
+
+Official Windows x64 archives (bytes; SHA-256):
+- llama-b12774-bin-win-cpu-x64.zip (25288075; 44b70b20f3374eec3d16a002beceefef33cc3565678caeb3eea5f6cacba61836)
+- llama-b12774-bin-win-vulkan-x64.zip (39160850; d29a16265d26ef7598209caaf1a544cbfa6abe2858c24b0ce4ae6bff87a76f22)
 
 Bundled LLVM OpenMP runtime (libomp.dll): Apache-2.0 WITH LLVM-exception.
 The complete upstream LICENSE-LLVM-OpenMP, including its additional legacy notices, is installed alongside libomp.dll in each llama.cpp backend directory.
@@ -179,14 +187,21 @@ Windows releases contain the pinned llama.cpp server runtime required for manage
 ----
 
 transcribe.cpp CPU and Vulkan ASR runtime
-Source: https://github.com/handy-computer/transcribe.cpp/tree/8facde6fcd8fb9caa585a5788ab450df6e8ec7db
-Rust bindings and native source version: 0.4.1
+Source: https://github.com/handy-computer/transcribe.cpp/tree/009bcf1ce218f8fd5be88ee255ce456bce246610
+The Rust bindings report version 0.5.2. The worker uses the post-release
+source revision above with PuriPuly's Fun-ASR language overlay, not tag v0.5.2.
 License: MIT
 
 The authenticated native ASR worker bundles matching transcribe.cpp and ggml
 dynamic backends. CPU channels use independent workers; GPU channels share one
 resident Model. Model weights are downloaded separately and retain the model
 licenses below, independently of the runtime's MIT license.
+
+The upstream transcribe.cpp, ggml, miniz and embedded Silero source licenses
+are packaged under puripuly_heart/data/licenses/ as TRANSCRIBE-CPP-LICENSE.txt,
+TRANSCRIBE-CPP-GGML-LICENSE.txt, TRANSCRIBE-CPP-MINIZ-LICENSE.txt and
+TRANSCRIBE-CPP-SILERO-VAD-LICENSE.txt. The engine's Silero source is separate
+from the application's Silero VAD ONNX model.
 
 Modifications: PuriPuly applies a build-time Fun-ASR prompt overlay that maps
 validated ISO language codes to the checkpoint's documented Chinese language
@@ -247,15 +262,16 @@ requirements as the E4B assets.
 
 Hugging Face Hub and Xet download runtime
 Sources: https://github.com/huggingface/huggingface_hub , https://github.com/huggingface/xet-core
-Pinned packages: huggingface-hub 2.3.0 ; hf-xet 1.7.0
+Pinned packages: huggingface-hub 2.3.0 ; hf-xet 1.7.1
 License: Apache-2.0
 Bundled native runtime: hf_xet\hf_xet.pyd on Windows
 
-Embedded native dependencies retain their own licenses. The original upstream
-wheel, parent license and CycloneDX inventory are preserved without modification.
-They do not provide complete embedded-native attribution. Supply the applicable
-copyright, license, NOTICE and source-access materials before redistributing
-native builds.
+Embedded native components retain their individual upstream licenses. The
+Windows x64 distribution preserves the upstream extension, parent license,
+and CycloneDX inventory. Its upstream licenses, copyright notices, source
+references, and unmodified MPL 2.0 source for colored 3.1.1 and option-ext
+0.2.0 are included under puripuly_heart\data\licenses\hf-xet-1.7.1\.
+See NOTICE.txt there for the component inventory and source access.
 
 Native Xet transfers are enabled where compatible with the inherited transfer
 preference and application TLS/proxy policy. Explicit custom CAs, incompatible
@@ -265,8 +281,9 @@ HF_XET_TELEMETRY_ENABLED=0 to prevent Hub agent-harness discovery and native
 transfer telemetry. These opt-outs do not disable native Xet; the inherited
 HF_HUB_DISABLE_XET transfer preference remains independent. Downloads remain
 staged and checked against pinned size/SHA-256 before installation.
-These package updates do not fix all bundled native TLS advisories; see
-https://github.com/kapitalismho/PuriPuly-heart/issues/307 for remaining risks.
+This Xet wheel identifies rustls 0.23.46 and rustls-webpki 0.103.16 in
+its native dependency inventory. This is not a claim that all TLS
+advisories are fixed; see https://github.com/kapitalismho/PuriPuly-heart/issues/307 .
 File-integrity checks do not repair TLS validation.
 
 ----
@@ -290,32 +307,28 @@ F32 GGUF and then Q8_0 using transcribe.cpp converter revision
 metadata patch. This is format conversion and weight quantization, not
 additional training. The original multilingual vocabulary and CTC blank token
 are preserved. This is not an official IBM release. PuriPuly downloads the
-selected export unchanged and uses its existing transcribe.cpp runtime pin
-8facde6fcd8fb9caa585a5788ab450df6e8ec7db, independently of the converter pin.
+selected export unchanged. The transcribe.cpp runtime is versioned separately
+from the converter.
 
 ----
 
-GigaAM-v3 e2e-CTC Q8_0 local CPU model asset (Russian only)
-Original model and author: https://huggingface.co/ai-sage/GigaAM-v3 ; GigaChat Team
-Pinned source checkpoint: cec030b4c4f35d928e4a9044a3bdb29ebd499fac
-Pinned export repository: https://huggingface.co/handy-computer/gigaam-v3-e2e-ctc-gguf/tree/59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b
-Selected export: gigaam-v3-e2e-ctc-Q8_0.gguf
-Size: 272,151,136 bytes
-SHA-256: 9ccce4750dc813a493d96ca15ee251712bedec15ac9a02fa3d2bd732f08ae5eb
+GigaAM-v4 e2e-RNN-T Q8_0 local CPU model asset (Russian and English)
+Original model: https://huggingface.co/ai-sage/GigaAM-v4/tree/180301a192bb45bc2b2ca122e0d4aab24ffe7a96
+Pinned export repository: https://huggingface.co/handy-computer/gigaam-v4-e2e-rnnt-gguf/tree/442d9ac7b0e71f6db48ad8021600a51bf48509c8
+Selected export: gigaam-v4-e2e-rnnt-Q8_0.gguf
+Size: 255,076,352 bytes
+SHA-256: debd6179b9948beba5c60c0944285e577f732610dd50dee1233884e4b46e3e29
 License: MIT
-Copyright (c) 2024 GigaChat Team
-License source: https://huggingface.co/handy-computer/gigaam-v3-e2e-ctc-gguf/blob/59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b/LICENSE
-Attribution notice: https://huggingface.co/handy-computer/gigaam-v3-e2e-ctc-gguf/blob/59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b/NOTICE
-Packaged texts: puripuly_heart/data/licenses/GIGAAM-V3-LICENSE.txt and GIGAAM-V3-NOTICE.txt
+Copyright (c) 2026 Giga
+License source: https://huggingface.co/ai-sage/GigaAM-v4/blob/180301a192bb45bc2b2ca122e0d4aab24ffe7a96/LICENSE
+Packaged text: puripuly_heart/data/licenses/GIGAAM-V4-LICENSE.txt
 
-Modifications: handy-computer converted the pinned ai-sage/GigaAM-v3 checkpoint
-to GGUF for transcribe.cpp, renaming and re-laying-out tensors. Q8_0 stores
-weights at reduced numeric precision; the weights were not retrained or
-fine-tuned. PuriPuly downloads the selected e2e-CTC export unchanged and uses
-the existing transcribe.cpp runtime pin recorded above.
+Modifications: handy-computer converted the source model to GGUF and quantized
+the weights to Q8_0. PuriPuly downloads that export unchanged and uses it for
+offline transcription.
 
 Both Q8_0 assets use weight quantization, not all-INT8 execution. Both have
-byte-identical alternate downloads through hf-mirror.net using their pinned
+byte-identical alternate downloads through hf-mirror.com using their pinned
 repository paths and unchanged size/SHA-256 integrity contracts.
 
 ----
@@ -343,7 +356,7 @@ these selected exports.
 
 The selected GGUF weights are not embedded in the installer. Setup downloads
 the required five-model CPU catalog; the app also supports managed repair or
-reinstall. The existing hf-mirror.net source uses the same pinned paths, file
+reinstall. The existing hf-mirror.com source uses the same pinned paths, file
 sizes and SHA-256 integrity contracts as the primary Hugging Face source.
 
 ----
@@ -351,7 +364,7 @@ sizes and SHA-256 integrity contracts as the primary Hugging Face source.
 Qwen3-ASR-1.7B GGUF model asset (optional GPU download)
 Official upstream source: https://huggingface.co/Qwen/Qwen3-ASR-1.7B
 Manifest mirror source used by the app: https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf
-Additional HTTPS distribution mirror: https://hf-mirror.net/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/92282af1610a2db19d66f2bef1e260f5deca782d/Qwen3-ASR-1.7B-Q6_K.gguf
+Additional HTTPS distribution mirror: https://hf-mirror.com/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/92282af1610a2db19d66f2bef1e260f5deca782d/Qwen3-ASR-1.7B-Q6_K.gguf
 License: Apache-2.0
 
 The local GPU Qwen ASR GGUF model is not committed directly to this repository. The app manifest identifies the pinned downloadable GGUF asset for GPU-based local ASR setup. The GGUF mirror is the official transcribe.cpp port of Qwen3-ASR-1.7B and its model card inherits Apache-2.0 from the upstream Qwen model (see https://github.com/handy-computer/transcribe.cpp/blob/main/docs/models/qwen3-asr-1.7b.md).
@@ -361,7 +374,7 @@ The local GPU Qwen ASR GGUF model is not committed directly to this repository. 
 NVIDIA Parakeet Japanese CTC model assets
 Official upstream source: https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja
 Manifest mirror source used by the app: https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8
-Additional HTTPS distribution mirror: https://hf-mirror.net/ . The application and Setup use the original pinned repository revisions and unchanged file size/SHA-256 contracts through this endpoint. Mirror downloads use direct HTTPS rather than the Hugging Face SDK.
+Additional HTTPS distribution mirror: https://hf-mirror.com/ . The application and Setup use the original pinned repository revisions and unchanged file size/SHA-256 contracts through this endpoint. Mirror downloads use direct HTTPS rather than the Hugging Face SDK.
 License: CC-BY-4.0
 
 The Japanese Parakeet CTC CPU path retains its pinned downloadable ONNX assets and CC BY 4.0 attribution to NVIDIA. Retired multilingual CPU bundles are no longer installed or used as fallbacks.
@@ -406,15 +419,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----
 
-Silero VAD (v6.2.1)
-Source: https://github.com/snakers4/silero-vad
+Silero VAD (v6.3)
+Source: https://github.com/snakers4/silero-vad/tree/63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01
 License: MIT
 
 This application bundles the Silero VAD ONNX model file for offline Voice Activity Detection.
 
 Bundled artifact: silero_vad.onnx
-- size: 2,327,524 bytes
-- sha256: 1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3
+- size: 2,204,103 bytes
+- sha256: f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31
 
 The bundled artifact identity is also pinned in
 src/puripuly_heart/core/vad/bundled.py (SILERO_VAD_RESOURCE_SHA256) and
@@ -490,23 +503,31 @@ Windows packaging retains the complete metadata directories for the exact
 locked distributions below. This preserves their upstream LICENSE, COPYING,
 NOTICE, and AUTHORS payloads at the original `.dist-info` paths:
 
-
 - cffi 2.0.0, including LICENSE and AUTHORS.
 - charset-normalizer 3.4.4.
-- msgpack 1.2.1.
-
+- msgpack 1.2.3: Apache-2.0.
+- OAuthLib 4.0.1: BSD-3-Clause.
+- pyasn1 0.6.5: BSD-2-Clause.
+- Pydantic 2.14.4 and pydantic-core 2.50.5: MIT. The core wheel's
+  CycloneDX dependency inventory is retained alongside its license. The
+  upstream license texts for Rust crates added or updated in that wheel are
+  packaged in puripuly_heart\data\licenses\PYDANTIC-CORE-2.50.5-CHANGED-CRATES-LICENSES.txt.
 - psutil 7.2.2.
 - PyAudioWPatch 0.2.12.8.
-- PyYAML 6.0.3.
-- sherpa-onnx 1.13.8 and sherpa-onnx-core 1.13.8. The core wheel contains no
+- python-osc 1.10.3: public domain (Unlicense); the complete text is in the
+  wheel's METADATA rather than a separate license file.
+- PyYAML 6.0.4: MIT. Its native extension includes LibYAML 0.2.6 (MIT);
+  the LibYAML license is reproduced below.
+- sherpa-onnx 2.0.3 and sherpa-onnx-core 2.0.3. The core wheel contains no
   license-file member; both same-version wheels are from the sherpa-onnx
   project, and the complete LICENSE supplied by the sherpa-onnx wheel is
   retained together with both distributions' metadata.
 - sounddevice 0.5.5.
 
-- python-zeroconf 0.150.0.
+- python-zeroconf 0.154.0.
+- truststore 0.10.5: MIT.
 
-ONNX Runtime 1.28.0 supplies its license payloads in the package directory
+ONNX Runtime 1.32.0 supplies its license payloads in the package directory
 rather than `.dist-info`. Packaging therefore also retains
 `onnxruntime\LICENSE` and `onnxruntime\ThirdPartyNotices.txt`.
 
@@ -517,6 +538,30 @@ distributed. This preserves normal non-ASIO PortAudio host APIs while making
 `SD_ENABLE_ASIO=1` an intentionally unsupported environment option; packaging
 does not unset or special-case that variable at runtime.
 
+LibYAML 0.2.6
+Source: https://github.com/yaml/libyaml/tree/0.2.6
+
+Copyright (c) 2017-2020 Ingy döt Net
+Copyright (c) 2006-2016 Kirill Simonov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ----
 
 Python-SoXR / libsoxr runtime pair
@@ -526,31 +571,36 @@ Bundled runtime: soxr.dll
 Installed compliance bundle: third_party\soxr\
 Installed compliance files: COPYING.LGPL-2.1.txt ; PuriPulyHeart-soxr-third-party-source-bundle.zip
 
-Windows release packaging stages a custom system-linked Python-SoXR 1.1.0 extension
+Windows release packaging stages a custom system-linked Python-SoXR 1.2.0 extension
 module together with a matching soxr.dll runtime under soxr/.
 
 Installed releases include an LGPL compliance bundle under third_party\soxr\ in the installed app tree.
 That installed bundle includes COPYING.LGPL-2.1.txt and the
 PuriPulyHeart-soxr-third-party-source-bundle.zip source bundle.
 
-The bundled source bundle provides the pristine python-soxr 1.1.0 and libsoxr
-0.1.3 source archives used to build the packaged soxr.dll runtime pair. It also
-contains the applied python-soxr build patch, the exact build-tool versions and
-arguments, and the pristine python-zeroconf 0.150.0 source distribution
-supplied as corresponding source for the redistributed upstream wheel binaries.
-The manifest records every source URL and SHA-256 so recipients can verify the
-preserved upstream bytes and reconstruct the modified python-soxr source tree.
+The bundle provides the pristine Python-SoXR 1.2.0 and libsoxr 0.1.3 sources
+and records build-tool versions and flags. It also includes the
+pristine python-zeroconf 0.154.0 source distribution as corresponding source
+for the redistributed wheel binaries. The manifest records the source URLs
+and SHA-256 hashes. No Python-SoXR source patch is needed.
+
+To relink, configure, build and install libsoxr in Release mode with the
+manifest's CMake flags. Build the Python-SoXR wheel with the recorded pip
+arguments, using USE_SYSTEM_LIBSOXR=ON and PYSOXR_STUB_GEN=OFF and pointing
+SOXR_LIBRARY, SOXR_INCLUDE_DIR, CMAKE_PREFIX_PATH and nanobind_DIR at the
+matching build inputs. With the application stopped, place the rebuilt
+soxr.dll next to soxr_ext.pyd in site-packages\soxr\.
 
 ----
 
 python-zeroconf
-Source: https://files.pythonhosted.org/packages/09/ea/34bb185645ecaa18d34e5883bffea71aa9bffbbb994634884e8b2f3ad0c4/zeroconf-0.150.0.tar.gz
-Source SHA-256: a5fe7feab1de6ef5e541e0a3d07e534fd91629b813fc27281593584100f63164
+Source: https://files.pythonhosted.org/packages/d6/dd/b1eb6a87dc0376289fb78c13231c4702797da49dd0da062c5d46a4cff865/zeroconf-0.154.0.tar.gz
+Source SHA-256: 830315497af9bbd75924c2218cd3b64f0bde0e808ee316aabb5d9288836c0c43
 Upstream repository: https://github.com/python-zeroconf/python-zeroconf
-Upstream tag: 0.150.0
-Upstream commit: 4f3fa73c504f7dc10d9f3ad5846b5db4805928cd
+Upstream tag: 0.154.0
+Upstream commit: a8ed0a8b6fac3d0acd7aa037985a74e7a2d816ef
 License: LGPL-2.1-or-later
-Bundled runtime: zeroconf 0.150.0 Python package and Windows native extension modules
+Bundled runtime: zeroconf 0.154.0 Python package and Windows native extension modules
 Corresponding source: PuriPulyHeart-soxr-third-party-source-bundle.zip
 
 The release consumes the ordinary CPython 3.14 Windows wheel pinned in uv.lock. The

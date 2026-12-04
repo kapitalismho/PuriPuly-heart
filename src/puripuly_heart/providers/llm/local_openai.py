@@ -11,6 +11,7 @@ import httpx
 
 from puripuly_heart.core.llm.latency import current_attempt
 from puripuly_heart.domain.models import Translation
+from puripuly_heart.providers.llm.chat_completions import decode_chat_completion_text
 from puripuly_heart.providers.llm.error_details import (
     LLMResponseError,
     record_probe_cleanup_failure,
@@ -94,39 +95,6 @@ def _build_system_prompt(*, system_prompt: str, source_language: str, target_lan
         system_prompt.format(source_language=source_language, target_language=target_language)
         if "{source_language}" in system_prompt
         else system_prompt
-    )
-
-
-def _extract_message_content(content: object) -> str:
-    if isinstance(content, str):
-        stripped = content.strip()
-        if stripped:
-            return stripped
-        raise LLMResponseError(
-            "Local LLM response contained empty message content", provider="local_llm"
-        )
-    if isinstance(content, list):
-        parts: list[str] = []
-        for item in content:
-            if isinstance(item, dict):
-                text = item.get("text")
-                if isinstance(text, str) and text.strip():
-                    parts.append(text.strip())
-        if parts:
-            return "\n".join(parts)
-    raise LLMResponseError(
-        "Local LLM response did not contain message content", provider="local_llm"
-    )
-
-
-def _has_length_finish_reason(data: object) -> bool:
-    if not isinstance(data, dict):
-        return False
-    choices = data.get("choices")
-    if not isinstance(choices, list):
-        return False
-    return any(
-        isinstance(choice, dict) and choice.get("finish_reason") == "length" for choice in choices
     )
 
 
@@ -279,24 +247,14 @@ class HttpxLocalOpenAIClient:
             raise LLMResponseError("Local LLM response was not a JSON object", provider="local_llm")
         if observation is not None:
             observation.record_openai_response(data)
-        choices = data.get("choices")
-        if not isinstance(choices, list) or not choices:
-            raise LLMResponseError(
-                "Local LLM response did not contain choices", provider="local_llm"
-            )
-        if _has_length_finish_reason(data):
-            raise LLMResponseError(
-                "Local LLM response was truncated by max_tokens limit", provider="local_llm"
-            )
-        first = choices[0]
-        if not isinstance(first, dict):
-            raise LLMResponseError("Local LLM response choice was malformed", provider="local_llm")
-        message = first.get("message")
-        if not isinstance(message, dict):
-            raise LLMResponseError(
-                "Local LLM response did not contain message", provider="local_llm"
-            )
-        return _extract_message_content(message.get("content"))
+        return decode_chat_completion_text(
+            data,
+            provider="local_llm",
+            label="Local LLM",
+            length_limit="max_tokens",
+            malformed_choice="choice was malformed",
+            missing_message="did not contain message",
+        )
 
     async def close(self) -> None:
         async with self._client_lock:

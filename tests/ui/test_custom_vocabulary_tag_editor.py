@@ -7,6 +7,8 @@ import pytest
 ft = pytest.importorskip("flet")
 
 from puripuly_heart.ui.components.settings import custom_vocabulary_tag_editor as editor_module
+from puripuly_heart.ui.components.settings.language_hint_editor import LanguageHintEditor
+from tests.ui.test_motion import LoopPage, Mount
 
 
 def _make_editor():
@@ -18,7 +20,7 @@ def _chip_controls(editor) -> list[ft.Container]:
 
 
 def _chip_term_text(chip: ft.Container) -> ft.Text:
-    term_text = chip.content
+    term_text = chip.label
     assert isinstance(term_text, ft.Text)
     return term_text
 
@@ -48,10 +50,9 @@ def test_set_terms_renders_compact_chips_above_native_input() -> None:
     assert editor._input_field not in editor._chips_wrap.controls
     assert _chip_term_text(chips[0]).width is None
     assert _chip_term_text(chips[0]).size == module._CHIP_TEXT_SIZE
-    assert chips[0].padding.left == module._CHIP_HORIZONTAL_PADDING
-    assert chips[0].padding.right == module._CHIP_HORIZONTAL_PADDING
-    assert chips[0].padding.top == module._CHIP_VERTICAL_PADDING
-    assert chips[0].padding.bottom == module._CHIP_VERTICAL_PADDING
+    padding = chips[0].content.controls[0].padding
+    assert padding.left == padding.right == module._CHIP_HORIZONTAL_PADDING
+    assert padding.top == padding.bottom == module._CHIP_VERTICAL_PADDING
     assert callable(chips[0].on_click)
     assert callable(chips[0].on_hover)
     assert chips[0].tooltip is None
@@ -165,24 +166,27 @@ def test_clicking_chip_calls_remove_callback_with_visible_term() -> None:
     assert not any(isinstance(node, ft.IconButton) for node in _iter_controls(chip))
 
 
-def test_chip_hover_matches_dashboard_active_button_colors() -> None:
+def test_chip_hover_blends_between_theme_roles() -> None:
     module = editor_module
     editor = _make_editor()
     editor.set_terms(["Puripuly"])
     chip = _chip_controls(editor)[0]
-    term_text = _chip_term_text(chip)
+    normal, active = chip.content.controls
 
     chip.on_hover(SimpleNamespace(data="true", control=chip))
 
-    assert chip.bgcolor == module.COLOR_PRIMARY
-    assert chip.border.top.color == module.COLOR_PRIMARY
-    assert term_text.color == ft.Colors.WHITE
+    assert active.opacity == 1.0
+    assert active.animate_opacity == ft.Animation(150, ft.AnimationCurve.EASE_OUT)
+    assert active.bgcolor == module.COLOR_ACTIVE_CONTROL
+    assert active.border.top.color == module.COLOR_PRIMARY
+    assert active.content.content.color == module.COLOR_ON_ACTIVE_CONTROL
+    assert normal.bgcolor == module.COLOR_PRIMARY_CONTAINER
+    assert normal.border.top.color == module.COLOR_DIVIDER
+    assert normal.content.color == module.COLOR_ON_PRIMARY_CONTAINER
 
     chip.on_hover(SimpleNamespace(data="false", control=chip))
 
-    assert chip.bgcolor == module.COLOR_PRIMARY_CONTAINER
-    assert chip.border.top.color == module.COLOR_DIVIDER
-    assert term_text.color == module.COLOR_ON_PRIMARY_CONTAINER
+    assert active.opacity == 0.0
 
 
 def test_clear_input_clears_unsubmitted_add_text() -> None:
@@ -212,3 +216,48 @@ def test_long_hint_text_is_constrained_without_hover_tooltips() -> None:
     assert term_text.width <= 240
     assert term_text.max_lines == 1
     assert term_text.overflow == ft.TextOverflow.ELLIPSIS
+
+
+@pytest.mark.parametrize(
+    "editor_type", [editor_module.CustomVocabularyTagEditor, LanguageHintEditor]
+)
+def test_only_user_added_chips_animate_and_locale_refresh_does_not_replay(
+    monkeypatch, editor_type
+) -> None:
+    page = LoopPage()
+    editor = editor_type()
+    Mount(monkeypatch, editor, page)
+    Mount(monkeypatch, editor._chips_wrap, page)
+    try:
+        editor.set_terms(["en"])
+        existing = _chip_controls(editor)[0]
+        assert (existing.scale, existing.opacity) == (1.0, 1.0)
+
+        editor.set_terms(["en", "ja"], animate_new=True)
+        retained, added = _chip_controls(editor)
+        assert retained is existing
+        assert (retained.scale, retained.opacity) == (1.0, 1.0)
+        assert (added.scale, added.opacity) == (0.82, 0.0)
+
+        Mount(monkeypatch, added, page)
+        page.drain(0.08)
+        assert added.animate_scale == ft.Animation(220, ft.AnimationCurve.EASE_OUT_BACK)
+        assert added.animate_opacity == ft.Animation(150, ft.AnimationCurve.EASE_OUT)
+        editor.set_terms(["en", "ja"])
+        editor.apply_locale()
+
+        after = _chip_controls(editor)
+        assert after[0] is existing
+        assert after[1] is added
+        assert all((chip.scale, chip.opacity) == (1.0, 1.0) for chip in after)
+
+        editor.set_terms(["en", "ja", "ko"], animate_new=True)
+        pending = _chip_controls(editor)[-1]
+        mount = Mount(monkeypatch, pending, page)
+        assert (pending.scale, pending.opacity) == (0.82, 0.0)
+        editor.cancel_motion(update=False)
+        assert (pending.scale, pending.opacity) == (1.0, 1.0)
+        page.drain(0.08)
+        assert mount.updates == 0
+    finally:
+        page.loop.close()

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Callable, Literal, Sequence
 
 import flet as ft
+from puri_scroll import PuriScrollView
 
 from puripuly_heart.ui.flet_runtime import (
     control_page,
@@ -15,7 +16,6 @@ from puripuly_heart.ui.flet_runtime import (
 from puripuly_heart.ui.fonts import TypeFace, locale_body_letter_spacing
 from puripuly_heart.ui.i18n import get_locale
 from puripuly_heart.ui.theme import (
-    COLOR_BACKGROUND,
     COLOR_DIVIDER,
     COLOR_ON_BACKGROUND,
     COLOR_ON_PRIMARY_CONTAINER,
@@ -23,6 +23,7 @@ from puripuly_heart.ui.theme import (
     COLOR_PRIMARY_CONTAINER,
     COLOR_SECONDARY,
     COLOR_SURFACE,
+    COLOR_WINDOW_BACKGROUND,
     text_style,
 )
 
@@ -34,12 +35,15 @@ class TextSubtab:
     controls: Sequence[ft.Control]
 
 
-class _ScrollBody(ft.Column):
-    def __init__(self, tab_key: str, controls: Sequence[ft.Control], *, on_scroll) -> None:
+class _ScrollBody(PuriScrollView):
+    def __init__(self, tab_key: str, controls: Sequence[ft.Control], *, record_scroll) -> None:
+        def on_scroll(e: ft.OnScrollEvent) -> None:
+            ft.context.disable_auto_update()
+            record_scroll(tab_key, e)
+
         super().__init__(
-            controls=list(controls),
+            content=ft.Column(controls=list(controls), spacing=16),
             expand=True,
-            spacing=16,
             scroll=ft.ScrollMode.AUTO,
             on_scroll=on_scroll,
             scroll_interval=0,
@@ -104,7 +108,6 @@ class _BottomDockedTextTab(ft.Container):
     def set_active(self, active: bool) -> None:
         self._active = active
         self.label.color = COLOR_PRIMARY if active else COLOR_SECONDARY
-        self._refresh()
 
     def set_font_family(self, font_family: str | None) -> None:
         self.label.font_family = font_family
@@ -168,7 +171,7 @@ class TextSubtabShell(ft.Column):
         )
         self.subtab_bar = ft.Container(
             content=self.subtab_row,
-            bgcolor=COLOR_BACKGROUND if self._is_bottom_docked else COLOR_SURFACE,
+            bgcolor=COLOR_WINDOW_BACKGROUND if self._is_bottom_docked else COLOR_SURFACE,
             border=self._build_subtab_bar_border(),
             border_radius=None if self._is_bottom_docked else 24,
             height=64 if self._is_bottom_docked else None,
@@ -177,11 +180,7 @@ class TextSubtabShell(ft.Column):
             ),
         )
         self.body_by_key = {
-            tab.key: _ScrollBody(
-                tab.key,
-                tab.controls,
-                on_scroll=lambda e, tab_key=tab.key: self.record_scroll(tab_key, e),
-            )
+            tab.key: _ScrollBody(tab.key, tab.controls, record_scroll=self.record_scroll)
             for tab in tabs
         }
         self.body_host = ft.Stack(controls=list(self.body_by_key.values()), expand=True)

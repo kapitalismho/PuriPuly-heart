@@ -6,7 +6,7 @@ import json
 import os
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -15,6 +15,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from puripuly_heart.core.diagnostics import exception_diagnostics
+from puripuly_heart.core.storage._windows_credential_lock import windows_credential_lock
 
 _GEMINI_API_KEY = "gemini_api_key"
 _GEMINI_LEGACY_KEYS = ("gemini_transcribe_api_key", "google_api_key")
@@ -52,38 +53,44 @@ class KeyringSecretStore:
 
         return keyring
 
+    def _vault_access(self) -> AbstractContextManager[None]:
+        if os.name == "nt":
+            return windows_credential_lock(self.service_name, operation_group="vault")
+        return nullcontext()
+
     def get(self, key: str) -> str | None:
-        keyring = self._keyring()
-        return keyring.get_password(self.service_name, key)
+        with self._vault_access():
+            return self._keyring().get_password(self.service_name, key)
 
     def set(self, key: str, value: str) -> None:
-        keyring = self._keyring()
-        keyring.set_password(self.service_name, key, value)
+        with self._vault_access():
+            self._keyring().set_password(self.service_name, key, value)
 
     def delete(self, key: str) -> None:
-        keyring = self._keyring()
-        try:
-            keyring.delete_password(self.service_name, key)
-        except Exception as exc:
-            errors = getattr(keyring, "errors", None)
-            password_delete_error = getattr(errors, "PasswordDeleteError", None)
-            if password_delete_error is not None and isinstance(exc, password_delete_error):
-                if keyring.get_password(self.service_name, key) is None:
-                    return
+        with self._vault_access():
+            keyring = self._keyring()
+            try:
+                keyring.delete_password(self.service_name, key)
+            except Exception as exc:
+                errors = getattr(keyring, "errors", None)
+                password_delete_error = getattr(errors, "PasswordDeleteError", None)
+                if password_delete_error is not None and isinstance(exc, password_delete_error):
+                    if keyring.get_password(self.service_name, key) is None:
+                        return
                 raise
-            raise
 
     def _migrate_gemini_api_key(self) -> None:
-        values = {key: self.get(key) for key in (_GEMINI_API_KEY, *_GEMINI_LEGACY_KEYS)}
-        selected = values[_GEMINI_API_KEY] or values["gemini_transcribe_api_key"]
-        if selected:
-            if not values[_GEMINI_API_KEY]:
-                self.set(_GEMINI_API_KEY, selected)
-            if self.get(_GEMINI_API_KEY) != selected:
-                raise ValueError("secret migration canonical write not retained")
-        for key in _GEMINI_LEGACY_KEYS:
-            if values[key] is not None and self.get(key) == values[key]:
-                self.delete(key)
+        with self._vault_access():
+            values = {key: self.get(key) for key in (_GEMINI_API_KEY, *_GEMINI_LEGACY_KEYS)}
+            selected = values[_GEMINI_API_KEY] or values["gemini_transcribe_api_key"]
+            if selected:
+                if not values[_GEMINI_API_KEY]:
+                    self.set(_GEMINI_API_KEY, selected)
+                if self.get(_GEMINI_API_KEY) != selected:
+                    raise ValueError("secret migration canonical write not retained")
+            for key in _GEMINI_LEGACY_KEYS:
+                if values[key] is not None and self.get(key) == values[key]:
+                    self.delete(key)
 
 
 def mask_secret(value: str, *, unmasked_prefix: int = 3) -> str:
@@ -172,14 +179,10 @@ class EncryptedFileSecretStore:
 @contextmanager
 def _secret_file_lock(path: Path) -> Iterator[None]:
     with path.with_suffix(path.suffix + ".lock").open("a+b") as handle:
-        handle.seek(0, os.SEEK_END)
-        if handle.tell() == 0:
-            handle.write(b"\0")
-            handle.flush()
-        handle.seek(0)
         if os.name == "nt":
             import msvcrt
 
+            handle.seek(0)
             while True:
                 try:
                     msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
@@ -189,6 +192,10 @@ def _secret_file_lock(path: Path) -> Iterator[None]:
                         raise
                     time.sleep(0.05)
             try:
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b"\0")
+                    handle.flush()
                 yield
             finally:
                 handle.seek(0)

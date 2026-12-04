@@ -2,27 +2,38 @@ from __future__ import annotations
 
 import asyncio
 import webbrowser
-from collections.abc import Callable, Sequence
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
-from functools import partial
+from functools import cache, partial
+from math import inf
 from typing import Protocol
 
 import flet as ft
+from puri_scroll import PuriScrollView
 
 from puripuly_heart.app.ports.agent_chat import AgentChatPort, AgentChatSnapshot
+from puripuly_heart.core.conversation_history import ConversationHistory
+from puripuly_heart.ui import motion
 from puripuly_heart.ui.agent_chat_model import (
+    RESET_SEPARATORS,
     ChatItem,
+    HistoryRow,
     LeftView,
+    TranslationTarget,
     applied_label,
+    assistant_lines,
     change_blocks,
     chat_items,
     done_status,
     history_rows,
     last_reply_index,
+    response_handoff,
     select_left,
 )
 from puripuly_heart.ui.components.power_button import PowerButton
 from puripuly_heart.ui.flet_runtime import (
+    control_page,
     is_hover_active,
     run_control_method,
     update_control_if_mounted,
@@ -31,7 +42,6 @@ from puripuly_heart.ui.fonts import font_for_language
 from puripuly_heart.ui.i18n import provider_label, t
 from puripuly_heart.ui.motion import press
 from puripuly_heart.ui.theme import (
-    COLOR_BACKGROUND,
     COLOR_DISPLAY_SOURCE,
     COLOR_DIVIDER,
     COLOR_ERROR,
@@ -44,12 +54,25 @@ from puripuly_heart.ui.theme import (
     COLOR_SURFACE,
     COLOR_TRANS_ON,
     COLOR_TRANS_TONAL,
+    COLOR_WINDOW_BACKGROUND,
 )
 
 LEFT_WIDTH = 491
 BUBBLE_GAP = 72
 SCROLL_END_SLACK = 24.0
 SCROLL_RESTORE_DELAY_S = 0.05
+SCROLL_CURVE = ft.AnimationCurve.EASE_OUT_CUBIC
+CHAT_FOLLOW = ft.Animation(240, SCROLL_CURVE)
+HISTORY_FOLLOW_MS = 220
+ASSISTANT_CADENCE_S = 0.15
+ASSISTANT_RISE = 7
+ASSISTANT_ENTER = ft.Animation(260, SCROLL_CURVE)
+USER_RISE = 5
+USER_ENTER = ft.Animation(220, SCROLL_CURVE)
+HISTORY_RISE = 6
+HISTORY_TRANSLATION_RISE = 4
+HISTORY_ENTER = ft.Animation(240, SCROLL_CURVE)
+HISTORY_STAGGER_S = 0.125
 HISTORY_BUBBLE_WIDTH = 380
 BACK_HEIGHT = 52
 PANEL_GAP = 24
@@ -58,6 +81,8 @@ FADE = ft.Animation(200, ft.AnimationCurve.EASE_OUT)
 HOVER = ft.Animation(200, ft.AnimationCurve.EASE_OUT)
 DICTATION_LIMIT_S = 60.0
 HISTORY_REFRESH_S = 0.5
+HISTORY_PAGE_ROWS = 24
+HISTORY_MIN_ROW_HEIGHT = 48
 X_CONTACT_URL = "https://x.com/kapitalismho"
 
 
@@ -71,7 +96,7 @@ class DictationSource(Protocol):
 class AgentChatHooks:
     open_folder: Callable[[], None] | None = None
     show_snackbar: Callable[[str, str], None] | None = None
-    conversation_records: Callable[[], Sequence[object]] | None = None
+    conversation_history: ConversationHistory | None = None
     dictation: DictationSource | None = None
     run_task: Callable[[Callable[[], object]], object] | None = None
 
@@ -92,35 +117,289 @@ class _Dictation:
         return " ".join(part for part in [self.base, *committed] if part)
 
 
+@dataclass(slots=True)
+class _ProgramScroll:
+    offset: float
+    animated: bool
+    reverse: bool
+    started: bool = False
+    target: float | None = None
+    extent: float = 0.0
+    viewport: float = 0.0
+    stable_target: bool = True
+
+    def _target_at(self, extent: float) -> float:
+        target = extent + self.offset + 1 if self.offset < 0 else self.offset
+        return max(0.0, min(target, extent))
+
+    def at_target(self, event: ft.OnScrollEvent) -> bool:
+        return abs(event.pixels - self._target_at(event.max_scroll_extent)) <= 1.0
+
+    def begin(self, event: ft.OnScrollEvent) -> None:
+        self.started = True
+        if self.animated:
+            self.target = None
+            self.stable_target = True
+            self.track_geometry(event)
+
+    def track_geometry(self, event: ft.OnScrollEvent) -> None:
+        if self.target is None:
+            self.extent = event.max_scroll_extent
+            self.viewport = event.viewport_dimension
+            self.target = self._target_at(self.extent)
+        elif self.stable_target:
+            self.stable_target = self._target_still_valid(event)
+
+    def stopped_short(self, event: ft.OnScrollEvent) -> bool:
+        return (
+            self.target is not None
+            and self.stable_target
+            and self._target_still_valid(event)
+            and abs(event.pixels - self.target) > 1.0
+        )
+
+    def passed_target(self, event: ft.OnScrollEvent) -> bool:
+        if self.target is None or not self.stable_target:
+            return False
+        passed = self.target - event.pixels if self.reverse else event.pixels - self.target
+        return passed > 1.0
+
+    def reached_target(self, event: ft.OnScrollEvent) -> bool:
+        return self.target is not None and abs(event.pixels - self.target) <= 1.0
+
+    def _target_still_valid(self, event: ft.OnScrollEvent) -> bool:
+        return self.viewport == event.viewport_dimension and self.extent <= event.max_scroll_extent
+
+
+def _scroll_direction(delta: float) -> ft.ScrollDirection:
+    return ft.ScrollDirection.REVERSE if delta > 0 else ft.ScrollDirection.FORWARD
+
+
 class _ScrollMemory:
     """Keeps a list at its end while the reader is there, otherwise at the last read offset."""
 
-    def __init__(self, listing: ft.ListView, run: Callable[[Callable[[], object]], object]) -> None:
+    def __init__(
+        self, listing: PuriScrollView, run: Callable[[Callable[[], object]], object]
+    ) -> None:
         self.listing = listing
         self.offset = 0.0
+        self.extent = 0.0
         self.at_end = True
         self._run = run
-        listing.on_scroll = self._scrolled
-        listing.scroll_interval = 100
+        self._revision = 0
+        self._delay: asyncio.Future[None] | None = None
+        self._instant_offset: float | None = None
+        self._axis_sync_revision: int | None = None
+        self._user_direction = ft.ScrollDirection.IDLE
+        self._unmarked_reader = False
+        self._program: _ProgramScroll | None = None
+        self._deferred_follow = False
 
-    def _scrolled(self, event) -> None:
+    def retire(self) -> None:
+        self._user_direction = ft.ScrollDirection.IDLE
+        self._unmarked_reader = False
+        self._program = None
+        self.supersede()
+
+    def supersede(self) -> None:
+        self._revision += 1
+        self._instant_offset = None
+        self._axis_sync_revision = None
+        self._deferred_follow = False
+        if self._delay is not None and not self._delay.done():
+            self._delay.set_result(None)
+
+    def observe(self, event: ft.OnScrollEvent) -> bool:
+        if self._axis_sync_revision is not None:
+            return False
+        kind = event.event_type
+        if kind == ft.ScrollType.USER:
+            self._user_direction = event.direction or ft.ScrollDirection.IDLE
+            if self._user_direction == ft.ScrollDirection.IDLE:
+                return False
+            self._take_reader_ownership()
+            if self._moving_away(self._user_direction):
+                self.at_end = False
+            return True
+        program = self._program
+        if kind == ft.ScrollType.END:
+            self._user_direction = ft.ScrollDirection.IDLE
+            self._unmarked_reader = False
+            if program is not None and program.started:
+                if program.reverse == self.listing.reverse and program.stopped_short(event):
+                    self._take_reader_ownership()
+                    self.remember(event)
+                    self.at_end = self._at_edge(event)
+                    return True
+                if program.reached_target(event) or program.at_target(event):
+                    self._program = None
+                    if self._deferred_follow:
+                        self._deferred_follow = False
+                        self.follow()
+                else:
+                    program.started = False
+                    self._deferred_follow = False
+            return False
+        if kind == ft.ScrollType.START:
+            if self._user_direction == ft.ScrollDirection.IDLE and not self._unmarked_reader:
+                if program is not None and (program.animated or program.at_target(event)):
+                    program.begin(event)
+                else:
+                    self._take_reader_ownership(unmarked=True)
+            return False
+        if kind != ft.ScrollType.UPDATE or not event.scroll_delta:
+            return False
+        if program is not None and program.animated and program.started:
+            program.track_geometry(event)
+        direction = self._user_direction
+        if direction == ft.ScrollDirection.IDLE:
+            direction = _scroll_direction(event.scroll_delta)
+            if not self._unmarked_reader:
+                if (
+                    program is None
+                    or not program.started
+                    or program.reverse != self.listing.reverse
+                    or (
+                        not self._moving_away(direction) and not program.passed_target(event)
+                        if program.animated
+                        else program.at_target(event)
+                    )
+                ):
+                    return False
+                self._take_reader_ownership(unmarked=True)
+        self.remember(event)
+        if self._moving_away(direction) or (self._unmarked_reader and not self._at_edge(event)):
+            self.at_end = False
+        return True
+
+    def _at_edge(self, event: ft.OnScrollEvent) -> bool:
+        if self.listing.reverse:
+            return event.pixels <= 1.0
+        return event.pixels >= event.max_scroll_extent - 1.0
+
+    def _take_reader_ownership(self, *, unmarked: bool = False) -> None:
+        self._program = None
+        self._unmarked_reader = unmarked
+        self.supersede()
+
+    def _moving_away(self, direction: ft.ScrollDirection) -> bool:
+        return direction == (
+            ft.ScrollDirection.REVERSE if self.listing.reverse else ft.ScrollDirection.FORWARD
+        )
+
+    def remember(self, event) -> None:
         self.offset = float(event.pixels)
-        self.at_end = event.pixels >= event.max_scroll_extent - SCROLL_END_SLACK
+        self.extent = float(event.max_scroll_extent)
+        self.at_end = (
+            event.pixels <= SCROLL_END_SLACK
+            if self.listing.reverse
+            else event.pixels >= event.max_scroll_extent - SCROLL_END_SLACK
+        )
 
     def follow(self) -> None:
-        if self.at_end:
-            self._run(partial(self._scroll, -1))
-
-    def restore(self) -> None:
-        self._run(partial(self._scroll, -1 if self.at_end else self.offset, wait=True))
-
-    async def _scroll(self, offset: float, *, wait: bool = False) -> None:
-        if wait:
-            await asyncio.sleep(SCROLL_RESTORE_DELAY_S)
-        try:
-            await self.listing.scroll_to(offset=offset)
-        except Exception:
+        if not self.at_end or self._axis_sync_revision is not None:
             return
+        if self._defer_active_follow():
+            return
+        offset = self.restore_offset
+        if offset != self._instant_offset:
+            self._request(
+                offset,
+                wait=not self.listing.reverse,
+                duration=HISTORY_FOLLOW_MS if self._instant_offset is None else 0,
+            )
+
+    def _defer_active_follow(self) -> bool:
+        program = self._program
+        if program is not None and program.animated and program.started:
+            self._deferred_follow = True
+            return True
+        return False
+
+    @property
+    def restore_offset(self) -> float:
+        if self.at_end:
+            return 0 if self.listing.reverse else -1
+        if self.listing.reverse:
+            return min(0.0, self.offset - self.extent) - 1
+        return self.offset
+
+    def restore(
+        self, *, offset: float | None = None, wait: bool = True, axis_change: bool = False
+    ) -> None:
+        if self._axis_sync_revision is not None and not axis_change:
+            return
+        if offset is None:
+            offset = self.restore_offset
+        self._request(offset, wait=wait, duration=0, axis_change=axis_change)
+
+    def _request(
+        self, offset: float, *, wait: bool, duration: int, axis_change: bool = False
+    ) -> None:
+        self._user_direction = ft.ScrollDirection.IDLE
+        self._unmarked_reader = False
+        self.supersede()
+        if axis_change:
+            self._axis_sync_revision = self._revision
+        if duration == 0:
+            self._instant_offset = offset
+        if (
+            self._run(partial(self._scroll, self._revision, offset, wait=wait, duration=duration))
+            is None
+        ):
+            self._instant_offset = None
+            self._axis_sync_revision = None
+
+    async def _scroll(self, revision: int, offset: float, *, wait: bool, duration: int) -> None:
+        if revision != self._revision:
+            return
+        if wait:
+            delay = asyncio.get_running_loop().create_future()
+            self._delay = delay
+            try:
+                await asyncio.wait_for(delay, SCROLL_RESTORE_DELAY_S)
+            except TimeoutError:
+                pass
+            finally:
+                if self._delay is delay:
+                    self._delay = None
+        if revision != self._revision:
+            return
+        if duration and self._defer_active_follow():
+            return
+        self._instant_offset = None
+        if not self.at_end:
+            self.offset = max(0.0, self.extent + offset + 1 if offset < 0 else offset)
+        self._program = program = _ProgramScroll(offset, bool(duration), self.listing.reverse)
+        try:
+            await self.listing.scroll_to(offset=offset, duration=duration, curve=SCROLL_CURVE)
+        except AssertionError, RuntimeError, TimeoutError:
+            if self._program is program:
+                self._program = None
+            return
+        finally:
+            if self._axis_sync_revision == revision:
+                self._axis_sync_revision = None
+
+
+@dataclass(slots=True)
+class _AssistantRow:
+    control: ft.Container
+    lines: tuple[str, ...] = ()
+
+    @property
+    def bubbles(self) -> list[ft.Container]:
+        return self.control.content.controls
+
+
+@dataclass(slots=True)
+class _HistoryEntry:
+    model: HistoryRow
+    control: ft.Container
+    texts: ft.Column
+    time: ft.Text
+    translations: dict[TranslationTarget, ft.Container]
+    source: ft.Container | None = None
 
 
 class AgentChatView(ft.Row):
@@ -139,8 +418,14 @@ class AgentChatView(ft.Row):
         self._action_pending = False
         self._key_failed: set[str] = set()
         self._dictation = _Dictation()
-        self._chat_keys: tuple[str, ...] = ()
-        self._chat_rows: dict[str, ft.Control] = {}
+        self._chat_items: list[ChatItem] = []
+        self._chat_rows: dict[ChatItem, ft.Control] = {}
+        self._assistant_rows: dict[str, _AssistantRow] = {}
+        self._chat_pending: deque[_AssistantRow] = deque()
+        self._chat_next_reveal = -inf
+        self._chat_motion = motion.MotionScope()
+        self._chat_revision = 0
+        self._split_assistant = cache(assistant_lines)
         self._input_edits = 0
 
         self._history_tile = PowerButton("HISTORY", ft.Icons.FORUM, self._open_history)
@@ -176,27 +461,52 @@ class AgentChatView(ft.Row):
             expand=True,
         )
         self._messages = ft.Column(
-            spacing=18,
-            scroll=ft.ScrollMode.AUTO,
-            auto_scroll=True,
-            auto_scroll_animation=0,
+            spacing=18 - USER_RISE,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-            expand=True,
         )
-        self._history_list = ft.ListView(expand=True, spacing=14)
+        self._chat_viewport = PuriScrollView(
+            content=self._messages,
+            expand=True,
+            scroll=ft.ScrollMode.AUTO,
+            follow_to_end=True,
+            auto_scroll_animation=CHAT_FOLLOW,
+        )
+        self._history_content = ft.Column(
+            spacing=14 - HISTORY_RISE, tight=True, on_size_change=self._history_resized
+        )
+        self._history_list = PuriScrollView(
+            content=self._history_content,
+            expand=True,
+            scroll=ft.ScrollMode.AUTO,
+            scroll_interval=-1,
+            on_scroll=self._history_scrolled,
+            on_size_change=self._history_viewport_resized,
+        )
         self._history_scroll = _ScrollMemory(self._history_list, self._run)
-        self._history_keys: tuple = ()
-        self._history_rows: dict[str, tuple[object, ft.Control]] = {}
+        self._history_projection: list[HistoryRow] = []
+        self._history_end = 0
+        self._history_limit = HISTORY_PAGE_ROWS
+        self._history_min_rows = HISTORY_PAGE_ROWS
+        self._history_content_height: float | None = None
+        self._history_viewport_height: float | None = None
+        self._history_layout_restore: float | None = None
+        self._history_keys: tuple[HistoryRow, ...] = ()
+        self._history_rows: dict[str, _HistoryEntry] = {}
+        self._history_motion = motion.MotionScope()
+        self._history_revision = 0
         self._history_panel: ft.Container | None = None
         self._history_back: ft.Container | None = None
-        self._history_polling = False
+        self._unsubscribe_history: Callable[[], None] | None = None
+        self._history_refresh_waiter: asyncio.Future[None] | None = None
+        self._history_refresh_pending = False
+        self._last_history_refresh = float("-inf")
         self._mounted = False
         self._input = ft.TextField(
             border_radius=16,
             border_color=COLOR_DIVIDER,
             focused_border_color=COLOR_PRIMARY,
-            bgcolor=COLOR_BACKGROUND,
-            hover_color=COLOR_BACKGROUND,
+            bgcolor=COLOR_WINDOW_BACKGROUND,
+            hover_color=COLOR_WINDOW_BACKGROUND,
             text_size=20,
             content_padding=ft.Padding.symmetric(horizontal=18, vertical=18),
             expand=True,
@@ -207,8 +517,8 @@ class AgentChatView(ft.Row):
             content=ft.Column(
                 [
                     ft.Container(
-                        content=ft.SelectionArea(content=self._messages, expand=True),
-                        padding=24,
+                        content=ft.SelectionArea(content=self._chat_viewport, expand=True),
+                        padding=ft.Padding(24, 24, 24, 24 - USER_RISE),
                         expand=True,
                     ),
                     ft.Container(
@@ -234,14 +544,17 @@ class AgentChatView(ft.Row):
     def did_mount(self) -> None:
         self._mounted = True
         self._unsubscribe = self._owner.observe(self._render)
-        self._render(self._owner.snapshot)
-        if self._history_open:
+        self._observe_history()
+        if self._history_open and self._left_key == "history":
             self._history_card()
-            self._history_scroll.restore()
-            self._start_history_polling()
+        self._render(self._owner.snapshot, entering=True)
 
     def will_unmount(self) -> None:
         self._mounted = False
+        self._chat_motion.reset(update=False)
+        self._chat_pending.clear()
+        self._retire_history_work(update=False)
+        self._stop_observing_history()
         if self._unsubscribe is not None:
             self._unsubscribe()
         self._unsubscribe = None
@@ -254,16 +567,18 @@ class AgentChatView(ft.Row):
             self._unsubscribe()
             self._unsubscribe = None
         self._owner = owner
+        self._split_assistant.cache_clear()
         if self._mounted:
             self._unsubscribe = owner.observe(self._render)
-        self._render(owner.snapshot)
+        self._render(owner.snapshot, entering=True)
 
     # Rendering
 
-    def _render(self, snapshot: AgentChatSnapshot) -> None:
+    def _render(self, snapshot: AgentChatSnapshot, *, entering: bool = False) -> None:
+        previous = self._snapshot
         self._snapshot = snapshot
         self._record_turn_line(snapshot)
-        self._render_chat(snapshot)
+        self._render_chat(previous, snapshot, entering=entering)
         self._render_left(snapshot)
         unavailable = not snapshot.enabled or snapshot.phase == "closed"
         self._input.disabled = unavailable
@@ -285,25 +600,187 @@ class AgentChatView(ft.Row):
             self._turn_lines[index] = " · ".join(parts)
         self._pending_lines.clear()
 
-    def _render_chat(self, snapshot: AgentChatSnapshot) -> None:
-        items = chat_items(snapshot, turn_lines=self._turn_lines)
-        keys = tuple(
-            f"{item.key}:{len(item.lines)}:{item.archived}:{item.busy}:{item.lines}"
-            for item in items
+    def _render_chat(
+        self, previous: AgentChatSnapshot, snapshot: AgentChatSnapshot, *, entering: bool
+    ) -> None:
+        items = chat_items(
+            snapshot, turn_lines=self._turn_lines, sentence_splitter=self._split_assistant
         )
-        if keys == self._chat_keys:
+        if items == self._chat_items and not entering:
             return
-        self._chat_keys = keys
-        cached = self._chat_rows
-        self._chat_rows = {
-            key: cached.get(key) or self._chat_control(item) for key, item in zip(keys, items)
+        self._chat_items = items
+        self._chat_revision += 1
+        self._chat_motion.cancel("sentences")
+        page = control_page(self) if self._mounted and not entering else None
+        loop = getattr(page, "loop", None)
+        appended = snapshot.messages[len(previous.messages) :]
+        submitted = {
+            f"user:{i}"
+            for i, message in enumerate(appended, len(previous.messages))
+            if message.role == "user"
         }
-        self._messages.controls = list(self._chat_rows.values())
+        reset = len(snapshot.messages) < len(previous.messages) or any(
+            message.role == "notice" and message.text in RESET_SEPARATORS for message in appended
+        )
+        immediate = loop is None or loop.is_closed() or bool(submitted) or reset
+        if immediate:
+            self._chat_motion.reset()
+            self._chat_next_reveal = -inf
+        if reset:
+            self._history_motion.reset()
+        old_rows = self._assistant_rows
+        handoff = response_handoff(previous, snapshot)
+        if handoff is not None:
+            live_key, committed_key = handoff
+            live = old_rows.pop(live_key, None)
+            if live is not None:
+                old_rows[committed_key] = live
+        static_rows = {}
+        assistant_rows = {}
+        controls = []
+        pending = deque()
+        for item in items:
+            if item.kind == "assistant":
+                row = old_rows.pop(item.key, None)
+                if row is None:
+                    control = ft.Container(
+                        content=ft.Column(
+                            spacing=0, horizontal_alignment=ft.CrossAxisAlignment.START
+                        ),
+                        padding=ft.Padding.only(right=BUBBLE_GAP),
+                        animate_opacity=FADE,
+                        key=item.key.replace("assistant:live:", "response:", 1),
+                    )
+                    row = _AssistantRow(control)
+                row.control.opacity = 0.35 if item.archived else 1.0
+                self._sync_assistant(row, item.lines)
+                if immediate or item.archived:
+                    while len(row.bubbles) < len(row.lines):
+                        self._reveal_sentence(row)
+                elif len(row.bubbles) < len(row.lines):
+                    if not row.bubbles:
+                        self._reveal_sentence(row, page=page)
+                        self._chat_next_reveal = loop.time() + ASSISTANT_CADENCE_S
+                    if len(row.bubbles) < len(row.lines):
+                        pending.append(row)
+                assistant_rows[item.key] = row
+                controls.append(row.control)
+            else:
+                control = self._chat_rows.pop(item, None)
+                if control is None:
+                    control = self._chat_control(item)
+                    if item.key in submitted and loop is not None and not loop.is_closed():
+                        self._enter(
+                            control, USER_RISE, USER_ENTER, page=page, scope=self._chat_motion
+                        )
+                static_rows[item] = control
+                controls.append(control)
+        for row in old_rows.values():
+            for bubble in row.bubbles:
+                motion.cancel(bubble, update=False)
+        for control in self._chat_rows.values():
+            motion.cancel(control, update=False)
+        self._assistant_rows = assistant_rows
+        self._chat_rows = static_rows
+        self._chat_pending = pending
+        self._messages.controls = controls
+        if pending:
+            self._drain_chat(self._chat_revision, update=False)
 
-    def _chat_control(self, item: ChatItem) -> ft.Control:
+    def _drain_chat(self, revision: int, *, update: bool = True) -> None:
+        if not self._mounted or revision != self._chat_revision:
+            return
+        page = control_page(self)
+        if page is None:
+            return
+        now = page.loop.time()
+        if self._chat_pending and now >= self._chat_next_reveal:
+            row = self._chat_pending[0]
+            self._reveal_sentence(row, page=page)
+            self._chat_next_reveal = now + ASSISTANT_CADENCE_S
+            if len(row.bubbles) == len(row.lines):
+                self._chat_pending.popleft()
+            if update:
+                update_control_if_mounted(row.control.content)
+        if self._chat_pending:
+            self._chat_motion.later(
+                page,
+                self._chat_next_reveal - page.loop.time(),
+                partial(self._drain_chat, revision),
+                key="sentences",
+            )
+
+    def _sync_assistant(self, row: _AssistantRow, lines: tuple[str, ...]) -> None:
+        if row.lines == lines:
+            return
+        previous = row.lines
+        row.lines = lines
+        if len(row.bubbles) > len(lines):
+            for bubble in row.bubbles[len(lines) :]:
+                motion.cancel(bubble, update=False)
+            del row.bubbles[len(lines) :]
+            if row.bubbles:
+                row.bubbles[-1].content.border_radius = self._assistant_radius(
+                    len(lines) == 1, True
+                )
+        for i, bubble in enumerate(row.bubbles):
+            if previous[i] != lines[i]:
+                bubble.content.content.value = lines[i]
+
+    def _reveal_sentence(self, row: _AssistantRow, *, page: object | None = None) -> None:
+        position = len(row.bubbles)
+        if position:
+            row.bubbles[-1].content.border_radius = self._assistant_radius(position == 1, False)
+        bubble = self._assistant_bubble(row.lines[position], first=position == 0)
+        if page is not None:
+            self._enter(bubble, ASSISTANT_RISE, ASSISTANT_ENTER, page=page, scope=self._chat_motion)
+        row.bubbles.append(bubble)
+
+    @staticmethod
+    def _enter(
+        control: ft.Container,
+        rise: float,
+        animation: ft.Animation,
+        *,
+        page: object,
+        scope: motion.MotionScope,
+        delay: float = 0.0,
+    ) -> None:
+        motion.shift_in(control, dy=rise, animation=animation, delay=delay, page=page, scope=scope)
+
+    @staticmethod
+    def _entrance_wrap(control: ft.Control, rise: float) -> ft.Container:
+        return ft.Container(
+            content=control,
+            padding=ft.Padding.only(bottom=rise),
+            animate=motion.INSTANT,
+            opacity=1.0,
+            animate_opacity=motion.INSTANT,
+        )
+
+    @staticmethod
+    def _assistant_radius(first: bool, last: bool) -> ft.BorderRadius:
+        return ft.BorderRadius.only(
+            top_left=22 if first else 8,
+            top_right=22,
+            bottom_right=22,
+            bottom_left=22 if last else 8,
+        )
+
+    def _assistant_bubble(self, line: str, *, first: bool, last: bool = True) -> ft.Container:
+        bubble = ft.Container(
+            content=ft.Text(line, size=19, color=COLOR_ON_BACKGROUND),
+            bgcolor=COLOR_WINDOW_BACKGROUND,
+            padding=ft.Padding(18, 13, 18, 13 + USER_RISE - ASSISTANT_RISE),
+            border_radius=self._assistant_radius(first, last),
+            border=ft.Border.only(bottom=ft.BorderSide(1, COLOR_DIVIDER)),
+        )
+        return self._entrance_wrap(bubble, ASSISTANT_RISE)
+
+    def _chat_control(self, item: ChatItem) -> ft.Container:
         opacity = 0.35 if item.archived else 1.0
         if item.kind == "user":
-            return ft.Row(
+            row = ft.Row(
                 [
                     ft.Container(width=BUBBLE_GAP),
                     ft.Container(
@@ -322,34 +799,19 @@ class AgentChatView(ft.Row):
                     ),
                 ],
                 alignment=ft.MainAxisAlignment.END,
-                opacity=opacity,
-                animate_opacity=FADE,
-                key=item.key,
             )
-        if item.kind in {"assistant", "greeting"}:
-            count = len(item.lines)
-            bubbles = []
-            for position, line in enumerate(item.lines):
-                bubbles.append(
-                    ft.Container(
-                        content=ft.Text(line, size=19, color=COLOR_ON_BACKGROUND),
-                        bgcolor=COLOR_BACKGROUND,
-                        padding=ft.Padding.symmetric(horizontal=18, vertical=13),
-                        border_radius=ft.BorderRadius.only(
-                            top_left=22 if position == 0 else 8,
-                            top_right=22,
-                            bottom_right=22,
-                            bottom_left=22 if position == count - 1 else 8,
-                        ),
-                        border=ft.Border.only(bottom=ft.BorderSide(1, COLOR_DIVIDER)),
-                        opacity=1.0,
-                        animate_opacity=FADE,
-                    )
-                )
+            wrapper = self._entrance_wrap(row, USER_RISE)
+            wrapper.opacity = opacity
+            wrapper.key = item.key
+            return wrapper
+        if item.kind == "greeting":
             return ft.Container(
                 content=ft.Column(
-                    bubbles,
-                    spacing=5,
+                    [
+                        self._assistant_bubble(line, first=i == 0, last=i == len(item.lines) - 1)
+                        for i, line in enumerate(item.lines)
+                    ],
+                    spacing=0,
                     horizontal_alignment=ft.CrossAxisAlignment.START,
                 ),
                 padding=ft.Padding.only(right=BUBBLE_GAP),
@@ -370,19 +832,24 @@ class AgentChatView(ft.Row):
                     )
                 )
             row.append(ft.Text(item.lines[0], size=16, color=COLOR_NEUTRAL, expand=True))
-            return ft.Row(row, spacing=8, opacity=opacity, key=item.key)
-        return ft.Row(
-            [
-                ft.Text(
-                    item.lines[0],
-                    size=16,
-                    color=COLOR_NEUTRAL,
-                    text_align=ft.TextAlign.CENTER,
-                    expand=True,
-                )
-            ],
+            content = ft.Row(row, spacing=8)
+        else:
+            content = ft.Row(
+                [
+                    ft.Text(
+                        item.lines[0],
+                        size=16,
+                        color=COLOR_NEUTRAL,
+                        text_align=ft.TextAlign.CENTER,
+                        expand=True,
+                    )
+                ],
+            )
+        return ft.Container(
+            content=content,
             opacity=opacity,
             key=item.key,
+            padding=ft.Padding.only(bottom=USER_RISE),
         )
 
     def _render_left(self, snapshot: AgentChatSnapshot) -> None:
@@ -399,6 +866,8 @@ class AgentChatView(ft.Row):
             key = f"{key}:{view.secure_request.status}:{view.secure_request.id in self._key_failed}"
         if key == self._left_key:
             return
+        if self._left_key == "history":
+            self._retire_history_work()
         self._left_key = key
         content = self._left_control(view, snapshot)
         self._switcher.content = ft.Container(content=content, key=key, expand=True)
@@ -632,8 +1101,8 @@ class AgentChatView(ft.Row):
             border_width=2,
             border_color=COLOR_ERROR if failed else COLOR_DIVIDER,
             focused_border_color=COLOR_ERROR if failed else COLOR_PRIMARY,
-            bgcolor=COLOR_BACKGROUND,
-            hover_color=COLOR_BACKGROUND,
+            bgcolor=COLOR_WINDOW_BACKGROUND,
+            hover_color=COLOR_WINDOW_BACKGROUND,
             text_size=24,
             height=80,
             content_padding=ft.Padding.symmetric(horizontal=20, vertical=22),
@@ -715,66 +1184,215 @@ class AgentChatView(ft.Row):
             self._history_panel = self._panel(
                 [self._history_back, ft.SelectionArea(content=self._history_list, expand=True)]
             )
+            self._history_panel.padding = ft.Padding(24, 24, 24, 24 - HISTORY_RISE)
         back_text = self._history_back.content
         if isinstance(back_text, ft.Text):
             back_text.value = t("agent_chat.back")
             back_text.color = COLOR_SECONDARY
-        self._refresh_history()
+        if self._history_scroll.at_end:
+            self._history_limit = self._history_min_rows
+        self._refresh_history(entering=True)
         return self._history_panel
 
-    def _refresh_history(self) -> bool:
-        history = history_rows(self._records())
-        keys = tuple(history)
+    def _refresh_history(self, *, entering: bool = False) -> None:
+        if entering:
+            self._retire_history_work()
+        page = (
+            control_page(self)
+            if not entering and self._mounted and self._history_scroll.at_end
+            else None
+        )
+        prior_keys = {row.key for row in self._history_projection} if page is not None else None
+        previous = self._history_keys
+        reverse = self._history_list.reverse
+        restore_offset = self._history_scroll.restore_offset
+        history_owner = self._hooks.conversation_history
+        history = [
+            row
+            for row in history_rows(history_owner.conversation_records if history_owner else ())
+            if row.source or row.translations or row.failed
+        ]
+        end = len(history)
+        if self._history_scroll.at_end or not history:
+            self._history_list.reverse = end > HISTORY_PAGE_ROWS
+        elif not reverse:
+            end = min(end, self._history_limit)
+        elif previous:
+            surviving_end = next(
+                (i + 1 for i in range(end - 1, -1, -1) if history[i].key in self._history_rows),
+                0,
+            )
+            end = max(surviving_end, min(end, self._history_min_rows))
+        self._history_projection = history
+        self._history_end = end
+        changed = self._show_history_window(page=page, prior_keys=prior_keys)
+        changed = changed or reverse != self._history_list.reverse
+        if not entering and not changed:
+            return
+        self._history_layout_restore = None
+        current = self._history_keys
+        same_oldest = previous and current and previous[0].key == current[0].key
+        same_latest = previous and current and previous[-1].key == current[-1].key
+        if self._history_scroll.at_end:
+            if entering:
+                self._history_scroll.restore(axis_change=reverse != self._history_list.reverse)
+            else:
+                self._follow_history_latest(previous_reverse=reverse)
+            return
+        if not same_oldest and not same_latest:
+            restore_offset = -1 if self._history_list.reverse else 0
+        elif not same_oldest:
+            restore_offset = self._history_scroll.offset
+        if entering:
+            self._history_scroll.restore(
+                offset=restore_offset, axis_change=reverse != self._history_list.reverse
+            )
+        else:
+            if same_oldest and self._history_list.reverse:
+                self._history_layout_restore = restore_offset
+            update_control_if_mounted(self._history_list)
+            if not same_oldest and not same_latest:
+                self._history_scroll.restore(
+                    offset=restore_offset, axis_change=reverse != self._history_list.reverse
+                )
+
+    def _history_resized(self, event: ft.LayoutSizeChangeEvent) -> None:
+        if not self._mounted:
+            return
+        extent = self._history_scroll.extent
+        self._history_content_height = event.height
+        self._measure_history_extent()
+        offset = self._history_layout_restore
+        self._history_layout_restore = None
+        if self._left_key != "history":
+            return
+        if offset is not None and extent != self._history_scroll.extent:
+            self._history_scroll.restore(offset=offset, wait=False)
+        elif (
+            not self._history_list.reverse
+            and self._history_end < len(self._history_projection)
+            and self._history_scroll.extent < extent
+            and self._history_scroll.offset >= self._history_scroll.extent
+        ):
+            self._catch_up_history()
+
+    def _measure_history_extent(self) -> None:
+        content = self._history_content_height
+        viewport = self._history_viewport_height
+        if content is not None and viewport is not None:
+            self._history_scroll.extent = max(0.0, content - viewport)
+
+    def _history_viewport_resized(self, event: ft.LayoutSizeChangeEvent) -> None:
+        if not self._mounted:
+            return
+        self._history_viewport_height = event.height
+        self._measure_history_extent()
+        if self._left_key != "history":
+            return
+        self._history_min_rows = max(
+            HISTORY_PAGE_ROWS, int(event.height // HISTORY_MIN_ROW_HEIGHT) + 2
+        )
+        self._history_limit = max(self._history_limit, self._history_min_rows)
+        end = self._history_end
+        self._history_end = max(end, min(len(self._history_projection), self._history_min_rows))
+        if self._show_history_window():
+            update_control_if_mounted(self._history_list)
+            if self._history_list.reverse and self._history_end > end:
+                self._history_scroll.restore()
+
+    def _history_scrolled(self, event: ft.OnScrollEvent) -> None:
+        ft.context.disable_auto_update()
+        if not self._mounted or not self._history_open or self._left_key != "history":
+            return
+        was_following = self._history_scroll.at_end
+        if not self._history_scroll.observe(event):
+            return
+        self._history_layout_restore = None
+        if was_following and not self._history_scroll.at_end:
+            self._history_motion.reset()
+        if event.scroll_delta is None:
+            return
+        self._history_viewport_height = event.viewport_dimension
+        reverse = self._history_list.reverse
+        total = len(self._history_projection)
+        if self._history_scroll.at_end and (
+            self._history_end < total or (not reverse and total > HISTORY_PAGE_ROWS)
+        ):
+            self._catch_up_history()
+        elif (
+            reverse
+            and event.scroll_delta > 0
+            and self._history_limit < self._history_end
+            and event.max_scroll_extent - event.pixels <= event.viewport_dimension
+        ):
+            self._history_limit += HISTORY_PAGE_ROWS
+            if self._show_history_window():
+                update_control_if_mounted(self._history_list)
+
+    def _catch_up_history(self) -> None:
+        reverse = self._history_list.reverse
+        self._history_end = len(self._history_projection)
+        self._history_list.reverse = self._history_end > HISTORY_PAGE_ROWS
+        self._history_scroll.at_end = True
+        self._show_history_window()
+        self._follow_history_latest(previous_reverse=reverse)
+
+    def _follow_history_latest(self, *, previous_reverse: bool) -> None:
+        update_control_if_mounted(self._history_list)
+        if self._history_list.reverse == previous_reverse:
+            self._history_scroll.follow()
+        else:
+            self._history_scroll.restore(wait=False, axis_change=True)
+
+    def _show_history_window(
+        self, *, page: object | None = None, prior_keys: set[str] | None = None
+    ) -> bool:
+        end = self._history_end
+        start = max(0, end - self._history_limit) if self._history_list.reverse else 0
+        keys = tuple(self._history_projection[start:end])
         if keys == self._history_keys:
             return False
         self._history_keys = keys
-        rows: dict[str, tuple[object, ft.Control]] = {}
-        controls: list[ft.Control] = []
-        for row in history:
-            cached = self._history_rows.get(row.key)
-            control = (
-                cached[1] if cached is not None and cached[0] == row else self._history_row(row)
-            )
-            if control is None:
-                continue
-            rows[row.key] = (row, control)
-            controls.append(control)
+        rows = {}
+        controls = []
+        entrances: list[tuple[ft.Container, float]] = []
+        old_rows = self._history_rows
+        for row in keys:
+            entry = old_rows.pop(row.key, None)
+            if entry is None:
+                entry = self._history_row(row)
+                if prior_keys is not None and row.key not in prior_keys:
+                    entrances.append((entry.control, HISTORY_RISE))
+            elif entry.model != row:
+                self._update_history_entry(entry, row, entrances if page is not None else None)
+            rows[row.key] = entry
+            controls.append(entry.control)
+        for entry in old_rows.values():
+            motion.cancel(entry.control, update=False)
+            for translation in entry.translations.values():
+                motion.cancel(translation, update=False)
+        if page is not None and entrances:
+            stagger = min(HISTORY_STAGGER_S, HISTORY_REFRESH_S * 0.75 / max(1, len(entrances) - 1))
+            for position, (control, rise) in enumerate(entrances):
+                self._enter(
+                    control,
+                    rise,
+                    HISTORY_ENTER,
+                    page=page,
+                    scope=self._history_motion,
+                    delay=position * stagger,
+                )
         self._history_rows = rows
-        self._history_list.controls = controls
-        self._history_scroll.follow()
+        self._history_content.controls = controls
         return True
 
-    def _history_row(self, row) -> ft.Control | None:
-        texts: list[ft.Control] = []
-        if row.source:
-            texts.append(
-                ft.Text(
-                    row.source,
-                    size=16,
-                    color=COLOR_DISPLAY_SOURCE,
-                    font_family=font_for_language(row.source_language),
-                )
-            )
-        languages = row.translation_languages or (None,) * len(row.translations)
-        for translation, language in zip(row.translations, languages, strict=False):
-            texts.append(
-                ft.Text(
-                    translation,
-                    size=20,
-                    color=COLOR_TRANS_ON if row.mine else COLOR_ON_BACKGROUND,
-                    font_family=font_for_language(language),
-                )
-            )
-        if row.failed:
-            texts.append(
-                ft.Text(t("agent.history.translation_failed"), size=17, color=COLOR_TRANS_ON)
-            )
-        if not texts:
-            return None
+    def _history_row(self, row: HistoryRow) -> _HistoryEntry:
+        texts = ft.Column(spacing=0, tight=True)
+        time = ft.Text(row.time_label, size=14, color=COLOR_NEUTRAL, selectable=True)
         bubble = ft.Container(
-            content=ft.Column(texts, spacing=4, tight=True),
-            bgcolor=COLOR_TRANS_TONAL if row.mine else COLOR_BACKGROUND,
-            padding=ft.Padding.symmetric(horizontal=16, vertical=12),
+            content=texts,
+            bgcolor=COLOR_TRANS_TONAL if row.mine else COLOR_WINDOW_BACKGROUND,
+            padding=ft.Padding(16, 12, 16, 12 - HISTORY_TRANSLATION_RISE),
             border_radius=ft.BorderRadius.only(
                 top_left=20,
                 top_right=20,
@@ -788,7 +1406,7 @@ class AgentChatView(ft.Row):
             [
                 bubble,
                 ft.Container(
-                    ft.Text(row.time_label, size=14, color=COLOR_NEUTRAL, selectable=True),
+                    time,
                     padding=ft.Padding.symmetric(horizontal=6),
                 ),
             ],
@@ -797,43 +1415,153 @@ class AgentChatView(ft.Row):
             horizontal_alignment=side,
             width=HISTORY_BUBBLE_WIDTH,
         )
-        return ft.Row(
+        aligned = ft.Row(
             [entry],
             alignment=ft.MainAxisAlignment.END if row.mine else ft.MainAxisAlignment.START,
-            key=row.key,
         )
+        wrapper = self._entrance_wrap(aligned, HISTORY_RISE)
+        wrapper.key = row.key
+        cached = _HistoryEntry(row, wrapper, texts, time, translations={})
+        self._update_history_entry(cached, row)
+        return cached
 
-    def _start_history_polling(self) -> None:
-        if self._history_polling or not self._mounted:
+    def _update_history_entry(
+        self,
+        entry: _HistoryEntry,
+        row: HistoryRow,
+        entrances: list[tuple[ft.Container, float]] | None = None,
+    ) -> None:
+        texts = []
+        if row.source:
+            if entry.source is None:
+                entry.source = self._history_text(
+                    ft.Text(size=16, color=COLOR_DISPLAY_SOURCE), animated=False
+                )
+            entry.source.content.value = row.source
+            entry.source.content.font_family = font_for_language(row.source_language)
+            texts.append(entry.source)
+        else:
+            entry.source = None
+        old_translations = entry.translations
+        retained = {
+            control.content.value: (key, control)
+            for key, control in old_translations.items()
+            if control.content.value in row.translations
+        }
+        for key, _ in retained.values():
+            del old_translations[key]
+        translations = {}
+        for candidates, body in zip(row.translation_targets, row.translations, strict=True):
+            target = candidates[0]
+            match = retained.get(body)
+            if match is not None:
+                old_key, control = match
+                for candidate in candidates:
+                    if candidate.key == old_key:
+                        target = candidate
+                        break
+            else:
+                control = None
+                for candidate in candidates:
+                    control = old_translations.pop(candidate.key, None)
+                    if control is not None:
+                        target = candidate
+                        break
+            if control is None:
+                control = self._history_text(
+                    ft.Text(
+                        body, size=20, color=COLOR_TRANS_ON if row.mine else COLOR_ON_BACKGROUND
+                    ),
+                    animated=True,
+                )
+                if entrances is not None:
+                    entrances.append((control, HISTORY_TRANSLATION_RISE))
+            control.content.value = body
+            control.content.font_family = font_for_language(target.language)
+            translations[target.key] = control
+        for control in old_translations.values():
+            motion.cancel(control, update=False)
+        texts.extend(translations.values())
+        if row.failed:
+            texts.append(
+                self._history_text(
+                    ft.Text(t("agent.history.translation_failed"), size=17, color=COLOR_TRANS_ON),
+                    animated=False,
+                )
+            )
+        entry.translations = translations
+        entry.time.value = row.time_label
+        entry.texts.controls = texts
+        entry.model = row
+
+    def _history_text(self, text: ft.Text, *, animated: bool) -> ft.Container:
+        if animated:
+            return self._entrance_wrap(text, HISTORY_TRANSLATION_RISE)
+        return ft.Container(content=text, padding=ft.Padding.only(bottom=HISTORY_TRANSLATION_RISE))
+
+    def _retire_history_work(self, *, update: bool = True) -> None:
+        self._history_revision += 1
+        self._history_motion.reset(update=update)
+        self._history_scroll.retire()
+        self._history_layout_restore = None
+        self._history_refresh_pending = False
+        waiter = self._history_refresh_waiter
+        if waiter is not None and not waiter.done():
+            waiter.set_result(None)
+
+    def _observe_history(self) -> None:
+        history = self._hooks.conversation_history
+        if self._mounted and self._history_open and self._unsubscribe_history is None and history:
+            self._unsubscribe_history = history.observe_records(self._schedule_history_refresh)
+
+    def _stop_observing_history(self) -> None:
+        if self._unsubscribe_history is not None:
+            self._unsubscribe_history()
+            self._unsubscribe_history = None
+
+    def _schedule_history_refresh(self) -> None:
+        if self._left_key != "history" or self._history_refresh_pending:
             return
-        self._history_polling = True
-        if self._run(self._poll_history) is None:
-            self._history_polling = False
+        self._history_refresh_pending = True
+        if self._run(partial(self._refresh_history_after_change, self._history_revision)) is None:
+            self._history_refresh_pending = False
 
-    async def _poll_history(self) -> None:
+    async def _refresh_history_after_change(self, revision: int) -> None:
+        if revision != self._history_revision:
+            return
         try:
-            while self._history_open and self._mounted:
-                await asyncio.sleep(HISTORY_REFRESH_S)
-                if self._history_open and self._mounted and self._refresh_history():
-                    update_control_if_mounted(self._history_list)
+            loop = asyncio.get_running_loop()
+            delay = self._last_history_refresh + HISTORY_REFRESH_S - loop.time()
+            if delay > 0:
+                waiter = loop.create_future()
+                self._history_refresh_waiter = waiter
+                try:
+                    await asyncio.wait_for(waiter, delay)
+                except TimeoutError:
+                    pass
+                finally:
+                    if self._history_refresh_waiter is waiter:
+                        self._history_refresh_waiter = None
+            if revision == self._history_revision and self._mounted:
+                self._last_history_refresh = loop.time()
+                self._refresh_history()
         finally:
-            self._history_polling = False
-
-    def _records(self) -> Sequence[object]:
-        provider = self._hooks.conversation_records
-        return tuple(provider()) if provider is not None else ()
+            if revision == self._history_revision:
+                self._history_refresh_pending = False
 
     # Actions
 
     def _open_history(self) -> None:
         self._history_open = True
-        self._render(self._owner.snapshot)
-        self._history_scroll.restore()
-        self._start_history_polling()
+        self._observe_history()
+        self._render_left(self._snapshot)
+        update_control_if_mounted(self._switcher)
 
     def _close_history(self) -> None:
         self._history_open = False
-        self._render(self._owner.snapshot)
+        self._stop_observing_history()
+        self._render_left(self._snapshot)
+        update_control_if_mounted(self._switcher)
 
     def _open_folder(self) -> None:
         if self._hooks.open_folder is not None:
@@ -842,6 +1570,7 @@ class AgentChatView(ft.Row):
     def _new_conversation(self) -> None:
         self._owner.new_conversation()
         self._history_open = False
+        self._stop_observing_history()
         self._render(self._owner.snapshot)
 
     def _dismiss(self, identity: str) -> None:
@@ -963,6 +1692,7 @@ class AgentChatView(ft.Row):
 
     def ask_about_error(self, error_text: str, diagnostic_id: str) -> None:
         self._history_open = False
+        self._stop_observing_history()
 
         async def run() -> None:
             await self._owner.send(

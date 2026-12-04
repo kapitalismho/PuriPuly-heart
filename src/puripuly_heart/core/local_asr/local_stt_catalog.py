@@ -21,7 +21,7 @@ from .local_stt_assets import (
 )
 
 GRANITE_SUPPORTED_LANGUAGE_CODES = frozenset({"en", "fr", "de", "es", "pt", "it", "ja"})
-GIGAAM_SUPPORTED_LANGUAGE_CODES = frozenset({"ru"})
+GIGAAM_SUPPORTED_LANGUAGE_CODES = frozenset({"ru", "en"})
 FUN_ASR_NANO_SUPPORTED_LANGUAGE_CODES = frozenset({"zh"})
 FUN_ASR_MLT_NANO_SUPPORTED_LANGUAGE_CODES = frozenset(
     {

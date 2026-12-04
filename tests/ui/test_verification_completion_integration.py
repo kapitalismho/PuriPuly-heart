@@ -201,7 +201,9 @@ async def test_actual_setup_tool_and_navigation_expose_fields_without_provider_s
     opened = []
     app._current_tab = 1
     app.page = SimpleNamespace(pop_dialog=lambda: None)
-    app.bottom_nav = SimpleNamespace(_selected=1, _update_visuals=lambda: None)
+    app.bottom_nav = SimpleNamespace(
+        _selected=1, _update_visuals=lambda: None, select=lambda _index: None
+    )
     app.content_area = SimpleNamespace(
         content=None, padding=None, update=lambda: opened.append("settings")
     )

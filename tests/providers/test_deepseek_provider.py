@@ -132,7 +132,7 @@ async def test_deepseek_provider_sends_non_thinking_request_and_closes_owned_cli
 
     provider = DeepSeekLLMProvider(
         api_key="test-key",
-        model=DeepSeekLLMModel.DEEPSEEK_V4_FLASH.value,
+        model=DeepSeekLLMModel.FLASH.value,
         base_url="https://example.deepseek",
     )
     utterance_id = uuid4()
@@ -171,30 +171,32 @@ async def test_deepseek_provider_sends_non_thinking_request_and_closes_owned_cli
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "choices",
+    [
+        [{"message": {"content": "partial"}, "finish_reason": "length"}],
+        [None, {"finish_reason": "length"}],
+    ],
+    ids=["first-choice", "later-choice-before-malformed-first"],
+)
 async def test_httpx_deepseek_client_translate_raises_on_length_finish_reason(
-    monkeypatch,
+    monkeypatch, choices
 ) -> None:
-    fake_client = FakeAsyncClient(
-        response_data={
-            "choices": [
-                {
-                    "message": {"content": "partial"},
-                    "finish_reason": "length",
-                }
-            ]
-        }
-    )
+    fake_client = FakeAsyncClient(response_data={"choices": choices})
     monkeypatch.setattr("httpx.AsyncClient", lambda **_kwargs: fake_client)
 
     client = HttpxDeepSeekClient(api_key="k", model="m", base_url="https://example")
 
-    with pytest.raises(RuntimeError, match="truncated"):
+    with pytest.raises(LLMResponseError) as failure:
         await client.translate(
             text="hello",
             system_prompt="SYSTEM",
             source_language="ko",
             target_language="en",
         )
+    assert str(failure.value) == "DeepSeek response was truncated by max_tokens limit"
+    assert failure.value.failure_diagnostics.category == "invalid_response"
+    await client.close()
 
 
 @pytest.mark.asyncio

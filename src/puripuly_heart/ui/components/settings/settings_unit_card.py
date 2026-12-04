@@ -19,6 +19,7 @@ class SettingsUnitCard(SharedCardWrapper):
         value: ft.Control,
         extra_controls: Sequence[ft.Control] = (),
         height: float | int | None = DEFAULT_HEIGHT,
+        interactive: bool = False,
     ) -> None:
         controls: list[ft.Control] = [
             title,
@@ -36,4 +37,5 @@ class SettingsUnitCard(SharedCardWrapper):
             ),
             expand=True,
             height=height,
+            interactive=interactive,
         )

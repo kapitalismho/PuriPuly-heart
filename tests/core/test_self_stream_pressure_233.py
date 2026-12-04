@@ -131,7 +131,7 @@ async def test_existing_generic_final_fallback_once_keeps_target_obligations(tar
         assert all(target.status == "ready" for target in final.targets)
         assert [entry.text for entry in harness.self_runtime.translation_history] == [
             "failure recovery"
-        ] * len(targets)
+        ]
     finally:
         await harness.stop()
 
@@ -849,9 +849,11 @@ async def test_open_draft_wakeup_preserves_only_existing_secondary_eligibility(
             "en",
             "ja",
         ]
-        assert [entry.text for entry in harness.self_runtime.translation_history].count(
-            texts[3]
-        ) == 2
+        (source_turn,) = [
+            entry for entry in harness.self_runtime.translation_history if entry.text == texts[3]
+        ]
+        for target in ("en", "ja"):
+            assert source_turn.translation_for(target) == f"{target}:{texts[3]}"
         assert provider.active == 4 and semaphore._value == 2 and provider.peak == 6
         assert provider.cancelled == []
     finally:

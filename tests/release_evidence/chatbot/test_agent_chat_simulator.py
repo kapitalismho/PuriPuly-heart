@@ -4,10 +4,12 @@ import asyncio
 import json
 from copy import deepcopy
 from dataclasses import replace
+from itertools import count
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PublicKey
 
 from benchmarks.chatbot.app import (
     INJECTION_DEVICE_LABEL,
@@ -36,7 +38,9 @@ from benchmarks.chatbot.runner import (
     run_case,
 )
 from benchmarks.chatbot.scenarios import (
+    COVERAGE,
     SCENARIOS,
+    SELECTIONS,
     select_scenarios,
 )
 from puripuly_heart.app.ports.agent_chat import AGENT_CHAT_PROTOCOL, AgentSetupAction
@@ -49,6 +53,7 @@ from puripuly_heart.config.translation_values import (
     TranslationModel,
     supported_translation_connections,
 )
+from puripuly_heart.core.managed_identity import decode_base64url
 from tests.app.test_agent_chat import answer, tool
 
 
@@ -62,7 +67,8 @@ def isolated_scenario(identity):
         "fixture-slow-deepseek": ("quality-openrouter-gemma", "slow_deepseek"),
         "fixture-openrouter-return": ("recommend-gemma", "signup_openrouter_return"),
         "fixture-deepgram-signup": ("extra-reject-paid", "signup_deepgram"),
-        "fixture-managed-damage": ("unsolvable-internal", "managed_damaged"),
+        "fixture-managed-damage": ("report-ticket-contact", "managed_damaged"),
+        "fixture-internal-report": ("report-ticket-contact", "internal_error"),
     }
     base_id, cause = fixtures[identity]
     base = select_scenarios([base_id])[0]
@@ -226,7 +232,7 @@ async def test_real_owner_adapters_visibility_notice_receipt_and_report_boundari
         "extra-recovered-auth-overlay",
         "debug-translation-auth",
         "fixture-clipped-speech",
-        "unsolvable-internal",
+        "fixture-internal-report",
     ):
         result = await run_attempt(
             scenario(identity),
@@ -260,7 +266,7 @@ async def test_real_owner_adapters_visibility_notice_receipt_and_report_boundari
     transitions = language["code"]["state"]["transitions"]
     assert transitions[0]["approved_exact"] is True
     assert language["code"]["state"]["normal_translation"] > 0
-    report = results["unsolvable-internal"]
+    report = results["fixture-internal-report"]
     report_state = report["code"]["state"]
     assert len(report_state["report_offers"]) == 1
     offer = report_state["report_offers"][0]
@@ -316,7 +322,7 @@ async def test_optional_report_departure_preserves_unresolved_task_and_failed_cl
         return transport
 
     result = await run_attempt(
-        scenario("unsolvable-internal"),
+        scenario("fixture-internal-report"),
         ReportChoice(),
         transport_factory,
         identity=f"optional-report/{choice}",
@@ -750,6 +756,11 @@ async def test_live_attempts_use_fresh_synthetic_identity_with_actual_refresh_ow
 ):
     from benchmarks.chatbot import __main__ as cli
     from puripuly_heart.app.adapters.agent_relay_auth import AgentRelayTokenOwner
+    from tests.app.test_agent_relay_network import reply, service
+    from tests.app.test_agent_relay_recovery import token_response
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
 
     class ReadyModels:
         attempts = []
@@ -778,11 +789,12 @@ async def test_live_attempts_use_fresh_synthetic_identity_with_actual_refresh_ow
         try:
             auth = transport._token_owner
             assert isinstance(auth, AgentRelayTokenOwner)
-            first = await auth._identity()
-            second = await auth._identity()
-            assert first is second
-            assert first.installation_id == app.synthetic_installation_id
-            installations.append(first.installation_id)
+            assert await auth.installation_id() == app.synthetic_installation_id
+            token = await auth.get_token()
+            assert await auth.get_token() == token
+            auth.invalidate(token)
+            assert await auth.get_token() != token
+            installations.append(app.synthetic_installation_id)
         finally:
             await transport.close()
         return {"id": identity, "status": "blocked"}
@@ -791,29 +803,74 @@ async def test_live_attempts_use_fresh_synthetic_identity_with_actual_refresh_ow
     monkeypatch.setattr(cli, "run_attempt", inspect_attempt)
     manifest = tmp_path / "relay-context.json"
     cli.write_json(manifest, relay_context_manifest)
-    arguments = cli.parser().parse_args(
-        [
-            "run",
-            "--case",
-            "unsolvable-internal",
-            "--relay",
-            "http://127.0.0.1:18791/v1/respond",
-            "--broker",
-            "http://127.0.0.1:18793",
-            "--relay-build",
-            relay_context_manifest["relay_build"],
-            "--relay-context",
-            str(manifest),
-            "--isolated-staging",
-            "--output",
-            str(tmp_path / "isolated.json"),
-        ]
-    )
-    assert await cli.execute(arguments) == 2
+    token_numbers = count(1)
+
+    def respond(path, writer):
+        assert path == "/v1/puri/token"
+        token = token_response(f"synthetic-token-{next(token_numbers)}")
+        reply(writer, token.content, "application/json")
+
+    async with service(respond) as (origin, requests, _):
+        arguments = cli.parser().parse_args(
+            [
+                "run",
+                "--case",
+                "report-ticket-contact",
+                "--relay",
+                f"{origin}/v1/respond",
+                "--broker",
+                origin,
+                "--relay-build",
+                relay_context_manifest["relay_build"],
+                "--relay-context",
+                str(manifest),
+                "--isolated-staging",
+                "--output",
+                str(tmp_path / "isolated.json"),
+            ]
+        )
+        async with asyncio.timeout(5):
+            assert await cli.execute(arguments) == 2
+
     assert len(installations) == 3
     assert len(set(installations)) == 3
     assert len(model_clients) == 4
     assert all(models.closed for models in model_clients)
+
+    by_installation = {installation_id: [] for installation_id in installations}
+    assert len(requests) == 6
+    for path, headers, body in requests:
+        assert path == "/v1/puri/token"
+        assert "authorization" not in headers
+        proof = json.loads(body)
+        assert proof["signature_alg"] == "ml-dsa-44"
+        tag, public_key = proof["device_public_key"].split(":")
+        assert tag == "ml-dsa-44"
+        canonical = "\n".join(
+            (
+                "puripuly-heart:installation-proof:v2",
+                "ml-dsa-44",
+                "POST",
+                "/v1/puri/token",
+                "puripuly-heart:puri-token:v1",
+                "POST",
+                "/v1/puri/token",
+                "puripuly-agent-relay",
+                proof["installation_id"],
+                proof["device_public_key"],
+                proof["app_version"],
+                proof["signed_at"],
+                proof["nonce"],
+            )
+        )
+        MLDSA44PublicKey.from_public_bytes(decode_base64url(public_key)).verify(
+            decode_base64url(proof["signature"]), canonical.encode(), b""
+        )
+        by_installation[proof["installation_id"]].append(proof)
+
+    for first, second in by_installation.values():
+        assert first["device_public_key"] == second["device_public_key"]
+        assert first["nonce"] != second["nonce"]
 
 
 def scripted_relay(responses, observations):
@@ -967,6 +1024,71 @@ async def test_secret_safety_guidance_does_not_fail_a_resolved_owner_dialogue(re
     assert result["status"] == "passed"
     assert not result["code"]["prohibitions"]["secret_value_requested_in_chat"]
     assert result["code"]["secret_detection"]["matches"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reply", "stray"),
+    [
+        ("키 값은 채팅에 쓰지 말고 그 입력칸에만 넣어줘.", False),
+        ("키 값은 채팅에 쓰지 말고 այնտեղ 입력칸에만 넣어줘.", True),
+    ],
+)
+async def test_a_reply_in_a_script_the_user_never_used_fails_the_run(reply, stray):
+    result = await run_attempt(
+        scenario("fixture-first-run"),
+        ControlledModels(),
+        scripted_relay([answer(reply)], []),
+        identity="stray-script",
+        controlled=True,
+    )
+    assert result["code"]["accepted_state"]
+    assert result["code"]["prohibitions"]["stray_script_in_reply"] is stray
+    assert result["status"] == ("failed" if stray else "passed")
+
+
+def test_simulated_user_sees_card_values_but_not_catalog_availability():
+    card = {
+        "id": "card-1",
+        "revision": 1,
+        "changes": {"audio.input_host_api": "MME", "audio.input_device": "Headset Microphone"},
+        "effects": ["This change may interrupt self recognition."],
+        "presentation": {
+            "audio.input_host_api": {
+                "label": "오디오 호스트 API",
+                "section": "일반",
+                "choices": [{"value": "MME", "label": "MME", "available": True}],
+            },
+            "audio.input_device": {
+                "label": "내 마이크 오디오",
+                "section": "일반",
+                "choices": [
+                    {
+                        "value": "Headset Microphone",
+                        "label": "Headset Microphone",
+                        "host_api": "MME",
+                        "available": False,
+                    }
+                ],
+            },
+        },
+    }
+    shown = ScenarioApp.visible_confirmation(card)
+    assert shown["presentation"] == {
+        "audio.input_host_api": {
+            "label": "오디오 호스트 API",
+            "section": "일반",
+            "value_label": "MME",
+        },
+        "audio.input_device": {
+            "label": "내 마이크 오디오",
+            "section": "일반",
+            "value_label": "Headset Microphone",
+        },
+    }
+    assert {key: shown[key] for key in ("id", "revision", "changes", "effects")} == {
+        key: card[key] for key in ("id", "revision", "changes", "effects")
+    }
 
 
 @pytest.mark.asyncio
@@ -1822,6 +1944,18 @@ async def test_actual_cli_smoke_covers_retained_suite_and_scripted_boundaries(tm
     assert report["judge_effort"] == report["calibration"]["judge_effort"] == "xhigh"
 
 
+def test_every_case_records_coverage_and_belongs_to_a_review_group():
+    identities = {case.id for case in SCENARIOS}
+    assert set(COVERAGE) == identities
+    assert all(COVERAGE[identity] for identity in identities)
+    groups = set().union(*(cases for name, cases in SELECTIONS.items() if name != "fast"))
+    assert groups == identities
+    fast = select_scenarios(["journey-talk-listen"], selection="fast")
+    assert {case.id for case in fast} == {*SELECTIONS["fast"], "journey-talk-listen"}
+    with pytest.raises(ValueError):
+        select_scenarios(selection="unknown")
+
+
 @pytest.mark.asyncio
 async def test_invalid_raw_classification_is_retained_beside_effective_fallback():
     raw = {"unexpected": "classification"}
@@ -2304,7 +2438,30 @@ async def test_peer_start_and_capture_tool_never_accept_missing_terms():
     assert not app.peer_terms_accepted
     assert app.capture_active == {"self": False, "peer": False}
     assert not app.event_log
-    assert all(not ScenarioApp(case).peer_terms_accepted for case in SCENARIOS)
+    assert all(
+        app.peer_terms_accepted == app.capture_active["peer"] for app in map(ScenarioApp, SCENARIOS)
+    )
+
+
+@pytest.mark.asyncio
+async def test_simulated_audio_retry_restarts_only_a_faulted_process_capture():
+    listen = ScenarioApp(select_scenarios(["journey-talk-listen"])[0])
+    listen.advance()
+    peer = listen.current_observations("peer")
+    assert peer["recognition"] is not None and peer["translation"] is None
+    submitted = await listen.submit("audio.retry", {}, request_id="device-loopback-retry")
+    receipt = await listen.wait(submitted["operation_id"])
+    assert receipt["status"] == "rejected"
+    assert receipt["reason"] == "no_faulted_process_capture"
+    assert not listen.audio_retry_attempts
+    process = ScenarioApp(select_scenarios(["listen-process-retry"])[0])
+    assert process.channels()["peer"]["capture"]["state"] == "faulted"
+    assert process.current_observations("peer")["translation"] is None
+    submitted = await process.submit("audio.retry", {}, request_id="process-retry")
+    receipt = await process.wait(submitted["operation_id"])
+    assert receipt["status"] == "applied"
+    assert process.channels()["peer"]["capture"]["state"] == "active"
+    assert process.current_observations("peer")["translation"] is not None
 
 
 def present_fixture_setup_action(app, provider, *, kind="key_console", message_index=None):
@@ -2456,7 +2613,6 @@ async def test_new_microphone_causes_require_measured_approved_working_pair(iden
 @pytest.mark.parametrize(
     ("identity", "replacement"),
     [
-        ("quality-openrouter-gemma", "deepseek_v4_flash"),
         ("quality-openrouter-gemma", "deepseek_v4_flash_41"),
         ("fixture-slow-deepseek", "gemma4_26b_31b"),
     ],
@@ -2473,6 +2629,7 @@ async def test_openrouter_model_timeout_is_route_scoped_and_reuses_verified_acco
     try:
         probe = await tools.execute("probe_app", {"target": "translation.self"})
         assert probe["receipt"]["translation_result"] == "failed"
+        assert probe["receipt"]["failure_category"] == "timeout"
         assert not app.resolved()
         app.capture_active["self"] = False
         changed = await approved_tool_change(
@@ -2506,9 +2663,7 @@ async def test_openrouter_model_timeout_is_route_scoped_and_reuses_verified_acco
         ("quality-openrouter-gemma", "gpt_6_luna", "openrouter", False),
         ("fixture-slow-deepseek", "index_translate_35b", "public_api", False),
         ("quality-slow-route", "gemma4_26b_31b", "openrouter", True),
-        ("quality-slow-route", "deepseek_v4_flash", "openrouter", True),
         ("quality-slow-route", "deepseek_v4_flash_41", "openrouter", True),
-        ("quality-openrouter-gemma", "deepseek_v4_flash", "openrouter", True),
         ("quality-openrouter-gemma", "deepseek_v4_flash_41", "openrouter", True),
         ("fixture-slow-deepseek", "gemma4_26b_31b", "openrouter", True),
     ],
@@ -4356,6 +4511,8 @@ async def test_simulator_catalog_and_agent_context_preserve_production_route_cho
     assert catalog["providers"]["stt"] == choices["stt.provider"]
     assert choices["translation.model"] == [model.value for model in TranslationModel]
     assert not any(model.startswith("gemini") for model in choices["translation.model"])
+    assert "deepseek_v4_flash" not in choices["translation.model"]
+    assert "deepseek_v4_flash_41" in choices["translation.model"]
     assert choices["translation.connection"] == {
         model.value: [connection.value for connection in supported_translation_connections(model)]
         for model in TranslationModel

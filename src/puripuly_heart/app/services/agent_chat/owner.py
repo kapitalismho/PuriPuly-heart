@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import secrets
 from collections import deque
@@ -31,6 +32,8 @@ from puripuly_heart.app.services.agent_chat.context import AgentActivity, collec
 from puripuly_heart.app.services.agent_chat.conversation import AgentConversation
 from puripuly_heart.app.services.agent_chat.execution import (
     APP_TOOLS,
+    AppAction,
+    app_actions,
     select_app_action,
     validate,
 )
@@ -61,6 +64,7 @@ from puripuly_heart.app.services.agent_chat.routing import (
 from puripuly_heart.app.services.agent_chat.tools import AgentTools, project_operation_receipt
 from puripuly_heart.core.diagnostic_validation import contains_known_secret_pattern
 from puripuly_heart.core.diagnostics import (
+    emit_failure,
     exception_diagnostics,
     normalize_diagnostic,
     serialize_diagnostics,
@@ -68,6 +72,8 @@ from puripuly_heart.core.diagnostics import (
 from puripuly_heart.core.lifecycle import LifecycleScope
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.owned_thread import run_owned_thread_call
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,7 +295,10 @@ class AgentChatOwner:
                 raise AgentTransportError("invalid_support_receipt")
             report.status = "sent"
             report.bundle = None
-            self.archive_support_report(f"[app notice] support_report sent ticket={report.ticket}")
+            self.archive_support_report(f"[app notice] support_report sent ticket={ticket}")
+            self._conversation.display(
+                "assistant", self._localize("agent_chat.report.sent").replace("{ticket}", ticket)
+            )
             return {"status": "sent", "ticket": report.ticket}
         except asyncio.CancelledError:
             report.status = "failed"
@@ -320,18 +329,35 @@ class AgentChatOwner:
         )
 
     def _failure(self, exception: Exception, *, code: str, operation: str) -> ErrorDiagnostics:
-        return exception_diagnostics(
+        evidence = exception.evidence if isinstance(exception, AgentTransportError) else None
+        fields = dict(evidence.fields) if evidence is not None else {}
+        if isinstance(exception, AgentServiceError):
+            fields["service_code"] = exception.code
+        diagnostics = exception_diagnostics(
             exception,
             component="application_control",
             operation=operation,
             code=code,
-            category="unknown",
-            fields=(
-                {"service_code": exception.code}
-                if isinstance(exception, AgentServiceError)
-                else None
-            ),
+            category=evidence.category if evidence is not None else "unknown",
+            fields=fields,
         )
+        if evidence is None:
+            return diagnostics
+        return replace(
+            diagnostics, status_code=evidence.status_code, retry_after_ms=evidence.retry_after_ms
+        )
+
+    def _turn_failure(
+        self, exception: AgentTransportError, *, code: str, disposition: str = "failed"
+    ) -> ErrorDiagnostics:
+        diagnostics = self._failure(exception, code=code, operation="agent_chat")
+        emit_failure(
+            _logger,
+            diagnostics,
+            severity="warning" if disposition == "degraded" else "error",
+            disposition=disposition,
+        )
+        return diagnostics
 
     def observe(self, callback: Callable[[AgentChatSnapshot], None]) -> Callable[[], None]:
         self._observers.add(callback)
@@ -1344,55 +1370,33 @@ class AgentChatOwner:
                                 call, None, {"status": "rejected", "code": "tool_limit"}
                             )
                         return self._finish("interrupted", self._localize("agent_chat.tool_limit"))
-                    parsed_calls = [self._arguments(call) for call in function_calls]
+                    parsed = [(call, self._arguments(call)) for call in function_calls]
                     calls += len(function_calls)
-                    reads = []
-                    for call, arguments in zip(function_calls, parsed_calls, strict=True):
-                        try:
-                            action = select_app_action(call["name"], arguments or {})
-                            if call["name"] != "read_app" or action.handler != "context":
-                                break
-                            validate(arguments, action.schema({}))
-                            reads.append(action.arguments(arguments))
-                        except ValueError:
+                    actions = app_actions() if any(args is not None for _, args in parsed) else ()
+                    prepared = []
+                    serial_head = None
+                    for call, arguments in parsed:
+                        if call.get("name") != "read_app" or arguments is None:
                             break
-                    if len(reads) == len(function_calls) and len(reads) > 1:
-                        self._active_tool = ("read_app", reads[0]["topic"])
-                        self._publish("working")
-                        contexts = await asyncio.gather(
-                            *(self._context(**arguments) for arguments in reads),
-                            return_exceptions=True,
-                        )
-                        self._require_current(generation)
-                        for call, arguments, context in zip(
-                            function_calls, reads, contexts, strict=True
-                        ):
-                            if isinstance(context, BaseException):
-                                failure = {"status": "unavailable", "code": "tool_unavailable"}
-                                if isinstance(context, Exception):
-                                    failure["diagnostics"] = self._failure_evidence(
-                                        context,
-                                        code="agent_tool_failed",
-                                        operation="agent_tool",
-                                        stage="tool_dispatch",
-                                    )
-                                self._record_result(
-                                    call,
-                                    arguments["topic"],
-                                    failure,
-                                )
-                            else:
-                                self._record_context_result(
-                                    call,
-                                    arguments["topic"],
-                                    context,
-                                    generation,
-                                    stage_controls=False,
-                                )
-                        self._publish("thinking")
+                        try:
+                            action = select_app_action("read_app", arguments, actions)
+                        except ValueError:
+                            serial_head = self._invalid_tool_fields()
+                            break
+                        if action.handler != "context":
+                            serial_head = action
+                            break
+                        resolved = self._prepare_call(call, arguments, selected=action)
+                        if isinstance(resolved, dict):
+                            serial_head = resolved
+                            break
+                        prepared.append(resolved)
+                    if len(prepared) == len(function_calls) and len(prepared) > 1:
+                        self._active_tool = ("read_app", prepared[0][1]["topic"])
+                        await self._execute_parallel_reads(function_calls, prepared, generation)
                         continue
                     blocked = None
-                    for call, arguments in zip(function_calls, parsed_calls, strict=True):
+                    for index, (call, arguments) in enumerate(parsed):
                         self._require_current(generation)
                         pure_read = call.get("name") == "read_app"
                         if blocked is not None and not pure_read:
@@ -1400,7 +1404,16 @@ class AgentChatOwner:
                                 call, None, {"status": "not_executed", "code": blocked}
                             )
                             continue
-                        result = await self._execute_call(call, arguments, generation)
+                        if index < len(prepared):
+                            resolved = prepared[index]
+                        else:
+                            resolved = self._prepare_call(
+                                call,
+                                arguments,
+                                actions,
+                                selected=serial_head if index == len(prepared) else None,
+                            )
+                        result = await self._execute_call(call, resolved, generation)
                         self._require_current(generation)
                         status = result["status"]
                         if status == "needs_confirmation":
@@ -1446,20 +1459,26 @@ class AgentChatOwner:
             return self._finish(
                 "service_unavailable",
                 self._localize(f"agent_chat.{service_error.code}"),
-                diagnostics=self._failure(
-                    service_error, code="agent_service_failed", operation="agent_chat"
-                ),
+                diagnostics=self._turn_failure(service_error, code="agent_service_failed"),
             )
         except AgentTransportError as exc:
             self._require_current(generation)
             if self._pending_user is not None:
                 self._append_user(self._pending_user)
+            message = {
+                "edge_challenge": "edge_challenge",
+                "unexpected_html": "unexpected_response",
+                "unexpected_http_status": "unexpected_response",
+                "invalid_response": "unexpected_response",
+                "proxy_failed": "proxy_failed",
+                "tls_failed": "tls_failed",
+                "stream_interrupted": "interrupted",
+                "stream_invalid": "interrupted",
+            }.get(exc.code, "connection_failed")
             return self._finish(
                 "failed",
-                self._localize("agent_chat.connection_failed"),
-                diagnostics=self._failure(
-                    exc, code="agent_transport_failed", operation="agent_chat"
-                ),
+                self._localize(f"agent_chat.{message}"),
+                diagnostics=self._turn_failure(exc, code="agent_transport_failed"),
             )
         finally:
             self._observations.append(
@@ -1480,39 +1499,80 @@ class AgentChatOwner:
                 self._publish("idle")
                 self._schedule_notices()
 
-    async def _execute_call(self, call: dict, arguments: dict | None, generation: int) -> dict:
+    async def _execute_parallel_reads(
+        self, calls: list[dict], reads: list[tuple[AppAction, dict]], generation: int
+    ) -> None:
+        self._publish("working")
+        contexts = await asyncio.gather(
+            *(self._context(**arguments) for _, arguments in reads), return_exceptions=True
+        )
         self._require_current(generation)
-        name = call.get("name")
+        for call, (_, arguments), context in zip(calls, reads, contexts, strict=True):
+            topic = arguments["topic"]
+            if isinstance(context, BaseException):
+                failure = {"status": "unavailable", "code": "tool_unavailable"}
+                if isinstance(context, Exception):
+                    failure["diagnostics"] = self._failure_evidence(
+                        context,
+                        code="agent_tool_failed",
+                        operation="agent_tool",
+                        stage="tool_dispatch",
+                    )
+                self._record_result(call, topic, failure)
+            else:
+                self._record_context_result(call, topic, context, generation, stage_controls=False)
+        self._publish("thinking")
+
+    @staticmethod
+    def _invalid_tool_fields() -> dict:
+        return {
+            "status": "rejected",
+            "code": "invalid_tool_call",
+            "explanation": "Choose a supported action and supply only its applicable fields; omit nulls.",
+        }
+
+    def _prepare_call(
+        self,
+        call: dict,
+        arguments: dict | None,
+        actions: tuple[AppAction, ...] | None = None,
+        *,
+        selected: AppAction | dict | None = None,
+    ) -> tuple[AppAction, dict] | dict:
         if arguments is None:
-            result = {"status": "rejected", "code": "invalid_tool_call"}
-            self._record_result(call, None, result)
-            return result
+            return {"status": "rejected", "code": "invalid_tool_call"}
+        if isinstance(selected, dict):
+            return selected
         try:
-            action = select_app_action(name, arguments)
-            if not action.settings:
-                validate(arguments, action.schema({}))
+            action = selected or select_app_action(call["name"], arguments, actions)
+            if action.settings:
+                return action, arguments
+            validate(arguments, action.schema({}))
         except ValueError:
-            result = {
-                "status": "rejected",
-                "code": "invalid_tool_call",
-                "explanation": "Choose a supported action and supply only its applicable fields; omit nulls.",
-            }
-            self._record_result(call, None, result)
-            return result
-        topic = arguments[action.key]
-        bound = action.arguments(arguments)
+            return self._invalid_tool_fields()
+        return action, action.arguments(arguments)
+
+    async def _execute_call(
+        self, call: dict, resolved: tuple[AppAction, dict] | dict, generation: int
+    ) -> dict:
+        self._require_current(generation)
+        if isinstance(resolved, dict):
+            self._record_result(call, None, resolved)
+            return resolved
+        action, arguments = resolved
+        name, topic = action.tool, action.value
         stage_controls = name == "open_app"
         self._active_tool = (name, topic)
         self._publish("working")
         try:
             if action.handler == "context":
-                context = await self._context(**bound)
+                context = await self._context(**arguments)
                 self._require_current(generation)
                 return self._record_context_result(
-                    call, bound["topic"], context, generation, stage_controls=stage_controls
+                    call, arguments["topic"], context, generation, stage_controls=stage_controls
                 )
             if action.handler == "operation":
-                identity = bound["operation_id"]
+                identity = arguments["operation_id"]
                 operation = next(
                     (
                         item
@@ -1538,21 +1598,25 @@ class AgentChatOwner:
                         if self._observe_operation_receipt(operation, receipt):
                             result = deepcopy(operation["result"])
             elif action.handler == "report":
-                result = self._propose_report(bound["summary"], generation)
+                result = self._propose_report(arguments["summary"], generation)
             else:
-                result = await self._tools.execute(
-                    name,
-                    arguments,
-                    require_current=lambda: self._require_current(generation),
-                    request_id=call["call_id"],
-                )
+
+                def require_current() -> None:
+                    self._require_current(generation)
+
+                if action.settings:
+                    result = await self._tools.propose_settings(action, arguments, require_current)
+                else:
+                    result = await self._tools.execute_action(
+                        action, arguments, require_current, call["call_id"]
+                    )
                 self._require_current(generation)
                 if (
                     action.handler == "provider_setup"
                     and result.get("status") == "available"
                     and stage_controls
                 ):
-                    self._stage_provider_setup(bound["provider"], generation)
+                    self._stage_provider_setup(arguments["provider"], generation)
                     result = {**result, "controls_staged": True, "displayed": False}
                 if action.handler == "navigation" and result.get("opened") is True:
                     result = {**result, "controls_staged": True}
@@ -1614,7 +1678,9 @@ class AgentChatOwner:
             return extract_decision(await self._transport.classify(input=input, turn_id=turn_id))
         except AgentServiceError as error:
             return error
-        except AgentTransportError:
+        except AgentTransportError as error:
+            if error.evidence is not None:
+                self._turn_failure(error, code="agent_transport_failed", disposition="degraded")
             return AgentDecision(source="fallback", reason="classify_transport_error")
 
     def _emit_decision(

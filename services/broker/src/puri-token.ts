@@ -2,18 +2,25 @@ import type { Context } from 'hono';
 
 import {
   getBrokerAbuseControlsConfig,
-  matchSubjectHook,
+  matchPuriTokenSubjectHook,
   resolveClientIp,
   resolveRequestNetworkIdentitySecrets,
 } from './abuse-controls';
-import { errorResponse } from './broker-error';
+import { errorResponse, installationUpgradeRequired } from './broker-error';
 import type { BrokerEnv } from './contract';
-import { encodeBase64Url, isBase64Url, verifyEd25519Signature } from './crypto';
+import {
+  canonicalBase64Url,
+  encodeBase64Url,
+  installationProofAlgorithm,
+  validInstallationSignature,
+  verifyInstallationSignature,
+} from './crypto';
 import {
   resolveRequestNetworkIdentityCandidates,
   type NetworkIdentitySecrets,
 } from './network-identity';
 import type { BrokerEndpointRateLimitConfig } from './persistence';
+import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { parseIsoDate, readJsonBody, validatePublicInput } from './public-input';
 
 const TOKEN_LIFETIME_SECONDS = 3600;
@@ -21,6 +28,17 @@ const PROOF_MAX_SKEW_MS = 60_000;
 const NONCE_RETENTION_MS = 300_000;
 const ENROLLMENT_RETENTION_MS = 1440 * 60_000;
 const encoder = new TextEncoder();
+const TOKEN_PATH = '/v1/puri/token';
+const LEGACY_TOKEN_MAX_BODY_SIZE = 4096;
+export const TOKEN_MAX_BODY_SIZE = 6144;
+
+export function puriTokenBodyTooLarge(c: Context<BrokerEnv>): Response {
+  c.header('Cache-Control', 'no-store');
+  return errorResponse(c, 413, {
+    code: 'invalid_request', class: 'terminal', message: 'Puri authentication request is too large',
+  });
+}
+
 const REQUEST_FIELDS = [
   'installation_id', 'device_public_key', 'app_version', 'signed_at',
   'nonce', 'signature_alg', 'signature',
@@ -73,7 +91,17 @@ export async function handlePuriToken(c: Context<BrokerEnv>): Promise<Response> 
     return rateLimited(c, floodBucket, now);
   }
 
+  const bodySize = (await c.req.arrayBuffer()).byteLength;
+  if (bodySize > TOKEN_MAX_BODY_SIZE) {
+    return puriTokenBodyTooLarge(c);
+  }
   const body = await readJsonBody(c);
+  if (bodySize > LEGACY_TOKEN_MAX_BODY_SIZE && body.ok &&
+    (body.value.signature_alg === 'ed25519' ||
+      (typeof body.value.device_public_key === 'string' &&
+        installationProofAlgorithm(body.value.device_public_key) === 'ed25519'))) {
+    return puriTokenBodyTooLarge(c);
+  }
   if (!body.ok || !validRequest(body.value)) {
     return errorResponse(c, 400, {
       code: 'invalid_request', class: 'terminal',
@@ -85,11 +113,13 @@ export async function handlePuriToken(c: Context<BrokerEnv>): Promise<Response> 
   if (Math.abs(now.getTime() - signedAt.getTime()) > PROOF_MAX_SKEW_MS) {
     return invalidProof(c);
   }
-  const validProof = await verifyEd25519Signature({
+  const validProof = await verifyInstallationSignature({
+    method: 'POST',
+    path: TOKEN_PATH,
     devicePublicKey: request.device_public_key,
     signature: request.signature,
     payload: encoder.encode([
-      'puripuly-heart:puri-token:v1', 'POST', '/v1/puri/token',
+      'puripuly-heart:puri-token:v1', 'POST', TOKEN_PATH,
       'puripuly-agent-relay', request.installation_id, request.device_public_key,
       request.app_version, request.signed_at, request.nonce,
     ].join('\n')),
@@ -98,12 +128,17 @@ export async function handlePuriToken(c: Context<BrokerEnv>): Promise<Response> 
     return invalidProof(c);
   }
 
-  const subjectHook = await matchSubjectHook(c.env.BROKER_DB, {
-    endpoint: 'POST /v1/puri/token', now, ip,
+  const subjectHook = await matchPuriTokenSubjectHook(c.env.BROKER_DB, {
+    endpoint: `POST ${TOKEN_PATH}`, now, ip,
     installationId: request.installation_id, hardwareHash: null, networkIdentitySecrets,
   });
   if (subjectHook) {
     return errorResponse(c, subjectHook.status, subjectHook);
+  }
+  if (request.signature_alg === 'ed25519') {
+    await deleteExpiredChallengePreflightInstallations(c.env.BROKER_DB, {
+      installationId: request.installation_id, devicePublicKey: request.device_public_key, now,
+    });
   }
 
   const enrollmentLimits = [controls.puriEnrollmentShortIp, controls.puriEnrollmentLongIp];
@@ -124,12 +159,13 @@ export async function handlePuriToken(c: Context<BrokerEnv>): Promise<Response> 
       `INSERT INTO installations (
          installation_id, device_public_key, app_version, created_at, last_seen_at
        ) SELECT ?, ?, ?, ?, ?
-          WHERE NOT EXISTS (
+          WHERE ? = 'ml-dsa-44' AND NOT EXISTS (
             SELECT 1 FROM installations WHERE installation_id = ? OR device_public_key = ?
           ) AND ${enrollmentRoom.sql}
        ON CONFLICT DO NOTHING`,
     ).bind(
       request.installation_id, request.device_public_key, request.app_version, nowIso, nowIso,
+      request.signature_alg,
       request.installation_id, request.device_public_key, ...enrollmentRoom.binds,
     ),
     rateLimitStatement(c.env.BROKER_DB, installationBucket, {
@@ -177,6 +213,9 @@ export async function handlePuriToken(c: Context<BrokerEnv>): Promise<Response> 
         message: 'The installation identity is already bound',
       });
     }
+    if (!installation && request.signature_alg === 'ed25519') {
+      return installationUpgradeRequired(c);
+    }
     if (results[1].meta.changes !== 1) {
       const enrollmentRetryAfterMs = installation?.puri_bound_at
         ? null
@@ -219,16 +258,11 @@ function validRequest(value: Record<string, unknown>): value is PuriTokenRequest
   const signedAt = parseIsoDate(request.signed_at);
   return /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(request.installation_id) &&
     !validatePublicInput('app_version', request.app_version) &&
-    canonicalBase64Url(request.device_public_key, 32) &&
+    (request.signature_alg !== 'ed25519' || canonicalBase64Url(request.device_public_key, 32)) &&
     canonicalBase64Url(request.nonce, 32) &&
-    canonicalBase64Url(request.signature, 64) &&
-    request.signature_alg === 'ed25519' && signedAt !== null &&
+    request.signature_alg === installationProofAlgorithm(request.device_public_key) &&
+    validInstallationSignature(request.device_public_key, request.signature) && signedAt !== null &&
     signedAt.toISOString() === request.signed_at;
-}
-
-function canonicalBase64Url(value: string, bytes: number): boolean {
-  return value.length === Math.ceil(bytes * 8 / 6) && isBase64Url(value, bytes) &&
-    (bytes === 32 ? /[AEIMQUYcgkosw048]$/u : /[AQgw]$/u).test(value);
 }
 
 function invalidProof(c: Context<BrokerEnv>): Response {
@@ -278,13 +312,13 @@ async function networkEnrollmentSubject(
   now: Date,
   windowMinutes: number,
 ): Promise<PuriEnrollmentSubject> {
-  const [current] = await resolveRequestNetworkIdentityCandidates(ip, secrets, now, now);
-  if (!current) {
-    return { subjectKey: 'unattributed', candidateKeys: ['unattributed'], ipKeyVersion: null, ipEpoch: null };
-  }
   const candidates = await resolveRequestNetworkIdentityCandidates(
     ip, secrets, now, new Date(now.getTime() - windowMinutes * 60_000),
   );
+  const current = candidates.findLast((identity) => identity.keyVersion === secrets.currentVersion);
+  if (!current) {
+    return { subjectKey: 'unattributed', candidateKeys: ['unattributed'], ipKeyVersion: null, ipEpoch: null };
+  }
   return {
     subjectKey: current.digest, candidateKeys: candidates.map((identity) => identity.digest),
     ipKeyVersion: current.keyVersion, ipEpoch: current.epoch,

@@ -6,29 +6,10 @@ import flet as ft
 
 from puripuly_heart.core.language import get_all_language_options
 from puripuly_heart.ui.components.language_modal import LanguageModal
-from puripuly_heart.ui.flet_runtime import (
-    control_page,
-    is_hover_active,
-    update_control_if_mounted,
-)
+from puripuly_heart.ui.components.settings.custom_vocabulary_tag_editor import HintChip, HintChipRow
+from puripuly_heart.ui.flet_runtime import control_page, update_control_if_mounted
 from puripuly_heart.ui.i18n import language_name, t
-from puripuly_heart.ui.theme import (
-    COLOR_DIVIDER,
-    COLOR_ON_PRIMARY_CONTAINER,
-    COLOR_PRIMARY,
-    COLOR_PRIMARY_CONTAINER,
-    COLOR_SECONDARY,
-    text_style,
-)
-
-_CHIP_RADIUS = 999
-_CHIP_TEXT_SIZE = 22
-_CHIP_HORIZONTAL_PADDING = 20
-_CHIP_VERTICAL_PADDING = 14
-
-
-def _update_control_if_mounted(control: ft.Control) -> None:
-    update_control_if_mounted(control)
+from puripuly_heart.ui.theme import COLOR_PRIMARY, COLOR_SECONDARY, text_style
 
 
 class LanguageHintEditor(ft.Column):
@@ -50,15 +31,7 @@ class LanguageHintEditor(ft.Column):
         self._recent_codes: Callable[[], Sequence[str]] | None = None
         self._remember_recent: Callable[[str], None] | None = None
 
-        self._chips_wrap = ft.Row(
-            controls=[],
-            spacing=6,
-            run_spacing=8,
-            wrap=True,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            visible=False,
-        )
-
+        self._chips_wrap = HintChipRow()
         self._add_button = ft.TextButton(
             content=t("settings.peer_auto_languages.add"),
             on_click=self._open_modal,
@@ -95,7 +68,13 @@ class LanguageHintEditor(ft.Column):
             overlay_color=ft.Colors.TRANSPARENT,
             animation_duration=0,
         )
-        self.set_terms(list(self._terms))
+        self.cancel_motion(update=False)
+        for chip in self._chips_wrap.controls:
+            chip.set_label(language_name(chip.data) or chip.data)
+        update_control_if_mounted(self)
+
+    def cancel_motion(self, *, update: bool = True) -> None:
+        self._chips_wrap.cancel_motion(update=update)
 
     def bind_recent_languages(
         self,
@@ -112,50 +91,19 @@ class LanguageHintEditor(ft.Column):
             return None
         return tuple(self._recent_codes())
 
-    def set_terms(self, terms: list[str]) -> None:
+    def set_terms(self, terms: list[str], *, animate_new: bool = False) -> None:
+        if terms == self._terms:
+            return
         self._terms = list(terms)
-        chip_controls = [self._build_chip(code) for code in self._terms]
-        self._chips_wrap.controls = chip_controls
-        self._chips_wrap.visible = bool(chip_controls)
-        _update_control_if_mounted(self._chips_wrap)
-        _update_control_if_mounted(self)
-
-    def _build_chip(self, code: str) -> ft.Container:
-        label = language_name(code) or code
-        term_text = ft.Text(
-            label,
-            size=_CHIP_TEXT_SIZE,
-            color=COLOR_ON_PRIMARY_CONTAINER,
-            max_lines=1,
-            overflow=ft.TextOverflow.ELLIPSIS,
-            no_wrap=True,
-            semantics_label=label,
+        self._chips_wrap.set_terms(
+            terms, self._build_chip, page=control_page(self), animate_new=animate_new
         )
-        return ft.Container(
-            data=code,
-            bgcolor=COLOR_PRIMARY_CONTAINER,
-            border=ft.Border.all(1, COLOR_DIVIDER),
-            border_radius=_CHIP_RADIUS,
-            padding=ft.Padding.only(
-                left=_CHIP_HORIZONTAL_PADDING,
-                right=_CHIP_HORIZONTAL_PADDING,
-                top=_CHIP_VERTICAL_PADDING,
-                bottom=_CHIP_VERTICAL_PADDING,
-            ),
-            clip_behavior=ft.ClipBehavior.HARD_EDGE,
-            content=term_text,
-            on_click=lambda _event, visible_code=code: self._handle_remove(visible_code),
-            on_hover=self._handle_chip_hover,
-        )
+        update_control_if_mounted(self._chips_wrap)
 
-    def _handle_chip_hover(self, event: ft.ControlEvent) -> None:
-        chip = event.control
-        term_text = chip.content
-        hovered = is_hover_active(event)
-        chip.bgcolor = COLOR_PRIMARY if hovered else COLOR_PRIMARY_CONTAINER
-        chip.border = ft.Border.all(1, COLOR_PRIMARY if hovered else COLOR_DIVIDER)
-        term_text.color = ft.Colors.WHITE if hovered else COLOR_ON_PRIMARY_CONTAINER
-        _update_control_if_mounted(chip)
+    def _build_chip(self, code: str) -> HintChip:
+        return HintChip(
+            code, language_name(code) or code, self._handle_remove, self._chips_wrap.motion
+        )
 
     def _open_modal(self, _event: ft.ControlEvent | None = None) -> None:
         page = control_page(self)

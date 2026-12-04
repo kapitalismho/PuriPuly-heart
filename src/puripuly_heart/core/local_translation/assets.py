@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import stat
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -11,8 +12,10 @@ from typing import TYPE_CHECKING, Literal
 
 from puripuly_heart.config.paths import default_models_dir
 from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
-    LocalSTTProvisioningLease,
+    _acquire_asr_lease,
+    _plain_path,
 )
+from puripuly_heart.core.local_asr.local_stt_transfer_scratch import cleanup_transfer_scratch
 
 if TYPE_CHECKING:
     from puripuly_heart.core.messages import ErrorDiagnostics
@@ -286,12 +289,27 @@ def validate_gemma_install(
 ) -> InstalledGemmaManifest:
     resolved_spec = spec or e4b_gemma_spec()
     resolved = (install_dir or default_gemma_install_dir(resolved_spec)).resolve()
+    return _validate_resolved_gemma_install(
+        resolved,
+        resolved_spec,
+        verify_checksums=verify_checksums,
+        check_cancelled=check_cancelled,
+    )
+
+
+def _validate_resolved_gemma_install(
+    resolved: Path,
+    spec: GemmaModelSpec,
+    *,
+    verify_checksums: bool,
+    check_cancelled: Callable[[], None] | None,
+) -> InstalledGemmaManifest:
     if not resolved.exists():
         raise GemmaInstallMissingError("Gemma model directory is missing")
     if not resolved.is_dir():
         raise GemmaInstallInvalidError("Gemma model path is not a directory")
-    manifest = _load_installed_manifest(resolved, resolved_spec)
-    for asset in resolved_spec.assets:
+    manifest = _load_installed_manifest(resolved, spec)
+    for asset in spec.assets:
         if check_cancelled is not None:
             check_cancelled()
         path = resolved / asset.filename
@@ -318,10 +336,10 @@ def inspect_gemma_install(
     resolved_spec = spec or e4b_gemma_spec()
     resolved = (install_dir or default_gemma_install_dir(resolved_spec)).resolve()
     try:
-        manifest = validate_gemma_install(
+        manifest = _validate_resolved_gemma_install(
             resolved,
+            resolved_spec,
             verify_checksums=verify_checksums,
-            spec=resolved_spec,
             check_cancelled=check_cancelled,
         )
     except GemmaInstallMissingError:
@@ -410,7 +428,7 @@ def cleanup_gemma_install_residue(
     wait_for_lease: bool = False,
     cancel_event: threading.Event | None = None,
 ) -> tuple[Path, ...] | None:
-    resolved_root = (models_dir or default_models_dir()).resolve()
+    resolved_root = (models_dir or default_models_dir()).absolute()
     resolved_dirnames = install_dirnames or (
         e4b_gemma_spec().install_dirname,
         gemma_26b_spec().install_dirname,
@@ -424,7 +442,8 @@ def cleanup_gemma_install_residue(
         for name in normalized_dirnames
     ):
         raise ValueError("install_dirnames must contain safe directory names")
-    if not resolved_root.is_dir():
+    root_info = _plain_path(resolved_root)
+    if root_info is None or not stat.S_ISDIR(root_info.st_mode):
         return ()
     candidates = [
         residue
@@ -436,9 +455,7 @@ def cleanup_gemma_install_residue(
         )
         for residue in sorted(resolved_root.glob(pattern))
     ]
-    if not candidates:
-        return ()
-    lease = LocalSTTProvisioningLease.acquire(
+    lease = _acquire_asr_lease(
         model_root=resolved_root,
         wait=wait_for_lease,
         cancel_event=cancel_event,
@@ -446,7 +463,7 @@ def cleanup_gemma_install_residue(
     if lease is None:
         return None
     try:
-        removed: list[Path] = []
+        removed, _ = cleanup_transfer_scratch(resolved_root, set(normalized_dirnames))
         for residue in candidates:
             if residue.exists() or residue.is_symlink():
                 if residue.is_symlink() or not residue.is_dir():

@@ -68,36 +68,37 @@ describe('referral retirement without allowance or credential mutation', () => {
     db.close();
   });
 
-  it.each([
-    ['discord', '0026_managed_attempt_cleanup_ownership.sql'],
-    ['qq', '0026_managed_attempt_cleanup_ownership.sql'],
-    ['discord', undefined],
-    ['qq', undefined],
-  ] as const)('delivers and acknowledges %s on schema %s without feature work or allowance PATCH', async (source, throughMigration) => {
-    vi.useFakeTimers(); vi.setSystemTime(now);
-    const env = createTestBrokerEnv({ throughMigration }); const provider = controlledProvider(); vi.stubGlobal('fetch', provider.fetchImpl);
-    if (throughMigration) {
-      env.__db.exec(readBrokerMigrationSql('0028_add_puri_identity_proofs.sql'));
-      env.__db.exec(readBrokerMigrationSql('0029_puri_token_admission_limits.sql'));
-      env.__db.exec(readBrokerMigrationSql('0030_puri_first_enrollment_limits.sql'));
-    }
-    if (throughMigration) env.__db.prepare(`INSERT INTO managed_referral_settlement_jobs (source, referral_reward_id, phase, attempt_count, next_attempt_at, created_at, updated_at) VALUES ('qq', 999, 'invitee_pending', 0, ?, ?, ?)`).run(...Array(3).fill(now.toISOString()));
-    const queuedBefore = throughMigration ? env.__db.prepare('SELECT * FROM managed_referral_settlement_jobs').all() : null;
-    const seeded = await seedRecoverableOperation(env, source, now);
-    const issued = await workerPost(env, RESUME_PATH, seeded.authority); const body = await issued.json() as Record<string, string>;
-    expect(issued.status).toBe(200); expect(body.openrouter_api_key).toBe('sk-controlled-1');
-    expect(body).not.toHaveProperty('referral_id'); expect(body).not.toHaveProperty('talk_together_pass'); expect(body).not.toHaveProperty('referral');
-    const callsAfterIssuance = provider.calls.filter((call) => new URL(call.url).hostname === 'openrouter.ai').length;
-    const ackBody = { delivery_id: body.delivery_id, managed_credential_ref: body.managed_credential_ref, delivery_ack_token: body.delivery_ack_token };
-    const ack = await workerPost(env, ACK_PATH, ackBody); expect(ack.status).toBe(200); expect(await ack.json()).toEqual({ ok: true, status: 'acknowledged' });
-    expect((await workerPost(env, ACK_PATH, ackBody)).status).toBe(200);
-    await sweepStaleManagedOperations(env, now, provider.fetchImpl);
-    await worker.scheduled({ scheduledTime: now.getTime() }, env, {});
-    expect(await getManagedOperation(env.BROKER_DB, seeded.operationId)).toMatchObject({ state: 'ACTIVE' });
-    expect(provider.keys.get(body.managed_credential_ref!)).toMatchObject({ limit: 0.07, disabled: false });
-    expect(provider.calls.filter((call) => new URL(call.url).hostname === 'openrouter.ai')).toHaveLength(callsAfterIssuance);
-    expect(provider.calls.filter((call) => call.method === 'PATCH' && call.body && Object.hasOwn(call.body, 'limit'))).toEqual([]);
-    expect((await workerPost(env, '/v1/auth/qq/status', {})).status).toBe(404);
-    if (throughMigration) expect(env.__db.prepare('SELECT * FROM managed_referral_settlement_jobs').all()).toEqual(queuedBefore);
+  describe.each(['present', 'absent'] as const)('with physical referral tables %s', (schema) => {
+    it.each(['discord', 'qq'] as const)('delivers and acknowledges %s without feature work or allowance PATCH', async (source) => {
+      vi.useFakeTimers(); vi.setSystemTime(now);
+      const legacyTables = schema === 'present';
+      const skipMigrations = ['0025_drop_legacy_translation_telemetry.sql'];
+      if (legacyTables) skipMigrations.push(removal);
+      const env = createTestBrokerEnv({ skipMigrations });
+      const provider = controlledProvider(); vi.stubGlobal('fetch', provider.fetchImpl);
+      const tables = env.__db.prepare(
+        `SELECT name FROM sqlite_master WHERE type = 'table'
+          AND name IN ('referral_codes', 'referral_rewards', 'managed_referral_settlement_jobs') ORDER BY name`,
+      ).all().map(({ name }) => name);
+      expect(tables).toEqual(legacyTables ? ['managed_referral_settlement_jobs', 'referral_codes', 'referral_rewards'] : []);
+      if (legacyTables) env.__db.prepare(`INSERT INTO managed_referral_settlement_jobs (source, referral_reward_id, phase, attempt_count, next_attempt_at, created_at, updated_at) VALUES ('qq', 999, 'invitee_pending', 0, ?, ?, ?)`).run(...Array(3).fill(now.toISOString()));
+      const queuedBefore = legacyTables ? env.__db.prepare('SELECT * FROM managed_referral_settlement_jobs').all() : null;
+      const seeded = await seedRecoverableOperation(env, source, now);
+      const issued = await workerPost(env, RESUME_PATH, seeded.authority); const body = await issued.json() as Record<string, string>;
+      expect(issued.status).toBe(200); expect(body.openrouter_api_key).toBe('sk-controlled-1');
+      expect(body).not.toHaveProperty('referral_id'); expect(body).not.toHaveProperty('talk_together_pass'); expect(body).not.toHaveProperty('referral');
+      const callsAfterIssuance = provider.calls.filter((call) => new URL(call.url).hostname === 'openrouter.ai').length;
+      const ackBody = { delivery_id: body.delivery_id, managed_credential_ref: body.managed_credential_ref, delivery_ack_token: body.delivery_ack_token };
+      const ack = await workerPost(env, ACK_PATH, ackBody); expect(ack.status).toBe(200); expect(await ack.json()).toEqual({ ok: true, status: 'acknowledged' });
+      expect((await workerPost(env, ACK_PATH, ackBody)).status).toBe(200);
+      await sweepStaleManagedOperations(env, now, provider.fetchImpl);
+      await worker.scheduled({ scheduledTime: now.getTime() }, env, {});
+      expect(await getManagedOperation(env.BROKER_DB, seeded.operationId)).toMatchObject({ state: 'ACTIVE' });
+      expect(provider.keys.get(body.managed_credential_ref!)).toMatchObject({ limit: 0.07, disabled: false });
+      expect(provider.calls.filter((call) => new URL(call.url).hostname === 'openrouter.ai')).toHaveLength(callsAfterIssuance);
+      expect(provider.calls.filter((call) => call.method === 'PATCH' && call.body && Object.hasOwn(call.body, 'limit'))).toEqual([]);
+      expect((await workerPost(env, '/v1/auth/qq/status', {})).status).toBe(404);
+      if (legacyTables) expect(env.__db.prepare('SELECT * FROM managed_referral_settlement_jobs').all()).toEqual(queuedBefore);
+    });
   });
 });

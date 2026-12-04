@@ -60,6 +60,7 @@ from puripuly_heart.core.lifecycle import (
     SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
 )
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.core.owned_thread import wait_for_owned_future
 from puripuly_heart.core.qq_auth_diagnostics import exception_fields, log_qq_auth
 from puripuly_heart.ui.agent_chat_preview import AgentChatPreview, PreviewFamily
 from puripuly_heart.ui.components.agent_secure_entry import AgentSecureEntryController
@@ -87,6 +88,7 @@ from puripuly_heart.ui.foundation.preview import FoundationPreviewSurface
 from puripuly_heart.ui.foundation.resources import DEFAULT_FOUNDATION_RESOURCES
 from puripuly_heart.ui.foundation.runtime import FletFoundationRuntime
 from puripuly_heart.ui.foundation.tokens import FOUNDATION_DESIGN_TOKENS
+from puripuly_heart.ui.foundation.window_appearance import load_dark_mode, save_dark_mode
 from puripuly_heart.ui.gpu_device import GpuDeviceOption
 from puripuly_heart.ui.gpu_notice import GpuDashboardNotice
 from puripuly_heart.ui.i18n import (
@@ -108,10 +110,13 @@ from puripuly_heart.ui.settings_queue import SettingsQueue
 from puripuly_heart.ui.shell.contract import AppShellSlots
 from puripuly_heart.ui.shell.renderer import compose_app_shell
 from puripuly_heart.ui.theme import (
-    COLOR_BACKGROUND,
+    COLOR_ERROR,
+    COLOR_ON_ACCENT,
     COLOR_PRIMARY,
     COLOR_SUCCESS,
     COLOR_WARNING,
+    COLOR_WINDOW_BACKGROUND,
+    WINDOWS_THEME_SUPPORTED,
     get_app_theme,
     text_style,
 )
@@ -237,6 +242,9 @@ class TranslatorApp:
         vrchat_osc_presence=None,
     ):
         self.page = page
+        self._theme_config_path = Path(config_path)
+        self._theme_preference_pending: bool | None = None
+        self._theme_preference_write: asyncio.Task[None] | None = None
         self._presentation_adapter = FletUiPresentationAdapter(self)
         application = application_factory(
             presentation=self._presentation_adapter,
@@ -475,6 +483,13 @@ class TranslatorApp:
                 callback_name="freeze_ui_ingress",
                 callback=self._freeze_ui_ingress,
             ),
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
+                owner_name="TranslatorApp",
+                callback_name="settle_window_theme_write",
+                callback=self._settle_window_theme_write,
+                timeout_seconds=None,
+            ),
             *foundation_runtime.application_shutdown_callbacks(),
             application_shutdown_callback(
                 phase=SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
@@ -504,9 +519,12 @@ class TranslatorApp:
     async def close_presentation(self) -> None:
         self._unbind_agent_navigation()
         self._window_close_requested = True
-        result = self.page.window.destroy()
-        if inspect.isawaitable(result):
-            await result
+        try:
+            await self._settle_window_theme_write()
+        finally:
+            result = self.page.window.destroy()
+            if inspect.isawaitable(result):
+                await result
 
     def _on_window_event(self, event) -> None:
         event_type = getattr(event, "type", getattr(event, "data", None))
@@ -536,16 +554,18 @@ class TranslatorApp:
                 await self.shutdown()
                 raise
         finally:
-            destroy_result = self.page.window.destroy()
-            if inspect.isawaitable(destroy_result):
-                await destroy_result
+            await self.close_presentation()
 
     def _setup_page(self):
         self.page.title = t("app.title")
-        self.page.theme_mode = ft.ThemeMode.LIGHT
         register_ui_fonts(self.page)
-        self.page.theme = get_app_theme(face=typeface_for_language(get_locale()))
-        self.page.bgcolor = COLOR_BACKGROUND
+        self._configure_page_themes()
+        if WINDOWS_THEME_SUPPORTED:
+            self.page.theme_animation_style = ft.AnimationStyle(
+                duration=220, curve=ft.AnimationCurve.EASE_OUT
+            )
+        self._set_window_theme(WINDOWS_THEME_SUPPORTED and load_dark_mode(self._theme_config_path))
+        self.page.bgcolor = COLOR_WINDOW_BACKGROUND
         self.page.padding = 0
         self.page.window.frameless = FOUNDATION_DESIGN_TOKENS.window.frameless
         self.page.window.resizable = FOUNDATION_DESIGN_TOKENS.window.resizable
@@ -563,6 +583,53 @@ class TranslatorApp:
         )
         self.page.on_keyboard_event = self._on_keyboard_event
 
+    def _configure_page_themes(self) -> None:
+        face = typeface_for_language(get_locale())
+        self.page.theme = get_app_theme(face=face)
+        if WINDOWS_THEME_SUPPORTED:
+            self.page.dark_theme = get_app_theme(face=face, dark=True)
+
+    def _set_window_theme(self, dark: bool) -> None:
+        self.page.theme_mode = ft.ThemeMode.DARK if dark else ft.ThemeMode.LIGHT
+
+    def _on_window_theme_toggle(self) -> None:
+        if self._window_close_requested or self._shutting_down:
+            return
+        dark = self.page.theme_mode != ft.ThemeMode.DARK
+        self._set_window_theme(dark)
+        self.title_bar.apply_theme(self.page.theme_mode, animate=True)
+        self.page.update()
+
+        was_pending = self._theme_preference_pending is not None
+        self._theme_preference_pending = dark
+        write = self._theme_preference_write
+        if not was_pending and (write is None or write.done()):
+            self._run_page_task(self._settle_window_theme_write)
+
+    async def _save_pending_window_themes(self) -> None:
+        while (dark := self._theme_preference_pending) is not None:
+            self._theme_preference_pending = None
+            await self._save_window_theme(dark)
+
+    async def _save_window_theme(self, dark: bool) -> None:
+        try:
+            await asyncio.to_thread(save_dark_mode, self._theme_config_path, dark)
+        except OSError as error:
+            self._retain_ui_failure("save_window_theme", error)
+            if not (self._window_close_requested or self._shutting_down):
+                self._show_snackbar(t("theme.save_failed"), COLOR_ERROR)
+
+    async def _settle_window_theme_write(self) -> None:
+        write = getattr(self, "_theme_preference_write", None)
+        if write is None or write.done():
+            if getattr(self, "_theme_preference_pending", None) is None:
+                return
+            write = asyncio.create_task(
+                self._save_pending_window_themes(), name="window-theme-write"
+            )
+            self._theme_preference_write = write
+        await wait_for_owned_future(write)
+
     def _build_layout(self):
         self.view_dashboard = DashboardView()
         self.view_settings = SettingsView(
@@ -579,7 +646,7 @@ class TranslatorApp:
             AgentChatHooks(
                 open_folder=open_log_folder,
                 show_snackbar=self._show_snackbar,
-                conversation_records=lambda: self.conversation_history.conversation_records,
+                conversation_history=self.conversation_history,
                 dictation=_AgentDictationSource(self),
             ),
         )
@@ -587,7 +654,11 @@ class TranslatorApp:
         self.view_settings.set_overlay_runtime_state(self.overlay_state)
 
         # Custom title bar
-        self.title_bar = TitleBar(self.page, on_close=self._request_window_close)
+        self.title_bar = TitleBar(
+            self.page,
+            on_close=self._request_window_close,
+            on_toggle_theme=self._on_window_theme_toggle if WINDOWS_THEME_SUPPORTED else None,
+        )
 
         # Bottom navigation: Home, Agent Chat, Settings, About
         self.bottom_nav = BottomNavBar(on_change=self._on_nav_change)
@@ -891,7 +962,7 @@ class TranslatorApp:
                     ft.Text(
                         t("github_star.snackbar.message"),
                         size=18,
-                        color=ft.Colors.WHITE,
+                        color=COLOR_ON_ACCENT,
                         font_family=font_for_language(get_locale()),
                         expand=True,
                     ),
@@ -899,7 +970,7 @@ class TranslatorApp:
                         content=t("github_star.snackbar.action"),
                         on_click=on_click,
                         style=ft.ButtonStyle(
-                            color=ft.Colors.WHITE,
+                            color=COLOR_ON_ACCENT,
                             text_style=text_style(size=18),
                             overlay_color=COLOR_PRIMARY,
                         ),
@@ -1017,7 +1088,7 @@ class TranslatorApp:
         dialog = ft.AlertDialog(
             modal=False,
             content=FoundationPreviewSurface(get_locale()),
-            bgcolor=COLOR_BACKGROUND,
+            bgcolor=COLOR_WINDOW_BACKGROUND,
         )
         self._foundation_preview_dialog = dialog
         self.page.show_dialog(dialog)
@@ -1303,17 +1374,12 @@ class TranslatorApp:
             self._agent_navigation_owner = None
 
     def _set_bottom_nav_selected(self, index: int) -> None:
-        selected_attr = getattr(self.bottom_nav, "_selected", None)
-        if selected_attr != index and hasattr(self.bottom_nav, "_selected"):
-            self.bottom_nav._selected = index
-        update_visuals = getattr(self.bottom_nav, "_update_visuals", None)
-        if callable(update_visuals):
-            with contextlib.suppress(Exception):
-                update_visuals()
+        self.bottom_nav.select(index)
 
     def apply_locale(self) -> None:
         self.page.title = t("app.title")
-        self.page.theme = get_app_theme(face=typeface_for_language(get_locale()))
+        self._configure_page_themes()
+        self.title_bar.apply_theme(self.page.theme_mode)
         self.view_dashboard.apply_locale()
         self.view_settings.apply_locale()
         self.refresh_overlay_peer_contract()
@@ -1424,10 +1490,17 @@ class TranslatorApp:
 
         self._run_page_task(_task)
 
-    def _on_desktop_overlay_position_reset(self) -> None:
+    def _on_desktop_overlay_position_reset(
+        self, on_complete: Callable[[bool], None] | None = None
+    ) -> None:
         async def _task():
+            was_locked = self.application.state().desktop_overlay_captions_locked
             await self.application.reset_desktop_overlay_position()
             self._refresh_settings_desktop_overlay_state()
+            if on_complete is not None:
+                on_complete(
+                    was_locked and not self.application.state().desktop_overlay_captions_locked
+                )
 
         self._run_page_task(_task)
 
@@ -2581,7 +2654,7 @@ class TranslatorApp:
     def _show_snackbar(self, message: str, bgcolor, duration: int = 4000) -> None:
         """Show a snackbar above the bottom nav."""
         snackbar = ft.SnackBar(
-            ft.Text(message, size=18, color=ft.Colors.WHITE),
+            ft.Text(message, size=18, color=COLOR_ON_ACCENT),
             bgcolor=bgcolor,
             duration=duration,
             behavior=ft.SnackBarBehavior.FLOATING,
@@ -2622,7 +2695,7 @@ class TranslatorApp:
                     ft.Text(
                         text,
                         size=18,
-                        color=ft.Colors.WHITE,
+                        color=COLOR_ON_ACCENT,
                         font_family=font_for_language(get_locale()),
                         expand=True,
                     ),
@@ -2630,7 +2703,7 @@ class TranslatorApp:
                         content=t("agent_chat.ask_puri"),
                         on_click=on_click,
                         style=ft.ButtonStyle(
-                            color=ft.Colors.WHITE,
+                            color=COLOR_ON_ACCENT,
                             text_style=text_style(size=18),
                             overlay_color=COLOR_PRIMARY,
                         ),
@@ -2768,12 +2841,12 @@ async def _check_and_notify_update(
                 controls=[
                     ft.Icon(
                         icon=ft.Icons.SYSTEM_UPDATE,
-                        color=ft.Colors.WHITE,
+                        color=COLOR_ON_ACCENT,
                         size=28,
                     ),
                     ft.Text(
                         t("update.available", version=update_info.version),
-                        color=ft.Colors.WHITE,
+                        color=COLOR_ON_ACCENT,
                         size=18,
                         font_family=font_for_language(get_locale()),
                         expand=True,
@@ -2782,7 +2855,7 @@ async def _check_and_notify_update(
                         content=t("update.download"),
                         on_click=_open_download,
                         style=ft.ButtonStyle(
-                            color=ft.Colors.WHITE,
+                            color=COLOR_ON_ACCENT,
                             text_style=text_style(size=18),
                             overlay_color=COLOR_PRIMARY,
                         ),
@@ -2799,7 +2872,7 @@ async def _check_and_notify_update(
             padding=20,
             duration=30000,  # 30초
             show_close_icon=True,
-            close_icon_color=ft.Colors.WHITE,
+            close_icon_color=COLOR_ON_ACCENT,
         )
         page.show_dialog(snackbar)
         if callable(on_launch_snackbar_shown):

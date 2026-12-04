@@ -49,29 +49,29 @@ def test_default_prompt_override_follows_packaged_prompt_changes(
     assert normalize_system_prompt_override("CUSTOM") == "CUSTOM"
 
 
-def test_render_translation_prompt_uses_exact_korean_to_english_rules_and_examples() -> None:
-    template = get_translation_prompt_template()
+@pytest.mark.parametrize("model", [None, "gpt-6-luna"])
+@pytest.mark.parametrize("source", ["Korean", "French"])
+def test_stock_translation_prompt_uses_target_rules_without_examples(
+    model: str | None, source: str
+) -> None:
+    template = get_translation_prompt_template(model=model)
 
     rendered = render_translation_prompt_template(
         template,
-        source_name="Korean",
+        source_name=source,
         target_name="English",
     )
 
-    assert "Korean" in rendered
-    assert "English" in rendered
+    assert f"Source: {source}\nTarget: English\nChannel: self" in rendered
     assert "Use contractions" in rendered
-    assert "Context Use Example" in rendered
-    assert "아까 그분 목소리" in rendered
     assert "### Target language Rules" in rendered
-    assert "## Examples" in rendered
-    assert rendered.index("### Target language Rules") < rendered.index("## Examples")
+    assert "## Examples" not in rendered
     assert "\n\n\n" not in rendered
     assert "${" not in rendered
 
 
-def test_unknown_source_to_english_uses_fallback_examples() -> None:
-    template = get_translation_prompt_template()
+def test_custom_prompt_uses_target_english_fallback_examples() -> None:
+    template = "Translate ${sourceName} to ${targetName}.\n${translationExamplesSection}"
 
     rendered = render_translation_prompt_template(
         template,
@@ -84,7 +84,7 @@ def test_unknown_source_to_english_uses_fallback_examples() -> None:
 
 
 def test_chinese_traditional_example_selection_does_not_reuse_simplified_examples() -> None:
-    template = get_translation_prompt_template()
+    template = "${translationExamplesSection}"
 
     english_rendered = render_translation_prompt_template(
         template,
@@ -102,12 +102,37 @@ def test_chinese_traditional_example_selection_does_not_reuse_simplified_example
     assert korean_variables["translationExamplesSection"] == ""
 
 
+def test_custom_prompt_directory_keeps_its_pair_examples(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "translation_prompt.md").write_text(
+        "For ${inputChannel}: ${translationExamples}", encoding="utf-8"
+    )
+    examples_dir = tmp_path / "prompt-examples" / "language-pair"
+    examples_dir.mkdir(parents=True)
+    (examples_dir / "english-to-japanese.md").write_text(
+        "Sample for ${inputChannel}", encoding="utf-8"
+    )
+    monkeypatch.setenv("PURIPULY_HEART_PROMPTS_DIR", str(tmp_path))
+
+    assert (
+        render_translation_prompt_template(
+            get_translation_prompt_template(),
+            source_name="English",
+            target_name="Japanese",
+            input_channel="peer",
+        )
+        == "For peer: Sample for peer"
+    )
+
+
 def test_chinese_target_variants_use_shared_chinese_rules() -> None:
     variables = build_translation_prompt_variables(
         "English",
         "Chinese Traditional (Taiwan)",
     )
 
+    assert 'Default to "你"' in variables["targetLanguageRules"]
     assert "Prefer natural softeners" in variables["targetLanguageRules"]
 
 
@@ -155,7 +180,7 @@ def test_unspecified_source_uses_input_ref_and_skips_pair_examples() -> None:
     assert variables["translationExamples"] == ""
     assert variables["translationExamplesSection"] == ""
     assert variables["targetLanguageRulesSection"].startswith("### Target language Rules\n")
-    assert "Context Use Example" not in rendered
+    assert "Source: Unspecified\nTarget: Japanese" in rendered
     assert "## Examples" not in rendered
     assert "### Target language Rules" in rendered
     assert "\n\n\n" not in rendered
@@ -168,7 +193,7 @@ def test_unspecified_source_to_english_skips_fallback_examples() -> None:
         source_specified=False,
     )
     rendered = render_translation_prompt_template(
-        get_translation_prompt_template(),
+        "Translate ${sourceTextRef} to ${targetName}.\n${translationExamplesSection}",
         source_name="French",
         target_name="English",
         source_specified=False,
@@ -176,6 +201,7 @@ def test_unspecified_source_to_english_skips_fallback_examples() -> None:
 
     assert variables["translationExamples"] == ""
     assert variables["translationExamplesSection"] == ""
+    assert rendered.startswith("Translate <input> to English.")
     assert "## Examples" not in rendered
 
 

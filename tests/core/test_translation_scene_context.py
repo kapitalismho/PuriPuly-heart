@@ -18,7 +18,6 @@ from puripuly_heart.core.orchestrator.translation_diagnostics import (
 )
 from puripuly_heart.core.orchestrator.translation_output_projection import TranslationUiMessage
 from puripuly_heart.core.orchestrator.translation_request import (
-    DirectTranslationRequest,
     TranslationProcessRequest,
     TranslationRequestOwner,
 )
@@ -232,22 +231,6 @@ def test_nonready_snapshot_withholds_count_and_keeps_messages_unchanged(status: 
     assert prepared.context == reference.context
 
 
-@pytest.mark.asyncio
-async def test_translate_result_unchanged_with_ready_scene() -> None:
-    scene = StaticSceneProvider(VrchatSceneSnapshot(status="ready", participant_count=3))
-    fixture = build_scene_owner(scene_provider=scene)
-    baseline = build_scene_owner()
-    result = await fixture.owner.translate(
-        DirectTranslationRequest(utterance_id=uuid4(), text="hello")
-    )
-    reference = await baseline.owner.translate(
-        DirectTranslationRequest(utterance_id=uuid4(), text="hello")
-    )
-    assert result.text == reference.text
-    assert result.target_language == reference.target_language
-    assert result.source_text == reference.source_text
-
-
 @dataclass
 class CapturingBackend(TranslationBackend):
     counts: list[int | None] = field(default_factory=list)
@@ -270,32 +253,29 @@ def build_capturing_owner(
 
 
 @pytest.mark.asyncio
-async def test_direct_translate_emits_ready_count_from_prepared_snapshot() -> None:
-    scene = StaticSceneProvider(VrchatSceneSnapshot(status="ready", participant_count=2))
+@pytest.mark.parametrize(
+    ("snapshot", "expected_count"),
+    [
+        (VrchatSceneSnapshot(status="ready", participant_count=4), 4),
+        (VrchatSceneSnapshot(status="syncing"), None),
+    ],
+)
+@pytest.mark.parametrize("channel", ["self", "peer"])
+async def test_process_passes_only_ready_scene_count_for_self_and_peer(
+    snapshot: VrchatSceneSnapshot, expected_count: int | None, channel: ChannelId
+) -> None:
+    scene = StaticSceneProvider(snapshot)
     fixture, backend = build_capturing_owner(scene_provider=scene)
-    result = await fixture.owner.translate(
-        DirectTranslationRequest(utterance_id=uuid4(), text="hello")
-    )
-    assert result.text == "captured"
-    assert backend.counts == [2]
-
-
-@pytest.mark.asyncio
-async def test_direct_translate_omits_count_when_nonready() -> None:
-    scene = StaticSceneProvider(VrchatSceneSnapshot(status="syncing"))
-    fixture, backend = build_capturing_owner(scene_provider=scene)
-    await fixture.owner.translate(DirectTranslationRequest(utterance_id=uuid4(), text="hello"))
-    assert backend.counts == [None]
-
-
-@pytest.mark.asyncio
-async def test_process_emits_ready_count_for_self_and_peer() -> None:
-    scene = StaticSceneProvider(VrchatSceneSnapshot(status="ready", participant_count=4))
-    fixture, backend = build_capturing_owner(scene_provider=scene)
-    for channel in ("self", "peer"):
-        request = make_process_request(fixture, text=f"hello {channel}", channel=channel)  # type: ignore[arg-type]
-        await fixture.owner.process(request)
-    assert backend.counts == [4, 4]
+    text = f"hello {channel}"
+    request = make_process_request(fixture, text=text, channel=channel)
+    result = await fixture.owner.process(request)
+    assert result.outcome == "translated"
+    assert result.output is not None
+    assert result.output.translation is not None
+    assert result.output.translation.text == "captured"
+    assert result.output.translation.target_language == request.target_language
+    assert result.output.translation.source_text == text
+    assert backend.counts == [expected_count]
 
 
 @pytest.mark.asyncio

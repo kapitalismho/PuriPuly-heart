@@ -10,6 +10,7 @@ import httpx
 import pytest
 from websockets.asyncio.server import serve
 
+from puripuly_heart.core.network_clients import first_party_user_agent
 from puripuly_heart.core.photo.image import load_prepared_photo
 from puripuly_heart.core.photo.parsing import PhotoBlockParser
 from puripuly_heart.core.photo.protocol import (
@@ -190,14 +191,17 @@ def response_item(item=None, *, index=0, done=False):
     }
 
 
-def response_delta(text, *, identifier="answer", index=0):
-    return {
+def response_delta(text, *, identifier="answer", index=0, sequence=None):
+    event = {
         "type": "response.output_text.delta",
         "item_id": identifier,
         "output_index": index,
         "content_index": 0,
         "delta": text,
     }
+    if sequence is not None:
+        event["sequence_number"] = sequence
+    return event
 
 
 async def test_luna_dedicated_preopen_send_timing_partial_blocks_and_completion(tmp_path: Path):
@@ -638,6 +642,7 @@ async def test_api_baseline_streams_partial_blocks_without_setup_requests_or_pai
             "required"
         ] == ["bbox", "source", "translation"]
         assert server.requests[0][3]["authorization"] == "Bearer synthetic-api-key"
+        assert server.requests[0][3]["user-agent"] != first_party_user_agent()
 
 
 @pytest.mark.parametrize(
@@ -728,6 +733,7 @@ async def test_relay_uses_dedicated_photo_contract_without_per_photo_coordinatio
         assert sent["image_base64"] == photo.jpeg_base64
         assert sent["target_language"] == "ko"
         assert server.requests[0][3]["authorization"] == "Bearer synthetic-puri-token"
+        assert server.requests[0][3]["user-agent"] == first_party_user_agent()
 
 
 @pytest.mark.parametrize(
@@ -762,6 +768,95 @@ async def test_relay_allowance_exhaustion_is_distinct_from_transient_rate_limits
         assert 0 < error.retry_after <= (3600 if headers else 86400)
     else:
         assert error.retry_after is None
+
+
+@pytest.mark.parametrize(
+    ("status", "kwargs", "expected", "invalidates", "shape"),
+    [
+        (
+            401,
+            {"json": {"error": {"code": "service_authentication_failed", "message": "private"}}},
+            "photo_authentication_failed",
+            True,
+            "public_error_envelope",
+        ),
+        (403, {"text": "<html>private</html>"}, "photo_stream_invalid", False, "html"),
+        (
+            401,
+            {
+                "headers": {"CF-Mitigated": "challenge"},
+                "json": {"error": {"code": "service_authentication_failed", "message": "private"}},
+            },
+            "photo_stream_invalid",
+            False,
+            "edge_challenge",
+        ),
+        (
+            401,
+            {"headers": {"CF-Ray": "1234567890abcdef-ICN"}, "text": "private"},
+            "photo_request_rejected",
+            False,
+            "unknown",
+        ),
+    ],
+)
+async def test_photo_relay_does_not_replay_or_invalidate_unverified_requests(
+    tmp_path, photo_runtime_diagnostics, status, kwargs, expected, invalidates, shape
+):
+    photo = await synthetic_photo(tmp_path)
+    rejected = []
+    requests = []
+
+    async def token():
+        return "replacement-token" if rejected else "synthetic-puri-token"
+
+    def relay(request):
+        requests.append(request.headers["authorization"])
+        if len(requests) == 1:
+            return httpx.Response(status, **kwargs)
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=(
+                b'data: {"type":"completed","response":{"status":"completed",'
+                b'"model":"gpt-6-luna"}}\n\n'
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(relay)) as client:
+        endpoint = "https://puripuly-relay.salee.sarl/v1/photo"
+        connection = RelayPhotoConnection(
+            endpoint, token, client=client, invalidate=rejected.append
+        )
+        events = []
+        with pytest.raises(PhotoProviderError) as failure:
+            async for event in connection.stream(photo, "ko"):
+                events.append(event)
+        assert not any(isinstance(event, PhotoStreamCompleted) for event in events)
+        assert failure.value.code == expected
+        assert not failure.value.retryable
+        assert rejected == (["synthetic-puri-token"] if invalidates else [])
+        assert len(requests) == 1
+        next_connection = RelayPhotoConnection(
+            endpoint, token, client=client, invalidate=rejected.append
+        )
+        result = [event async for event in next_connection.stream(photo, "ko")]
+        assert result == [PhotoStreamCompleted({}, "gpt-6-luna")]
+        assert requests[-1] == (
+            "Bearer replacement-token" if invalidates else "Bearer synthetic-puri-token"
+        )
+    (record,) = photo_runtime_diagnostics.diagnostic_history({})["records"]
+    assert record["operation"] == "photo_relay"
+    assert record["code"] == expected
+    assert record["category"] == ("auth" if invalidates else "invalid_response")
+    assert record["status_code"] == status
+    assert record["fields"]["response_shape"] == shape
+    if shape == "unknown":
+        assert record["fields"]["cf_ray"] == "1234567890abcdef-ICN"
+    persisted = photo_runtime_diagnostics.log_file.read_text(encoding="utf-8")
+    assert record["diagnostic_id"] in persisted
+    for value in ("private", "synthetic-puri-token", photo.jpeg_base64):
+        assert value not in repr(record) + persisted
 
 
 async def test_api_completion_drains_sse_terminator_and_reuses_the_connection(tmp_path):
@@ -909,6 +1004,7 @@ async def test_openrouter_one_bbox_translation_request_reaches_consumer_without_
         mapped = photo.map_box(blocks[0].bbox, google=False)
         assert not mapped.corrected
         assert len(server.requests) == len(credentials) == 1
+        assert server.requests[0][3]["user-agent"] != first_party_user_agent()
         sent = server.requests[0][2]
         assert sent["provider"] == {
             "only": ["openai"],
@@ -977,28 +1073,46 @@ def response_completed(*messages):
 
 
 @pytest.mark.parametrize("route", ["ws", "http", "openrouter"])
-@pytest.mark.parametrize("commentary", ['{"blocks": not JSON', '{"blocks":[]}'])
-async def test_only_explicit_final_message_reaches_staged_lifecycle_before_completion(
-    tmp_path, route, commentary
+@pytest.mark.parametrize(
+    ("commentary", "conflicting_replay"),
+    [
+        ('{"blocks": not JSON', False),
+        ('{"blocks":[]}', False),
+        pytest.param('{"blocks":[]}', True, id="conflicting-replay"),
+    ],
+)
+async def test_numbered_final_deltas_reach_lifecycle_once_before_completion(
+    tmp_path, route, commentary, conflicting_replay
 ):
     from puripuly_heart.core.photo.capture import PhotoCapture
     from puripuly_heart.core.photo.lifecycle import PhotoLifecycle, PhotoRoute
 
     photo = await synthetic_photo(tmp_path)
     bbox = [250, 100, 500, 300]
-    block = {"bbox": bbox, "source": "FINAL\n?", "translation": "최종\n?"}
+    translation = "Room 7\n호실 11"
+    block = {"bbox": bbox, "source": "FINAL\n?", "translation": translation}
     first = '{"blocks":[' + json.dumps(block, ensure_ascii=False)
+    opening, rest = first.split("Room 7")
+    middle, closing = rest.split("호실 11")
+    replay = response_delta("7", index=1, sequence=8)
     message = response_message("comment", "commentary", commentary)
     final = response_message("answer", "final_answer", first + "]}")
     prefix = [
         response_item(message),
-        response_delta(commentary, identifier="comment"),
+        response_delta(commentary, identifier="comment", sequence=0),
         response_item(message, done=True),
         response_item(final, index=1),
-        response_delta(first, index=1),
+        response_delta(opening + "Room ", index=1, sequence=5),
+        replay,
+        replay,
+        response_delta(middle + "호실 ", index=1),
+        replay,
+        response_delta("1", index=1, sequence=11),
+        response_delta("1", index=1, sequence=13),
+        response_delta(closing, index=1, sequence=15),
     ]
     events = prefix + [
-        response_delta("]}", index=1),
+        response_delta("]}", index=1, sequence=15 if conflicting_replay else 20),
         response_item(final, index=1, done=True),
         response_completed(message, final),
     ]
@@ -1037,7 +1151,7 @@ async def test_only_explicit_final_message_reaches_staged_lifecycle_before_compl
             assert not release.is_set()
             assert owner.request_starts == len(requests) == 1
             assert staged["blocks"][0]["source"] == "FINAL\n?"
-            assert staged["blocks"][0]["translation"] == "최종\n?"
+            assert staged["blocks"][0]["translation"] == translation
             expected = photo.map_box(tuple(bbox), google=False)
             assert staged["blocks"][0]["bbox"] == list(expected.bbox)
             preparations = [
@@ -1056,8 +1170,13 @@ async def test_only_explicit_final_message_reaches_staged_lifecycle_before_compl
             async with asyncio.timeout(2):
                 while owner.snapshot["photo"]["phase"] == "requesting":
                     await asyncio.sleep(0.001)
-            assert owner.snapshot["photo"]["phase"] == "completed"
-            assert owner.snapshot["photo"]["blocks"] == staged["blocks"]
+            settled = owner.snapshot["photo"]
+            if conflicting_replay:
+                assert settled["phase"] == "failed"
+                assert settled["failure_code"] == "photo_stream_invalid"
+            else:
+                assert settled["phase"] == "completed"
+            assert settled["blocks"] == staged["blocks"]
             assert owner.request_starts == len(requests) == 1
         finally:
             release.set()
@@ -1065,21 +1184,30 @@ async def test_only_explicit_final_message_reaches_staged_lifecycle_before_compl
 
 
 @pytest.mark.parametrize("route", ["ws", "http"])
+@pytest.mark.parametrize("numbered", [False, True], ids=["unnumbered", "numbered"])
 @pytest.mark.parametrize(
     "mode", ["anonymous", "unphased_item", "late_final", "identified_without_added"]
 )
 async def test_single_unphased_answer_remains_supported_without_assuming_its_phase(
-    tmp_path, route, mode
+    tmp_path, route, mode, numbered
 ):
     photo = await synthetic_photo(tmp_path)
     text = '{"blocks":[]}'
     item = response_message(phase=None, text=text)
-    if mode == "anonymous":
-        events = [{"type": "response.output_text.delta", "delta": text}]
-    elif mode == "identified_without_added":
-        events = [response_delta(text)]
+    events = []
+    if mode not in ("anonymous", "identified_without_added"):
+        events.append(response_item(item))
+    delta = (
+        {"type": "response.output_text.delta", "delta": text}
+        if mode == "anonymous"
+        else response_delta(text)
+    )
+    if numbered:
+        first = {**delta, "delta": text[:-2], "sequence_number": 0.0}
+        last = {**delta, "delta": text[-2:], "sequence_number": 2**53 - 1}
+        events.extend([first, first, last, last])
     else:
-        events = [response_item(item), response_delta(text)]
+        events.append(delta)
     terminal = {**item, "phase": "final_answer"} if mode == "late_final" else item
     events.append(response_completed(terminal))
     async with photo_response_wire(route, events) as (connection, requests, release):
@@ -1089,10 +1217,11 @@ async def test_single_unphased_answer_remains_supported_without_assuming_its_pha
         assert len(requests) == 1
 
 
-def ambiguous_photo_outputs():
+def invalid_photo_outputs():
     comment = response_message("comment", "commentary", '{"blocks":[]}')
     unphased = response_message("answer", None, '{"blocks":[]}')
     other = response_message("other", None, '{"blocks":[]}')
+    numbered = response_delta('{"blocks":[]}', sequence=3)
     return [
         [
             response_item(comment),
@@ -1126,14 +1255,56 @@ def ambiguous_photo_outputs():
             response_delta('{"blocks":[]}', index=1),
             response_completed(comment, unphased),
         ],
+        pytest.param(
+            [response_item(unphased), numbered, {**numbered, "delta": "conflict"}],
+            id="same-sequence-different-text",
+        ),
+        pytest.param(
+            [
+                response_item(unphased),
+                numbered,
+                response_delta("", sequence=7),
+                response_delta(""),
+                numbered,
+            ],
+            id="older-replay-after-unnumbered-delta",
+        ),
+        pytest.param(
+            [
+                response_item(unphased),
+                numbered,
+                response_item(unphased, done=True),
+                response_item(comment, index=1),
+                {**numbered, "item_id": "comment", "output_index": 1},
+                response_completed({**unphased, "phase": "final_answer"}, comment),
+            ],
+            id="same-sequence-different-item",
+        ),
+        pytest.param(
+            [
+                response_item(unphased),
+                numbered,
+                {key: value for key, value in numbered.items() if key != "content_index"},
+            ],
+            id="same-sequence-different-content-index",
+        ),
+        pytest.param(
+            [response_item(unphased), numbered, response_item(unphased, done=True), numbered],
+            id="replay-after-item-done",
+        ),
+        *(
+            pytest.param(
+                [response_item(unphased), {**numbered, "sequence_number": sequence}],
+                id=f"invalid-sequence-{sequence}",
+            )
+            for sequence in (None, True, -1, 0.5, "1", 2**53)
+        ),
     ]
 
 
 @pytest.mark.parametrize("route", ["ws", "http"])
-@pytest.mark.parametrize("events", ambiguous_photo_outputs())
-async def test_ambiguous_wrong_or_commentary_only_messages_never_publish_photo_text(
-    tmp_path, route, events
-):
+@pytest.mark.parametrize("events", invalid_photo_outputs())
+async def test_invalid_responses_output_never_publishes_photo_text(tmp_path, route, events):
     photo = await synthetic_photo(tmp_path)
     received = []
     terminal = (

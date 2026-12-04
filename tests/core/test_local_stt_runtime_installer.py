@@ -59,34 +59,45 @@ def temp_dir() -> Path:
 
 
 def test_cleanup_restores_backup_and_removes_only_known_staging(tmp_path: Path) -> None:
-    backup = tmp_path / "known-model.backup"
-    staging = tmp_path / "known-model.staging-abcd"
-    unrelated = tmp_path / "other-model.staging-abcd"
-    backup.mkdir()
+    manifest = _ownership_manifest()
+    backup = tmp_path / f"{manifest.install_dirname}.backup"
+    _seed_owned_backup(backup, manifest)
+    staging = tmp_path / f"{manifest.install_dirname}.staging-{'1' * 32}"
     staging.mkdir()
-    unrelated.mkdir()
-    (backup / "model.bin").write_bytes(b"ready")
+    partial = staging / "model.int8.onnx.partial"
+    partial.write_bytes(b"rea")
+    setup_staging = tmp_path / f"{manifest.install_dirname}.staging-is-A1B2C3D4E5"
+    setup_staging.mkdir()
+    (setup_staging / "model.int8.onnx").write_bytes(b"rea")
+    lookalike = tmp_path / f"{manifest.install_dirname}.staging-user-notes"
+    lookalike.mkdir()
+    (lookalike / "model.int8.onnx").write_bytes(b"private")
+    foreign = tmp_path / f"{manifest.install_dirname}.staging-is-A1B2C3D4E6"
+    foreign.mkdir()
+    (foreign / "recording.wav").write_bytes(b"preserve")
 
     reconciled = cleanup_local_stt_install_residue(
         model_root=tmp_path,
-        install_dirnames=("known-model",),
+        manifests=(manifest,),
     )
 
-    assert {path.name for path in reconciled} == {backup.name, staging.name}
-    assert (tmp_path / "known-model" / "model.bin").read_bytes() == b"ready"
+    assert set(reconciled) == {backup, staging, setup_staging}
+    assert (tmp_path / manifest.install_dirname / "model.int8.onnx").read_bytes() == b"ready"
     assert not backup.exists()
     assert not staging.exists()
-    assert unrelated.exists()
+    assert not setup_staging.exists()
+    assert (lookalike / "model.int8.onnx").read_bytes() == b"private"
+    assert (foreign / "recording.wav").read_bytes() == b"preserve"
 
 
 def test_cleanup_rejects_unsafe_install_directory_names(tmp_path: Path) -> None:
     sentinel = tmp_path / "sentinel"
     sentinel.mkdir()
 
-    with pytest.raises(ValueError, match="safe directory names"):
+    with pytest.raises(ValueError, match="safe component"):
         cleanup_local_stt_install_residue(
             model_root=tmp_path,
-            install_dirnames=("../sentinel",),
+            manifests=(replace(_ownership_manifest(), install_dirname="../sentinel"),),
         )
 
     assert sentinel.exists()
@@ -95,15 +106,16 @@ def test_cleanup_rejects_unsafe_install_directory_names(tmp_path: Path) -> None:
 def test_second_process_cleanup_cannot_disturb_active_provisioning_lease(
     tmp_path: Path,
 ) -> None:
-    staging = tmp_path / "known-model.staging-active"
-    backup = tmp_path / "known-model.backup"
-    deleting = tmp_path / "known-model.deleting-active"
+    manifest = _ownership_manifest()
+    staging = tmp_path / f"{manifest.install_dirname}.staging-{'1' * 32}"
+    backup = tmp_path / f"{manifest.install_dirname}.backup"
+    deleting = tmp_path / f"{manifest.install_dirname}.deleting-{'2' * 32}"
     ready = tmp_path / "lease-ready"
     release = tmp_path / "lease-release"
     staging.mkdir()
-    backup.mkdir()
+    _seed_owned_backup(backup, manifest)
     deleting.mkdir()
-    (deleting / "weights.bin").write_bytes(b"preserve-while-locked")
+    (deleting / "model.int8.onnx").write_bytes(b"preserve-while-locked")
     script = "\n".join(
         (
             "import pathlib, sys, time",
@@ -138,13 +150,13 @@ def test_second_process_cleanup_cannot_disturb_active_provisioning_lease(
 
         reconciled = cleanup_local_stt_install_residue(
             model_root=tmp_path,
-            install_dirnames=("known-model",),
+            manifests=(manifest,),
         )
 
         assert reconciled is None
         assert staging.exists()
         assert backup.exists()
-        assert (deleting / "weights.bin").read_bytes() == b"preserve-while-locked"
+        assert (deleting / "model.int8.onnx").read_bytes() == b"preserve-while-locked"
     finally:
         release.touch()
         try:
@@ -155,14 +167,14 @@ def test_second_process_cleanup_cannot_disturb_active_provisioning_lease(
 
     reconciled = cleanup_local_stt_install_residue(
         model_root=tmp_path,
-        install_dirnames=("known-model",),
+        manifests=(manifest,),
     )
 
     assert reconciled is not None
     assert not staging.exists()
     assert not backup.exists()
     assert not deleting.exists()
-    assert (tmp_path / "known-model").exists()
+    assert (tmp_path / manifest.install_dirname / "model.int8.onnx").read_bytes() == b"ready"
 
 
 @pytest.fixture()
@@ -235,6 +247,31 @@ def _build_manifest(
 
 def _write_manifest_file(path: Path, payload: InstalledLocalSTTManifest) -> None:
     path.write_text(json.dumps(payload.to_dict(), indent=2), encoding="utf-8")
+
+
+def _ownership_manifest():
+    return _build_manifest(
+        huggingface_url="https://example.invalid",
+        modelscope_url="https://example.invalid",
+        model_bytes=b"ready",
+        token_bytes=b"tokens",
+    )
+
+
+def _seed_owned_backup(directory, manifest):
+    directory.mkdir(parents=True)
+    (directory / "model.int8.onnx").write_bytes(b"ready")
+    _write_manifest_file(
+        directory / manifest.installed_manifest_filename,
+        InstalledLocalSTTManifest(
+            1,
+            manifest.model_id,
+            manifest.engine,
+            manifest.install_dirname,
+            "huggingface",
+            "hf-rev-1",
+        ),
+    )
 
 
 class _HeldDownloader:
@@ -457,10 +494,7 @@ async def test_status_failure_keeps_download_staging_and_lease_until_settled_the
         assert len(staging) == 1
         assert (staging[0] / "model.int8.onnx").exists()
         assert (
-            cleanup_local_stt_install_residue(
-                model_root=model_root, install_dirnames=(manifest.install_dirname,)
-            )
-            is None
+            cleanup_local_stt_install_residue(model_root=model_root, manifests=(manifest,)) is None
         )
         assert staging[0].exists()
         assert len(requests) == 1
@@ -474,9 +508,7 @@ async def test_status_failure_keeps_download_staging_and_lease_until_settled_the
             assert not installation.done()
             assert staging[0].exists()
             assert (
-                cleanup_local_stt_install_residue(
-                    model_root=model_root, install_dirnames=(manifest.install_dirname,)
-                )
+                cleanup_local_stt_install_residue(model_root=model_root, manifests=(manifest,))
                 is None
             )
             assert staging[0].exists()
@@ -628,10 +660,7 @@ async def test_cancellation_drains_admitted_work_before_cleanup_and_retry(
         staging = list(model_root.glob(f"{manifest.install_dirname}.staging-*"))
         assert len(staging) == 1
         assert (
-            cleanup_local_stt_install_residue(
-                model_root=model_root, install_dirnames=(manifest.install_dirname,)
-            )
-            is None
+            cleanup_local_stt_install_residue(model_root=model_root, manifests=(manifest,)) is None
         )
         if task_cancel:
             for _ in range(2):
@@ -771,15 +800,15 @@ async def test_status_failure_preserves_distinct_owned_cleanup_errors(
         assert len(staging) == 1
         with monkeypatch.context() as patch:
             if boundary == "staging":
-                original_rmtree = shutil.rmtree
+                original_rmdir = Path.rmdir
 
-                def fail_staging_cleanup(path, *args, **kwargs):
+                def fail_staging_cleanup(path):
                     if path == staging[0]:
                         assert downloader.pending == 0
                         raise cleanup_failure
-                    return original_rmtree(path, *args, **kwargs)
+                    return original_rmdir(path)
 
-                patch.setattr(shutil, "rmtree", fail_staging_cleanup)
+                patch.setattr(Path, "rmdir", fail_staging_cleanup)
             else:
                 original_close = LocalSTTProvisioningLease.close
 
@@ -801,9 +830,7 @@ async def test_status_failure_preserves_distinct_owned_cleanup_errors(
         assert staging[0].exists() == (boundary == "staging")
         _assert_lease_available(model_root)
         assert (
-            cleanup_local_stt_install_residue(
-                model_root=model_root, install_dirnames=(manifest.install_dirname,)
-            )
+            cleanup_local_stt_install_residue(model_root=model_root, manifests=(manifest,))
             is not None
         )
         await ensure_local_stt_installed(
@@ -874,7 +901,7 @@ class _MirrorDownloader:
 
     async def download(self, request, **kwargs):
         self.requests.append(request)
-        assert request.endpoint == "https://hf-mirror.net"
+        assert request.endpoint == "https://hf-mirror.com"
         assert request.repo_id == "example/repo"
         assert request.revision == "hf-rev-1"
         async with httpx.AsyncClient(trust_env=False) as client:
@@ -965,7 +992,7 @@ async def test_http_mirror_corruption_falls_back_to_verified_huggingface_assets(
                 name="hf_mirror",
                 revision="hf-rev-1",
                 repo_id="example/repo",
-                download_url_template="https://hf-mirror.net/example/repo/resolve/hf-rev-1/{path}",
+                download_url_template="https://hf-mirror.com/example/repo/resolve/hf-rev-1/{path}",
             ),
         },
     )
@@ -1280,7 +1307,7 @@ async def test_ensure_local_stt_installed_redownloads_structurally_valid_but_che
     model_root = temp_dir / "appdata" / "models"
     install_dir = model_root / manifest.install_dirname
     install_dir.mkdir(parents=True)
-    (install_dir / "model.int8.onnx").write_bytes(b"corrupt-existing-model")
+    (install_dir / "model.int8.onnx").write_bytes(b"x" * len(model_bytes))
     (install_dir / "tokenizer").mkdir()
     (install_dir / "tokenizer" / "tokens.txt").write_bytes(token_bytes)
     _write_manifest_file(
@@ -1371,7 +1398,7 @@ async def test_failed_full_hash_replacement_preserves_previously_valid_install(
 
 
 @pytest.mark.asyncio
-async def test_ensure_local_stt_installed_recovers_invalid_existing_install(
+async def test_ensure_local_stt_installed_repairs_truncated_owned_install(
     temp_dir: Path,
     file_server,
 ) -> None:
@@ -1389,9 +1416,8 @@ async def test_ensure_local_stt_installed_recovers_invalid_existing_install(
     )
     model_root = temp_dir / "appdata" / "models"
     install_dir = model_root / manifest.install_dirname
-    install_dir.mkdir(parents=True)
-    (install_dir / "model.int8.onnx").write_bytes(b"broken")
-    (install_dir / "installed-manifest.json").write_text("{invalid", encoding="utf-8")
+    _seed_owned_backup(install_dir, manifest)
+    (install_dir / "model.int8.onnx").write_bytes(b"short")
 
     installed = await ensure_local_stt_installed(
         preferred_source="huggingface",
@@ -1402,6 +1428,170 @@ async def test_ensure_local_stt_installed_recovers_invalid_existing_install(
     assert installed.selected_source == "huggingface"
     assert (install_dir / "model.int8.onnx").read_bytes() == model_bytes
     assert (install_dir / "tokenizer" / "tokens.txt").read_bytes() == token_bytes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("damage", ["broken", "absent", "wrong_identity", "wrong_payload"])
+async def test_repair_without_receipt_requires_the_exact_pinned_payload(
+    tmp_path, file_server, damage
+):
+    source, url = file_server
+    payload = b"pinned bytes"
+    manifest = _build_manifest(
+        huggingface_url=url, modelscope_url=url, model_bytes=payload, token_bytes=b"token"
+    )
+    install = tmp_path / manifest.install_dirname
+    for root in (source, install):
+        (root / "tokenizer").mkdir(parents=True)
+        (root / "tokenizer" / "tokens.txt").write_bytes(b"token")
+        (root / "model.int8.onnx").write_bytes(payload)
+    receipt = install / manifest.installed_manifest_filename
+    if damage != "absent":
+        receipt.write_text(
+            '{"model_id":"foreign-model"}' if damage == "wrong_identity" else "{broken",
+            encoding="utf-8",
+        )
+    if damage == "wrong_payload":
+        (install / "model.int8.onnx").write_bytes(b"x" * len(payload))
+
+    assert inspect_local_stt_install_state(install, manifest=manifest).status == (
+        "missing" if damage == "absent" else "invalid"
+    )
+    if damage in {"wrong_identity", "wrong_payload"}:
+        with pytest.raises(LocalSTTRuntimeInstallError) as caught:
+            await ensure_local_stt_installed(model_root=tmp_path, manifest=manifest)
+        assert caught.value.failure_code == "install_failed"
+        assert receipt.read_text(encoding="utf-8") == (
+            '{"model_id":"foreign-model"}' if damage == "wrong_identity" else "{broken"
+        )
+        assert (install / "model.int8.onnx").read_bytes() == (
+            payload if damage == "wrong_identity" else b"x" * len(payload)
+        )
+    else:
+        recovered = await ensure_local_stt_installed(model_root=tmp_path, manifest=manifest)
+        state = inspect_local_stt_install_state(install, manifest=manifest, verify_checksums=True)
+        assert state.status == "ready"
+        assert state.installed_manifest == recovered
+
+
+@pytest.mark.asyncio
+async def test_backup_cleanup_interruption_leaves_retryable_residue_not_fixed_backup(
+    tmp_path, file_server, monkeypatch
+):
+    source, url = file_server
+    (source / "tokenizer").mkdir()
+    (source / "tokenizer" / "tokens.txt").write_bytes(b"tokens")
+    (source / "model.int8.onnx").write_bytes(b"pinned")
+    manifest = _build_manifest(
+        huggingface_url=url, modelscope_url=url, model_bytes=b"pinned", token_bytes=b"tokens"
+    )
+    install = tmp_path / manifest.install_dirname
+    backup = install.with_suffix(".backup")
+    _seed_owned_backup(install, manifest)
+    rmdir = Path.rmdir
+
+    def fail_final_rmdir(path):
+        if ".deleting-" in path.name:
+            assert not any(path.iterdir())
+            raise PermissionError("injected final rmdir failure")
+        return rmdir(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rmdir", fail_final_rmdir)
+        result = await ensure_local_stt_installed(model_root=tmp_path, manifest=manifest)
+    assert result.secondary_diagnostics[0].code == "local_asr.cleanup_failed"
+    assert (install / "model.int8.onnx").read_bytes() == b"pinned"
+    assert not backup.exists()
+    (residue,) = tmp_path.glob("*.deleting-*")
+    assert not any(residue.iterdir())
+
+    (install / "model.int8.onnx").write_bytes(b"truncated")
+    backup.mkdir()
+    reconciled = cleanup_local_stt_install_residue(model_root=tmp_path, manifests=(manifest,))
+    assert set(reconciled) == {backup, residue}
+    assert not backup.exists() and not residue.exists()
+    await ensure_local_stt_installed(model_root=tmp_path, manifest=manifest)
+    assert (
+        inspect_local_stt_install_state(install, manifest=manifest, verify_checksums=True).status
+        == "ready"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", ["install", "backup", "unknown_receipt"])
+async def test_repair_preserves_unrecognized_content(tmp_path, file_server, site):
+    source, url = file_server
+    (source / "tokenizer").mkdir()
+    (source / "tokenizer" / "tokens.txt").write_bytes(b"tokens")
+    (source / "model.int8.onnx").write_bytes(b"repaired")
+    manifest = _build_manifest(
+        huggingface_url=url, modelscope_url=url, model_bytes=b"repaired", token_bytes=b"tokens"
+    )
+    install = tmp_path / manifest.install_dirname
+    occupied = install.with_suffix(".backup") if site == "backup" else install
+    _seed_owned_backup(occupied, manifest)
+    protected = occupied / "recording.wav"
+    if site == "unknown_receipt":
+        protected = occupied / manifest.installed_manifest_filename
+    protected.write_bytes(b"private: not app-owned")
+
+    with pytest.raises(LocalSTTRuntimeInstallError) as caught:
+        await ensure_local_stt_installed(model_root=tmp_path, manifest=manifest)
+
+    assert caught.value.failure_code == "install_failed"
+    assert protected.read_bytes() == b"private: not app-owned"
+    assert (occupied / "model.int8.onnx").read_bytes() == b"ready"
+    assert not list(tmp_path.glob("*.staging-*"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interference", ["none", "target", "backup"])
+async def test_promotion_rolls_back_or_preserves_new_unknown_contents(
+    tmp_path, file_server, monkeypatch, interference
+):
+    source, url = file_server
+    (source / "tokenizer").mkdir()
+    (source / "tokenizer" / "tokens.txt").write_bytes(b"tokens")
+    (source / "model.int8.onnx").write_bytes(b"repaired")
+    manifest = _build_manifest(
+        huggingface_url=url, modelscope_url=url, model_bytes=b"repaired", token_bytes=b"tokens"
+    )
+    install = tmp_path / manifest.install_dirname
+    backup = install.with_suffix(".backup")
+    _seed_owned_backup(install, manifest)
+    rename = Path.rename
+
+    def during_promotion(path, target):
+        if target == install and ".staging-" in path.name:
+            if interference == "backup":
+                (backup / "recording.wav").write_bytes(b"private")
+                return rename(path, target)
+            if interference == "target":
+                install.mkdir()
+                (install / "recording.wav").write_bytes(b"private")
+            raise PermissionError("injected staging rename failure")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", during_promotion)
+    if interference == "backup":
+        result = await ensure_local_stt_installed(
+            model_root=tmp_path, manifest=manifest, preferred_source="huggingface"
+        )
+        assert result.secondary_diagnostics[0].code == "local_asr.cleanup_failed"
+        assert (install / "model.int8.onnx").read_bytes() == b"repaired"
+        assert (backup / "recording.wav").read_bytes() == b"private"
+    else:
+        with pytest.raises(LocalSTTRuntimeInstallError):
+            await ensure_local_stt_installed(
+                model_root=tmp_path, manifest=manifest, preferred_source="huggingface"
+            )
+        if interference == "target":
+            assert (install / "recording.wav").read_bytes() == b"private"
+            assert (backup / "model.int8.onnx").read_bytes() == b"ready"
+        else:
+            assert (install / "model.int8.onnx").read_bytes() == b"ready"
+            assert not backup.exists()
+    assert not list(tmp_path.glob("*.staging-*"))
 
 
 @pytest.mark.asyncio
