@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
@@ -27,6 +28,7 @@ from puripuly_heart.core.runtime.gpu_asr import (
     GpuASRChannel,
     GpuASRDecodeDropped,
     GpuASRManualRetryRequired,
+    GpuASRPendingTurn,
     GpuASRRuntimeState,
     GpuASRWorkDiscarded,
     GpuASRWorkExpired,
@@ -528,6 +530,58 @@ async def test_pending_work_expires_exactly_at_twelve_seconds_before_start() -> 
     assert expiry[0].fields["channel"] == "peer"
     assert "rtf" not in expiry[0].fields
     await runtime.close()
+
+
+async def test_withdrawing_swept_peer_releases_pcm_while_self_stays_active() -> None:
+    gate = asyncio.Event()
+    client = FakeASRWorkerClient(transcribe_gate=gate)
+    clock = FakeClock(_now=100.0)
+    ticks: asyncio.Queue[asyncio.Event] = asyncio.Queue()
+
+    async def sleep_until_tick(interval: float) -> None:
+        tick = asyncio.Event()
+        ticks.put_nowait(tick)
+        await tick.wait()
+        clock.advance(interval)
+
+    runtime = SharedGpuASRRuntime(
+        process_factory=FakeASRWorkerFactory([client]),
+        clock=clock,
+        sleep=sleep_until_tick,
+    )
+    try:
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            await _activate(runtime)
+            await _activate(runtime, "peer")
+            active = tasks.create_task(runtime.submit_pcm16("self", b"\0\0", speech_end_at=100))
+            await client.started.wait()
+            pcm = bytes(32_000)
+            unsubmitted_refs = sys.getrefcount(pcm)
+            turn = GpuASRPendingTurn()
+            peer = tasks.create_task(
+                runtime.submit_pcm16("peer", pcm, speech_end_at=100, turn=turn)
+            )
+            await asyncio.sleep(0)
+            assert runtime.pending_count == 1
+            (await ticks.get()).set()
+            next_tick = await ticks.get()
+
+            await runtime.withdraw_pending_turn(turn)
+            await asyncio.wait({peer})
+            assert peer.cancelled()
+            del peer
+            retired_refs = sys.getrefcount(pcm)
+            assert retired_refs == unsubmitted_refs
+            assert runtime.pending_count == 0
+            assert not active.done()
+
+            next_tick.set()
+            gate.set()
+            assert (await active).text == "self-1"
+            assert [channel for _, channel, _ in client.transcribe_calls] == ["self"]
+    finally:
+        gate.set()
+        await runtime.close()
 
 
 async def test_pending_reaper_parks_and_wakes_behind_active_decode() -> None:

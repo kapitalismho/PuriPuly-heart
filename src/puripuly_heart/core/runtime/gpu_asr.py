@@ -411,6 +411,7 @@ class SharedGpuASRRuntime:
                 if work.turn is turn:
                     del self._queue[index]
                     heapq.heapify(self._queue)
+                    work.audio_payload = None
                     work.future.cancel()
                     work.settled.set()
                     break
