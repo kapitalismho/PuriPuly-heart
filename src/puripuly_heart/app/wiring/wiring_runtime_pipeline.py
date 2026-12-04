@@ -1043,8 +1043,13 @@ async def _compose_runtime_pipeline(
                 category = "timeout"
             elif reason == "credential_required":
                 category = "auth"
+            elif reason == "cleanup_failed":
+                category = "lifecycle"
             else:
                 category = "service_unavailable"
+            fields = {"target_language": target} if target is not None else {}
+            if reason == "cleanup_failed":
+                fields["action"] = action
             diagnostics = ErrorDiagnostics(
                 component="provider.gemini_live_translate",
                 operation="voice_translate",
@@ -1054,7 +1059,7 @@ async def _compose_runtime_pipeline(
                 content_policy="metadata_only",
                 status_code=None,
                 retry_after_ms=None,
-                fields={"target_language": target} if target is not None else {},
+                fields=fields,
                 channel=channel,
             )
             runtime_logging.emit_failure(diagnostics, severity="warning", disposition="degraded")

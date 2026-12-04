@@ -116,6 +116,7 @@ class DirectVoiceChannel:
         publish: Callable[[DirectVoiceSnapshot], Awaitable[None]],
         on_failure: Callable[[str, DirectVoiceFailureReason], None],
         reserve_turn: Callable[[UUID], None] | None = None,
+        reserve_continuation: Callable[[UUID, UUID], None] | None = None,
         on_target_progress: Callable[[str], None] | None = None,
     ) -> None:
         self._channel = channel
@@ -125,6 +126,7 @@ class DirectVoiceChannel:
         self._publish = publish
         self._on_failure = on_failure
         self._reserve_turn = reserve_turn
+        self._reserve_continuation = reserve_continuation
         self._on_target_progress = on_target_progress
         self._targets: list[_Target | None] = [None] * len(target_languages)
         self._failed_burst = [-1] * len(target_languages)
@@ -255,10 +257,7 @@ class DirectVoiceChannel:
 
     def _report_cleanup_failure(self, lane: _Target) -> None:
         self._failed_burst[lane.index] = self._speech_burst
-        if self.active:
-            self._on_failure(lane.language, "cleanup_failed")
-        else:
-            logger.warning("Direct voice session cleanup incomplete during retirement")
+        self._on_failure(lane.language, "cleanup_failed")
 
     async def _close_lane(self, lane: _Target) -> None:
         assert lane.cleanup is not None
@@ -352,27 +351,44 @@ class DirectVoiceChannel:
         self._finish_utterance()
 
     def _append_text(self, index: int, text: str) -> None:
+        predecessor = None
         while text:
             current = self._text[index]
+            remaining = _MAX_CAPTION_CHARS - len(current)
             if not current:
                 text = text.lstrip()
-                if not text:
+            elif len(text) > remaining:
+                continuation = text.lstrip()
+                if not continuation:
+                    self._text[index] += text[:remaining]
                     return
-            remaining = _MAX_CAPTION_CHARS - len(current)
-            part, text = text[:remaining], text[remaining:]
-            self._text[index] += part
-            if part.strip():
-                self._last_text_at = asyncio.get_running_loop().time()
-                if self._utterance_id is None:
-                    self._reserve_utterance()
-                self._queue_snapshot(final=False)
+                predecessor = self._rollover_utterance()
+                remaining = _MAX_CAPTION_CHARS
+                text = continuation
             if not text:
                 return
-            self._finish_utterance()
+            part, text = text[:remaining], text[remaining:]
+            self._text[index] += part
+            if part and not part.isspace():
+                self._last_text_at = asyncio.get_running_loop().time()
+                if self._utterance_id is None:
+                    self._reserve_utterance(predecessor)
+                self._queue_snapshot(final=False)
+            if not text or text.isspace():
+                return
+            predecessor = self._rollover_utterance()
 
-    def _reserve_utterance(self) -> None:
+    def _rollover_utterance(self) -> UUID:
+        assert self._utterance_id is not None
+        predecessor = self._utterance_id
+        self._finish_utterance()
+        return predecessor
+
+    def _reserve_utterance(self, predecessor: UUID | None = None) -> None:
         self._utterance_id = utterance_id = uuid4()
-        if self._reserve_turn is not None:
+        if predecessor is not None and self._reserve_continuation is not None:
+            self._reserve_continuation(utterance_id, predecessor)
+        elif self._reserve_turn is not None:
             self._reserve_turn(utterance_id)
 
     def _finish_utterance(self) -> None:

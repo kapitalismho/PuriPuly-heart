@@ -43,7 +43,9 @@ def direct_voice_failure_action(reason: str) -> str:
         return "set_gemini_api_key"
     if reason == "credential_read_failed":
         return "retry_gemini_credential_read"
-    if reason in {"startup_failed", "transport_failed", "cleanup_failed"}:
+    if reason == "cleanup_failed":
+        return "retry_capture_stop"
+    if reason in {"startup_failed", "transport_failed"}:
         return "check_gemini_connection_and_speak_again"
     return "speak_again"
 
@@ -174,16 +176,21 @@ class DirectVoiceRuntime:
             if is_current():
                 await self.output.publish_direct_voice(snapshot, is_current=is_current)
 
-        def reserve_turn(utterance_id: UUID) -> None:
+        def reserve_turn(utterance_id: UUID, predecessor_id: UUID | None = None) -> None:
             if is_current():
-                self.output.reserve_direct_voice(channel, utterance_id)
+                self.output.reserve_direct_voice(
+                    channel, utterance_id, predecessor_id=predecessor_id
+                )
 
         def on_failure(target: str, reason: DirectVoiceFailureReason) -> None:
-            if not is_current():
+            current = is_current()
+            if not current and reason != "cleanup_failed":
                 return
             info = get_language_info(target)
             target_code = info.code if info is not None else None
             diagnostic_id = self.on_failure(channel, target_code, reason)
+            if not current:
+                return
             binding.failures[target] = DirectVoiceTargetFailure(
                 target_language=target_code,
                 code=f"gemini_live_translate.{reason}",
@@ -203,6 +210,7 @@ class DirectVoiceRuntime:
             publish=publish,
             on_failure=on_failure,
             reserve_turn=reserve_turn,
+            reserve_continuation=reserve_turn,
             on_target_progress=on_target_progress,
         )
         self.retire(channel)

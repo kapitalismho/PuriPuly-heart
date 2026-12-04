@@ -67,12 +67,15 @@ class Session:
 
 
 class Harness:
-    def __init__(self, targets: tuple[str, ...] = ("en", "ja")) -> None:
+    def __init__(
+        self, targets: tuple[str, ...] = ("en", "ja"), *, track_continuations: bool = False
+    ) -> None:
         self.sessions: dict[str, list[Session]] = {target: [] for target in targets}
         self.startup: dict[str, asyncio.Event] = {}
         self.writes: dict[str, asyncio.Event] = {}
         self.startup_cleanup: dict[str, Session] = {}
         self.reservations: list[UUID] = []
+        self.continuations: list[tuple[UUID, UUID]] = []
         self.progress: list[str] = []
         self.snapshots: list[DirectVoiceSnapshot] = []
         self.failures: list[tuple[str, DirectVoiceFailureReason]] = []
@@ -84,8 +87,12 @@ class Harness:
             publish=self.publish,
             on_failure=lambda target, reason: self.failures.append((target, reason)),
             reserve_turn=self.reservations.append,
+            reserve_continuation=self._reserve_continuation if track_continuations else None,
             on_target_progress=self.progress.append,
         )
+
+    def _reserve_continuation(self, new: UUID, predecessor: UUID) -> None:
+        self.continuations.append((new, predecessor))
 
     async def open_session(
         self, *, source_language, target_language, on_source, on_translation, on_error
@@ -448,14 +455,21 @@ async def test_channel_close_reports_and_retries_only_unconfirmed_cleanup(clock)
     await clock.advance()
     en, ja = h.sessions["en"][0], h.sessions["ja"][0]
     en.close_failures = 1
+    h.channel.retire()
+    en.source("retired source", "ko")
+    en.translation("retired translation")
+    en.error()
     with pytest.raises(RuntimeError, match="Direct voice session cleanup incomplete"):
         await h.channel.close()
     assert not h.channel.active
     assert not en.closed and ja.closed
+    assert h.failures == [("en", "cleanup_failed")]
+    assert not h.snapshots and not h.progress
     await h.channel.close()
     await h.channel.close()
     assert en.closed and en.close_attempts == 2
     assert ja.close_attempts == 1
+    assert h.failures == [("en", "cleanup_failed")]
 
 
 async def test_startup_cleanup_debt_survives_factory_failure(clock):
@@ -468,6 +482,46 @@ async def test_startup_cleanup_debt_survives_factory_failure(clock):
     assert not late.close_attempts
     await h.channel.close()
     assert late.closed and late.close_attempts == 1
+
+
+@pytest.mark.parametrize(
+    ("prior", "incoming", "expected"),
+    [
+        ("One two", " three", ("One two", "three")),
+        ("Earlier", "abcdefghijklmnopqr", ("Earlier", "abcdefgh", "ijklmnop", "qr")),
+    ],
+)
+async def test_length_rollover_reserves_each_continuation_before_publishing(
+    clock, monkeypatch, prior, incoming, expected
+):
+    monkeypatch.setattr(direct_voice, "_MAX_CAPTION_CHARS", 8)
+    h = Harness(("en",), track_continuations=True)
+    try:
+        h.channel.feed(b"\x02\0", speech=True)
+        await clock.advance()
+        session = h.sessions["en"][0]
+        if prior:
+            session.translation(prior)
+        session.translation(incoming)
+        (first,) = h.reservations
+        assert not h.snapshots
+        assert len(h.continuations) == len(expected) - 1
+        await clock.advance()
+
+        ids = [first, *(new for new, _ in h.continuations)]
+        assert len(set(ids)) == len(expected)
+        assert h.continuations == list(zip(ids[1:], ids[:-1], strict=True))
+        assert [snapshot.utterance_id for snapshot in h.snapshots] == ids
+        assert [snapshot.translations[0] for snapshot in h.snapshots] == list(expected)
+        assert all(snapshot.final for snapshot in h.snapshots[:-1])
+        assert not h.snapshots[-1].final
+
+        await clock.advance(4.3)
+        h.channel.feed(b"\x03\0", speech=True)
+        assert len(h.reservations) == 2 and h.reservations[-1] not in ids
+        assert len(h.continuations) == len(expected) - 1
+    finally:
+        await h.channel.close()
 
 
 async def test_length_cuts_preserve_text_and_retirement_waits_for_cleanup(clock, monkeypatch):

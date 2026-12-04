@@ -13,13 +13,18 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
+import numpy as np
 import pytest
 
 from puripuly_heart.app.services.provider.provider_runtime_apply import ProviderRuntimeApplyPlan
 from puripuly_heart.app.services.settings.settings_application import (
     settings_view_surface_snapshots,
 )
-from puripuly_heart.app.wiring import wiring_direct_voice, wiring_provider_runtime
+from puripuly_heart.app.wiring import (
+    wiring_capture_runtime,
+    wiring_direct_voice,
+    wiring_provider_runtime,
+)
 from puripuly_heart.app.wiring.wiring_secrets_factory import create_secret_store
 from puripuly_heart.app.wiring.wiring_stt_factory import (
     build_self_capture_session_config_from_vnext,
@@ -36,6 +41,7 @@ from puripuly_heart.config.translation_values import (
     GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
 )
 from puripuly_heart.core import network_clients
+from puripuly_heart.core.audio.format import AudioFrameF32
 from puripuly_heart.core.llm.fallback_racing import FallbackRacingLLMProvider
 from puripuly_heart.core.llm.provider import SemaphoreLLMProvider
 from puripuly_heart.core.messages import ErrorDiagnostics, TransactionResult
@@ -45,6 +51,7 @@ from puripuly_heart.core.openrouter.openrouter_pkce import (
 )
 from puripuly_heart.core.runtime_logging import RuntimeLoggingSinks
 from puripuly_heart.core.translation_backend import LlmTranslationBackend, TranslationBackendRequest
+from puripuly_heart.core.vad.gating import VadGating
 from puripuly_heart.providers.llm.deepseek import DeepSeekLLMProvider
 from puripuly_heart.providers.llm.openai import OpenAILLMProvider
 from puripuly_heart.providers.llm.openrouter import OpenRouterLLMProvider
@@ -1295,3 +1302,156 @@ async def test_direct_target_stall_is_retained_and_fresh_speech_recovers(compose
                     pytest.fail("the recovered target did not publish its translation")
         finally:
             await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retired", [False, True], ids=["active-target", "retired-on-stop"])
+async def test_direct_voice_cleanup_failure_is_retained_and_stop_retry_recovers(
+    composed, monkeypatch, retired
+):
+    source_closed = asyncio.Event()
+    sessions = []
+    late_text = "synthetic retired caption"
+
+    class Source:
+        def __init__(self):
+            self.closed = asyncio.Event()
+
+        async def frames(self):
+            yield AudioFrameF32(
+                np.full((1024, 1), 0.25, dtype=np.float32), sample_rate_hz=16_000, channels=1
+            )
+            await self.closed.wait()
+
+        async def close(self):
+            self.closed.set()
+            source_closed.set()
+
+    class SignalVad:
+        def speech_probability(self, _samples, *, sample_rate_hz):
+            assert sample_rate_hz == 16_000
+            return 1.0
+
+        def reset(self):
+            pass
+
+    class VoiceBackend:
+        def __init__(self, *, api_key):
+            _assert_credential(api_key, NEW_CREDENTIAL)
+
+        async def open_session(self, *, target_language, on_translation, on_error, **_kwargs):
+            assert target_language == "en"
+            first = not sessions
+
+            class Session:
+                close_calls = 0
+                translate = staticmethod(on_translation)
+                error = staticmethod(on_error)
+
+                async def send_audio(self, _pcm):
+                    self.translate(
+                        "synthetic initial caption" if first else "synthetic fresh caption"
+                    )
+
+                async def close(self):
+                    self.close_calls += 1
+                    if first and self.close_calls == 1:
+                        if retired:
+                            await source_closed.wait()
+                        raise OSError(f"controlled cleanup refusal {NEW_CREDENTIAL}")
+
+            session = Session()
+            sessions.append(session)
+            return session
+
+    monkeypatch.setattr(wiring_direct_voice, "GeminiLiveTranslateBackend", VoiceBackend)
+    monkeypatch.setattr(
+        wiring_capture_runtime,
+        "create_self_capture_source_adapter",
+        lambda **_: lambda _cfg: Source(),
+    )
+    monkeypatch.setattr(
+        wiring_capture_runtime,
+        "create_self_capture_vad_adapter",
+        lambda: (
+            lambda _cfg: VadGating(
+                SignalVad(), sample_rate_hz=16_000, ring_buffer_ms=50, hangover_ms=0
+            )
+        ),
+    )
+
+    async with composed(ROUTES[0]) as (app, _store, _requests, _path):
+        assert (
+            await _submit(
+                app,
+                "settings.apply",
+                {
+                    "changes": {
+                        "translation.self_voice_route": GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+                        "languages": {"source": "ko", "target": "en"},
+                    }
+                },
+            )
+        )["status"] == "applied"
+        assert (
+            await _submit(app, "secrets.set", {"name": "gemini_api_key", "value": NEW_CREDENTIAL})
+        )["status"] == "applied"
+        assert (await _submit(app, "translation.set", {"enabled": True}))["status"] == "applied"
+        capture_on = {"channel": "self", "enabled": True}
+        capture_off = {"channel": "self", "enabled": False}
+        assert (await _submit(app, "capture.set", capture_on))["status"] == "applied"
+        control = app.control()
+        dashboard = _presentation(app).dashboard
+
+        async def wait_caption(text):
+            async with asyncio.timeout(2):
+                while dashboard.translation != text:
+                    await asyncio.sleep(0.01)
+
+        async def cleanup_records():
+            history = await control.query("diagnostics.history", {})
+            _assert_private(history)
+            return [
+                record
+                for record in history["records"]
+                if record["code"] == "gemini_live_translate.cleanup_failed"
+            ]
+
+        await wait_caption("synthetic initial caption")
+        if retired:
+            failed_stop = await _submit(app, "capture.set", capture_off)
+            assert failed_stop["terminal"] and failed_stop["status"] != "applied"
+        else:
+            sessions[0].error()
+        async with asyncio.timeout(2):
+            while not (records := await cleanup_records()):
+                await asyncio.sleep(0.01)
+        [record] = records
+        assert record["component"] == "provider.gemini_live_translate"
+        assert record["operation"] == "voice_translate"
+        assert record["category"] == "lifecycle"
+        assert record["channel"] == "self"
+        assert record["fields"] == {"target_language": "en", "action": "retry_capture_stop"}
+
+        channel = (await control.query("providers.status", {}))["channels"]["self"]
+        active_failures = channel["voice_target_failures"]
+        if retired:
+            assert active_failures == []
+        else:
+            assert [item["diagnostic_id"] for item in active_failures] == [record["diagnostic_id"]]
+        assert sessions[0].close_calls == 1
+
+        assert (await _submit(app, "capture.set", capture_off))["status"] == "applied"
+        assert sessions[0].close_calls == 2
+        assert (await _submit(app, "capture.set", capture_on))["status"] == "applied"
+        await wait_caption("synthetic fresh caption")
+        sessions[0].translate(late_text)
+        sessions[0].error()
+        await asyncio.sleep(0)
+        assert dashboard.translation == "synthetic fresh caption"
+        channel = (await control.query("providers.status", {}))["channels"]["self"]
+        assert channel["voice_channel_active"]
+        assert channel["voice_target_failures"] == []
+        assert [item["diagnostic_id"] for item in await cleanup_records()] == [
+            record["diagnostic_id"]
+        ]

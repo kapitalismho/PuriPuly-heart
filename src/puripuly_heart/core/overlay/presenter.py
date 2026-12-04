@@ -709,7 +709,10 @@ class OverlayPresenter(OverlaySink):
         if (
             entry is not None
             and entry.channel == "peer"
-            and not self._peer_parent_is_current(entry)
+            and (
+                (entry.direct_voice and event.direct_voice_is_current is None)
+                or not self._peer_parent_is_current(entry)
+            )
         ):
             return "stale"
         if isinstance(event, TranslationStreamUpdate) and event.peer_lineage_revision is not None:
@@ -1283,7 +1286,7 @@ class OverlayPresenter(OverlaySink):
         def is_current() -> bool:
             return (
                 self._entries.get(key) is entry
-                and not entry.direct_voice_idle
+                and not entry.direct_voice_hidden
                 and (deadline is None or self.clock.now() < deadline)
                 and route_is_current()
             )
@@ -1376,6 +1379,9 @@ class OverlayPresenter(OverlaySink):
         for key in displaced_keys:
             entry = self._presentation_state.display_entry(key)
             if entry is None:
+                continue
+            if isinstance(entry, _LogicalTurnEntry) and entry.hide_open_direct_voice():
+                self._cancel_expiration_task(key)
                 continue
             self._remove_entry(
                 key,

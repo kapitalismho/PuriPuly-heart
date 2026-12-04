@@ -1000,6 +1000,7 @@ class _SelfCaptionAssembly:
 @dataclass(slots=True)
 class _DirectVoiceTurn:
     order: tuple[int, int]
+    admission_order: tuple[int, int]
     created_at: float
     dashboard_order: int
     revision: int = -1
@@ -1022,7 +1023,7 @@ class TranslationOutputProjectionOwner:
         default_factory=OrderedDict
     )
     _direct_generations: dict[ChannelId, int] = field(default_factory=dict)
-    _direct_peer_order: tuple[int, int] | None = None
+    _direct_visible_turns: dict[ChannelId, _DirectVoiceTurn] = field(default_factory=dict)
     _dashboard_orders: OrderedDict[tuple[ChannelId, UUID], int] = field(default_factory=OrderedDict)
     _next_dashboard_order: int = 0
     _self_turns: dict[UUID, _SelfTranslationTurnAggregate] = field(default_factory=dict)
@@ -1586,24 +1587,39 @@ class TranslationOutputProjectionOwner:
                 self._dashboard_orders.popitem(last=False)
         return order
 
-    def reserve_direct_voice(self, channel: ChannelId, utterance_id: UUID) -> None:
+    def reserve_direct_voice(
+        self,
+        channel: ChannelId,
+        utterance_id: UUID,
+        *,
+        predecessor_id: UUID | None = None,
+    ) -> None:
         identity = (channel, utterance_id)
         if self.output_state != "open" or identity in self._direct_turns:
             return
+        predecessor = None
+        if predecessor_id is not None:
+            predecessor = self._direct_turns.get((channel, predecessor_id))
+            if predecessor is None:
+                return
         reserve = self.reserve_direct_voice_turn
         if reserve is None:
             raise RuntimeError("direct voice requires the shared translation turn owner")
         order = reserve(channel)
+        if predecessor is not None and predecessor.admission_order[0] != order[0]:
+            return
         self._direct_turns[identity] = _DirectVoiceTurn(
-            order, self.clock.now(), self._dashboard_order(channel, utterance_id)
+            order=order,
+            admission_order=order if predecessor is None else predecessor.admission_order,
+            created_at=self.clock.now(),
+            dashboard_order=(
+                self._dashboard_order(channel, utterance_id)
+                if predecessor is None
+                else predecessor.dashboard_order
+            ),
         )
         while len(self._direct_turns) > self.self_turn_tombstone_capacity:
             self._direct_turns.popitem(last=False)
-        if channel == "self":
-            self._self_presentation_authority = _SelfPresentationAuthority(order, utterance_id)
-            self._latest_visible_self_parent_utterance_id = utterance_id
-        else:
-            self._direct_peer_order = order
 
     async def publish_direct_voice(
         self,
@@ -1670,12 +1686,28 @@ class TranslationOutputProjectionOwner:
         primary = translations[0]
         visible = (bound_direct_caption_text(source), bound_direct_caption_text(primary))
 
-        def latest_turn() -> bool:
+        def latest_turn(*, retain_settled: bool = False) -> bool:
             if not route_is_current():
                 return False
-            if channel == "self":
-                return self._self_presentation_is_current(turn.order, utterance_id)
-            return self._direct_peer_order == turn.order
+            current_voice = self._direct_visible_turns.get(channel)
+            if current_voice is not None and (
+                (turn.admission_order, turn.order)
+                < (current_voice.admission_order, current_voice.order)
+                and not (retain_settled and turn.admission_order == current_voice.admission_order)
+            ):
+                return False
+            if channel == "peer":
+                return True
+            current = self._self_presentation_authority
+            if current is None:
+                return True
+            if current.source_pending:
+                pending_order = self._dashboard_orders.get((channel, current.parent_utterance_id))
+                if pending_order is not None and turn.dashboard_order < pending_order:
+                    return False
+            return (
+                current.order_watermark is None or turn.admission_order >= current.order_watermark
+            )
 
         def presentation() -> SelfTurnPresentation:
             return SelfTurnPresentation(
@@ -1717,6 +1749,12 @@ class TranslationOutputProjectionOwner:
             any(visible) and latest_turn() and (turn.visible_text != visible or snapshot.final)
         )
         if show_update:
+            self._direct_visible_turns[channel] = turn
+            if channel == "self":
+                self._self_presentation_authority = _SelfPresentationAuthority(
+                    turn.admission_order, utterance_id
+                )
+                self._latest_visible_self_parent_utterance_id = utterance_id
             turn.visible_text = None if snapshot.final else visible
             turn.visible_revision = revision
 
@@ -1776,14 +1814,22 @@ class TranslationOutputProjectionOwner:
                         peer_caption_revision=snapshot.revision,
                     )
                 await self.publish_overlay_event(
-                    replace(event, direct_voice_is_current=latest_turn),
+                    replace(
+                        event,
+                        direct_voice_is_current=lambda: latest_turn(retain_settled=snapshot.final),
+                    ),
                     handoff=True,
                 )
 
         if channel == "self" and latest_turn() and turn.revision == revision:
+            configuration = self.diagnostics.config_snapshot().value
+            if not any(translations) and not (
+                snapshot.final and len(translations) == 1 and configuration.fallback_transcript_only
+            ):
+                return
             await self.output_runtime.publish_self_turn(
                 projected if projected is not None else presentation(),
-                self.diagnostics.config_snapshot().value,
+                configuration,
                 is_current=latest_turn,
                 publication_is_current=route_is_current,
             )

@@ -2,22 +2,27 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from puripuly_heart.app.services.application_control_events import ControlEvents
 from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.conversation_history import ConversationHistory, ConversationHistoryModel
+from puripuly_heart.core.http_extensions import parse_http_extension
 from puripuly_heart.core.osc.chatbox_paginator import ChatboxPaginator
 from puripuly_heart.core.overlay.presenter import OverlayPresenter
-from puripuly_heart.core.runtime.direct_voice import DirectVoiceSnapshot
+from puripuly_heart.core.runtime.direct_voice import DirectVoiceChannel, DirectVoiceSnapshot
 from puripuly_heart.core.runtime_logging import RuntimeLoggingSinks, SessionRuntimeLoggingService
+from puripuly_heart.core.storage.secrets import InMemorySecretStore
 from puripuly_heart.domain.events import (
     SelfTurnPresentation,
     SelfTurnTargetPresentation,
@@ -25,12 +30,16 @@ from puripuly_heart.domain.events import (
     UIEventType,
 )
 from puripuly_heart.domain.models import Transcript, Translation
+from puripuly_heart.providers.extensions.http_extension_backend import (
+    HttpExtensionTranslationBackend,
+)
 from puripuly_heart.ui.event_projection import EventProjectionService
 from puripuly_heart.ui.i18n import get_locale, set_locale
 from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
 from puripuly_heart.ui.views.dashboard import DashboardView
 from tests.helpers.fakes import FakeSender
 from tests.helpers.self_turn_presentation import (
+    ControlledProvider,
     ControlledSourceOverlay,
     OwnerPresentation,
     eventually,
@@ -1417,3 +1426,209 @@ async def test_newer_peer_and_keyboard_own_card_while_other_channel_keeps_settli
             row.utterance_id == str(voice.utterance_id) and row.translated_text == "Self settled"
             for row in presentation.logs.conversation_records
         )
+
+
+@asynccontextmanager
+async def direct_output_destinations(presentation, *, llm):
+    clock, sender = FakeClock(), FakeSender()
+    presenter = OverlayPresenter(OverlayCalibration(), clock=clock)
+    harness = compose_translation_test_harness(
+        llm=llm,
+        osc=ChatboxPaginator(sender, clock),
+        overlay_sink=presenter,
+        clock=clock,
+        runtime_logging=presentation.runtime,
+        self_target_languages=("en", "ja"),
+    )
+    owner = harness.output_projection
+    owner.reserve_direct_voice_turn = harness.translation_turns.reserve_direct_voice_turn
+
+    async def consume():
+        while True:
+            event = await harness.ui_events.get()
+            try:
+                await presentation.bridge._handle_event(event)
+            finally:
+                harness.ui_events.task_done()
+
+    consumer = asyncio.create_task(consume())
+    try:
+        await harness.start()
+        yield harness, presenter, sender
+    finally:
+        try:
+            await harness.stop()
+        finally:
+            consumer.cancel()
+            await asyncio.gather(consumer, return_exceptions=True)
+            await presenter.close()
+
+
+def direct_test_channel(harness, open_session):
+    snapshots = []
+    failures = []
+    owner = harness.output_projection
+
+    async def publish_snapshot(snapshot):
+        await owner.publish_direct_voice(snapshot, is_current=lambda: voice.active)
+        snapshots.append(snapshot)
+
+    voice = DirectVoiceChannel(
+        channel="self",
+        source_language="ko",
+        target_languages=("en", "ja"),
+        open_session=open_session,
+        publish=publish_snapshot,
+        reserve_turn=lambda uid: owner.reserve_direct_voice("self", uid),
+        reserve_continuation=lambda uid, previous: owner.reserve_direct_voice(
+            "self", uid, predecessor_id=previous
+        ),
+        on_failure=lambda target, reason: failures.append((target, reason)),
+    )
+    return voice, snapshots, failures
+
+
+async def test_keyboard_http_finishes_after_reserved_voice_audio_is_dropped_on_mute(presentation):
+    requests = {}
+    release_http, release_connect = asyncio.Event(), asyncio.Event()
+    opening, connected, sent_to_voice = [], [], []
+
+    async def translate(request):
+        target = request.url.params["target"]
+        requests[target] = json.loads(request.content)["q"]
+        await release_http.wait()
+        return httpx.Response(200, json={"translated": f"{target} keyboard result"})
+
+    async def open_session(*, target_language, **_callbacks):
+        opening.append(target_language)
+        await release_connect.wait()
+        connected.append(target_language)
+
+        async def send_audio(pcm):
+            sent_to_voice.append((target_language, pcm))
+
+        async def close():
+            return None
+
+        return SimpleNamespace(send_audio=send_audio, close=close)
+
+    extension = parse_http_extension(
+        {
+            "schema_version": 1,
+            "id": "controlled",
+            "name": "Controlled keyboard HTTP",
+            "url": "https://example.test/translate",
+            "request": {
+                "query": {"target": "{{target_language}}"},
+                "body": {"type": "json", "value": {"q": "{{text}}"}},
+            },
+            "response": {"type": "json", "pointer": "/translated"},
+        }
+    )
+    backend = HttpExtensionTranslationBackend(
+        extension,
+        InMemorySecretStore(),
+        client_factory=lambda **kwargs: httpx.AsyncClient(
+            transport=httpx.MockTransport(translate), **kwargs
+        ),
+    )
+
+    async with direct_output_destinations(presentation, llm=backend) as (harness, overlay, sender):
+        voice, snapshots, failures = direct_test_channel(harness, open_session)
+        try:
+            typed = await harness.self_owner.submit_text("held keyboard request")
+            await eventually(lambda: len(requests) == 2)
+            assert requests == {"en": "held keyboard request", "ja": "held keyboard request"}
+            voice.feed(b"\x01\0" * 160, speech=True)
+            await eventually(lambda: len(opening) == 2)
+            voice.gate_closed()
+            release_connect.set()
+            await eventually(lambda: len(connected) == 2)
+            release_http.set()
+            await eventually(lambda: harness.translation_turns.is_parent_closed(typed.turn_id))
+            await harness.ui_events.join()
+            assert presentation.dashboard.display_card._display_text.value == "en keyboard result"
+            assert sender.sent[-1] == "en keyboard result\nja keyboard result"
+            assert any(
+                block.secondary_text == "en keyboard result" for block in overlay.snapshot().blocks
+            )
+            assert not sent_to_voice and not snapshots
+            fresh = b"\x02\0" * 160
+            voice.feed(fresh, speech=True)
+            await eventually(lambda: len(sent_to_voice) == 2)
+            assert dict(sent_to_voice) == {"en": fresh, "ja": fresh}
+            assert not failures
+        finally:
+            release_http.set()
+            await voice.close()
+
+
+@pytest.mark.parametrize("keyboard_between_fragments", [False, True])
+async def test_direct_length_rollover_keeps_boundary_words_and_admission_order(
+    presentation,
+    keyboard_between_fragments,
+):
+    callback = None
+    pcm_sent, held_secondary = asyncio.Event(), asyncio.Event()
+
+    async def open_session(*, target_language, on_translation, **_callbacks):
+        nonlocal callback
+        if target_language == "ja":
+            await held_secondary.wait()
+        callback = on_translation
+
+        async def send_audio(_pcm):
+            pcm_sent.set()
+
+        async def close():
+            return None
+
+        return SimpleNamespace(send_audio=send_audio, close=close)
+
+    prior = "prior " * 63 + "ab"
+    fragment = " boundary words remain right through the last line"
+    async with direct_output_destinations(presentation, llm=ControlledProvider()) as (
+        harness,
+        overlay,
+        sender,
+    ):
+        voice, snapshots, failures = direct_test_channel(harness, open_session)
+        card = presentation.dashboard.display_card
+        try:
+            voice.feed(b"\x01\0" * 160, speech=True)
+            await asyncio.wait_for(pcm_sent.wait(), timeout=1)
+            callback(prior)
+            await eventually(lambda: bool(sender.sent))
+            await harness.ui_events.join()
+            assert card._display_text.value.endswith(prior[-50:])
+            if keyboard_between_fragments:
+                typed = await harness.self_owner.submit_text("new keyboard result")
+                await eventually(lambda: harness.translation_turns.is_parent_closed(typed.turn_id))
+                await harness.ui_events.join()
+                assert card._display_text.value == "en:new keyboard result"
+            baseline_packets = tuple(sender.sent)
+            callback(fragment)
+            await eventually(
+                lambda: any(snapshot.translations[0] == fragment.strip() for snapshot in snapshots)
+            )
+            await harness.ui_events.join()
+            assert any(
+                row.translated_text == prior for row in presentation.logs.conversation_records
+            )
+            blocks = overlay.snapshot().blocks
+            if keyboard_between_fragments:
+                assert card._display_text.value == "en:new keyboard result"
+                assert tuple(sender.sent) == baseline_packets
+                assert all("boundary words" not in block.primary_text for block in blocks)
+            else:
+                assert card._display_text.value == fragment.strip()
+                assert sender.sent[-1] == fragment.strip()
+                assert any(block.primary_text == fragment.strip() for block in blocks)
+                callback(" Confirmed.")
+                extended = f"{fragment.strip()} Confirmed."
+                await eventually(lambda: sender.sent[-1] == extended)
+                await harness.ui_events.join()
+                assert card._display_text.value == extended
+            assert not failures
+        finally:
+            await voice.close()

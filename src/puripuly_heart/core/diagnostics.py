@@ -249,7 +249,7 @@ _ENUM_FIELDS = {
     ),
     "remote_delivery": frozenset({"unacknowledged"}),
     "evidence_state": frozenset({"retained", "incomplete", "unavailable", "unknown"}),
-    "action": frozenset({"set", "clear", "sign_in", "refresh", "sign_out"}),
+    "action": frozenset({"set", "clear", "sign_in", "refresh", "sign_out", "retry_capture_stop"}),
     "cleanup_stage": frozenset(
         {
             "process_terminate",

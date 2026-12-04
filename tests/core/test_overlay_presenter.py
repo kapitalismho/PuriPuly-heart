@@ -5011,3 +5011,120 @@ async def test_direct_self_multiline_target_stays_complete_when_source_arrives()
             assert block.secondary_text == "Please leave now. Take your keys."
     finally:
         await presenter.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("settlement", ["new_ending", "unchanged_final", "revoked"])
+async def test_slot_pressure_hides_direct_peer_without_retiring_the_open_turn(settlement) -> None:
+    clock = FakeClock(_now=10.0)
+    presenter = OverlayPresenter(
+        calibration=OverlayCalibration(), clock=clock, show_peer_original=False
+    )
+    adapter = OverlayEventAdapter(clock=clock)
+    peer_id, keyboard_id, self_id = uuid4(), uuid4(), uuid4()
+    peer_key = ("peer", peer_id)
+    route_current = True
+
+    def is_current():
+        return route_current
+
+    def peer_event(revision, text, *, source="", final=False, utterance_id=peer_id):
+        emit = adapter.translation_final if final else adapter.translation_stream_update
+        return emit(
+            utterance_id=utterance_id,
+            channel="peer",
+            text=text,
+            source_text=source,
+            source_language="en",
+            target_language="ja",
+            applied_context_mode=None,
+            peer_caption_revision=revision,
+        )
+
+    def scene():
+        return {block.id: block.primary_text for block in presenter.snapshot().blocks}
+
+    peer_block_id = f"peer:{peer_id}"
+    keyboard_block_id = f"self:{keyboard_id}"
+    self_block_id = f"self:{self_id}"
+    preview = "Peer preview"
+    self_caption = "active Self"
+    keyboard_caption = "keyboard final"
+    pressured_scene = {keyboard_block_id: keyboard_caption, self_block_id: self_caption}
+    try:
+        await presenter.emit(replace(peer_event(1, preview), direct_voice_is_current=is_current))
+        assert scene() == {peer_block_id: preview}
+        await presenter.emit(
+            adapter.self_active_update(
+                text=keyboard_caption,
+                utterance_id=keyboard_id,
+                occupant_key=keyboard_block_id,
+                secondary_text="keyboard translation",
+                caption_source_closed=True,
+                caption_complete=True,
+                caption_revision=1,
+            )
+        )
+        assert scene() == {peer_block_id: preview, keyboard_block_id: keyboard_caption}
+        await presenter.emit(
+            replace(
+                adapter.self_active_update(
+                    text=self_caption,
+                    utterance_id=self_id,
+                    occupant_key=self_block_id,
+                    secondary_text="active Self translation",
+                    caption_source_closed=False,
+                    caption_revision=1,
+                ),
+                direct_voice_is_current=lambda: True,
+            )
+        )
+        assert scene() == pressured_scene
+        assert not presenter._acceptance.is_tombstoned(peer_key)
+        assert presenter._entries[peer_key].closed_seq is None
+
+        stale = await presenter.emit(
+            replace(peer_event(1, "stale ending", final=True), direct_voice_is_current=is_current)
+        )
+        foreign = await presenter.emit(peer_event(3, "legacy ending", final=True))
+        assert stale.outcome == foreign.outcome == "stale"
+        assert scene() == pressured_scene
+
+        source_update = await presenter.emit(
+            replace(
+                peer_event(2, preview, source="late original"),
+                direct_voice_is_current=is_current,
+            )
+        )
+        assert source_update.outcome == "applied"
+        assert scene() == pressured_scene
+
+        route_current = settlement != "revoked"
+        ending = preview if settlement == "unchanged_final" else "Peer preview with its ending"
+        final = await presenter.emit(
+            replace(peer_event(3, ending, final=True), direct_voice_is_current=is_current)
+        )
+        if settlement == "new_ending":
+            assert final.outcome == "applied"
+            assert scene() == {peer_block_id: ending, self_block_id: self_caption}
+            assert presenter._entries[peer_key].closed_seq is not None
+            assert not presenter._acceptance.is_tombstoned(peer_key)
+        elif settlement == "unchanged_final":
+            assert final.outcome == "applied"
+            assert scene() == pressured_scene
+            assert presenter._acceptance.is_tombstoned(peer_key)
+            assert peer_key not in presenter._entries
+        else:
+            assert final.cause == "publication_revoked"
+            assert scene() == pressured_scene
+            fresh_id = uuid4()
+            await presenter.emit(
+                replace(
+                    peer_event(1, "fresh Peer", utterance_id=fresh_id),
+                    direct_voice_is_current=lambda: True,
+                )
+            )
+            assert scene() == {f"peer:{fresh_id}": "fresh Peer", self_block_id: self_caption}
+            assert presenter._acceptance.terminal_reason(peer_key) == "publication_revoked"
+    finally:
+        await presenter.close()
