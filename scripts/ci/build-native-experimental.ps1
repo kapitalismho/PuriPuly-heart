@@ -475,6 +475,8 @@ serious_python_windows = "$($spec.versions.serious_python)"
     Copy-Tree -Source (Join-Path $repoRoot "third_party\noto-sans-cjk") -Destination (Join-Path $artifactRoot "third_party\noto-sans-cjk")
     Copy-Tree -Source (Join-Path $repoRoot "third_party\noto-sans") -Destination (Join-Path $artifactRoot "third_party\noto-sans")
 
+    & (Join-Path $PSScriptRoot "stage-p2p-helper.ps1") -RuntimeRoot $artifactRoot -CacheDir (Join-Path $BuildRoot "p2p-cache")
+
     Invoke-Checked -FilePath $ToolPython -ArgumentList @(
         "-m", "puripuly_heart.release_evidence.native_distribution", "stage-vc-runtime",
         "--target-root", $artifactRoot, "--cmake-build-dir", $consoleBuildRoot,

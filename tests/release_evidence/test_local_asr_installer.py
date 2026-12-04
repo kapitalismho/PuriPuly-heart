@@ -60,7 +60,7 @@ def compiler():
     return executable
 
 
-def _compile(tmp_path, compiler, manifests=None, language="english", defines=(), photo=False):
+def _prepare_model_package(tmp_path, manifests):
     tmp_path.mkdir(parents=True, exist_ok=True)
     include = tmp_path / "models.iss"
     include.write_text(render_model_data(manifests), encoding="utf-8")
@@ -71,6 +71,11 @@ def _compile(tmp_path, compiler, manifests=None, language="english", defines=(),
         for model_id in REQUIRED_CPU_LOCAL_STT_MODEL_IDS:
             name = f"{model_id}.manifest.json"
             shutil.copyfile(ROOT / "src/puripuly_heart/data/models" / name, destination / name)
+    return include, package
+
+
+def _compile(tmp_path, compiler, manifests=None, language="english", defines=(), photo=False):
+    include, package = _prepare_model_package(tmp_path, manifests)
     data_root = tmp_path / "profile"
     data_root.mkdir(exist_ok=True)
     report = tmp_path / "report.json"
@@ -821,20 +826,25 @@ def test_full_setup_compiles_current_model_include_and_emits_canonical_product_m
 ):
     from puripuly_heart.release_evidence.release_identity import verify_pe_product_metadata
 
-    probe = _compile(tmp_path / "inputs", compiler)
+    include, package = _prepare_model_package(tmp_path / "inputs", None)
     inventory = []
+    helper_binding = "p2p/node_modules/udx-native/prebuilds/win32-x64/udx-native.node"
+    helper_payload = ("p2p/node.exe", "p2p/helper.cjs", helper_binding)
     for name in (
         "PuriPulyHeart.exe",
         "puripuly.exe",
         "PuriPulyHeartOverlay.exe",
         "PuriPulyHeartASRWorker.exe",
+        *helper_payload,
     ):
         payload = f"nonexecuted packaging fixture {name}".encode()
-        (probe["package"] / name).write_bytes(payload)
+        path = package / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
         inventory.append(
             {"path": name, "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
         )
-    native = probe["package"] / "native-artifact-manifest.json"
+    native = package / "native-artifact-manifest.json"
     native.write_text(json.dumps({"schema": NATIVE_SCHEMA, "inventory": inventory}))
     legacy = tmp_path / "legacy.json"
     legacy.write_text(
@@ -850,22 +860,31 @@ def test_full_setup_compiles_current_model_include_and_emits_canonical_product_m
     cleanup = tmp_path / "native-cleanup.iss"
     generate_include(legacy, native, cleanup)
     output = tmp_path / "full-setup"
-    compiled = subprocess.run(
-        [
-            str(compiler),
-            "--no-ide-signtools",
-            f'/DMyPackagedAppDir={probe["package"]}',
-            f"/DNativeCleanupInclude={cleanup}",
-            f'/DLocalASRModelsInclude={probe["script"].parent / "models.iss"}',
-            f"/O{output}",
-            "/Fcompiled-full-setup",
-            str(ROOT / "installer.iss"),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    command = [
+        str(compiler),
+        "--no-ide-signtools",
+        f"/DMyPackagedAppDir={package}",
+        f"/DNativeCleanupInclude={cleanup}",
+        f"/DLocalASRModelsInclude={include}",
+        f"/O{output}",
+        "/Fcompiled-full-setup",
+        str(ROOT / "installer.iss"),
+    ]
+    binding = package / helper_binding
+    payload = binding.read_bytes()
+    binding.unlink()
+    rejected = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert rejected.returncode != 0
+    assert "requires the staged Windows x64 P2P helper" in rejected.stdout + rejected.stderr
+    binding.write_bytes(payload)
+    compiled = subprocess.run(command, capture_output=True, text=True, timeout=60)
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
+    compressed = {
+        line.partition(": ")[2].removeprefix("\\\\?\\")
+        for line in compiled.stdout.splitlines()
+        if line.lstrip().startswith("Compressing: ")
+    }
+    assert {str(package / name) for name in helper_payload} <= compressed
     identity = json.loads(
         (ROOT / "tests/config/public_compatibility_surfaces_snapshot.json").read_text()
     )["installer_identity"]["defines"]
@@ -876,6 +895,7 @@ def test_full_setup_compiles_current_model_include_and_emits_canonical_product_m
         expected_product=identity["MyAppName"],
     )
     assert values["CompanyName"].strip() == identity["MyAppPublisher"]
+    assert not any(tmp_path.rglob("probe.*"))
 
 
 @WINDOWS

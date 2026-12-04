@@ -1,0 +1,348 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const { randomBytes } = require('node:crypto')
+const { EventEmitter, once } = require('node:events')
+const { PassThrough, Writable } = require('node:stream')
+const { test } = require('node:test')
+const { setImmediate: turn, setTimeout: wait } = require('node:timers/promises')
+const { createTransport, runHelper } = require('./helper.cjs')
+
+const first = '12'.repeat(32)
+const next = 'ab'.repeat(32)
+const startup = [{ event: 'bootstrapped' }, { event: 'listening' }]
+const frame = (generation) => JSON.stringify({ event: 'heartbeat', generation }) + '\n'
+const forever = new Promise(() => {})
+
+class Socket extends EventEmitter {
+  opened = Promise.resolve(true)
+  writes = []
+  writable = true
+  destroyed = false
+
+  write(line) {
+    this.writes.push(line)
+    return this.writable
+  }
+
+  receive(chunk) {
+    this.emit('data', Buffer.from(chunk))
+  }
+
+  destroy() {
+    if (this.destroyed) return
+    this.destroyed = true
+    queueMicrotask(() => this.emit('close'))
+  }
+}
+
+function parent(t, factory, options) {
+  const rows = []
+  const changed = new EventEmitter()
+  const input = new PassThrough()
+  const output = new Writable({
+    write(bytes, _, callback) {
+      if (bytes.length) {
+        const row = JSON.parse(bytes.toString())
+        rows.push(row)
+        changed.emit('event', row)
+      }
+      callback()
+    }
+  })
+  const helper = runHelper(input, output, factory, options)
+  t.after(async () => {
+    helper.stop()
+    await helper.done
+    input.destroy()
+    output.destroy()
+  })
+  return {
+    ...helper,
+    input,
+    rows,
+    command(row) { input.write(JSON.stringify(row) + '\n') },
+    async observed(event, generation) {
+      const match = (row) => row.event === event && row.generation === generation
+      const signal = AbortSignal.timeout(3_000)
+      while (!rows.some(match)) await once(changed, 'event', { signal })
+      return rows.find(match)
+    }
+  }
+}
+
+function controlled(t, overrides, options) {
+  const actions = []
+  let callbacks
+  const host = parent(t, (hooks) => {
+    callbacks = hooks
+    return {
+      bootstrap: () => Promise.resolve(),
+      listen: () => Promise.resolve(),
+      join: (topic) => actions.push(['join', topic]),
+      leave: () => actions.push(['leave']),
+      destroy: () => actions.push(['destroy']),
+      ...overrides
+    }
+  }, options)
+  return { ...host, ...callbacks, actions }
+}
+
+async function topic(host, value = first) {
+  host.command({ op: 'topic', topic: value })
+  await turn()
+}
+
+async function connect(host, socket = new Socket()) {
+  host.onConnection(socket)
+  await turn()
+  return socket
+}
+
+function heartbeat(host, generation) {
+  host.command({ op: 'heartbeat', generation })
+}
+
+test('bootstrap and listen are completed in order; only the latest pending topic is joined', async (t) => {
+  const bootstrap = Promise.withResolvers()
+  const listen = Promise.withResolvers()
+  const host = controlled(t, { bootstrap: () => bootstrap.promise, listen: () => listen.promise })
+  await topic(host)
+  await topic(host, next)
+  heartbeat(host, 8)
+  assert.deepEqual(host.rows, [])
+  assert.deepEqual(host.actions, [])
+
+  bootstrap.resolve()
+  await host.observed('bootstrapped')
+  assert.deepEqual(host.rows, startup.slice(0, 1))
+  assert.deepEqual(host.actions, [])
+  listen.resolve()
+  await host.observed('listening')
+  assert.deepEqual(host.rows, startup)
+  assert.deepEqual(host.actions, [['join', next]])
+  const socket = await connect(host)
+  assert.deepEqual(socket.writes, [])
+})
+
+test('one open connection carries exact safe integers in order, independently of topic rotation', async (t) => {
+  const leave = Promise.withResolvers()
+  const host = controlled(t, { leave: () => { host.actions.push(['leave']); return leave.promise } })
+  await topic(host)
+  const opening = Promise.withResolvers()
+  const socket = new Socket()
+  socket.opened = opening.promise
+  host.onConnection(socket)
+  heartbeat(host, 0)
+  assert.deepEqual(host.rows, startup)
+  assert.deepEqual(socket.writes, [])
+  opening.resolve(true)
+  await host.observed('connected')
+
+  const extra = await connect(host)
+  assert.equal(extra.destroyed, true)
+  await topic(host, next)
+  host.onLookup()
+  heartbeat(host, 7)
+  assert.deepEqual(host.rows, [...startup, { event: 'connected' }])
+  leave.resolve()
+  await turn()
+  assert.deepEqual(host.actions, [['join', first], ['leave'], ['join', next]])
+
+  host.onLookup()
+  const command = Buffer.from('{"op":"heartbeat","generation":9007199254740991}\n')
+  host.input.write(command.subarray(0, 13))
+  host.input.write(command.subarray(13))
+  assert.deepEqual(socket.writes, [frame(7), frame(Number.MAX_SAFE_INTEGER)])
+  socket.receive(socket.writes[0].slice(0, 11))
+  assert.equal(host.rows.at(-1).event, 'discovered')
+  socket.receive(socket.writes[0].slice(11) + socket.writes[1])
+  assert.deepEqual(host.rows, [
+    ...startup, { event: 'connected' }, { event: 'discovered' },
+    { event: 'heartbeat', generation: 7 },
+    { event: 'heartbeat', generation: Number.MAX_SAFE_INTEGER }
+  ])
+  host.command({ op: 'stop' })
+  assert.equal(await host.done, 0)
+  assert.equal(socket.destroyed, true)
+  assert.deepEqual(host.actions.at(-1), ['destroy'])
+})
+
+test('no autonomous heartbeat during a stalled parent or remote link', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  const host = controlled(t)
+  await topic(host)
+  const socket = await connect(host)
+  heartbeat(host, 21)
+  socket.receive(frame(34))
+  t.mock.timers.tick(1_500)
+  assert.deepEqual(socket.writes, [frame(21)])
+  assert.deepEqual(host.rows, [...startup, { event: 'connected' }, { event: 'heartbeat', generation: 34 }])
+  heartbeat(host, 22)
+  socket.receive(frame(35))
+  assert.deepEqual(socket.writes, [frame(21), frame(22)])
+  assert.deepEqual(host.rows.at(-1), { event: 'heartbeat', generation: 35 })
+})
+
+test('malformed, private, oversized and burst peer input closes only the socket', async (t) => {
+  const host = controlled(t)
+  await topic(host)
+  for (const incoming of [
+    '{"event":"heartbeat","generation":-1}\n',
+    '{"event":"heartbeat","generation":9007199254740992}\n',
+    '{"event":"heartbeat","generation":3,"topic":"sensitive-value"}\n',
+    Buffer.from([255, 10]),
+    ' '.repeat(129),
+    frame(3).repeat(65)
+  ]) {
+    const socket = await connect(host)
+    socket.receive(frame(2))
+    socket.receive(incoming)
+    socket.receive(frame(4))
+    await turn()
+    assert.equal(socket.destroyed, true)
+    assert.deepEqual(host.rows.at(-1), { event: 'disconnected' })
+  }
+  const socket = await connect(host)
+  socket.receive(frame(4))
+  assert.equal(host.rows.some((row) => row.event === 'error'), false)
+  assert.equal(host.rows.filter((row) => row.generation === 4).length, 1)
+  assert.equal(JSON.stringify(host.rows).includes('sensitive-value'), false)
+})
+
+test('peer backpressure allows ordered progress after drain but never queues more writes while blocked', async (t) => {
+  const host = controlled(t)
+  await topic(host)
+  const socket = await connect(host)
+  socket.writable = false
+  heartbeat(host, 80)
+  socket.emit('drain')
+  heartbeat(host, 81)
+  heartbeat(host, 82)
+  await turn()
+  assert.deepEqual(socket.writes, [frame(80), frame(81)])
+  assert.deepEqual(host.rows.at(-1), { event: 'disconnected' })
+  const replacement = await connect(host)
+  heartbeat(host, 83)
+  assert.deepEqual(replacement.writes, [frame(83)])
+})
+
+test('rejects oversized and malformed parent commands without echoing their content', async (t) => {
+  for (const command of [
+    'a'.repeat(129),
+    '{"op":"topic","topic":"PRIVATE"}\n',
+    '{"op":"heartbeat","generation":0.5}\n',
+    '{"op":"heartbeat","generation":null}\n'
+  ]) {
+    const host = controlled(t)
+    await host.observed('listening')
+    host.input.write(command)
+    assert.equal(await host.done, 1)
+    assert.deepEqual(host.rows, [...startup, { event: 'error', reason: 'invalid_command' }])
+    assert.deepEqual(host.actions, [['destroy']])
+  }
+})
+
+test('stop and clean EOF do not wait for bootstrap; the exit deadline survives stuck cleanup', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const eof of [false, true]) {
+    const bootstrap = Promise.withResolvers()
+    let destroys = 0
+    const host = controlled(t, {
+      bootstrap: () => bootstrap.promise,
+      destroy: () => { destroys++; return forever }
+    }, { stopMs: 20 })
+    if (eof) host.input.end()
+    else host.command({ op: 'stop' })
+    await turn()
+    assert.equal(destroys, 1)
+    t.mock.timers.tick(20)
+    assert.equal(await host.done, 0)
+    bootstrap.resolve()
+    await turn()
+    assert.deepEqual(host.rows, [])
+  }
+})
+
+test('startup, denied listen and hung rotation fail with fixed safe categories', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const stalled = controlled(t, { bootstrap: () => forever }, { startupMs: 25 })
+  t.mock.timers.tick(25)
+  assert.equal(await stalled.done, 1)
+  assert.deepEqual(stalled.rows, [{ event: 'error', reason: 'startup_timeout' }])
+
+  const denied = controlled(t, {
+    listen: () => Promise.reject(Object.assign(new Error('private IP'), { code: 'EACCES' }))
+  })
+  assert.equal(await denied.done, 1)
+  assert.deepEqual(denied.rows, [startup[0], { event: 'error', reason: 'access_denied' }])
+
+  const rotation = controlled(t, { leave: () => forever }, { leaveMs: 30 })
+  await topic(rotation)
+  await topic(rotation, next)
+  t.mock.timers.tick(30)
+  assert.equal(await rotation.done, 1)
+  assert.deepEqual(rotation.rows, [...startup, { event: 'error', reason: 'topic_failed' }])
+})
+
+test('a parent that stops reading cannot accumulate unbounded output', async () => {
+  const input = new PassThrough()
+  const output = new Writable({ highWaterMark: 1, write() {} })
+  let listened = false
+  let destroyed = false
+  const host = runHelper(input, output, () => ({
+    bootstrap() {},
+    listen() { listened = true },
+    destroy() { destroyed = true }
+  }))
+  assert.equal(await host.done, 1)
+  assert.equal(listened, false)
+  assert.equal(destroyed, true)
+  assert.equal(output.writableLength, Buffer.byteLength(JSON.stringify(startup[0]) + '\n'))
+  input.destroy()
+  output.destroy()
+})
+
+test('pinned Hyperswarm discovers a private loopback peer and carries ordered frames', { timeout: 6_000 }, async (t) => {
+  const network = await require('hyperdht/testnet')(2)
+  t.after(() => network.destroy())
+  const dhtA = network.createNode({ firewalled: false })
+  const dhtB = network.createNode({ firewalled: false })
+  const a = parent(t, (hooks) => createTransport(hooks, dhtA))
+  const b = parent(t, (hooks) => createTransport(hooks, dhtB))
+  await Promise.all([a.observed('listening'), b.observed('listening')])
+  assert.deepEqual(a.rows, startup)
+  assert.deepEqual(b.rows, startup)
+  const key = randomBytes(32)
+  const hex = key.toString('hex')
+  await topic(a, hex)
+
+  let announced = false
+  for (let attempts = 0; attempts < 20 && !announced; attempts++) {
+    for await (const reply of dhtB.lookup(key)) {
+      if (reply.peers.length) announced = true
+    }
+    if (!announced) await wait(15)
+  }
+  assert.equal(announced, true)
+  assert.deepEqual(a.rows, startup)
+  await topic(b, hex)
+  await b.observed('discovered')
+  await Promise.all([a.observed('connected'), b.observed('connected')])
+  heartbeat(a, 97)
+  heartbeat(a, 5)
+  heartbeat(b, 12)
+  await Promise.all([a.observed('heartbeat', 12), b.observed('heartbeat', 5)])
+  assert.deepEqual(b.rows.filter((row) => row.event === 'heartbeat').map((row) => row.generation), [97, 5])
+
+  const rotated = randomBytes(32).toString('hex')
+  await topic(a, rotated)
+  await topic(b, rotated)
+  heartbeat(b, 13)
+  await a.observed('heartbeat', 13)
+  assert.equal(a.rows.some((row) => row.event === 'disconnected'), false)
+  assert.equal(b.rows.some((row) => row.event === 'disconnected'), false)
+  a.command({ op: 'stop' })
+  b.command({ op: 'stop' })
+  assert.deepEqual(await Promise.all([a.done, b.done]), [0, 0])
+})
