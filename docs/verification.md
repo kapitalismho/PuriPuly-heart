@@ -14,6 +14,18 @@ Use synthetic content and disposable state. A separate settings file still share
 
 **Windows source GUI:** From the checkout, run `uv sync --locked --extra dev --extra build`, `pwsh -File scripts/ci/build-flet-dev-client.ps1`, then `uv run --locked python -m puripuly_heart.main run-gui`. The [development client](../scripts/ci/build-flet-dev-client.ps1) includes the project's Flutter controls; reuse it for Python-only changes and restart the host. Rebuild after [wheel](../extensions/puri_scroll/build_wheel.py) or Flutter changes. [Flutter CI](../.github/workflows/flutter-extension.yml) owns the SDK, wheel checks, and mounted tests. The packaged executable instead starts embedded Python.
 
+**Isolated Windows GUI from an agent:** Start the GUI as a child of a persistent Python cell, not as a named service waiting for a startup log. Keep the runner's own profile unchanged. In a copy of its environment, set `USERPROFILE` to a new temporary directory, `APPDATA` and `LOCALAPPDATA` to its `AppData\Roaming` and `AppData\Local`, and `FLET_APP_STORAGE_DATA`, `FLET_APP_STORAGE_CACHE` and `FLET_APP_STORAGE_TEMP` to separate directories inside it. Create those directories and prepare disposable settings there for the check.
+
+```python
+entry = [str(Path(".venv/Scripts/python.exe").resolve()), "-m", "puripuly_heart.main"]
+with (profile / "gui.log").open("wb") as log:
+    gui = subprocess.Popen([*entry, "--config", str(config), "run-gui"], env=env,
+                           stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+client = [*entry, "cli", "--config", str(config)]
+```
+
+The launch cell returns immediately; the child PID is **not** proof of readiness. Within a fixed startup deadline, check `gui.poll()` for early exit and run `[*client, "app", "status"]` with `env=env` and a subprocess timeout. Inspect `gui.log` on failure. Observe the Dashboard separately for a visible-window claim. To finish, run `[*client, "app", "stop"]` with the same environment and a timeout, then `gui.wait(timeout=15)` before removing the disposable state.
+
 ## Settings and application management
 
 To distinguish a failed save from a failed activation, apply a harmless change in an isolated instance using Settings or [`settings apply`](cli.md#settings-and-runtime-state). Read the terminal result, saved value and effective state. Stop that instance, start a different process on the same state and compare. A preference that survives restart may still point to a provider that could not start. [Account controls](cli.md#credentials-authorization-and-consent) let you inspect sign-in separately from provider readiness.
