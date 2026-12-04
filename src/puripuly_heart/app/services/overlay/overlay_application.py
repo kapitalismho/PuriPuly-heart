@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
@@ -21,6 +22,7 @@ from puripuly_heart.config.resolved import (
     OVERLAY_TARGET_STEAMVR,
     ResolvedOverlayConfig,
 )
+from puripuly_heart.core.audio.windows_process_table import list_windows_processes
 from puripuly_heart.core.clock import Clock
 from puripuly_heart.core.diagnostics import (
     current_diagnostic_operation,
@@ -168,6 +170,18 @@ OverlayRendererEventConsumer = Callable[
     Awaitable[None],
 ]
 OverlayTranslationEnabledProvider = Callable[[], bool]
+
+
+async def _steamvr_is_absent() -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        processes = await asyncio.to_thread(list_windows_processes)
+    except OSError, AttributeError:
+        return False
+    return bool(processes) and not any(
+        process.image_name.casefold() == "vrserver.exe" for process in processes
+    )
 
 
 @dataclass(slots=True)
@@ -769,7 +783,7 @@ class OverlayApplicationOwner:
         await self._drain_startup_recovery_task()
         return await self._transition_owner.begin_start(
             lambda: self._start_execution(
-                replace_starting=replace_starting, intent_generation=generation
+                initial=True, replace_starting=replace_starting, intent_generation=generation
             )
         )
 
@@ -815,6 +829,7 @@ class OverlayApplicationOwner:
     def _start_execution(
         self,
         *,
+        initial: bool = False,
         replace_starting: bool = False,
         replace_connected: bool = False,
         intent_generation: int | None = None,
@@ -829,14 +844,15 @@ class OverlayApplicationOwner:
                 else lambda: self.teardown(preserve_presenter_state=True)
             ),
             create_runtime=self.new_runtime,
-            resolve_target=self.effective_target_for_start,
+            resolve_target=self.target_for_state if initial else self.effective_target_for_start,
             on_starting=self._mark_starting,
-            run_start=self.run_start,
+            run_start=self._run_initial_start if initial else self.run_start,
             replace_starting=replace_starting,
             replace_connected=replace_connected,
             retire_previous=(
                 self._retire_fallback_runtime
-                if not mode_switch
+                if not initial
+                and not mode_switch
                 and replace_starting
                 and self._fallback_owner.active
                 and self._active_target == OVERLAY_TARGET_STEAMVR
@@ -954,6 +970,23 @@ class OverlayApplicationOwner:
         if self._state != "starting":
             self._transition_state("starting")
             self._notify_state()
+
+    async def _run_initial_start(self, runtime: OverlayRuntimeHandle) -> None:
+        self.clear_fallback()
+        if self._active_target == OVERLAY_TARGET_STEAMVR and self.output_provider() is not None:
+            absent = await _steamvr_is_absent()
+            state = self.state_provider()
+            if (
+                not self.runtime_is_current(runtime)
+                or runtime.is_closing
+                or self._ingress_stopped
+                or not state.overlay_intent_enabled
+            ):
+                return
+            if absent and self.should_fallback("steamvr_not_running"):
+                self._active_target = OVERLAY_TARGET_DESKTOP
+                self._activate_fallback("steamvr_not_running")
+        await self.run_start(runtime)
 
     async def run_start(self, runtime: OverlayRuntimeHandle | None = None) -> None:
         if runtime is None:
@@ -1323,14 +1356,7 @@ class OverlayApplicationOwner:
             return
         reason = self.normalize_failure_reason(failure_reason)
         if self.should_fallback(reason):
-            self.log_basic(
-                "[Overlay] Session fallback to desktop: "
-                f"policy={OVERLAY_STEAMVR_FALLBACK_POLICY} reason={reason}",
-                logging.INFO,
-            )
-            self._fallback_owner.activate(reason)
-            self._failure_reason = None
-            self.publish_fallback(True)
+            self._activate_fallback(reason)
             if not self._fallback_owner.schedule():
                 await self._complete_fallback_failure(reason)
             return
@@ -1342,6 +1368,16 @@ class OverlayApplicationOwner:
         self.on_start_failed(failure_reason)
         await self.teardown(preserve_presenter_state=True)
         await self.refresh_peer_dependencies()
+
+    def _activate_fallback(self, reason: str) -> None:
+        self.log_basic(
+            "[Overlay] Session fallback to desktop: "
+            f"policy={OVERLAY_STEAMVR_FALLBACK_POLICY} reason={reason}",
+            logging.INFO,
+        )
+        self._fallback_owner.activate(reason)
+        self._failure_reason = None
+        self.publish_fallback(True)
 
     async def _run_desktop_startup_recovery(
         self,
