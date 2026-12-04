@@ -1,3 +1,10 @@
+type
+  TAsrFileInformation = record
+    Attributes, CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh,
+      VolumeSerial, SizeHigh, SizeLow, LinkCount, IndexHigh, IndexLow: DWORD;
+  end;
+  TAsrReceiptOwnership = (AsrReceiptUnknown, AsrReceiptUnproven, AsrReceiptOwned, AsrReceiptForeign);
+
 var
   DownloadPage: TDownloadWizardPage;
   LocalSttPlanPrepared: Boolean;
@@ -12,6 +19,7 @@ var
 
 const
   LocalSttDiskSpaceMargin = 67108864;
+  AsrReceiptInput = 'PURIPULY_SETUP_ASR_RECEIPT_INPUT';
 
 #include LocalASRModelsInclude
 function AsrCreateFile(Name: String; Access, Sharing: DWORD; Security: NativeUInt;
@@ -25,6 +33,10 @@ function AsrCloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 function AsrGetFileAttributes(Name: String): DWORD;
   external 'GetFileAttributesW@kernel32.dll stdcall';
+function AsrGetFileInformation(Handle: THandle; var Info: TAsrFileInformation): Boolean;
+  external 'GetFileInformationByHandle@kernel32.dll stdcall';
+function AsrSetEnvironmentVariable(Name, Value: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
 function AsrPathIsPlain(Path: String): Boolean;
 var
@@ -41,6 +53,22 @@ begin
     Path := Parent;
   end;
   Result := True;
+end;
+
+function AsrFileIsPlain(Path: String): Boolean;
+var
+  Handle: THandle;
+  Info: TAsrFileInformation;
+begin
+  Result := False;
+  Handle := AsrCreateFile(Path, 0, 7, 0, 3, $00200000, 0);
+  if Handle = THandle(-1) then exit;
+  try
+    if not AsrGetFileInformation(Handle, Info) then exit;
+    Result := ((Info.Attributes and $410) = 0) and (Info.LinkCount = 1);
+  finally
+    AsrCloseHandle(Handle);
+  end;
 end;
 
 function AcquireAsrProvisioningLease(var Handle: THandle): Boolean;
@@ -172,7 +200,7 @@ begin
   end;
 end;
 
-function DownloadLocalSttFile(Url: String; BaseName: String; ExpectedSize: Int64; DisplayName: String): Boolean;
+function DownloadLocalSttFile(Url, BaseName, ExpectedSha256: String; ExpectedSize: Int64; DisplayName: String): Boolean;
 begin
   Result := False;
   if DownloadPage.AbortedByUser then begin
@@ -182,7 +210,7 @@ begin
   LocalSttCurrentFileExpectedBytes := ExpectedSize;
   LocalSttCurrentFileLabel := DisplayName;
   try
-    DownloadTemporaryFile(Url, BaseName, '', @DownloadLocalSttProgress);
+    DownloadTemporaryFile(Url, BaseName, ExpectedSha256, @DownloadLocalSttProgress);
   except
     if LocalSttProgressFailed then begin
       RaiseException(GetExceptionMessage);
@@ -204,29 +232,107 @@ end;
 
 function AsrInstalledIdentityMatches(BaseDir: String; ModelIndex: Integer): Boolean;
 var
+  ReceiptPath: String;
   ManifestText: AnsiString;
   Normalized: String;
 begin
   Result := False;
-  if not AsrPathIsPlain(BaseDir) then exit;
-  if not LoadStringFromFile(AddBackslash(BaseDir) + 'installed-manifest.json', ManifestText) then exit;
+  ReceiptPath := AddBackslash(BaseDir) + 'installed-manifest.json';
+  if not AsrPathIsPlain(ReceiptPath) or not AsrFileIsPlain(ReceiptPath) then exit;
+  if not LoadStringFromFile(ReceiptPath, ManifestText) then exit;
   Normalized := String(ManifestText);
   StringChangeEx(Normalized, #13#10, #10, True);
   Result := (Trim(Normalized) = Trim(AsrInstalledManifest(ModelIndex, 'huggingface'))) or
     (Trim(Normalized) = Trim(AsrInstalledManifest(ModelIndex, 'hf_mirror')));
 end;
 
-function ValidateAsrModelInstall(BaseDir: String; ModelIndex: Integer): Boolean;
+function InspectAsrReceiptOwnership(BaseDir: String; ModelIndex: Integer): TAsrReceiptOwnership;
+var
+  ReceiptPath: String;
+  PreviousInput: String;
+  Script: String;
+  ResultCode: Integer;
+begin
+  Result := AsrReceiptUnknown;
+  ReceiptPath := AddBackslash(BaseDir) + 'installed-manifest.json';
+  if AsrGetFileAttributes(ReceiptPath) = $FFFFFFFF then begin
+    if DLLGetLastError = 2 then Result := AsrReceiptUnproven;
+    exit;
+  end;
+  if not AsrPathIsPlain(ReceiptPath) or not AsrFileIsPlain(ReceiptPath) then exit;
+  if AsrInstalledIdentityMatches(BaseDir, ModelIndex) then begin
+    Result := AsrReceiptOwned;
+    exit;
+  end;
+  Script :=
+    '$ErrorActionPreference=''Stop'';' +
+    '$p,$expected=$env:' + AsrReceiptInput + ' -split [char]10,2;' +
+    '$json=[Windows.Data.Json.JsonValue,Windows.Data.Json,ContentType=WindowsRuntime];' +
+    '$status=[Windows.Data.Json.JsonError,Windows.Data.Json,ContentType=WindowsRuntime];' +
+    '$bytes=[IO.File]::ReadAllBytes($p);' +
+    'try {$text=[Text.UTF8Encoding]::new($false,$true).GetString($bytes)}' +
+    'catch [Text.DecoderFallbackException] {exit 23};' +
+    'if ($text.StartsWith([string][char]0xfeff,[StringComparison]::Ordinal)) {$text=$text.Substring(1)};' +
+    'try {$value=$json::Parse($text)} catch {' +
+    'if ($status::GetJsonStatus($_.Exception.InnerException.HResult) -eq ''InvalidJsonString'') {exit 23};throw};' +
+    'if ($value.ValueType -ne ''Object'') {exit 23};' +
+    '$found=$value.GetObject();$wanted=$json::Parse($expected).GetObject();$same=$true;' +
+    'foreach ($key in @(''model_id'',''engine'',''install_dirname'')) {' +
+    '$field=$found.GetNamedValue($key,$null);' +
+    'if (($null -eq $field) -or ($field.ValueType -ne ''String'')) {$same=$false;continue};' +
+    '$identity=$field.GetString();if ($identity.Length -eq 0) {$same=$false;continue};' +
+    'if (![string]::Equals($identity,$wanted.GetNamedString($key),[StringComparison]::Ordinal)) {exit 24}' +
+    '};if ($same) {exit 20};exit 23';
+  PreviousInput := GetEnv(AsrReceiptInput);
+  if not AsrSetEnvironmentVariable(AsrReceiptInput, ReceiptPath + #10 +
+    AsrInstalledManifest(ModelIndex, 'huggingface')) then exit;
+  try
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -Command "' + Script + '"', '',
+      SW_HIDE, ewWaitUntilTerminated, ResultCode) then exit;
+  finally
+    AsrSetEnvironmentVariable(AsrReceiptInput, PreviousInput);
+  end;
+  case ResultCode of
+    20: Result := AsrReceiptOwned;
+    23: Result := AsrReceiptUnproven;
+    24: Result := AsrReceiptForeign;
+  end;
+end;
+
+function ValidateAsrModelPayload(BaseDir: String; ModelIndex: Integer; VerifyHashes: Boolean): Boolean;
 var
   FileIndex: Integer;
+  RelativePath: String;
+  AssetPath: String;
+  Digest: String;
 begin
   Result := False;
-  if not AsrInstalledIdentityMatches(BaseDir, ModelIndex) then exit;
   for FileIndex := 0 to AsrFileCount(ModelIndex) - 1 do begin
-    if not ValidateLocalSttAsset(BaseDir, AsrFilePath(ModelIndex, FileIndex),
-      AsrFileSize(ModelIndex, FileIndex)) then exit;
+    RelativePath := AsrFilePath(ModelIndex, FileIndex);
+    if not ValidateLocalSttAsset(BaseDir, RelativePath, AsrFileSize(ModelIndex, FileIndex)) then exit;
+    if VerifyHashes then begin
+      AssetPath := AddBackslash(BaseDir) + RelativePath;
+      try
+        Digest := GetSHA256OfFile(AssetPath);
+      except
+        Log('Local STT asset hash could not be read: ' + AssetPath + ': ' + GetExceptionMessage);
+        exit;
+      end;
+      if CompareText(Digest, AsrFileSha256(ModelIndex, FileIndex)) <> 0 then begin
+        Log('Local STT asset hash mismatch: ' + AssetPath);
+        exit;
+      end;
+    end;
   end;
   Result := True;
+end;
+
+function ValidateAsrModelInstall(BaseDir: String; ModelIndex: Integer): Boolean;
+begin
+  Result := False;
+  if AsrInstalledIdentityMatches(BaseDir, ModelIndex) then
+    Result := ValidateAsrModelPayload(BaseDir, ModelIndex, False);
 end;
 
 function AsrOwnedEntries(BaseDir, Prefix: String; ModelIndex: Integer): Boolean;
@@ -234,34 +340,52 @@ var
   Entry: TFindRec;
   Relative: String;
   Expected: String;
+  IsDirectory: Boolean;
   Known: Boolean;
   FileIndex: Integer;
 begin
   Result := False;
   if not AsrPathIsPlain(BaseDir) then exit;
-  if FindFirst(AddBackslash(BaseDir) + '*', Entry) then begin
-    try
-      repeat
-        if (Entry.Name <> '.') and (Entry.Name <> '..') then begin
-          if (Entry.Attributes and $400) <> 0 then exit;
-          Relative := Prefix + Entry.Name;
-          Known := CompareText(Relative, 'installed-manifest.json') = 0;
-          for FileIndex := 0 to AsrFileCount(ModelIndex) - 1 do begin
-            Expected := AsrFilePath(ModelIndex, FileIndex);
-            if (Entry.Attributes and $10) <> 0 then begin
-              if CompareText(Copy(Expected, 1, Length(Relative) + 1), Relative + '\') = 0 then Known := True;
-            end else if CompareText(Relative, Expected) = 0 then Known := True;
-          end;
-          if not Known then exit;
-          if ((Entry.Attributes and $10) <> 0) and
-             not AsrOwnedEntries(AddBackslash(BaseDir) + Entry.Name, Relative + '\', ModelIndex) then exit;
+  if not FindFirst(AddBackslash(BaseDir) + '*', Entry) then exit;
+  try
+    repeat
+      if (Entry.Name <> '.') and (Entry.Name <> '..') then begin
+        if (Entry.Attributes and $400) <> 0 then exit;
+        Relative := Prefix + Entry.Name;
+        IsDirectory := (Entry.Attributes and $10) <> 0;
+        Known := not IsDirectory and (CompareText(Relative, 'installed-manifest.json') = 0);
+        for FileIndex := 0 to AsrFileCount(ModelIndex) - 1 do begin
+          Expected := AsrFilePath(ModelIndex, FileIndex);
+          if IsDirectory then begin
+            if CompareText(Copy(Expected, 1, Length(Relative) + 1), Relative + '\') = 0 then Known := True;
+          end else if CompareText(Relative, Expected) = 0 then Known := True;
         end;
-      until not FindNext(Entry);
-    finally
-      FindClose(Entry);
-    end;
+        if not Known then exit;
+        if IsDirectory then begin
+          if not AsrOwnedEntries(AddBackslash(BaseDir) + Entry.Name, Relative + '\', ModelIndex) then exit;
+        end else if not AsrFileIsPlain(AddBackslash(BaseDir) + Entry.Name) then exit;
+      end;
+    until not FindNext(Entry);
+  finally
+    FindClose(Entry);
   end;
   Result := True;
+end;
+
+function AsrCanReplaceInstall(BaseDir: String; ModelIndex: Integer): Boolean;
+begin
+  Result := False;
+  if not AsrOwnedEntries(BaseDir, '', ModelIndex) then begin
+    Log('Local STT model directory contains protected entries or could not be inspected: ' + BaseDir);
+    exit;
+  end;
+  case InspectAsrReceiptOwnership(BaseDir, ModelIndex) of
+    AsrReceiptOwned: Result := True;
+    AsrReceiptUnproven: Result := ValidateAsrModelPayload(BaseDir, ModelIndex, True);
+    AsrReceiptForeign: Log('Local STT receipt belongs to a different model: ' + BaseDir);
+    AsrReceiptUnknown: Log('Local STT receipt could not be verified: ' + BaseDir);
+  end;
+  if not Result then Log('Local STT model ownership could not be verified: ' + BaseDir);
 end;
 
 function RemoveAsrOwnedDirectory(Path: String; ModelIndex: Integer): Boolean;
@@ -275,31 +399,57 @@ begin
   Result := DelTree(Path, True, True, True);
 end;
 
+function NewAsrResiduePath(InstallDir: String): String;
+begin
+  Result := InstallDir + '.staging-' +
+    ExtractFileName(GenerateUniqueName(ExtractFileDir(InstallDir), ''));
+end;
+
+function DiscardAsrBackup(BackupDir, InstallDir: String; ModelIndex: Integer): Boolean;
+var
+  ResidueDir: String;
+begin
+  Result := False;
+  ResidueDir := NewAsrResiduePath(InstallDir);
+  if FileOrDirExists(ResidueDir) or not AsrPathIsPlain(ResidueDir) then exit;
+  if not RenameFile(BackupDir, ResidueDir) then exit;
+  Result := RemoveAsrOwnedDirectory(ResidueDir, ModelIndex);
+end;
+
 function PromoteLocalSttInstallTo(StagingDir, InstallDir: String; ModelIndex: Integer): Boolean;
 var
   BackupDir: String;
+  HasInstall: Boolean;
+  HasBackup: Boolean;
 begin
   Result := False;
   BackupDir := InstallDir + '.backup';
   if not AsrPathIsPlain(InstallDir) or not AsrPathIsPlain(BackupDir) then exit;
-  if DirExists(BackupDir) then begin
-    if not AsrInstalledIdentityMatches(BackupDir, ModelIndex) then exit;
-    if not DirExists(InstallDir) then begin
-      if not RenameFile(BackupDir, InstallDir) then exit;
-    end else if not RemoveAsrOwnedDirectory(BackupDir, ModelIndex) then exit;
+  if FileExists(InstallDir) or FileExists(BackupDir) then exit;
+  HasInstall := DirExists(InstallDir);
+  if HasInstall then
+    if not AsrCanReplaceInstall(InstallDir, ModelIndex) then exit;
+  HasBackup := DirExists(BackupDir);
+  if HasBackup then
+    if RemoveDir(BackupDir) then HasBackup := False;
+  if HasBackup then begin
+    if not AsrCanReplaceInstall(BackupDir, ModelIndex) then exit;
+    if HasInstall then
+      if not DiscardAsrBackup(BackupDir, InstallDir, ModelIndex) then exit;
   end;
-  if DirExists(InstallDir) then begin
-    if not AsrInstalledIdentityMatches(InstallDir, ModelIndex) or
-       not AsrOwnedEntries(InstallDir, '', ModelIndex) then exit;
+  if HasInstall then begin
     if not RenameFile(InstallDir, BackupDir) then exit;
+    HasBackup := True;
   end;
   Result := RenameFile(StagingDir, InstallDir);
+  if not Result then Log('Local STT model promotion failed: ' + InstallDir);
+  if not HasBackup then exit;
   if Result then begin
-    if not RemoveAsrOwnedDirectory(BackupDir, ModelIndex) then begin
+    if not DiscardAsrBackup(BackupDir, InstallDir, ModelIndex) then begin
       Log('Local STT model promoted; backup deletion remains pending.');
       Result := False;
     end;
-  end else if DirExists(BackupDir) then begin
+  end else begin
     if not RenameFile(BackupDir, InstallDir) then
       Log('Local STT promotion failed; previous model remains in backup.');
   end;
@@ -314,8 +464,7 @@ var
 begin
   Result := False;
   SourceFailed := False;
-  StagingDir := GetAsrModelInstallDir(ModelIndex) + '.staging-' +
-    ExtractFileName(GenerateUniqueName(ExtractFileDir(GetAsrModelInstallDir(ModelIndex)), ''));
+  StagingDir := NewAsrResiduePath(GetAsrModelInstallDir(ModelIndex));
   if DirExists(StagingDir) or FileExists(StagingDir) or not AsrPathIsPlain(StagingDir) then exit;
   try
     if not ForceDirectories(StagingDir) then exit;
@@ -325,7 +474,7 @@ begin
       else
         Url := AsrPrimaryUrl(ModelIndex, FileIndex);
       TemporaryName := 'asr-' + IntToStr(ModelIndex) + '-' + IntToStr(FileIndex) + '.download';
-      if not DownloadLocalSttFile(Url, TemporaryName,
+      if not DownloadLocalSttFile(Url, TemporaryName, AsrFileSha256(ModelIndex, FileIndex),
         AsrFileSize(ModelIndex, FileIndex), AsrModelId(ModelIndex)) then begin
         SourceFailed := not DownloadPage.AbortedByUser;
         exit;
@@ -518,6 +667,7 @@ begin
     exit;
   end;
   try
+    LocalSttPlanPrepared := False;
     if not CheckLocalSttDiskSpace(Result) then exit;
     if not RunRequiredCpuLocalSttModelInstalls() then
       Result := CustomMessage('LocalSttDownloadFailed');

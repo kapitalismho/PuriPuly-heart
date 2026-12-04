@@ -2134,19 +2134,25 @@ def test_on_peer_stt_selected_updates_provider_and_pipeline_flags(
 
 
 @pytest.mark.parametrize(
-    "provider",
-    (
-        STTProviderName.LOCAL_FUN_ASR_MLT_NANO,
-        STTProviderName.LOCAL_GRANITE,
-        STTProviderName.LOCAL_GIGAAM,
-    ),
+    ("provider", "language", "supported"),
+    [
+        (STTProviderName.LOCAL_FUN_ASR_MLT_NANO, "en", True),
+        (STTProviderName.LOCAL_GRANITE, "en", True),
+        (STTProviderName.LOCAL_GIGAAM, "ru", True),
+        (STTProviderName.LOCAL_GIGAAM, "en", True),
+        (STTProviderName.LOCAL_GIGAAM, "ja", False),
+    ],
 )
 @pytest.mark.parametrize("peer", (False, True))
 def test_local_stt_menu_choice_changes_only_the_selected_channel(
-    monkeypatch: pytest.MonkeyPatch, settings_events, provider: STTProviderName, peer: bool
+    monkeypatch: pytest.MonkeyPatch,
+    settings_events,
+    provider: STTProviderName,
+    language: str,
+    supported: bool,
+    peer: bool,
 ) -> None:
     settings = AppSettingsVNext()
-    language = "ru" if provider == STTProviderName.LOCAL_GIGAAM else "en"
     settings = replace(
         settings,
         intent=replace(
@@ -2169,6 +2175,8 @@ def test_local_stt_menu_choice_changes_only_the_selected_channel(
     ):
         monkeypatch.setattr(control, "update", lambda: None)
     captured: dict[str, object] = {}
+    warnings: list[str] = []
+    view.show_snackbar = lambda message, _color: warnings.append(message)
 
     class DummyModal:
         def __init__(self, _page, _title, options, on_select, **_kwargs):
@@ -2188,6 +2196,7 @@ def test_local_stt_menu_choice_changes_only_the_selected_channel(
     option = next(option for option in captured["options"] if option.value == provider.value)
     assert option.disabled is False
     captured["select"](option.value)
+    assert warnings == ([] if supported else [t("local_stt.language_unsupported")])
 
     pending = view.build_provider_apply_settings()
     assert pending is not None

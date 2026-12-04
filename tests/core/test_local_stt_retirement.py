@@ -25,14 +25,18 @@ from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
     LocalSTTRuntimeInstallError,
     ensure_local_stt_installed,
 )
+from puripuly_heart.core.local_asr.local_stt_transfer_scratch import TransferScratch
 from puripuly_heart.core.local_asr.retired_cpu_assets import cleanup_retired_cpu_asr_assets
 
 OLD_QWEN = "qwen3-asr-0.6b-int8-sherpa"
 OLD_PARAKEET = "parakeet-tdt-0.6b-v3-int8-sherpa"
 OLD_ORUKEET = "orukeet-q8-0-transcribe-cpu"
+OLD_GIGAAM = "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu"
 
 
 def _payload_relative_path(model_id: str) -> str:
+    if model_id == OLD_GIGAAM:
+        return "gigaam-v3-e2e-ctc-Q8_0.gguf"
     return "transcribe-cpp/orukeet-Q8_0.gguf" if model_id == OLD_ORUKEET else "decoder.int8.onnx"
 
 
@@ -44,7 +48,9 @@ def _seed(root: Path, model_id: str, suffix: str = "") -> Path:
             {
                 "manifest_version": 1,
                 "model_id": model_id,
-                "engine": "transcribe.cpp-cpu" if model_id == OLD_ORUKEET else "sherpa-onnx",
+                "engine": (
+                    "transcribe.cpp-cpu" if model_id in (OLD_ORUKEET, OLD_GIGAAM) else "sherpa-onnx"
+                ),
                 "install_dirname": model_id,
                 "selected_source": "huggingface",
                 "selected_revision": "prior-install",
@@ -58,12 +64,31 @@ def _seed(root: Path, model_id: str, suffix: str = "") -> Path:
     return directory
 
 
+def test_retirement_reclaims_only_verified_transfer_for_retired_identity(tmp_path: Path) -> None:
+    retired = TransferScratch.allocate(
+        tmp_path / f"{OLD_GIGAAM}.staging-{uuid4().hex}", Path("retired.gguf")
+    )
+    (retired.payload / "retired.gguf.partial").write_bytes(b"interrupted")
+    current = TransferScratch.allocate(
+        tmp_path / f"{LOCAL_QWEN_GPU_MODEL_ID}.staging-{uuid4().hex}", Path("qwen.gguf")
+    )
+    keep = current.payload / "qwen.gguf.partial"
+    keep.write_bytes(b"current")
+
+    result = cleanup_retired_cpu_asr_assets(model_root=tmp_path)
+
+    assert result.removed_count == 1 and result.pending_count == 0
+    assert not retired.directory.exists() and not retired.lease.exists()
+    assert keep.read_bytes() == b"current"
+
+
 def test_removes_recognized_main_backup_staging_deleting_without_restore(tmp_path) -> None:
     directories = [
         _seed(tmp_path, model_id, suffix)
-        for model_id in (OLD_QWEN, OLD_PARAKEET, OLD_ORUKEET)
+        for model_id in (OLD_QWEN, OLD_PARAKEET, OLD_ORUKEET, OLD_GIGAAM)
         for suffix in ("", ".backup", f".staging-{uuid4().hex}", f".deleting-{uuid4().hex}")
     ]
+    directories.append(_seed(tmp_path, OLD_GIGAAM, ".staging-is-A1B2C3D4E5"))
     protected = {}
     for name in (
         PARAKEET_JAPANESE_MODEL_ID,
@@ -82,7 +107,7 @@ def test_removes_recognized_main_backup_staging_deleting_without_restore(tmp_pat
     backup_only_root = tmp_path / "backup-only"
     _seed(backup_only_root, OLD_QWEN, ".backup")
     result = cleanup_retired_cpu_asr_assets(model_root=tmp_path)
-    assert result.removed_count == 12
+    assert result.removed_count == len(directories)
     assert result.pending_count == 0
     assert result.error_codes == ()
     assert all(not directory.exists() for directory in directories)
@@ -92,7 +117,7 @@ def test_removes_recognized_main_backup_staging_deleting_without_restore(tmp_pat
     assert not (backup_only_root / OLD_QWEN).exists()
 
 
-@pytest.mark.parametrize("model_id", [OLD_QWEN, OLD_ORUKEET])
+@pytest.mark.parametrize("model_id", [OLD_QWEN, OLD_ORUKEET, OLD_GIGAAM])
 def test_unknown_files_and_unrecognized_directories_are_protected(tmp_path, model_id) -> None:
     unknown_neighbor = _seed(tmp_path, model_id)
     (unknown_neighbor / "user-recording.wav").write_bytes(b"private")
@@ -198,6 +223,23 @@ def test_symbolic_links_never_follow_or_remove_targets(tmp_path, position, model
     assert sentinel.read_bytes() == b"preserve"
 
 
+def test_retirement_keeps_multiply_linked_payload_but_removes_owned_copy(tmp_path: Path) -> None:
+    model = _seed(tmp_path, OLD_GIGAAM)
+    owned_backup = _seed(tmp_path, OLD_GIGAAM, ".backup")
+    weight = model / _payload_relative_path(OLD_GIGAAM)
+    other = tmp_path / "linked-model.gguf"
+    os.link(weight, other)
+    assert weight.stat().st_nlink > 1
+
+    result = cleanup_retired_cpu_asr_assets(model_root=tmp_path)
+
+    assert result.removed_count == 1 and result.pending_count == 1
+    assert result.error_codes == ("protected_hardlink",)
+    assert not owned_backup.exists()
+    assert weight.samefile(other)
+    assert other.read_bytes() == b"synthetic-retired-payload"
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows junction semantics")
 def test_windows_junction_is_protected_without_following_target(tmp_path) -> None:
     root = tmp_path / "models"
@@ -217,7 +259,7 @@ def test_windows_junction_is_protected_without_following_target(tmp_path) -> Non
         link.rmdir()
 
 
-@pytest.mark.parametrize("model_id", [OLD_QWEN, OLD_ORUKEET])
+@pytest.mark.parametrize("model_id", [OLD_QWEN, OLD_ORUKEET, OLD_GIGAAM])
 def test_payload_only_staging_requires_actual_matching_bytes(
     tmp_path, monkeypatch, model_id
 ) -> None:
@@ -270,7 +312,12 @@ def test_exact_old_setup_source_staging_is_cleaned_but_unknown_contents_survive(
 
 @pytest.mark.parametrize(
     ("model_id", "source"),
-    [(OLD_QWEN, "hf_mirror"), (OLD_PARAKEET, "modelscope"), (OLD_QWEN, "user-notes")],
+    [
+        (OLD_QWEN, "hf_mirror"),
+        (OLD_PARAKEET, "modelscope"),
+        (OLD_QWEN, "user-notes"),
+        (OLD_GIGAAM, "is-user-notes"),
+    ],
 )
 def test_never_produced_old_setup_source_names_remain_unrecognized(tmp_path, model_id, source):
     candidate = _seed(tmp_path, model_id, f".staging-{source}")
@@ -312,7 +359,7 @@ def test_orukeet_identity_requires_native_cpu_engine(tmp_path) -> None:
     assert (directory / _payload_relative_path(OLD_ORUKEET)).exists()
 
 
-@pytest.mark.parametrize("retired_model_id", [OLD_ORUKEET, OLD_QWEN, OLD_PARAKEET])
+@pytest.mark.parametrize("retired_model_id", [OLD_ORUKEET, OLD_QWEN, OLD_PARAKEET, OLD_GIGAAM])
 @pytest.mark.parametrize("identity_source", ["model_id", "manifest"])
 async def test_retired_models_cannot_be_reinstalled_from_supplied_sources(
     tmp_path, retired_model_id, identity_source

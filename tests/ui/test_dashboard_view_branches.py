@@ -2059,7 +2059,7 @@ def test_dashboard_peer_and_overlay_button_labels_render_from_i18n(
     (
         "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu",
         "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
-        "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu",
+        "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
     ),
 )
 def test_dashboard_local_stt_notice_can_change_and_clear_without_touching_display(

@@ -49,12 +49,12 @@ from puripuly_heart.core.local_asr.local_stt_catalog import (
 )
 from puripuly_heart.core.local_asr.local_stt_download_port import HuggingFaceDownloadPort
 from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
-    LocalSTTProvisioningLease,
     LocalSTTRuntimeInstallCancelled,
     LocalSTTRuntimeInstallError,
     RuntimeLocalSTTStatusUpdate,
     StatusCallback,
     cleanup_local_stt_install_residue,
+    delete_local_stt_install,
     ensure_local_stt_installed,
 )
 from puripuly_heart.core.messages import ErrorDiagnostics
@@ -62,7 +62,6 @@ from puripuly_heart.core.model_asset_diagnostics import (
     model_asset_failure_code,
     model_asset_failure_diagnostics,
 )
-from puripuly_heart.core.model_install_removal import remove_model_install_dir
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.runtime.local_stt_download import LocalSTTDownloadRuntime
 
@@ -331,20 +330,11 @@ class LocalASRProvisioningOwner:
                 "Another model task is active", failure_code="task_busy"
             )
         manifest = self._manifest_for(backend, model_id)
-        root = (self._model_root or default_local_stt_model_root()).resolve()
+        root = self._model_root or default_local_stt_model_root()
 
-        def remove_install() -> None:
-            lease = LocalSTTProvisioningLease.acquire(model_root=root, wait=False)
-            if lease is None:
-                raise LocalSTTRuntimeInstallError(
-                    "Another model task is active", failure_code="task_busy"
-                )
-            try:
-                remove_model_install_dir(root / manifest.install_dirname)
-            finally:
-                lease.close()
-
-        await run_owned_thread_call(remove_install)
+        await run_owned_thread_call(
+            lambda: delete_local_stt_install(model_root=root, manifest=manifest)
+        )
         if backend == "gpu":
             return await self.inspect_gpu(explicit_intent=True)
         return await self.inspect_cpu((model_id,))
@@ -785,7 +775,7 @@ class LocalASRProvisioningOwner:
                 removed = await asyncio.to_thread(
                     self._residue_cleaner,
                     model_root=self._model_root,
-                    install_dirnames=tuple(manifest.install_dirname for manifest in manifests),
+                    manifests=manifests,
                     wait_for_lease=wait_for_lease,
                     cancel_event=cancel_event,
                 )

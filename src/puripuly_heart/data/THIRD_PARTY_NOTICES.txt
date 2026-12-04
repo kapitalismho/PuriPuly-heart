@@ -187,8 +187,9 @@ Windows releases contain the pinned llama.cpp server runtime required for manage
 ----
 
 transcribe.cpp CPU and Vulkan ASR runtime
-Source: https://github.com/handy-computer/transcribe.cpp/tree/af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982
-Rust bindings and native source version: 0.5.2
+Source: https://github.com/handy-computer/transcribe.cpp/tree/009bcf1ce218f8fd5be88ee255ce456bce246610
+The Rust bindings report version 0.5.2. The worker uses the post-release
+source revision above with PuriPuly's Fun-ASR language overlay, not tag v0.5.2.
 License: MIT
 
 The authenticated native ASR worker bundles matching transcribe.cpp and ggml
@@ -197,7 +198,7 @@ resident Model. Model weights are downloaded separately and retain the model
 licenses below, independently of the runtime's MIT license.
 
 The upstream transcribe.cpp, ggml, miniz and embedded Silero source licenses
-are packaged under puripuly_heart/data/licenses/ as TRANSCRIBE-CPP-0.5.2-LICENSE.txt,
+are packaged under puripuly_heart/data/licenses/ as TRANSCRIBE-CPP-LICENSE.txt,
 TRANSCRIBE-CPP-GGML-LICENSE.txt, TRANSCRIBE-CPP-MINIZ-LICENSE.txt and
 TRANSCRIBE-CPP-SILERO-VAD-LICENSE.txt. The engine's Silero source is separate
 from the application's Silero VAD ONNX model.
@@ -311,24 +312,20 @@ from the converter.
 
 ----
 
-GigaAM-v3 e2e-CTC Q8_0 local CPU model asset (Russian only)
-Original model and author: https://huggingface.co/ai-sage/GigaAM-v3 ; GigaChat Team
-Pinned source checkpoint: cec030b4c4f35d928e4a9044a3bdb29ebd499fac
-Pinned export repository: https://huggingface.co/handy-computer/gigaam-v3-e2e-ctc-gguf/tree/59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b
-Selected export: gigaam-v3-e2e-ctc-Q8_0.gguf
-Size: 272,151,136 bytes
-SHA-256: 9ccce4750dc813a493d96ca15ee251712bedec15ac9a02fa3d2bd732f08ae5eb
+GigaAM-v4 e2e-RNN-T Q8_0 local CPU model asset (Russian and English)
+Original model: https://huggingface.co/ai-sage/GigaAM-v4/tree/180301a192bb45bc2b2ca122e0d4aab24ffe7a96
+Pinned export repository: https://huggingface.co/handy-computer/gigaam-v4-e2e-rnnt-gguf/tree/442d9ac7b0e71f6db48ad8021600a51bf48509c8
+Selected export: gigaam-v4-e2e-rnnt-Q8_0.gguf
+Size: 255,076,352 bytes
+SHA-256: debd6179b9948beba5c60c0944285e577f732610dd50dee1233884e4b46e3e29
 License: MIT
-Copyright (c) 2024 GigaChat Team
-License source: https://huggingface.co/handy-computer/gigaam-v3-e2e-ctc-gguf/blob/59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b/LICENSE
-Attribution notice: https://huggingface.co/handy-computer/gigaam-v3-e2e-ctc-gguf/blob/59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b/NOTICE
-Packaged texts: puripuly_heart/data/licenses/GIGAAM-V3-LICENSE.txt and GIGAAM-V3-NOTICE.txt
+Copyright (c) 2026 Giga
+License source: https://huggingface.co/ai-sage/GigaAM-v4/blob/180301a192bb45bc2b2ca122e0d4aab24ffe7a96/LICENSE
+Packaged text: puripuly_heart/data/licenses/GIGAAM-V4-LICENSE.txt
 
-Modifications: handy-computer converted the pinned ai-sage/GigaAM-v3 checkpoint
-to GGUF for transcribe.cpp, renaming and re-laying-out tensors. Q8_0 stores
-weights at reduced numeric precision; the weights were not retrained or
-fine-tuned. PuriPuly downloads the selected e2e-CTC export unchanged and uses
-the existing transcribe.cpp runtime pin recorded above.
+Modifications: handy-computer converted the source model to GGUF and quantized
+the weights to Q8_0. PuriPuly downloads that export unchanged and uses it for
+offline transcription.
 
 Both Q8_0 assets use weight quantization, not all-INT8 execution. Both have
 byte-identical alternate downloads through hf-mirror.com using their pinned
