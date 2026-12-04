@@ -16,6 +16,7 @@ export function applyBrokerMigrations(
   options: {
     through?: string;
     after?: string;
+    skip?: readonly string[];
   } = {},
 ): void {
   const startIndex = options.after
@@ -34,6 +35,7 @@ export function applyBrokerMigrations(
   }
 
   for (const fileName of BROKER_MIGRATION_FILENAMES.slice(startIndex, endIndex)) {
+    if (options.skip?.includes(fileName)) continue;
     db.exec(readBrokerMigrationSql(fileName));
   }
 }

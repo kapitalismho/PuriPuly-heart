@@ -16,7 +16,10 @@ from puripuly_heart.app.services.managed.managed_operation import (
     new_managed_operation_resume_token,
 )
 from puripuly_heart.core import managed_credential
-from puripuly_heart.core.managed_identity import ensure_managed_identity_bundle
+from puripuly_heart.core.managed_identity import (
+    ensure_managed_identity_bundle,
+    load_existing_managed_identity_bundle,
+)
 from puripuly_heart.core.openrouter.managed_openrouter_release import (
     ManagedOpenRouterReleaseBehavior,
     ManagedOpenRouterReleaseError,
@@ -30,6 +33,8 @@ from tests.core.test_managed_openrouter_release import (
 
 
 class OperationFakeClient:
+    base_url = "https://broker.invalid"
+
     def __init__(
         self,
         *,
@@ -213,19 +218,27 @@ async def test_prepare_clears_unknown_operation_and_starts_fresh_oauth() -> None
     service, settings, secrets, _client, _harness = _make_discord_service(
         client=client, harness=harness
     )
-    stale_id, _token = _seed_operation(service, secrets)
+    stale_id, stale_token = _seed_operation(service, secrets)
+    bundle = load_existing_managed_identity_bundle(service.managed_state, secrets)
+    assert bundle is not None
 
     result = await service.prepare_for_translation()
 
     assert result.behavior == ManagedOpenRouterReleaseBehavior.STOP
-    names = [name for name, _payload in client.calls]
-    assert names[0] == "operation_status"
-    assert "discord_start" in names
-    assert "discord_issue" in names
-    issue_calls = [payload for name, payload in client.calls if name == "discord_issue"]
-    assert len(issue_calls) == 1
-    assert issue_calls[0]["operation_id"] != stale_id
+    assert result.diagnostics.code == terminal_error.code
+    assert [name for name, _payload in client.calls] == [
+        "operation_status",
+        "discord_start",
+        "discord_issue",
+    ]
+    stale, start, issue = (payload for _name, payload in client.calls)
+    assert stale.operation_id == stale_id
+    assert stale.resume_token == stale_token
+    assert issue["operation_id"] != stale_id
+    assert issue["installation_id"] == start["installation_id"] == bundle.installation_id
+    assert issue["device_public_key"] == start["device_public_key"] == bundle.device_public_key
     assert settings.managed_identity.pending_managed_operation_id is None
+    assert load_existing_managed_identity_bundle(service.managed_state, secrets) == bundle
 
 
 @pytest.mark.asyncio
@@ -256,11 +269,15 @@ async def test_discord_issue_transport_error_preserves_operation_for_resume() ->
     )
     operation_id = settings.managed_identity.pending_managed_operation_id
     assert operation_id is not None
-    assert secrets.get(MANAGED_OPERATION_RESUME_TOKEN_SECRET) is not None
-    issue_calls = [payload for name, payload in client.calls if name == "discord_issue"]
-    assert len(issue_calls) == 1
-    assert issue_calls[0]["operation_id"] == operation_id
-    assert "resume_token" in issue_calls[0]
+    resume_token = secrets.get(MANAGED_OPERATION_RESUME_TOKEN_SECRET)
+    assert resume_token is not None
+    assert [name for name, _payload in client.calls] == ["discord_start", "discord_issue"]
+    start, issue = (payload for _name, payload in client.calls)
+    assert issue["operation_id"] == operation_id
+    assert issue["resume_token"] == resume_token
+    pending_installation_id = settings.managed_identity.pending_managed_operation_installation_id
+    assert issue["installation_id"] == start["installation_id"] == pending_installation_id
+    assert issue["device_public_key"] == start["device_public_key"]
 
 
 @pytest.mark.asyncio

@@ -29,28 +29,17 @@ function seedDiscordReservation(
   seeded: Awaited<ReturnType<typeof seedRecoverableOperation>>,
   input: { status: 'pending_release' | 'revoked'; issueStatus: string; credentialRef: string | null },
 ) {
-  env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, created_at, last_seen_at) VALUES (?, ?, '1.0.0', ?, ?)`)
-    .run(seeded.installationId, seeded.operation.device_public_key, now.toISOString(), now.toISOString());
   env.__db.prepare(`INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at) VALUES (?, ?, 'issuing', ?, ?)`)
     .run(seeded.subjectRef, seeded.installationId, now.toISOString(), now.toISOString());
   env.__db.prepare(`INSERT INTO openrouter_entitlements (installation_id, status, budget_usd, managed_credential_ref, discord_user_ref, discord_issue_status, discord_issue_reserved_at) VALUES (?, ?, 0.07, ?, ?, ?, ?)`)
     .run(seeded.installationId, input.status, input.credentialRef, seeded.subjectRef, input.issueStatus, now.toISOString());
 }
 
-async function seedDispatchedOperation(env: TestBrokerEnv, source: 'discord' | 'qq') {
-  const seeded = await seedRecoverableOperation(env, source, now);
-  if (source === 'discord') {
-    env.__db.prepare('INSERT INTO installations (installation_id, device_public_key, app_version) VALUES (?, ?, ?)')
-      .run(seeded.installationId, seeded.operation.device_public_key, '1.0.0');
-  }
-  return seeded;
-}
-
 describe.each(['discord', 'qq'] as const)('%s outstanding create responsibility', (source) => {
   it.each([false, true])('retains a held real create before a later ACK, provider visibility=%s', async (visibleBeforeResponse) => {
     vi.useFakeTimers(); vi.setSystemTime(now);
     const env = createTestBrokerEnv(); const provider = controlledProvider(); vi.stubGlobal('fetch', provider.fetchImpl);
-    const seeded = await seedDispatchedOperation(env, source);
+    const seeded = await seedRecoverableOperation(env, source, now);
     const gate = provider.gateCreate(visibleBeforeResponse);
     const delayed = workerPost(env, RESUME_PATH, seeded.authority);
     await gate.entered;
@@ -104,7 +93,7 @@ describe.each(['discord', 'qq'] as const)('%s outstanding create responsibility'
       return provider.fetchImpl(input, init);
     };
     vi.stubGlobal('fetch', fetchImpl);
-    const seeded = await seedDispatchedOperation(env, source);
+    const seeded = await seedRecoverableOperation(env, source, now);
     expect(await (await workerPost(env, RESUME_PATH, seeded.authority)).json()).not.toHaveProperty('openrouter_api_key');
     vi.setSystemTime(sixMinutesLater);
     await sweepStaleManagedOperations(env, sixMinutesLater);
@@ -129,7 +118,7 @@ describe.each(['discord', 'qq'] as const)('%s outstanding create responsibility'
       if (init?.method === 'POST' && new URL(String(input)).pathname === '/api/v1/keys') throw new Error('controlled lost response');
       return provider.fetchImpl(input, init);
     }) satisfies typeof fetch);
-    const seeded = await seedDispatchedOperation(env, source);
+    const seeded = await seedRecoverableOperation(env, source, now);
     await workerPost(env, RESUME_PATH, seeded.authority);
     for (const minutes of [6, 62, 90]) {
       const later = new Date(now.getTime() + minutes * 60_000); vi.setSystemTime(later);
