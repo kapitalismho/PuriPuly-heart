@@ -9,7 +9,7 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from puripuly_heart.app.language_selection import LanguageSelectionChange
@@ -88,6 +88,10 @@ from puripuly_heart.core.orchestrator.self_translation_channel import TextSubmis
 from puripuly_heart.core.runtime.github_star_prompt import GithubStarPromptRuntime
 from puripuly_heart.core.runtime.oauth import OAuthRuntime
 from puripuly_heart.core.updater import check_for_update
+
+if TYPE_CHECKING:
+    from puripuly_heart.app.services.application_control import ApplicationControlOwner
+
 
 UI_APPLICATION_USER_INTENT_METHODS = frozenset(
     {
@@ -250,15 +254,9 @@ def _guard_application_intent(method: Callable[..., Any]) -> Callable[..., Any]:
                     )
             if toggle_intent is not None:
                 return await control.run_runtime_toggle(toggle_intent, apply)
-            if (
-                method.__name__ not in _ORDERED_INTENTS
-                or control is None
-                or control.lock_owned_by_current_task()
-            ):
+            if control is None or method.__name__ not in _ORDERED_INTENTS:
                 return await apply()
-            async with control._resource_lock:
-                async with control._lock:
-                    return await apply()
+            return await control.run_ordered_ui_mutation(apply)
 
         @functools.wraps(method)
         async def invoke_async(self, *args: Any, **kwargs: Any) -> Any:
@@ -351,7 +349,7 @@ class UiApplicationBoundary:
             *compose_application_runtime_shutdown_callbacks(runtime_shutdown),
         )
         self._application_lifecycle: ApplicationShutdownCoordinator | None = None
-        self._control: ApplicationControl | None = None
+        self._control: ApplicationControlOwner | None = None
         self._agent_chat: AgentChatPort | None = None
         self._presentation_close: Callable[[], Awaitable[None]] | None = None
 
@@ -400,7 +398,7 @@ class UiApplicationBoundary:
             raise RuntimeError("application control is not composed")
         return self._control
 
-    def attach_control(self, control: ApplicationControl) -> None:
+    def attach_control(self, control: ApplicationControlOwner) -> None:
         self._control = control
 
     def agent_chat(self) -> AgentChatPort | None:

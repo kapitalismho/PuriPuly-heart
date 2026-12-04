@@ -763,9 +763,15 @@ class ApplicationControlOwner:
     _runtime_toggle_changed: asyncio.Event = field(default_factory=asyncio.Event)
     _preempting_runtime_stops: set[asyncio.Task] = field(default_factory=set)
 
-    def lock_owned_by_current_task(self) -> bool:
+    def _lock_owned_by_current_task(self) -> bool:
         task = asyncio.current_task()
         return self._lock_owner is task or task in self._preempting_runtime_stops
+
+    async def run_ordered_ui_mutation[T](self, apply: Callable[[], Awaitable[T]]) -> T:
+        if self._lock_owned_by_current_task():
+            return await apply()
+        async with self._resource_lock, self._lock:
+            return await apply()
 
     def admit_runtime_toggle(self, resource: str, enabled: bool) -> _RuntimeToggleIntent:
         self._runtime_toggle_sequence += 1
@@ -788,7 +794,7 @@ class ApplicationControlOwner:
 
     @asynccontextmanager
     async def runtime_toggle_lock(self, intent: _RuntimeToggleIntent):
-        if self.lock_owned_by_current_task():
+        if self._lock_owned_by_current_task():
             yield
             return
         task = asyncio.current_task()
