@@ -1,5 +1,5 @@
 CREATE TABLE installation_key_rotations (
-  installation_id TEXT PRIMARY KEY NOT NULL REFERENCES installations(installation_id) ON DELETE RESTRICT,
+  installation_id TEXT PRIMARY KEY NOT NULL REFERENCES installations(installation_id) ON DELETE CASCADE,
   old_public_key TEXT NOT NULL UNIQUE CHECK (length(old_public_key) = 43),
   new_public_key TEXT NOT NULL UNIQUE CHECK (length(new_public_key) = 1760 AND substr(new_public_key, 1, 10) = 'ml-dsa-44:'),
   operation_id TEXT NOT NULL UNIQUE CHECK (length(operation_id) = 43),
@@ -37,7 +37,14 @@ CREATE TABLE installation_issue_finalizations (
   installation_id TEXT PRIMARY KEY NOT NULL REFERENCES installations(installation_id) ON DELETE CASCADE,
   device_public_key TEXT NOT NULL,
   claim_id TEXT NOT NULL,
-  expires_at TEXT NOT NULL
+  expires_at TEXT NOT NULL,
+  managed_credential_ref TEXT UNIQUE,
+  discord_user_ref TEXT,
+  operation_id TEXT,
+  attempt_index INTEGER,
+  cleanup_token TEXT
 ) STRICT;
 
 CREATE INDEX idx_installation_issue_finalizations_expiry ON installation_issue_finalizations(expires_at);
+
+ALTER TABLE openrouter_entitlements ADD COLUMN discord_legacy_quarantined_at TEXT;

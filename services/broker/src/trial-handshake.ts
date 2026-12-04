@@ -21,7 +21,7 @@ import {
   resolveClientIp,
   resolveRequestNetworkIdentitySecrets,
 } from './abuse-controls';
-import { errorResponse as publicErrorResponse, installationUpgradeRequired } from './broker-error';
+import { discordLegacyCleanupRequired, errorResponse as publicErrorResponse, installationUpgradeRequired } from './broker-error';
 import {
   normalizeManagedState,
   normalizeTrialStatusResponse,
@@ -705,6 +705,10 @@ export async function handleTrialChallengeVerify(
           AND status = ?
           AND changes() = 1
           AND (managed_credential_ref IS NULL OR managed_credential_ref NOT GLOB '__issue_lock__:*')
+          AND NOT EXISTS (
+            SELECT 1 FROM installation_issue_finalizations
+             WHERE installation_id = openrouter_entitlements.installation_id AND managed_credential_ref IS NOT NULL
+          )
           AND (
             discord_issue_status IS NULL
             OR discord_issue_status NOT IN ('issuing', 'delivery_pending', 'cleanup_required')
@@ -977,6 +981,7 @@ function releaseNotAllowedResponse(
   c: Context<BrokerEnv>,
   entitlement: OpenRouterEntitlementRecord,
 ): Response {
+  if (entitlement.discord_legacy_quarantined_at) return discordLegacyCleanupRequired(c, entitlement);
   return publicErrorResponse(c, 409, {
     code: 'trial_not_eligible',
     class: 'terminal',
@@ -1203,6 +1208,10 @@ async function clearPendingReleaseSessionTokenState(
           AND release_token_hash IS ?
           AND release_token_expires_at IS ?
           AND managed_credential_ref IS ?
+          AND NOT EXISTS (
+            SELECT 1 FROM installation_issue_finalizations
+             WHERE installation_id = openrouter_entitlements.installation_id AND managed_credential_ref IS NOT NULL
+          )
           AND EXISTS (
             SELECT 1 FROM installations
              WHERE installation_id = openrouter_entitlements.installation_id
@@ -1366,7 +1375,7 @@ async function getEntitlement(
               expires_at, release_session_ref, release_token_hash, release_token_expires_at,
               verified_hardware_hash, verified_hardware_hash_salt_version,
               discord_user_ref, discord_issue_status, discord_issue_reserved_at,
-              discord_issue_delivered_at
+              discord_issue_delivered_at, discord_legacy_quarantined_at
          FROM openrouter_entitlements
          WHERE installation_id = ?`,
     )

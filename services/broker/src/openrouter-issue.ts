@@ -7,7 +7,7 @@ import type {
   OpenRouterEntitlementRecord,
 } from './persistence';
 import type { BrokerEnv } from './contract';
-import { claimInstallationIssueFinalization, finishInstallationIssueFinalization, prepareInstallationIssueFinalizationClaim } from './installation-issue-finalization';
+import { claimInstallationIssueFinalization, cleanupUndeliveredInstallationIssue, finishInstallationIssueFinalization, installationIssueFinalizationOwnerSql, prepareInstallationIssueCredentialCustody, prepareInstallationIssueFinalizationClaim, type InstallationIssueFinalization } from './installation-issue-finalization';
 import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { nonEmptyString, parseIsoDate, readJsonBody, stringValue, validatePublicInput } from './public-input';
 import {
@@ -62,16 +62,13 @@ const MANAGED_TRIAL_ALLOWED_MODEL_LIST =
   TRIAL_PROVIDER_POLICY.managedFreeTrial.models.join(', ');
 
 class PostActivationMonitoringStateError extends Error {
-  readonly issueSuccessRecorded: boolean;
-
-  constructor(input: { cause: unknown; issueSuccessRecorded: boolean }) {
+  constructor(cause: unknown) {
     super(
-      input.cause instanceof Error
-        ? input.cause.message
+      cause instanceof Error
+        ? cause.message
         : 'post-activation monitoring state update failed',
     );
     this.name = 'PostActivationMonitoringStateError';
-    this.issueSuccessRecorded = input.issueSuccessRecorded;
   }
 }
 
@@ -360,7 +357,6 @@ export async function handleOpenRouterIssue(
   const finalization = { installationId, devicePublicKey, claimId: issueLock.lockValue };
   let childKey: { rawKey: string; hash: string } | null = null;
   let activationCommitted = false;
-  let finalizationFinished = false;
   try {
     childKey = await createManagedChildKey({
       managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
@@ -390,6 +386,7 @@ export async function handleOpenRouterIssue(
       managedCredentialRef: childKey.hash,
       issuedAt,
       expiresAt,
+      finalization,
     });
     if (!activationSucceeded) {
       throw new Error('entitlement activation failed after managed child key creation');
@@ -406,6 +403,7 @@ export async function handleOpenRouterIssue(
       managedCredentialRef: activeEntitlement.managed_credential_ref!,
       issuedAt,
       now,
+      finalizationId: finalization.claimId,
     });
 
     const response = await issueSuccessResponse(
@@ -416,7 +414,6 @@ export async function handleOpenRouterIssue(
       installationId,
     );
     const currentBinding = await finishInstallationIssueFinalization(c.env.BROKER_DB, finalization);
-    finalizationFinished = true;
     if (!currentBinding) {
       return errorResponse(c, 409, 'device_public_key_mismatch', 'installation binding changed during managed issue');
     }
@@ -424,17 +421,8 @@ export async function handleOpenRouterIssue(
   } catch (error) {
     if (childKey) {
       if (activationCommitted) {
-        if (!(await claimInstallationIssueFinalization(c.env.BROKER_DB, finalization))) {
-          return errorResponse(c, 409, 'device_public_key_mismatch', 'installation binding changed during managed issue');
-        }
-        return await handlePostActivationMonitoringFailure(c, {
-          installationId,
-          devicePublicKey,
-          releaseSessionRef: entitlement.release_session_ref,
-          childKey,
-          issuedAt,
-          issueSuccessRecorded: error instanceof PostActivationMonitoringStateError && error.issueSuccessRecorded,
-        });
+        await cleanupUndeliveredInstallationIssue(c.env, installationId, new Date(), finalization);
+        return internalErrorResponseWithEntitlement(c, await getEntitlement(c.env.BROKER_DB, installationId));
       }
 
       return await handleManagedChildKeyFailure(c, {
@@ -452,7 +440,7 @@ export async function handleOpenRouterIssue(
       error,
     });
   } finally {
-    if (!finalizationFinished) {
+    if (!activationCommitted) {
       await finishInstallationIssueFinalization(c.env.BROKER_DB, finalization);
     }
   }
@@ -469,9 +457,10 @@ async function activatePendingEntitlement(
     managedCredentialRef: string;
     issuedAt: string;
     expiresAt: string;
+    finalization: InstallationIssueFinalization;
   },
 ): Promise<boolean> {
-  const result = await db
+  const activation = db
     .prepare(
       `UPDATE openrouter_entitlements
           SET status = ?,
@@ -487,6 +476,7 @@ async function activatePendingEntitlement(
              SELECT 1 FROM installations WHERE installation_id = openrouter_entitlements.installation_id
                AND device_public_key = ?
            )
+           AND ${installationIssueFinalizationOwnerSql}
            AND (
              discord_issue_status IS NULL
              OR discord_issue_status NOT IN ('issuing', 'delivery_pending', 'cleanup_required')
@@ -503,10 +493,13 @@ async function activatePendingEntitlement(
        input.releaseTokenExpiresAt,
        input.issueLockValue,
        input.devicePublicKey,
-     )
-     .run();
-
-  return (result.meta.changes ?? 0) === 1;
+       input.installationId, input.devicePublicKey, input.finalization.claimId,
+     );
+  const [, tracked] = await db.batch([
+    activation,
+    prepareInstallationIssueCredentialCustody(db, input.finalization, { ref: input.managedCredentialRef }),
+  ]);
+  return tracked.meta.changes === 1;
 }
 
 async function acquireIssueSingleFlight(
@@ -548,7 +541,7 @@ async function acquireIssueSingleFlight(
             SELECT 1 FROM installation_issue_finalizations
              WHERE installation_id = openrouter_entitlements.installation_id
                AND device_public_key = ?
-               AND julianday(expires_at) >= julianday(?)
+               AND (managed_credential_ref IS NOT NULL OR julianday(expires_at) >= julianday(?))
           )
           AND (
             discord_issue_status IS NULL
@@ -644,12 +637,12 @@ async function runPostActivationMonitoring(
     managedCredentialRef: string;
     issuedAt: string;
     now: Date;
+    finalizationId: string;
   },
 ): Promise<void> {
   try {
     let monitoringResult: Awaited<ReturnType<typeof evaluateImmediateAbuseState>> | null =
       null;
-    let issueSuccessRecorded = false;
 
     try {
       const network = await extractRequestNetworkMetadata(c, { secrets: resolveRequestNetworkIdentitySecrets(c), now: new Date() });
@@ -658,8 +651,8 @@ async function runPostActivationMonitoring(
         managedCredentialRef: input.managedCredentialRef,
         observedAt: input.issuedAt,
         network,
+        finalizationId: input.finalizationId,
       });
-      issueSuccessRecorded = true;
       monitoringResult = await evaluateImmediateAbuseState(c.env.BROKER_DB, input.now);
     } catch (error) {
       logPostActivationMonitoringFailure({
@@ -668,10 +661,7 @@ async function runPostActivationMonitoring(
         stage: 'record_or_evaluate',
         error,
       });
-      throw new PostActivationMonitoringStateError({
-        cause: error,
-        issueSuccessRecorded,
-      });
+      throw new PostActivationMonitoringStateError(error);
     }
 
     const sideEffectPromise = deliverImmediateMonitoringSideEffects(
@@ -887,59 +877,6 @@ async function handleManagedChildKeyFailure(
   );
 }
 
-async function handlePostActivationMonitoringFailure(
-  c: Context<BrokerEnv>,
-  input: {
-    installationId: string;
-    devicePublicKey: string;
-    releaseSessionRef: string;
-    childKey: {
-      rawKey: string;
-      hash: string;
-    };
-    issuedAt: string;
-    issueSuccessRecorded: boolean;
-  },
-): Promise<Response> {
-  const rolledBack = await rollbackActivatedEntitlement(c.env.BROKER_DB, {
-    installationId: input.installationId,
-    devicePublicKey: input.devicePublicKey,
-    managedCredentialRef: input.childKey.hash,
-  });
-  if (!rolledBack) {
-    return internalErrorResponseWithEntitlement(c, await getEntitlement(c.env.BROKER_DB, input.installationId));
-  }
-
-  if (input.issueSuccessRecorded) {
-    await deleteIssueSuccessRecord(c.env.BROKER_DB, {
-      installationId: input.installationId,
-      managedCredentialRef: input.childKey.hash,
-      observedAt: input.issuedAt,
-    });
-  }
-
-  const cleanup = await cleanupManagedChildKey({
-    managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
-    keyHash: input.childKey.hash,
-  });
-
-  if (!cleanup.ok) {
-    console.error('managed_child_key_orphan_audit', {
-      installation_id: input.installationId,
-      release_session_ref: input.releaseSessionRef,
-      managed_credential_ref: input.childKey.hash,
-      cleanup_outcome: cleanup.reason,
-      failure_stage: 'post_activation_monitoring',
-      broker_timestamp: new Date().toISOString(),
-    });
-  }
-
-  return internalErrorResponseWithEntitlement(
-    c,
-    await getEntitlement(c.env.BROKER_DB, input.installationId),
-  );
-}
-
 async function handleAmbiguousManagedChildKeyCreateFailure(
   c: Context<BrokerEnv>,
   input: {
@@ -962,56 +899,6 @@ async function handleAmbiguousManagedChildKeyCreateFailure(
     c,
     await getEntitlement(c.env.BROKER_DB, input.installationId),
   );
-}
-
-async function deleteIssueSuccessRecord(
-  db: D1Database,
-  input: {
-    installationId: string;
-    managedCredentialRef: string;
-    observedAt: string;
-  },
-): Promise<void> {
-  await db
-    .prepare(
-      `DELETE FROM broker_issue_success_events
-         WHERE installation_id = ?
-           AND managed_credential_ref = ?
-           AND observed_at = ?`,
-    )
-    .bind(input.installationId, input.managedCredentialRef, input.observedAt)
-    .run();
-}
-
-async function rollbackActivatedEntitlement(
-  db: D1Database,
-  input: {
-    installationId: string;
-    devicePublicKey: string;
-    managedCredentialRef: string;
-  },
-): Promise<boolean> {
-  const result = await db
-    .prepare(
-      `UPDATE openrouter_entitlements
-          SET status = 'pending_release',
-              managed_credential_ref = NULL,
-              issued_at = NULL,
-              expires_at = NULL,
-              release_session_ref = NULL,
-              release_token_hash = NULL,
-              release_token_expires_at = NULL
-        WHERE installation_id = ?
-          AND status = 'active'
-          AND managed_credential_ref = ?
-          AND EXISTS (
-            SELECT 1 FROM installations WHERE installation_id = openrouter_entitlements.installation_id
-              AND device_public_key = ?
-          )`,
-    )
-    .bind(input.installationId, input.managedCredentialRef, input.devicePublicKey)
-    .run();
-  return result.meta.changes === 1;
 }
 
 function normalizeCreateFailure(error: unknown): {

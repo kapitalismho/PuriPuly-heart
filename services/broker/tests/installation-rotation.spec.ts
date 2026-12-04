@@ -214,6 +214,42 @@ describe('installation rotation boundary', () => {
     expect(currentKey(env)).toBe(replacement.devicePublicKey);
   });
 
+  it('retains a rotated preflight during ordinary cleanup but removes its receipt and nonce on maintenance deletion', async () => {
+    const env = environment();
+    const old = await createDeviceKeyPair('ed25519');
+    const abandoned = await createDeviceKeyPair('ed25519');
+    const replacement = await createDeviceKeyPair();
+    const seedPreflight = env.__db.prepare(`INSERT INTO installations (
+      installation_id, device_public_key, app_version, last_seen_at, challenge, challenge_expires_at, challenge_salt_version
+    ) VALUES (?, ?, '1.2.3', ?, 'last-challenge', ?, 1)`);
+    seedPreflight.run(installationId, old.devicePublicKey, now, nextMinute(-1));
+    seedPreflight.run(otherId, abandoned.devicePublicKey, now, nextMinute(-1));
+    const request = await proof(old, replacement);
+    expect(await (await post(env, request)).json()).toEqual(expectedOutcome(request, 'committed'));
+
+    vi.setSystemTime(new Date(nextMinute(25 * 60)));
+    env.__db.exec(`UPDATE broker_config SET value = json_set(value, '$.dailyReport.enabled', json('false'))
+      WHERE key = 'abuse_controls'`);
+    await app.scheduled({ scheduledTime: Date.now() }, env, {});
+    expect(env.__db.prepare('SELECT installation_id, device_public_key FROM installations').all()).toEqual([
+      { installation_id: installationId, device_public_key: replacement.devicePublicKey },
+    ]);
+
+    const retry = await proof(old, replacement);
+    expect(await (await post(env, retry)).json()).toEqual(expectedOutcome(request, 'committed'));
+    expect(receipts(env)).toMatchObject([{ operation_id: request.operation_id }]);
+    expect(env.__db.prepare('SELECT nonce FROM installation_rotation_nonces').all()).toEqual([{ nonce: retry.nonce }]);
+
+    const deleted = await env.BROKER_DB.prepare('DELETE FROM installations WHERE installation_id IN (?)')
+      .bind(installationId).run();
+    expect(deleted.meta.changes).toBe(1);
+    expect(currentKey(env)).toBeUndefined();
+    expect(receipts(env)).toEqual([]);
+    expect(env.__db.prepare('SELECT nonce FROM installation_rotation_nonces').all()).toEqual([]);
+    expect(await (await post(env, await proof(old, replacement))).json()).toEqual(expectedOutcome(request, 'unregistered'));
+    expect((await post(env, await tokenRequest(old), tokenPath)).status).toBe(426);
+  });
+
   it('drains live trial authority, rejects a busy nonce replay, then progresses past an orphaned expired release lock', async () => {
     const env = environment();
     const old = await createDeviceKeyPair('ed25519');

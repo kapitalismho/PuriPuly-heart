@@ -26,6 +26,7 @@ import {
   recordIssueSuccess,
 } from './abuse-monitoring';
 import {
+  discordLegacyCleanupRequired,
   errorResponse as publicErrorResponse,
   internalErrorResponseWithEntitlement,
   installationUpgradeRequired,
@@ -43,7 +44,7 @@ import {
 } from './discord-oauth';
 import { getFingerprintSaltConfig } from './fingerprint-salt';
 import { existingOrNewInstallationBindingParameters, existingOrNewInstallationBindingSql } from './installation-binding';
-import { claimInstallationIssueFinalization, finishInstallationIssueFinalization } from './installation-issue-finalization';
+import { claimInstallationIssueFinalization, cleanupUndeliveredInstallationIssue, finishInstallationIssueFinalization, installationIssueFinalizationOwnerSql, prepareInstallationIssueCredentialCustody, type InstallationIssueFinalization } from './installation-issue-finalization';
 import { createManagedKeyDelivery } from './managed-key-delivery';
 import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { nonEmptyString, parseIsoDate, readJsonBody, stringValue, validatePublicInput } from './public-input';
@@ -163,16 +164,13 @@ interface DiscordEligibilityDecision {
 }
 
 class DiscordIssueSuccessMonitoringStateError extends Error {
-  readonly issueSuccessRecorded: boolean;
-
-  constructor(input: { cause: unknown; issueSuccessRecorded: boolean }) {
+  constructor(cause: unknown) {
     super(
-      input.cause instanceof Error
-        ? input.cause.message
+      cause instanceof Error
+        ? cause.message
         : 'Discord issue-success monitoring state update failed',
     );
     this.name = 'DiscordIssueSuccessMonitoringStateError';
-    this.issueSuccessRecorded = input.issueSuccessRecorded;
   }
 }
 
@@ -483,6 +481,10 @@ export async function handleDiscordOpenRouterIssue(
     });
   }
 
+  if (currentEntitlement?.discord_legacy_quarantined_at) {
+    return discordLegacyCleanupRequired(c, currentEntitlement);
+  }
+
   const claimed = await claimDiscordOAuthSession(c.env.BROKER_DB, {
     stateHash,
     nowIso,
@@ -638,14 +640,18 @@ export async function handleDiscordOpenRouterIssue(
   const issueLimitUsd = MANAGED_TRIAL_BUDGET_POLICY.hardLimit;
   let childKey: { rawKey: string; hash: string } | null = null;
   let childKeyCreationAttempted = false;
-  let issueSuccessRecorded = false;
   const finalization = {
     installationId: input.value.installationId,
     devicePublicKey: input.value.devicePublicKey,
     claimId: stateHash,
   };
   let finalizing = false;
+  let custodyRecorded = false;
   try {
+    if (!input.value.deliveryAckSupported || !boundOperation) {
+      finalizing = await claimInstallationIssueFinalization(c.env.BROKER_DB, finalization);
+      if (!finalizing) throw new Error('installation binding changed before Discord issue dispatch');
+    }
     childKeyCreationAttempted = true;
     childKey = await createManagedOperationChildKey(c.env.BROKER_DB, boundOperation?.operation_id ?? null, boundAttemptIndex, {
       managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
@@ -665,6 +671,9 @@ export async function handleDiscordOpenRouterIssue(
     });
     if (boundOperation && boundAttemptIndex !== null) {
       if (!(await recordAttemptCredential(c.env.BROKER_DB, boundOperation.operation_id, boundAttemptIndex, childKey.hash, now))) throw new Error('managed attempt is no longer owned');
+    }
+    if (finalizing && !(await claimInstallationIssueFinalization(c.env.BROKER_DB, finalization))) {
+      throw new Error('installation binding changed during Discord issue');
     }
     await assignManagedGuardrail({
       managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
@@ -717,15 +726,10 @@ export async function handleDiscordOpenRouterIssue(
       });
     }
 
-    finalizing = await claimInstallationIssueFinalization(c.env.BROKER_DB, finalization);
-    if (!finalizing) {
-      throw new Error('installation binding changed during Discord issue');
-    }
-
-    const activated = await activateDiscordReservation(c.env.BROKER_DB, {
-      stateHash,
-      installationId: input.value.installationId,
-      devicePublicKey: input.value.devicePublicKey,
+    custodyRecorded = await activateDiscordReservation(c.env.BROKER_DB, {
+      finalization,
+      operationId: boundOperation?.operation_id ?? null,
+      attemptIndex: boundAttemptIndex,
       discordUserRef,
       managedCredentialRef: childKey.hash,
       issuedAt,
@@ -733,14 +737,8 @@ export async function handleDiscordOpenRouterIssue(
       budgetUsd: issueLimitUsd,
       deliveredAt: nowIso,
     });
-    if (!activated) {
+    if (!custodyRecorded) {
       throw new Error('Discord managed entitlement activation failed');
-    }
-    if (boundOperation) {
-      const settled = await transitionOperationToPostCreateState(c.env.BROKER_DB, c.env.OPENROUTER_MANAGEMENT_API_KEY, boundOperation.operation_id, boundOperation.current_attempt_index, 'ACTIVE', now);
-      if (!settled || settled.state !== 'ACTIVE') {
-        throw new Error('Discord managed operation activation transition failed');
-      }
     }
 
     const activeEntitlement = await getEntitlement(
@@ -757,6 +755,7 @@ export async function handleDiscordOpenRouterIssue(
       managedCredentialRef: activeEntitlement.managed_credential_ref!,
       issuedAt,
       now,
+      finalizationId: finalization.claimId,
       sensitiveValues: collectDiscordIssueSensitiveValues({
         input: input.value,
         session,
@@ -765,7 +764,6 @@ export async function handleDiscordOpenRouterIssue(
         childKey,
       }),
     });
-    issueSuccessRecorded = true;
 
     const response = await discordIssueSuccessResponse(c, {
       entitlement: activeEntitlement,
@@ -774,14 +772,14 @@ export async function handleDiscordOpenRouterIssue(
       installationId: input.value.installationId,
     });
     const currentBinding = await finishInstallationIssueFinalization(c.env.BROKER_DB, finalization);
-    finalizing = false;
     if (!currentBinding) {
       return discordInstallationBindingErrorResponse(c, 'installation_binding_mismatch', null);
     }
     return response;
   } catch (error) {
-    if (finalizing && !(await claimInstallationIssueFinalization(c.env.BROKER_DB, finalization))) {
-      return discordInstallationBindingErrorResponse(c, 'installation_binding_mismatch', null);
+    if (custodyRecorded) {
+      await cleanupUndeliveredInstallationIssue(c.env, input.value.installationId, new Date(), finalization);
+      return internalErrorResponseWithEntitlement(c, await getEntitlement(c.env.BROKER_DB, input.value.installationId));
     }
     if (
       !childKey &&
@@ -849,40 +847,6 @@ export async function handleDiscordOpenRouterIssue(
         });
       }
     } else {
-      if (!boundOperation && finalizing) {
-        const cleanupClaimed = await c.env.BROKER_DB.prepare(
-          `UPDATE openrouter_entitlements
-              SET status = 'pending_release',
-                  discord_issue_status = 'cleanup_required',
-                  discord_issue_delivered_at = NULL
-            WHERE installation_id = ? AND discord_user_ref = ?
-              AND status = 'active' AND discord_issue_status = 'active'
-              AND managed_credential_ref = ?
-              AND EXISTS (
-                SELECT 1 FROM installations
-                 WHERE installation_id = openrouter_entitlements.installation_id
-                   AND device_public_key = ?
-              )`,
-        ).bind(input.value.installationId, discordUserRef, childKey.hash, input.value.devicePublicKey).run();
-        if (cleanupClaimed.meta.changes !== 1) {
-          const current = await getEntitlement(c.env.BROKER_DB, input.value.installationId);
-          if (current?.status === 'active' && current.managed_credential_ref === childKey.hash) {
-            return discordInstallationBindingErrorResponse(c, 'installation_binding_mismatch', null);
-          }
-        }
-      }
-      if (!boundOperation && (
-        (error instanceof DiscordIssueSuccessMonitoringStateError &&
-          error.issueSuccessRecorded) ||
-        issueSuccessRecorded
-      )) {
-        await bestEffortDeleteDiscordIssueSuccessRecord(c.env.BROKER_DB, {
-          installationId: input.value.installationId,
-          managedCredentialRef: childKey.hash,
-          observedAt: issuedAt,
-          sensitiveValues,
-        });
-      }
       if (!boundOperation) await handleDiscordManagedChildKeyFailure(c, {
         installationId: input.value.installationId,
         releaseSessionRef: stateHash,
@@ -900,7 +864,7 @@ export async function handleDiscordOpenRouterIssue(
       await getEntitlement(c.env.BROKER_DB, input.value.installationId),
     );
   } finally {
-    if (finalizing) await finishInstallationIssueFinalization(c.env.BROKER_DB, finalization);
+    if (finalizing && !custodyRecorded) await finishInstallationIssueFinalization(c.env.BROKER_DB, finalization);
   }
 }
 
@@ -1767,6 +1731,10 @@ async function insertOrUpdateIssuingDiscordEntitlement(
         WHERE openrouter_entitlements.status NOT IN ('active', 'expired', 'revoked')
           AND (openrouter_entitlements.managed_credential_ref IS NULL
             OR openrouter_entitlements.managed_credential_ref NOT GLOB '__issue_lock__:*')
+          AND NOT EXISTS (
+            SELECT 1 FROM installation_issue_finalizations
+             WHERE installation_id = openrouter_entitlements.installation_id AND managed_credential_ref IS NOT NULL
+          )
           AND (
             openrouter_entitlements.discord_issue_status IS NULL
              OR openrouter_entitlements.discord_issue_status NOT IN ('issuing', 'delivery_pending', 'cleanup_required')
@@ -2208,9 +2176,9 @@ async function markDiscordIndeterminateChildKeyCreation(
 async function activateDiscordReservation(
   db: D1Database,
   input: {
-    stateHash: string;
-    installationId: string;
-    devicePublicKey: string;
+    finalization: InstallationIssueFinalization;
+    operationId: string | null;
+    attemptIndex: number | null;
     discordUserRef: string;
     managedCredentialRef: string;
     issuedAt: string;
@@ -2219,7 +2187,8 @@ async function activateDiscordReservation(
     deliveredAt: string;
   },
 ): Promise<boolean> {
-  const entitlementResult = await db
+  const claim = input.finalization;
+  const activation = db
     .prepare(
       `UPDATE openrouter_entitlements
           SET status = 'active',
@@ -2239,10 +2208,22 @@ async function activateDiscordReservation(
           AND managed_credential_ref IS NULL
           AND EXISTS (
             SELECT 1
-              FROM installations activation_installation
-             WHERE activation_installation.installation_id = openrouter_entitlements.installation_id
-               AND activation_installation.device_public_key = ?
-          )`,
+              FROM installations WHERE installation_id = ? AND device_public_key = ?
+          )
+          AND ${installationIssueFinalizationOwnerSql}
+          AND EXISTS (
+            SELECT 1 FROM discord_identities
+             WHERE discord_user_ref = ? AND entitlement_installation_id = ? AND status = 'issuing'
+          )
+          AND EXISTS (
+            SELECT 1 FROM discord_oauth_sessions WHERE state_hash = ? AND status = 'processing'
+          )
+          AND (? IS NULL OR EXISTS (
+            SELECT 1 FROM managed_operations operation JOIN managed_operation_attempts attempt
+              ON attempt.operation_id = operation.operation_id AND attempt.attempt_index = operation.current_attempt_index
+             WHERE operation.operation_id = ? AND operation.current_attempt_index = ? AND operation.state = 'CREATING'
+               AND attempt.managed_credential_ref = ? AND attempt.outcome = 'created' AND attempt.cleanup_token IS NULL
+          ))`,
     )
     .bind(
       input.budgetUsd,
@@ -2250,43 +2231,48 @@ async function activateDiscordReservation(
       input.issuedAt,
       input.expiresAt,
       input.deliveredAt,
-      input.installationId,
+      claim.installationId,
       input.discordUserRef,
-      input.devicePublicKey,
-    )
-    .run();
-  if (Number(entitlementResult.meta.changes ?? 0) !== 1) {
-    return false;
-  }
-
-  const identityResult = await db
+      claim.installationId, claim.devicePublicKey,
+      claim.installationId, claim.devicePublicKey, claim.claimId,
+      input.discordUserRef, claim.installationId, claim.claimId,
+      input.operationId, input.operationId, input.attemptIndex, input.managedCredentialRef,
+    );
+  const identity = db
     .prepare(
       `UPDATE discord_identities
           SET status = 'active',
               updated_at = ?
         WHERE discord_user_ref = ?
           AND entitlement_installation_id = ?
-          AND status = 'issuing'`,
+          AND status = 'issuing' AND changes() = 1`,
     )
-    .bind(input.deliveredAt, input.discordUserRef, input.installationId)
-    .run();
-  if (Number(identityResult.meta.changes ?? 0) !== 1) {
-    return false;
-  }
-
-  const sessionResult = await db
+    .bind(input.deliveredAt, input.discordUserRef, claim.installationId);
+  const session = db
     .prepare(
       `UPDATE discord_oauth_sessions
           SET status = 'consumed',
               pkce_code_verifier = NULL,
               consumed_at = ?
         WHERE state_hash = ?
-          AND status = 'processing'`,
+          AND status = 'processing' AND changes() = 1`,
     )
-    .bind(input.deliveredAt, input.stateHash)
-    .run();
-
-  return Number(sessionResult.meta.changes ?? 0) === 1;
+    .bind(input.deliveredAt, claim.claimId);
+  const statements = [
+    activation, identity, session,
+    prepareInstallationIssueCredentialCustody(db, claim, {
+      ref: input.managedCredentialRef, discordUserRef: input.discordUserRef,
+      operationId: input.operationId, attemptIndex: input.attemptIndex,
+    }),
+  ];
+  if (input.operationId) {
+    statements.push(db.prepare(
+      `UPDATE managed_operations SET state = 'ACTIVE', client_action = 'wait', updated_at = ?
+        WHERE changes() = 1 AND operation_id = ? AND current_attempt_index = ? AND state = 'CREATING'`,
+    ).bind(input.deliveredAt, input.operationId, input.attemptIndex));
+  }
+  const results = await db.batch(statements);
+  return results[3].meta.changes === 1;
 }
 
 async function markDiscordReservationDeliveryPending(
@@ -2367,7 +2353,7 @@ async function getEntitlement(
               expires_at, release_session_ref, release_token_hash, release_token_expires_at,
               verified_hardware_hash, verified_hardware_hash_salt_version,
               discord_user_ref, discord_issue_status, discord_issue_reserved_at,
-              discord_issue_delivered_at
+              discord_issue_delivered_at, discord_legacy_quarantined_at
          FROM openrouter_entitlements
         WHERE installation_id = ?`,
     )
@@ -3017,10 +3003,10 @@ async function runDiscordIssueSuccessMonitoring(
     issuedAt: string;
     now: Date;
     sensitiveValues: string[];
+    finalizationId?: string;
   },
 ): Promise<void> {
   try {
-    let issueSuccessRecorded = false;
     let monitoringResult: Awaited<ReturnType<typeof evaluateImmediateAbuseState>> | null =
       null;
 
@@ -3031,8 +3017,8 @@ async function runDiscordIssueSuccessMonitoring(
         managedCredentialRef: input.managedCredentialRef,
         observedAt: input.issuedAt,
         network,
+        finalizationId: input.finalizationId,
       });
-      issueSuccessRecorded = true;
       monitoringResult = await evaluateImmediateAbuseState(
         c.env.BROKER_DB,
         input.now,
@@ -3045,10 +3031,7 @@ async function runDiscordIssueSuccessMonitoring(
         error,
         sensitiveValues: input.sensitiveValues,
       });
-      throw new DiscordIssueSuccessMonitoringStateError({
-        cause: error,
-        issueSuccessRecorded,
-      });
+      throw new DiscordIssueSuccessMonitoringStateError(error);
     }
 
     const sideEffectPromise = deliverImmediateMonitoringSideEffects(
@@ -3107,50 +3090,6 @@ function logDiscordIssueMonitoringFailure(input: {
     ),
     broker_timestamp: new Date().toISOString(),
   });
-}
-
-async function deleteDiscordIssueSuccessRecord(
-  db: D1Database,
-  input: {
-    installationId: string;
-    managedCredentialRef: string;
-    observedAt: string;
-  },
-): Promise<void> {
-  await db
-    .prepare(
-      `DELETE FROM broker_issue_success_events
-         WHERE installation_id = ?
-           AND managed_credential_ref = ?
-           AND observed_at = ?`,
-    )
-    .bind(input.installationId, input.managedCredentialRef, input.observedAt)
-    .run();
-}
-
-async function bestEffortDeleteDiscordIssueSuccessRecord(
-  db: D1Database,
-  input: {
-    installationId: string;
-    managedCredentialRef: string;
-    observedAt: string;
-    sensitiveValues: string[];
-  },
-): Promise<void> {
-  try {
-    await deleteDiscordIssueSuccessRecord(db, input);
-  } catch (error) {
-    console.error('discord_issue_success_cleanup_failed', {
-      installation_id: input.installationId,
-      managed_credential_ref: input.managedCredentialRef,
-      observed_at: input.observedAt,
-      failure: redactSensitiveDiagnostics(
-        normalizeFailureForLog(error),
-        input.sensitiveValues,
-      ),
-      broker_timestamp: new Date().toISOString(),
-    });
-  }
 }
 
 function resolveExecutionWaitUntil(

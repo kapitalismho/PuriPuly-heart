@@ -23,6 +23,7 @@ import { hasOtherLiveOperation, markOperationActiveOnAck, sweepStaleManagedOpera
 import { runNetworkIdentityBackfill } from './network-identity-migration';
 import { resolveNetworkIdentitySecrets } from './network-identity';
 import { deleteExpiredInstallationRotationState } from './installation-rotation';
+import { reconcileUndeliveredInstallationIssues } from './installation-issue-finalization';
 import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { deleteExpiredPuriProofNonces } from './puri-token';
 import { getRelayDailyUsage } from './relay-usage';
@@ -85,6 +86,7 @@ export async function handleScheduled(
   await runScheduledPhase(failures, () =>
     reconcileStaleManagedKeyDeliveries(env, now, cleanupBudget),
   );
+  await runScheduledPhase(failures, () => reconcileUndeliveredInstallationIssues(env, now, cleanupBudget));
   await runScheduledPhase(failures, () => sweepStaleManagedOperations(env, now, undefined, cleanupBudget));
   await runScheduledPhase(failures, () =>
     runNetworkIdentityBackfill(

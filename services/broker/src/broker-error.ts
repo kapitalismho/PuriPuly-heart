@@ -55,6 +55,16 @@ export function installationUpgradeRequired(c: Context<BrokerEnv>): Response {
   });
 }
 
+export function discordLegacyCleanupRequired(c: Context<BrokerEnv>, entitlement: OpenRouterEntitlementRecord): Response {
+  return errorResponse(c, 409, {
+    code: 'trial_not_eligible',
+    class: 'terminal',
+    subcode: 'discord_legacy_cleanup_required',
+    message: 'Contact support to reconcile an earlier Discord managed-key request',
+    entitlement,
+  });
+}
+
 export function internalErrorResponse(c: Context<BrokerEnv>): Response {
   return internalErrorResponseWithEntitlement(c, null);
 }
