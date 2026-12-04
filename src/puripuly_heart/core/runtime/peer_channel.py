@@ -49,6 +49,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     ProviderRuntimeBuildRequest,
 )
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.core.owned_thread import wait_for_owned_future
 from puripuly_heart.core.peer_capture import (
     PeerCaptureAdmissionPort,
     PeerCaptureAdmissionStatus,
@@ -1515,7 +1516,9 @@ class PeerCaptureSessionOwner:
         )
 
     async def close(self) -> None:
-        if self._close_task is None:
+        if self._close_task is None or (
+            self._close_task.done() and (self._direct_voice is not None or self._retired_sources)
+        ):
             self._close_task = asyncio.create_task(
                 self._close_owned_resources(),
                 name="PeerCaptureSessionOwner:close",
@@ -1662,6 +1665,14 @@ class PeerCaptureSessionOwner:
     ) -> None:
         if self._is_superseded(generation):
             return
+        if self._direct_voice is not None:
+            await self._teardown_resources(
+                target_state=PeerCaptureSessionState.STARTING,
+                generation=generation,
+                release_mode="abort",
+            )
+            if self._is_superseded(generation):
+                return
         if self._retired_sources:
             cleanup_failures: list[Exception] = []
             await self._retry_retired_cleanup_debt(cleanup_failures, tuple(self._retired_sources))
@@ -1770,7 +1781,6 @@ class PeerCaptureSessionOwner:
             except BaseException:
                 self._retain_retired_source(old_source)
                 raise
-            await self._close_direct_voice()
             startup_failure_reason = PeerCaptureFailureReason.PROVIDER_FAILED
             if config.provider_id == DIRECT_VOICE_PROVIDER_ID:
                 if self._provider_signature is not None or old_segment_ledger is not None:
@@ -2373,8 +2383,9 @@ class PeerCaptureSessionOwner:
             direct_config = (
                 self._config is not None and self._config.provider_id == DIRECT_VOICE_PROVIDER_ID
             )
+            had_direct_voice = self._direct_voice is not None
             if (
-                (self._direct_voice is not None or direct_config)
+                (had_direct_voice or direct_config)
                 and self._provider_signature is None
                 and segment_ledger is None
             ):
@@ -2386,20 +2397,14 @@ class PeerCaptureSessionOwner:
         if release_mode != "drain" and segment_ledger is not None:
             self._retire_publication_generation(segment_ledger.activation_generation)
         prior_cleanup_debt = tuple(self._retired_sources)
-        try:
-            await self._attempt_cleanup(failures, lambda: self._cancel_loop(loop_task))
-            await self._attempt_cleanup(failures, self._close_direct_voice)
-            await self._attempt_cleanup(
-                failures,
-                lambda: self._close_if_possible(source),
-                retain_on_failure=lambda: self._retain_retired_source(source),
-            )
-        except asyncio.CancelledError:
-            self._retain_retired_source(source)
-            raise
+        self._retain_retired_source(source)
+        await self._attempt_cleanup(failures, lambda: self._cancel_loop(loop_task))
+        if source is not None:
+            await self._retry_retired_cleanup_debt(failures, (source,))
         if cancel_segments and segment_ledger is not None:
             self._cancel_segment_ledger(segment_ledger)
         await self._retry_retired_cleanup_debt(failures, prior_cleanup_debt)
+        await self._attempt_cleanup(failures, self._close_direct_voice)
         if release_provider:
             self._provider_status = PeerCaptureProviderStatus.RELEASING
             if release_mode == "abort":
@@ -2432,7 +2437,11 @@ class PeerCaptureSessionOwner:
                 self._provider_status = PeerCaptureProviderStatus.DETACHED
         async with self._lock:
             if self._generation == generation:
-                self._state = target_state
+                self._state = (
+                    PeerCaptureSessionState.FAULTED
+                    if failures and had_direct_voice
+                    else target_state
+                )
                 self._target_status = None
                 self._notify_state_changed()
         for failure in failures:
@@ -2526,7 +2535,7 @@ class PeerCaptureSessionOwner:
         if loop_task is None or loop_task is asyncio.current_task():
             return
         loop_task.cancel()
-        await asyncio.gather(loop_task, return_exceptions=True)
+        await wait_for_owned_future(asyncio.gather(loop_task, return_exceptions=True))
 
     def _log_loop_exception(
         self,

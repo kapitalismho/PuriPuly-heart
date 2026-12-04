@@ -33,7 +33,7 @@ DISPLAY_CARD_PADDING = 32
 DISPLAY_INPUT_TEXT_SIZE = 20
 DISPLAY_ENTRANCE_DISTANCE = 5
 DISPLAY_ENTRANCE = ft.Animation(195, ft.AnimationCurve.EASE_OUT_CUBIC)
-DISPLAY_LEGACY_TURN_LIMIT = 1000
+DISPLAY_TURN_LIMIT = 1000
 
 DISPLAY_TEXT_WIDTH = 526
 DISPLAY_TEXT_HEIGHT = 210
@@ -147,7 +147,7 @@ class DisplayCard(ft.Container):
         self._notice_action: Callable[[], None] | None = None
         self._notice_yields_to_content = False
         self._legacy_turn = _TurnDisplay()
-        self._legacy_turns: OrderedDict[UUID, _TurnDisplay] = OrderedDict()
+        self._turns: OrderedDict[UUID, _TurnDisplay] = OrderedDict()
         self._self_turn: _TurnDisplay | None = None
         self._display_turn = self._legacy_turn
         self._source_as_message = False
@@ -305,15 +305,15 @@ class DisplayCard(ft.Container):
     def focus_input(self) -> None:
         run_control_method(self._input_field, "focus")
 
-    def _remember_legacy_turn(self, utterance_id: UUID) -> _TurnDisplay:
-        turn = self._legacy_turns.get(utterance_id)
+    def _remember_turn(self, utterance_id: UUID) -> _TurnDisplay:
+        turn = self._turns.get(utterance_id)
         if turn is not None:
-            self._legacy_turns.move_to_end(utterance_id)
+            self._turns.move_to_end(utterance_id)
             return turn
         turn = _TurnDisplay(utterance_id=utterance_id)
-        self._legacy_turns[utterance_id] = turn
-        if len(self._legacy_turns) > DISPLAY_LEGACY_TURN_LIMIT:
-            self._legacy_turns.popitem(last=False)
+        self._turns[utterance_id] = turn
+        if len(self._turns) > DISPLAY_TURN_LIMIT:
+            self._turns.popitem(last=False)
         return turn
 
     def set_display(
@@ -343,8 +343,8 @@ class DisplayCard(ft.Container):
                 else:
                     self._legacy_turn = _TurnDisplay()
         else:
-            new_turn = utterance_id not in self._legacy_turns
-            self._legacy_turn = self._remember_legacy_turn(utterance_id)
+            new_turn = utterance_id not in self._turns
+            self._legacy_turn = self._remember_turn(utterance_id)
         self._display_turn = self._legacy_turn
         self._showing_status = False
         self._source_value = text
@@ -369,7 +369,7 @@ class DisplayCard(ft.Container):
     ) -> None:
         """Replace the visible slot with the translation."""
         if utterance_id is not None:
-            self._legacy_turn = self._remember_legacy_turn(utterance_id)
+            self._legacy_turn = self._remember_turn(utterance_id)
         self._display_turn = self._legacy_turn
         self._showing_status = False
         self._source_as_message = False
@@ -390,15 +390,20 @@ class DisplayCard(ft.Container):
         utterance_id: UUID,
         progressive: bool = False,
     ) -> None:
-        turn = self._self_turn
-        new_turn = False
-        if turn is None or turn.utterance_id != utterance_id:
-            new_turn = True
-            turn = _TurnDisplay(
-                utterance_id=utterance_id,
-                size_cap=_display_layout_for_length(_weighted_len(source_text))[0],
-            )
-            self._self_turn = turn
+        if progressive:
+            new_turn = utterance_id not in self._turns
+            turn = self._remember_turn(utterance_id)
+            if new_turn:
+                turn.size_cap = _display_layout_for_length(_weighted_len(source_text))[0]
+        else:
+            turn = self._self_turn
+            new_turn = turn is None or turn.utterance_id != utterance_id
+            if turn is None or new_turn:
+                turn = _TurnDisplay(
+                    utterance_id=utterance_id,
+                    size_cap=_display_layout_for_length(_weighted_len(source_text))[0],
+                )
+                self._self_turn = turn
         translation_text = translation_text or None
         visible_translation_face = translation_face if translation_text is not None else None
         if (

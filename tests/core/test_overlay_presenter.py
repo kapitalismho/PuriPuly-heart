@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from uuid import uuid4
 
 import pytest
@@ -4850,3 +4850,164 @@ async def test_peer_replacement_uses_self_new_occupant_as_shared_anchor() -> Non
     assert clock.now() == 20.0 + PEER_REPLACEMENT_INTERVAL_SECONDS
     assert presenter.snapshot().blocks[0].id == f"peer:{peer_turn_id}"
     await presenter.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["self", "peer"])
+async def test_direct_caption_can_finish_after_visible_ttl(channel) -> None:
+    clock = FakeClock(_now=10.0)
+    sleeping = asyncio.Event()
+    expire = asyncio.Event()
+
+    async def sleep(delay: float) -> None:
+        sleeping.set()
+        await expire.wait()
+        expire.clear()
+
+    presenter = OverlayPresenter(calibration=OverlayCalibration(), clock=clock, sleep=sleep)
+    adapter = OverlayEventAdapter(clock=clock)
+    turn_id = uuid4()
+    current = True
+
+    def is_current() -> bool:
+        return current
+
+    async def emit(revision, text, *, final=False):
+        if channel == "self":
+            event = adapter.self_active_update(
+                text="source",
+                utterance_id=turn_id,
+                occupant_key=f"self:{turn_id}",
+                secondary_text=text,
+                caption_source_closed=final,
+                caption_complete=final,
+                caption_revision=revision,
+            )
+        else:
+            event = (adapter.translation_final if final else adapter.translation_stream_update)(
+                utterance_id=turn_id,
+                channel=channel,
+                text=text,
+                source_text="source",
+                source_language="en",
+                target_language="ja",
+                applied_context_mode=None,
+                peer_caption_revision=revision,
+            )
+        return await presenter.emit(replace(event, direct_voice_is_current=is_current))
+
+    try:
+        await emit(1, "initial words")
+        (initial,) = presenter.snapshot().blocks
+        await asyncio.wait_for(sleeping.wait(), timeout=0.5)
+        clock.advance(8.1)
+        expire.set()
+        await asyncio.sleep(0)
+        assert presenter.snapshot().blocks == []
+
+        await emit(1, "old revision")
+        assert presenter.snapshot().blocks == []
+        await emit(2, "initial words with the late ending", final=True)
+        (ending,) = presenter.snapshot().blocks
+        assert (ending.id, ending.occupant_key) == (initial.id, initial.occupant_key)
+        assert (
+            ending.secondary_text if channel == "self" else ending.primary_text
+        ) == "initial words with the late ending"
+
+        current = False
+        receipt = await emit(3, "revoked update", final=True)
+        assert receipt.cause == "publication_revoked"
+    finally:
+        await presenter.close()
+
+
+@pytest.mark.asyncio
+async def test_self_trans_off_keeps_direct_peer_translation_and_source_preference() -> None:
+    presenter = OverlayPresenter(
+        calibration=OverlayCalibration(), translation_enabled=False, show_peer_original=False
+    )
+    adapter = OverlayEventAdapter()
+    direct_id, legacy_id = uuid4(), uuid4()
+
+    async def direct(revision, source):
+        event = adapter.translation_stream_update(
+            utterance_id=direct_id,
+            channel="peer",
+            text="direct target",
+            source_text=source,
+            source_language="en",
+            target_language="ja",
+            applied_context_mode=None,
+            peer_caption_revision=revision,
+        )
+        await presenter.emit(replace(event, direct_voice_is_current=lambda: True))
+
+    try:
+        await direct(1, "")
+        (target_first,) = presenter.snapshot().blocks
+        assert target_first.primary_text == "direct target"
+        assert not target_first.secondary_enabled
+
+        await direct(2, "direct source")
+        (direct_block,) = presenter.snapshot().blocks
+        assert direct_block.id == target_first.id
+        assert direct_block.primary_text == "direct target"
+        assert not direct_block.secondary_enabled
+        await presenter.update_display_preferences(show_translation=True, show_peer_original=True)
+        (with_source,) = presenter.snapshot().blocks
+        assert with_source.id == direct_block.id
+        assert with_source.secondary_enabled
+        assert with_source.secondary_text == "direct source"
+
+        await presenter.update_display_preferences(show_translation=True, show_peer_original=False)
+        await presenter.emit(
+            adapter.translation_final(
+                utterance_id=legacy_id,
+                channel="peer",
+                text="legacy target",
+                source_text="legacy source",
+                source_language="en",
+                target_language="ja",
+                applied_context_mode=None,
+            )
+        )
+        legacy = next(
+            block for block in presenter.snapshot().blocks if block.id == f"peer:{legacy_id}"
+        )
+        assert legacy.primary_text == "legacy source"
+        assert not legacy.secondary_enabled
+    finally:
+        await presenter.close()
+
+
+@pytest.mark.asyncio
+async def test_direct_self_multiline_target_stays_complete_when_source_arrives() -> None:
+    presenter = OverlayPresenter(calibration=OverlayCalibration())
+    adapter = OverlayEventAdapter()
+    turn_id = uuid4()
+    translation = "Please leave now.\r\nTake your keys."
+
+    async def publish(revision, source, *, final=False):
+        event = adapter.self_active_update(
+            text=source,
+            utterance_id=turn_id,
+            occupant_key=f"self:{turn_id}",
+            secondary_text=translation,
+            caption_source_closed=final,
+            caption_complete=final,
+            caption_revision=revision,
+        )
+        await presenter.emit(replace(event, direct_voice_is_current=lambda: True))
+        return presenter.snapshot().blocks[0]
+
+    try:
+        target_first = await publish(1, "")
+        assert target_first.primary_text == translation
+        for revision, final in ((2, False), (3, True)):
+            block = await publish(revision, "source words", final=final)
+            assert block.id == target_first.id
+            assert block.primary_text == "source words"
+            assert block.secondary_enabled
+            assert block.secondary_text == "Please leave now. Take your keys."
+    finally:
+        await presenter.close()

@@ -39,12 +39,15 @@ class OverlayTransportExecutor:
     async def write(
         self,
         connection: Any,
-        message: str,
+        message: str | Callable[[], str],
         *,
         timeout: float,
         task_factory: TransportTaskFactory,
     ) -> TransportWriteResult:
-        send_task = task_factory(connection.send(message), "send")
+        async def dispatch() -> None:
+            await connection.send(message() if callable(message) else message)
+
+        send_task = task_factory(dispatch(), "send")
         try:
             await asyncio.wait_for(asyncio.shield(send_task), timeout=timeout)
         except asyncio.CancelledError as exc:

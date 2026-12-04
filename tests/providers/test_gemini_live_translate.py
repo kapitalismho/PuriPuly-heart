@@ -7,8 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from puripuly_heart.core.runtime.direct_voice import DirectVoiceStartupCleanupError
 from puripuly_heart.providers.stt import gemini_live_translate, gemini_transcribe
 from puripuly_heart.providers.stt.gemini_live_translate import GeminiLiveTranslateBackend
+from puripuly_heart.providers.stt.genai_network import _LiveRedirectGuard
 from tests.core.test_external_network import certificates as certificates
 from tests.core.test_external_network import (
     isolated_network_environment as isolated_network_environment,
@@ -106,13 +108,88 @@ async def test_live_translate_wire_delivers_independent_deltas_across_turn_compl
     assert all(client.is_closed for client in clients)
 
 
-async def test_cancelled_client_preparation_releases_late_resources(monkeypatch):
+@pytest.mark.parametrize("cancel_startup", [False, True])
+async def test_socket_close_failure_retries_real_unreleased_connection(
+    certificates, monkeypatch, cancel_startup
+):
+    root, _, contexts = certificates
+    monkeypatch.setenv("SSL_CERT_FILE", str(root))
+    setup_received = asyncio.Event()
+    server_closed = asyncio.Event()
+    close_attempts = []
+    real_close = _LiveRedirectGuard.close
+    failed_attempts = 2 if cancel_startup else 1
+
+    async def fail_then_close(ws, *args, **kwargs):
+        close_attempts.append(ws)
+        if len(close_attempts) <= failed_attempts:
+            raise OSError("private test close failure")
+        await real_close(ws, *args, **kwargs)
+
+    async def handler(ws):
+        await ws.recv()
+        if not cancel_startup:
+            await ws.send(json.dumps({"setupComplete": {}}))
+        setup_received.set()
+        await ws.wait_closed()
+        server_closed.set()
+
+    monkeypatch.setattr(_LiveRedirectGuard, "close", fail_then_close)
+    async with (
+        asyncio.timeout(5),
+        loopback_websocket_server(handler, ssl=contexts["valid"]) as server,
+    ):
+        create_client = gemini_transcribe._create_genai_client_sync
+        url = f"https://localhost:{server.sockets[0].getsockname()[1]}"
+
+        def loopback_client(api_key, options):
+            options.base_url = url
+            return create_client(api_key, options)
+
+        monkeypatch.setattr(gemini_transcribe, "_create_genai_client_sync", loopback_client)
+        task = asyncio.create_task(
+            GeminiLiveTranslateBackend(api_key="synthetic").open_session(
+                source_language="ko",
+                target_language="en",
+                on_source=lambda *_: pytest.fail("retired input"),
+                on_translation=lambda *_: pytest.fail("retired output"),
+                on_error=lambda: pytest.fail("retired errors"),
+            )
+        )
+        await setup_received.wait()
+        if cancel_startup:
+            task.cancel()
+            with pytest.raises(DirectVoiceStartupCleanupError) as failure:
+                await task
+            retry = failure.value.retry_cleanup
+        else:
+            session = await task
+            with pytest.raises(RuntimeError, match="Gemini Live Translate cleanup incomplete"):
+                await session.close()
+            retry = session.close
+
+        assert len(close_attempts) == failed_attempts and not server_closed.is_set()
+        await retry()
+        await server_closed.wait()
+        await retry()
+    assert len(close_attempts) == failed_attempts + 1
+    assert all(connection is close_attempts[0] for connection in close_attempts)
+
+
+@pytest.mark.parametrize("fail_cleanup", [False, True])
+async def test_cancelled_client_preparation_releases_late_resources(monkeypatch, fail_cleanup):
     preparing = asyncio.Event()
     release = threading.Event()
     closed = []
+    async_close_attempts = 0
     loop = asyncio.get_running_loop()
 
     async def close_async(name):
+        nonlocal async_close_attempts
+        if name == "client-async":
+            async_close_attempts += 1
+            if fail_cleanup and async_close_attempts == 1:
+                raise OSError("synthetic unconfirmed client cleanup")
         closed.append(name)
 
     def prepare(_key, config):
@@ -145,6 +222,14 @@ async def test_cancelled_client_preparation_releases_late_resources(monkeypatch)
         assert not task.done()
     finally:
         release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-    assert closed == ["client-async", "client-sync", "http-async", "http-sync"]
+        if fail_cleanup:
+            with pytest.raises(DirectVoiceStartupCleanupError) as failure:
+                await task
+            assert closed == ["client-sync", "http-async", "http-sync"]
+            await failure.value.retry_cleanup()
+            assert closed == ["client-sync", "http-async", "http-sync", "client-async"]
+            assert async_close_attempts == 2
+        else:
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert closed == ["client-async", "client-sync", "http-async", "http-sync"]

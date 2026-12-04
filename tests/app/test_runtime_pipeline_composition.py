@@ -45,9 +45,11 @@ from puripuly_heart.core.runtime.prebuilt_local_asr_provider_runtime import (
     PrebuiltLocalASRProviderRuntimeFactory,
 )
 from puripuly_heart.core.storage.secrets import InMemorySecretStore
+from puripuly_heart.core.stt.backend import STTRecognitionUnit
 from puripuly_heart.core.translation_backend import TranslationBackend, TranslationBackendRequest
 from puripuly_heart.domain.events import STTFinalEvent, UIEventType
 from puripuly_heart.domain.models import Transcript, Translation
+from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionUnitIdentity
 
 
 class ManagedRelease:
@@ -1306,7 +1308,7 @@ async def test_direct_voice_channels_authorize_current_capture_and_keep_text_ind
         replace_translation_runtime_enabled(configuration, True)
         self_session = self_capture.start(self_config)
         assert self_session is not None
-        pcm = b"\\x01\\x00" * 160
+        pcm = bytes((1, 0)) * 160
         self_session.feed(pcm, speech=True)
         first, second = await get(openings), await get(openings)
         old_callbacks = {target: callback for _, target, _, callback in (first, second)}
@@ -1355,6 +1357,7 @@ async def test_direct_voice_channels_authorize_current_capture_and_keep_text_ind
         voice.credentials_changed()
         assert not current.active and not peer_session.active
         old_peer_callback("stale after a key change")
+        replace_translation_runtime_enabled(configuration, False)
         current_peer = peer_capture.start(peer_config)
         assert current_peer is not None
         current_peer.feed(pcm, speech=True)
@@ -1365,7 +1368,6 @@ async def test_direct_voice_channels_authorize_current_capture_and_keep_text_ind
             0
         ].translation.text == "peer after key rotation"
 
-        replace_translation_runtime_enabled(configuration, False)
         await pipeline.llm_runtime.replace_provider(TextBackend(), start=False)
         replace_translation_runtime_settings(
             configuration, project_translation_runtime_settings_from_vnext(settings)
@@ -1392,6 +1394,31 @@ async def test_direct_voice_channels_authorize_current_capture_and_keep_text_ind
         assert openings.empty()
         assert not current_peer.active
         assert build_peer_capture_session_config_from_vnext(settings).provider_context is not None
+
+        replace_translation_runtime_settings(
+            configuration,
+            project_translation_runtime_settings_from_vnext(settings),
+            peer_translation_enabled=True,
+        )
+        pipeline.output_runtime.activate_peer_generation(1)
+        stream = RecognitionStreamIdentity("peer", 1, 2, "legacy-epoch", ("soniox",))
+
+        async def recognized(text: str, order: int) -> None:
+            await pipeline.peer_translation_channel.handle_recognition_unit(
+                STTRecognitionUnit(RecognitionUnitIdentity(stream, uuid4(), order), text)
+            )
+            await pipeline.translation_turns.wait_for_idle()
+            await pipeline.output_runtime.wait_for_peer_output_idle()
+
+        await recognized("Peer speech while TRANS is off", 1)
+        assert text_requests.empty()
+        replace_translation_runtime_enabled(configuration, True)
+        await recognized("Peer speech after TRANS is enabled", 2)
+        request = await get(text_requests)
+        assert (request.text, request.target_language) == (
+            "Peer speech after TRANS is enabled",
+            "zh-CN",
+        )
     finally:
         await pipeline.resource_owner.close()
         consumer.cancel()

@@ -41,7 +41,8 @@ class ApplicationUiStateAdapter:
     def translation_runtime_ready(self) -> bool | None:
         if uses_direct_voice(self.settings.canonical, "self"):
             voice = self.pipeline.direct_voice
-            return voice.ready() if voice is not None else None
+            status = voice.credential_status() if voice is not None else "unknown"
+            return None if status == "unknown" else status == "available"
         runtime = self.pipeline.llm_runtime
         return runtime.provider is not None if runtime is not None else None
 

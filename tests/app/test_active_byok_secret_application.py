@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
 import logging
 import socket
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,8 +19,11 @@ from puripuly_heart.app.services.provider.provider_runtime_apply import Provider
 from puripuly_heart.app.services.settings.settings_application import (
     settings_view_surface_snapshots,
 )
-from puripuly_heart.app.wiring import wiring_provider_runtime
+from puripuly_heart.app.wiring import wiring_direct_voice, wiring_provider_runtime
 from puripuly_heart.app.wiring.wiring_secrets_factory import create_secret_store
+from puripuly_heart.app.wiring.wiring_stt_factory import (
+    build_self_capture_session_config_from_vnext,
+)
 from puripuly_heart.cli import main as cli
 from puripuly_heart.cli.transport import ControlServer
 from puripuly_heart.composition import application_runtime
@@ -1119,3 +1123,175 @@ async def test_live_voice_routes_converge_without_text_credentials_or_peer_conse
         assert status["channels"]["self"]["runtime_provider"] == "soniox"
         assert status["translation_runtime_ready"] is False
         assert not requests
+
+
+@pytest.mark.asyncio
+async def test_unknown_gemini_credential_can_recover_on_toggle_without_rewrite(
+    composed, monkeypatch
+) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    async with composed(ROUTES[0]) as (app, store, _requests, _path):
+        store.set("gemini_api_key", NEW_CREDENTIAL)
+        control = app.control()
+        voice = control.pipeline.direct_voice
+        original_get = type(store).get
+        unavailable = True
+        reads = 0
+
+        def read_vault(vault, key):
+            nonlocal reads
+            if vault is voice.secrets and key == "gemini_api_key":
+                reads += 1
+                if unavailable:
+                    raise OSError(f"controlled vault outage {NEW_CREDENTIAL}")
+            return original_get(vault, key)
+
+        monkeypatch.setattr(type(store), "get", read_vault)
+        assert (
+            await _submit(
+                app,
+                "settings.apply",
+                {"changes": {"translation.self_voice_route": GEMINI_LIVE_TRANSLATE_VOICE_ROUTE}},
+            )
+        )["status"] == "applied"
+        for _ in range(3):
+            status = await control.query("app.status", {})
+            assert status["channels"]["self"]["credential_status"] == "unknown"
+            assert status["channels"]["self"]["credential_available"] is None
+            assert status["translation_runtime_ready"] is None
+        assert reads == 1
+        assert _presentation(app).projections["translation_needs_key"] is False
+
+        failed = await _submit(app, "translation.set", {"enabled": True})
+        assert failed["action"] == "retry_gemini_credential_read"
+        assert reads == 2
+        history = (await control.query("diagnostics.history", {}))["records"]
+        assert any(
+            record["code"] == "gemini_live_translate.credential_read_failed"
+            and record["channel"] == "self"
+            for record in history
+        )
+        _assert_private(history)
+
+        unavailable = False
+        assert (await _submit(app, "translation.set", {"enabled": True}))["status"] == "applied"
+        recovered = await control.query("app.status", {})
+        assert recovered["translation_runtime_ready"] is True
+        assert recovered["channels"]["self"]["credential_status"] == "available"
+        assert reads == 3
+
+
+@pytest.mark.asyncio
+async def test_direct_target_stall_is_retained_and_fresh_speech_recovers(composed, monkeypatch):
+    opened = []
+    stalled_session_closed = asyncio.Event()
+    primary_text = "synthetic primary caption"
+    recovered_text = "synthetic recovered caption"
+    private_source = "synthetic private speech"
+
+    class VoiceBackend:
+        def __init__(self, *, api_key):
+            _assert_credential(api_key, NEW_CREDENTIAL)
+
+        async def open_session(self, *, target_language, on_source, on_translation, **_kwargs):
+            opened.append(target_language)
+            recovery = target_language == "ja" and opened.count("ja") == 2
+
+            class Session:
+                async def send_audio(self, pcm):
+                    if not any(pcm):
+                        return
+                    if target_language == "en":
+                        on_source(private_source, "ko")
+                        on_translation(primary_text)
+                    elif recovery:
+                        on_translation(recovered_text)
+
+                async def close(self):
+                    if target_language == "ja" and not recovery:
+                        stalled_session_closed.set()
+
+            return Session()
+
+    monkeypatch.setattr(wiring_direct_voice, "GeminiLiveTranslateBackend", VoiceBackend)
+    async with composed(ROUTES[0]) as (app, _store, _requests, _path):
+        assert (
+            await _submit(
+                app,
+                "settings.apply",
+                {
+                    "changes": {
+                        "translation.self_voice_route": GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+                        "languages": {"source": "ko", "target": "en", "secondary_target": "ja"},
+                    }
+                },
+            )
+        )["status"] == "applied"
+        assert (
+            await _submit(app, "secrets.set", {"name": "gemini_api_key", "value": NEW_CREDENTIAL})
+        )["status"] == "applied"
+        assert (await _submit(app, "translation.set", {"enabled": True}))["status"] == "applied"
+        control = app.control()
+        voice = control.pipeline.direct_voice
+        session = voice.acquire(
+            "self", build_self_capture_session_config_from_vnext(app.compatibility_settings())
+        )
+        assert session is not None
+        try:
+            started_at = asyncio.get_running_loop().time()
+            session.feed(bytes((1, 0)) * 160, speech=True)
+            async with asyncio.timeout(2):
+                while _presentation(app).dashboard.translation != primary_text:
+                    await asyncio.sleep(0.01)
+            async with asyncio.timeout(7):
+                while not voice.target_failures("self"):
+                    await asyncio.sleep(0.02)
+            assert asyncio.get_running_loop().time() - started_at >= 4.5
+            channel = (await control.query("providers.status", {}))["channels"]["self"]
+            [failure] = channel["voice_target_failures"]
+            assert failure["target_language"] == "ja"
+            assert failure["code"] == "gemini_live_translate.translation_stalled"
+            assert failure["action"] == "speak_again"
+            history = await control.query(
+                "diagnostics.history", {"diagnostic_id": failure["diagnostic_id"]}
+            )
+            [record] = history["records"]
+            assert record["component"] == "provider.gemini_live_translate"
+            assert record["operation"] == "voice_translate"
+            assert record["code"] == failure["code"] and record["category"] == "timeout"
+            assert record["channel"] == "self" and record["fields"]["target_language"] == "ja"
+            _assert_private(history)
+            assert all(text not in repr(history) for text in (private_source, primary_text))
+            assert _presentation(app).dashboard.translation == primary_text
+            assert _presentation(app).dashboard.issue is None
+
+            await asyncio.wait_for(stalled_session_closed.wait(), timeout=2)
+            await asyncio.sleep(0)
+            cursor = control.events.sequence
+            session.feed(bytes((2, 0)) * 160, speech=True)
+            async with asyncio.timeout(2):
+                while voice.target_failures("self"):
+                    await asyncio.sleep(0.01)
+            assert opened.count("ja") == 2
+            channel = (await control.query("providers.status", {}))["channels"]["self"]
+            assert channel["voice_target_failures"] == []
+            async with (
+                asyncio.timeout(6),
+                aclosing(
+                    control.events.subscribe(
+                        topics=["translation"],
+                        channel="self",
+                        include_transcripts=False,
+                        include_translations=True,
+                        after=cursor,
+                    )
+                ) as translations,
+            ):
+                async for event in translations:
+                    if event.get("text") == recovered_text:
+                        assert event["target_index"] == 1
+                        break
+                else:
+                    pytest.fail("the recovered target did not publish its translation")
+        finally:
+            await session.close()

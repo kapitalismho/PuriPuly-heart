@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
+from puripuly_heart.config.voice_routing import DirectVoiceCredentialStatus
 from puripuly_heart.core.messages import TransactionResult
 
 
@@ -78,6 +79,7 @@ class TranslationEnableOwner:
     starting_sink: TranslationEnableStartingSink | None = None
     mutation_settled: Callable[[], None] | None = None
     sync_direct_voice: TranslationEnableTeardown | None = None
+    retry_direct_voice_credential: Callable[[], DirectVoiceCredentialStatus] | None = None
     intent_enabled: bool = False
     generation: int = 0
     _ingress_stopped: bool = field(init=False, default=False, repr=False)
@@ -149,10 +151,20 @@ class TranslationEnableOwner:
                 return False
             state = self.state_provider()
             if enabled and state.direct_voice_selected and not state.direct_voice_ready:
-                if not previous_enabled:
-                    self.dashboard_sink(False)
-                self.log_error("Gemini Live Translate requires a Gemini API key.")
-                return False
+                credential = (
+                    self.retry_direct_voice_credential()
+                    if self.retry_direct_voice_credential is not None
+                    else "missing"
+                )
+                if credential != "available":
+                    if not previous_enabled:
+                        self.dashboard_sink(False)
+                    self.log_error(
+                        "Cannot read the Gemini API key. Check the credential store and retry."
+                        if credential == "unknown"
+                        else "Gemini Live Translate requires a Gemini API key."
+                    )
+                    return False
             if enabled and not state.direct_voice_selected and not state.llm_available:
                 self.runtime_sink(False)
                 self.dashboard_sink(False)

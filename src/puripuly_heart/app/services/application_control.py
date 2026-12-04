@@ -1081,9 +1081,16 @@ class ApplicationControlOwner:
                 "provider": self._snapshot_json(provider) if provider is not None else None,
             }
             if direct:
-                channels[channel]["credential_available"] = voice is not None and voice.ready()
+                credential = voice.credential_status() if voice is not None else "unknown"
+                channels[channel]["credential_status"] = credential
+                channels[channel]["credential_available"] = (
+                    None if credential == "unknown" else credential == "available"
+                )
                 channels[channel]["voice_channel_active"] = voice is not None and voice.active(
                     channel
+                )
+                channels[channel]["voice_target_failures"] = (
+                    _json(voice.target_failures(channel)) if voice is not None else []
                 )
         return channels
 
@@ -2707,10 +2714,15 @@ class ApplicationControlOwner:
                 transaction_data = (
                     {"transaction": consent_transaction} if consent_transaction is not None else {}
                 )
-                if enabled and channel == "peer" and state.get("credential_available") is False:
+                credential = state.get("credential_status")
+                if enabled and channel == "peer" and credential in {"missing", "unknown"}:
                     return {
                         "status": "action_required",
-                        "action": "set_gemini_api_key",
+                        "action": (
+                            "retry_gemini_credential_read"
+                            if credential == "unknown"
+                            else "set_gemini_api_key"
+                        ),
                         "channel": state,
                         **transaction_data,
                     }
@@ -2759,6 +2771,9 @@ class ApplicationControlOwner:
             if enabled and uses_direct_voice(app.compatibility_settings(), "self"):
                 if state.translation_runtime_ready is False:
                     return {"status": "action_required", "action": "set_gemini_api_key"}
+                voice = getattr(self.pipeline, "direct_voice", None)
+                if voice is not None and voice.credential_status() == "unknown":
+                    return {"status": "action_required", "action": "retry_gemini_credential_read"}
                 return {
                     "status": "degraded",
                     "translation_enabled": state.translation_enabled,

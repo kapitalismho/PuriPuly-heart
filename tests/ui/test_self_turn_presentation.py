@@ -1100,6 +1100,7 @@ async def test_direct_targets_publish_independently_and_settle_once(presentation
 
     await harness.start()
     try:
+        owner.reserve_direct_voice("self", self_id)
         await deliver(self_unit)
         assert sender.sent == ["二"]
         assert not presenter.snapshot().blocks
@@ -1129,6 +1130,7 @@ async def test_direct_targets_publish_independently_and_settle_once(presentation
             (1, "Source tardive", "二"),
         ]
 
+        owner.reserve_direct_voice("peer", peer_id)
         await deliver(peer_unit)
         await eventually(lambda: block(peer_id) is not None)
         peer_block = block(peer_id)
@@ -1180,6 +1182,7 @@ async def test_direct_targets_publish_independently_and_settle_once(presentation
         peer_with_source = replace(
             peer_unit, utterance_id=uuid4(), source_text="Source cachée", translations=("Another",)
         )
+        owner.reserve_direct_voice("peer", peer_with_source.utterance_id)
         await deliver(peer_with_source)
         await eventually(lambda: block(peer_with_source.utterance_id) is not None)
         hidden_source = block(peer_with_source.utterance_id)
@@ -1206,6 +1209,7 @@ async def test_direct_final_remains_in_history_but_does_not_reclaim_newer_keyboa
         voice = DirectVoiceSnapshot(
             "self", uuid4(), "fr", ("en", "ja"), "", ("earlier voice", ""), 1, False
         )
+        owner.reserve_direct_voice("self", voice.utterance_id)
 
         await owner.publish_direct_voice(voice, is_current=lambda: True)
         await eventually(lambda: card._display_text.value == "earlier voice")
@@ -1240,10 +1244,9 @@ async def test_direct_final_remains_in_history_but_does_not_reclaim_newer_keyboa
             lambda: any(call["text"] == "slower keyboard" for call in destination.provider.calls)
         )
 
-        await owner.publish_direct_voice(
-            replace(voice, utterance_id=uuid4(), translations=("fresh voice", "")),
-            is_current=lambda: True,
-        )
+        fresh = replace(voice, utterance_id=uuid4(), translations=("fresh voice", ""))
+        owner.reserve_direct_voice("self", fresh.utterance_id)
+        await owner.publish_direct_voice(fresh, is_current=lambda: True)
         await eventually(lambda: card._display_text.value == "fresh voice")
         assert destination.chatbox.messages[-1].text == "fresh voice"
         held.set()
@@ -1272,6 +1275,7 @@ async def test_revoked_direct_route_cannot_apply_queued_caption_or_later_chatbox
     )
     await harness.start()
     try:
+        owner.reserve_direct_voice("self", voice.utterance_id)
         async with presenter._ownership_transition_lock:
             await owner.publish_direct_voice(voice, is_current=lambda: active)
             assert sender.sent == ["retired"]
@@ -1293,6 +1297,7 @@ async def test_revoked_direct_route_cannot_apply_queued_caption_or_later_chatbox
         )
         assert not presentation.logs.conversation_records
         fresh = replace(voice, utterance_id=uuid4(), translations=("fresh",), final=True)
+        owner.reserve_direct_voice("self", fresh.utterance_id)
         await owner.publish_direct_voice(fresh, is_current=lambda: True)
         await eventually(lambda: bool(presenter.snapshot().blocks))
         assert [block.primary_text for block in presenter.snapshot().blocks] == ["fresh"]
@@ -1300,3 +1305,115 @@ async def test_revoked_direct_route_cannot_apply_queued_caption_or_later_chatbox
     finally:
         await harness.stop()
         await presenter.close()
+
+
+async def test_first_direct_fragments_after_keyboard_do_not_retake_any_self_destination(
+    presentation,
+):
+    presenter = OverlayPresenter(OverlayCalibration())
+    try:
+        async with OwnerPresentation(
+            presentation.dashboard,
+            presentation.logs,
+            presentation.runtime,
+            targets=("en", "ja"),
+        ) as destination:
+            harness = destination.harness
+            owner = harness.output_projection
+            await owner.output_runtime.replace_overlay_sink(presenter)
+            owner.reserve_direct_voice_turn = harness.translation_turns.reserve_direct_voice_turn
+            voice = DirectVoiceSnapshot(
+                "self", uuid4(), "fr", ("en", "ja"), "", ("late English", "遅い"), 1, False
+            )
+            owner.reserve_direct_voice("self", voice.utterance_id)
+            typed = await harness.self_owner.submit_text("new keyboard", source="You")
+            await eventually(lambda: harness.translation_turns.is_parent_closed(typed.turn_id))
+            await harness.ui_events.join()
+            card = presentation.dashboard.display_card
+            assert card._display_text.value == "en:new keyboard"
+            assert destination.chatbox.messages[-1].text == "en:new keyboard\nja:new keyboard"
+            assert any(
+                block.secondary_text == "en:new keyboard" for block in presenter.snapshot().blocks
+            )
+
+            await owner.publish_direct_voice(voice, is_current=lambda: True)
+            await owner.publish_direct_voice(
+                replace(voice, revision=2, final=True), is_current=lambda: True
+            )
+            await harness.ui_events.join()
+            assert card._display_text.value == "en:new keyboard"
+            assert all(
+                message.utterance_id != voice.utterance_id
+                for message in destination.chatbox.messages
+            )
+            assert all(
+                not block.id.endswith(str(voice.utterance_id))
+                for block in presenter.snapshot().blocks
+            )
+            fresh = replace(voice, utterance_id=uuid4(), translations=("voice resumed", ""))
+            owner.reserve_direct_voice("self", fresh.utterance_id)
+            await owner.publish_direct_voice(fresh, is_current=lambda: True)
+            await eventually(
+                lambda: any(
+                    block.primary_text == "voice resumed" for block in presenter.snapshot().blocks
+                )
+            )
+            assert [
+                row.translated_text
+                for row in presentation.logs.conversation_records
+                if row.utterance_id == str(voice.utterance_id)
+            ] == ["late English", "遅い"]
+    finally:
+        await presenter.close()
+
+
+async def test_newer_peer_and_keyboard_own_card_while_other_channel_keeps_settling(
+    presentation,
+):
+    card = presentation.dashboard.display_card
+    async with OwnerPresentation(
+        presentation.dashboard, presentation.logs, presentation.runtime, targets=("en", "ja")
+    ) as destination:
+        harness = destination.harness
+        owner = harness.output_projection
+        owner.reserve_direct_voice_turn = harness.translation_turns.reserve_direct_voice_turn
+        voice = DirectVoiceSnapshot(
+            "self", uuid4(), "fr", ("en", "ja"), "", ("Self first", ""), 1, False
+        )
+        peer = DirectVoiceSnapshot("peer", uuid4(), "fr", ("en",), "", ("Peer first",), 1, False)
+
+        async def deliver(snapshot):
+            await owner.publish_direct_voice(snapshot, is_current=lambda: True)
+            await harness.ui_events.join()
+
+        owner.reserve_direct_voice("self", voice.utterance_id)
+        owner.reserve_direct_voice("peer", peer.utterance_id)
+        await deliver(peer)
+        assert card._display_text.value == "Peer first"
+        await deliver(voice)
+        assert card._display_text.value == "Peer first"
+        assert destination.chatbox.messages[-1].text == "Self first"
+        peer = replace(peer, revision=2, translations=("Peer progress",))
+        await deliver(peer)
+        assert card._display_text.value == "Peer progress"
+        await deliver(replace(voice, revision=2, translations=("Self first", "第二")))
+        assert card._display_text.value == "Peer progress"
+        assert destination.chatbox.messages[-1].text == "Self first\n第二"
+        await deliver(replace(voice, revision=3, final=True, translations=("Self settled", "第二")))
+        assert card._display_text.value == "Peer progress"
+        assert destination.chatbox.messages[-1].text == "Self settled\n第二"
+
+        typed = await harness.self_owner.submit_text("newer keyboard", source="You")
+        await eventually(lambda: harness.translation_turns.is_parent_closed(typed.turn_id))
+        await harness.ui_events.join()
+        assert card._display_text.value == "en:newer keyboard"
+        await deliver(replace(peer, revision=3, final=True))
+        assert card._display_text.value == "en:newer keyboard"
+        assert any(
+            row.utterance_id == str(peer.utterance_id) and row.translated_text == "Peer progress"
+            for row in presentation.logs.conversation_records
+        )
+        assert any(
+            row.utterance_id == str(voice.utterance_id) and row.translated_text == "Self settled"
+            for row in presentation.logs.conversation_records
+        )

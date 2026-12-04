@@ -542,14 +542,14 @@ def compose_provider_runtime(
             if managed_gemma is None:
                 raise RuntimeError("managed Gemma translation runtime is unavailable")
             config = translation_runtime_configuration_provider()
+            translation_enabled = config is not None and config.snapshot().value.translation_enabled
+            self_direct = uses_direct_voice(canonical, "self")
             translation_on = managed_gemma_translation_desired(
-                translation_enabled=bool(
-                    config is not None
-                    and config.snapshot().value.translation_enabled
-                    and not uses_direct_voice(canonical, "self")
-                ),
+                translation_enabled=translation_enabled and not self_direct,
                 peer_translation_enabled=(
-                    settings.peer_translation_enabled() and not uses_direct_voice(canonical, "peer")
+                    settings.peer_translation_enabled()
+                    and not uses_direct_voice(canonical, "peer")
+                    and (translation_enabled or not self_direct)
                 ),
             )
             if not translation_on:

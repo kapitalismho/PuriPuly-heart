@@ -89,7 +89,8 @@ class OverlayLogicalTurnEntry:
     caption_revision: int = 0
     source_closed: bool = False
     caption_staged: bool = False
-    direct_voice: bool = False
+    direct_voice_is_current: Callable[[], bool] | None = field(default=None, repr=False)
+    direct_voice_idle: bool = False
     peer_caption_revision: int = -1
     peer_caption_final: bool = False
     peer_source_only: bool = False
@@ -120,6 +121,10 @@ class OverlayLogicalTurnEntry:
     peer_registration_count: int = 0
     peer_last_visible_at: float | None = None
     peer_cached_at: float | None = None
+
+    @property
+    def direct_voice(self) -> bool:
+        return self.direct_voice_is_current is not None
 
     @property
     def block_id(self) -> str:
@@ -293,7 +298,7 @@ class OverlayPresentationState:
         if live_key is None:
             return None
         entry = self.entries.get(live_key)
-        if entry is None or not entry.live_text:
+        if entry is None or entry.direct_voice_idle or not entry.live_text:
             return None
         return ActiveSelfOverlayMetadata(
             text=entry.live_text,
@@ -759,7 +764,12 @@ class OverlayPresentationState:
             return OverlayReductionResult(entry is not None)
         if entry is None:
             entry = self.entry_for(event.channel, event.utterance_id)
-        entry.direct_voice = event.direct_voice_is_current is not None
+        entry.direct_voice_is_current = event.direct_voice_is_current
+        if entry.direct_voice_idle and (
+            entry.original_text != event.text or entry.translation_text != event.secondary_text
+        ):
+            entry.direct_voice_idle = False
+            entry.publishable_seq = event.seq
         previous_translation = self._rendered_self_translation_text(entry)
         previous_payload = (
             entry.original_text,
@@ -1446,7 +1456,13 @@ class OverlayPresentationState:
             and event.speaker_assignment.attribution.source in {"soniox", "elevenlabs_scribe"}
         )
         self._remember_entry_input_seq(entry, event_seq=event.seq)
-        entry.direct_voice = direct_voice
+        if entry.direct_voice_idle and (
+            (event.source_text.strip() and entry.original_text != event.source_text)
+            or entry.translation_text != event.text
+        ):
+            entry.direct_voice_idle = False
+            entry.publishable_seq = event.seq
+        entry.direct_voice_is_current = event.direct_voice_is_current
         if event.source_text.strip():
             entry.original_text = event.source_text
             entry.original_language = event_source_language
@@ -1607,6 +1623,15 @@ class OverlayPresentationState:
             entry = self.display_entry(key)
             if entry is None:
                 continue
+            if (
+                isinstance(entry, OverlayLogicalTurnEntry)
+                and entry.direct_voice
+                and entry.closed_seq is None
+            ):
+                entry.direct_voice_idle = True
+                entry.visible_since = None
+                entry.last_meaningful_visible_at = None
+                continue
             self.remove_entry(
                 key,
                 reason="expired",
@@ -1680,6 +1705,10 @@ class OverlayPresentationState:
         active_self_key = (
             live_self_entry[0]
             if live_self_entry is not None
+            and not (
+                isinstance(live_self_entry[1], OverlayLogicalTurnEntry)
+                and live_self_entry[1].direct_voice_idle
+            )
             and (
                 live_self_entry[1].live_text
                 or (
@@ -1763,8 +1792,10 @@ class OverlayPresentationState:
     ) -> bool:
         if isinstance(entry, PeerFragmentRegistration):
             entry = entry.parent
+        if entry.direct_voice_idle:
+            return False
         if entry.channel == "peer":
-            if not translation_enabled:
+            if not translation_enabled and not entry.direct_voice:
                 return bool(entry.live_text.strip() or entry.original_text.strip())
             return bool(
                 entry.translation_text.strip()
@@ -1865,6 +1896,8 @@ class OverlayPresentationState:
         visible_ttl_seconds: float,
         self_translation_min_visible_seconds: float,
     ) -> tuple[float | None, float | None, float | None]:
+        if isinstance(entry, OverlayLogicalTurnEntry) and entry.direct_voice_idle:
+            return entry.closed_at, None, None
         if (
             entry.channel == "self"
             and not (isinstance(entry, OverlayLogicalTurnEntry) and entry.direct_voice)
@@ -2270,6 +2303,8 @@ class OverlayPresentationState:
                 return None
             live_secondary_text = entry.live_secondary_text.strip()
             secondary_text = live_secondary_text or entry.translation_text.strip()
+            if entry.direct_voice:
+                secondary_text = _single_line_direct_translation(secondary_text)
             secondary_language = (
                 entry.live_secondary_language if live_secondary_text else entry.translation_language
             )
@@ -2322,7 +2357,7 @@ class OverlayPresentationState:
                 if position is not None and position < len(entry.peer_fragments)
                 else None
             )
-            if not translation_enabled:
+            if not translation_enabled and not entry.direct_voice:
                 live_source_text = entry.live_text.strip()
                 if live_source_text:
                     return OverlayPresentationBlock(
@@ -2456,6 +2491,8 @@ class OverlayPresentationState:
         if not primary_text:
             return None
         secondary_text = entry.translation_text.strip()
+        if entry.direct_voice:
+            secondary_text = _single_line_direct_translation(secondary_text)
         secondary_enabled = show_translation
 
         return OverlayPresentationBlock(
@@ -2533,6 +2570,10 @@ class OverlayPresentationState:
 
     def _format_entry_key(self, key: OverlayEntryKey) -> str:
         return f"{key[0]}:{key[1]}"
+
+
+def _single_line_direct_translation(text: str) -> str:
+    return " ".join(text.split()) if "\n" in text or "\r" in text else text
 
 
 def _content_language_or_none(language: str | None) -> str | None:

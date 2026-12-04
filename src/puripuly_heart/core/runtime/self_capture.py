@@ -10,6 +10,7 @@ from typing import Literal, Protocol, cast
 from uuid import UUID
 
 from puripuly_heart.config.resolved import vad_exit_threshold
+from puripuly_heart.core.audio.gate import DirectCaptureGate, VrcMicAudioGate
 from puripuly_heart.core.audio.ownership import (
     SELF_RETAINED_AUDIO_CAPACITY_BYTES,
     SELF_RETAINED_AUDIO_CAPACITY_SAMPLE_EQUIVALENTS,
@@ -34,6 +35,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     ProviderRuntimeBuildRequest,
 )
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.core.owned_thread import wait_for_owned_future
 from puripuly_heart.core.runtime.direct_voice_capture import (
     DIRECT_VOICE_PROVIDER_ID,
     DirectVoiceCapture,
@@ -547,6 +549,7 @@ class SelfCaptureSessionOwner:
         "_source",
         "_vad",
         "_direct_voice",
+        "_direct_gate",
         "_loop_task",
         "_transition_task",
         "_vad_dispatch",
@@ -575,6 +578,7 @@ class SelfCaptureSessionOwner:
         state_changed: SelfCaptureStateChanged | None = None,
         diagnostic_sink: SelfCaptureDiagnosticSink | None = None,
         audio_gate_reset: Callable[[], object] | None = None,
+        audio_gate: VrcMicAudioGate | None = None,
         get_direct_voice: DirectVoiceCaptureFactory[SelfCaptureSessionConfig] | None = None,
     ) -> None:
         self._admission = admission
@@ -587,6 +591,8 @@ class SelfCaptureSessionOwner:
         self._state_changed = state_changed
         self._diagnostic_sink = diagnostic_sink
         self._audio_gate_reset = audio_gate_reset
+        self._audio_gate = audio_gate
+        self._direct_gate: DirectCaptureGate | None = None
         self._get_direct_voice = get_direct_voice
         self._direct_voice: DirectVoiceCapture | None = None
         self._state = SelfCaptureSessionState.STOPPED
@@ -715,7 +721,13 @@ class SelfCaptureSessionOwner:
             and stream.settings_scope == settings.recognition_scope
         )
 
+    def _stop_direct_gate(self) -> None:
+        if self._direct_gate is not None:
+            self._direct_gate.close()
+            self._direct_gate = None
+
     def _advance_generation(self) -> int:
+        self._stop_direct_gate()
         if self._direct_voice is not None:
             self._direct_voice.retire()
         self._generation += 1
@@ -1345,13 +1357,17 @@ class SelfCaptureSessionOwner:
                 release_provider=not direct_selected,
             )
             return
+        if direct_selected and self._audio_gate is not None:
+            self._direct_gate = self._audio_gate.watch_direct_capture()
         try:
             source = self._source_factory(config)
             if inspect.isawaitable(source):
                 source = await source
         except asyncio.CancelledError:
+            self._stop_direct_gate()
             raise
         except AudioSourceOpenFailure as exc:
+            self._stop_direct_gate()
             self._retain_source(exc.source)
             self._last_cleanup_exception = exc
             await self._fail_start(
@@ -1363,6 +1379,7 @@ class SelfCaptureSessionOwner:
             )
             return
         except Exception as exc:
+            self._stop_direct_gate()
             await self._fail_start(
                 generation,
                 config,
@@ -1372,7 +1389,8 @@ class SelfCaptureSessionOwner:
             )
             return
         if self._is_stale(generation):
-            await self._close_source(source)
+            self._retain_source(source)
+            await self._close_retired_source(source)
             if not direct_selected:
                 await self._release_provider(mode="abort")
             return
@@ -1383,6 +1401,8 @@ class SelfCaptureSessionOwner:
             try:
                 acquire = self._get_direct_voice
                 self._direct_voice = acquire(config) if acquire is not None else None
+                if self._direct_voice is None:
+                    self._stop_direct_gate()
             except Exception as exc:
                 await self._fault_generation_locked(
                     generation,
@@ -1402,6 +1422,7 @@ class SelfCaptureSessionOwner:
                 config=config,
                 capture_generation=capture_generation,
                 direct_voice=self._direct_voice,
+                direct_gate=self._direct_gate,
             ),
             name="SelfCaptureSessionOwner:session-loop",
         )
@@ -1589,6 +1610,7 @@ class SelfCaptureSessionOwner:
         config: SelfCaptureSessionConfig,
         capture_generation: _CaptureGeneration,
         direct_voice: DirectVoiceCapture | None,
+        direct_gate: DirectCaptureGate | None,
     ) -> None:
         if config.provider_id == DIRECT_VOICE_PROVIDER_ID:
             await self._run_audio_loop(
@@ -1597,6 +1619,7 @@ class SelfCaptureSessionOwner:
                 sink=None,
                 target_sample_rate_hz=config.target_sample_rate_hz,
                 direct_voice=direct_voice,
+                direct_capture_gate=direct_gate,
             )
             return
         ledger = PeerAudioSegmentLedger(
@@ -1621,7 +1644,10 @@ class SelfCaptureSessionOwner:
             )
             await dispatch.finish()
         finally:
-            if self._vad_dispatch is dispatch:
+            if (
+                self._vad_dispatch is dispatch
+                and self._state is not SelfCaptureSessionState.STOPPING
+            ):
                 self._vad_dispatch = None
 
     def _reconfigure_vad(self, config: SelfCaptureSessionConfig) -> None:
@@ -1894,20 +1920,20 @@ class SelfCaptureSessionOwner:
         )
         loop_task = self._loop_task
         source = self._source
-        self._loop_task = None
+        prior_cleanup_debt = tuple(self._retired_sources)
+        if source is not None:
+            self._retain_source(source)
         self._source = None
         self._vad = None
         self._capture_generation = None
         vad_dispatch = self._vad_dispatch
-        self._vad_dispatch = None
         self._state = SelfCaptureSessionState.STOPPING
         self._notify_state_changed()
         failures: list[Exception] = []
-        prior_cleanup_debt = tuple(self._retired_sources)
         if loop_task is not None and loop_task is not completed_task:
             if not loop_task.done():
                 loop_task.cancel()
-            results = await asyncio.gather(loop_task, return_exceptions=True)
+            results = await wait_for_owned_future(asyncio.gather(loop_task, return_exceptions=True))
             for result in results:
                 if isinstance(result, Exception):
                     self._retain_secondary_failure(
@@ -1918,6 +1944,19 @@ class SelfCaptureSessionOwner:
                             code="capture.self.background_failed",
                         )
                     )
+        self._loop_task = None
+        if vad_dispatch is not None:
+            try:
+                await vad_dispatch.abort()
+            except Exception as exc:
+                failures.append(exc)
+            self._vad_dispatch = None
+        if source is not None:
+            try:
+                await self._close_retired_source(source)
+            except Exception as exc:
+                failures.append(exc)
+        await self._retry_cleanup_debt(failures, prior_cleanup_debt)
         if self._direct_voice is not None:
             try:
                 await self._direct_voice.close()
@@ -1925,18 +1964,6 @@ class SelfCaptureSessionOwner:
                 failures.append(exc)
             else:
                 self._direct_voice = None
-        if vad_dispatch is not None:
-            try:
-                await vad_dispatch.abort()
-            except Exception as exc:
-                failures.append(exc)
-        if source is not None:
-            try:
-                await self._close_source(source)
-            except Exception as exc:
-                self._retain_source(source)
-                failures.append(exc)
-        await self._retry_cleanup_debt(failures, prior_cleanup_debt)
         if self._audio_gate_reset is not None:
             try:
                 self._audio_gate_reset()
@@ -1967,6 +1994,8 @@ class SelfCaptureSessionOwner:
                 if release_mode == "abort":
                     self._provider_activation = None
                     self._provider_signature = None
+        if generation != self._generation:
+            return
         if not preserve_intent:
             self._desired_active = False
         if failures:
@@ -2057,13 +2086,13 @@ class SelfCaptureSessionOwner:
     ) -> None:
         for source in sources:
             try:
-                await self._close_source(source)
+                await self._close_retired_source(source)
             except Exception as exc:
                 failures.append(exc)
-            else:
-                self._retired_sources = [
-                    item for item in self._retired_sources if item is not source
-                ]
+
+    async def _close_retired_source(self, source: object) -> None:
+        await self._close_source(source)
+        self._retired_sources = [item for item in self._retired_sources if item is not source]
 
     def _retain_source(self, source: object) -> None:
         if not any(item is source for item in self._retired_sources):

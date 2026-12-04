@@ -348,6 +348,17 @@ DOMAIN_CODES = (
     | AUDIO_DIAGNOSE_FAILURE_CODES
     | PHOTO_FAILURE_CODES
     | frozenset(
+        {
+            "gemini_live_translate.credential_required",
+            "gemini_live_translate.credential_read_failed",
+            "gemini_live_translate.startup_failed",
+            "gemini_live_translate.audio_backpressure",
+            "gemini_live_translate.transport_failed",
+            "gemini_live_translate.translation_stalled",
+            "gemini_live_translate.cleanup_failed",
+        }
+    )
+    | frozenset(
         f"{surface}.{category}"
         for surface in ("provider", "stt")
         for category in DIAGNOSTIC_CATEGORIES

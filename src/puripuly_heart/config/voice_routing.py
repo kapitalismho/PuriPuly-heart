@@ -6,6 +6,8 @@ from typing import Literal
 from .settings_vnext.schema import AppSettingsVNext
 from .translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
 
+DirectVoiceCredentialStatus = Literal["available", "missing", "unknown"]
+
 
 def uses_direct_voice(settings: AppSettingsVNext | None, channel: Literal["self", "peer"]) -> bool:
     if settings is None:

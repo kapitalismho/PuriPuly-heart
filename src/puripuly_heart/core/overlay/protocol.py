@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Literal
@@ -73,6 +74,9 @@ class OverlayPresentationBlock:
     publication_order: int | None = None
     publication_index: int | None = None
     speaker_style: SpeakerStyle | None = None
+    direct_voice_is_current: Callable[[], bool] | None = field(
+        default=None, compare=False, repr=False
+    )
 
     def to_dict(self) -> dict[str, object]:
         payload: dict[str, object] = {

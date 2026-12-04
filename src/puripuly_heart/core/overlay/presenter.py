@@ -1146,6 +1146,10 @@ class OverlayPresenter(OverlaySink):
     ) -> None:
         now = self.clock.now()
         self._discard_revoked_peer_pending()
+        for key, entry in tuple(self._entries.items()):
+            guard = entry.direct_voice_is_current
+            if guard is not None and not guard():
+                self._remove_entry(key, reason="publication_revoked", now=now)
         self._expire_closed_entries(now=now)
         self._presentation_state.promote_staged_self(
             now=now,
@@ -1234,7 +1238,9 @@ class OverlayPresenter(OverlaySink):
         snapshot = self._presentation_state.generate_snapshot(
             revision=self._revision,
             calibration=next_calibration,
-            rendered_entries=rendered_entries,
+            rendered_entries=[
+                (key, self._guard_direct_voice_block(key, block)) for key, block in rendered_entries
+            ],
             native_fresh_render_generations=(
                 self._retry_projection.generations if self.native_retry_enabled else None
             ),
@@ -1265,6 +1271,24 @@ class OverlayPresenter(OverlaySink):
                 snapshot,
                 block_expirations=block_expirations,
             )
+
+    def _guard_direct_voice_block(
+        self, key: tuple[str, UUID], block: OverlayPresentationBlock
+    ) -> OverlayPresentationBlock:
+        entry = self._entries.get(key)
+        if entry is None or (route_is_current := entry.direct_voice_is_current) is None:
+            return block
+        deadline = self._entry_expiration_deadline(entry)
+
+        def is_current() -> bool:
+            return (
+                self._entries.get(key) is entry
+                and not entry.direct_voice_idle
+                and (deadline is None or self.clock.now() < deadline)
+                and route_is_current()
+            )
+
+        return replace(block, direct_voice_is_current=is_current)
 
     def _refresh_visible_expiration_deadlines(
         self,

@@ -13,6 +13,7 @@ from puripuly_heart.app.services.provider.provider_runtime_apply import (
     ProviderRuntimeConvergenceError,
 )
 from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+from puripuly_heart.config.voice_routing import DirectVoiceCredentialStatus
 from puripuly_heart.core.peer_capture import (
     PeerCaptureDiagnostic,
     PeerCaptureFailureReason,
@@ -106,6 +107,7 @@ class PeerApplicationOwner:
         repr=False,
     )
     mutation_settled: PeerApplicationEffect | None = field(default=None, repr=False)
+    retry_direct_voice_credential: Callable[[], DirectVoiceCredentialStatus] | None = None
     _runtime: PeerCaptureSessionOwner | None = field(init=False, default=None, repr=False)
     _rebuild: ProviderRuntimeRebuildService = field(
         init=False,
@@ -456,9 +458,19 @@ class PeerApplicationOwner:
                 await self._notify_translation_demand()
             return
         if enabled and direct_voice and not state.peer_provider_available:
-            self._activation_starting = False
-            self.log_failure("[PeerCapture] Gemini Live Translate requires a Gemini API key.")
-            return
+            credential = (
+                self.retry_direct_voice_credential()
+                if self.retry_direct_voice_credential is not None
+                else "missing"
+            )
+            if credential != "available":
+                self._activation_starting = False
+                self.log_failure(
+                    "[PeerCapture] Cannot read the Gemini API key. Check the credential store and retry."
+                    if credential == "unknown"
+                    else "[PeerCapture] Gemini Live Translate requires a Gemini API key."
+                )
+                return
         if enabled and not state.overlay_intent_enabled:
             self.overlay_intent_sink(True)
         self.peer_intent_sink(enabled)

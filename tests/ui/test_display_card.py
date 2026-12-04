@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import random
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -838,4 +839,41 @@ def test_display_notice_and_status_edges_do_not_replay_on_locale_refresh(
         assert holder.padding.top == 0
         assert mount.updates == updates
     finally:
+        page.loop.close()
+
+
+def test_revisiting_interleaved_direct_captions_does_not_repeat_their_entrance(monkeypatch):
+    card = DisplayCard(on_submit=lambda _text: None)
+    holder = card._display_content
+    page = LoopPage()
+    face = display_card_module.TypeFace(None, None)
+    self_id, peer_id = uuid4(), uuid4()
+
+    def show(utterance_id, source, target):
+        card.set_turn(
+            source,
+            target,
+            source_face=face,
+            translation_face=face,
+            utterance_id=utterance_id,
+            progressive=True,
+        )
+
+    try:
+        Mount(monkeypatch, holder, page)
+        card.did_mount()
+        show(self_id, "", "Self first")
+        assert holder.opacity == 0.0
+        page.drain(0.25)
+        show(peer_id, "Peer source", None)
+        assert holder.opacity == 0.0
+        page.drain(0.25)
+        show(self_id, "", "Self extended")
+        assert holder.opacity == 1.0
+        assert _visible_text(card) == "Self extended"
+        show(peer_id, "Peer source", "Peer translated")
+        assert holder.opacity == 1.0
+        assert _visible_text(card) == "Peer translated"
+    finally:
+        card.will_unmount()
         page.loop.close()

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from functools import partial
@@ -77,7 +78,7 @@ from puripuly_heart.domain.events import UIEvent
 from puripuly_heart.domain.models import ChannelId
 
 from .wiring_composition import prepare_capture_runtime_dependencies
-from .wiring_direct_voice import DirectVoiceRuntime
+from .wiring_direct_voice import DirectVoiceRuntime, direct_voice_failure_action
 from .wiring_llm_factory import (
     LlmFactoryResolvedExtras,
     llm_factory_extras_from_vnext,
@@ -1036,20 +1037,33 @@ async def _compose_runtime_pipeline(
                 return translation_runtime_configuration.snapshot().value.translation_enabled
             return peer_voice_allowed is not None and peer_voice_allowed()
 
-        def voice_failure(channel: ChannelId, target: str, reason: str) -> None:
-            runtime_logging.emit_failure(
-                ErrorDiagnostics(
-                    component="provider.gemini_live_translate",
-                    operation="voice_translate",
-                    code=reason,
-                    category="auth" if reason == "credential_required" else "service_unavailable",
-                    visibility="basic",
-                    content_policy="metadata_only",
-                    status_code=None,
-                    retry_after_ms=None,
-                    fields={"channel": channel, "target_language": target},
-                )
+        def voice_failure(channel: ChannelId, target: str | None, reason: str) -> str:
+            action = direct_voice_failure_action(reason)
+            if reason == "translation_stalled":
+                category = "timeout"
+            elif reason == "credential_required":
+                category = "auth"
+            else:
+                category = "service_unavailable"
+            diagnostics = ErrorDiagnostics(
+                component="provider.gemini_live_translate",
+                operation="voice_translate",
+                code=f"gemini_live_translate.{reason}",
+                category=category,
+                visibility="diagnostic_only",
+                content_policy="metadata_only",
+                status_code=None,
+                retry_after_ms=None,
+                fields={"target_language": target} if target is not None else {},
+                channel=channel,
             )
+            runtime_logging.emit_failure(diagnostics, severity="warning", disposition="degraded")
+            runtime_logging.emit_basic(
+                f"[Gemini Live Translate] channel={channel} target={target or 'unknown'} "
+                f"reason={reason} action={action}",
+                level=logging.WARNING,
+            )
+            return diagnostics.diagnostic_id
 
         voice = DirectVoiceRuntime(
             settings=voice_settings,

@@ -152,6 +152,7 @@ class UIEvent:
     publication_is_current: Callable[[], bool] | None = field(
         default=None, repr=False, compare=False
     )
+    presentation_order: int | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         resolved_channel = self.channel

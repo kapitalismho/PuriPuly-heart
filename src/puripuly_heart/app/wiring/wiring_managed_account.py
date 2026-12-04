@@ -30,6 +30,7 @@ from puripuly_heart.app.services.settings.settings_transaction_result import (
 from puripuly_heart.app.services.translation_enable import TranslationEnableOwner
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import MANAGED_GEMMA_MODELS
+from puripuly_heart.config.voice_routing import DirectVoiceCredentialStatus
 from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
 from puripuly_heart.core.hardware_fingerprint import get_raw_hardware_fingerprint
 from puripuly_heart.core.installation_auth import InstallationAuth, managed_broker_base_url
@@ -387,6 +388,7 @@ def compose_managed_account(
     installation_auth: InstallationAuth | None = None,
     direct_voice_state: Callable[[], tuple[bool, bool]] | None = None,
     sync_direct_voice: Callable[[], Awaitable[None]] | None = None,
+    retry_direct_voice_credential: Callable[[], DirectVoiceCredentialStatus] | None = None,
 ) -> ManagedAccountComponents:
     auth_owner: ManagedAuthOwner | None = None
 
@@ -532,6 +534,7 @@ def compose_managed_account(
         founder_letter_sink=translation_adapter.show_founder_letter,
         teardown=teardown_translation,
         sync_direct_voice=sync_direct_voice,
+        retry_direct_voice_credential=retry_direct_voice_credential,
     )
     pkce_flow = OpenRouterPkceFlowOwner(
         client_factory=lambda: OpenRouterPKCEClient(

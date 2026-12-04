@@ -11,6 +11,30 @@ class MuteState(Protocol):
     muted: bool | None
 
 
+class DirectCaptureGate:
+    def __init__(self, gate: VrcMicAudioGate) -> None:
+        self._gate = gate
+        self.permitted = True
+        self.eligible_since: float | None = None
+        self.on_close: Callable[[], None] | None = None
+        self._remove_observer = gate._observe_direct_gate(self.sync)
+        self.sync()
+
+    def sync(self) -> None:
+        permitted = self._gate.permits_capture(direct=True)
+        if permitted == self.permitted:
+            return
+        self.permitted = permitted
+        if permitted:
+            self.eligible_since = self._gate.monotonic()
+        elif self.on_close is not None:
+            self.on_close()
+
+    def close(self) -> None:
+        self.on_close = None
+        self._remove_observer()
+
+
 @dataclass(slots=True)
 class VrcMicAudioGate:
     state: MuteState
@@ -37,7 +61,10 @@ class VrcMicAudioGate:
         if observer is not None:
             observer()
 
-    def observe_direct_gate(self, observer: Callable[[], None]) -> Callable[[], None]:
+    def watch_direct_capture(self) -> DirectCaptureGate:
+        return DirectCaptureGate(self)
+
+    def _observe_direct_gate(self, observer: Callable[[], None]) -> Callable[[], None]:
         self._direct_gate_observer = observer
         observe_raw_mute = getattr(self.state, "observe_raw_mute", None)
         remove = observe_raw_mute(observer) if callable(observe_raw_mute) else None

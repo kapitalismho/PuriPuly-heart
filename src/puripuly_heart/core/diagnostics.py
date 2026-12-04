@@ -30,6 +30,7 @@ from puripuly_heart.core.diagnostic_validation import (
     stt_startup_failure_code,
 )
 from puripuly_heart.core.first_party_http import is_cf_ray
+from puripuly_heart.core.language import SUPPORTED_LANGUAGES
 from puripuly_heart.core.lifecycle import LIFECYCLE_SHUTDOWN_PHASE_ORDER
 from puripuly_heart.core.local_asr.local_stt_assets import (
     LOCAL_QWEN_GPU_MODEL_ID,
@@ -196,6 +197,7 @@ _ENUM_FIELDS = {
     **OPENAI_FAILURE_ENUM_FIELDS,
     **QWEN_FAILURE_ENUM_FIELDS,
     **{key: frozenset(values) for key, values in QQ_ENUM_FIELDS.items()},
+    "target_language": frozenset(SUPPORTED_LANGUAGES),
     "retry_outcome": frozenset({"succeeded", "failed", "cancelled"}),
     "agent_endpoint": frozenset(
         {"broker_token", "relay_classify", "relay_response", "relay_support"}
@@ -467,6 +469,7 @@ _COMPONENTS = frozenset(
         "application_runtime_logging",
         "provider.stt",
         "provider.llm",
+        "provider.gemini_live_translate",
         "provider.photo",
         "provider.openrouter.auth",
         "provider.runtime",
@@ -554,6 +557,7 @@ _BOUNDARIES = (
             "source_read",
             "probe",
             "translate",
+            "voice_translate",
             "translation_probe",
             "agent_tool",
             "support_report",

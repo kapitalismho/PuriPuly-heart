@@ -241,7 +241,7 @@ from puripuly_heart.config.runtime_resolution import stt_supports_peer_auto_dete
 from puripuly_heart.config.service_endpoints import DEFAULT_PHOTO_RELAY_ENDPOINT
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationModel
-from puripuly_heart.config.voice_routing import uses_direct_voice
+from puripuly_heart.config.voice_routing import DirectVoiceCredentialStatus, uses_direct_voice
 from puripuly_heart.core.chatgpt.session import ChatGptSession
 from puripuly_heart.core.clipboard.watcher import create_clipboard_watcher
 from puripuly_heart.core.clock import SystemClock
@@ -287,6 +287,7 @@ from puripuly_heart.core.telemetry import (
     HttpAppActiveDayTelemetryClient,
 )
 from puripuly_heart.core.translation_policy import FIXED_TRANSLATION_POLICY
+from puripuly_heart.domain.models import ChannelId
 from puripuly_heart.runtime_layout import current_runtime_layout
 
 STT_RESET_DEADLINE_S = 300.0
@@ -529,6 +530,17 @@ def compose_application_runtime(
         voice = pipeline.direct_voice
         return voice is not None and voice.ready()
 
+    def retry_voice_credential(channel: ChannelId) -> DirectVoiceCredentialStatus:
+        voice = pipeline.direct_voice
+        if voice is None:
+            return "unknown"
+        status = voice.retry_credential(channel)
+        if channel == "self":
+            presentation.set_dashboard_translation_needs_key(status == "missing")
+        else:
+            presentation.set_dashboard_peer_needs_key(status == "missing")
+        return status
+
     def sync_voice_authority() -> None:
         voice = pipeline.direct_voice
         if voice is None:
@@ -540,7 +552,7 @@ def compose_application_runtime(
             on_llm_availability_changed(llm.provider is None)
             peer_provider = canonical.intent.peer_stt.provider
             presentation.set_dashboard_peer_needs_key(
-                not voice.ready()
+                voice.credential_status() == "missing"
                 if uses_direct_voice(canonical, "peer")
                 else (
                     stt_requires_secret(STTProviderName(peer_provider))
@@ -664,16 +676,14 @@ def compose_application_runtime(
 
     def _managed_gemma_demand() -> tuple[bool, object | None]:
         settings_value = current_settings()
-        config = pipeline.translation_runtime_configuration
+        translation_on = translation_runtime_enabled()
+        self_direct = uses_direct_voice(settings_value, "self")
         desired = managed_gemma_translation_desired(
-            translation_enabled=bool(
-                config is not None
-                and config.snapshot().value.translation_enabled
-                and not uses_direct_voice(settings_value, "self")
-            ),
+            translation_enabled=translation_on and not self_direct,
             peer_translation_enabled=(
                 settings.peer_translation_enabled()
                 and not uses_direct_voice(settings_value, "peer")
+                and (not self_direct or translation_on)
             ),
         )
         return desired, settings_value
@@ -882,6 +892,7 @@ def compose_application_runtime(
                 log_diagnostic=log_diagnostic,
                 translation_demand_sink=sync_local_translation_demand,
                 direct_voice_ready=direct_voice_ready,
+                retry_direct_voice_credential=lambda: retry_voice_credential("peer"),
                 stop_audio_test=lambda: require_audio_test().stop(),
                 transaction_result_sink=lambda result: require_settings_application().results.set(
                     result
@@ -2020,10 +2031,12 @@ def compose_application_runtime(
         return owner.snapshot().value.translation_enabled if owner is not None else False
 
     def legacy_text_voice_requested() -> bool:
+        if not translation_runtime_enabled():
+            return False
         current = settings.canonical
-        if not uses_direct_voice(current, "self"):
-            return translation_runtime_enabled()
-        return not uses_direct_voice(current, "peer") and peer_activation_requested()
+        return not uses_direct_voice(current, "self") or (
+            not uses_direct_voice(current, "peer") and peer_activation_requested()
+        )
 
     def direct_voice_state() -> tuple[bool, bool]:
         selected = uses_direct_voice(settings.canonical, "self")
@@ -2053,7 +2066,7 @@ def compose_application_runtime(
         if uses_direct_voice(value, "self"):
             on_llm_availability_changed(False)
         if uses_direct_voice(value, "peer"):
-            presentation.set_dashboard_peer_needs_key(not voice.ready())
+            presentation.set_dashboard_peer_needs_key(voice.credential_status() == "missing")
             peer_owner = require_peer().owner
             runtime = peer_owner.runtime
             if runtime is not None and peer_activation_requested():
@@ -2091,7 +2104,10 @@ def compose_application_runtime(
         if current is not None:
             if uses_direct_voice(current, "self"):
                 presentation.set_dashboard_stt_needs_key(False)
-                presentation.set_dashboard_translation_needs_key(not direct_voice_ready())
+                voice = pipeline.direct_voice
+                presentation.set_dashboard_translation_needs_key(
+                    voice is not None and voice.credential_status() == "missing"
+                )
                 llm_connection_readiness.sync()
                 return
             translation = current.intent.translation
@@ -2224,6 +2240,7 @@ def compose_application_runtime(
         sync_local_translation_demand=sync_local_translation_demand,
         direct_voice_state=direct_voice_state,
         sync_direct_voice=sync_self_direct_voice,
+        retry_direct_voice_credential=lambda: retry_voice_credential("self"),
     )
 
     provider_application = ProviderApplicationOwner(

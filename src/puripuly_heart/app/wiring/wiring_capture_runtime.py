@@ -169,6 +169,7 @@ class CaptureOwnerFactory:
             state_changed=self.self_state_sink,
             diagnostic_sink=self.self_diagnostic_sink,
             audio_gate_reset=audio_gate.reset if audio_gate is not None else None,
+            audio_gate=audio_gate,
             get_direct_voice=get_direct_voice,
         )
 

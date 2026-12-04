@@ -113,6 +113,7 @@ class TranslationUiMessage:
     publication_is_current: Callable[[], bool] | None = field(
         default=None, repr=False, compare=False
     )
+    presentation_order: int | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -244,6 +245,7 @@ class _UiDeliveryAuthority:
     peer_source_order: int | None
     presentation_is_current: Callable[[], bool] | None = None
     publication_is_current: Callable[[], bool] | None = None
+    presentation_order: int | None = None
     claimed: bool = False
 
     def is_current(self) -> bool:
@@ -275,13 +277,22 @@ class _UiDeliveryAuthority:
         return True
 
     def claim_presentation(self) -> bool:
-        if (
-            not self.is_current()
-            or (self.presentation_is_current is not None and not self.presentation_is_current())
-            or self.sequence < self.owner._presented_sequence
+        if not self.is_current() or (
+            self.presentation_is_current is not None and not self.presentation_is_current()
         ):
             return False
-        self.owner._presented_sequence = self.sequence
+        owner = self.owner
+        if self.presentation_order is None:
+            if self.sequence < owner._presented_sequence:
+                return False
+        else:
+            if (self.presentation_order, self.sequence) < (
+                owner._presented_turn_order,
+                owner._presented_sequence,
+            ):
+                return False
+            owner._presented_turn_order = self.presentation_order
+        owner._presented_sequence = self.sequence
         return True
 
 
@@ -301,6 +312,7 @@ class TranslationUiMessageQueue:
     _speech_generation: int = field(default=0, init=False)
     _sequence: int = field(default=0, init=False)
     _presented_sequence: int = field(default=-1, init=False)
+    _presented_turn_order: int = field(default=-1, init=False)
     dropped_peer_events: int = 0
     _peer_batches: deque[_PeerUiBatch] = field(default_factory=deque, init=False)
     _active_peer_batch: _PeerUiBatch | None = field(default=None, init=False)
@@ -366,6 +378,7 @@ class TranslationUiMessageQueue:
                 source_order,
                 presentation_is_current,
                 event.publication_is_current,
+                event.presentation_order,
             ),
         )
         if self._replacing:
@@ -988,6 +1001,7 @@ class _SelfCaptionAssembly:
 class _DirectVoiceTurn:
     order: tuple[int, int]
     created_at: float
+    dashboard_order: int
     revision: int = -1
     final: bool = False
     visible_text: tuple[str, str] | None = None
@@ -1009,6 +1023,8 @@ class TranslationOutputProjectionOwner:
     )
     _direct_generations: dict[ChannelId, int] = field(default_factory=dict)
     _direct_peer_order: tuple[int, int] | None = None
+    _dashboard_orders: OrderedDict[tuple[ChannelId, UUID], int] = field(default_factory=OrderedDict)
+    _next_dashboard_order: int = 0
     _self_turns: dict[UUID, _SelfTranslationTurnAggregate] = field(default_factory=dict)
     _retired_self_turns: dict[tuple[int, UUID], _SelfTranslationTurnAggregate] = field(
         default_factory=dict
@@ -1232,6 +1248,7 @@ class TranslationOutputProjectionOwner:
             for child in children
         ):
             raise ValueError("translation output admission requires one parent scope")
+        self._dashboard_order(first.channel, first.parent_utterance_id)
         origin = first.turn_kind
         all_sequences = frozenset(child.sequence for child in children)
         dual_target_self = (
@@ -1558,6 +1575,36 @@ class TranslationOutputProjectionOwner:
         if decision.reason not in {"status_promoted", "first_page_sent", "output_send_failed"}:
             self.diagnostics.abandon_pending_latency_output("self", UUID(decision.publication_id))
 
+    def _dashboard_order(self, channel: ChannelId, utterance_id: UUID) -> int:
+        identity = (channel, utterance_id)
+        order = self._dashboard_orders.get(identity)
+        if order is None:
+            order = self._next_dashboard_order
+            self._next_dashboard_order += 1
+            self._dashboard_orders[identity] = order
+            while len(self._dashboard_orders) > self.self_turn_tombstone_capacity:
+                self._dashboard_orders.popitem(last=False)
+        return order
+
+    def reserve_direct_voice(self, channel: ChannelId, utterance_id: UUID) -> None:
+        identity = (channel, utterance_id)
+        if self.output_state != "open" or identity in self._direct_turns:
+            return
+        reserve = self.reserve_direct_voice_turn
+        if reserve is None:
+            raise RuntimeError("direct voice requires the shared translation turn owner")
+        order = reserve(channel)
+        self._direct_turns[identity] = _DirectVoiceTurn(
+            order, self.clock.now(), self._dashboard_order(channel, utterance_id)
+        )
+        while len(self._direct_turns) > self.self_turn_tombstone_capacity:
+            self._direct_turns.popitem(last=False)
+        if channel == "self":
+            self._self_presentation_authority = _SelfPresentationAuthority(order, utterance_id)
+            self._latest_visible_self_parent_utterance_id = utterance_id
+        else:
+            self._direct_peer_order = order
+
     async def publish_direct_voice(
         self,
         snapshot: DirectVoiceSnapshot,
@@ -1574,13 +1621,7 @@ class TranslationOutputProjectionOwner:
         identity = (channel, utterance_id)
         turn = self._direct_turns.get(identity)
         if turn is None:
-            reserve = self.reserve_direct_voice_turn
-            if reserve is None:
-                raise RuntimeError("direct voice requires the shared translation turn owner")
-            turn = _DirectVoiceTurn(reserve(channel), self.clock.now())
-            self._direct_turns[identity] = turn
-            while len(self._direct_turns) > self.self_turn_tombstone_capacity:
-                self._direct_turns.popitem(last=False)
+            return
         generation, order = turn.order
         if (
             turn.final
@@ -1596,6 +1637,7 @@ class TranslationOutputProjectionOwner:
             return (
                 self.output_state == "open"
                 and generation >= self._direct_generations.get(channel, -1)
+                and self._direct_turns.get(identity) is turn
                 and is_current()
             )
 
@@ -1627,33 +1669,12 @@ class TranslationOutputProjectionOwner:
 
         primary = translations[0]
         visible = (bound_direct_caption_text(source), bound_direct_caption_text(primary))
-        if channel == "self":
-            current = self._self_presentation_authority
-            if any(visible) and (
-                current is None
-                or current.order_watermark is None
-                or turn.order > current.order_watermark
-            ):
-                self._self_presentation_authority = _SelfPresentationAuthority(
-                    turn.order, utterance_id
-                )
-                self._latest_visible_self_parent_utterance_id = utterance_id
-        elif any(visible) and (
-            self._direct_peer_order is None or turn.order > self._direct_peer_order
-        ):
-            self._direct_peer_order = turn.order
 
         def latest_turn() -> bool:
             if not route_is_current():
                 return False
             if channel == "self":
-                current = self._self_presentation_authority
-                return (
-                    current is None
-                    or current.order_watermark is None
-                    or turn.order > current.order_watermark
-                    or self._self_presentation_is_current(turn.order, utterance_id)
-                )
+                return self._self_presentation_is_current(turn.order, utterance_id)
             return self._direct_peer_order == turn.order
 
         def presentation() -> SelfTurnPresentation:
@@ -1714,6 +1735,7 @@ class TranslationOutputProjectionOwner:
                     channel=channel,
                     runtime_log_handled=True,
                     presentation_is_current=visible_is_current,
+                    presentation_order=turn.dashboard_order,
                     publication_is_current=(
                         route_is_current if snapshot.final else visible_is_current
                     ),
@@ -1754,7 +1776,7 @@ class TranslationOutputProjectionOwner:
                         peer_caption_revision=snapshot.revision,
                     )
                 await self.publish_overlay_event(
-                    replace(event, direct_voice_is_current=visible_is_current),
+                    replace(event, direct_voice_is_current=latest_turn),
                     handoff=True,
                 )
 
@@ -1976,6 +1998,20 @@ class TranslationOutputProjectionOwner:
                 )
 
             presentation_is_current = source_presentation_is_current
+        presentation_order = message.presentation_order
+        if (
+            presentation_order is None
+            and channel in {"self", "peer"}
+            and parent_utterance_id is not None
+            and message.event_type
+            in {
+                UIEventType.SELF_TURN_UPDATED,
+                UIEventType.TRANSCRIPT_PARTIAL,
+                UIEventType.TRANSCRIPT_FINAL,
+                UIEventType.TRANSLATION_DONE,
+            }
+        ):
+            presentation_order = self._dashboard_order(channel, parent_utterance_id)
         event = UIEvent(
             type=message.event_type,
             utterance_id=message.utterance_id,
@@ -1989,6 +2025,7 @@ class TranslationOutputProjectionOwner:
             transcript_language=message.transcript_language,
             parent_utterance_id=message.parent_utterance_id,
             publication_is_current=message.publication_is_current,
+            presentation_order=presentation_order,
         )
         if (
             scoped_peer_event

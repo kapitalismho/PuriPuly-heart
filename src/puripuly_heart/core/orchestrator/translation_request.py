@@ -428,9 +428,7 @@ class TranslationRequestOwner:
     ) -> bool:
         configuration = configuration or self.config_snapshot().value
         if channel == "peer":
-            return (
-                configuration.translation_enabled or configuration.self_direct_voice
-            ) and configuration.peer_translation_enabled
+            return configuration.translation_enabled and configuration.peer_translation_enabled
         return configuration.translation_enabled
 
     def _text_enabled_for(self, request: TranslationProcessRequest) -> bool:

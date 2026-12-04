@@ -317,8 +317,8 @@ TASK_CREATION_REVIEWS = (
     ),
     *_reviews(
         "core/runtime/direct_voice.py",
-        {"DirectVoiceChannel.feed": 1, "DirectVoiceChannel._queue_snapshot": 1},
-        "The direct voice channel keeps one writer per target plus one serialized publisher, revokes their authority synchronously, and joins them on close",
+        {"DirectVoiceChannel._start_lane_task": 1, "DirectVoiceChannel._queue_snapshot": 1},
+        "The direct voice channel keeps one writer or cleanup task per target and one serialized publisher; close joins started work and retains lanes with unconfirmed cleanup",
     ),
     *_reviews(
         "core/runtime/desktop_overlay_bounds.py",
@@ -503,11 +503,10 @@ TASK_CREATION_REVIEWS = (
     *_reviews(
         "providers/stt/gemini_live_translate.py",
         {
-            "GeminiLiveTranslateBackend.open_session": 1,
-            "_GeminiLiveTranslateSession.__init__": 1,
             "_GeminiLiveTranslateSession.close": 1,
+            "_GeminiLiveTranslateSession.start": 1,
         },
-        "Startup cleanup joins late client preparation; each session owns one receiver and one joined cleanup task which closes the socket and both HTTP transports",
+        "Startup cleanup joins late client preparation; each session owns one receiver and one joined cleanup attempt, retaining unconfirmed socket and HTTP release operations for later retry",
     ),
     *_reviews(
         "providers/stt/gemini_transcribe.py",

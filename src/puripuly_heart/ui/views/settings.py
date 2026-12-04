@@ -4850,11 +4850,7 @@ class SettingsView(ft.Column):
             OptionItem(
                 value=route,
                 label=t(f"settings.voice_translation.{route}"),
-                description=(
-                    t(f"settings.description.translation.{field}")
-                    if route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
-                    else t("settings.voice_translation.asr_llm.description")
-                ),
+                description=t(f"settings.voice_translation.{route}.description"),
             )
             for route in VOICE_TRANSLATION_ROUTES
         ]

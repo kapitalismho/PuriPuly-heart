@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from uuid import UUID
 
 import pytest
 
@@ -11,6 +12,7 @@ from puripuly_heart.core.runtime.direct_voice import (
     DirectVoiceChannel,
     DirectVoiceFailureReason,
     DirectVoiceSnapshot,
+    DirectVoiceStartupCleanupError,
 )
 
 
@@ -39,20 +41,28 @@ class Session:
     translation: Callable[[str], None]
     error: Callable[[], None]
     audio: list[bytes] = field(default_factory=list)
+    issued: list[bytes] = field(default_factory=list)
+    close_attempts: int = 0
+    close_failures: int = 0
     close_entered: bool = False
     closed: bool = False
     release_close: asyncio.Event | None = None
     release_write: asyncio.Event | None = None
 
     async def send_audio(self, pcm: bytes) -> None:
+        self.issued.append(pcm)
         if self.release_write is not None:
             await self.release_write.wait()
         self.audio.append(pcm)
 
     async def close(self) -> None:
+        self.close_attempts += 1
         self.close_entered = True
         if self.release_close is not None:
             await self.release_close.wait()
+        if self.close_failures:
+            self.close_failures -= 1
+            raise OSError("synthetic private cleanup error")
         self.closed = True
 
 
@@ -61,6 +71,9 @@ class Harness:
         self.sessions: dict[str, list[Session]] = {target: [] for target in targets}
         self.startup: dict[str, asyncio.Event] = {}
         self.writes: dict[str, asyncio.Event] = {}
+        self.startup_cleanup: dict[str, Session] = {}
+        self.reservations: list[UUID] = []
+        self.progress: list[str] = []
         self.snapshots: list[DirectVoiceSnapshot] = []
         self.failures: list[tuple[str, DirectVoiceFailureReason]] = []
         self.channel = DirectVoiceChannel(
@@ -70,6 +83,8 @@ class Harness:
             open_session=self.open_session,
             publish=self.publish,
             on_failure=lambda target, reason: self.failures.append((target, reason)),
+            reserve_turn=self.reservations.append,
+            on_target_progress=self.progress.append,
         )
 
     async def open_session(
@@ -81,6 +96,8 @@ class Harness:
         self.sessions[target_language].append(session)
         if target_language in self.startup:
             await self.startup[target_language].wait()
+        if pending := self.startup_cleanup.pop(target_language, None):
+            raise DirectVoiceStartupCleanupError(pending.close)
         return session
 
     async def publish(self, snapshot: DirectVoiceSnapshot) -> None:
@@ -93,15 +110,19 @@ async def test_target_first_and_canonical_source_across_utterances(clock):
     first_pcm = b"\x01\x00" * 4
     try:
         h.channel.feed(first_pcm, speech=True)
+        assert len(h.reservations) == 1 and not h.snapshots
         await clock.advance()
         en = h.sessions["en"][0]
         ja = h.sessions["ja"][0]
         assert not en.audio
         assert ja.audio[0] is first_pcm
         ja.source("noncanonical", "ko-KR")
+        ja.translation(" ")
+        assert not h.progress
         ja.translation("早い")
         await clock.advance()
         first = h.snapshots[-1]
+        assert h.reservations == [first.utterance_id] and h.progress == ["ja"]
         assert (first.source_text, first.translations, first.final) == ("", ("", "早い"), False)
 
         h.startup["en"].set()
@@ -120,12 +141,14 @@ async def test_target_first_and_canonical_source_across_utterances(clock):
         final = h.snapshots[-1]
         assert final.final and final.utterance_id == first.utterance_id
         assert final.revision > both.revision
+        assert h.progress == ["ja", "en"]
         ja.translation("late after settlement")
         await clock.advance()
         assert h.snapshots[-1] == final
 
         next_pcm = b"\x02\x00" * 4
         h.channel.feed(next_pcm, speech=True)
+        assert len(h.reservations) == 2
         await clock.advance()
         assert en.audio[-1] is ja.audio[-1] is next_pcm
         assert h.sessions == {"en": [en], "ja": [ja]}
@@ -133,7 +156,7 @@ async def test_target_first_and_canonical_source_across_utterances(clock):
         ja.translation("次")
         await clock.advance()
         second = h.snapshots[-1]
-        assert second.utterance_id != final.utterance_id
+        assert second.utterance_id == h.reservations[1] != final.utterance_id
         assert (second.source_text, second.translations) == ("", ("", "次"))
     finally:
         await h.channel.close()
@@ -144,6 +167,7 @@ async def test_gate_drains_paced_audio_but_can_receive_after_three_seconds(clock
     captured = b"\x04\x00" * 4
     try:
         h.channel.feed(captured, speech=True)
+        await clock.advance()
         h.channel.gate_closed()
         await clock.advance()
         session = h.sessions["en"][0]
@@ -178,6 +202,7 @@ async def test_gate_reopen_cancels_remaining_padding_without_replay(clock):
     first, second = b"\x02\x00", b"\x03\x00"
     try:
         h.channel.feed(first, speech=True)
+        await clock.advance()
         h.channel.gate_closed()
         await clock.advance()
         await clock.advance(0.101)
@@ -187,6 +212,75 @@ async def test_gate_reopen_cancels_remaining_padding_without_replay(clock):
         for _ in range(4):
             await clock.advance(0.101)
         assert session.audio == [first, bytes(3200), second]
+    finally:
+        await h.channel.close()
+
+
+async def test_mute_discards_unsent_pcm_for_connecting_target_and_resume_is_fresh(clock):
+    h = Harness()
+    h.startup["en"] = asyncio.Event()
+    spoken, fresh = b"\x02\0", b"\x03\0"
+    try:
+        h.channel.feed(spoken, speech=True)
+        await clock.advance()
+        en, ja = h.sessions["en"][0], h.sessions["ja"][0]
+        assert not en.issued and ja.issued == [spoken]
+        h.channel.gate_closed()
+        h.startup["en"].set()
+        await clock.advance()
+        await clock.advance(0.101)
+        assert not en.issued
+        assert ja.issued == [spoken, bytes(3200)]
+
+        h.channel.feed(fresh, speech=True)
+        await clock.advance()
+        assert en.issued == [fresh]
+        assert ja.issued == [spoken, bytes(3200), fresh]
+    finally:
+        await h.channel.close()
+
+
+async def test_mute_preserves_only_an_already_issued_write(clock):
+    h = Harness(("en",))
+    h.writes["en"] = asyncio.Event()
+    issued, unsent, fresh = b"\x02\0", b"\x03\0", b"\x04\0"
+    try:
+        h.channel.feed(issued, speech=True)
+        await clock.advance()
+        session = h.sessions["en"][0]
+        assert session.issued == [issued] and not session.audio
+        h.channel.feed(unsent, speech=True)
+        h.channel.gate_closed()
+        h.writes["en"].set()
+        await clock.advance()
+        assert session.audio == [issued]
+        await clock.advance(0.101)
+        assert session.issued == [issued, bytes(3200)]
+
+        h.channel.feed(fresh, speech=True)
+        await clock.advance(0.2)
+        assert session.issued == [issued, bytes(3200), fresh]
+    finally:
+        await h.channel.close()
+
+
+async def test_mute_without_issued_audio_abandons_empty_turn(clock):
+    h = Harness(("en",))
+    h.channel.feed(b"\x02\0", speech=True)
+    try:
+        (abandoned,) = h.reservations
+        h.channel.gate_closed()
+        await clock.advance(4.3)
+        session = h.sessions["en"][0]
+        assert not session.issued and not h.snapshots and not h.failures
+
+        h.channel.feed(b"\x03\0", speech=True)
+        assert len(h.reservations) == 2
+        await clock.advance()
+        session.translation("fresh")
+        await clock.advance()
+        assert h.snapshots[-1].utterance_id == h.reservations[1] != abandoned
+        assert h.snapshots[-1].translations == ("fresh",)
     finally:
         await h.channel.close()
 
@@ -307,6 +401,75 @@ async def test_stall_preserves_source_but_same_language_target_does_not_reconnec
         await h.channel.close()
 
 
+async def test_target_cleanup_retry_blocks_replacement_but_not_other_target(clock):
+    h = Harness()
+    first, during_cleanup, fresh = b"\x02\0", b"\x03\0", b"\x04\0"
+    try:
+        h.channel.feed(first, speech=True)
+        await clock.advance()
+        en, ja = h.sessions["en"][0], h.sessions["ja"][0]
+        en.close_failures = 1
+        en.error()
+        await clock.advance()
+        assert h.failures == [("en", "transport_failed"), ("en", "cleanup_failed")]
+        assert en.close_attempts == 1 and not en.closed
+
+        en.release_close = asyncio.Event()
+        h.channel.gate_closed()
+        h.channel.feed(during_cleanup, speech=True)
+        await clock.advance()
+        assert en.close_attempts == 2 and not en.closed
+        assert h.sessions["en"] == [en]
+        en.translation("late failed target")
+        ja.translation("available")
+        await clock.advance()
+        assert h.snapshots[-1].translations == ("", "available")
+        assert h.progress == ["ja"]
+        assert ja.audio == [first, during_cleanup]
+
+        en.release_close.set()
+        await clock.advance()
+        h.channel.feed(fresh, speech=True)
+        await clock.advance()
+        assert en.closed
+        recovery = h.sessions["en"][1]
+        assert recovery.audio == [fresh]
+        recovery.source("새 발화", "ko")
+        assert h.progress == ["ja"]
+        recovery.translation("recovered")
+        assert h.progress == ["ja", "en"]
+    finally:
+        await h.channel.close()
+
+
+async def test_channel_close_reports_and_retries_only_unconfirmed_cleanup(clock):
+    h = Harness()
+    h.channel.feed(b"\x02\0", speech=True)
+    await clock.advance()
+    en, ja = h.sessions["en"][0], h.sessions["ja"][0]
+    en.close_failures = 1
+    with pytest.raises(RuntimeError, match="Direct voice session cleanup incomplete"):
+        await h.channel.close()
+    assert not h.channel.active
+    assert not en.closed and ja.closed
+    await h.channel.close()
+    await h.channel.close()
+    assert en.closed and en.close_attempts == 2
+    assert ja.close_attempts == 1
+
+
+async def test_startup_cleanup_debt_survives_factory_failure(clock):
+    h = Harness(("en",))
+    late = Session(lambda *_: None, lambda *_: None, lambda: None)
+    h.startup_cleanup["en"] = late
+    h.channel.feed(b"\x02\0", speech=True)
+    await clock.advance()
+    assert h.failures == [("en", "startup_failed"), ("en", "cleanup_failed")]
+    assert not late.close_attempts
+    await h.channel.close()
+    assert late.closed and late.close_attempts == 1
+
+
 async def test_length_cuts_preserve_text_and_retirement_waits_for_cleanup(clock, monkeypatch):
     monkeypatch.setattr(direct_voice, "_MAX_CAPTION_CHARS", 8)
     h = Harness(("en",))
@@ -318,6 +481,7 @@ async def test_length_cuts_preserve_text_and_retirement_waits_for_cleanup(clock,
     completed, active = h.snapshots
     assert completed.final and not active.final
     assert completed.utterance_id != active.utterance_id
+    assert h.reservations == [completed.utterance_id, active.utterance_id]
     assert (completed.translations, active.translations) == (("One two",), ("three",))
 
     session.release_close = asyncio.Event()

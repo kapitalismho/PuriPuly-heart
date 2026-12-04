@@ -17,7 +17,7 @@ from puripuly_heart.core.audio.format import (
     float32_to_pcm16le_bytes,
     reshape_audio_samples_f32,
 )
-from puripuly_heart.core.audio.gate import VrcMicAudioGate
+from puripuly_heart.core.audio.gate import DirectCaptureGate, VrcMicAudioGate
 from puripuly_heart.core.audio.listen_delivery import ListenDeliveryController
 from puripuly_heart.core.audio.ownership import CaptureStreamInput, PeerAudioSegmentLedger
 from puripuly_heart.core.audio.smart_turn import SmartTurnInferenceOwner
@@ -183,6 +183,7 @@ async def run_audio_vad_loop(
     peer_diagnostic_interval_audio_ms: float = 10_000.0,
     no_frame_timeout_s: float = 10.0,
     direct_voice: DirectVoiceCapture | None = None,
+    direct_capture_gate: DirectCaptureGate | None = None,
 ) -> None:
     chunk_samples = vad.chunk_samples
     empty_buffer = np.empty((0,), dtype=np.float32)
@@ -194,8 +195,8 @@ async def run_audio_vad_loop(
     last_capture_epoch: int | None = None
     synthetic_sequence = 0
     delivery_controller: ListenDeliveryController | None = None
-    direct_gate_permitted = True
-    direct_gate_resume_at: float | None = None
+    direct_started = False
+    direct_speech = False
     gate_stream_blocked = False
     stream_context_scope: tuple[object, ...] | None = None
     stream_context_floor = 0
@@ -275,20 +276,37 @@ async def run_audio_vad_loop(
         window_generation = getattr(vad, "diagnostic_generation", None)
         window_settings = None
 
-    def _sync_direct_gate() -> None:
-        nonlocal direct_gate_permitted, direct_gate_resume_at, buffer, normalizer
-        assert audio_gate is not None and direct_voice is not None
-        permitted = audio_gate.permits_capture(direct=True)
-        if permitted == direct_gate_permitted:
-            return
-        direct_gate_permitted = permitted
-        if permitted:
-            direct_gate_resume_at = monotonic_clock()
-        else:
-            direct_voice.gate_closed()
-            buffer = empty_buffer
-            normalizer = None
-            vad.reset()
+    def _close_direct_gate() -> None:
+        nonlocal buffer, normalizer, direct_speech
+        assert direct_voice is not None
+        buffer = empty_buffer
+        normalizer = None
+        direct_speech = False
+        vad.reset()
+        direct_voice.gate_closed()
+
+    def _feed_direct_audio(normalized: np.ndarray) -> None:
+        nonlocal buffer, direct_started, direct_speech
+        assert direct_voice is not None
+        observed = np.concatenate((buffer, normalized)) if buffer.size else normalized
+        offset = 0
+        onset: int | None = None
+        observed_speech = False
+        while offset + chunk_samples <= observed.size:
+            end = offset + chunk_samples
+            direct_speech = vad.observe_chunk_activity(observed[offset:end])
+            if direct_speech:
+                observed_speech = True
+                if onset is None and not direct_started:
+                    onset = offset
+            offset = end
+        buffer = observed[offset:] if offset < observed.size else empty_buffer
+        if direct_started:
+            speech = observed_speech if offset else direct_speech
+            direct_voice.feed(float32_to_pcm16le_bytes(normalized), speech=speech)
+        elif onset is not None:
+            direct_started = True
+            direct_voice.feed(float32_to_pcm16le_bytes(observed[onset:]), speech=True)
 
     async def _emit_owned(owned: object) -> None:
         assert sink is not None
@@ -377,14 +395,6 @@ async def run_audio_vad_loop(
         nonlocal window_threshold_min, window_threshold_max, window_threshold_hits
         nonlocal window_discarded, window_max_discarded_chunks, window_committed
         nonlocal window_rollovers, window_generation, last_discarded_count, window_settings
-        if direct_voice is not None:
-            while buffer.size >= chunk_samples:
-                chunk = buffer[:chunk_samples]
-                buffer = buffer[chunk_samples:]
-                speech = vad.observe_chunk_activity(chunk)
-                direct_voice.feed(float32_to_pcm16le_bytes(chunk), speech=speech)
-            return
-
         while buffer.size >= chunk_samples:
             chunk = buffer[:chunk_samples]
             buffer = buffer[chunk_samples:]
@@ -582,11 +592,15 @@ async def run_audio_vad_loop(
             source_end_monotonic_s=observed_at,
         )
 
-    remove_gate_observer = None
+    owns_direct_gate = False
     try:
-        if direct_voice is not None and audio_gate is not None:
-            remove_gate_observer = audio_gate.observe_direct_gate(_sync_direct_gate)
-            _sync_direct_gate()
+        if direct_voice is not None:
+            if direct_capture_gate is None and audio_gate is not None:
+                direct_capture_gate = audio_gate.watch_direct_capture()
+                owns_direct_gate = True
+            if direct_capture_gate is not None:
+                direct_capture_gate.on_close = _close_direct_gate
+                direct_capture_gate.sync()
         async for frame in _frames_with_progress(
             source,
             channel_label=channel_label,
@@ -597,19 +611,19 @@ async def run_audio_vad_loop(
         ):
             if sink is None and direct_voice is None:
                 continue
-            if direct_voice is not None and audio_gate is not None:
-                _sync_direct_gate()
-                if not direct_gate_permitted:
+            if direct_capture_gate is not None:
+                direct_capture_gate.sync()
+                if not direct_capture_gate.permitted:
                     continue
             capture = frame.capture
+            if direct_capture_gate is not None and direct_capture_gate.eligible_since is not None:
+                if (
+                    capture is None
+                    or capture.source_start_monotonic_s < direct_capture_gate.eligible_since
+                ):
+                    continue
             if capture is None and frame.samples.size:
                 capture = _source_capture(frame)
-            if (
-                direct_gate_resume_at is not None
-                and capture is not None
-                and capture.source_start_monotonic_s < direct_gate_resume_at
-            ):
-                continue
             epoch_changed = (
                 capture is not None
                 and last_capture_epoch is not None
@@ -644,6 +658,7 @@ async def run_audio_vad_loop(
             if discontinuity is not None or epoch_changed:
                 if direct_voice is not None:
                     buffer = empty_buffer
+                    direct_speech = False
                     vad.reset()
                 else:
                     await _handle_discontinuity(discarded)
@@ -653,10 +668,12 @@ async def run_audio_vad_loop(
             if normalized.size:
                 if normalized_capture is None:
                     raise RuntimeError("normalized audio has no capture mapping")
-                buffer = np.concatenate((buffer, normalized)) if buffer.size else normalized
-                if sink is not None:
+                if direct_voice is not None:
+                    _feed_direct_audio(normalized)
+                else:
+                    buffer = np.concatenate((buffer, normalized)) if buffer.size else normalized
                     capture_buffer.append(normalized_capture)
-                await _process_buffered_chunks()
+                    await _process_buffered_chunks()
         if sink is None:
             return
         terminal_reason = _terminal_reason(source)
@@ -721,8 +738,11 @@ async def run_audio_vad_loop(
     finally:
         if direct_voice is not None:
             direct_voice.retire()
-        if remove_gate_observer is not None:
-            remove_gate_observer()
+        if direct_capture_gate is not None:
+            if owns_direct_gate:
+                direct_capture_gate.close()
+            else:
+                direct_capture_gate.on_close = None
         _flush_peer_window("exit")
         if delivery_controller is not None:
             primary_exception = sys.exception()

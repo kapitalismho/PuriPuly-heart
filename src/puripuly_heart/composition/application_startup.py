@@ -175,7 +175,7 @@ class ApplicationStartupAdapter:
         peer_stt_provider = settings.intent.peer_stt.provider
         if uses_direct_voice(settings, "peer"):
             voice = components.direct_voice
-            peer_needs_key = voice is None or not voice.ready()
+            peer_needs_key = voice is not None and voice.credential_status() == "missing"
         elif self.stt_requires_secret(STTProviderName(peer_stt_provider)):
             peer_needs_key = not stt_provider_key_verified(
                 settings, peer_stt_provider, self.alibaba_verified_key()
@@ -189,7 +189,7 @@ class ApplicationStartupAdapter:
         )
         if uses_direct_voice(settings, "self"):
             voice = components.direct_voice
-            translation_needs_key = voice is None or not voice.ready()
+            translation_needs_key = voice is not None and voice.credential_status() == "missing"
         elif self.llm_requires_secret(LLMProviderName(llm_provider)):
             llm_key_map = {
                 "openrouter": "openrouter",
