@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import errno
 import hashlib
 import inspect
@@ -40,6 +39,8 @@ from .local_stt_assets import (
     InstalledLocalSTTManifest,
     LocalSTTAssetError,
     LocalSTTAssetManifest,
+    LocalSTTManifestInvalidError,
+    _validate_required_model_files,
     default_local_stt_model_root,
     inspect_local_stt_install_state,
     load_local_stt_asset_manifest,
@@ -176,6 +177,8 @@ def _plain_stat(path: Path) -> os.stat_result | None:
         getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
     ):
         raise _ProtectedASRPath("Local ASR model path is a link or reparse point")
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        raise _ProtectedASRPath("Local ASR model file has multiple hard links")
     return info
 
 
@@ -189,7 +192,7 @@ def _acquire_asr_lease(
     *, model_root: Path, wait: bool, cancel_event: threading.Event | None = None
 ) -> LocalSTTProvisioningLease | None:
     info = _plain_path(model_root / ".local-asr-provisioning.lock")
-    if info is not None and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+    if info is not None and not stat.S_ISREG(info.st_mode):
         raise _ProtectedASRPath("Local ASR provisioning lock is not an ordinary file")
     return LocalSTTProvisioningLease.acquire(
         model_root=model_root, wait=wait, cancel_event=cancel_event
@@ -208,12 +211,18 @@ def _owns_receipt(receipt: Path, manifest: LocalSTTAssetManifest) -> bool:
         identity = json.loads(receipt.read_text(encoding="utf-8-sig"))
     except ValueError:
         return False
-    return (
-        isinstance(identity, dict)
-        and identity.get("model_id") == manifest.model_id
-        and identity.get("engine") == manifest.engine
-        and identity.get("install_dirname") == manifest.install_dirname
-    )
+    if not isinstance(identity, dict):
+        return False
+    expected = {
+        "model_id": manifest.model_id,
+        "engine": manifest.engine,
+        "install_dirname": manifest.install_dirname,
+    }
+    for key, value in expected.items():
+        recorded = identity.get(key)
+        if isinstance(recorded, str) and recorded and recorded != value:
+            raise _ProtectedASRPath("Local ASR model directory has another ownership receipt")
+    return all(identity.get(key) == value for key, value in expected.items())
 
 
 def _owned_entries(
@@ -229,31 +238,14 @@ def _owned_entries(
         raise _ProtectedASRPath("Local ASR model path is not a directory")
     receipt = Path(manifest.installed_manifest_filename)
     allowed_files = {receipt, *(Path(asset.relative_path) for asset in manifest.files)}
-    incomplete_prefixes: dict[Path, set[str]] = {}
     if residue == "python_staging":
         download_paths = {
             Path(asset.remote_path_for_source(source))
             for asset in manifest.files
             for source in manifest.sources
         }
-        for path in download_paths:
-            metadata = Path(".cache/huggingface/download") / path
-            allowed_files.update(
-                (
-                    path,
-                    path.with_name(path.name + ".partial"),
-                    metadata.with_name(metadata.name + ".lock"),
-                    metadata.with_name(metadata.name + ".metadata"),
-                )
-            )
-            prefix = base64.urlsafe_b64encode(
-                hashlib.sha1((metadata.name + ".metadata").encode(), usedforsecurity=False).digest()
-            ).decode()
-            incomplete_prefixes.setdefault(metadata.parent, set()).add(prefix)
-        allowed_files.update(
-            Path(".cache/huggingface") / name
-            for name in (".gitignore", ".gitignore.lock", "CACHEDIR.TAG")
-        )
+        allowed_files.update(download_paths)
+        allowed_files.update(path.with_name(path.name + ".partial") for path in download_paths)
     allowed_dirs = {parent for path in allowed_files for parent in path.parents}
     files: list[Path] = []
     dirs: list[Path] = []
@@ -270,11 +262,6 @@ def _owned_entries(
             elif stat.S_ISREG(entry_info.st_mode) and (
                 relative_path in allowed_files
                 or (
-                    entry.suffix == ".incomplete"
-                    and entry.name.partition(".")[0]
-                    in incomplete_prefixes.get(relative_path.parent, ())
-                )
-                or (
                     residue == "python_staging"
                     and relative_path.parent == Path(".")
                     and re.fullmatch(
@@ -289,14 +276,15 @@ def _owned_entries(
 
     scan(directory)
     receipt_path = directory / receipt
-    if receipt_path in files:
-        if not _owns_receipt(receipt_path, manifest):
-            raise _ProtectedASRPath("Local ASR model directory has an unrecognized receipt")
-        files.remove(receipt_path)
-    elif residue is None:
-        raise _ProtectedASRPath("Local ASR model directory has no ownership receipt")
-    else:
+    if receipt_path not in files:
         receipt_path = None
+    else:
+        files.remove(receipt_path)
+    if not (receipt_path is not None and _owns_receipt(receipt_path, manifest)) and residue is None:
+        try:
+            _validate_required_model_files(directory, manifest=manifest, verify_checksums=True)
+        except LocalSTTManifestInvalidError as exc:
+            raise _ProtectedASRPath("Local ASR model directory has no verified ownership") from exc
     return files, dirs, receipt_path
 
 
@@ -322,15 +310,41 @@ def _remove_owned_directory(
     return True
 
 
+def _detach_for_deletion(directory: Path, install_dir: Path) -> Path:
+    trash = install_dir.with_name(f"{install_dir.name}.deleting-{uuid4().hex}")
+    if _plain_path(trash) is not None:
+        raise _ProtectedASRPath("Local ASR model removal path is occupied")
+    directory.rename(trash)
+    return trash
+
+
+def _discard_verified_backup(
+    backup: Path, install_dir: Path, manifest: LocalSTTAssetManifest
+) -> None:
+    if _owned_entries(backup, manifest, residue="deleting") is not None:
+        trash = _detach_for_deletion(backup, install_dir)
+        _remove_owned_directory(trash, manifest, residue="deleting")
+
+
 def _reconcile_backup(install_dir: Path, manifest: LocalSTTAssetManifest) -> bool:
     backup = install_dir.with_name(f"{install_dir.name}.backup")
-    if _owned_entries(backup, manifest) is None:
+    info = _plain_path(backup)
+    if info is None:
         return False
+    if stat.S_ISDIR(info.st_mode) and not any(backup.iterdir()):
+        backup.rmdir()
+        return True
+    _owned_entries(backup, manifest)
     if _owned_entries(install_dir, manifest) is None:
         backup.rename(install_dir)
     else:
-        _remove_owned_directory(backup, manifest)
+        _discard_verified_backup(backup, install_dir, manifest)
     return True
+
+
+def _verify_repair_target(install_dir: Path, manifest: LocalSTTAssetManifest) -> None:
+    _reconcile_backup(install_dir, manifest)
+    _owned_entries(install_dir, manifest)
 
 
 def cleanup_local_stt_install_residue(
@@ -383,14 +397,11 @@ def delete_local_stt_install(*, model_root: Path, manifest: LocalSTTAssetManifes
     try:
         if _owned_entries(install_dir, manifest) is None:
             return
-        trash = install_dir.with_name(f"{install_dir.name}.deleting-{uuid4().hex}")
-        if _plain_stat(trash) is not None:
-            raise _ProtectedASRPath("Local ASR model removal path is occupied")
         try:
-            install_dir.rename(trash)
+            trash = _detach_for_deletion(install_dir, install_dir)
         except OSError as error:
             raise ModelInstallInUseError("Model files are in use") from error
-        _remove_owned_directory(trash, manifest)
+        _remove_owned_directory(trash, manifest, residue="deleting")
     finally:
         lease.close()
 
@@ -742,7 +753,6 @@ async def _download_huggingface_xet_source_into_staging(
             if progress is not None:
                 progress.set_downloaded(completed_bytes)
 
-        shutil.rmtree(staging_dir / ".cache", ignore_errors=True)
         installed = InstalledLocalSTTManifest(
             manifest_version=manifest.installed_manifest_version,
             model_id=manifest.model_id,
@@ -830,14 +840,14 @@ def _promote_staging_install(
             try:
                 if _plain_path(install_dir) is not None:
                     raise _ProtectedASRPath("Local ASR model restoration path is occupied")
-                _owned_entries(backup_dir, manifest)
+                _owned_entries(backup_dir, manifest, residue="deleting")
                 backup_dir.rename(install_dir)
             except (OSError, _ProtectedASRPath) as restore:
                 raise ExceptionGroup("Model promotion and restoration failed", [primary, restore])
         raise
     if had_existing_install:
         try:
-            _remove_owned_directory(backup_dir, manifest)
+            _discard_verified_backup(backup_dir, install_dir, manifest)
         except (OSError, _ProtectedASRPath) as cleanup:
             return (
                 model_asset_failure_diagnostics(
@@ -949,8 +959,12 @@ async def _ensure_local_stt_installed_with_lease(
     total_bytes = sum(asset.size_bytes or 0 for asset in resolved_manifest.files)
 
     _raise_if_cancelled(cancel_event)
-    _reconcile_backup(install_dir, resolved_manifest)
-    _owned_entries(install_dir, resolved_manifest)
+    await _owned_io(
+        _verify_repair_target,
+        install_dir=install_dir,
+        manifest=resolved_manifest,
+        io_cancel_event=cancel_event or threading.Event(),
+    )
     state = inspect_local_stt_install_state(install_dir, manifest=resolved_manifest)
     if state.status == "ready" and state.installed_manifest is not None:
         try:

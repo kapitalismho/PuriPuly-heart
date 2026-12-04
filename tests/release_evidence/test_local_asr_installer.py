@@ -509,7 +509,7 @@ def test_real_setup_downloads_pinned_assets_and_preserves_valid_install_on_failu
             assert not list(root.glob("*.staging-*"))
             state["requests"].clear()
             state["mirror"] = "good"
-        state["primary"] = "missing"
+        state["primary"] = "corrupt" if language == "english" else "missing"
         first = _run(probe, "/provision=1")
         assert first["success"] is True
         by_id = {manifest.model_id: manifest for manifest in manifests}
@@ -544,6 +544,15 @@ def test_real_setup_downloads_pinned_assets_and_preserves_valid_install_on_failu
         before_reuse = len(state["requests"])
         assert _run(probe, "/provision=1")["success"] is True
         assert len(state["requests"]) == before_reuse
+        gigaam = by_id[GIGAAM_MODEL_ID]
+        asset = root / gigaam.install_dirname / gigaam.files[0].relative_path
+        asset.write_bytes(b"x" * gigaam.files[0].size_bytes)
+        state["primary"] = state["mirror"] = "good"
+        assert _run(probe, "/provision=1", "/TASKS=redownloadasr")["success"] is True
+        assert asset.read_bytes() == originals[asset]
+        assert inspect_required_cpu_model_installs(root, manifests=by_id).cpu_auto_available
+        assert not list(root.glob("*.backup"))
+        assert not list(root.glob("*.staging-*"))
 
 
 @WINDOWS
@@ -585,6 +594,107 @@ def test_real_setup_replacement_preserves_unknown_files_inside_known_model_direc
         assert replaced["success"] is False
         assert all(path.read_bytes() == data for path, data in before.items())
         assert sentinel.read_bytes() == b"unknown-neighbor"
+
+
+@WINDOWS
+@pytest.mark.parametrize("bad_receipt", [None, b"{incomplete"], ids=["missing", "damaged"])
+def test_real_setup_repairs_gigaam_only_with_an_identity_proof(tmp_path, compiler, bad_receipt):
+    with _sources(tmp_path / "sources") as (url, _):
+        manifests = _synthetic_manifests(tmp_path / "sources", url)
+        manifest = next(m for m in manifests if m.model_id == GIGAAM_MODEL_ID)
+        probe = _compile(tmp_path / "setup", compiler, manifests)
+        assert _run(probe, "/provision=1")["success"] is True
+        root = probe["profile"] / "models"
+        model = root / manifest.install_dirname
+        receipt = model / manifest.installed_manifest_filename
+        weight = model / manifest.files[0].relative_path
+        pinned = weight.read_bytes()
+        if bad_receipt is None:
+            receipt.unlink()
+        else:
+            receipt.write_bytes(bad_receipt)
+
+        damaged = b"x" * len(pinned)
+        weight.write_bytes(damaged)
+        assert _run(probe, "/provision=1")["success"] is False
+        assert weight.read_bytes() == damaged
+        if bad_receipt is None:
+            assert not receipt.exists()
+        else:
+            assert receipt.read_bytes() == bad_receipt
+        assert not list(root.glob("*.backup"))
+        assert not list(root.glob("*.staging-*"))
+
+        weight.write_bytes(pinned)
+        assert _run(probe, "/provision=1")["success"] is True
+        assert weight.read_bytes() == pinned
+        assert validate_local_stt_install(model, manifest=manifest).selected_source == "huggingface"
+        assert not list(root.glob("*.backup"))
+        assert not list(root.glob("*.staging-*"))
+
+
+@WINDOWS
+@pytest.mark.parametrize("intrusion", ["file", "junction", "hardlink"])
+def test_real_setup_does_not_rename_a_foreign_backup(tmp_path, compiler, intrusion):
+    with _sources(tmp_path / "sources") as (url, _):
+        manifests = _synthetic_manifests(tmp_path / "sources", url)
+        manifest = next(m for m in manifests if m.model_id == GIGAAM_MODEL_ID)
+        probe = _compile(tmp_path / "setup", compiler, manifests)
+        assert _run(probe, "/provision=1")["success"] is True
+        root = probe["profile"] / "models"
+        model = root / manifest.install_dirname
+        backup = model.with_name(model.name + ".backup")
+        model.rename(backup)
+        backup_id = backup.stat().st_ino
+        receipt = backup / manifest.installed_manifest_filename
+        receipt_bytes = receipt.read_bytes()
+        weight = backup / manifest.files[0].relative_path
+        pinned = weight.read_bytes()
+
+        entry = backup / "unrelated"
+        sentinel = entry
+        if intrusion == "junction":
+            outside = tmp_path / "outside"
+            outside.mkdir()
+            subprocess.run(
+                ["cmd.exe", "/d", "/c", "mklink", "/J", str(entry), str(outside)],
+                capture_output=True,
+                check=True,
+            )
+            sentinel = outside / "sentinel"
+        elif intrusion == "hardlink":
+            entry = weight
+            sentinel = tmp_path / "outside.gguf"
+            entry.rename(sentinel)
+            os.link(sentinel, entry)
+        if intrusion != "hardlink":
+            sentinel.write_bytes(b"unknown-neighbor")
+
+        assert _run(probe, "/provision=1")["success"] is False
+        assert not model.exists()
+        assert backup.stat().st_ino == backup_id
+        assert receipt.read_bytes() == receipt_bytes
+        assert weight.read_bytes() == pinned
+        assert not list(root.glob("*.staging-*"))
+        if intrusion == "junction":
+            assert entry.is_junction()
+            assert sentinel.read_bytes() == b"unknown-neighbor"
+            entry.rmdir()
+        else:
+            if intrusion == "hardlink":
+                assert entry.samefile(sentinel)
+                assert sentinel.read_bytes() == pinned
+            else:
+                assert sentinel.read_bytes() == b"unknown-neighbor"
+            entry.unlink()
+            if intrusion == "hardlink":
+                weight.write_bytes(pinned)
+
+        assert _run(probe, "/provision=1")["success"] is True
+        assert validate_local_stt_install(model, manifest=manifest).selected_source == "huggingface"
+        assert (model / manifest.files[0].relative_path).read_bytes() == pinned
+        assert not backup.exists()
+        assert not list(root.glob("*.staging-*"))
 
 
 @WINDOWS

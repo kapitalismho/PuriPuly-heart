@@ -1431,6 +1431,93 @@ async def test_ensure_local_stt_installed_repairs_truncated_owned_install(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("damage", ["broken", "absent", "wrong_identity", "wrong_payload"])
+async def test_repair_without_receipt_requires_the_exact_pinned_payload(
+    tmp_path, file_server, damage
+):
+    source, url = file_server
+    payload = b"pinned bytes"
+    manifest = _build_manifest(
+        huggingface_url=url, modelscope_url=url, model_bytes=payload, token_bytes=b"token"
+    )
+    install = tmp_path / manifest.install_dirname
+    for root in (source, install):
+        (root / "tokenizer").mkdir(parents=True)
+        (root / "tokenizer" / "tokens.txt").write_bytes(b"token")
+        (root / "model.int8.onnx").write_bytes(payload)
+    receipt = install / manifest.installed_manifest_filename
+    if damage != "absent":
+        receipt.write_text(
+            '{"model_id":"foreign-model"}' if damage == "wrong_identity" else "{broken",
+            encoding="utf-8",
+        )
+    if damage == "wrong_payload":
+        (install / "model.int8.onnx").write_bytes(b"x" * len(payload))
+
+    assert inspect_local_stt_install_state(install, manifest=manifest).status == (
+        "missing" if damage == "absent" else "invalid"
+    )
+    if damage in {"wrong_identity", "wrong_payload"}:
+        with pytest.raises(LocalSTTRuntimeInstallError) as caught:
+            await ensure_local_stt_installed(model_root=tmp_path, manifest=manifest)
+        assert caught.value.failure_code == "install_failed"
+        assert receipt.read_text(encoding="utf-8") == (
+            '{"model_id":"foreign-model"}' if damage == "wrong_identity" else "{broken"
+        )
+        assert (install / "model.int8.onnx").read_bytes() == (
+            payload if damage == "wrong_identity" else b"x" * len(payload)
+        )
+    else:
+        recovered = await ensure_local_stt_installed(model_root=tmp_path, manifest=manifest)
+        state = inspect_local_stt_install_state(install, manifest=manifest, verify_checksums=True)
+        assert state.status == "ready"
+        assert state.installed_manifest == recovered
+
+
+@pytest.mark.asyncio
+async def test_backup_cleanup_interruption_leaves_retryable_residue_not_fixed_backup(
+    tmp_path, file_server, monkeypatch
+):
+    source, url = file_server
+    (source / "tokenizer").mkdir()
+    (source / "tokenizer" / "tokens.txt").write_bytes(b"tokens")
+    (source / "model.int8.onnx").write_bytes(b"pinned")
+    manifest = _build_manifest(
+        huggingface_url=url, modelscope_url=url, model_bytes=b"pinned", token_bytes=b"tokens"
+    )
+    install = tmp_path / manifest.install_dirname
+    backup = install.with_suffix(".backup")
+    _seed_owned_backup(install, manifest)
+    rmdir = Path.rmdir
+
+    def fail_final_rmdir(path):
+        if ".deleting-" in path.name:
+            assert not any(path.iterdir())
+            raise PermissionError("injected final rmdir failure")
+        return rmdir(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rmdir", fail_final_rmdir)
+        result = await ensure_local_stt_installed(model_root=tmp_path, manifest=manifest)
+    assert result.secondary_diagnostics[0].code == "local_asr.cleanup_failed"
+    assert (install / "model.int8.onnx").read_bytes() == b"pinned"
+    assert not backup.exists()
+    (residue,) = tmp_path.glob("*.deleting-*")
+    assert not any(residue.iterdir())
+
+    (install / "model.int8.onnx").write_bytes(b"truncated")
+    backup.mkdir()
+    reconciled = cleanup_local_stt_install_residue(model_root=tmp_path, manifests=(manifest,))
+    assert set(reconciled) == {backup, residue}
+    assert not backup.exists() and not residue.exists()
+    await ensure_local_stt_installed(model_root=tmp_path, manifest=manifest)
+    assert (
+        inspect_local_stt_install_state(install, manifest=manifest, verify_checksums=True).status
+        == "ready"
+    )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("site", ["install", "backup", "unknown_receipt"])
 async def test_repair_preserves_unrecognized_content(tmp_path, file_server, site):
     source, url = file_server

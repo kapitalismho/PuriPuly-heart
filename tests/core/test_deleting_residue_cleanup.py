@@ -102,3 +102,24 @@ async def test_startup_never_removes_links_or_mutates_redirected_model_roots(
             link.rmdir()
         else:
             link.unlink()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("linked_name", ["model.int8.onnx", "installed-manifest.json"])
+async def test_repair_and_deletion_refuse_multiply_linked_asset_paths(tmp_path, linked_name):
+    manifest = _ownership_manifest()
+    install = tmp_path / manifest.install_dirname
+    _seed_owned_backup(install, manifest)
+    path = install / linked_name
+    payload = path.read_bytes()
+    other = tmp_path / "external"
+    os.link(path, other)
+    assert path.stat().st_nlink > 1
+
+    with pytest.raises(LocalSTTRuntimeInstallError, match="multiple hard links"):
+        await ensure_local_stt_installed(model_root=tmp_path, manifest=manifest)
+    with pytest.raises(LocalSTTRuntimeInstallError, match="multiple hard links"):
+        delete_local_stt_install(model_root=tmp_path, manifest=manifest)
+
+    assert path.samefile(other)
+    assert path.read_bytes() == payload

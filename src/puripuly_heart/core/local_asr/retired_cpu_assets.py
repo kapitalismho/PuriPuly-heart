@@ -95,6 +95,8 @@ class _ProtectedAsset(ValueError):
 
 def _is_reparse(path: Path) -> bool:
     info = path.lstat()
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        raise _ProtectedAsset("protected_hardlink")
     return stat.S_ISLNK(info.st_mode) or bool(
         getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
     )
@@ -228,6 +230,8 @@ def cleanup_retired_cpu_asr_assets(
         lease = _acquire_asr_lease(model_root=root, wait=False)
     except _ProtectedASRPath:
         return RetiredLocalASRCleanupResult(0, 1, ("protected_reparse_point",))
+    except _ProtectedAsset as exc:
+        return RetiredLocalASRCleanupResult(0, 1, (str(exc),))
     except OSError:
         return RetiredLocalASRCleanupResult(0, 1, ("root_unavailable",))
     if lease is None:

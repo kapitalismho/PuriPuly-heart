@@ -204,6 +204,23 @@ def test_symbolic_links_never_follow_or_remove_targets(tmp_path, position, model
     assert sentinel.read_bytes() == b"preserve"
 
 
+def test_retirement_keeps_multiply_linked_payload_but_removes_owned_copy(tmp_path: Path) -> None:
+    model = _seed(tmp_path, OLD_GIGAAM)
+    owned_backup = _seed(tmp_path, OLD_GIGAAM, ".backup")
+    weight = model / _payload_relative_path(OLD_GIGAAM)
+    other = tmp_path / "linked-model.gguf"
+    os.link(weight, other)
+    assert weight.stat().st_nlink > 1
+
+    result = cleanup_retired_cpu_asr_assets(model_root=tmp_path)
+
+    assert result.removed_count == 1 and result.pending_count == 1
+    assert result.error_codes == ("protected_hardlink",)
+    assert not owned_backup.exists()
+    assert weight.samefile(other)
+    assert other.read_bytes() == b"synthetic-retired-payload"
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows junction semantics")
 def test_windows_junction_is_protected_without_following_target(tmp_path) -> None:
     root = tmp_path / "models"

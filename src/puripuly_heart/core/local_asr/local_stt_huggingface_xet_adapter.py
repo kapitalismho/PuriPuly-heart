@@ -4,16 +4,18 @@ import asyncio
 import json
 import os
 import shutil
+import stat
 import subprocess
+import tempfile
 import threading
 import time
 from collections import deque
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
-from uuid import uuid4
 
 from puripuly_heart.core.diagnostics import sanitize_diagnostics
 from puripuly_heart.core.external_network import ProxyPolicy, select_tls
@@ -28,6 +30,7 @@ from .local_stt_download_port import (
     LocalSTTDownloadPortCancelled,
     LocalSTTDownloadPortError,
 )
+from .local_stt_runtime_installer import _plain_path
 
 WorkerCommandFactory = Callable[[HuggingFaceDownloadRequest, Path, Path], Sequence[str]]
 _XET_TRANSFER_LOCK = threading.Lock()
@@ -240,7 +243,6 @@ class HuggingFaceXetDownloadAdapter:
                 "YES",
                 "TRUE",
             }
-            request.local_dir.mkdir(parents=True, exist_ok=True)
             try:
                 return await self._download_attempt(
                     request,
@@ -252,7 +254,6 @@ class HuggingFaceXetDownloadAdapter:
                 if http_only or exc.failure_code != "download_failed":
                     raise
                 first_failure = exc
-            shutil.rmtree(request.local_dir / ".cache", ignore_errors=True)
             if cancel_event is not None and cancel_event.is_set():
                 raise LocalSTTDownloadPortCancelled("Hugging Face/Xet download cancelled")
             try:
@@ -332,14 +333,27 @@ class HuggingFaceXetDownloadAdapter:
         environment: dict[str, str],
     ) -> Path:
         process: asyncio.subprocess.Process | None = None
-        ipc_id = uuid4().hex
-        request_path = request.local_dir / f".hf-xet-request-{ipc_id}.json"
-        event_path = request.local_dir / f".hf-xet-events-{ipc_id}.jsonl"
+        remote_path = Path(request.remote_path)
+        if remote_path.anchor or ".." in remote_path.parts or not remote_path.parts:
+            raise LocalSTTDownloadPortError(
+                "Invalid model download path", failure_code="worker_protocol_failed"
+            )
+        target = request.local_dir / remote_path
+        if _plain_path(target) is not None:
+            raise LocalSTTDownloadPortError(
+                "Model download destination is occupied", failure_code="install_failed"
+            )
+        request.local_dir.mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix=".hf-xet-transfer-", dir=request.local_dir.parent))
+        worker_request = replace(request, local_dir=scratch / "payload")
+        request_path = scratch / "request.json"
+        event_path = scratch / "events.jsonl"
         primary_failure: BaseException | None = None
         try:
-            request_path.write_text(json.dumps(_worker_payload(request)), encoding="utf-8")
+            worker_request.local_dir.mkdir()
+            request_path.write_text(json.dumps(_worker_payload(worker_request)), encoding="utf-8")
             event_path.touch()
-            command = tuple(self._worker_command_factory(request, request_path, event_path))
+            command = tuple(self._worker_command_factory(worker_request, request_path, event_path))
             creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
             try:
                 process = await asyncio.create_subprocess_exec(
@@ -446,7 +460,24 @@ class HuggingFaceXetDownloadAdapter:
                     status_code=error_status_code,
                     os_error_code=error_os_code,
                 )
-            return completed_path
+            downloaded = worker_request.local_dir / remote_path
+            info = _plain_path(downloaded)
+            if (
+                info is None
+                or not stat.S_ISREG(info.st_mode)
+                or downloaded.resolve() != completed_path.resolve()
+            ):
+                raise LocalSTTDownloadPortError(
+                    "Model download worker returned an unexpected file",
+                    failure_code="worker_protocol_failed",
+                )
+            if _plain_path(target) is not None:
+                raise LocalSTTDownloadPortError(
+                    "Model download destination is occupied", failure_code="install_failed"
+                )
+            target.parent.mkdir(parents=True, exist_ok=True)
+            downloaded.rename(target)
+            return target
         except BaseException as exc:
             primary_failure = exc
             raise
@@ -468,10 +499,11 @@ class HuggingFaceXetDownloadAdapter:
                     cleanup_failures.append(cleanup)
             if process is not None and process.pid is not None and process.returncode is not None:
                 self._active_workers.pop(int(process.pid), None)
-            for path in (request_path, event_path):
+            if process is None or process.returncode is not None:
                 try:
-                    path.unlink(missing_ok=True)
-                except BaseException as cleanup:
+                    if _plain_path(scratch) is not None:
+                        shutil.rmtree(scratch)
+                except Exception as cleanup:
                     cleanup_failures.append(cleanup)
             if cleanup_failures:
                 if primary_failure is not None or interrupted is not None:
@@ -610,7 +642,6 @@ def run_huggingface_xet_worker(*, request_path: Path, event_path: Path) -> int:
                 tqdm_class=_WorkerProgress,
             )
         )
-        shutil.rmtree(local_dir / ".cache", ignore_errors=True)
         _write_worker_message({"type": "complete", "path": str(downloaded_path)})
         return 0
     except Exception as exc:
