@@ -163,10 +163,11 @@ describe('managed installation continuity', () => {
     };
     const provider = mockOpenRouterManagementApi();
     const upstream = provider.fetchMock.getMockImplementation()!;
-    provider.fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    provider.fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
       if (url === 'https://discord.com/api/oauth2/token') return Response.json({ access_token: 'discord-test-token', token_type: 'Bearer' });
       if (url === 'https://discord.com/api/users/@me') return Response.json({ id: '1012095742771200000', verified: true });
-      return upstream(url, init);
+      return upstream(input, init);
     });
     const operation = {
       operation_id: buildManagedOperationId(),
@@ -222,12 +223,12 @@ describe('managed installation continuity', () => {
     const upstream = provider.fetchMock.getMockImplementation()!;
     const entered = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
-    provider.fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url === 'https://openrouter.ai/api/v1/keys' && init?.method === 'POST') {
+    provider.fetchMock.mockImplementation(async (input, init) => {
+      if (String(input) === 'https://openrouter.ai/api/v1/keys' && init?.method === 'POST') {
         entered.resolve();
         await resume.promise;
       }
-      return upstream(url, init);
+      return upstream(input, init);
     });
 
     vi.setSystemTime(new Date('2026-04-08T06:14:59Z'));

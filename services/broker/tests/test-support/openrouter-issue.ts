@@ -16,14 +16,6 @@ export interface MockOpenRouterManagementApiOptions {
   keyHash?: string;
 }
 
-export interface MockOpenRouterManagementApiHandle {
-  childKey: {
-    rawKey: string;
-    hash: string;
-  };
-  fetchMock: ReturnType<typeof vi.fn>;
-}
-
 export async function createPendingReleaseSession(options: {
   env: TestBrokerEnv;
   installationId: string;
@@ -108,7 +100,7 @@ export async function activatePendingReleaseSession(options: {
 
 export function mockOpenRouterManagementApi(
   options: MockOpenRouterManagementApiOptions = {},
-): MockOpenRouterManagementApiHandle {
+) {
   managedChildKeySequence += 1;
   const sequence = managedChildKeySequence;
   const childKey = {
