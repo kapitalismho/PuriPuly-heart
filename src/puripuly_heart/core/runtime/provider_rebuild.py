@@ -5,20 +5,9 @@ import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
-from typing import Literal, Protocol
 
 ProviderFactory = Callable[[], object | Awaitable[object | None] | None]
 ProviderReplacer = Callable[[object | None], Awaitable[object | None] | Awaitable[None]]
-
-
-class PeerRuntimePolicyPort(Protocol):
-    async def apply_policy(
-        self,
-        *,
-        config: object,
-        desired_active: bool,
-        stop_mode: Literal["retain", "release"] = "retain",
-    ) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,33 +35,6 @@ class ProviderRuntimeRebuildService:
             await replace_provider(outcome.provider)
             return outcome
 
-    async def rebuild_stt_provider(
-        self,
-        *,
-        replace_provider: ProviderReplacer,
-        create_provider: ProviderFactory,
-    ) -> ProviderRebuildOutcome:
-        outcome = await self._create_provider(create_provider)
-        await replace_provider(outcome.provider)
-        return outcome
-
-    async def apply_peer_policy(
-        self,
-        *,
-        peer_runtime: PeerRuntimePolicyPort,
-        config: object,
-        desired_active: bool,
-        stop_mode: Literal["retain", "release"] = "retain",
-    ) -> None:
-        if stop_mode == "retain":
-            await peer_runtime.apply_policy(config=config, desired_active=desired_active)
-            return
-        await peer_runtime.apply_policy(
-            config=config,
-            desired_active=desired_active,
-            stop_mode=stop_mode,
-        )
-
     async def _create_provider(self, create_provider: ProviderFactory) -> ProviderRebuildOutcome:
         try:
             result = create_provider()
@@ -84,7 +46,6 @@ class ProviderRuntimeRebuildService:
 
 
 __all__ = [
-    "PeerRuntimePolicyPort",
     "ProviderRebuildOutcome",
     "ProviderRuntimeRebuildService",
 ]

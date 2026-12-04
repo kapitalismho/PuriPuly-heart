@@ -69,29 +69,6 @@ async def test_llm_creation_failure_replaces_previous_provider_with_none(raises:
 
 
 @pytest.mark.asyncio
-async def test_rebuild_stt_provider_replaces_none_after_factory_failure() -> None:
-    service = ProviderRuntimeRebuildService()
-    events: list[tuple[str, object | None]] = []
-    expected_error = RuntimeError("stt unavailable")
-
-    async def replace_provider(provider: object | None) -> None:
-        events.append(("replace", provider))
-
-    def create_provider() -> object:
-        events.append(("create", None))
-        raise expected_error
-
-    outcome = await service.rebuild_stt_provider(
-        replace_provider=replace_provider,
-        create_provider=create_provider,
-    )
-
-    assert outcome.provider is None
-    assert outcome.error is expected_error
-    assert events == [("create", None), ("replace", None)]
-
-
-@pytest.mark.asyncio
 async def test_concurrent_llm_rebuilds_serialize_create_and_install() -> None:
     service = ProviderRuntimeRebuildService()
     first_started = asyncio.Event()
@@ -140,23 +117,3 @@ async def test_concurrent_llm_rebuilds_serialize_create_and_install() -> None:
         ("create", 2),
         ("replace", "llm-2"),
     ]
-
-
-@pytest.mark.asyncio
-async def test_apply_peer_policy_delegates_to_peer_runtime() -> None:
-    service = ProviderRuntimeRebuildService()
-    calls: list[tuple[object, bool]] = []
-
-    class PeerRuntime:
-        async def apply_policy(self, *, config: object, desired_active: bool) -> None:
-            calls.append((config, desired_active))
-
-    config = object()
-
-    await service.apply_peer_policy(
-        peer_runtime=PeerRuntime(),
-        config=config,
-        desired_active=True,
-    )
-
-    assert calls == [(config, True)]
