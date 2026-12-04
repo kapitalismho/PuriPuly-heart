@@ -60,8 +60,8 @@ use windows_numerics::{Matrix3x2, Vector2};
 use super::cache::WindowsRendererCaches;
 #[cfg(windows)]
 use super::font_resolver::{
-    runtime_bundled_font_path, system_ui_language_hint, FontResolver, FontWeight,
-    ResolvedFontStyle, TextStyleKey, WindowsBundledFontCollection,
+    load_bundled_fonts, runtime_bundled_font_dirs, system_ui_language_hint, FontResolver,
+    FontWeight, ResolvedFontStyle, TextStyleKey, WindowsBundledFontCollection,
 };
 use super::font_resolver::{FontLanguageBucket, FontSource};
 #[cfg(windows)]
@@ -697,7 +697,7 @@ struct WindowsCaptionRenderer {
     d2d_factory: ID2D1Factory1,
     dwrite_factory: IDWriteFactory,
     system_font_collection: IDWriteFontCollection,
-    system_font_fallback: IDWriteFontFallback,
+    font_fallback: IDWriteFontFallback,
     font_resolver: FontResolver,
     bundled_font_collection: Option<WindowsBundledFontCollection>,
     layout_engine: DirectWriteLayoutEngine,
@@ -743,10 +743,13 @@ impl WindowsCaptionRenderer {
         };
         let (font_resolver, bundled_font_collection) =
             initialize_bundled_font_collection(&dwrite_factory);
+        let font_fallback = bundled_font_collection
+            .as_ref()
+            .map_or(system_font_fallback, |bundled| bundled.font_fallback().clone());
         let layout_engine = DirectWriteLayoutEngine::from_shared_resources(
             &dwrite_factory,
             &system_font_collection,
-            &system_font_fallback,
+            &font_fallback,
             font_resolver.clone(),
             bundled_font_collection.clone(),
         );
@@ -795,7 +798,7 @@ impl WindowsCaptionRenderer {
             d2d_factory,
             dwrite_factory,
             system_font_collection,
-            system_font_fallback,
+            font_fallback,
             font_resolver,
             bundled_font_collection,
             layout_engine,
@@ -941,7 +944,7 @@ impl WindowsCaptionRenderer {
         if let Ok(text_layout_2) = text_layout.cast::<IDWriteTextLayout2>() {
             unsafe {
                 text_layout_2
-                    .SetFontFallback(&self.system_font_fallback)
+                    .SetFontFallback(&self.font_fallback)
                     .map_err(|error| CaptionRenderError::from_windows("draw", error))?;
             }
         }
@@ -1684,7 +1687,7 @@ impl WindowsCaptionRenderer {
                 .map_err(|error| CaptionRenderError::from_windows("draw", error))?;
             if let Ok(text_format_1) = text_format.cast::<IDWriteTextFormat1>() {
                 text_format_1
-                    .SetFontFallback(&self.system_font_fallback)
+                    .SetFontFallback(&self.font_fallback)
                     .map_err(|error| CaptionRenderError::from_windows("draw", error))?;
             }
         }
@@ -1709,7 +1712,7 @@ impl WindowsCaptionRenderer {
         if let Ok(text_layout_2) = text_layout.cast::<IDWriteTextLayout2>() {
             unsafe {
                 text_layout_2
-                    .SetFontFallback(&self.system_font_fallback)
+                    .SetFontFallback(&self.font_fallback)
                     .map_err(|error| CaptionRenderError::from_windows("draw", error))?;
             }
         }
@@ -1734,7 +1737,7 @@ impl WindowsCaptionRenderer {
         if let Ok(text_layout_2) = text_layout.cast::<IDWriteTextLayout2>() {
             unsafe {
                 text_layout_2
-                    .SetFontFallback(&self.system_font_fallback)
+                    .SetFontFallback(&self.font_fallback)
                     .map_err(|error| CaptionRenderError::from_windows("draw", error))?;
             }
         }
@@ -1777,7 +1780,7 @@ impl WindowsCaptionRenderer {
         policy: &CaptionLayoutPolicy,
         requested_style: ResolvedFontStyle,
     ) -> ResolvedTextStyle {
-        if requested_style.source == FontSource::BundledNotoCjkMedium
+        if requested_style.source == FontSource::BundledNotoMedium
             && self.bundled_font_collection.is_some()
         {
             let style_key = requested_style.style_key();
@@ -1891,43 +1894,10 @@ fn create_dwrite_factory() -> Result<IDWriteFactory, CaptionRenderError> {
 fn initialize_bundled_font_collection(
     factory: &IDWriteFactory,
 ) -> (FontResolver, Option<WindowsBundledFontCollection>) {
-    let ui_language_hint = system_ui_language_hint();
-    let path = match runtime_bundled_font_path() {
-        Ok(path) => path,
-        Err(error) => {
-            let reason = format!("resolve bundled font runtime path: {error}");
-            return (
-                font_resolver_with_bundle_unavailable(reason, ui_language_hint),
-                None,
-            );
-        }
-    };
-    match WindowsBundledFontCollection::load_with_factory(factory, &path) {
-        Ok(collection) => (
-            font_resolver_with_bundle_available(ui_language_hint),
-            Some(collection),
-        ),
-        Err(error) => {
-            let reason = format!("{} ({})", path.display(), error);
-            (
-                font_resolver_with_bundle_unavailable(reason, ui_language_hint),
-                None,
-            )
-        }
-    }
-}
-
-#[cfg(windows)]
-fn font_resolver_with_bundle_available(ui_language_hint: Option<String>) -> FontResolver {
-    FontResolver::with_bundle_available().with_optional_ui_language_hint(ui_language_hint)
-}
-
-#[cfg(windows)]
-fn font_resolver_with_bundle_unavailable(
-    reason: String,
-    ui_language_hint: Option<String>,
-) -> FontResolver {
-    FontResolver::with_bundle_unavailable(reason).with_optional_ui_language_hint(ui_language_hint)
+    let dirs = runtime_bundled_font_dirs()
+        .map(Vec::from)
+        .map_err(|error| format!("resolve bundled font runtime directory: {error}"));
+    load_bundled_fonts(factory, dirs, system_ui_language_hint())
 }
 
 #[cfg(windows)]
@@ -1991,8 +1961,8 @@ fn text_format_collection_route(
     bundled_collection_available: bool,
 ) -> TextFormatCollectionRoute {
     match (source, bundled_collection_available) {
-        (FontSource::BundledNotoCjkMedium, true) => TextFormatCollectionRoute::Bundled,
-        (FontSource::BundledNotoCjkMedium, false) => TextFormatCollectionRoute::FallbackToSystem,
+        (FontSource::BundledNotoMedium, true) => TextFormatCollectionRoute::Bundled,
+        (FontSource::BundledNotoMedium, false) => TextFormatCollectionRoute::FallbackToSystem,
         _ => TextFormatCollectionRoute::System,
     }
 }
@@ -2230,7 +2200,7 @@ fn prepare_layout_for_render(
 }
 
 fn style_bucket_source_counts(layout: &ResolvedFrameLayout) -> Vec<StyleBucketSourceCount> {
-    let mut counts = [[0u32; 3]; 5];
+    let mut counts = [[0u32; 3]; 8];
     for block in &layout.visible_blocks {
         for line in block
             .primary_lines
@@ -2244,13 +2214,16 @@ fn style_bucket_source_counts(layout: &ResolvedFrameLayout) -> Vec<StyleBucketSo
 
     let buckets = [
         FontLanguageBucket::General,
+        FontLanguageBucket::Arabic,
+        FontLanguageBucket::Devanagari,
+        FontLanguageBucket::Thai,
         FontLanguageBucket::CjkKo,
         FontLanguageBucket::CjkJa,
         FontLanguageBucket::CjkZhHans,
         FontLanguageBucket::CjkZhHant,
     ];
     let sources = [
-        FontSource::BundledNotoCjkMedium,
+        FontSource::BundledNotoMedium,
         FontSource::SystemFont,
         FontSource::SystemFallbackSentinel,
     ];
@@ -2273,16 +2246,19 @@ fn style_bucket_source_counts(layout: &ResolvedFrameLayout) -> Vec<StyleBucketSo
 fn bucket_index(bucket: FontLanguageBucket) -> usize {
     match bucket {
         FontLanguageBucket::General => 0,
-        FontLanguageBucket::CjkKo => 1,
-        FontLanguageBucket::CjkJa => 2,
-        FontLanguageBucket::CjkZhHans => 3,
-        FontLanguageBucket::CjkZhHant => 4,
+        FontLanguageBucket::Arabic => 1,
+        FontLanguageBucket::Devanagari => 2,
+        FontLanguageBucket::Thai => 3,
+        FontLanguageBucket::CjkKo => 4,
+        FontLanguageBucket::CjkJa => 5,
+        FontLanguageBucket::CjkZhHans => 6,
+        FontLanguageBucket::CjkZhHant => 7,
     }
 }
 
 fn source_index(source: FontSource) -> usize {
     match source {
-        FontSource::BundledNotoCjkMedium => 0,
+        FontSource::BundledNotoMedium => 0,
         FontSource::SystemFont => 1,
         FontSource::SystemFallbackSentinel => 2,
     }
@@ -2981,17 +2957,24 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn production_font_resolver_construction_applies_ui_language_hint_to_bundle_states() {
-        let available = super::font_resolver_with_bundle_available(Some("ja-JP".to_string()));
+    fn windows_graphics_production_font_resolver_applies_ui_language_hint_to_bundle_states() {
+        let factory = super::create_dwrite_factory().unwrap();
+        let fonts = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../src/puripuly_heart/data/fonts");
+        let (available, collection) =
+            super::load_bundled_fonts(&factory, Ok(vec![fonts]), Some("ja-JP".to_string()));
+        assert!(collection.is_some());
         assert_eq!(
             available.resolve(None, "日本語").bucket,
             FontLanguageBucket::CjkJa
         );
 
-        let unavailable = super::font_resolver_with_bundle_unavailable(
-            "missing bundled TTC".to_string(),
+        let (unavailable, collection) = super::load_bundled_fonts(
+            &factory,
+            Err("missing bundled fonts".to_string()),
             Some("zh-HK".to_string()),
         );
+        assert!(collection.is_none());
         assert_eq!(
             unavailable.resolve(Some("x-madeup"), "繁體").bucket,
             FontLanguageBucket::CjkZhHant
@@ -3078,11 +3061,11 @@ mod tests {
     #[test]
     fn bundled_source_without_collection_routes_to_system_fallback_before_text_format_creation() {
         assert_eq!(
-            super::text_format_collection_route_for_test(FontSource::BundledNotoCjkMedium, false),
+            super::text_format_collection_route_for_test(FontSource::BundledNotoMedium, false),
             super::TextFormatCollectionRoute::FallbackToSystem
         );
         assert_eq!(
-            super::text_format_collection_route_for_test(FontSource::BundledNotoCjkMedium, true),
+            super::text_format_collection_route_for_test(FontSource::BundledNotoMedium, true),
             super::TextFormatCollectionRoute::Bundled
         );
         assert_eq!(

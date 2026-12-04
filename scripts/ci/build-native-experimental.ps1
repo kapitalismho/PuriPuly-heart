@@ -473,6 +473,7 @@ serious_python_windows = "$($spec.versions.serious_python)"
     Copy-Item -LiteralPath (Join-Path $soxrRoot "PuriPulyHeart-soxr-third-party-source-bundle.zip") -Destination (Join-Path $artifactRoot "third_party\soxr") -Force
     Copy-Item -LiteralPath (Join-Path $repoRoot "src\puripuly_heart\data\licenses\COPYING.LGPL-2.1.txt") -Destination (Join-Path $artifactRoot "third_party\soxr") -Force
     Copy-Tree -Source (Join-Path $repoRoot "third_party\noto-sans-cjk") -Destination (Join-Path $artifactRoot "third_party\noto-sans-cjk")
+    Copy-Tree -Source (Join-Path $repoRoot "third_party\noto-sans") -Destination (Join-Path $artifactRoot "third_party\noto-sans")
 
     Invoke-Checked -FilePath $ToolPython -ArgumentList @(
         "-m", "puripuly_heart.release_evidence.native_distribution", "stage-vc-runtime",

@@ -761,7 +761,7 @@ struct WrappingBoundary {
 pub(crate) struct DirectWriteLayoutEngine {
     factory: IDWriteFactory,
     system_font_collection: IDWriteFontCollection,
-    system_font_fallback: IDWriteFontFallback,
+    font_fallback: IDWriteFontFallback,
     font_resolver: FontResolver,
     bundled_font_collection: Option<WindowsBundledFontCollection>,
     measurement_formats: RefCell<BoundedLruCache<(TextStyleKey, u32, i32), IDWriteTextFormat>>,
@@ -773,14 +773,14 @@ impl DirectWriteLayoutEngine {
     pub(crate) fn from_shared_resources(
         factory: &IDWriteFactory,
         system_font_collection: &IDWriteFontCollection,
-        system_font_fallback: &IDWriteFontFallback,
+        font_fallback: &IDWriteFontFallback,
         font_resolver: FontResolver,
         bundled_font_collection: Option<WindowsBundledFontCollection>,
     ) -> Self {
         Self {
             factory: factory.clone(),
             system_font_collection: system_font_collection.clone(),
-            system_font_fallback: system_font_fallback.clone(),
+            font_fallback: font_fallback.clone(),
             font_resolver,
             bundled_font_collection,
             measurement_formats: RefCell::new(BoundedLruCache::with_capacity(
@@ -801,7 +801,7 @@ impl DirectWriteLayoutEngine {
         Ok(Self {
             factory,
             system_font_collection: collection.expect("system font collection"),
-            system_font_fallback: unsafe { factory2.GetSystemFontFallback()? },
+            font_fallback: unsafe { factory2.GetSystemFontFallback()? },
             font_resolver: FontResolver::with_bundle_unavailable(
                 "test DirectWrite layout engine uses system fallback resources",
             ),
@@ -1142,7 +1142,7 @@ impl DirectWriteLayoutEngine {
         };
         if let Ok(text_layout_2) = text_layout.cast::<IDWriteTextLayout2>() {
             unsafe {
-                text_layout_2.SetFontFallback(&self.system_font_fallback)?;
+                text_layout_2.SetFontFallback(&self.font_fallback)?;
             }
         }
         Ok((text_layout, style))
@@ -1155,7 +1155,7 @@ impl DirectWriteLayoutEngine {
         word_wrapping: windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING,
         trimming_sign: Option<&IDWriteInlineObject>,
     ) -> Result<IDWriteTextFormat, windows::core::Error> {
-        if resolved_style.source == FontSource::BundledNotoCjkMedium
+        if resolved_style.source == FontSource::BundledNotoMedium
             && self.bundled_font_collection.is_none()
         {
             let fallback = FontResolver::style_resolution_failure_fallback_for_bucket_locale(
@@ -1186,7 +1186,7 @@ impl DirectWriteLayoutEngine {
         let text_format = unsafe {
             self.factory.CreateTextFormat(
                 PCWSTR::from_raw(face_name.as_ptr()),
-                if resolved_style.source == FontSource::BundledNotoCjkMedium {
+                if resolved_style.source == FontSource::BundledNotoMedium {
                     self.bundled_font_collection
                         .as_ref()
                         .map(|collection| collection.collection())
@@ -1204,7 +1204,7 @@ impl DirectWriteLayoutEngine {
             text_format.SetWordWrapping(word_wrapping)?;
             text_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
             if let Ok(text_format_1) = text_format.cast::<IDWriteTextFormat1>() {
-                text_format_1.SetFontFallback(&self.system_font_fallback)?;
+                text_format_1.SetFontFallback(&self.font_fallback)?;
             }
             if let Some(trimming_sign) = trimming_sign {
                 text_format.SetTrimming(
@@ -1232,7 +1232,7 @@ impl DirectWriteLayoutEngine {
         text: &str,
     ) -> DirectWriteResolvedTextStyle {
         let requested_style = self.font_resolver.resolve(language, text);
-        if requested_style.source == FontSource::BundledNotoCjkMedium
+        if requested_style.source == FontSource::BundledNotoMedium
             && self.bundled_font_collection.is_some()
         {
             return DirectWriteResolvedTextStyle::from_style(

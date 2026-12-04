@@ -6,9 +6,8 @@ use super::*;
 use crate::photo::processing::PixelRect;
 
 fn typesetter() -> PhotoTypesetter {
-    PhotoTypesetter::with_font_path(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../src/puripuly_heart/data/fonts/NotoSansCJK-Medium.ttc"),
+    PhotoTypesetter::with_font_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/puripuly_heart/data/fonts"),
     )
     .unwrap()
 }
@@ -66,9 +65,12 @@ fn windows_graphics_real_bundled_metrics_fit_and_preserve_position() {
     let mut typesetter = typesetter();
     assert_eq!(
         typesetter.font_metrics().source,
-        FontSource::BundledNotoCjkMedium
+        FontSource::BundledNotoMedium
     );
-    assert_eq!(typesetter.font_metrics().family, "Noto Sans CJK KR");
+    assert!(typesetter
+        .font_metrics()
+        .family
+        .starts_with("Noto Sans CJK "));
     assert!((0.8..1.05).contains(&typesetter.font_metrics().hangul_ink_ratio));
     let photo = photo(1440);
     let region = region(1.0);
@@ -151,6 +153,33 @@ fn windows_graphics_real_bundled_metrics_fit_and_preserve_position() {
             .map(|run| (run.origin, run.size))
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn windows_graphics_translation_language_selects_matching_bundled_noto_face() {
+    let mut typesetter = typesetter();
+    let photo = photo(1440);
+    let region = region(1.0);
+    for (language, text, family) in [
+        ("ja", "今日の骨スープ", "Noto Sans CJK JP"),
+        ("ko", "오늘의 국물", "Noto Sans CJK KR"),
+        ("zh-CN", "今天天气很好", "Noto Sans CJK SC"),
+        ("zh-TW", "今天天氣很好", "Noto Sans CJK TC"),
+        ("cs", "Přijď zítra", "Noto Sans"),
+        ("ar", "مرحبا", "Noto Sans Arabic"),
+        ("hi", "नमस्ते", "Noto Sans Devanagari"),
+        ("th", "สวัสดี", "Noto Sans Thai"),
+    ] {
+        typesetter.reset();
+        typesetter.set_language(Some(language));
+        typesetter.typeset(&photo, &region, text).unwrap();
+        assert_eq!(typesetter.font_metrics().family, family, "{language}");
+        assert_eq!(
+            typesetter.font_metrics().source,
+            FontSource::BundledNotoMedium,
+            "{language}"
+        );
+    }
 }
 
 #[test]

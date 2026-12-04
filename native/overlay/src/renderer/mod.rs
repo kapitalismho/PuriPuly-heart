@@ -8,10 +8,13 @@ mod types;
 pub use backend::{CaptionRenderer, RenderedFrame};
 #[cfg(windows)]
 pub use font_resolver::WindowsBundledFontCollection;
+#[cfg(windows)]
+pub(crate) use font_resolver::load_bundled_fonts;
+pub(crate) use font_resolver::system_ui_language_hint;
 pub use font_resolver::{
-    bundled_font_path_from_exe_dir, runtime_bundled_font_path, BundledFaceId, FontFallbackReason,
-    FontLanguageBucket, FontResolver, FontSource, FontWeight, ResolvedFontStyle, TextFamilyKey,
-    TextLocaleKey, TextStyleKey, BUNDLED_NOTO_CJK_FILE_NAME,
+    bundled_font_dir_candidates, runtime_bundled_font_dirs, BundledFaceId, BundledFaceSet,
+    FontFallbackReason, FontLanguageBucket, FontResolver, FontSource, FontWeight,
+    ResolvedFontStyle, TextFamilyKey, TextLocaleKey, TextStyleKey, BUNDLED_FONT_FILE_NAMES,
 };
 pub use layout::CaptionLayoutPolicy;
 pub use types::{

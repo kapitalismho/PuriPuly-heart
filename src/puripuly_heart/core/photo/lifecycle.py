@@ -42,6 +42,7 @@ class _Photo:
     is_current: Callable[[], bool] = field(default=lambda: True, repr=False)
     photo_id: str = field(default_factory=lambda: str(uuid4()))
     attempt_id: int = 0
+    target_language: str | None = None
     starts: int = 0
     phase: str = "offer"
     visible: bool = False
@@ -113,6 +114,7 @@ class PhotoLifecycle:
                 "file_size": capture.file_size,
                 "shutter_unix_ms": capture.shutter_unix_ns // 1_000_000,
                 "attempt_id": photo.attempt_id,
+                "target_language": photo.target_language,
                 "phase": photo.phase,
                 "offer_open": photo.phase == "offer" and self._age(photo) < 10,
                 "visible": photo.visible,
@@ -449,6 +451,7 @@ class PhotoLifecycle:
             photo.image = preparation.result()
             self._changed()
             target_language = self._target_language()
+            photo.target_language = target_language
             for execution in range(2):
                 assert connection is not None
                 parser = PhotoBlockParser(google=connection.google)
