@@ -63,8 +63,9 @@ def test_selected_and_justified_live_exclusion_are_accepted(project: Path) -> No
 
 
 def test_new_ordinary_file_cannot_disappear(project: Path) -> None:
-    _source(project, "tests/new_area/test_omitted.py")
-    with pytest.raises(checker.SelectionError, match="tests/new_area/test_omitted.py"):
+    _workflow(project, "uv run --locked pytest tests/./unit/")
+    _source(project, "tests/unit_extra/test_omitted.py")
+    with pytest.raises(checker.SelectionError, match="tests/unit_extra/test_omitted.py"):
         checker.check_selection(project)
 
 
