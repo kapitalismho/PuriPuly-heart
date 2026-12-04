@@ -28,6 +28,8 @@ Choose the entrypoint by the suspected loss. [Audio tests](cli.md#peer-capture-a
 
 For a recognition comparison, replay the same recording at the same pace and compare ordered words and first usable text, not just the number of final events. The [ASR benchmark](../benchmarks/asr/README.md) defines what its decode and replay timings include.
 
+**GigaAM v4 on Windows CPU:** Try a fresh profile and one with `local_gigaam` saved and only v3 installed. Neither should show v4 as ready. Install v4, restart on the same settings, and inspect the selected model in the picker. With the matching staged worker, follow known Russian and English utterances through Self and Peer to a formatted final, translation and output. CPU Auto should use GigaAM for Russian and Granite for English. The configured source language is not a detected-language result.
+
 ## Captions and output
 
 For wrapping or clipping, submit long known [manual text](cli.md#manual-text) through the changed output path and inspect the text at the intended destination. Send a correction or clear it when revision order matters. The same turn can succeed on the Dashboard and fail on the headset. A packet at a local [OSC](vrchat-osc.md) receiver establishes packet order, not how long the game displayed the message.
@@ -55,6 +57,10 @@ Compare a fresh installation, a previously bound Ed25519 client, and a never-bou
 ## Build and packaging checks
 
 A source checkout can succeed using a DLL, font, model or prompt that the installed app cannot find. For a distribution change, use a disposable copy of the stage and follow the loaded resource back to that copy. With an optional or missing dependency, compare a fresh process with and without that resource. The [release evidence checks](../tests/release_evidence/) and [resource layout](../src/puripuly_heart/runtime_layout.py) provide starting points. The [Native Release workflow](../.github/workflows/release-native.yml) builds the verified tag and stages a draft; [publication](../.github/CONTRIBUTING.md#releases) is a separate action.
+
+**Model repair:** In a disposable profile, interrupt a GigaAM v4 download and check that the model is unavailable until a verified retry completes. Also try a complete pinned GGUF beside a missing or malformed receipt. Repair should recover it, but must not replace a receipt identifying another model or delete a file you added. Move the foreign file aside and retry.
+
+**Interrupted Qwen and Gemma downloads:** Stop the app mid-transfer and restart against the same isolated model folder. Inspect before downloading: startup should reclaim an abandoned partial without fetching weights and leave live workers and unrelated files alone. After a live worker exits, retry in the same session with just enough space *after* reclaiming the partial. Inject that boundary rather than filling a disk. Verify the new download; a source-host run does not qualify a signed installation.
 
 For a GUI renderer claim, capture stderr from the GUI process itself (the Flet child on a source run), identify the loaded `flutter_windows.dll`, and observe that same process displaying the Dashboard. Isolate Flet storage as well as product settings; Windows default data lookup needs `AppData\Roaming` under a disposable `USERPROFILE`.
 

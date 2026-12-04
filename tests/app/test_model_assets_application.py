@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from puripuly_heart.app.services import model_assets
 from puripuly_heart.app.services.model_assets import ModelAssetsApplication, ModelAssetsError
 from puripuly_heart.app.services.model_assets_catalog import ModelAssetChoice
 from puripuly_heart.core.local_asr.local_stt_assets import (
@@ -22,7 +24,7 @@ from puripuly_heart.core.model_asset_diagnostics import model_asset_failure_diag
 GEMMA_ID = "gemma-test"
 CHOICES = (
     ModelAssetChoice(GRANITE_MODEL_ID, "Granite Speech 5.0", "d.granite", "asr", 10),
-    ModelAssetChoice(GIGAAM_MODEL_ID, "GigaAM-v3 e2e-CTC", "d.gigaam", "asr", 15),
+    ModelAssetChoice(GIGAAM_MODEL_ID, "GigaAM-v4 e2e-RNN-T Q8_0", "d.gigaam", "asr", 15),
     ModelAssetChoice(LOCAL_QWEN_GPU_MODEL_ID, "Qwen GPU", "d.gpu", "asr", 20),
     ModelAssetChoice(
         GEMMA_ID,
@@ -134,13 +136,53 @@ async def test_entries_report_disk_integrity_without_touching_owners(tmp_path) -
 
 
 @pytest.mark.asyncio
+async def test_gigaam_v3_install_is_not_offered_and_cannot_satisfy_v4_readiness(tmp_path):
+    retired_id = "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu"
+    retired = tmp_path / retired_id
+    retired.mkdir()
+    installed = InstalledLocalSTTManifest(
+        manifest_version=1,
+        model_id=retired_id,
+        engine="transcribe.cpp-cpu",
+        install_dirname=retired_id,
+        selected_source="huggingface",
+        selected_revision="59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b",
+    )
+    (retired / "installed-manifest.json").write_text(
+        json.dumps(installed.to_dict()), encoding="utf-8"
+    )
+    (retired / "gigaam-v3-e2e-ctc-Q8_0.gguf").write_bytes(b"installed v3 model")
+    service = ModelAssetsApplication(
+        provisioning=lambda: None,
+        gemma=lambda: None,
+        locale=lambda: "en",
+        model_root=tmp_path,
+    )
+
+    entries = {entry.model_id: entry for entry in await service.refresh()}
+
+    assert retired_id not in entries
+    assert entries[GIGAAM_MODEL_ID].status == "missing"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_asset", ["directory", "truncated"])
 async def test_refresh_reinspects_replacement_install_and_clears_diagnostics(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, invalid_asset: str
 ) -> None:
     model_root = tmp_path / "private-model-root"
     model_root.mkdir()
     service, _provisioning, _gemma = _service(model_root)
-    manifest = load_local_stt_asset_manifest(GRANITE_MODEL_ID)
+    payload = b"synthetic model"
+    canonical = load_local_stt_asset_manifest(GIGAAM_MODEL_ID)
+    manifest = replace(canonical, files=(replace(canonical.files[0], size_bytes=len(payload)),))
+    monkeypatch.setattr(
+        model_assets,
+        "load_local_stt_asset_manifest",
+        lambda model_id: (
+            manifest if model_id == GIGAAM_MODEL_ID else load_local_stt_asset_manifest(model_id)
+        ),
+    )
     chosen_source, source = next(iter(manifest.sources.items()))
     installed = InstalledLocalSTTManifest(
         manifest_version=manifest.installed_manifest_version,
@@ -160,29 +202,33 @@ async def test_refresh_reinspects_replacement_install_and_clears_diagnostics(
         for asset in manifest.files:
             path = root / asset.relative_path
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"model")
+            path.write_bytes(payload)
 
     await service.refresh()
-    assert service.entry(GRANITE_MODEL_ID).status == "installed"
+    assert service.entry(GIGAAM_MODEL_ID).status == "installed"
 
     asset_path = replacement_dir / manifest.files[0].relative_path
-    asset_path.unlink()
-    asset_path.mkdir()
+    if invalid_asset == "directory":
+        asset_path.unlink()
+        asset_path.mkdir()
+    else:
+        asset_path.write_bytes(payload[:-1])
     install_dir.rename(tmp_path / "old-install")
     replacement_dir.rename(install_dir)
 
     await service.refresh()
-    entry = service.entry(GRANITE_MODEL_ID)
+    entry = service.entry(GIGAAM_MODEL_ID)
     assert entry.status == "invalid"
     assert [item.code for item in entry.secondary_diagnostics] == ["local_asr.invalid_assets"]
     assert model_root.name not in json.dumps(entry.to_dict())
 
     asset_path = install_dir / manifest.files[0].relative_path
-    asset_path.rmdir()
-    asset_path.write_bytes(b"repaired model")
+    if invalid_asset == "directory":
+        asset_path.rmdir()
+    asset_path.write_bytes(payload)
 
     await service.refresh()
-    entry = service.entry(GRANITE_MODEL_ID)
+    entry = service.entry(GIGAAM_MODEL_ID)
     assert entry.status == "installed"
     assert entry.secondary_diagnostics == ()
 
