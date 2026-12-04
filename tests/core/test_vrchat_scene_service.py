@@ -138,29 +138,41 @@ def test_default_windows_scene_uses_resolved_paths_before_process_enrichment(
     inventory = {
         10: ("VRChat.exe", r"C:\Other.exe"),
         20: ("", r"C:\Older\VRChat.exe"),
-        30: ("PriorImage.exe", r"D:\Replacement\vRcHaT.ExE"),
+        30: ("PriorImage.exe", r"\Device\GameVolume\Replacement\vRcHaT.ExE"),
         40: ("VRChat.exe", None),
         50: ("VRChat.exe", r"C:\OtherUser\VRChat.exe"),
         60: ("VRChat.exe", r"C:\NoHandle\VRChat.exe"),
         70: ("VRChat.exe", r"C:\NoTime\VRChat.exe"),
         80: ("VRChat.exe", r"C:\NoSid\VRChat.exe"),
     }
-    paths = {pid: path for pid, (_, path) in inventory.items()}
+    absent = dict.fromkeys(inventory, r"C:\Other.exe")
+    paths = absent.copy()
     entries = tuple(
         windows_process_table.WindowsProcessEntry(pid, 1, name)
         for pid, (name, _) in inventory.items()
     )
     opened: list[int] = []
+    resolved: list[int] = []
+    enrichment: list[str] = []
+    drive = "D:"
+    sids = {-1: b"owner", 50: b"other", 80: None}
 
-    def resolve(_api, pid, _buffer, _prefixes):
+    def resolve(_api, pid, _buffer):
+        resolved.append(pid)
         return paths[pid]
+
+    def device_prefixes(_api):
+        enrichment.append("drives")
+        return (("\\device\\gamevolume\\", drive),)
 
     def open_process(_access, _inherit, pid):
         opened.append(pid)
         return None if pid == 60 else pid
 
     def token_sid(_api, handle):
-        return {50: b"other", 80: None}.get(handle, b"owner")
+        if handle == -1:
+            enrichment.append("owner")
+        return sids.get(handle, b"owner")
 
     def create_time(_api, handle):
         return None if handle == 70 else float(handle)
@@ -174,18 +186,25 @@ def test_default_windows_scene_uses_resolved_paths_before_process_enrichment(
     )
     monkeypatch.setattr(process_identity.sys, "platform", "win32")
     monkeypatch.setattr(windows_process_table, "_api", lambda: api)
-    monkeypatch.setattr(windows_process_table, "_dos_device_prefixes", lambda _api: ())
+    monkeypatch.setattr(windows_process_table, "_dos_device_prefixes", device_prefixes)
     monkeypatch.setattr(windows_process_table, "list_windows_processes", lambda: entries)
-    monkeypatch.setattr(windows_process_table, "_executable_path", resolve)
+    monkeypatch.setattr(windows_process_table, "_native_executable_path", resolve)
     monkeypatch.setattr(windows_process_table, "_token_user_sid", token_sid)
     monkeypatch.setattr(windows_process_table, "_create_time", create_time)
 
     service = VrchatSceneService(log_directory=tmp_path)
+    assert service._find_vrchat_identity() is None
+    assert resolved == list(inventory)
+    assert not enrichment
+    assert not opened
+
+    paths.update((pid, path) for pid, (_, path) in inventory.items())
     identity = service._find_vrchat_identity()
     assert identity is not None
     assert (identity.pid, identity.instance_id) == (30, "30:30.0")
     assert identity.target.executable_identity == r"d:\replacement\vrchat.exe"
-    assert set(opened) == {20, 30, 50, 60, 70, 80}
+    assert opened == [20, 30, 50, 60, 70, 80]
+    assert sorted(enrichment) == ["drives", "owner"]
 
     paths[30] = r"D:\Replacement\Other.exe"
     identity = service._find_vrchat_identity()
@@ -195,6 +214,24 @@ def test_default_windows_scene_uses_resolved_paths_before_process_enrichment(
     generic = tuple(process_identity.default_current_user_process_snapshots().snapshots())
     assert [item.executable_path for item in generic] == list(paths.values())
     assert opened == list(paths)
+
+    paths.update(absent)
+    enrichment.clear()
+    opened.clear()
+    assert service._find_vrchat_identity() is None
+    assert not enrichment
+    assert not opened
+
+    drive = "E:"
+    sids[-1] = sids[30] = b"new-owner"
+    paths[30] = inventory[30][1]
+    identity = service._find_vrchat_identity()
+    assert identity is not None and identity.pid == 30
+    assert identity.target.executable_identity == r"e:\replacement\vrchat.exe"
+    assert opened == [30]
+
+    sids[-1] = sids[30] = None
+    assert service._find_vrchat_identity() is None
 
 
 @pytest.mark.parametrize("fail_path_query", [False, True])
@@ -219,7 +256,7 @@ async def test_default_windows_scene_scan_failure_is_not_process_absence(
     monkeypatch.setattr(windows_process_table, "_token_user_sid", lambda *_args: b"owner")
     monkeypatch.setattr(windows_process_table, "_dos_device_prefixes", lambda _api: ())
     monkeypatch.setattr(windows_process_table, "list_windows_processes", inventory)
-    monkeypatch.setattr(windows_process_table, "_executable_path", resolve)
+    monkeypatch.setattr(windows_process_table, "_native_executable_path", resolve)
     service = VrchatSceneService(log_directory=tmp_path)
     service._started = True
     try:

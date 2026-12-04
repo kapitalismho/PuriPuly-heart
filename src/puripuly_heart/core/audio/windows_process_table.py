@@ -66,18 +66,20 @@ def snapshot_windows_processes(
     *, executable_basename: str | None = None
 ) -> tuple[WindowsProcessRecord, ...]:
     api = _api()
-    current_user_sid = _token_user_sid(api, api.kernel32.GetCurrentProcess())
-    device_prefixes = _dos_device_prefixes(api)
+    current_user_sid = None
+    device_prefixes = None
     path_buffer = ctypes.create_unicode_buffer(_MAX_PATH_CHARS + 1)
     folded_basename = executable_basename.casefold() if executable_basename is not None else None
     records: list[WindowsProcessRecord] = []
     for entry in list_windows_processes():
-        executable_path = _executable_path(api, entry.pid, path_buffer, device_prefixes)
+        native_path = _native_executable_path(api, entry.pid, path_buffer)
         if folded_basename is not None and (
-            executable_path is None
-            or ntpath.basename(executable_path).casefold() != folded_basename
+            native_path is None or ntpath.basename(native_path).casefold() != folded_basename
         ):
             continue
+        if device_prefixes is None:
+            current_user_sid = _token_user_sid(api, api.kernel32.GetCurrentProcess())
+            device_prefixes = _dos_device_prefixes(api)
         is_current_user = False
         create_time = None
         handle = api.kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, entry.pid)
@@ -93,7 +95,9 @@ def snapshot_windows_processes(
                 pid=entry.pid,
                 parent_pid=entry.parent_pid,
                 image_name=entry.image_name,
-                executable_path=executable_path,
+                executable_path=(
+                    _dos_path(native_path, device_prefixes) if native_path is not None else None
+                ),
                 is_current_user=is_current_user,
                 create_time=create_time,
             )
@@ -101,11 +105,10 @@ def snapshot_windows_processes(
     return tuple(records)
 
 
-def _executable_path(
+def _native_executable_path(
     api: _WindowsApi,
     pid: int,
     buffer: ctypes.Array[ctypes.c_wchar],
-    device_prefixes: tuple[tuple[str, str], ...],
 ) -> str | None:
     info = api.SYSTEM_PROCESS_ID_INFORMATION()
     info.ProcessId = pid
@@ -120,9 +123,12 @@ def _executable_path(
     )
     if status != 0:
         return None
-    native_path = ctypes.wstring_at(
+    return ctypes.wstring_at(
         info.ImageName.Buffer, info.ImageName.Length // ctypes.sizeof(ctypes.c_wchar)
     )
+
+
+def _dos_path(native_path: str, device_prefixes: tuple[tuple[str, str], ...]) -> str:
     folded = native_path.casefold()
     for device, drive in device_prefixes:
         if folded.startswith(device):
