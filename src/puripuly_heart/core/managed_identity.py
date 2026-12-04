@@ -729,7 +729,9 @@ def _seed_record_prefix(slot: str) -> str:
     return f"{_SEED_RECORD_VERSION}:{slot}:{_ML_DSA_44}:"
 
 
-def _seed_fingerprint(slot: str, installation_id: str, retired_public_key: str, public: bytes) -> str:
+def _seed_fingerprint(
+    slot: str, installation_id: str, retired_public_key: str, public: bytes
+) -> str:
     digest = hashlib.sha256(
         _canonical_payload(
             "puripuly-heart:managed-identity-storage:v2",
@@ -783,7 +785,9 @@ def _write_seed_record(
     seed = encode_base64url(private_key.private_bytes_raw())
     public = private_key.public_key().public_bytes_raw()
     fingerprint = _seed_fingerprint(slot, installation_id, retired_public_key, public)
-    value = _seed_record_prefix(slot) + f"{installation_id}:{retired_public_key}:{seed}:{fingerprint}"
+    value = (
+        _seed_record_prefix(slot) + f"{installation_id}:{retired_public_key}:{seed}:{fingerprint}"
+    )
     return _parse_seed_record(slot, _write_new_secret(secret_store, slot, value))
 
 
@@ -858,7 +862,9 @@ def _record_rotation_outcome(
         if stored_legacy is None or stored_legacy != legacy:
             raise _RecoveryRequired()
         seed = encode_base64url(stored_legacy._private_key.private_bytes_raw())
-        _write_new_secret(secret_store, _ROTATION_LEGACY_SECRET, _migration_only_prefix(active) + seed)
+        _write_new_secret(
+            secret_store, _ROTATION_LEGACY_SECRET, _migration_only_prefix(active) + seed
+        )
         if _read_migration_only_legacy(secret_store, active) != legacy:
             raise _RecoveryRequired()
     approval = _primary_approval(active, provisional_broker_scope)
@@ -936,7 +942,9 @@ def _rotation_operation_id(installation_id: str, old_public_key: str, new_public
     )
 
 
-def _require_rotation_pair(legacy: ManagedIdentityBundle, replacement: ManagedIdentityBundle) -> None:
+def _require_rotation_pair(
+    legacy: ManagedIdentityBundle, replacement: ManagedIdentityBundle
+) -> None:
     old_key, new_key = legacy._private_key, replacement._private_key
     if (
         legacy.installation_id != replacement.installation_id

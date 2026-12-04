@@ -214,7 +214,7 @@ async def _read_rotation_response(response: httpx.Response) -> Mapping[str, obje
         if not oversized and "response_shape" not in fields and media_type == "application/json":
             try:
                 payload = json.loads(body, object_pairs_hook=_rotation_result_object)
-            except (ValueError, RecursionError):
+            except ValueError, RecursionError:
                 pass
 
     if response.status_code == 429:
@@ -267,7 +267,9 @@ class InstallationAuth:
                 state, secrets, broker_scope, rotate, legacy_release_token=release_token
             )
             if state.release_token != release_token:
-                raise InstallationAuthError("retained release changed during installation preflight")
+                raise InstallationAuthError(
+                    "retained release changed during installation preflight"
+                )
             return await issue(bundle)
 
     async def _prepare(
@@ -359,9 +361,7 @@ class InstallationAuth:
         return await run_owned_thread_call(finish)
 
     @staticmethod
-    async def _load(
-        state: ManagedIdentityStatePort, secrets: SecretStore
-    ) -> ManagedIdentityBundle:
+    async def _load(state: ManagedIdentityStatePort, secrets: SecretStore) -> ManagedIdentityBundle:
         return await run_owned_thread_call(partial(ensure_managed_identity_bundle, state, secrets))
 
 

@@ -54,11 +54,6 @@ def broker_rate_limit_ms(response: httpx.Response, error: Mapping[str, object]) 
     ):
         return int(max(1000, milliseconds))
     header = response.headers.get("retry-after", "")
-    if (
-        len(header) <= 5
-        and header.isascii()
-        and header.isdecimal()
-        and 0 < int(header) <= 86_400
-    ):
+    if len(header) <= 5 and header.isascii() and header.isdecimal() and 0 < int(header) <= 86_400:
         return int(header) * 1000
     return 30_000

@@ -110,8 +110,7 @@ class AgentRelayTokenOwner:
                     "broker_token", timeout=20, allow_loopback_http=self._allow_loopback_http
                 )
             bundle = await self._identity(
-                origin,
-                partial(request_installation_rotation, self._client, origin=origin)
+                origin, partial(request_installation_rotation, self._client, origin=origin)
             )
             if bundle.signature_alg != "ml-dsa-44":
                 return AgentServiceError("service_authentication_failed")

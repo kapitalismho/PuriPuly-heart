@@ -276,8 +276,8 @@ class ManagedIdentityPreflightAdapter:
             bundle = await self.ensure_bundle()
         except Exception as exc:
             diagnostics = installation_preflight_diagnostics(exc)
-            configuration_error = (
-                diagnostics is not None and diagnostics.fields.get("configuration_error")
+            configuration_error = diagnostics is not None and diagnostics.fields.get(
+                "configuration_error"
             )
             return ManagedIdentityPreflightResult(
                 succeeded=False,
@@ -288,7 +288,8 @@ class ManagedIdentityPreflightAdapter:
                     if configuration_error
                     else "discord_auth.error.retry"
                 ),
-                diagnostics=diagnostics or _diagnostics(
+                diagnostics=diagnostics
+                or _diagnostics(
                     component="managed_identity_preflight",
                     operation="preflight_managed_identity",
                     code=(

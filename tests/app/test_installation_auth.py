@@ -40,8 +40,10 @@ from tests.app.test_managed_auth_reliability_258 import (
     assert_wire_ack_is_durable,
     authorize,
     component,
-    isolated_home as isolated_home,
     pending,
+)
+from tests.app.test_managed_auth_reliability_258 import (
+    isolated_home as isolated_home,
 )
 
 INSTALLATION = "01961ad7-a7c1-7000-8000-0123456789ab"
@@ -75,19 +77,35 @@ def ml_public(value):
 
 def rotation_reply(body, old_public, status):
     assert set(body) == {
-        "installation_id", "old_public_key", "new_public_key", "operation_id", "nonce",
-        "signed_at", "old_signature", "new_signature",
+        "installation_id",
+        "old_public_key",
+        "new_public_key",
+        "operation_id",
+        "nonce",
+        "signed_at",
+        "old_signature",
+        "new_signature",
     }
     assert body["installation_id"] == INSTALLATION
     assert body["old_public_key"] == old_public
     nonce = decode_base64url(body["nonce"])
     assert len(nonce) == 32 and encode_base64url(nonce) == body["nonce"]
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", body["signed_at"])
-    message = "\n".join((
-        "puripuly-heart:installation-rotate:v1", "POST", ROTATE, INSTALLATION,
-        "ed25519", old_public, "ml-dsa-44", body["new_public_key"], body["operation_id"],
-        body["nonce"], body["signed_at"],
-    )).encode()
+    message = "\n".join(
+        (
+            "puripuly-heart:installation-rotate:v1",
+            "POST",
+            ROTATE,
+            INSTALLATION,
+            "ed25519",
+            old_public,
+            "ml-dsa-44",
+            body["new_public_key"],
+            body["operation_id"],
+            body["nonce"],
+            body["signed_at"],
+        )
+    ).encode()
     Ed25519PublicKey.from_public_bytes(decode_base64url(old_public)).verify(
         decode_base64url(body["old_signature"]), message
     )
@@ -130,11 +148,23 @@ def verify_token(body, public):
     assert body["installation_id"] == INSTALLATION
     assert body["signature_alg"] == "ml-dsa-44"
     assert body["device_public_key"] == public
-    transcript = "\n".join((
-        "puripuly-heart:installation-proof:v2", "ml-dsa-44", "POST", TOKEN,
-        "puripuly-heart:puri-token:v1", "POST", TOKEN, "puripuly-agent-relay",
-        INSTALLATION, public, body["app_version"], body["signed_at"], body["nonce"],
-    )).encode()
+    transcript = "\n".join(
+        (
+            "puripuly-heart:installation-proof:v2",
+            "ml-dsa-44",
+            "POST",
+            TOKEN,
+            "puripuly-heart:puri-token:v1",
+            "POST",
+            TOKEN,
+            "puripuly-agent-relay",
+            INSTALLATION,
+            public,
+            body["app_version"],
+            body["signed_at"],
+            body["nonce"],
+        )
+    ).encode()
     ml_public(public).verify(decode_base64url(body["signature"]), transcript)
 
 
@@ -187,9 +217,9 @@ async def test_agent_only_rotates_at_configured_primary_and_reconciles_provision
         with pytest.raises(AgentServiceError):
             await auth.get_token()
         assert calls[-1] == ("other.invalid", ROTATE)
-        assert load_existing_managed_identity_bundle(release.managed_state, store).device_public_key == (
-            rotations[0]["new_public_key"]
-        )
+        assert load_existing_managed_identity_bundle(
+            release.managed_state, store
+        ).device_public_key == (rotations[0]["new_public_key"])
         rotation_status = "committed"
         assert await auth.get_token() == "synthetic-token"
         assert calls[-2:] == [("other.invalid", ROTATE), ("other.invalid", TOKEN)]
@@ -256,7 +286,9 @@ async def test_agent_unregistered_uses_claim_provenance_without_changing_qq(
             auth.invalidate(token)
             assert await auth.get_token() == token
             assert calls == [ROTATE, TOKEN, TOKEN]
-            assert load_existing_managed_identity_bundle(state, store).device_public_key == replacement
+            assert (
+                load_existing_managed_identity_bundle(state, store).device_public_key == replacement
+            )
             ready = await release.prepare_for_translation(allow_authorization=False)
             assert ready.behavior == ManagedOpenRouterReleaseBehavior.READY
             assert ready.api_key == qq_key
@@ -264,7 +296,9 @@ async def test_agent_unregistered_uses_claim_provenance_without_changing_qq(
             with pytest.raises(AgentServiceError, match="service_authentication_failed"):
                 await auth.get_token()
             assert calls == [ROTATE]
-            assert load_existing_managed_identity_bundle(state, store).device_public_key == old_public
+            assert (
+                load_existing_managed_identity_bundle(state, store).device_public_key == old_public
+            )
             if profile == "discord_credential":
                 assert store.get(managed_key_secret("discord")) == "historical-discord-key"
         assert state.snapshot() == before
@@ -346,13 +380,17 @@ async def test_agent_uses_exact_legacy_qq_receipt_from_retained_release_recovery
         if receipt == "exact":
             assert await auth.get_token() == "synthetic-token"
             assert calls == [ROTATE, TOKEN]
-            assert load_existing_managed_identity_bundle(state, store).device_public_key == replacement
+            assert (
+                load_existing_managed_identity_bundle(state, store).device_public_key == replacement
+            )
             assert (await release.ensure_key_for_llm_start()).api_key == broker.key
         else:
             with pytest.raises(AgentServiceError, match="service_authentication_failed"):
                 await auth.get_token()
             assert calls == [ROTATE]
-            assert load_existing_managed_identity_bundle(state, store).device_public_key == old_public
+            assert (
+                load_existing_managed_identity_bundle(state, store).device_public_key == old_public
+            )
         assert state.snapshot() == before
         assert store.get(key_name) == key and store.get(binding_key) == record
     finally:
@@ -360,7 +398,9 @@ async def test_agent_uses_exact_legacy_qq_receipt_from_retained_release_recovery
         await release.close()
 
 
-@pytest.mark.parametrize("first_result", ["timeout", "absent_with_claim", "wrong_busy", "duplicate"])
+@pytest.mark.parametrize(
+    "first_result", ["timeout", "absent_with_claim", "wrong_busy", "duplicate"]
+)
 async def test_retained_release_fails_closed_and_recovers_same_proof_pair(
     isolated_home, first_result
 ):
@@ -402,14 +442,24 @@ async def test_retained_release_fails_closed_and_recovers_same_proof_pair(
         assert body["device_public_key"] == old_public
         Ed25519PublicKey.from_public_bytes(decode_base64url(old_public)).verify(
             decode_base64url(body["signature"]),
-            "\n".join((
-                INSTALLATION, old_public, "synthetic-old-release", "verified", "llm_start",
-                str(body["budget_usd"]), body["model"], body["signed_at"],
-            )).encode(),
+            "\n".join(
+                (
+                    INSTALLATION,
+                    old_public,
+                    "synthetic-old-release",
+                    "verified",
+                    "llm_start",
+                    str(body["budget_usd"]),
+                    body["model"],
+                    body["signed_at"],
+                )
+            ).encode(),
         )
         return httpx.Response(200, json={"openrouter_api_key": "retained-key"})
 
-    release.client = HttpManagedOpenRouterBrokerClient(PRIMARY, transport=httpx.MockTransport(respond))
+    release.client = HttpManagedOpenRouterBrokerClient(
+        PRIMARY, transport=httpx.MockTransport(respond)
+    )
     try:
         result = await release.ensure_key_for_llm_start()
         assert result.behavior != ManagedOpenRouterReleaseBehavior.READY
@@ -426,7 +476,9 @@ async def test_retained_release_fails_closed_and_recovers_same_proof_pair(
 
     _, store, _, _, release, _ = component(isolated_home, "discord", existing=True)
     recovering = True
-    release.client = HttpManagedOpenRouterBrokerClient(PRIMARY, transport=httpx.MockTransport(respond))
+    release.client = HttpManagedOpenRouterBrokerClient(
+        PRIMARY, transport=httpx.MockTransport(respond)
+    )
     try:
         result = await release.ensure_key_for_llm_start()
         assert result.behavior == ManagedOpenRouterReleaseBehavior.READY
@@ -497,9 +549,9 @@ async def test_rotation_distinguishes_transport_rejections_and_recovers(
                     stream=InterruptedRotationBody(b"<ht", b"ml>" + private.encode()),
                 )
             if fail == "tls":
-                raise httpx.ConnectError(private, request=request) from ssl.SSLCertVerificationError(
-                    private
-                )
+                raise httpx.ConnectError(
+                    private, request=request
+                ) from ssl.SSLCertVerificationError(private)
             if fail == "proxy":
                 error = httpx.ProxyError(private, request=request)
                 error.connection_diagnostics = {"proxy_source": "env"}
@@ -530,14 +582,17 @@ async def test_rotation_distinguishes_transport_rejections_and_recovers(
         if consumer == "agent":
             with pytest.raises(AgentTransportError) as caught:
                 await auth.get_token()
-            assert caught.value.code == {
-                "edge": "edge_challenge",
-                "html": "unexpected_html",
-                "interrupted_html": "unexpected_html",
-                "tls": "tls_failed",
-                "ca_file": "tls_failed",
-                "proxy": "proxy_failed",
-            }[failure]
+            assert (
+                caught.value.code
+                == {
+                    "edge": "edge_challenge",
+                    "html": "unexpected_html",
+                    "interrupted_html": "unexpected_html",
+                    "tls": "tls_failed",
+                    "ca_file": "tls_failed",
+                    "proxy": "proxy_failed",
+                }[failure]
+            )
             diagnostics = caught.value.evidence
         else:
             result = await release.ensure_key_for_llm_start()
@@ -744,37 +799,67 @@ async def test_discord_uses_one_rotated_key_for_oauth_issue_and_keeps_delivery_a
             return httpx.Response(200, json=rotation_reply(body, old_public, "committed"))
         if path == "/v1/auth/discord/start":
             assert body["installation_id"] == INSTALLATION and body["device_public_key"] == public
-            return httpx.Response(200, json={
-                "authorization_url": "https://discord.invalid/authorize?state=current-state",
-                "redirect_uri": body["redirect_uri"],
-                "oauth_session_expires_at": FUTURE,
-                "issue_nonce": "synthetic-nonce",
-                "fingerprint_salt": {"version": 1, "salt": "test-salt"},
-                "fingerprint_salt_version": 1,
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "authorization_url": "https://discord.invalid/authorize?state=current-state",
+                    "redirect_uri": body["redirect_uri"],
+                    "oauth_session_expires_at": FUTURE,
+                    "issue_nonce": "synthetic-nonce",
+                    "fingerprint_salt": {"version": 1, "salt": "test-salt"},
+                    "fingerprint_salt_version": 1,
+                },
+            )
         if path == "/v1/providers/openrouter/discord/issue":
             assert body["installation_id"] == INSTALLATION and body["device_public_key"] == public
             assert body["signature_alg"] == "ml-dsa-44"
             operation_id = body["operation_id"]
-            transcript = "\n".join((
-                "puripuly-heart:installation-proof:v2", "ml-dsa-44", "POST", path,
-                "POST", path, INSTALLATION, public, body["state"],
-                encode_base64url(hashlib.sha256(body["code"].encode()).digest()), body["redirect_uri"],
-                body["hardware_hash"], str(body["hardware_hash_salt_version"]), body["app_version"],
-                body["reason"], str(body["budget_usd"]), body["model"], body["issue_nonce"], body["signed_at"],
-            )).encode()
+            transcript = "\n".join(
+                (
+                    "puripuly-heart:installation-proof:v2",
+                    "ml-dsa-44",
+                    "POST",
+                    path,
+                    "POST",
+                    path,
+                    INSTALLATION,
+                    public,
+                    body["state"],
+                    encode_base64url(hashlib.sha256(body["code"].encode()).digest()),
+                    body["redirect_uri"],
+                    body["hardware_hash"],
+                    str(body["hardware_hash_salt_version"]),
+                    body["app_version"],
+                    body["reason"],
+                    str(body["budget_usd"]),
+                    body["model"],
+                    body["issue_nonce"],
+                    body["signed_at"],
+                )
+            ).encode()
             ml_public(public).verify(decode_base64url(body["signature"]), transcript)
-            return httpx.Response(200, json={
-                "installation_id": INSTALLATION, "operation_id": operation_id, "issue_source": "discord",
-                "openrouter_api_key": "managed-key", "managed_credential_ref": "managed-ref",
-                "expires_at": FUTURE, "delivery_ack_required": True, "delivery_id": "owned-delivery",
-                "delivery_ack_token": "owned-ack", "delivery_ack_expires_at": FUTURE,
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "installation_id": INSTALLATION,
+                    "operation_id": operation_id,
+                    "issue_source": "discord",
+                    "openrouter_api_key": "managed-key",
+                    "managed_credential_ref": "managed-ref",
+                    "expires_at": FUTURE,
+                    "delivery_ack_required": True,
+                    "delivery_id": "owned-delivery",
+                    "delivery_ack_token": "owned-ack",
+                    "delivery_ack_expires_at": FUTURE,
+                },
+            )
         assert path == "/v1/providers/openrouter/managed-key-delivery/ack"
         assert_wire_ack_is_durable(owner, store, "discord", operation_id, body)
         return httpx.Response(200, json={"ok": True, "status": "acknowledged"})
 
-    release.client = HttpManagedOpenRouterBrokerClient(PRIMARY, transport=httpx.MockTransport(respond))
+    release.client = HttpManagedOpenRouterBrokerClient(
+        PRIMARY, transport=httpx.MockTransport(respond)
+    )
     try:
         result = await adapter.execute_discord(None)
         assert result.succeeded
@@ -796,11 +881,19 @@ async def test_discord_uses_one_rotated_key_for_oauth_issue_and_keeps_delivery_a
 
 
 @pytest.mark.parametrize("pending_ack", [True, False])
-async def test_old_pending_delivery_recovers_without_reading_proof_slots(isolated_home, pending_ack):
+async def test_old_pending_delivery_recovers_without_reading_proof_slots(
+    isolated_home, pending_ack
+):
     owner, store, boundary, broker, release, adapter = component(isolated_home, "discord")
     old_public = legacy_identity(release.managed_state, store)
     operation, installation_id = pending(
-        owner, store, "discord", ack=broker.metadata(), key=broker.key, bound=True, stage_ack=pending_ack
+        owner,
+        store,
+        "discord",
+        ack=broker.metadata(),
+        key=broker.key,
+        bound=True,
+        stage_ack=pending_ack,
     )
     boundary.fail_read = MANAGED_IDENTITY_ACTIVE_SEED_SECRET
     if not pending_ack:
@@ -808,9 +901,7 @@ async def test_old_pending_delivery_recovers_without_reading_proof_slots(isolate
     try:
         result = await adapter.execute_discord(None)
         assert result.succeeded
-        assert [name for name, _ in broker.calls] == (
-            ["ack"] if pending_ack else ["status", "ack"]
-        )
+        assert [name for name, _ in broker.calls] == (["ack"] if pending_ack else ["status", "ack"])
         if not pending_ack:
             assert broker.calls[0][1].operation_id == operation
         assert boundary.fail_read == MANAGED_IDENTITY_ACTIVE_SEED_SECRET
@@ -822,7 +913,9 @@ async def test_old_pending_delivery_recovers_without_reading_proof_slots(isolate
         await release.close()
 
 
-async def test_trial_challenge_verify_and_status_use_existing_wire_fields_for_ml_proofs(isolated_home):
+async def test_trial_challenge_verify_and_status_use_existing_wire_fields_for_ml_proofs(
+    isolated_home,
+):
     _, _, _, _, release, _ = component(isolated_home, "discord")
     identity = await release.prepare_identity()
     public = ml_public(identity.device_public_key)
@@ -840,11 +933,14 @@ async def test_trial_challenge_verify_and_status_use_existing_wire_fields_for_ml
                 "device_public_key": identity.device_public_key,
                 "app_version": app_version,
             }
-            return httpx.Response(200, json={
-                "challenge": "synthetic-challenge",
-                "challenge_expires_at": FUTURE,
-                "fingerprint_salt": {"version": 7, "salt": "synthetic"},
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "challenge": "synthetic-challenge",
+                    "challenge_expires_at": FUTURE,
+                    "fingerprint_salt": {"version": 7, "salt": "synthetic"},
+                },
+            )
         if path == "/v1/trial/challenge/verify":
             body = json.loads(request.content)
             signature = body.pop("signature")
@@ -857,14 +953,26 @@ async def test_trial_challenge_verify_and_status_use_existing_wire_fields_for_ml
                 "app_version": app_version,
                 "signed_at": signed_at,
             }
-            transcript = "\n".join([
-                *domain, identity.installation_id, identity.device_public_key, "synthetic-challenge",
-                FUTURE, "hardware", app_version, signed_at,
-            ])
+            transcript = "\n".join(
+                [
+                    *domain,
+                    identity.installation_id,
+                    identity.device_public_key,
+                    "synthetic-challenge",
+                    FUTURE,
+                    "hardware",
+                    app_version,
+                    signed_at,
+                ]
+            )
             public.verify(decode_base64url(signature), transcript.encode())
-            return httpx.Response(200, json={
-                "release_token": "synthetic-release-token", "release_token_expires_at": FUTURE
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "release_token": "synthetic-release-token",
+                    "release_token_expires_at": FUTURE,
+                },
+            )
         assert method == "GET" and path == "/v1/trial/status"
         assert dict(request.url.params) == {"installation_id": identity.installation_id}
         assert request.headers["x-puripuly-timestamp"] == signed_at
@@ -881,13 +989,15 @@ async def test_trial_challenge_verify_and_status_use_existing_wire_fields_for_ml
             device_public_key=identity.device_public_key,
             app_version=app_version,
         )
-        verified = await client.verify(identity.sign_verify_request(
-            challenge=challenge.challenge,
-            challenge_expires_at=challenge.challenge_expires_at,
-            hardware_hash="hardware",
-            app_version=app_version,
-            signed_at=signed_at,
-        ))
+        verified = await client.verify(
+            identity.sign_verify_request(
+                challenge=challenge.challenge,
+                challenge_expires_at=challenge.challenge_expires_at,
+                hardware_hash="hardware",
+                app_version=app_version,
+                signed_at=signed_at,
+            )
+        )
         assert verified.release_token == "synthetic-release-token"
         status = identity.sign_status_request(timestamp=signed_at)
         response = await client._request(

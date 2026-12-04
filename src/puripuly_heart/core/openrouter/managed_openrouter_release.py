@@ -18,7 +18,9 @@ from puripuly_heart.app.ports.broker_client import (
     ManagedOperationStatusResult,
 )
 from puripuly_heart.app.ports.managed_identity_state import ManagedIdentityStatePort
-from puripuly_heart.app.services.managed.managed_auth_claims import record_local_managed_claim_source
+from puripuly_heart.app.services.managed.managed_auth_claims import (
+    record_local_managed_claim_source,
+)
 from puripuly_heart.app.services.managed.managed_operation import (
     MANAGED_OPERATION_RESUME_TOKEN_SECRET,
     MANAGED_OPERATION_SOURCE_DISCORD,
@@ -732,9 +734,7 @@ class ManagedOpenRouterReleaseService:
     async def _rotate_installation(self, request: dict[str, str]) -> Mapping[str, object]:
         return await self.client.rotate_installation(request)
 
-    def _identity_preparation_failure(
-        self, error: Exception
-    ) -> ManagedOpenRouterReleaseResult:
+    def _identity_preparation_failure(self, error: Exception) -> ManagedOpenRouterReleaseResult:
         diagnostics = installation_preflight_diagnostics(error)
         if diagnostics is not None:
             return self._handle_release_error(
