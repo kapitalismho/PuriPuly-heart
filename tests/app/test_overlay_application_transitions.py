@@ -28,6 +28,7 @@ from puripuly_heart.app.wiring import build_peer_capture_session_config
 from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.config.resolved import ResolvedOverlayConfig
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.core.audio.windows_process_table import WindowsProcessEntry
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.overlay.manifest import OverlayLaunchManifest
 from puripuly_heart.core.overlay.presenter import OverlayPresenter
@@ -422,6 +423,11 @@ def make_owner(recorder: Recorder) -> OverlayApplicationOwner:
     )
 
 
+@pytest.fixture(autouse=True)
+def _isolated_steamvr_probe(monkeypatch):
+    monkeypatch.setattr(overlay_app_module, "sys", SimpleNamespace(platform="unavailable"))
+
+
 @pytest.mark.asyncio
 async def test_wait_start_outcome_follows_immediate_fallback_generation(
     monkeypatch: pytest.MonkeyPatch,
@@ -580,23 +586,123 @@ def test_disconnect_transitions_cancel_peer_activation_starting() -> None:
     assert recorder.cancel_peer_activation_calls == 2
 
 
-async def test_retry_every_enable_policy_retries_configured_steamvr_after_disable() -> None:
-    recorder = Recorder()
-    owner = make_owner(recorder)
-    owner.fallback_owner.activate("steamvr_not_running")
-    owner.active_target = "desktop"
+@pytest.mark.parametrize(
+    "first_snapshot", ["absent", "present", "failed", "empty", "native-absent"]
+)
+async def test_overlay_selects_target_from_one_snapshot_per_enable(
+    monkeypatch, compatibility_process_owner, first_snapshot
+) -> None:
+    owner, settings, _sink = compatibility_process_owner
+    owner.desktop_controls_factory = lambda _config: [{"mode": "edit"}]
+    notices: list[bool] = []
+    owner.fallback_owner.publish_notice = notices.append
+    launches: list[tuple[str | None, type, str | None]] = []
+    probes = 0
 
-    assert owner.snapshot.fallback_policy == "retry_every_enable"
-    assert owner.effective_target_for_start() == "desktop"
-    request = owner._generation_request()
-    assert request.target == "desktop"
-    assert request.fallback_reason == "steamvr_not_running"
-    assert request.startup_timeout_ms == OVERLAY_STARTUP_TIMEOUT_MS
+    def snapshot():
+        nonlocal probes
+        probes += 1
+        if probes == 1:
+            if first_snapshot == "failed":
+                raise OSError("snapshot unavailable")
+            if first_snapshot == "empty":
+                return ()
+            if first_snapshot == "absent":
+                return (WindowsProcessEntry(10, 1, "notvrserver.exe"),)
+        return (WindowsProcessEntry(10, 1, "VRServer.EXE"),)
 
-    await owner.set_enabled(False)
+    async def start(manager: OverlayProcessManager) -> None:
+        launches.append(
+            (manager.selected_target, type(manager.process_runner), manager.fallback_reason)
+        )
+        if first_snapshot == "native-absent" and len(launches) == 1:
+            manager.state = "failed"
+            manager.failure_reason = "steamvr_not_running"
+            return
+        manager.state = "connected"
 
-    assert owner.snapshot.fallback_active is False
-    assert owner.effective_target_for_start() == "steamvr"
+    monkeypatch.setattr(overlay_app_module, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(overlay_app_module, "list_windows_processes", snapshot)
+    monkeypatch.setattr(OverlayProcessManager, "start", start)
+    try:
+        await owner.set_enabled(True)
+        first = await asyncio.wait_for(owner.wait_start_outcome(), 2)
+        assert probes == 1
+        assert first["configured_target"] == settings.config.target == "steamvr"
+        assert first["desired_enabled"] is True
+        assert first["presentation_ready"] is True
+        vr_launch = ("steamvr", overlay_app_module.DefaultOverlayProcessRunner, None)
+        desktop_fallback = first_snapshot in {"absent", "native-absent"}
+        if desktop_fallback:
+            assert first["effective_target"] == "desktop"
+            assert first["fallback_active"] is True
+            desktop_launch = (
+                "desktop",
+                overlay_app_module.DesktopFletOverlayRunner,
+                "steamvr_not_running",
+            )
+            expected = (
+                [desktop_launch] if first_snapshot == "absent" else [vr_launch, desktop_launch]
+            )
+            assert notices == [True]
+        else:
+            assert first["effective_target"] == "steamvr"
+            assert first["fallback_active"] is False
+            expected = [vr_launch]
+            assert notices == []
+        assert launches == expected
+
+        await owner.set_enabled(True)
+        assert probes == 1
+        await owner.set_enabled(False)
+        await owner.set_enabled(True)
+        second = await asyncio.wait_for(owner.wait_start_outcome(), 2)
+        assert probes == 2
+        assert launches == [*expected, vr_launch]
+        assert second["configured_target"] == settings.config.target == "steamvr"
+        assert second["effective_target"] == "steamvr"
+        assert second["presentation_ready"] is True
+        assert second["fallback_active"] is False
+        assert notices == ([True, False] if desktop_fallback else [])
+    finally:
+        await owner.close()
+
+
+async def test_disable_while_steamvr_probe_is_pending_discards_late_absence(
+    monkeypatch, compatibility_process_owner
+) -> None:
+    owner, _settings, _sink = compatibility_process_owner
+    entered = asyncio.Event()
+    notices: list[bool] = []
+    owner.fallback_owner.publish_notice = notices.append
+    starts = []
+
+    async def late_absence() -> bool:
+        entered.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.Future()
+        return True
+
+    async def start(self, runtime) -> None:
+        starts.append(runtime)
+
+    monkeypatch.setattr(overlay_app_module, "_steamvr_is_absent", late_absence)
+    monkeypatch.setattr(OverlayApplicationOwner, "run_start", start)
+    try:
+        await owner.set_enabled(True)
+        await asyncio.wait_for(entered.wait(), 2)
+        runtime = owner.runtime
+        assert runtime is not None
+        assert runtime.presenter is runtime.bridge is runtime.process_manager is None
+        await asyncio.wait_for(owner.set_enabled(False), 2)
+        assert owner.state == "off"
+        assert owner.output_snapshot()["desired_enabled"] is False
+        assert owner.runtime is None
+        assert runtime.is_closed and not runtime.has_resources()
+        assert not owner.fallback_owner.active
+        assert starts == notices == []
+    finally:
+        await owner.close()
 
 
 @pytest.fixture

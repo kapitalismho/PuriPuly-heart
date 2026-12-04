@@ -6,6 +6,7 @@ import string
 from dataclasses import dataclass
 from functools import cache
 
+_ERROR_NO_MORE_FILES = 18
 _TH32CS_SNAPPROCESS = 0x00000002
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _TOKEN_QUERY = 0x0008
@@ -53,6 +54,9 @@ def list_windows_processes() -> tuple[WindowsProcessEntry, ...]:
                 )
             )
             found = api.kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+        error = ctypes.get_last_error()
+        if error != _ERROR_NO_MORE_FILES:
+            raise ctypes.WinError(error)
     finally:
         api.kernel32.CloseHandle(snapshot)
     return tuple(entries)
