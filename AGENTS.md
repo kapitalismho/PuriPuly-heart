@@ -8,6 +8,7 @@
 ## Verification
 
 - Product behavior: prioritize observed results in the running app. Compose the smallest relevant path from `docs/verification.md`; follow its setup and evidence boundaries.
+- For isolated Windows GUI checks, follow the [child-process launch procedure](docs/verification.md#isolated-windows-gui-from-an-agent): use `subprocess.Popen` in a persistent Python cell, not a named `bash` service with `ready`. Check readiness with a bounded `app status` against the same disposable profile and config.
 - Code tests: reuse or add checks that cheaply and repeatedly catch meaningful failures or protect required invariants. Test observable contracts, not implementation details.
 - This priority is not an execution order. Use proportionate checks; narrower evidence can establish narrow internal claims. Confirm execution, address failures, and briefly report results and meaningful gaps.
 - Update `docs/verification.md` when reusable paths, entrypoints, inputs, prerequisites, expected observations, or evidence boundaries change. Restoring documented behavior alone does not require a new example.
