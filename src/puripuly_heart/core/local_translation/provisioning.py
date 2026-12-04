@@ -34,6 +34,7 @@ from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
     LocalSTTRuntimeInstallCancelled,
     _acquire_asr_lease,
 )
+from puripuly_heart.core.local_asr.local_stt_transfer_scratch import cleanup_transfer_scratch
 from puripuly_heart.core.local_translation.assets import (
     GEMMA_INSTALLED_MANIFEST_FILENAME,
     GemmaAsset,
@@ -587,6 +588,14 @@ async def _ensure_gemma_installed_with_lease(
     recoveries: list[ErrorDiagnostics] = []
     stage = "preflight"
     try:
+        _, busy = await _owned_io(
+            cleanup_transfer_scratch, resolved.parent, {resolved.name}, cancel_event=cancel_event
+        )
+        _raise_if_cancelled(cancel_event)
+        if busy:
+            raise GemmaProvisioningError(
+                "An earlier worker is still transferring this model", failure_code="task_busy"
+            )
         for source_attempt, (source_name, endpoint, source_label) in enumerate(source_plans, 1):
             _raise_if_cancelled(cancel_event)
             log_feature("ModelDownload", "source", "attempt_" + source_label, level=logging.INFO)

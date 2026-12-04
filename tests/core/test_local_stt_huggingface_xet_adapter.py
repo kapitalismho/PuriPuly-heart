@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, contextmanager, suppress
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import psutil
@@ -466,7 +467,7 @@ raise SystemExit(exit_code)
 
 
 @pytest.mark.asyncio
-async def test_startup_reclaims_transfer_after_orphaned_worker_settles(
+async def test_qwen_retry_reclaims_space_after_orphaned_worker_settles(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     payload = b"controlled interrupted download" * 65536
@@ -479,25 +480,36 @@ async def test_startup_reclaims_transfer_after_orphaned_worker_settles(
     for name in ("SSL_CERT_FILE", "SSL_CERT_DIR", "HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     script = """
-import asyncio, pathlib, sys
+import asyncio, os, pathlib, sys
 from tests.core.test_local_stt_huggingface_xet_adapter import _gpu_manifest
 from puripuly_heart.core.local_asr.local_stt_runtime_installer import ensure_local_stt_installed
+root = pathlib.Path(sys.argv[1])
+(root / "provisioner.pid").write_text(str(os.getpid()), encoding="ascii")
 asyncio.run(ensure_local_stt_installed(
     manifest=_gpu_manifest(b"controlled interrupted download" * 65536),
-    model_root=pathlib.Path(sys.argv[1]),
+    model_root=root,
 ))
 """
     with _xet_advertising_file_server(payload) as (endpoint, requests, started, release):
         monkeypatch.setenv("HF_ENDPOINT", endpoint)
         parent = await asyncio.create_subprocess_exec(sys.executable, "-c", script, str(root))
-        worker = None
+        provisioner = None
+        workers = []
         try:
             assert await asyncio.to_thread(started.wait, 10)
-            (worker,) = psutil.Process(parent.pid).children()
+            provisioner = psutil.Process(
+                int((root / "provisioner.pid").read_text(encoding="ascii"))
+            )
+            workers = [
+                child
+                for child in provisioner.children(recursive=True)
+                if "hf-xet-download-worker" in child.cmdline()
+            ]
+            assert workers
             (scratch,) = (path for path in root.glob(".hf-xet-transfer-*") if path.is_dir())
-            parent.kill()
+            provisioner.kill()
             await asyncio.wait_for(parent.wait(), timeout=5)
-            assert worker.is_running()
+            assert any(worker.is_running() for worker in workers)
             assert scratch.exists()
             assert scratch not in cleanup_local_stt_install_residue(
                 model_root=root, manifests=(manifest,)
@@ -505,38 +517,51 @@ asyncio.run(ensure_local_stt_installed(
             assert scratch.exists()
             prior_requests = requests.copy()
             adapter = HuggingFaceXetDownloadAdapter()
-            retry = HuggingFaceDownloadRequest(
-                repo_id="fixture/repo",
-                revision="pinned",
-                remote_path="remote/model-q6-k.gguf",
-                local_dir=root / f"{manifest.install_dirname}.staging-{uuid4().hex}",
-                expected_size_bytes=len(payload),
-            )
-            with pytest.raises(LocalSTTDownloadPortError, match="earlier worker") as failure:
-                await adapter.download(retry, cancel_event=None, on_progress=None)
+            capacity_checks: list[bool] = []
+
+            def capacity(_path: Path) -> SimpleNamespace:
+                enough = not scratch.exists()
+                capacity_checks.append(enough)
+                return SimpleNamespace(free=len(payload) + 64 * 1024**2 if enough else 0)
+
+            monkeypatch.setattr("shutil.disk_usage", capacity)
+            with pytest.raises(LocalSTTRuntimeInstallError, match="earlier worker") as failure:
+                await ensure_local_stt_installed(
+                    manifest=manifest, model_root=root, huggingface_downloader=adapter
+                )
             assert failure.value.failure_code == "task_busy"
             assert requests == prior_requests
             release.set()
             deadline = asyncio.get_running_loop().time() + 5
-            while scratch.exists() and asyncio.get_running_loop().time() < deadline:
-                cleanup_local_stt_install_residue(model_root=root, manifests=(manifest,))
-                await asyncio.sleep(0.02)
-            assert not scratch.exists()
-            assert not list(root.glob(".hf-xet-transfer-*"))
+            for worker in workers:
+                while worker.is_running():
+                    try:
+                        if worker.status() == psutil.STATUS_ZOMBIE:
+                            break
+                    except psutil.NoSuchProcess:
+                        break
+                    assert asyncio.get_running_loop().time() < deadline
+                    await asyncio.sleep(0.02)
+            assert scratch.exists()
             assert requests == prior_requests
             install = await ensure_local_stt_installed(
                 manifest=manifest, model_root=root, huggingface_downloader=adapter
             )
+            assert capacity_checks == [True]
+            assert not scratch.exists() and not list(root.glob(".hf-xet-transfer-*"))
             assert install.selected_source == "huggingface"
             assert (
                 root / manifest.install_dirname / manifest.files[0].relative_path
             ).read_bytes() == (payload)
         finally:
             release.set()
+            if provisioner is not None:
+                with suppress(psutil.NoSuchProcess):
+                    provisioner.kill()
             if parent.returncode is None:
                 parent.kill()
                 await parent.wait()
-            if worker is not None:
+            for worker in workers:
                 with suppress(psutil.NoSuchProcess):
                     worker.kill()
 

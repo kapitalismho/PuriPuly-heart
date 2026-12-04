@@ -29,12 +29,7 @@ from .local_stt_download_port import (
     LocalSTTDownloadPortError,
 )
 from .local_stt_runtime_installer import _plain_path, _ProtectedASRPath
-from .local_stt_transfer_scratch import (
-    TransferScratch,
-    cleanup_transfer_scratch,
-    hold_transfer_worker,
-    transfer_model,
-)
+from .local_stt_transfer_scratch import TransferScratch, hold_transfer_worker
 
 WorkerCommandFactory = Callable[[HuggingFaceDownloadRequest, Path, Path], Sequence[str]]
 _XET_TRANSFER_LOCK = threading.Lock()
@@ -347,13 +342,6 @@ class HuggingFaceXetDownloadAdapter:
             raise LocalSTTDownloadPortError(
                 "Model download destination is occupied", failure_code="install_failed"
             )
-        owner = transfer_model(request.local_dir)
-        if owner is not None:
-            _, busy = cleanup_transfer_scratch(request.local_dir.parent, {owner})
-            if busy:
-                raise LocalSTTDownloadPortError(
-                    "An earlier worker is still transferring this model", failure_code="task_busy"
-                )
         request.local_dir.mkdir(parents=True, exist_ok=True)
         transfer = TransferScratch.allocate(request.local_dir, remote_path)
         scratch = transfer.directory

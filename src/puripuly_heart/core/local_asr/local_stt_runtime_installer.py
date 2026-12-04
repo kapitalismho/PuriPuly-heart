@@ -951,6 +951,8 @@ async def _ensure_local_stt_installed_with_lease(
     cancel_event: threading.Event | None = None,
     huggingface_downloader: HuggingFaceDownloadPort | None = None,
 ) -> InstalledLocalSTTManifest:
+    from .local_stt_transfer_scratch import cleanup_transfer_scratch
+
     if manifest is not None and model_id is not None and manifest.model_id != model_id:
         raise LocalSTTRuntimeInstallError(
             "runtime local STT model_id does not match the supplied manifest"
@@ -982,6 +984,17 @@ async def _ensure_local_stt_installed_with_lease(
             pass
 
     _raise_if_cancelled(cancel_event)
+    _, busy = await _owned_io(
+        cleanup_transfer_scratch,
+        root=resolved_root,
+        models={install_dir.name},
+        io_cancel_event=cancel_event or threading.Event(),
+    )
+    _raise_if_cancelled(cancel_event)
+    if busy:
+        raise LocalSTTRuntimeInstallError(
+            "An earlier worker is still transferring this model", failure_code="task_busy"
+        )
     if total_bytes and shutil.disk_usage(resolved_root).free < total_bytes + 64 * 1024**2:
         raise LocalSTTRuntimeInstallError("Insufficient staging space", failure_code="disk_full")
     failures: list[ErrorDiagnostics] = []

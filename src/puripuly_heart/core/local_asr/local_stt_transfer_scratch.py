@@ -27,8 +27,8 @@ _DIRECTORY_NAMES = (".", "payload", "payload/.cache", *_CACHE_ROOTS)
 _MAX_RECEIPT_BYTES = 8192
 
 
-def transfer_model(stage: Path) -> str | None:
-    match = _STAGE.fullmatch(stage.name)
+def _transfer_model(stage: str) -> str | None:
+    match = _STAGE.fullmatch(stage)
     return match[1] if match is not None else None
 
 
@@ -220,7 +220,7 @@ def cleanup_transfer_scratch(root: Path, models: AbstractSet[str]) -> tuple[list
             with lease.open("r+b") as stream:
                 stream.seek(1)
                 scratch = TransferScratch.from_receipt(lease, stream.read(_MAX_RECEIPT_BYTES))
-                if transfer_model(Path(scratch.stage)) not in models:
+                if _transfer_model(scratch.stage) not in models:
                     continue
                 if not LocalSTTProvisioningLease._try_lock(stream):
                     busy = True
