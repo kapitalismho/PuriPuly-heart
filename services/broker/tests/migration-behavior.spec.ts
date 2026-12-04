@@ -78,7 +78,9 @@ describe('broker migration behavior', () => {
 
       applyBrokerMigrations(db, { after: previous, through: '0032_installation_key_rotation.sql' });
       expect(db.prepare('SELECT * FROM installations').all()).toEqual(activeBinding);
-      expect(db.prepare('SELECT * FROM openrouter_entitlements').all()).toEqual(entitlement);
+      expect(db.prepare('SELECT * FROM openrouter_entitlements').all()).toEqual(
+        entitlement.map((row) => ({ ...row, discord_legacy_quarantined_at: null })),
+      );
       expect(db.prepare('SELECT * FROM managed_operations').all()).toEqual(operation);
       expect(db.prepare('SELECT * FROM managed_operation_attempts').all()).toEqual(attempt);
       expect(db.prepare('SELECT * FROM managed_key_deliveries').all()).toEqual(delivery);
