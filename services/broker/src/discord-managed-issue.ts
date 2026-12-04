@@ -44,7 +44,7 @@ import {
 } from './discord-oauth';
 import { getFingerprintSaltConfig } from './fingerprint-salt';
 import { existingOrNewInstallationBindingParameters, existingOrNewInstallationBindingSql } from './installation-binding';
-import { claimInstallationIssueFinalization, cleanupUndeliveredInstallationIssue, finishInstallationIssueFinalization, installationIssueFinalizationOwnerSql, prepareInstallationIssueCredentialCustody, type InstallationIssueFinalization } from './installation-issue-finalization';
+import { adoptQuarantinedDiscordCredential, claimInstallationIssueFinalization, cleanupUndeliveredInstallationIssue, commitInstallationIssueResponse, hasInstallationIssueCustody, installationIssueFinalizationOwnerSql, prepareInstallationIssueCredentialCustody, releaseUnpreparedInstallationIssue, type InstallationIssueFinalization } from './installation-issue-finalization';
 import { createManagedKeyDelivery } from './managed-key-delivery';
 import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { nonEmptyString, parseIsoDate, readJsonBody, stringValue, validatePublicInput } from './public-input';
@@ -615,6 +615,7 @@ export async function handleDiscordOpenRouterIssue(
     hardwareHashSaltVersion: input.value.hardwareHashSaltVersion,
     appVersion: input.value.appVersion,
     discordUserRef,
+    sessionHash: stateHash,
     initialOperationId: boundOperation?.operation_id,
     now,
     nowIso,
@@ -771,22 +772,22 @@ export async function handleDiscordOpenRouterIssue(
       model: input.value.model,
       installationId: input.value.installationId,
     });
-    const currentBinding = await finishInstallationIssueFinalization(c.env.BROKER_DB, finalization);
+    const currentBinding = await commitInstallationIssueResponse(c.env.BROKER_DB, finalization, childKey.hash);
     if (!currentBinding) {
       return discordInstallationBindingErrorResponse(c, 'installation_binding_mismatch', null);
     }
     return response;
   } catch (error) {
-    if (custodyRecorded) {
-      await cleanupUndeliveredInstallationIssue(c.env, input.value.installationId, new Date(), finalization);
-      return internalErrorResponseWithEntitlement(c, await getEntitlement(c.env.BROKER_DB, input.value.installationId));
-    }
     if (
       !childKey &&
       error instanceof OpenRouterManagementError &&
       error.createdChildKey
     ) {
       childKey = error.createdChildKey;
+    }
+    if (childKey && (custodyRecorded || await hasInstallationIssueCustody(c.env.BROKER_DB, finalization, childKey.hash))) {
+      await cleanupUndeliveredInstallationIssue(c.env, input.value.installationId, new Date(), finalization);
+      return internalErrorResponseWithEntitlement(c, await getEntitlement(c.env.BROKER_DB, input.value.installationId));
     }
     const sensitiveValues = collectDiscordIssueSensitiveValues({
       input: input.value,
@@ -826,6 +827,7 @@ export async function handleDiscordOpenRouterIssue(
             {
               installationId: input.value.installationId,
               discordUserRef,
+              sessionHash: stateHash,
               operationId: boundOperation?.operation_id ?? null,
               nowIso,
             },
@@ -844,6 +846,7 @@ export async function handleDiscordOpenRouterIssue(
         await releaseDiscordReservation(c.env.BROKER_DB, {
           installationId: input.value.installationId,
           discordUserRef,
+          sessionHash: stateHash,
         });
       }
     } else {
@@ -855,8 +858,6 @@ export async function handleDiscordOpenRouterIssue(
         nowIso,
         error,
         sensitiveValues,
-        providerCleanupHandled: boundProviderCleanupVerified,
-        operationId: null,
       });
     }
     return internalErrorResponseWithEntitlement(
@@ -864,7 +865,7 @@ export async function handleDiscordOpenRouterIssue(
       await getEntitlement(c.env.BROKER_DB, input.value.installationId),
     );
   } finally {
-    if (finalizing && !custodyRecorded) await finishInstallationIssueFinalization(c.env.BROKER_DB, finalization);
+    if (finalizing && !custodyRecorded) await releaseUnpreparedInstallationIssue(c.env.BROKER_DB, finalization);
   }
 }
 
@@ -1439,6 +1440,7 @@ async function reserveDiscordEntitlement(
     hardwareHashSaltVersion: number;
     appVersion: string;
     discordUserRef: string;
+    sessionHash?: string;
     initialOperationId?: string;
     now: Date;
     nowIso: string;
@@ -1476,7 +1478,7 @@ async function reserveDiscordEntitlement(
     if (reserved) {
       const bindingUpdated = await updateDiscordInstallationBinding(db, input);
       if (!bindingUpdated) {
-        await releaseDiscordReservation(db, input);
+        await releaseDiscordReservation(db, input, input.nowIso);
         const reserveBindingConflict = await getDiscordInstallationBindingConflict(
           db,
           input,
@@ -1491,25 +1493,25 @@ async function reserveDiscordEntitlement(
 
     const lostBinding = await getDiscordInstallationBindingConflict(db, input);
     if (lostBinding) {
-      await releaseDiscordReservation(db, input);
+      await releaseDiscordReservation(db, input, input.nowIso);
       return { ok: false, subcode: lostBinding };
     }
 
     const duplicateHardware = await hasDeliveredHardwareDuplicate(db, input);
     if (duplicateHardware) {
-      await releaseDiscordReservation(db, input);
+      await releaseDiscordReservation(db, input, input.nowIso);
       return { ok: false, subcode: 'hardware_duplicate' };
     }
 
     const issuingConflict = await hasSameInstallationIssuingConflict(db, input);
     if (issuingConflict) {
-      await releaseDiscordReservation(db, input);
+      await releaseDiscordReservation(db, input, input.nowIso);
       return { ok: false, subcode: 'discord_installation_already_issuing' };
     }
 
     const cap = await getDiscordDailyIssuanceCapState(db, input.now);
     if (cap.reached) {
-      await releaseDiscordReservation(db, input);
+      await releaseDiscordReservation(db, input, input.nowIso);
       return {
         ok: false,
         subcode: 'global_cap_reached',
@@ -1517,11 +1519,11 @@ async function reserveDiscordEntitlement(
       };
     }
 
-    await releaseDiscordReservation(db, input);
+    await releaseDiscordReservation(db, input, input.nowIso);
     return { ok: false, subcode: 'entitlement_reservation_failed' };
   } catch {
     if (identityInserted) {
-      await releaseDiscordReservation(db, input);
+      await releaseDiscordReservation(db, input, input.nowIso);
     }
     return { ok: false, subcode: 'entitlement_reservation_failed' };
   }
@@ -1647,6 +1649,7 @@ async function insertOrUpdateIssuingDiscordEntitlement(
     hardwareHash: string;
     hardwareHashSaltVersion: number;
     discordUserRef: string;
+    sessionHash?: string;
     now: Date;
     nowIso: string;
   },
@@ -1706,10 +1709,11 @@ async function insertOrUpdateIssuingDiscordEntitlement(
           discord_user_ref,
           discord_issue_status,
           discord_issue_reserved_at,
+          discord_issue_session_hash,
           discord_issue_delivered_at
         )
         SELECT ?, 'pending_release', ?, NULL, NULL, NULL, NULL, NULL, NULL,
-               ?, ?, ?, 'issuing', ?, NULL
+               ?, ?, ?, 'issuing', ?, ?, NULL
          WHERE ${deliveredHardwareNotExistsPredicate()}
            AND ${capPredicate}
            AND EXISTS (SELECT 1 FROM installations WHERE installation_id = ? AND device_public_key = ?)
@@ -1727,6 +1731,7 @@ async function insertOrUpdateIssuingDiscordEntitlement(
           discord_user_ref = excluded.discord_user_ref,
           discord_issue_status = excluded.discord_issue_status,
           discord_issue_reserved_at = excluded.discord_issue_reserved_at,
+          discord_issue_session_hash = excluded.discord_issue_session_hash,
           discord_issue_delivered_at = NULL
         WHERE openrouter_entitlements.status NOT IN ('active', 'expired', 'revoked')
           AND (openrouter_entitlements.managed_credential_ref IS NULL
@@ -1754,6 +1759,7 @@ async function insertOrUpdateIssuingDiscordEntitlement(
       input.hardwareHashSaltVersion,
       input.discordUserRef,
       input.nowIso,
+      input.sessionHash ?? null,
       input.hardwareHash,
       input.hardwareHashSaltVersion,
       input.installationId,
@@ -1913,23 +1919,30 @@ async function releaseDiscordReservation(
   input: {
     installationId: string;
     discordUserRef: string;
+    sessionHash?: string;
   },
+  detachedIdentityCreatedAt?: string,
 ): Promise<void> {
   await db.batch([
     db.prepare(
       `DELETE FROM openrouter_entitlements
         WHERE installation_id = ?
           AND discord_user_ref = ?
+          AND discord_issue_session_hash IS ?
           AND status = 'pending_release'
-          AND discord_issue_status = 'issuing'
+          AND (discord_issue_status = 'issuing'
+            OR (discord_issue_status = 'cleanup_required'
+              AND discord_legacy_quarantined_at IS NOT NULL AND discord_issue_session_hash IS NOT NULL))
           AND managed_credential_ref IS NULL`,
-    ).bind(input.installationId, input.discordUserRef),
+    ).bind(input.installationId, input.discordUserRef, input.sessionHash ?? null),
     db.prepare(
       `DELETE FROM discord_identities
         WHERE discord_user_ref = ?
           AND entitlement_installation_id = ?
-          AND status = 'issuing'`,
-    ).bind(input.discordUserRef, input.installationId),
+          AND ((changes() = 1 AND status IN ('issuing', 'cleanup_required'))
+            OR (status = 'issuing' AND created_at = ?))
+          AND NOT EXISTS (SELECT 1 FROM openrouter_entitlements WHERE discord_user_ref = discord_identities.discord_user_ref)`,
+    ).bind(input.discordUserRef, input.installationId, detachedIdentityCreatedAt ?? null),
   ]);
 }
 async function handleDiscordManagedChildKeyFailure(
@@ -1945,25 +1958,28 @@ async function handleDiscordManagedChildKeyFailure(
     nowIso: string;
     error: unknown;
     sensitiveValues: string[];
-    providerCleanupHandled?: boolean;
-    operationId?: string | null;
   },
 ): Promise<void> {
-  const cleanup = input.providerCleanupHandled
-    ? { ok: true as const }
-    : await cleanupManagedChildKey({
-        managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
-        keyHash: input.childKey.hash,
-      });
+  const now = new Date();
+  const reservation = {
+    installationId: input.installationId,
+    discordUserRef: input.discordUserRef,
+    sessionHash: input.releaseSessionRef,
+    credentialRef: input.childKey.hash,
+  };
+  const adopted = await adoptQuarantinedDiscordCredential(c.env.BROKER_DB, reservation, now);
+  if (adopted) {
+    await cleanupUndeliveredInstallationIssue(c.env, input.installationId, now, adopted);
+    return;
+  }
+  const cleanup = await cleanupManagedChildKey({
+    managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
+    keyHash: input.childKey.hash,
+  });
 
   if (cleanup.ok) {
     try {
-      await releaseDiscordReservationAfterManagedCleanup(c.env.BROKER_DB, {
-        installationId: input.installationId,
-        discordUserRef: input.discordUserRef,
-        managedCredentialRef: input.childKey.hash,
-        operationId: input.operationId ?? null,
-      });
+      await releaseDiscordReservationAfterManagedCleanup(c.env.BROKER_DB, reservation);
     } catch (error) {
       await deliverManagedCleanupIncident(c.env, {
         issueSource: 'discord',
@@ -1983,12 +1999,10 @@ async function handleDiscordManagedChildKeyFailure(
   };
   try {
     cleanupTransition = await markDiscordCleanupRequired(c.env.BROKER_DB, {
-      installationId: input.installationId,
-      discordUserRef: input.discordUserRef,
-      managedCredentialRef: input.childKey.hash,
-      operationId: input.operationId ?? null,
-      nowIso: input.nowIso,
+      ...reservation,
+      nowIso: now.toISOString(),
     });
+    await adoptQuarantinedDiscordCredential(c.env.BROKER_DB, reservation, now);
   } catch (error) {
     await deliverManagedCleanupIncident(c.env, {
       issueSource: 'discord',
@@ -2026,48 +2040,32 @@ async function releaseDiscordReservationAfterManagedCleanup(
   input: {
     installationId: string;
     discordUserRef: string;
-    managedCredentialRef: string;
-    operationId: string | null;
+    credentialRef: string;
+    sessionHash: string;
   },
 ): Promise<void> {
-  const sharedRows = await hasOtherLiveOperation(db, {
-    issueSource: 'discord',
-    subjectRef: input.discordUserRef,
-    installationId: input.installationId,
-    excludeOperationId: input.operationId,
-  });
-  const statements = [
+  await db.batch([
     db.prepare(
       `DELETE FROM openrouter_entitlements
         WHERE installation_id = ?
           AND discord_user_ref = ?
-          AND managed_credential_ref = ?
-          AND discord_issue_status IN ('issuing', 'delivery_pending', 'active', 'cleanup_required')`,
+          AND discord_issue_session_hash = ?
+          AND status = 'pending_release'
+          AND discord_issue_status IN ('issuing', 'delivery_pending', 'cleanup_required')
+          AND (managed_credential_ref IS NULL OR managed_credential_ref = ?)`,
     ).bind(
       input.installationId,
       input.discordUserRef,
-      input.managedCredentialRef,
+      input.sessionHash,
+      input.credentialRef,
     ),
-  ];
-  if (!sharedRows) {
-    statements.push(
-      db.prepare(
-        `DELETE FROM openrouter_entitlements
-          WHERE installation_id = ?
-            AND discord_user_ref = ?
-            AND status = 'pending_release'
-            AND discord_issue_status = 'issuing'
-            AND managed_credential_ref IS NULL`,
-      ).bind(input.installationId, input.discordUserRef),
-      db.prepare(
-        `DELETE FROM discord_identities
-          WHERE discord_user_ref = ?
-            AND entitlement_installation_id = ?
-             AND status IN ('issuing', 'active', 'cleanup_required')`,
-      ).bind(input.discordUserRef, input.installationId),
-    );
-  }
-  await db.batch(statements);
+    db.prepare(
+      `DELETE FROM discord_identities
+        WHERE changes() = 1 AND discord_user_ref = ? AND entitlement_installation_id = ?
+          AND status IN ('issuing', 'cleanup_required')
+          AND NOT EXISTS (SELECT 1 FROM openrouter_entitlements WHERE discord_user_ref = discord_identities.discord_user_ref)`,
+    ).bind(input.discordUserRef, input.installationId),
+  ]);
 }
 
 async function markDiscordCleanupRequired(
@@ -2075,20 +2073,11 @@ async function markDiscordCleanupRequired(
   input: {
     installationId: string;
     discordUserRef: string;
-    managedCredentialRef: string;
-    operationId: string | null;
+    credentialRef: string;
+    sessionHash: string;
     nowIso: string;
   },
-): Promise<{ incidentRecorded: boolean; cleanupRequiredRecorded: boolean; sharedRowsPreserved: boolean }> {
-  const sharedRows = await hasOtherLiveOperation(db, {
-    issueSource: 'discord',
-    subjectRef: input.discordUserRef,
-    installationId: input.installationId,
-    excludeOperationId: input.operationId,
-  });
-  if (sharedRows) {
-    return { incidentRecorded: true, cleanupRequiredRecorded: false, sharedRowsPreserved: true };
-  }
+): Promise<{ incidentRecorded: boolean; cleanupRequiredRecorded: boolean }> {
   const [entitlementResult, identityResult] = await db.batch([
     db.prepare(
       `UPDATE openrouter_entitlements
@@ -2103,20 +2092,23 @@ async function markDiscordCleanupRequired(
               discord_issue_delivered_at = NULL
         WHERE installation_id = ?
           AND discord_user_ref = ?
-          AND discord_issue_status IN ('issuing', 'delivery_pending', 'active', 'cleanup_required')
+          AND discord_issue_session_hash = ?
+          AND status = 'pending_release'
+          AND discord_issue_status IN ('issuing', 'delivery_pending', 'cleanup_required')
           AND (managed_credential_ref IS NULL OR managed_credential_ref = ?)`,
     )
     .bind(
-      input.managedCredentialRef,
+      input.credentialRef,
       input.installationId,
       input.discordUserRef,
-      input.managedCredentialRef,
+      input.sessionHash,
+      input.credentialRef,
     ),
     db.prepare(
       `UPDATE discord_identities
           SET status = 'cleanup_required',
               updated_at = ?
-        WHERE discord_user_ref = ?
+        WHERE changes() = 1 AND discord_user_ref = ?
           AND entitlement_installation_id = ?
           AND status IN ('issuing', 'active')`,
     ).bind(input.nowIso, input.discordUserRef, input.installationId),
@@ -2126,7 +2118,6 @@ async function markDiscordCleanupRequired(
   return {
     incidentRecorded: entitlementRecorded || identityRecorded,
     cleanupRequiredRecorded: entitlementRecorded && identityRecorded,
-    sharedRowsPreserved: false,
   };
 }
 
@@ -2135,6 +2126,7 @@ async function markDiscordIndeterminateChildKeyCreation(
   input: {
     installationId: string;
     discordUserRef: string;
+    sessionHash?: string;
     operationId?: string | null;
     nowIso: string;
   },
@@ -2155,14 +2147,15 @@ async function markDiscordIndeterminateChildKeyCreation(
               discord_issue_delivered_at = NULL
         WHERE installation_id = ?
           AND discord_user_ref = ?
+          AND discord_issue_session_hash IS ?
           AND status = 'pending_release'
           AND discord_issue_status = 'issuing'
           AND managed_credential_ref IS NULL`,
-    ).bind(input.installationId, input.discordUserRef),
+    ).bind(input.installationId, input.discordUserRef, input.sessionHash ?? null),
     db.prepare(
       `UPDATE discord_identities
           SET status = 'cleanup_required', updated_at = ?
-        WHERE discord_user_ref = ?
+        WHERE changes() = 1 AND discord_user_ref = ?
           AND entitlement_installation_id = ?
           AND status = 'issuing'`,
     ).bind(input.nowIso, input.discordUserRef, input.installationId),
@@ -2203,6 +2196,7 @@ async function activateDiscordReservation(
               discord_issue_delivered_at = ?
         WHERE installation_id = ?
           AND discord_user_ref = ?
+          AND discord_issue_session_hash = ?
           AND status = 'pending_release'
           AND discord_issue_status = 'issuing'
           AND managed_credential_ref IS NULL
@@ -2233,6 +2227,7 @@ async function activateDiscordReservation(
       input.deliveredAt,
       claim.installationId,
       input.discordUserRef,
+      claim.claimId,
       claim.installationId, claim.devicePublicKey,
       claim.installationId, claim.devicePublicKey, claim.claimId,
       input.discordUserRef, claim.installationId, claim.claimId,
@@ -2304,6 +2299,7 @@ async function markDiscordReservationDeliveryPending(
               discord_issue_delivered_at = NULL
         WHERE installation_id = ?
           AND discord_user_ref = ?
+          AND discord_issue_session_hash = ?
           AND status = 'pending_release'
           AND discord_issue_status = 'issuing'
           AND managed_credential_ref IS NULL
@@ -2321,6 +2317,7 @@ async function markDiscordReservationDeliveryPending(
       input.expiresAt,
       input.installationId,
       input.discordUserRef,
+      input.stateHash,
       input.devicePublicKey,
     )
     .run();
@@ -2688,6 +2685,7 @@ export async function ensureDiscordRetryReservation(
               issued_at = NULL,
               expires_at = NULL,
               discord_issue_status = 'issuing',
+              discord_issue_session_hash = NULL,
               discord_issue_delivered_at = NULL
         WHERE installation_id = ?
           AND discord_user_ref = ?

@@ -7,7 +7,7 @@ import type {
   OpenRouterEntitlementRecord,
 } from './persistence';
 import type { BrokerEnv } from './contract';
-import { claimInstallationIssueFinalization, cleanupUndeliveredInstallationIssue, finishInstallationIssueFinalization, installationIssueFinalizationOwnerSql, prepareInstallationIssueCredentialCustody, prepareInstallationIssueFinalizationClaim, type InstallationIssueFinalization } from './installation-issue-finalization';
+import { claimInstallationIssueFinalization, cleanupUndeliveredInstallationIssue, commitInstallationIssueResponse, hasInstallationIssueCustody, installationIssueFinalizationOwnerSql, prepareInstallationIssueCredentialCustody, prepareInstallationIssueFinalizationClaim, releaseUnpreparedInstallationIssue, type InstallationIssueFinalization } from './installation-issue-finalization';
 import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { nonEmptyString, parseIsoDate, readJsonBody, stringValue, validatePublicInput } from './public-input';
 import {
@@ -413,14 +413,14 @@ export async function handleOpenRouterIssue(
       model,
       installationId,
     );
-    const currentBinding = await finishInstallationIssueFinalization(c.env.BROKER_DB, finalization);
+    const currentBinding = await commitInstallationIssueResponse(c.env.BROKER_DB, finalization, childKey.hash);
     if (!currentBinding) {
       return errorResponse(c, 409, 'device_public_key_mismatch', 'installation binding changed during managed issue');
     }
     return response;
   } catch (error) {
     if (childKey) {
-      if (activationCommitted) {
+      if (activationCommitted || await hasInstallationIssueCustody(c.env.BROKER_DB, finalization, childKey.hash)) {
         await cleanupUndeliveredInstallationIssue(c.env, installationId, new Date(), finalization);
         return internalErrorResponseWithEntitlement(c, await getEntitlement(c.env.BROKER_DB, installationId));
       }
@@ -441,7 +441,7 @@ export async function handleOpenRouterIssue(
     });
   } finally {
     if (!activationCommitted) {
-      await finishInstallationIssueFinalization(c.env.BROKER_DB, finalization);
+      await releaseUnpreparedInstallationIssue(c.env.BROKER_DB, finalization);
     }
   }
 }

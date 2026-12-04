@@ -48,3 +48,5 @@ CREATE TABLE installation_issue_finalizations (
 CREATE INDEX idx_installation_issue_finalizations_expiry ON installation_issue_finalizations(expires_at);
 
 ALTER TABLE openrouter_entitlements ADD COLUMN discord_legacy_quarantined_at TEXT;
+ALTER TABLE openrouter_entitlements ADD COLUMN discord_issue_session_hash TEXT;
+ALTER TABLE openrouter_entitlements ADD COLUMN no_ack_response_claim_id TEXT;

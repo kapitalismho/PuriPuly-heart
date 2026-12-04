@@ -1542,11 +1542,12 @@ describe('Discord issue gate', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(NOW_ISO));
 
+    const childKeyHash = 'hash_discord_release_persistence_failure';
     const env = createTestBrokerEnv({
-      beforeRun: ({ sql }) => {
+      beforeRun: ({ sql, params }) => {
         if (
           sql.includes('DELETE FROM openrouter_entitlements') &&
-          sql.includes("discord_issue_status IN ('issuing', 'delivery_pending', 'active', 'cleanup_required')")
+          params.includes(childKeyHash)
         ) {
           throw new Error('synthetic Discord release persistence failure');
         }
@@ -1563,6 +1564,7 @@ describe('Discord issue gate', () => {
     );
     const discordApi = mockDiscordApi({
       openRouterMode: 'guardrail_failure',
+      childKeyHash,
       user: {
         id: discordUserId,
         verified: true,

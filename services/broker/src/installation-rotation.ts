@@ -31,10 +31,21 @@ const abandonedUntrackedDiscordIssueSql = `
   AND NOT EXISTS (
     SELECT 1 FROM managed_operations o
      WHERE o.installation_id = e.installation_id AND o.subject_ref = e.discord_user_ref AND o.issue_source = 'discord'
+       AND (
+         (o.state NOT IN ('ACTIVE', 'FAILED') AND julianday(o.created_at) >= julianday(e.discord_issue_reserved_at)
+           AND (julianday(o.auth_expires_at) >= julianday(?)
+             OR o.state IN ('CREATING', 'CREATE_UNKNOWN', 'RECONCILING', 'CLEANUP_REQUIRED', 'DELIVERY_PENDING')))
+         OR EXISTS (
+           SELECT 1 FROM managed_operation_attempts a
+            WHERE a.operation_id = o.operation_id AND julianday(a.created_at) >= julianday(e.discord_issue_reserved_at)
+              AND (a.outcome <> 'cleaned' OR a.create_in_flight = 1 OR a.cleanup_token IS NOT NULL OR a.legacy_cleanup_state = 'pending')
+         )
+       )
   )
   AND NOT EXISTS (
     SELECT 1 FROM managed_key_deliveries d
      WHERE d.installation_id = e.installation_id AND d.subject_ref = e.discord_user_ref AND d.issue_source = 'discord'
+       AND d.status IN ('pending', 'cleanup_required')
   )`;
 const encoder = new TextEncoder();
 const REQUEST_FIELDS = [
@@ -158,7 +169,7 @@ export async function handleInstallationRotate(c: Context<BrokerEnv>): Promise<R
           WHERE d.installation_id = i.installation_id AND d.issue_source = 'discord'
             AND d.status IN ('pending', 'cleanup_required')
         )`,
-    ).bind(new_public_key, installation_id, old_public_key, nowIso, nowIso, nowIso, abandonedBefore, nowIso, nowIso),
+    ).bind(new_public_key, installation_id, old_public_key, nowIso, nowIso, nowIso, abandonedBefore, nowIso, nowIso, nowIso),
     db.prepare(`INSERT INTO installation_key_rotations (
       installation_id, old_public_key, new_public_key, operation_id, committed_at
     ) SELECT ?, ?, ?, ?, ? WHERE changes() = 1`).bind(...bindings, nowIso),
@@ -166,7 +177,7 @@ export async function handleInstallationRotate(c: Context<BrokerEnv>): Promise<R
         SET discord_issue_status = 'cleanup_required', discord_legacy_quarantined_at = ?
       WHERE changes() = 1 AND e.installation_id = ? AND e.status = 'pending_release'
         AND ${abandonedUntrackedDiscordIssueSql}`,
-    ).bind(nowIso, installation_id, abandonedBefore),
+    ).bind(nowIso, installation_id, abandonedBefore, nowIso),
     db.prepare(`UPDATE discord_identities AS d SET status = 'cleanup_required', updated_at = ?
       WHERE changes() = 1 AND d.entitlement_installation_id = ? AND d.status = 'issuing'
         AND EXISTS (
