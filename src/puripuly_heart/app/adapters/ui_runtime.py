@@ -657,8 +657,12 @@ class UiProviderRuntimeAdapter:
         if self.chatgpt is not None:
             self.chatgpt.cancel()
 
-    def chatgpt_sign_in_required(self) -> bool:
-        return self.chatgpt_route_active() and not self.chatgpt_account_snapshot().signed_in
+    def chatgpt_sign_in_required(self, *, snapshot: ChatGptAccountSnapshot | None = None) -> bool:
+        if not self.chatgpt_route_active():
+            return False
+        if snapshot is None:
+            snapshot = self.chatgpt_account_snapshot()
+        return not snapshot.signed_in
 
     def chatgpt_route_active(self) -> bool:
         canonical = self.settings.canonical

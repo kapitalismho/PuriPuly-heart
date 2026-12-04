@@ -481,7 +481,9 @@ def _accounts_status(application: object, retain: Callable[..., dict]) -> dict:
                 signed_in=snapshot.signed_in if type(snapshot.signed_in) is bool else None,
                 in_progress=snapshot.in_progress if type(snapshot.in_progress) is bool else None,
                 sign_in_required=(
-                    required() if callable(required) and type(snapshot.signed_in) is bool else None
+                    required(snapshot=snapshot)
+                    if callable(required) and type(snapshot.signed_in) is bool
+                    else None
                 ),
             )
             if isinstance(getattr(snapshot, "diagnostics", None), ErrorDiagnostics):
@@ -3841,7 +3843,7 @@ def _chatgpt_status(application: object, retain: Callable[..., dict]) -> dict:
     return {
         "signed_in": snapshot.signed_in,
         "in_progress": snapshot.in_progress,
-        "sign_in_required": required() if callable(required) else None,
+        "sign_in_required": required(snapshot=snapshot) if callable(required) else None,
         "diagnostics": evidence,
         "diagnostic_id": evidence["diagnostic_id"] if evidence is not None else None,
     }
