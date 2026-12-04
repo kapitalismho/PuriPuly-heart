@@ -118,6 +118,11 @@ class _ActivationOutcome:
     failure_diagnostics: ErrorDiagnostics | None = None
 
 
+@dataclass(eq=False, slots=True)
+class GpuASRPendingTurn:
+    withdrawn: bool = False
+
+
 @dataclass(order=True, slots=True)
 class _PendingWork:
     speech_end_at: float
@@ -128,6 +133,7 @@ class _PendingWork:
     language_hint: str | None = field(compare=False)
     future: asyncio.Future[ASRWorkerTranscription] = field(compare=False)
     queued_at: float = field(compare=False)
+    turn: GpuASRPendingTurn | None = field(compare=False, default=None)
     request_sent: asyncio.Event = field(
         compare=False,
         default_factory=asyncio.Event,
@@ -386,6 +392,7 @@ class SharedGpuASRRuntime:
         *,
         speech_end_at: float,
         language_hint: str | None = None,
+        turn: GpuASRPendingTurn | None = None,
     ) -> ASRWorkerTranscription:
         if len(pcm16le) < 2 or len(pcm16le) % 2:
             raise ValueError("GPU ASR PCM16 must contain non-empty complete mono samples")
@@ -394,7 +401,19 @@ class SharedGpuASRRuntime:
             pcm16le if type(pcm16le) is bytes else bytes(pcm16le),
             speech_end_at=speech_end_at,
             language_hint=language_hint,
+            turn=turn,
         )
+
+    async def withdraw_pending_turn(self, turn: GpuASRPendingTurn) -> None:
+        async with self._lock:
+            turn.withdrawn = True
+            for index, work in enumerate(self._queue):
+                if work.turn is turn:
+                    del self._queue[index]
+                    heapq.heapify(self._queue)
+                    work.future.cancel()
+                    work.settled.set()
+                    break
 
     async def _submit_owned(
         self,
@@ -403,8 +422,11 @@ class SharedGpuASRRuntime:
         *,
         speech_end_at: float,
         language_hint: str | None,
+        turn: GpuASRPendingTurn | None = None,
     ) -> ASRWorkerTranscription:
         async with self._lock:
+            if turn is not None and turn.withdrawn:
+                raise asyncio.CancelledError
             self._ensure_open()
             if channel not in self._active_channels:
                 raise GpuASRRuntimeError(f"GPU channel is not active: {channel}")
@@ -439,6 +461,7 @@ class SharedGpuASRRuntime:
                 language_hint=language_hint,
                 future=future,
                 queued_at=self._clock.now(),
+                turn=turn,
             )
             heapq.heappush(self._queue, work)
             self._queue_event.set()
@@ -1052,6 +1075,9 @@ class SharedGpuASRRuntime:
                     stage_seconds = max(0.0, worker_started - stage_started)
                     staged_age = max(0.0, worker_started - work.speech_end_at)
                     if work.discard_reason is not None:
+                        continue
+                    if work.turn is not None and work.turn.withdrawn:
+                        work.future.cancel()
                         continue
                     if staged_age >= self._pending_ttl_seconds:
                         expired_after_staging = True
@@ -1746,6 +1772,7 @@ __all__ = [
     "GpuASRDecodeDropped",
     "GpuASRDiagnostic",
     "GpuASRManualRetryRequired",
+    "GpuASRPendingTurn",
     "GpuASRRuntimeError",
     "GpuASRRuntimeState",
     "GpuASRWorkDiscarded",
