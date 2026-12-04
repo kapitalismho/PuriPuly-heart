@@ -319,6 +319,20 @@ def test_google_adapter_requests_provider_coordinate_field_in_strict_schema() ->
     assert list(block_schema["properties"]) == ["box_2d", "source", "translation"]
 
 
+@pytest.mark.parametrize("google, field", [(False, "bbox"), (True, "box_2d")])
+def test_prompt_schema_edits_do_not_affect_other_consumers(google: bool, field: str) -> None:
+    prompt = render_photo_prompt("ja", google=google)
+    edited = prompt.schema["properties"]["blocks"]["items"]
+    retained = prompt.schema
+    edited["required"].remove(field)
+    edited["properties"][field]["items"]["type"] = "string"
+
+    for schema in (retained, prompt.schema):
+        block = schema["properties"]["blocks"]["items"]
+        assert block["required"] == [field, "source", "translation"]
+        assert block["properties"][field]["items"] == {"type": "integer"}
+
+
 @pytest.mark.parametrize("width, height", [(0, 720), (1280, -1), (True, 720), (1280, 720.5)])
 def test_invalid_image_dimensions_are_explicitly_rejected(width: object, height: object) -> None:
     with pytest.raises(ValueError):

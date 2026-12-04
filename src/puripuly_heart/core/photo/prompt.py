@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 
 from puripuly_heart.core.language import get_llm_language_name
@@ -41,11 +40,36 @@ _GOOGLE_BBOX_LINE = (
 class PhotoPrompt:
     instructions: str
     user_message: str
-    _schema_json: str
+    _coordinate_field: str
 
     @property
     def schema(self) -> dict[str, object]:
-        return json.loads(self._schema_json)
+        field = self._coordinate_field
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["blocks"],
+            "properties": {
+                "blocks": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": [field, "source", "translation"],
+                        "properties": {
+                            field: {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "minItems": 4,
+                                "maxItems": 4,
+                            },
+                            "source": {"type": "string"},
+                            "translation": {"type": "string"},
+                        },
+                    },
+                }
+            },
+        }
 
 
 def render_photo_prompt(
@@ -61,34 +85,8 @@ def render_photo_prompt(
     instructions = _INSTRUCTIONS.replace("${targetName}", target_name)
     if google:
         instructions = instructions.replace(_BBOX_LINE, _GOOGLE_BBOX_LINE)
-    coordinate_field = "box_2d" if google else "bbox"
-    schema = {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["blocks"],
-        "properties": {
-            "blocks": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": [coordinate_field, "source", "translation"],
-                    "properties": {
-                        coordinate_field: {
-                            "type": "array",
-                            "items": {"type": "integer"},
-                            "minItems": 4,
-                            "maxItems": 4,
-                        },
-                        "source": {"type": "string"},
-                        "translation": {"type": "string"},
-                    },
-                },
-            }
-        },
-    }
     return PhotoPrompt(
         instructions=instructions,
         user_message=f"Target language: {target_name}.\nThe image is {width}x{height} pixels.",
-        _schema_json=json.dumps(schema, separators=(",", ":")),
+        _coordinate_field="box_2d" if google else "bbox",
     )
