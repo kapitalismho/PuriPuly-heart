@@ -25,8 +25,10 @@ from puripuly_heart.core.openrouter.openrouter_credentials import (
 )
 from puripuly_heart.core.peer_capture import (
     PeerCaptureAdmissionPort,
+    PeerCaptureSessionConfig,
     PeerCaptureTargetResolverPort,
 )
+from puripuly_heart.core.runtime.direct_voice_capture import DirectVoiceCaptureFactory
 from puripuly_heart.core.runtime.local_asr_provisioning import (
     LocalASRProvisioningOwner,
     ProvisioningDiagnosticSink,
@@ -42,7 +44,7 @@ from puripuly_heart.core.runtime.self_capture import (
     SelfCaptureStateChanged,
     SelfCaptureVadFactory,
 )
-from puripuly_heart.core.self_capture import SelfCaptureAdmissionPort
+from puripuly_heart.core.self_capture import SelfCaptureAdmissionPort, SelfCaptureSessionConfig
 
 from .wiring_composition import (
     create_audio_test_capture_adapter,
@@ -147,6 +149,7 @@ def compose_self_capture_session_owner(
     state_changed: SelfCaptureStateChanged | None = None,
     diagnostic_sink: SelfCaptureDiagnosticSink | None = None,
     audio_gate_reset: Callable[[], object] | None = None,
+    get_direct_voice: DirectVoiceCaptureFactory[SelfCaptureSessionConfig] | None = None,
 ) -> SelfCaptureSessionOwner:
     return SelfCaptureSessionOwner(
         admission=admission,
@@ -159,6 +162,7 @@ def compose_self_capture_session_owner(
         state_changed=state_changed,
         diagnostic_sink=diagnostic_sink,
         audio_gate_reset=audio_gate_reset,
+        get_direct_voice=get_direct_voice,
     )
 
 
@@ -177,6 +181,7 @@ def compose_peer_capture_session_owner(
     state_changed=None,
     diagnostic_sink=None,
     local_asr_diagnostic_sink=None,
+    get_direct_voice: DirectVoiceCaptureFactory[PeerCaptureSessionConfig] | None = None,
 ) -> PeerCaptureSessionOwner:
     return PeerCaptureSessionOwner(
         admission=admission,
@@ -191,6 +196,7 @@ def compose_peer_capture_session_owner(
         state_changed=state_changed,
         diagnostic_sink=diagnostic_sink,
         local_asr_diagnostic_sink=local_asr_diagnostic_sink,
+        get_direct_voice=get_direct_voice,
     )
 
 

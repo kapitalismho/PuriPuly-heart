@@ -61,6 +61,7 @@ from puripuly_heart.app.ports.settings_view import (
     PeerExpectedLanguagesIntent,
     PeerSttProviderEdit,
     PeerVadSpeechThresholdIntent,
+    PeerVoiceRouteEdit,
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
     PhotoRouteSettingsIntent,
@@ -76,6 +77,7 @@ from puripuly_heart.app.ports.settings_view import (
     ScribeSpeakerDiarizationEdit,
     SelfSttProviderEdit,
     SelfVadSettingsIntent,
+    SelfVoiceRouteEdit,
     SonioxSpeakerDiarizationEdit,
     SttGpuDeviceEdit,
     SystemPromptEdit,
@@ -131,7 +133,10 @@ from puripuly_heart.config.resolved import (
 )
 from puripuly_heart.config.settings_vnext.schema import PHOTO_ROUTES
 from puripuly_heart.config.translation_values import (
+    ASR_LLM_VOICE_ROUTE,
+    GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
     MANAGED_GEMMA_MODELS,
+    VOICE_TRANSLATION_ROUTES,
     TranslationConnection,
     TranslationModel,
     default_translation_connection,
@@ -218,6 +223,8 @@ logger = logging.getLogger(__name__)
 _DRAFT_PROVIDER_FIELDS: dict[type, str] = {
     SelfSttProviderEdit: "stt_provider",
     PeerSttProviderEdit: "peer_stt_provider",
+    SelfVoiceRouteEdit: "self_voice_route",
+    PeerVoiceRouteEdit: "peer_voice_route",
     CloudFreeTierProvidersEdit: "cloud_free_tier_providers",
     SonioxSpeakerDiarizationEdit: "soniox_speaker_diarization_enabled",
     ScribeSpeakerDiarizationEdit: "scribe_speaker_diarization_enabled",
@@ -941,6 +948,8 @@ class SettingsView(ft.Column):
         return (
             self._stt_text,
             self._peer_stt_text,
+            self._self_voice_text,
+            self._peer_voice_text,
             self._gpu_device_text,
             self._gpu_llm_text,
             self._llm_text,
@@ -1313,6 +1322,7 @@ class SettingsView(ft.Column):
             title=self._trans_title,
             value=self._llm_text,
         )
+        self._voice_translation_card = self._build_voice_translation_card()
 
         # === Row 2: API Keys (2x1) ===
         # Qwen region selection button (in header)
@@ -2610,6 +2620,7 @@ class SettingsView(ft.Column):
                 custom_vocabulary=self._custom_vocab_card,
                 peer_expected_language=self._peer_auto_languages_card,
                 system_prompt=self._persona_card,
+                voice_translation=self._voice_translation_card,
             ),
         )
         self._translation_connection_row = self._api_surface.translation_connection_row
@@ -4645,6 +4656,72 @@ class SettingsView(ft.Column):
         _update_control_if_mounted(self._custom_vocab_card)
         _update_control_if_mounted(self._peer_auto_languages_card)
 
+    def _build_voice_translation_card(self) -> SharedCardWrapper:
+        self._self_voice_title = ft.Text(
+            t("settings.voice_translation.self"),
+            size=24,
+            weight=ft.FontWeight.BOLD,
+            color=COLOR_SECONDARY,
+        )
+        self._peer_voice_title = ft.Text(
+            t("settings.voice_translation.peer"),
+            size=24,
+            weight=ft.FontWeight.BOLD,
+            color=COLOR_SECONDARY,
+        )
+        self._self_voice_text = self._build_clickable_text(
+            t(f"settings.voice_translation.{ASR_LLM_VOICE_ROUTE}"),
+            lambda _: self._on_voice_route_click("self"),
+            size=24,
+            height=60,
+            expand=False,
+        )
+        self._peer_voice_text = self._build_clickable_text(
+            t(f"settings.voice_translation.{ASR_LLM_VOICE_ROUTE}"),
+            lambda _: self._on_voice_route_click("peer"),
+            size=24,
+            height=60,
+            expand=False,
+        )
+        self._voice_translation_help = ft.Text(
+            t("settings.voice_translation.help"), size=16, color=COLOR_SECONDARY
+        )
+        card = self._wrap_card(
+            ft.Column(
+                [
+                    ft.Row(
+                        [
+                            ft.Column([self._self_voice_title, self._self_voice_text], expand=True),
+                            ft.Column([self._peer_voice_title, self._peer_voice_text], expand=True),
+                        ],
+                        spacing=SETTINGS_ROW_SPACING,
+                        vertical_alignment=ft.CrossAxisAlignment.START,
+                    ),
+                    self._voice_translation_help,
+                ],
+                tight=True,
+            ),
+            height=None,
+            expand=False,
+        )
+        self._bind_card_motion(card, (self._self_voice_text, self._peer_voice_text))
+        return card
+
+    def _sync_voice_route_controls(self, settings: ProviderSettingsSnapshot | None) -> None:
+        for control, route in (
+            (
+                self._self_voice_text,
+                settings.self_voice_route if settings else ASR_LLM_VOICE_ROUTE,
+            ),
+            (
+                self._peer_voice_text,
+                settings.peer_voice_route if settings else ASR_LLM_VOICE_ROUTE,
+            ),
+        ):
+            self._set_unit_card_value_text(
+                control, t(f"settings.voice_translation.{route}"), size=24
+            )
+
     def _update_api_visibility(self) -> None:
         """Update API key field visibility based on selected providers."""
         settings = self._build_settings_with_provider_draft()
@@ -4670,7 +4747,14 @@ class SettingsView(ft.Column):
         show_key(self._deepgram_key, STTProviderName.DEEPGRAM in visible_cloud_free_tier)
         gemini_key = getattr(self, "_gemini_key", None)
         if gemini_key is not None:
-            show_key(gemini_key, STTProviderName.GEMINI_TRANSCRIBE in visible_cloud_free_tier)
+            direct_voice = GEMINI_LIVE_TRANSLATE_VOICE_ROUTE in (
+                settings.self_voice_route,
+                settings.peer_voice_route,
+            )
+            show_key(
+                gemini_key,
+                direct_voice or STTProviderName.GEMINI_TRANSCRIBE in visible_cloud_free_tier,
+            )
         elevenlabs_scribe_key = getattr(self, "_elevenlabs_scribe_key", None)
         if elevenlabs_scribe_key is not None:
             show_key(
@@ -4754,8 +4838,47 @@ class SettingsView(ft.Column):
             _update_control_if_mounted(api_keys_card)
         self._sync_cloud_free_tier_card(settings)
         self._sync_speaker_diarization_card(settings)
+        self._sync_voice_route_controls(settings)
 
     # --- Event Handlers ---
+    def _on_voice_route_click(self, channel: str) -> None:
+        settings = self._build_settings_with_provider_draft()
+        if settings is None or not is_control_mounted(self):
+            return
+        field = f"{channel}_voice_route"
+        options = [
+            OptionItem(
+                value=route,
+                label=t(f"settings.voice_translation.{route}"),
+                description=(
+                    t(f"settings.description.translation.{field}")
+                    if route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+                    else t("settings.voice_translation.asr_llm.description")
+                ),
+            )
+            for route in VOICE_TRANSLATION_ROUTES
+        ]
+        SettingsModal(
+            self.page,
+            t(f"settings.voice_translation.{channel}"),
+            options,
+            lambda route: self._on_voice_route_selected(channel, route),
+            show_description=True,
+        ).open(getattr(settings, field))
+
+    def _on_voice_route_selected(self, channel: str, route: str) -> None:
+        settings = self._build_settings_with_provider_draft()
+        field = f"{channel}_voice_route"
+        if settings is None or getattr(settings, field) == route:
+            return
+        self._provider_draft = replace(settings, **{field: route})
+        self._record_provider_edit(
+            SelfVoiceRouteEdit(route) if channel == "self" else PeerVoiceRouteEdit(route)
+        )
+        self.has_provider_changes = True
+        self._update_api_visibility()
+        _update_control_if_mounted(self._voice_translation_card)
+
     def _on_stt_click(self, e) -> None:
         """Open STT provider selection modal."""
         if not is_control_mounted(self):
@@ -7528,6 +7651,10 @@ class SettingsView(ft.Column):
         # Update dynamic buttons by replacing the entire style object
         ui_font = font_for_language(get_locale())
         display_settings = self._build_settings_with_provider_draft()
+        self._self_voice_title.value = t("settings.voice_translation.self")
+        self._peer_voice_title.value = t("settings.voice_translation.peer")
+        self._voice_translation_help.value = t("settings.voice_translation.help")
+        self._sync_voice_route_controls(display_settings)
 
         if self._reset_prompt_btn:
             self._reset_prompt_btn.style = self._get_button_style(ui_font)

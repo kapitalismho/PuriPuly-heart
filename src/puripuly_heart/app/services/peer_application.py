@@ -12,6 +12,7 @@ from puripuly_heart.app.services.local_asr.local_asr_selection import LOCAL_CPU_
 from puripuly_heart.app.services.provider.provider_runtime_apply import (
     ProviderRuntimeConvergenceError,
 )
+from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
 from puripuly_heart.core.peer_capture import (
     PeerCaptureDiagnostic,
     PeerCaptureFailureReason,
@@ -441,6 +442,7 @@ class PeerApplicationOwner:
         if not state.settings_available or self._ingress_stopped or state.ingress_frozen:
             return
         enabled = bool(enabled)
+        direct_voice = state.peer_provider_id == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
         self._activation_generation += 1
         generation = self._activation_generation
         self._mutation_observations[asyncio.current_task()] = _MutationObservation(
@@ -450,7 +452,12 @@ class PeerApplicationOwner:
             self.disable_intent()
             self.sync_effective_flags()
             self.presentation_changed()
-            await self._notify_translation_demand()
+            if not direct_voice:
+                await self._notify_translation_demand()
+            return
+        if enabled and direct_voice and not state.peer_provider_available:
+            self._activation_starting = False
+            self.log_failure("[PeerCapture] Gemini Live Translate requires a Gemini API key.")
             return
         if enabled and not state.overlay_intent_enabled:
             self.overlay_intent_sink(True)
@@ -468,9 +475,10 @@ class PeerApplicationOwner:
                 if generation != self._activation_generation:
                     return
         self.presentation_changed()
-        await self._notify_translation_demand()
-        ready = False
-        if enabled:
+        if not direct_voice:
+            await self._notify_translation_demand()
+        ready = enabled and direct_voice
+        if enabled and not direct_voice:
             if self.local_stt_requested():
                 self._runtime_refresh_hold_generation = generation
             try:
@@ -485,7 +493,7 @@ class PeerApplicationOwner:
                 self._activation_starting = False
                 if self._runtime_refresh_hold_generation == generation:
                     self._runtime_refresh_hold_generation = None
-        else:
+        elif not enabled:
             self.clear_cpu_pending()
             self.clear_gpu_pending()
         self.clear_switched_pending()

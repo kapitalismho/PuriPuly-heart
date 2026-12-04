@@ -280,6 +280,17 @@ class VadGating:
         self._ring_capture = deque(retained_capture)
         self._ring_capture_samples = sum(span.normalized_sample_count for span in retained_capture)
 
+    def observe_chunk_activity(self, chunk: np.ndarray) -> bool:
+        threshold = (
+            self.continuation_threshold
+            if self._last_observation_was_speech
+            else self.speech_threshold
+        )
+        self._last_observation_was_speech = bool(
+            self.engine.speech_probability(chunk, sample_rate_hz=self.sample_rate_hz) >= threshold
+        )
+        return self._last_observation_was_speech
+
     def process_chunk(self, chunk: np.ndarray) -> list[VadEvent]:
         return self.process_owned_chunk(chunk, ())
 

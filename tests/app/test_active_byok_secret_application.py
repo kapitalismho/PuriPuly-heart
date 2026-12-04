@@ -27,6 +27,10 @@ from puripuly_heart.composition.headless_application import compose_headless_app
 from puripuly_heart.config.settings_vnext.facade import load_vnext_settings
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, SecretsIntent
 from puripuly_heart.config.settings_vnext.serialization import to_dict
+from puripuly_heart.config.translation_values import (
+    ASR_LLM_VOICE_ROUTE,
+    GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+)
 from puripuly_heart.core import network_clients
 from puripuly_heart.core.llm.fallback_racing import FallbackRacingLLMProvider
 from puripuly_heart.core.llm.provider import SemaphoreLLMProvider
@@ -1047,3 +1051,71 @@ async def test_committed_runtime_resync_retains_both_failures_and_restore_cause(
         assert await app.apply_providers(persist_settings=False) is True
         await _assert_live_request(app, route, NEW_CREDENTIAL, requests)
         await _assert_disabled(app)
+
+
+@pytest.mark.asyncio
+async def test_live_voice_routes_converge_without_text_credentials_or_peer_consent(
+    composed, monkeypatch
+) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    async with composed(ROUTES[0]) as (app, _store, requests, path):
+        control = app.control()
+        applied = await _submit(
+            app,
+            "settings.apply",
+            {
+                "changes": {
+                    "translation.self_voice_route": GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+                    "translation.peer_voice_route": GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+                }
+            },
+        )
+        assert applied["status"] == "applied"
+        reloaded = load_vnext_settings(path)
+        assert reloaded.ok and reloaded.settings is not None
+        saved = reloaded.settings.intent.translation
+        assert saved.self_voice_route == saved.peer_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+        assert (saved.model, saved.connection) == (ROUTES[0].model, ROUTES[0].connection)
+        before = await control.query("app.status", {})
+        assert before["text_translation_runtime_ready"] is False
+        assert before["translation_runtime_ready"] is False
+        assert before["channels"]["self"]["runtime_provider"] is None
+
+        locked = await _submit(app, "translation.set", {"enabled": True})
+        assert locked["status"] == "action_required"
+        assert locked["action"] == "set_gemini_api_key"
+        key_saved = await _submit(
+            app, "secrets.set", {"name": "gemini_api_key", "value": NEW_CREDENTIAL}
+        )
+        assert key_saved["status"] == "applied"
+        enabled = await _submit(app, "translation.set", {"enabled": True})
+        assert enabled["status"] == "applied"
+        active = await control.query("app.status", {})
+        assert active["translation_enabled"] is True
+        assert active["translation_runtime_ready"] is True
+        assert active["text_translation_runtime_ready"] is False
+        assert active["channels"]["peer"]["credential_available"] is True
+        peer = await _submit(app, "capture.set", {"channel": "peer", "enabled": True})
+        assert peer["status"] == "action_required"
+        assert not (await control.query("app.status", {}))["channels"]["peer"]["desired_active"]
+        assert await app.persist_provider_secret_change("gemini_api_key", "")
+        confirmed = await _submit(
+            app, "capture.set", {"channel": "peer", "enabled": True, "accept_terms": True}
+        )
+        assert confirmed["status"] == "action_required"
+        assert confirmed["action"] == "set_gemini_api_key"
+        assert app.state().peer_translation_eula_accepted is True
+        assert not (await control.query("app.status", {}))["channels"]["peer"]["desired_active"]
+
+        assert (await _submit(app, "translation.set", {"enabled": False}))["status"] == "applied"
+        reverted = await _submit(
+            app,
+            "settings.apply",
+            {"changes": {"translation.self_voice_route": ASR_LLM_VOICE_ROUTE}},
+        )
+        assert reverted["status"] == "applied"
+        status = await control.query("app.status", {})
+        assert status["channels"]["self"]["selected_provider"] == "soniox"
+        assert status["channels"]["self"]["runtime_provider"] == "soniox"
+        assert status["translation_runtime_ready"] is False
+        assert not requests

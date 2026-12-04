@@ -14,6 +14,7 @@ import numpy as np
 from puripuly_heart.core.audio.format import (
     AudioCaptureSpan,
     AudioFrameF32,
+    float32_to_pcm16le_bytes,
     reshape_audio_samples_f32,
 )
 from puripuly_heart.core.audio.gate import VrcMicAudioGate
@@ -23,6 +24,7 @@ from puripuly_heart.core.audio.smart_turn import SmartTurnInferenceOwner
 from puripuly_heart.core.audio.source import AudioSource
 from puripuly_heart.core.audio.streaming_resampler import CaptureMappedStreamingResampler
 from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
+from puripuly_heart.core.runtime.direct_voice_capture import DirectVoiceCapture
 from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart, VadGating
 from puripuly_heart.core.vad.sink import VadEventSink
 
@@ -119,6 +121,7 @@ async def _frames_with_progress(
     log_basic: Callable[[str], object] | None,
     monotonic_clock: Callable[[], float],
     no_frame_timeout_s: float,
+    on_source_end: Callable[[], None] | None = None,
 ) -> AsyncIterator[AudioFrameF32]:
     if log_basic is None:
         async for frame in source.frames():
@@ -159,6 +162,8 @@ async def _frames_with_progress(
                 emit(f"[Capture] progress channel={channel_label} state=frames_resumed")
             yield frame
     finally:
+        if on_source_end is not None:
+            on_source_end()
         finished.set()
         await monitor_task
 
@@ -167,7 +172,7 @@ async def run_audio_vad_loop(
     *,
     source: AudioSource,
     vad: VadGating,
-    sink: VadEventSink,
+    sink: VadEventSink | None,
     target_sample_rate_hz: int,
     audio_gate: VrcMicAudioGate | None = None,
     channel_label: str = "self",
@@ -177,9 +182,11 @@ async def run_audio_vad_loop(
     smart_turn_owner: SmartTurnInferenceOwner | None = None,
     peer_diagnostic_interval_audio_ms: float = 10_000.0,
     no_frame_timeout_s: float = 10.0,
+    direct_voice: DirectVoiceCapture | None = None,
 ) -> None:
     chunk_samples = vad.chunk_samples
-    buffer = np.empty((0,), dtype=np.float32)
+    empty_buffer = np.empty((0,), dtype=np.float32)
+    buffer = empty_buffer
     capture_buffer: list[AudioCaptureSpan] = []
     normalizer: CaptureMappedStreamingResampler | None = None
     source_format: tuple[int, int] | None = None
@@ -187,10 +194,12 @@ async def run_audio_vad_loop(
     last_capture_epoch: int | None = None
     synthetic_sequence = 0
     delivery_controller: ListenDeliveryController | None = None
+    direct_gate_permitted = True
+    direct_gate_resume_at: float | None = None
     gate_stream_blocked = False
     stream_context_scope: tuple[object, ...] | None = None
     stream_context_floor = 0
-    peer_diagnostics = channel_label.lower() == "peer"
+    peer_diagnostics = sink is not None and channel_label.lower() == "peer"
     window_samples = 0
     window_square_sum = 0.0
     window_max_probability: float | None = None
@@ -266,7 +275,23 @@ async def run_audio_vad_loop(
         window_generation = getattr(vad, "diagnostic_generation", None)
         window_settings = None
 
+    def _sync_direct_gate() -> None:
+        nonlocal direct_gate_permitted, direct_gate_resume_at, buffer, normalizer
+        assert audio_gate is not None and direct_voice is not None
+        permitted = audio_gate.permits_capture(direct=True)
+        if permitted == direct_gate_permitted:
+            return
+        direct_gate_permitted = permitted
+        if permitted:
+            direct_gate_resume_at = monotonic_clock()
+        else:
+            direct_voice.gate_closed()
+            buffer = empty_buffer
+            normalizer = None
+            vad.reset()
+
     async def _emit_owned(owned: object) -> None:
+        assert sink is not None
         await sink.handle_owned_vad_event(owned)
 
     if segment_ledger is not None and bool(getattr(vad, "external_delivery_boundaries", False)):
@@ -332,6 +357,7 @@ async def run_audio_vad_loop(
                 await delivery_controller.handle_vad_event(event)
             return
         if segment_ledger is None:
+            assert sink is not None
             await sink.handle_vad_event(event)
             return
         if delivery_controller is not None:
@@ -351,6 +377,14 @@ async def run_audio_vad_loop(
         nonlocal window_threshold_min, window_threshold_max, window_threshold_hits
         nonlocal window_discarded, window_max_discarded_chunks, window_committed
         nonlocal window_rollovers, window_generation, last_discarded_count, window_settings
+        if direct_voice is not None:
+            while buffer.size >= chunk_samples:
+                chunk = buffer[:chunk_samples]
+                buffer = buffer[chunk_samples:]
+                speech = vad.observe_chunk_activity(chunk)
+                direct_voice.feed(float32_to_pcm16le_bytes(chunk), speech=speech)
+            return
+
         while buffer.size >= chunk_samples:
             chunk = buffer[:chunk_samples]
             buffer = buffer[chunk_samples:]
@@ -548,17 +582,34 @@ async def run_audio_vad_loop(
             source_end_monotonic_s=observed_at,
         )
 
+    remove_gate_observer = None
     try:
+        if direct_voice is not None and audio_gate is not None:
+            remove_gate_observer = audio_gate.observe_direct_gate(_sync_direct_gate)
+            _sync_direct_gate()
         async for frame in _frames_with_progress(
             source,
             channel_label=channel_label,
             log_basic=log_basic,
             monotonic_clock=monotonic_clock,
             no_frame_timeout_s=no_frame_timeout_s,
+            on_source_end=direct_voice.retire if direct_voice is not None else None,
         ):
+            if sink is None and direct_voice is None:
+                continue
+            if direct_voice is not None and audio_gate is not None:
+                _sync_direct_gate()
+                if not direct_gate_permitted:
+                    continue
             capture = frame.capture
             if capture is None and frame.samples.size:
                 capture = _source_capture(frame)
+            if (
+                direct_gate_resume_at is not None
+                and capture is not None
+                and capture.source_start_monotonic_s < direct_gate_resume_at
+            ):
+                continue
             epoch_changed = (
                 capture is not None
                 and last_capture_epoch is not None
@@ -569,19 +620,19 @@ async def run_audio_vad_loop(
             frame_format = (frame.sample_rate_hz, frame.channels)
             if source_format is None:
                 source_format = frame_format
-                normalizer = CaptureMappedStreamingResampler(
-                    input_sample_rate_hz=frame.sample_rate_hz,
-                    output_sample_rate_hz=target_sample_rate_hz,
-                    input_channels=frame.channels,
-                )
             elif frame_format != source_format:
                 raise ValueError(
                     "source audio format changed during streaming: "
                     f"expected {source_format[0]}Hz/{source_format[1]}ch, "
                     f"got {frame.sample_rate_hz}Hz/{frame.channels}ch"
                 )
+            if normalizer is None:
+                normalizer = CaptureMappedStreamingResampler(
+                    input_sample_rate_hz=frame.sample_rate_hz,
+                    output_sample_rate_hz=target_sample_rate_hz,
+                    input_channels=frame.channels,
+                )
 
-            assert normalizer is not None
             normalized, normalized_capture, normalizer_discarded = normalizer.process(
                 frame.samples,
                 capture,
@@ -591,16 +642,23 @@ async def run_audio_vad_loop(
             )
             discarded = (*frame.discarded_capture_before, *normalizer_discarded)
             if discontinuity is not None or epoch_changed:
-                await _handle_discontinuity(discarded)
+                if direct_voice is not None:
+                    buffer = empty_buffer
+                    vad.reset()
+                else:
+                    await _handle_discontinuity(discarded)
             elif discarded and segment_ledger is not None:
                 segment_ledger.claim_open_content_for_failure(discarded)
 
             if normalized.size:
                 if normalized_capture is None:
                     raise RuntimeError("normalized audio has no capture mapping")
-                buffer = np.concatenate([buffer, normalized.reshape(-1)])
-                capture_buffer.append(normalized_capture)
+                buffer = np.concatenate((buffer, normalized)) if buffer.size else normalized
+                if sink is not None:
+                    capture_buffer.append(normalized_capture)
                 await _process_buffered_chunks()
+        if sink is None:
+            return
         terminal_reason = _terminal_reason(source)
         if normalizer is None:
             return
@@ -661,6 +719,10 @@ async def run_audio_vad_loop(
         _flush_peer_window("cancel")
         raise
     finally:
+        if direct_voice is not None:
+            direct_voice.retire()
+        if remove_gate_observer is not None:
+            remove_gate_observer()
         _flush_peer_window("exit")
         if delivery_controller is not None:
             primary_exception = sys.exception()

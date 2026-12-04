@@ -201,6 +201,7 @@ class SettingsApiSurfaceSlots:
     custom_vocabulary: ft.Control | None = None
     peer_expected_language: ft.Control | None = None
     system_prompt: ft.Control | None = None
+    voice_translation: ft.Control | None = None
 
     @classmethod
     def from_slot_provider(cls, provider: SettingsApiSlotProvider) -> SettingsApiSurfaceSlots:

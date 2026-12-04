@@ -663,6 +663,14 @@ class TranslationTurnLifecycleOwner:
         await self._cancel_channel(channel)
         self._blocked_channels.add(channel)
 
+    def reserve_direct_voice_turn(self, channel: ChannelId) -> tuple[int, int]:
+        return self._reserve_turn_order(channel)
+
+    def _reserve_turn_order(self, channel: ChannelId) -> tuple[int, int]:
+        order = self._channel_next_turn_orders[channel]
+        self._channel_next_turn_orders[channel] = order + 1
+        return self._channel_turn_generations[channel], order
+
     async def revise_draft(
         self,
         request: TranslationTurnRequest,
@@ -678,9 +686,7 @@ class TranslationTurnLifecycleOwner:
             return
         parent = self._parents.get(parent_id)
         if parent is None:
-            generation = self._channel_turn_generations["self"]
-            order = self._channel_next_turn_orders["self"]
-            self._channel_next_turn_orders["self"] = order + 1
+            generation, order = self._reserve_turn_order("self")
             parent = _TranslationTurnParent(
                 parent_id,
                 "self",
@@ -1140,9 +1146,7 @@ class TranslationTurnLifecycleOwner:
             await self._reject_parent(request)
             return ()
         channel = request.transcript.channel
-        turn_generation = self._channel_turn_generations[channel]
-        turn_order = self._channel_next_turn_orders[channel]
-        self._channel_next_turn_orders[channel] = turn_order + 1
+        turn_generation, turn_order = self._reserve_turn_order(channel)
         children = self._build_children(
             request,
             turn_generation=turn_generation,

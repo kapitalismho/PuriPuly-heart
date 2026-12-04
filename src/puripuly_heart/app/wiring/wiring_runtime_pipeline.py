@@ -8,10 +8,6 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
-from puripuly_heart.app.ports.capture_vad_runtime import (
-    PeerCaptureVadEventRuntime,
-    SelfCaptureVadEventRuntime,
-)
 from puripuly_heart.app.ports.provider_channel_runtime import ProviderChannelResetPort
 from puripuly_heart.app.ports.runtime_pipeline_lifecycle import (
     RuntimePipelineCloseCallbacks,
@@ -27,6 +23,7 @@ from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.runtime_resolution import RuntimeResolutionInput
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import MANAGED_GEMMA_MODELS, TranslationModel
+from puripuly_heart.config.voice_routing import uses_direct_voice
 from puripuly_heart.core.audio.gate import VrcMicAudioGate
 from puripuly_heart.core.chatgpt.session import ChatGptAccessTokenPort
 from puripuly_heart.core.clock import Clock
@@ -37,6 +34,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimePort,
     ProviderRuntimeChannel,
 )
+from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.orchestrator.channel_runtime import ChannelRuntime
 from puripuly_heart.core.orchestrator.configuration import (
     TranslationRuntimeConfigurationOwner,
@@ -76,8 +74,10 @@ from puripuly_heart.core.self_capture import SelfCaptureSessionConfig
 from puripuly_heart.core.storage.secrets import SecretStore
 from puripuly_heart.core.vrchat_scene_service import VrchatSceneService
 from puripuly_heart.domain.events import UIEvent
+from puripuly_heart.domain.models import ChannelId
 
 from .wiring_composition import prepare_capture_runtime_dependencies
+from .wiring_direct_voice import DirectVoiceRuntime
 from .wiring_llm_factory import (
     LlmFactoryResolvedExtras,
     llm_factory_extras_from_vnext,
@@ -139,7 +139,10 @@ def runtime_pipeline_inputs_from_vnext(
     translation = settings.intent.translation
     osc = settings.intent.osc
     stt_provider = settings.intent.stt.provider
-    prepare_self_provider = stt_provider != STTProviderName.LOCAL_QWEN_GPU.value
+    prepare_self_provider = (
+        not uses_direct_voice(settings, "self")
+        and stt_provider != STTProviderName.LOCAL_QWEN_GPU.value
+    )
     if prepare_self_provider:
         try:
             build_self_stt_provider_request_from_vnext(settings)
@@ -200,6 +203,7 @@ class RuntimePipelineResourceOwner:
     vrchat_scene_owned: bool = True
     self_capture: SelfCaptureSessionOwner | None = None
     peer_capture: PeerCaptureSessionOwner | None = None
+    direct_voice: DirectVoiceRuntime | None = None
     self_ingress_open: bool = False
     peer_ingress_open: bool = False
     start_callbacks: RuntimePipelineStartCallbacks = field(init=False)
@@ -433,6 +437,9 @@ class RuntimePipelineResourceOwner:
             self.sender = None
 
     async def close(self) -> None:
+        if self.direct_voice is not None:
+            self.direct_voice.retire("self")
+            self.direct_voice.retire("peer")
         failures: list[BaseException] = []
         callbacks = self.close_callbacks
         for callback in (
@@ -488,6 +495,7 @@ class RuntimePipelineComponents:
     resource_owner: RuntimePipelineResourceOwner = field(repr=False)
     start_callbacks: RuntimePipelineStartCallbacks
     close_callbacks: RuntimePipelineCloseCallbacks
+    direct_voice: DirectVoiceRuntime | None = None
 
 
 @dataclass(slots=True)
@@ -537,6 +545,10 @@ class RuntimePipelineHandle:
     self_capture: SelfCaptureSessionOwner | None = field(init=False, default=None)
     vrc_mic_state: VrcMicState | None = field(init=False, default=None)
     vrc_mic_audio_gate: VrcMicAudioGate | None = field(init=False, default=None)
+
+    @property
+    def direct_voice(self) -> DirectVoiceRuntime | None:
+        return self.current.direct_voice if self.current is not None else None
 
     def install(self, components: RuntimePipelineComponents) -> None:
         self.current = components
@@ -599,23 +611,8 @@ class RuntimePipelineLauncher:
         [object],
         LocalASRProviderRuntimeFactoryPort,
     ]
-    self_capture_factory: Callable[
-        [
-            SelfCaptureVadEventRuntime,
-            LocalASRProviderRuntimePort,
-            ProviderChannelResetPort,
-            VrcMicAudioGate,
-        ],
-        SelfCaptureSessionOwner,
-    ]
-    peer_capture_factory: Callable[
-        [
-            PeerCaptureVadEventRuntime,
-            LocalASRProviderRuntimePort,
-            ProviderChannelResetPort,
-        ],
-        PeerCaptureSessionOwner,
-    ]
+    self_capture_factory: Callable[..., SelfCaptureSessionOwner]
+    peer_capture_factory: Callable[..., PeerCaptureSessionOwner]
     previous_self_capture: Callable[[], SelfCaptureSessionOwner | None]
     component_sink: Callable[[RuntimePipelineComponents], None]
     peer_application: Callable[[], PeerApplicationOwner]
@@ -626,6 +623,8 @@ class RuntimePipelineLauncher:
     http_extensions: HttpExtensionRegistry | None = None
     vrchat_scene_factory: Callable[[], VrchatSceneService] | None = None
     chatgpt_session: ChatGptAccessTokenPort | None = None
+    voice_settings: Callable[[], AppSettingsVNext | None] | None = None
+    peer_voice_allowed: Callable[[], bool] | None = None
     failed_resources: RuntimePipelineResourceOwner | None = field(
         init=False,
         default=None,
@@ -696,6 +695,8 @@ class RuntimePipelineLauncher:
                 resources=resources,
                 vrchat_scene=scene,
                 chatgpt_session=self.chatgpt_session,
+                voice_settings=self.voice_settings,
+                peer_voice_allowed=self.peer_voice_allowed,
             )
             if pipeline.prepare_self_provider:
                 snapshot = await pipeline.self_capture.prepare_provider(inputs.self_capture_session)
@@ -740,23 +741,8 @@ async def compose_runtime_pipeline(
         [object],
         LocalASRProviderRuntimeFactoryPort,
     ],
-    self_capture_factory: Callable[
-        [
-            SelfCaptureVadEventRuntime,
-            LocalASRProviderRuntimePort,
-            ProviderChannelResetPort,
-            VrcMicAudioGate,
-        ],
-        SelfCaptureSessionOwner,
-    ],
-    peer_capture_factory: Callable[
-        [
-            PeerCaptureVadEventRuntime,
-            LocalASRProviderRuntimePort,
-            ProviderChannelResetPort,
-        ],
-        PeerCaptureSessionOwner,
-    ],
+    self_capture_factory: Callable[..., SelfCaptureSessionOwner],
+    peer_capture_factory: Callable[..., PeerCaptureSessionOwner],
     vrc_mic_state: VrcMicState | None,
     vrc_mic_audio_gate: VrcMicAudioGate | None,
     receiver_active: bool,
@@ -766,6 +752,8 @@ async def compose_runtime_pipeline(
     resources: RuntimePipelineResourceOwner | None = None,
     vrchat_scene: VrchatSceneService | None = None,
     chatgpt_session: ChatGptAccessTokenPort | None = None,
+    voice_settings: Callable[[], AppSettingsVNext | None] | None = None,
+    peer_voice_allowed: Callable[[], bool] | None = None,
 ) -> RuntimePipelineComponents:
     owned_resources = resources is None
     await run_owned_thread_call(prepare_capture_runtime_dependencies)
@@ -791,6 +779,8 @@ async def compose_runtime_pipeline(
             resources=pipeline_resources,
             vrchat_scene=vrchat_scene,
             chatgpt_session=chatgpt_session,
+            voice_settings=voice_settings,
+            peer_voice_allowed=peer_voice_allowed,
         )
     except BaseException as exc:
         if not owned_resources:
@@ -816,23 +806,8 @@ async def _compose_runtime_pipeline(
     managed_delegate_ready: Callable[[], None],
     managed_gemma: ManagedGemmaTranslationOwner | None,
     local_asr_factory: Callable[[object], LocalASRProviderRuntimeFactoryPort],
-    self_capture_factory: Callable[
-        [
-            SelfCaptureVadEventRuntime,
-            LocalASRProviderRuntimePort,
-            ProviderChannelResetPort,
-            VrcMicAudioGate,
-        ],
-        SelfCaptureSessionOwner,
-    ],
-    peer_capture_factory: Callable[
-        [
-            PeerCaptureVadEventRuntime,
-            LocalASRProviderRuntimePort,
-            ProviderChannelResetPort,
-        ],
-        PeerCaptureSessionOwner,
-    ],
+    self_capture_factory: Callable[..., SelfCaptureSessionOwner],
+    peer_capture_factory: Callable[..., PeerCaptureSessionOwner],
     vrc_mic_state: VrcMicState | None,
     vrc_mic_audio_gate: VrcMicAudioGate | None,
     receiver_active: bool,
@@ -841,6 +816,8 @@ async def _compose_runtime_pipeline(
     resources: RuntimePipelineResourceOwner,
     vrchat_scene: VrchatSceneService | None,
     chatgpt_session: ChatGptAccessTokenPort | None = None,
+    voice_settings: Callable[[], AppSettingsVNext | None] | None,
+    peer_voice_allowed: Callable[[], bool] | None,
 ) -> RuntimePipelineComponents:
     _ = config_path
     if http_extensions is None and inputs.translation_model == TranslationModel.CUSTOM_HTTP.value:
@@ -893,7 +870,11 @@ async def _compose_runtime_pipeline(
         resources.pending_llm = llm
 
     prepare_self_provider = inputs.prepare_self_provider
-    if not prepare_self_provider and inputs.stt_provider != STTProviderName.LOCAL_QWEN_GPU.value:
+    if (
+        not prepare_self_provider
+        and inputs.stt_provider != STTProviderName.LOCAL_QWEN_GPU.value
+        and not inputs.translation_runtime.self_direct_voice
+    ):
         stt_failure_sink("STT backend not available")
 
     sender = VrchatOscUdpSender(
@@ -984,6 +965,9 @@ async def _compose_runtime_pipeline(
         config_snapshot=translation_runtime_configuration.snapshot,
     )
     resources.translation_turns = translation_turns
+    translation_output_projection.reserve_direct_voice_turn = (
+        translation_turns.reserve_direct_voice_turn
+    )
     await translation_turns.close_channel_ingress("self")
     await translation_turns.close_channel_ingress("peer")
     asr_factory = local_asr_factory(secrets)
@@ -1042,11 +1026,49 @@ async def _compose_runtime_pipeline(
     gate.set_receiver_active(receiver_active)
     gate.reset()
 
+    direct_voice = None
+    self_voice_kwargs = {}
+    peer_voice_kwargs = {}
+    if voice_settings is not None:
+
+        def voice_enabled(channel: ChannelId) -> bool:
+            if channel == "self":
+                return translation_runtime_configuration.snapshot().value.translation_enabled
+            return peer_voice_allowed is not None and peer_voice_allowed()
+
+        def voice_failure(channel: ChannelId, target: str, reason: str) -> None:
+            runtime_logging.emit_failure(
+                ErrorDiagnostics(
+                    component="provider.gemini_live_translate",
+                    operation="voice_translate",
+                    code=reason,
+                    category="auth" if reason == "credential_required" else "service_unavailable",
+                    visibility="basic",
+                    content_policy="metadata_only",
+                    status_code=None,
+                    retry_after_ms=None,
+                    fields={"channel": channel, "target_language": target},
+                )
+            )
+
+        voice = DirectVoiceRuntime(
+            settings=voice_settings,
+            enabled=voice_enabled,
+            secrets=secrets,
+            output=translation_output_projection,
+            on_failure=voice_failure,
+        )
+        direct_voice = voice
+        resources.direct_voice = voice
+        self_voice_kwargs = {"get_direct_voice": partial(voice.acquire, "self")}
+        peer_voice_kwargs = {"get_direct_voice": partial(voice.acquire, "peer")}
+
     self_capture = self_capture_factory(
         self_translation_channel,
         local_asr_runtime,
         self_translation_channel,
         gate,
+        **self_voice_kwargs,
     )
     resources.self_capture = self_capture
     callbacks.bind_self_capture(self_capture)
@@ -1054,6 +1076,7 @@ async def _compose_runtime_pipeline(
         peer_translation_channel,
         local_asr_runtime,
         peer_translation_channel,
+        **peer_voice_kwargs,
     )
     resources.peer_capture = peer_capture
     callbacks.bind_peer_capture(peer_capture)
@@ -1089,6 +1112,7 @@ async def _compose_runtime_pipeline(
         resource_owner=resources,
         start_callbacks=resources.start_callbacks,
         close_callbacks=resources.close_callbacks,
+        direct_voice=direct_voice,
     )
 
 

@@ -48,6 +48,7 @@ from puripuly_heart.app.ports.settings_view import (
     PeerVadHangoverIntent,
     PeerVadPreRollIntent,
     PeerVadSpeechThresholdIntent,
+    PeerVoiceRouteEdit,
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
     PhotoRouteSettingsIntent,
@@ -60,6 +61,7 @@ from puripuly_heart.app.ports.settings_view import (
     ScribeSpeakerDiarizationEdit,
     SelfSttProviderEdit,
     SelfVadSettingsIntent,
+    SelfVoiceRouteEdit,
     SonioxSpeakerDiarizationEdit,
     SttGpuDeviceEdit,
     SystemPromptEdit,
@@ -91,11 +93,14 @@ from puripuly_heart.config.provider_values import (
 )
 from puripuly_heart.config.settings_vnext.schema import PHOTO_ROUTES, AppSettingsVNext, PhotoIntent
 from puripuly_heart.config.translation_values import (
+    GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+    VOICE_TRANSLATION_ROUTES,
     TranslationConnection,
     TranslationModel,
     provider_llm_for_translation,
     supported_translation_connections,
 )
+from puripuly_heart.config.voice_routing import uses_direct_voice
 from puripuly_heart.core.diagnostics import (
     deserialize_diagnostics,
     diagnostic_operation,
@@ -298,6 +303,8 @@ PROVIDER_EDITS = {
     "translation.qwen.beijing.api_host": QwenBeijingApiHostEdit,
     "translation.qwen.singapore.api_host": QwenSingaporeApiHostEdit,
     "translation.http_extension_id": TranslationHttpExtensionEdit,
+    "translation.self_voice_route": SelfVoiceRouteEdit,
+    "translation.peer_voice_route": PeerVoiceRouteEdit,
     "local_llm.base_url": LocalLlmBaseUrlEdit,
     "local_llm.model": LocalLlmModelEdit,
     "local_llm.extra_body_json": LocalLlmExtraBodyEdit,
@@ -1045,6 +1052,7 @@ class ApplicationControlOwner:
         for channel, capture in captures.items():
             state = capture.snapshot if capture is not None else None
             provider = runtime_channels.get(channel)
+            direct = uses_direct_voice(canonical, channel)
             selected = (
                 (
                     canonical.intent.stt.provider
@@ -1054,9 +1062,13 @@ class ApplicationControlOwner:
                 if canonical is not None
                 else None
             )
+            voice = getattr(self.pipeline, "direct_voice", None) if direct else None
+            runtime_provider = provider.provider_id if provider is not None else None
+            if direct and state is not None and state.effective_active:
+                runtime_provider = state.provider_id
             channels[channel] = {
-                "selected_provider": selected,
-                "runtime_provider": provider.provider_id if provider is not None else None,
+                "selected_provider": GEMINI_LIVE_TRANSLATE_VOICE_ROUTE if direct else selected,
+                "runtime_provider": runtime_provider,
                 "capture_attached_provider": (
                     state.provider_id if state is not None and state.has_source else None
                 ),
@@ -1068,6 +1080,11 @@ class ApplicationControlOwner:
                 "capture": self._snapshot_json(state) if state is not None else None,
                 "provider": self._snapshot_json(provider) if provider is not None else None,
             }
+            if direct:
+                channels[channel]["credential_available"] = voice is not None and voice.ready()
+                channels[channel]["voice_channel_active"] = voice is not None and voice.active(
+                    channel
+                )
         return channels
 
     async def _settings_choice_catalog(self, base: dict, canonical: object | None) -> dict:
@@ -1230,6 +1247,8 @@ class ApplicationControlOwner:
             "stt.cloud_free_tier_providers": [item.value for item in CLOUD_FREE_TIER_STT_PROVIDERS],
             "stt.custom.realtime_profile": list(CUSTOM_STT_REALTIME_PROFILES),
             "translation.model": [item.value for item in TranslationModel],
+            "translation.self_voice_route": list(VOICE_TRANSLATION_ROUTES),
+            "translation.peer_voice_route": list(VOICE_TRANSLATION_ROUTES),
             "translation.connection": {
                 model.value: [
                     connection.value for connection in supported_translation_connections(model)
@@ -1620,6 +1639,7 @@ class ApplicationControlOwner:
         if name in {"capture.channels", "providers.status"}:
             return {**base, "channels": self._channels()}
         if name == "app.status":
+            text_runtime = getattr(self.pipeline, "llm_runtime", None)
             return {
                 **base,
                 "host_pid": os.getpid(),
@@ -1627,6 +1647,9 @@ class ApplicationControlOwner:
                 "audio_test": self.application.audio_test_snapshot(),
                 "translation_enabled": self.application.state().translation_enabled,
                 "translation_runtime_ready": self.application.state().translation_runtime_ready,
+                "text_translation_runtime_ready": (
+                    text_runtime.provider is not None if text_runtime is not None else None
+                ),
                 "overlay_target": self.application.state().overlay_target,
                 "stopping": self._stop_requested.is_set(),
                 "scene_observation": self.application.scene_observation(),
@@ -2684,6 +2707,13 @@ class ApplicationControlOwner:
                 transaction_data = (
                     {"transaction": consent_transaction} if consent_transaction is not None else {}
                 )
+                if enabled and channel == "peer" and state.get("credential_available") is False:
+                    return {
+                        "status": "action_required",
+                        "action": "set_gemini_api_key",
+                        "channel": state,
+                        **transaction_data,
+                    }
                 if not enabled:
                     if not state["desired_active"] and not state["effective_active"]:
                         return {"status": "applied", "channel": state, **transaction_data}
@@ -2726,6 +2756,14 @@ class ApplicationControlOwner:
             )
             if matched:
                 return {"status": "applied", "translation_enabled": state.translation_enabled}
+            if enabled and uses_direct_voice(app.compatibility_settings(), "self"):
+                if state.translation_runtime_ready is False:
+                    return {"status": "action_required", "action": "set_gemini_api_key"}
+                return {
+                    "status": "degraded",
+                    "translation_enabled": state.translation_enabled,
+                    "runtime_ready": state.translation_runtime_ready,
+                }
             if enabled and app.dashboard_managed_auth_prompt_kind() not in ("none", ""):
                 return {
                     "status": "action_required",
@@ -3246,7 +3284,11 @@ class ApplicationControlOwner:
                 and translation.openrouter_selected_source == "byok"
             )
         )
-        stopped = active_route and app.state().translation_enabled
+        stopped = (
+            active_route
+            and not uses_direct_voice(current, "self")
+            and app.state().translation_enabled
+        )
         if stopped:
             await app.set_translation_enabled(False)
             if app.state().translation_enabled:
@@ -3952,6 +3994,8 @@ def _validate_settings_field(
         valid = bool(value) and len(value) == len(set(value)) and set(value) <= allowed
     elif name == "stt.custom.realtime_profile":
         valid = value in CUSTOM_STT_REALTIME_PROFILES
+    elif name in {"translation.self_voice_route", "translation.peer_voice_route"}:
+        valid = value in VOICE_TRANSLATION_ROUTES
     elif name == "translation.model":
         valid = value in {item.value for item in TranslationModel}
     elif name == "translation.connection":

@@ -89,6 +89,7 @@ class OverlayLogicalTurnEntry:
     caption_revision: int = 0
     source_closed: bool = False
     caption_staged: bool = False
+    direct_voice: bool = False
     peer_caption_revision: int = -1
     peer_caption_final: bool = False
     peer_source_only: bool = False
@@ -383,7 +384,11 @@ class OverlayPresentationState:
     def peer_fragment_plan(
         self, event: object, *, translation_enabled: bool = True
     ) -> PeerFragmentPlan | None:
-        if not isinstance(event, TranslationStreamUpdate) or event.channel != "peer":
+        if (
+            not isinstance(event, TranslationStreamUpdate)
+            or event.channel != "peer"
+            or event.direct_voice_is_current is not None
+        ):
             return None
         source_only = (
             isinstance(event, TranslationFinal)
@@ -754,6 +759,7 @@ class OverlayPresentationState:
             return OverlayReductionResult(entry is not None)
         if entry is None:
             entry = self.entry_for(event.channel, event.utterance_id)
+        entry.direct_voice = event.direct_voice_is_current is not None
         previous_translation = self._rendered_self_translation_text(entry)
         previous_payload = (
             entry.original_text,
@@ -787,13 +793,6 @@ class OverlayPresentationState:
             if event.caption_source_closed:
                 entry.last_meaningful_visible_at = now
         entry.source_closed = bool(event.caption_source_closed)
-        self._refresh_entry_visibility_and_expiration(
-            key,
-            entry,
-            now=now,
-            publishable_seq=event.seq,
-            next_appearance_seq=next_appearance_seq,
-        )
         entry.translation_text = event.secondary_text
         entry.translation_language = _line_language(event.target_language, event.secondary_text)
         entry.translation_update_id = event.update_id
@@ -803,6 +802,13 @@ class OverlayPresentationState:
         entry.translation_source_text_len = event.source_text_len
         entry.translation_logical_turn_key = event.logical_turn_key
         entry.translation_seq = event.seq if event.secondary_text.strip() else None
+        self._refresh_entry_visibility_and_expiration(
+            key,
+            entry,
+            now=now,
+            publishable_seq=event.seq,
+            next_appearance_seq=next_appearance_seq,
+        )
         staged = not event.secondary_text.strip() and self._self_caption_would_displace_translation(
             key,
             entry,
@@ -1404,6 +1410,7 @@ class OverlayPresentationState:
             entry.last_updated_seq = event.seq
             return OverlayReductionResult(True)
         event_source_language = _content_language_or_none(event.source_language)
+        direct_voice = event.direct_voice_is_current is not None
         event_target_language = _content_language_or_none(event.target_language)
         if event.peer_caption_revision < entry.peer_caption_revision or (
             event.peer_caption_revision == entry.peer_caption_revision
@@ -1439,6 +1446,7 @@ class OverlayPresentationState:
             and event.speaker_assignment.attribution.source in {"soniox", "elevenlabs_scribe"}
         )
         self._remember_entry_input_seq(entry, event_seq=event.seq)
+        entry.direct_voice = direct_voice
         if event.source_text.strip():
             entry.original_text = event.source_text
             entry.original_language = event_source_language
@@ -1462,7 +1470,7 @@ class OverlayPresentationState:
         if revision is not None:
             entry.peer_lineage = revision.lineage
             revision.lineage.admitted_members.add(entry.utterance_id)
-        entry.peer_source_only = source_only
+        entry.peer_source_only = source_only and not direct_voice
         if event.text.strip() or source_only:
             if native_caption:
                 assignment = event.speaker_assignment if event.is_final else None
@@ -1509,7 +1517,20 @@ class OverlayPresentationState:
             entry.translation_observed_visible_since = now
         entry.last_updated_seq = event.seq
         entry.caption_staged = False
-        if event.text.strip() or source_only:
+        if direct_voice:
+            if event.is_final:
+                entry.closed_at = now
+                entry.closed_seq = event.seq
+            self._refresh_entry_visibility_and_expiration(
+                key,
+                entry,
+                now=now,
+                publishable_seq=event.seq,
+                next_appearance_seq=next_appearance_seq,
+                show_peer_original=show_peer_original,
+                translation_enabled=translation_enabled,
+            )
+        elif event.text.strip() or source_only:
             self.reconcile_peer_fragments(
                 entry,
                 now=now,
@@ -1658,7 +1679,16 @@ class OverlayPresentationState:
     ) -> OverlayVisibleBlockSelection:
         active_self_key = (
             live_self_entry[0]
-            if live_self_entry is not None and live_self_entry[1].live_text
+            if live_self_entry is not None
+            and (
+                live_self_entry[1].live_text
+                or (
+                    show_translation
+                    and isinstance(live_self_entry[1], OverlayLogicalTurnEntry)
+                    and live_self_entry[1].direct_voice
+                    and live_self_entry[1].live_secondary_text
+                )
+            )
             else None
         )
         active_self_present = active_self_key is not None
@@ -1741,7 +1771,9 @@ class OverlayPresentationState:
                 or (entry.peer_source_only and entry.original_text.strip())
                 or (show_peer_original and (entry.live_text.strip() or entry.original_text.strip()))
             )
-        return bool(entry.original_text.strip())
+        return bool(
+            entry.original_text.strip() or (entry.direct_voice and entry.translation_text.strip())
+        )
 
     def entry_is_selectable(
         self,
@@ -1835,6 +1867,7 @@ class OverlayPresentationState:
     ) -> tuple[float | None, float | None, float | None]:
         if (
             entry.channel == "self"
+            and not (isinstance(entry, OverlayLogicalTurnEntry) and entry.direct_voice)
             and entry.caption_revision > 0
             and not entry.source_closed
             and self.live_self_turn_key == ("self", entry.utterance_id)
@@ -2214,6 +2247,22 @@ class OverlayPresentationState:
                 id=entry.block_id,
                 occupant_key=entry.occupant_key,
                 appearance_seq=entry.appearance_seq,
+            )
+        if entry.channel == "self" and entry.direct_voice and not entry.original_text.strip():
+            if not show_translation or not entry.translation_text.strip():
+                return None
+            return OverlayPresentationBlock(
+                id=entry.block_id,
+                occupant_key=entry.occupant_key,
+                appearance_seq=self._block_appearance_seq(entry),
+                channel="self",
+                block_variant="active_self" if prefer_live_self else "finalized",
+                primary_text=entry.translation_text,
+                secondary_text="",
+                secondary_enabled=False,
+                primary_language=entry.translation_language,
+                secondary_language=None,
+                update_id=entry.translation_update_id,
             )
         if prefer_live_self and entry.channel == "self":
             primary_text = entry.live_text.strip()

@@ -11,9 +11,11 @@ from puripuly_heart.composition.application_runtime import compose_application_r
 from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.settings_vnext.facade import load_vnext_settings, save_vnext_settings
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.ui.components.settings.settings_modal import SettingsModal
 from puripuly_heart.ui.i18n import t
 from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
 from puripuly_heart.ui.views.settings import SettingsView
+from tests.helpers.flet_page import attach_dummy_page
 
 
 def _diarization_values(settings: AppSettingsVNext) -> dict[str, bool]:
@@ -224,3 +226,67 @@ async def test_custom_realtime_gui_profile_draft_is_committed_with_endpoint_and_
         model="gpt-live-transcribe",
         realtime_profile="official",
     )
+
+
+async def test_voice_route_pickers_apply_independently_of_stt_and_text_translation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(SettingsView, "_load_secrets", lambda self, *_: None)
+    monkeypatch.setattr(SettingsView, "update", lambda self: None)
+    view = SettingsView()
+    attach_dummy_page(monkeypatch, view)
+    presentation = FletUiPresentationAdapter(
+        SimpleNamespace(debug_ui_preview=False, view_settings=view)
+    )
+    path = tmp_path / "settings.json"
+    app = compose_application_runtime(presentation=presentation, config_path=path)
+    initial = AppSettingsVNext()
+    assert save_vnext_settings(path, initial).ok
+    app._settings.settings.canonical = initial
+    provider, general, prompt, overlay = settings_view_surface_snapshots(initial)
+    presentation.render_settings(
+        provider=provider, general=general, prompt=prompt, overlay=overlay, config_path=path
+    )
+    assert not view._gemini_key.visible
+    opened = []
+    monkeypatch.setattr(
+        SettingsModal, "open", lambda modal, current: opened.append((modal, current))
+    )
+
+    direct = "gemini-4-live-translate"
+    legacy = "asr_llm"
+    for control in (view._self_voice_text, view._peer_voice_text):
+        control.on_click(None)
+        modal, current = opened.pop()
+        assert current == legacy
+        option = next(option for option in modal._options if option.value == direct)
+        modal._on_select(option.value)
+    assert view._gemini_key.visible
+    assert load_vnext_settings(path).settings == initial
+
+    intent = view.build_provider_apply_settings()
+    assert intent is not None
+    assert (await app.apply_settings_change(intent)).saved
+    view.acknowledge_provider_apply_settings(intent)
+    first_saved = load_vnext_settings(path).settings
+    assert first_saved is not None
+    assert first_saved.intent.translation.self_voice_route == direct
+    assert first_saved.intent.translation.peer_voice_route == direct
+
+    view._self_voice_text.on_click(None)
+    modal, current = opened.pop()
+    assert current == direct
+    modal._on_select(legacy)
+    assert view._gemini_key.visible
+    revert_self = view.build_provider_apply_settings()
+    assert revert_self is not None
+    assert (await app.apply_settings_change(revert_self)).saved
+
+    saved = load_vnext_settings(path).settings
+    assert saved is not None
+    assert saved.intent.translation.self_voice_route == legacy
+    assert saved.intent.translation.peer_voice_route == direct
+    assert saved.intent.translation.model == initial.intent.translation.model
+    assert saved.intent.translation.connection == initial.intent.translation.connection
+    assert saved.intent.stt == initial.intent.stt
+    assert saved.intent.peer_stt == initial.intent.peer_stt

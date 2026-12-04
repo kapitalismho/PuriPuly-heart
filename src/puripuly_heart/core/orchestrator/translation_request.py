@@ -428,8 +428,16 @@ class TranslationRequestOwner:
     ) -> bool:
         configuration = configuration or self.config_snapshot().value
         if channel == "peer":
-            return configuration.translation_enabled and configuration.peer_translation_enabled
+            return (
+                configuration.translation_enabled or configuration.self_direct_voice
+            ) and configuration.peer_translation_enabled
         return configuration.translation_enabled
+
+    def _text_enabled_for(self, request: TranslationProcessRequest) -> bool:
+        configuration = request.config_snapshot.value
+        return (
+            request.turn_kind == "manual" and configuration.self_direct_voice
+        ) or self.translation_enabled_for(request.channel, configuration)
 
     def get_valid_context(self) -> list[ContextEntry]:
         configuration = self.config_snapshot().value
@@ -660,11 +668,7 @@ class TranslationRequestOwner:
     ) -> Mapping[UUID, PreparedTranslationRequest]:
         prepared_requests: list[tuple[TranslationProcessRequest, PreparedTranslationRequest]] = []
         for request in requests:
-            configuration = request.config_snapshot.value
-            if not self.provider_available or not self.translation_enabled_for(
-                request.channel,
-                configuration,
-            ):
+            if not self.provider_available or not self._text_enabled_for(request):
                 continue
             try:
                 prepared = self.prepare(
@@ -814,10 +818,7 @@ class TranslationRequestOwner:
         configuration = request.config_snapshot.value
         prepared_context_texts = None if prepared is None else prepared.context_texts
         provider_request = self._capture_provider_request()
-        if provider_request is None or not self.translation_enabled_for(
-            request.channel,
-            configuration,
-        ):
+        if provider_request is None or not self._text_enabled_for(request):
             return self._result(
                 request,
                 "source_only",

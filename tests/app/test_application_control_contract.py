@@ -668,6 +668,68 @@ async def test_cli_photo_settings_apply_and_survive_restart(tmp_path, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_cli_voice_route_choices_reject_unknown_tokens_and_reload_independently(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(path)
+    pre_feature = json.loads(path.read_text(encoding="utf-8"))
+    pre_feature["intent"]["photo"]["enabled"] = False
+    for channel in ("self", "peer"):
+        pre_feature["intent"]["translation"].pop(f"{channel}_voice_route")
+    path.write_text(json.dumps(pre_feature), encoding="utf-8")
+
+    direct = "gemini-4-live-translate"
+    legacy = "asr_llm"
+    self_field = "translation.self_voice_route"
+    peer_field = "translation.peer_voice_route"
+    for instance, expected_self, expected_peer, changes in (
+        ("pre-feature", legacy, legacy, {self_field: direct}),
+        ("self-direct", direct, legacy, {self_field: legacy, peer_field: direct}),
+        ("peer-direct", legacy, direct, None),
+    ):
+        app = compose_headless_application(path)
+        try:
+            await app.start()
+            control = app.control()
+            control.bind_instance(instance)
+            catalog = await control.query("settings.choices", {})
+            for field in (self_field, peer_field):
+                assert set(catalog["choices"][field]) == {legacy, direct}
+                assert catalog["field_schemas"][field]["type"] == "string"
+            assert direct not in catalog["choices"]["translation.model"]
+            assert direct not in catalog["choices"]["stt.provider"]
+            before = await control.query("settings.current", {})
+            translation = before["settings"]["intent"]["translation"]
+            assert translation["self_voice_route"] == expected_self
+            assert translation["peer_voice_route"] == expected_peer
+            if changes is None:
+                continue
+            invalid = await control.submit(
+                "settings.apply",
+                {"changes": {**changes, peer_field: "gemini"}},
+                request_id="invalid-voice-route",
+            )
+            assert (await control.wait(invalid["operation_id"], timeout=5))["status"] == "rejected"
+            after_rejection = await control.query("settings.current", {})
+            assert after_rejection["revision"] == before["revision"]
+            admitted = await control.submit(
+                "settings.apply", {"changes": changes}, request_id="valid-voice-route"
+            )
+            result = await control.wait(admitted["operation_id"], timeout=5)
+            assert result["status"] in {"applied", "degraded"}, result
+            after = (await control.query("settings.current", {}))["settings"]["intent"]
+            expected = deepcopy(before["settings"]["intent"])
+            expected["translation"].update(
+                {field.removeprefix("translation."): value for field, value in changes.items()}
+            )
+            assert after == expected
+        finally:
+            await app.stop()
+
+
+@pytest.mark.asyncio
 async def test_cli_vr_compatibility_is_boolean_persistent_and_does_not_enable_overlay(
     tmp_path, monkeypatch
 ) -> None:

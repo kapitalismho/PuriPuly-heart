@@ -48,6 +48,7 @@ from puripuly_heart.app.ports.settings_view import (
     PeerVadHangoverIntent,
     PeerVadPreRollIntent,
     PeerVadSpeechThresholdIntent,
+    PeerVoiceRouteEdit,
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
     PhotoRouteSettingsIntent,
@@ -62,6 +63,7 @@ from puripuly_heart.app.ports.settings_view import (
     ScribeSpeakerDiarizationEdit,
     SelfSttProviderEdit,
     SelfVadSettingsIntent,
+    SelfVoiceRouteEdit,
     SonioxSpeakerDiarizationEdit,
     SttGpuDeviceEdit,
     SystemPromptEdit,
@@ -244,6 +246,8 @@ def settings_view_surface_snapshots(
     provider = ProviderSettingsSnapshot(
         stt_provider=STTProviderName(intent.stt.provider),
         peer_stt_provider=STTProviderName(intent.peer_stt.provider),
+        self_voice_route=translation.self_voice_route,
+        peer_voice_route=translation.peer_voice_route,
         cloud_free_tier_providers=normalize_cloud_free_tier_providers(
             intent.stt.cloud_free_tier_providers
         ),
@@ -759,6 +763,16 @@ def materialize_provider_apply_intent(
                     updated.intent.peer_stt,
                     provider=str(getattr(edit.provider, "value", edit.provider)),
                 ),
+            )
+        elif isinstance(edit, SelfVoiceRouteEdit):
+            updated = _with_intent(
+                updated,
+                translation=replace(updated.intent.translation, self_voice_route=edit.route),
+            )
+        elif isinstance(edit, PeerVoiceRouteEdit):
+            updated = _with_intent(
+                updated,
+                translation=replace(updated.intent.translation, peer_voice_route=edit.route),
             )
         elif isinstance(edit, SttGpuDeviceEdit):
             updated = _with_intent(

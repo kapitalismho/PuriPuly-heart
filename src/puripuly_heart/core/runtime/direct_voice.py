@@ -1,0 +1,388 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections import deque
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Literal, Protocol
+from uuid import UUID, uuid4
+
+from puripuly_heart.core.owned_thread import wait_for_owned_future
+
+DirectVoiceChannelName = Literal["self", "peer"]
+DirectVoiceFailureReason = Literal[
+    "startup_failed",
+    "audio_backpressure",
+    "transport_failed",
+    "translation_stalled",
+    "cleanup_failed",
+]
+
+_START_TIMEOUT_S = 6.0
+_WRITE_TIMEOUT_S = 2.0
+_SETTLE_MIN_S = 4.25
+_SETTLE_MAX_S = 8.0
+_TEXT_QUIET_S = 0.9
+_TRANSLATION_STALL_S = 5.0
+_MAX_CAPTION_CHARS = 400
+_QUEUE_BYTES = 64_000
+_QUEUE_FRAMES = 128
+_TAIL_FRAME_S = 0.1
+_TAIL_FRAMES = 30
+_SILENCE = bytes(3_200)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class DirectVoiceSnapshot:
+    channel: DirectVoiceChannelName
+    utterance_id: UUID
+    source_language: str
+    target_languages: tuple[str, ...]
+    source_text: str
+    translations: tuple[str, ...]
+    revision: int
+    final: bool
+
+
+class DirectVoiceSession(Protocol):
+    async def send_audio(self, pcm: bytes) -> None: ...
+
+    async def close(self) -> None: ...
+
+
+class OpenDirectVoiceSession(Protocol):
+    def __call__(
+        self,
+        *,
+        source_language: str,
+        target_language: str,
+        on_source: Callable[[str, str | None], None],
+        on_translation: Callable[[str], None],
+        on_error: Callable[[], None],
+    ) -> Awaitable[DirectVoiceSession]: ...
+
+
+def _language_family(code: str) -> str:
+    base = code.lower().partition("-")[0]
+    return "no" if base == "nb" else base
+
+
+@dataclass(slots=True)
+class _Target:
+    index: int
+    language: str
+    queue: deque[tuple[bytes, bool]] = field(default_factory=deque)
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task[None] | None = None
+    queued_bytes: int = 0
+    tail_frames: int = 0
+    active: bool = True
+    ready: bool = False
+    has_speech: bool = False
+    sent_speech_at: float | None = None
+    has_translation: bool = False
+    has_input: bool = False
+    same_language: bool = False
+    other_language: bool = False
+
+    def reset_evidence(self) -> None:
+        self.has_speech = False
+        self.sent_speech_at = None
+        self.has_translation = self.has_input = self.same_language = self.other_language = False
+
+
+class DirectVoiceChannel:
+    def __init__(
+        self,
+        *,
+        channel: DirectVoiceChannelName,
+        source_language: str,
+        target_languages: tuple[str, ...],
+        open_session: OpenDirectVoiceSession,
+        publish: Callable[[DirectVoiceSnapshot], Awaitable[None]],
+        on_failure: Callable[[str, DirectVoiceFailureReason], None],
+    ) -> None:
+        self._channel = channel
+        self._source_language = source_language
+        self._target_languages = target_languages
+        self._open_session = open_session
+        self._publish = publish
+        self._on_failure = on_failure
+        self._targets: list[_Target | None] = [None] * len(target_languages)
+        self._failed_burst = [-1] * len(target_languages)
+        self._speech_burst = 0
+        self._speaking = False
+        self._gated = False
+        self._closed = False
+        self._last_speech_at: float | None = None
+        self._last_text_at: float | None = None
+        self._settle_handle: asyncio.TimerHandle | None = None
+        self._utterance_id: UUID | None = None
+        self._revision = 0
+        self._text = [""] * (1 + len(target_languages))
+        self._finals: deque[DirectVoiceSnapshot] = deque()
+        self._preview: DirectVoiceSnapshot | None = None
+        self._publish_task: asyncio.Task[None] | None = None
+
+    @property
+    def active(self) -> bool:
+        return not self._closed
+
+    def feed(self, pcm: bytes, *, speech: bool) -> None:
+        if self._closed or not pcm:
+            return
+        loop = asyncio.get_running_loop()
+        reopening, self._gated = self._gated, False
+        if speech:
+            if not self._speaking:
+                self._speech_burst += 1
+            self._last_speech_at = loop.time()
+            if self._settle_handle is None:
+                self._settle_handle = loop.call_later(_SETTLE_MIN_S, self._settle)
+        self._speaking = speech
+        packet = (pcm, speech)
+        for index, lane in enumerate(self._targets):
+            if lane is None:
+                if not speech or self._failed_burst[index] == self._speech_burst:
+                    continue
+                lane = _Target(index, self._target_languages[index])
+                self._targets[index] = lane
+                lane.task = asyncio.create_task(self._run_lane(lane))
+                lane.task.add_done_callback(lambda _task, lane=lane: self._release_lane(lane))
+            if not lane.active:
+                continue
+            if reopening:
+                lane.tail_frames = 0
+            if len(lane.queue) >= _QUEUE_FRAMES or lane.queued_bytes + len(pcm) > _QUEUE_BYTES:
+                self._fail(lane, "audio_backpressure")
+                continue
+            lane.has_speech |= speech
+            lane.queue.append(packet)
+            lane.queued_bytes += len(pcm)
+            lane.wake.set()
+
+    def gate_closed(self) -> None:
+        if self._closed or self._gated:
+            return
+        self._gated = True
+        self._speaking = False
+        for lane in self._targets:
+            if lane is not None and lane.active and lane.has_speech:
+                lane.tail_frames = _TAIL_FRAMES
+                lane.wake.set()
+
+    def _accepts(self, lane: _Target) -> bool:
+        return self.active and lane.active and lane.has_speech
+
+    def _on_source(self, lane: _Target, text: str, language: str | None) -> None:
+        if not self._accepts(lane):
+            return
+        if text.strip():
+            lane.has_input = True
+        if language and language.lower() not in {"auto", "und"}:
+            same = _language_family(language) == _language_family(lane.language)
+            lane.same_language |= same
+            lane.other_language |= not same
+        if lane.index == 0:
+            self._append_text(0, text)
+
+    def _on_translation(self, lane: _Target, text: str) -> None:
+        if self._accepts(lane):
+            if text.strip():
+                lane.has_translation = True
+            self._append_text(1 + lane.index, text)
+
+    def _source_only(self, lane: _Target) -> bool:
+        if lane.other_language:
+            return False
+        return lane.has_input and (
+            lane.same_language
+            or _language_family(self._source_language) == _language_family(lane.language)
+        )
+
+    def _release_lane(self, lane: _Target) -> None:
+        lane.active = False
+        self._targets[lane.index] = None
+
+    def _fail(self, lane: _Target, reason: DirectVoiceFailureReason) -> None:
+        if self._closed or not lane.active:
+            return
+        self._revoke(lane)
+        self._failed_burst[lane.index] = self._speech_burst
+        self._on_failure(lane.language, reason)
+
+    @staticmethod
+    def _revoke(lane: _Target) -> None:
+        lane.active = False
+        lane.queue.clear()
+        lane.queued_bytes = 0
+        if lane.task is not None and lane.task is not asyncio.current_task():
+            lane.task.cancel()
+
+    async def _run_lane(self, lane: _Target) -> None:
+        session: DirectVoiceSession | None = None
+        try:
+            async with asyncio.timeout(_START_TIMEOUT_S):
+                session = await self._open_session(
+                    source_language=self._source_language,
+                    target_language=lane.language,
+                    on_source=lambda text, language: self._on_source(lane, text, language),
+                    on_translation=lambda text: self._on_translation(lane, text),
+                    on_error=lambda: self._fail(lane, "transport_failed"),
+                )
+            lane.ready = True
+            while lane.active:
+                if lane.queue:
+                    pcm, speech = lane.queue.popleft()
+                    lane.queued_bytes -= len(pcm)
+                else:
+                    lane.wake.clear()
+                    if not lane.tail_frames:
+                        await lane.wake.wait()
+                        continue
+                    try:
+                        async with asyncio.timeout(_TAIL_FRAME_S):
+                            await lane.wake.wait()
+                        continue
+                    except TimeoutError:
+                        if lane.wake.is_set() or not lane.tail_frames:
+                            continue
+                        lane.tail_frames -= 1
+                        pcm, speech = _SILENCE, False
+                async with asyncio.timeout(_WRITE_TIMEOUT_S):
+                    await session.send_audio(pcm)
+                if speech and lane.has_speech:
+                    lane.sent_speech_at = asyncio.get_running_loop().time()
+        except Exception:
+            self._fail(lane, "transport_failed" if lane.ready else "startup_failed")
+        finally:
+            try:
+                if session is not None:
+                    await session.close()
+            except Exception:
+                if self.active:
+                    self._on_failure(lane.language, "cleanup_failed")
+                else:
+                    logger.warning("Direct voice session cleanup failed during retirement")
+
+    def _settle(self) -> None:
+        self._settle_handle = None
+        if self._last_speech_at is None:
+            return
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        speech_end = self._last_speech_at
+        limit = speech_end + _SETTLE_MAX_S
+        due = max(speech_end + _SETTLE_MIN_S, (self._last_text_at or 0.0) + _TEXT_QUIET_S)
+        for lane in self._targets:
+            if lane is None or not lane.active or not lane.has_speech:
+                continue
+            if not lane.ready or lane.sent_speech_at is None:
+                due = max(due, limit)
+                if now >= limit:
+                    self._fail(lane, "transport_failed" if lane.ready else "startup_failed")
+            elif not lane.has_translation and not self._source_only(lane):
+                stall = min(limit, max(speech_end, lane.sent_speech_at) + _TRANSLATION_STALL_S)
+                if now >= stall:
+                    self._fail(lane, "translation_stalled")
+                else:
+                    due = max(due, stall)
+        due = min(due, limit)
+        if now < due:
+            self._settle_handle = loop.call_at(due, self._settle)
+            return
+        self._last_speech_at = self._last_text_at = None
+        self._speaking = False
+        for lane in self._targets:
+            if lane is not None:
+                lane.reset_evidence()
+        self._finish_utterance()
+
+    def _append_text(self, index: int, text: str) -> None:
+        while text:
+            current = self._text[index]
+            if not current:
+                text = text.lstrip()
+                if not text:
+                    return
+            remaining = _MAX_CAPTION_CHARS - len(current)
+            part, text = text[:remaining], text[remaining:]
+            self._text[index] += part
+            if part.strip():
+                self._last_text_at = asyncio.get_running_loop().time()
+                if self._utterance_id is None:
+                    self._utterance_id = uuid4()
+                self._queue_snapshot(final=False)
+            if not text:
+                return
+            self._finish_utterance()
+
+    def _finish_utterance(self) -> None:
+        if self._utterance_id is not None:
+            self._queue_snapshot(final=True)
+            self._utterance_id = None
+            self._revision = 0
+            self._text = [""] * len(self._text)
+
+    def _queue_snapshot(self, *, final: bool) -> None:
+        assert self._utterance_id is not None
+        self._revision += 1
+        snapshot = DirectVoiceSnapshot(
+            self._channel,
+            self._utterance_id,
+            self._source_language,
+            self._target_languages,
+            self._text[0].strip(),
+            tuple(text.strip() for text in self._text[1:]),
+            self._revision,
+            final,
+        )
+        if final:
+            self._finals.append(snapshot)
+            self._preview = None
+        else:
+            self._preview = snapshot
+        if self._publish_task is None:
+            self._publish_task = asyncio.create_task(self._publish_snapshots())
+
+    async def _publish_snapshots(self) -> None:
+        try:
+            while self.active:
+                if self._finals:
+                    snapshot = self._finals.popleft()
+                elif self._preview is not None:
+                    snapshot, self._preview = self._preview, None
+                else:
+                    return
+                try:
+                    await self._publish(snapshot)
+                except Exception:
+                    logger.warning("Direct voice caption could not be published")
+        finally:
+            self._publish_task = None
+
+    def retire(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._settle_handle is not None:
+            self._settle_handle.cancel()
+            self._settle_handle = None
+        for lane in self._targets:
+            if lane is not None and lane.active:
+                self._revoke(lane)
+        self._finals.clear()
+        self._preview = None
+        if self._publish_task is not None and self._publish_task is not asyncio.current_task():
+            self._publish_task.cancel()
+
+    async def close(self) -> None:
+        tasks = [lane.task for lane in self._targets if lane is not None and lane.task is not None]
+        if self._publish_task is not None and self._publish_task is not asyncio.current_task():
+            tasks.append(self._publish_task)
+        self.retire()
+        if tasks:
+            await wait_for_owned_future(asyncio.gather(*tasks, return_exceptions=True))

@@ -16,7 +16,11 @@ from puripuly_heart.config.provider_values import (
     QwenRegion,
     STTProviderName,
 )
-from puripuly_heart.config.translation_values import TranslationConnection, TranslationModel
+from puripuly_heart.config.translation_values import (
+    ASR_LLM_VOICE_ROUTE,
+    TranslationConnection,
+    TranslationModel,
+)
 from puripuly_heart.core.messages import TransactionResult
 
 
@@ -124,6 +128,8 @@ class ProviderSettingsSnapshot:
     verified: ProviderVerificationSnapshot
     qwen_api_host_beijing: str = ""
     qwen_api_host_singapore: str = ""
+    self_voice_route: str = ASR_LLM_VOICE_ROUTE
+    peer_voice_route: str = ASR_LLM_VOICE_ROUTE
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,6 +395,16 @@ class PeerSttProviderEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class SelfVoiceRouteEdit:
+    route: str
+
+
+@dataclass(frozen=True, slots=True)
+class PeerVoiceRouteEdit:
+    route: str
+
+
+@dataclass(frozen=True, slots=True)
 class SttGpuDeviceEdit:
     device_id: str
 
@@ -470,6 +486,8 @@ ProviderSettingsEdit: TypeAlias = (
     | SonioxSpeakerDiarizationEdit
     | ScribeSpeakerDiarizationEdit
     | PeerSttProviderEdit
+    | SelfVoiceRouteEdit
+    | PeerVoiceRouteEdit
     | SttGpuDeviceEdit
     | LlmGpuDeviceEdit
     | TranslationSelectionEdit
@@ -550,6 +568,7 @@ __all__ = [
     "PeerVadHangoverIntent",
     "PeerVadPreRollIntent",
     "PeerVadSpeechThresholdIntent",
+    "PeerVoiceRouteEdit",
     "PhotoDeleteTranslatedSettingsIntent",
     "PhotoEnabledSettingsIntent",
     "PhotoRouteSettingsIntent",
@@ -565,6 +584,7 @@ __all__ = [
     "QwenSingaporeApiHostEdit",
     "SelfSttProviderEdit",
     "SelfVadSettingsIntent",
+    "SelfVoiceRouteEdit",
     "SettingsApplyOutcome",
     "SttGpuDeviceEdit",
     "SystemPromptEdit",

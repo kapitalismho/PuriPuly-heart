@@ -691,6 +691,8 @@ class OverlayPresenter(OverlaySink):
         peer_fragments: PeerFragmentPlan | None = None,
         replaces_expired_preview: bool = False,
     ) -> str | None:
+        if event.direct_voice_is_current is not None and not event.direct_voice_is_current():
+            return "publication_revoked"
         registration = self._peer_registration_context.get(event.event_id)
         if registration is not None and (
             registration.generation <= self._retired_peer_generation
@@ -807,6 +809,8 @@ class OverlayPresenter(OverlaySink):
         now = self.clock.now()
         for entry in entries:
             key = ("peer", entry.utterance_id)
+            if entry.direct_voice:
+                continue
             previous = self._acceptance.entry_payload_bytes(entry)
             fragments = self._presentation_state.peer_view_plan(
                 entry,
@@ -1013,7 +1017,9 @@ class OverlayPresenter(OverlaySink):
         if changed:
             key = self._entry_key(event.channel, event.utterance_id)
             entry = self._entries.get(key)
-            if entry is not None and (entry.closed_seq is not None or entry.retained_hidden):
+            if entry is not None and (
+                entry.closed_seq is not None or entry.retained_hidden or entry.direct_voice
+            ):
                 self._schedule_expiration(key, entry)
         return changed
 

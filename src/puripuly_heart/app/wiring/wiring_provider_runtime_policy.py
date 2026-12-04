@@ -16,6 +16,7 @@ from puripuly_heart.config.translation_values import (
     MANAGED_GEMMA_MODELS,
     provider_llm_for_translation,
 )
+from puripuly_heart.config.voice_routing import uses_direct_voice
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry
 from puripuly_heart.core.openrouter_routing import OpenRouterProviderRouting
 
@@ -115,10 +116,13 @@ def provider_runtime_requires_gpu_restart(
 ) -> bool:
     gpu = STTProviderName.LOCAL_QWEN_GPU.value
     return current_settings.intent.stt.gpu_device_id != next_settings.intent.stt.gpu_device_id and (
-        current_settings.intent.stt.provider == gpu
-        or current_settings.intent.peer_stt.provider == gpu
-        or next_settings.intent.stt.provider == gpu
-        or next_settings.intent.peer_stt.provider == gpu
+        any(
+            (not uses_direct_voice(settings, "self") and settings.intent.stt.provider == gpu)
+            or (
+                not uses_direct_voice(settings, "peer") and settings.intent.peer_stt.provider == gpu
+            )
+            for settings in (current_settings, next_settings)
+        )
     )
 
 

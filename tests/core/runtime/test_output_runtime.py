@@ -1082,9 +1082,9 @@ async def test_output_runtime_close_settles_blocked_self_caption_and_waiting_pat
         turn_order=0,
     )
 
-    await asyncio.wait_for(owner.submit_self_overlay_event(original), timeout=1.0)
+    await asyncio.wait_for(owner.submit_caption_overlay_event(original), timeout=1.0)
     await asyncio.wait_for(overlay.started.wait(), timeout=1.0)
-    await asyncio.wait_for(owner.submit_self_overlay_event(patch), timeout=1.0)
+    await asyncio.wait_for(owner.submit_caption_overlay_event(patch), timeout=1.0)
     assert owner.overlay_admission_snapshot()["active"] == 1
     assert owner.overlay_admission_snapshot()["unsent"] == 1
     chatbox_result = await owner.publish_chatbox(
@@ -1340,9 +1340,9 @@ async def test_output_runtime_replacement_settles_waiting_self_patch_without_rev
             "chatbox": frozenset({0}),
         },
     ) == frozenset({"overlay", "ui", "chatbox"})
-    await asyncio.wait_for(owner.submit_self_overlay_event(original), timeout=1.0)
+    await asyncio.wait_for(owner.submit_caption_overlay_event(original), timeout=1.0)
     await asyncio.wait_for(old_overlay.started.wait(), timeout=1.0)
-    await asyncio.wait_for(owner.submit_self_overlay_event(patch), timeout=1.0)
+    await asyncio.wait_for(owner.submit_caption_overlay_event(patch), timeout=1.0)
 
     async with asyncio.timeout(1.0):
         assert await owner.replace_overlay_sink(replacement)

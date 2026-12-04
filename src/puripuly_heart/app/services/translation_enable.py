@@ -20,6 +20,8 @@ class TranslationEnableState:
     managed_local_key_available: bool
     managed_release_service_available: bool
     ingress_frozen: bool
+    direct_voice_selected: bool = False
+    direct_voice_ready: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +77,7 @@ class TranslationEnableOwner:
     teardown: TranslationEnableTeardown | None = None
     starting_sink: TranslationEnableStartingSink | None = None
     mutation_settled: Callable[[], None] | None = None
+    sync_direct_voice: TranslationEnableTeardown | None = None
     intent_enabled: bool = False
     generation: int = 0
     _ingress_stopped: bool = field(init=False, default=False, repr=False)
@@ -134,7 +137,7 @@ class TranslationEnableOwner:
         if enabled:
             self._publish_starting(True)
         try:
-            if enabled and state.managed_selected:
+            if enabled and state.managed_selected and not state.direct_voice_selected:
                 if not await self._prepare_managed(
                     request_generation, state, allow_authorization=allow_authorization
                 ):
@@ -145,16 +148,26 @@ class TranslationEnableOwner:
             ):
                 return False
             state = self.state_provider()
-            if enabled and not state.llm_available:
+            if enabled and state.direct_voice_selected and not state.direct_voice_ready:
+                if not previous_enabled:
+                    self.dashboard_sink(False)
+                self.log_error("Gemini Live Translate requires a Gemini API key.")
+                return False
+            if enabled and not state.direct_voice_selected and not state.llm_available:
                 self.runtime_sink(False)
                 self.dashboard_sink(False)
                 self.log_error("Translation is ON but LLM provider is not configured.")
                 return False
-            self.clear_context()
+            if not state.direct_voice_selected:
+                self.clear_context()
             self.runtime_sink(enabled)
             if enabled:
                 try:
-                    await self.warmup()
+                    if state.direct_voice_selected:
+                        if self.sync_direct_voice is not None:
+                            await self.sync_direct_voice()
+                    else:
+                        await self.warmup()
                 except BaseException:
                     if self.intent_matches(enabled=True, generation=request_generation):
                         self.runtime_sink(False)
@@ -163,7 +176,10 @@ class TranslationEnableOwner:
                 if not self.intent_matches(enabled=True, generation=request_generation):
                     return False
             else:
-                await self._teardown()
+                if state.direct_voice_selected and self.sync_direct_voice is not None:
+                    await self.sync_direct_voice()
+                if not state.direct_voice_selected:
+                    await self._teardown()
             applied = self.state_provider().translation_enabled
             if applied != previous_enabled:
                 self.log_basic("[Translation] Enabled" if applied else "[Translation] Disabled")
@@ -221,6 +237,8 @@ class TranslationEnableOwner:
         await self.teardown()
 
     def disable_for_managed_exhaustion(self, *, reopen_founder_letter: bool) -> None:
+        if self.state_provider().direct_voice_selected:
+            return
         self.record_intent(False)
         self.pending_sink(False)
         self._publish_starting(False)

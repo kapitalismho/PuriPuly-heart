@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Literal
 from uuid import UUID, uuid4
@@ -269,6 +269,7 @@ class OSCMessage:
     self_speech: bool = False
     operation_id: str | None = None
     request_id: str | None = None
+    is_current: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if isinstance(self.presentation_revision, bool) or not isinstance(

@@ -54,6 +54,7 @@ def compose_settings_api_surface(
     rows: list[ft.Control] = [
         provider_row,
         translation_connection_row,
+        *((slots.voice_translation,) if slots.voice_translation is not None else ()),
         gpu_device_row,
         slots.local_llm_connection,
         slots.custom_stt_connection,

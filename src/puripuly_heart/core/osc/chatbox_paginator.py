@@ -198,6 +198,10 @@ class ChatboxPaginator:
                 pass
 
     def process_due(self) -> None:
+        active = self._active_message
+        if active is not None and active.is_current is not None and not active.is_current():
+            self._notify_delivery(active, "publication_revoked")
+            self._clear_active_message()
         if not self._is_paginating():
             self._drain_pending_messages()
             return
@@ -380,7 +384,8 @@ class ChatboxPaginator:
             )
         elif active is not None and active_key is not None and active_key < incoming_key:
             if (
-                self._stream_final_revisions.get(
+                (active.is_current is None or active.is_current())
+                and self._stream_final_revisions.get(
                     (active.utterance_id, active.presentation_revision), True
                 )
                 and self.clock.now() >= self._next_page_at
@@ -497,6 +502,9 @@ class ChatboxPaginator:
         return self._split_text(text, preserve_newlines=message.presentation_revision > 0)
 
     def _start_message(self, message: OSCMessage, parts: list[str]) -> None:
+        if message.is_current is not None and not message.is_current():
+            self._notify_delivery(message, "publication_revoked")
+            return
         if not parts:
             self._notify_delivery(message, "output_empty")
             self._record_stage(

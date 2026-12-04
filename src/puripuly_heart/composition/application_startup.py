@@ -22,10 +22,27 @@ from puripuly_heart.app.wiring.wiring_runtime_pipeline import (
 from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
     replace_translation_runtime_enabled,
 )
+from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.config.voice_routing import uses_direct_voice
 from puripuly_heart.core.diagnostics import safe_exception_fields
 from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRProvisioningPort
 from puripuly_heart.core.messages import ErrorDiagnostics
+
+
+def stt_provider_key_verified(
+    settings: AppSettingsVNext, provider: str, alibaba_verified_key: str
+) -> bool:
+    verification = settings.state.provider_verification
+    if provider == STTProviderName.ROLLING_FREE.value:
+        return any(
+            getattr(getattr(verification, member, None), "status", None) == "verified"
+            for member in ("deepgram", "gemini", "elevenlabs_scribe")
+        )
+    verification_id = {"qwen_audio": alibaba_verified_key, "gemini_transcribe": "gemini"}.get(
+        provider, provider
+    )
+    return getattr(getattr(verification, verification_id, None), "status", None) == "verified"
 
 
 @dataclass(slots=True)
@@ -141,71 +158,28 @@ class ApplicationStartupAdapter:
         from puripuly_heart.app.wiring.wiring_provider_runtime_policy import (
             provider_llm_for_translation,
         )
-        from puripuly_heart.config.provider_values import LLMProviderName, STTProviderName
+        from puripuly_heart.config.provider_values import LLMProviderName
 
         stt_provider = settings.intent.stt.provider
-        if self.stt_requires_secret(STTProviderName(stt_provider)):
-            if stt_provider == STTProviderName.ROLLING_FREE.value:
-                stt_verified = any(
-                    getattr(
-                        getattr(settings.state.provider_verification, member, None),
-                        "status",
-                        None,
-                    )
-                    == "verified"
-                    for member in (
-                        "deepgram",
-                        "gemini",
-                        "elevenlabs_scribe",
-                    )
-                )
-            else:
-                stt_key_map = {
-                    "qwen_audio": self.alibaba_verified_key(),
-                    "gemini_transcribe": "gemini",
-                }
-                stt_verified_key = stt_key_map.get(stt_provider, stt_provider)
-                stt_entry = getattr(
-                    settings.state.provider_verification,
-                    stt_verified_key,
-                    None,
-                )
-                stt_verified = getattr(stt_entry, "status", None) == "verified"
-            stt_needs_key = (
-                local_asr_runtime.snapshot.channel_for("self").provider_id is None
-            ) or (not stt_verified)
+        if not uses_direct_voice(settings, "self") and self.stt_requires_secret(
+            STTProviderName(stt_provider)
+        ):
+            stt_needs_key = local_asr_runtime.snapshot.channel_for(
+                "self"
+            ).provider_id is None or not stt_provider_key_verified(
+                settings, stt_provider, self.alibaba_verified_key()
+            )
         else:
             stt_needs_key = False
         self.presentation.set_dashboard_stt_needs_key(stt_needs_key)
         peer_stt_provider = settings.intent.peer_stt.provider
-        if self.stt_requires_secret(STTProviderName(peer_stt_provider)):
-            if peer_stt_provider == STTProviderName.ROLLING_FREE.value:
-                peer_verified = any(
-                    getattr(
-                        getattr(settings.state.provider_verification, member, None),
-                        "status",
-                        None,
-                    )
-                    == "verified"
-                    for member in (
-                        "deepgram",
-                        "gemini",
-                        "elevenlabs_scribe",
-                    )
-                )
-            else:
-                peer_key_map = {
-                    "qwen_audio": self.alibaba_verified_key(),
-                    "gemini_transcribe": "gemini",
-                }
-                peer_verified_key = peer_key_map.get(peer_stt_provider, peer_stt_provider)
-                peer_entry = getattr(
-                    settings.state.provider_verification,
-                    peer_verified_key,
-                    None,
-                )
-                peer_verified = getattr(peer_entry, "status", None) == "verified"
-            peer_needs_key = not peer_verified
+        if uses_direct_voice(settings, "peer"):
+            voice = components.direct_voice
+            peer_needs_key = voice is None or not voice.ready()
+        elif self.stt_requires_secret(STTProviderName(peer_stt_provider)):
+            peer_needs_key = not stt_provider_key_verified(
+                settings, peer_stt_provider, self.alibaba_verified_key()
+            )
         else:
             peer_needs_key = False
         self.presentation.set_dashboard_peer_needs_key(peer_needs_key)
@@ -213,7 +187,10 @@ class ApplicationStartupAdapter:
             settings.intent.translation.model,
             settings.intent.translation.connection,
         )
-        if self.llm_requires_secret(LLMProviderName(llm_provider)):
+        if uses_direct_voice(settings, "self"):
+            voice = components.direct_voice
+            translation_needs_key = voice is None or not voice.ready()
+        elif self.llm_requires_secret(LLMProviderName(llm_provider)):
             llm_key_map = {
                 "openrouter": "openrouter",
                 "deepseek": "deepseek",

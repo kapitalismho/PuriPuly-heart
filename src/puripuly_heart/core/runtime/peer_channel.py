@@ -67,6 +67,11 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureTargetStatus,
     PeerCaptureTerminalFailureHandler,
 )
+from puripuly_heart.core.runtime.direct_voice_capture import (
+    DIRECT_VOICE_PROVIDER_ID,
+    DirectVoiceCapture,
+    DirectVoiceCaptureFactory,
+)
 from puripuly_heart.core.runtime.local_asr_transition import (
     LocalASRSessionOptions,
     LocalASRTransitionCoordinator,
@@ -684,6 +689,7 @@ class PeerCaptureSessionOwner:
     resource_fields = (
         "_audio_source",
         "_vad",
+        "_direct_voice",
         "_loop_task",
         "_generation",
         "_provider_ingress_ready",
@@ -718,6 +724,7 @@ class PeerCaptureSessionOwner:
         diagnostic_sink: Callable[[PeerCaptureDiagnostic], object] | None = None,
         local_asr_diagnostic_sink: LocalASRTransitionDiagnosticSink | None = None,
         smart_turn_owner: SmartTurnInferenceOwner | None = None,
+        get_direct_voice: DirectVoiceCaptureFactory[PeerCaptureSessionConfig] | None = None,
     ) -> None:
         if not callable(getattr(vad_sink, "handle_owned_vad_event", None)):
             raise TypeError("Peer capture VAD sink requires owned VAD ingress")
@@ -730,6 +737,8 @@ class PeerCaptureSessionOwner:
         self._vad_factory = vad_factory
         self._run_audio_loop = run_audio_loop
         self._vad_sink = vad_sink
+        self._get_direct_voice = get_direct_voice
+        self._direct_voice: DirectVoiceCapture | None = None
         self._state_changed = state_changed
         self._diagnostic_sink = diagnostic_sink
         self._local_asr_diagnostic_sink = local_asr_diagnostic_sink
@@ -1055,6 +1064,12 @@ class PeerCaptureSessionOwner:
             if self.mutation_authority(task)
         )
 
+    def _advance_generation(self) -> int:
+        if self._direct_voice is not None:
+            self._direct_voice.retire()
+        self._generation += 1
+        return self._generation
+
     async def apply_intent(
         self,
         config: PeerCaptureSessionConfig,
@@ -1094,10 +1109,16 @@ class PeerCaptureSessionOwner:
                 and self._config.runtime_signature != config.runtime_signature
             )
             restart = restart or invalidate_qwen
+            direct_selected = config.provider_id == DIRECT_VOICE_PROVIDER_ID
+            was_direct = (
+                self._config is not None and self._config.provider_id == DIRECT_VOICE_PROVIDER_ID
+            )
+            restart = restart or direct_selected != was_direct
             self._requested_config = config
-            requested_profile, _threshold = self._delivery_policy_for_config(config)
-            if enabled and requested_profile == "on":
-                self._smart_turn_owner.request_prepare()
+            if enabled and not direct_selected:
+                requested_profile, _threshold = self._delivery_policy_for_config(config)
+                if requested_profile == "on":
+                    self._smart_turn_owner.request_prepare()
             if (
                 enabled
                 and self._desired_active
@@ -1115,6 +1136,7 @@ class PeerCaptureSessionOwner:
                 and self._desired_active
                 and self._state is PeerCaptureSessionState.RUNNING
                 and not restart
+                and not direct_selected
                 and current_config is not None
                 and current_config.capture_signature == config.capture_signature
             ):
@@ -1124,8 +1146,7 @@ class PeerCaptureSessionOwner:
                 self._provider_setup_task = current_task
             else:
                 previous_generation = self._generation
-                self._generation += 1
-                generation = self._generation
+                generation = self._advance_generation()
                 self._generation_operation = (generation, provider_operation)
                 self._retire_publication_generation(previous_generation)
                 self._config = config
@@ -1222,23 +1243,39 @@ class PeerCaptureSessionOwner:
                 or self._loop_task is not None
             ):
                 return self.snapshot
+            direct_selected = config.provider_id == DIRECT_VOICE_PROVIDER_ID
             invalidate_qwen = (
                 self._config is not None
                 and self._config.provider_id == "qwen_audio"
                 and self._config.runtime_signature != config.runtime_signature
             )
-            self._generation += 1
-            generation = self._generation
+            generation = self._advance_generation()
             provider_operation = current_diagnostic_operation()
             self._generation_operation = (generation, provider_operation)
-            self._config = config
-            self._state = PeerCaptureSessionState.PROVIDER_PENDING
-            self._provider_status = PeerCaptureProviderStatus.PENDING
+            if not direct_selected:
+                self._config = config
+                self._state = PeerCaptureSessionState.PROVIDER_PENDING
+                self._provider_status = PeerCaptureProviderStatus.PENDING
             self._last_failure = None
             self._admission_reason = None
             self._notify_state_changed()
         async with self._activation_lock:
             if generation != self._generation or self._closed:
+                return self.snapshot
+            if direct_selected:
+                await self._teardown_resources(
+                    target_state=PeerCaptureSessionState.STOPPED,
+                    generation=generation,
+                    release_mode="abort",
+                    release_provider=(
+                        self._provider_status is not PeerCaptureProviderStatus.DETACHED
+                        or self._provider_signature is not None
+                    ),
+                )
+                if generation == self._generation and not self._closed:
+                    self._config = self._requested_config = config
+                    self._emit_event(PeerCaptureDiagnosticEvent.PROVIDER_CHANGED)
+                    self._notify_state_changed()
                 return self.snapshot
             if invalidate_qwen:
                 await self._provider.release(mode="abort")
@@ -1352,8 +1389,7 @@ class PeerCaptureSessionOwner:
         async with self._lock:
             if not self._can_retry_process_capture(target_config):
                 return False
-            self._generation += 1
-            generation = self._generation
+            generation = self._advance_generation()
             provider_operation = current_diagnostic_operation()
             self._generation_operation = (generation, provider_operation)
             self._config = target_config
@@ -1370,15 +1406,18 @@ class PeerCaptureSessionOwner:
         return self._state is PeerCaptureSessionState.RUNNING
 
     async def warmup(self) -> None:
-        if self._desired_active and self._state is PeerCaptureSessionState.RUNNING:
+        if (
+            self._desired_active
+            and self._state is PeerCaptureSessionState.RUNNING
+            and self._direct_voice is None
+        ):
             await self._provider.warmup()
 
     async def suspend_provider_consumer(self) -> None:
         async with self._lock:
             if self._closed:
                 return
-            self._generation += 1
-            generation = self._generation
+            generation = self._advance_generation()
             self._desired_active = False
             self._state = PeerCaptureSessionState.STOPPING
             self._notify_state_changed()
@@ -1486,8 +1525,7 @@ class PeerCaptureSessionOwner:
     async def _close_owned_resources(self) -> None:
         async with self._lock:
             self._closed = True
-            self._generation += 1
-            generation = self._generation
+            generation = self._advance_generation()
             self._desired_active = False
             self._state = PeerCaptureSessionState.STOPPING
             self._notify_state_changed()
@@ -1707,7 +1745,6 @@ class PeerCaptureSessionOwner:
             if self._is_superseded(generation):
                 await self._close_if_possible(source)
                 return
-            provider_ingress_ready = asyncio.Event()
             async with self._lock:
                 superseded = self._is_superseded(generation)
                 if not superseded:
@@ -1733,7 +1770,49 @@ class PeerCaptureSessionOwner:
             except BaseException:
                 self._retain_retired_source(old_source)
                 raise
+            await self._close_direct_voice()
             startup_failure_reason = PeerCaptureFailureReason.PROVIDER_FAILED
+            if config.provider_id == DIRECT_VOICE_PROVIDER_ID:
+                if self._provider_signature is not None or old_segment_ledger is not None:
+                    self._retire_provider_attachment()
+                    await self._provider.release(mode="abort")
+                    self._provider_signature = None
+                async with self._lock:
+                    superseded = self._is_superseded(generation)
+                    if not superseded:
+                        acquire = self._get_direct_voice
+                        direct_voice = acquire(config) if acquire is not None else None
+                        if direct_voice is None:
+                            raise RuntimeError("direct voice translation is unavailable")
+                        self._direct_voice = direct_voice
+                        self._audio_source = source
+                        self._vad = vad
+                        self._signature = config.runtime_signature
+                        self._capture_generation = _CaptureGeneration(generation)
+                        self._loop_task = self._create_task(
+                            self._run_direct_loop(
+                                source=source,
+                                vad=vad,
+                                target_sample_rate_hz=config.target_sample_rate_hz,
+                                generation=generation,
+                                direct_voice=direct_voice,
+                            ),
+                            task_name="session-loop",
+                        )
+                        self._loop_task.add_done_callback(
+                            lambda task: self._on_loop_task_done(task, generation=generation)
+                        )
+                        self._provider_status = PeerCaptureProviderStatus.READY
+                        self._retry_required_capture_target = None
+                        self._state = PeerCaptureSessionState.RUNNING
+                        self._last_failure = None
+                if superseded:
+                    await self._close_if_possible(source)
+                    return
+                self._emit_event(PeerCaptureDiagnosticEvent.PROVIDER_CHANGED)
+                self._notify_state_changed()
+                return
+            provider_ingress_ready = asyncio.Event()
             async with self._lock:
                 superseded = self._is_superseded(generation)
                 if not superseded:
@@ -1909,6 +1988,29 @@ class PeerCaptureSessionOwner:
                 failure_type=type(exc).__name__,
             )
 
+    async def _run_direct_loop(
+        self,
+        *,
+        source: object,
+        vad: object,
+        target_sample_rate_hz: int,
+        generation: int,
+        direct_voice: DirectVoiceCapture,
+    ) -> None:
+        try:
+            await self._run_audio_loop(
+                source=source,
+                vad=vad,
+                sink=None,
+                target_sample_rate_hz=target_sample_rate_hz,
+                monotonic_clock=self.clock.now,
+                direct_voice=direct_voice,
+            )
+        except Exception as exc:
+            await self._on_runtime_failure(exc, generation=generation, config=self._config)
+            return
+        await self._on_source_exit(source, generation)
+
     async def _run_peer_loop_guarded(
         self,
         *,
@@ -2005,16 +2107,19 @@ class PeerCaptureSessionOwner:
                     "peer runtime failure cleanup failed", [exc, *cleanup_failures]
                 ) from None
             return
+        await self._on_source_exit(source, capture_generation.value)
+
+    async def _on_source_exit(self, source: object, generation: int) -> None:
         terminal_reason = self._terminal_reason_from_source(source)
         if terminal_reason not in {None, "closed"}:
             await self._fault_current_generation(
-                capture_generation.value,
+                generation,
                 config=self._config,
                 reason=self._failure_reason_from_terminal_source(terminal_reason),
                 exception=self._terminal_diagnostics_from_source(source),
             )
         else:
-            await self._complete_current_generation(capture_generation.value)
+            await self._complete_current_generation(generation)
 
     async def _complete_current_generation(self, generation: int) -> None:
         async with self._activation_lock:
@@ -2025,8 +2130,7 @@ class PeerCaptureSessionOwner:
                     or self._loop_task is not asyncio.current_task()
                 ):
                     return
-                self._generation += 1
-                teardown_generation = self._generation
+                teardown_generation = self._advance_generation()
                 self._desired_active = False
                 self._state = PeerCaptureSessionState.STOPPING
                 self._notify_state_changed()
@@ -2205,8 +2309,7 @@ class PeerCaptureSessionOwner:
                     diagnostic.failure_diagnostics,
                     stage=diagnostic.failure_diagnostics.operation,
                 )
-            self._generation += 1
-            teardown_generation = self._generation
+            teardown_generation = self._advance_generation()
             self._desired_active = False
             self._state = PeerCaptureSessionState.STOPPING
             try:
@@ -2267,6 +2370,16 @@ class PeerCaptureSessionOwner:
             self._segment_ledger = None
             self._resolved_target = None
             self._signature = None
+            direct_config = (
+                self._config is not None and self._config.provider_id == DIRECT_VOICE_PROVIDER_ID
+            )
+            if (
+                (self._direct_voice is not None or direct_config)
+                and self._provider_signature is None
+                and segment_ledger is None
+            ):
+                release_provider = False
+                self._provider_status = PeerCaptureProviderStatus.DETACHED
             if release_mode == "abort" and release_provider:
                 self._provider_signature = None
         failures: list[Exception] = []
@@ -2275,6 +2388,7 @@ class PeerCaptureSessionOwner:
         prior_cleanup_debt = tuple(self._retired_sources)
         try:
             await self._attempt_cleanup(failures, lambda: self._cancel_loop(loop_task))
+            await self._attempt_cleanup(failures, self._close_direct_voice)
             await self._attempt_cleanup(
                 failures,
                 lambda: self._close_if_possible(source),
@@ -2329,6 +2443,11 @@ class PeerCaptureSessionOwner:
                 cause_diagnostics=primary_failure,
             )
         self._raise_cleanup_failures("peer owned runtime teardown failed", failures)
+
+    async def _close_direct_voice(self) -> None:
+        if self._direct_voice is not None:
+            await self._direct_voice.close()
+            self._direct_voice = None
 
     def _commit_provider_attachment(
         self,
@@ -2567,7 +2686,10 @@ class PeerCaptureSessionOwner:
         settings = self._effective_segment_settings()
         if settings is not None:
             return settings.vad_hangover_ms
-        return self._config.vad_hangover_ms if self._config is not None else None
+        config = self._config
+        if config is None or config.provider_id == DIRECT_VOICE_PROVIDER_ID:
+            return None
+        return config.vad_hangover_ms
 
     def _effective_smart_turn_availability(self) -> str:
         if self._effective_delivery_profile() == "on":
@@ -2578,6 +2700,8 @@ class PeerCaptureSessionOwner:
     def _delivery_policy_for_config(
         config: PeerCaptureSessionConfig,
     ) -> tuple[str, float | None]:
+        if config.provider_id == DIRECT_VOICE_PROVIDER_ID:
+            return "off", None
         language = config.delivery_language
         return smart_turn_language_profile(
             language.source_mode,

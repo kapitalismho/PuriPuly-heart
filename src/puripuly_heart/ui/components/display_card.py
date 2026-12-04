@@ -388,6 +388,7 @@ class DisplayCard(ft.Container):
         source_face: TypeFace,
         translation_face: TypeFace,
         utterance_id: UUID,
+        progressive: bool = False,
     ) -> None:
         turn = self._self_turn
         new_turn = False
@@ -420,6 +421,8 @@ class DisplayCard(ft.Container):
         self._translation_value = translation_text
         self._translation_face = visible_translation_face
         self._debug_prefix = None
+        if progressive and not new_turn and translation_text is not None:
+            turn.translation_presented = True
         self._sync_display(enter=new_turn)
 
     def set_status(

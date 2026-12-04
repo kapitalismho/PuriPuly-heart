@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal, Protocol, TypeAlias
 from uuid import UUID
@@ -8,6 +9,11 @@ from uuid import UUID
 from puripuly_heart.core.messages import ErrorDiagnostics, UserErrorReport, UserMessageRef
 
 from .models import ChannelId, Transcript, Translation
+
+
+def bound_direct_caption_text(text: str) -> str:
+    limit = 180
+    return text if len(text) <= limit else "…" + text[-limit + 1 :]
 
 
 def _validate_channel(channel: str) -> None:
@@ -93,6 +99,7 @@ class UIEventType(str, Enum):
     TRANSCRIPT_FINAL = "TRANSCRIPT_FINAL"
     TRANSLATION_DONE = "TRANSLATION_DONE"
     SELF_TURN_UPDATED = "SELF_TURN_UPDATED"
+    DIRECT_VOICE_UPDATED = "DIRECT_VOICE_UPDATED"
     OSC_SENT = "OSC_SENT"
     ERROR = "ERROR"
 
@@ -118,6 +125,7 @@ class SelfTurnPresentation:
     status: Literal["active", "complete", "failed", "cancelled", "expired"]
     targets: tuple[SelfTurnTargetPresentation, ...]
     created_at: float
+    direct_voice_channel: ChannelId | None = None
 
 
 class UIEventDeliveryAuthority(Protocol):
@@ -141,6 +149,9 @@ class UIEvent:
     peer_caption_revision: int = 0
     transcript_language: str | None = None
     parent_utterance_id: UUID | None = None
+    publication_is_current: Callable[[], bool] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         resolved_channel = self.channel

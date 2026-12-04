@@ -19,37 +19,56 @@ class VrcMicAudioGate:
     initial_sync_grace_s: float = 1.0
     monotonic: Callable[[], float] = time.monotonic
     _sync_deadline: float | None = field(default=None, init=False)
+    _direct_gate_observer: Callable[[], None] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = enabled
-        self._reset_sync_deadline()
+        self.reset()
 
     def set_receiver_active(self, active: bool) -> None:
         self.receiver_active = active
-        self._reset_sync_deadline()
+        self.reset()
 
     def reset(self) -> None:
         self._reset_sync_deadline()
+        observer = self._direct_gate_observer
+        if observer is not None:
+            observer()
+
+    def observe_direct_gate(self, observer: Callable[[], None]) -> Callable[[], None]:
+        self._direct_gate_observer = observer
+        observe_raw_mute = getattr(self.state, "observe_raw_mute", None)
+        remove = observe_raw_mute(observer) if callable(observe_raw_mute) else None
+
+        def unsubscribe() -> None:
+            self._direct_gate_observer = None
+            if remove is not None:
+                remove()
+
+        return unsubscribe
 
     def process_chunk(self, chunk: np.ndarray) -> np.ndarray:
-        if not self.enabled:
-            return chunk
+        return chunk if self.permits_capture() else np.zeros_like(chunk)
 
-        if not self.receiver_active:
-            return chunk
-
+    def permits_capture(self, *, direct: bool = False) -> bool:
+        if not self.enabled or not self.receiver_active:
+            return True
         muted = getattr(self.state, "muted", None)
+        if direct:
+            muted = getattr(self.state, "capture_muted", muted)
         if muted is True:
-            return np.zeros_like(chunk)
+            return False
         if muted is False:
             self._sync_deadline = None
-            return chunk
+            return True
 
         if self._sync_deadline is not None and self.monotonic() < self._sync_deadline:
-            return np.zeros_like(chunk)
+            return False
 
         self._sync_deadline = None
-        return chunk
+        return True
 
     def _reset_sync_deadline(self) -> None:
         muted = getattr(self.state, "muted", None)

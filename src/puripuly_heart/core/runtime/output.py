@@ -153,6 +153,8 @@ class _SelfStreamDelivery:
     receipt: str | None = None
     settled: bool = False
     batch: DestinationBatch | None = None
+    is_current: Callable[[], bool] | None = None
+    publication_is_current: Callable[[], bool] | None = None
 
 
 @dataclass(slots=True)
@@ -787,18 +789,28 @@ class OutputRuntime:
         self._state = "closed"
 
     async def publish_self_turn(
-        self, snapshot: SelfTurnPresentation, configuration: TranslationRuntimeConfig
+        self,
+        snapshot: SelfTurnPresentation,
+        configuration: TranslationRuntimeConfig,
+        *,
+        is_current: Callable[[], bool] | None = None,
+        publication_is_current: Callable[[], bool] | None = None,
     ) -> None:
-        if self._state != "open":
+        if self._state != "open" or (is_current is not None and not is_current()):
             return
         if snapshot.utterance_id in self._self_stream_completed:
             return
         state = self._self_streams.get(snapshot.utterance_id)
         if state is None:
-            state = _SelfStreamDelivery(snapshot, configuration)
+            state = _SelfStreamDelivery(
+                snapshot,
+                configuration,
+                is_current=is_current,
+                publication_is_current=publication_is_current,
+            )
             self._self_streams[snapshot.utterance_id] = state
             async with self._batch_admission.lock:
-                if self._state != "open":
+                if self._state != "open" or (is_current is not None and not is_current()):
                     self._self_streams.pop(snapshot.utterance_id, None)
                     return
                 self._batch_admission.admit_parent(
@@ -922,6 +934,8 @@ class OutputRuntime:
                 snapshot = state.snapshot
                 if state.batch is not None and state.batch.disposition is not None:
                     state.settled = True
+                if state.is_current is not None and not state.is_current():
+                    state.settled = True
                 if state.settled:
                     continue
                 ready = tuple(
@@ -966,15 +980,21 @@ class OutputRuntime:
                     )
                     indexes = tuple(index for index, _ in ready)
                     languages = tuple(target.target_language for _, target in ready)
+                    include_source = (
+                        state.configuration.chatbox_include_source
+                        and len(snapshot.targets) == 1
+                        and (state.is_current is None or bool(snapshot.source_text))
+                    )
                     payload = self._merge_chatbox_text(
                         transcript_text=snapshot.source_text,
                         translation_text=translation_text,
-                        include_source=(
-                            state.configuration.chatbox_include_source
-                            and len(snapshot.targets) == 1
-                        ),
+                        include_source=include_source,
                     )
-                    fingerprint = (payload, snapshot.source_text, indexes, languages)
+                    fingerprint = (
+                        (payload,)
+                        if state.is_current is not None
+                        else (payload, snapshot.source_text, indexes, languages)
+                    )
                     if (
                         terminal
                         and state.offered_fingerprint == fingerprint
@@ -1007,8 +1027,8 @@ class OutputRuntime:
                         if terminal:
                             state.settled = True
                     elif state.offered_revision != snapshot.revision:
-                        same_pending = (
-                            state.offered_fingerprint == fingerprint and state.receipt is None
+                        same_pending = state.offered_fingerprint == fingerprint and (
+                            state.receipt is None or state.is_current is not None
                         )
                         if not same_pending:
                             state.offered_revision = snapshot.revision
@@ -1020,10 +1040,7 @@ class OutputRuntime:
                                 channel="self",
                                 transcript_text=snapshot.source_text,
                                 translation_text=translation_text,
-                                include_source=(
-                                    state.configuration.chatbox_include_source
-                                    and len(snapshot.targets) == 1
-                                ),
+                                include_source=include_source,
                                 presentation_revision=snapshot.revision,
                                 turn_generation=snapshot.turn_generation,
                                 turn_order=snapshot.turn_order,
@@ -1031,6 +1048,7 @@ class OutputRuntime:
                                 target_languages=languages,
                                 self_speech=True,
                                 self_turn_final=terminal,
+                                is_current=state.publication_is_current,
                             )
                             if result.decision.decision != OUTPUT_ROUTING_DECISION_PUBLISHED:
                                 state.receipt = "destination_publish_failed"
@@ -1046,7 +1064,9 @@ class OutputRuntime:
                 if state.settled and state.batch is not None and state.batch.disposition is None:
                     async with self._batch_admission.lock:
                         self._batch_admission.release(state.batch, state.receipt or "applied")
-                if state.settled and state.snapshot.status != "active":
+                if state.settled and (
+                    state.snapshot.status != "active" or state.is_current is not None
+                ):
                     parent_id = state.snapshot.utterance_id
                     self._self_streams.pop(parent_id, None)
                     self._self_stream_completed[parent_id] = None
@@ -1071,6 +1091,7 @@ class OutputRuntime:
         self_turn_final: bool | None = None,
         operation_id: str | None = None,
         request_id: str | None = None,
+        is_current: Callable[[], bool] | None = None,
     ) -> OutputPublicationResult:
         message = OSCMessage(
             utterance_id=publication_id,
@@ -1088,6 +1109,7 @@ class OutputRuntime:
             self_speech=self_speech,
             operation_id=operation_id,
             request_id=request_id,
+            is_current=is_current,
         )
         publication_kind = publication_kind or (
             PUBLICATION_KIND_PEER_SUBTITLE if channel == "peer" else PUBLICATION_KIND_SELF_UTTERANCE
@@ -1396,14 +1418,14 @@ class OutputRuntime:
             },
         )
 
-    async def submit_self_overlay_event(
+    async def submit_caption_overlay_event(
         self,
         event: OverlayEventUnion,
         *,
         on_failure: Callable[[], None] | None = None,
     ) -> None:
-        if event.channel != "self":
-            raise ValueError("Self overlay handoff requires a Self event")
+        if event.channel != "self" and event.direct_voice_is_current is None:
+            raise ValueError("caption handoff requires a Self or direct voice event")
         admitted = asyncio.Event()
 
         async def deliver() -> OutputPublicationResult:
@@ -1418,7 +1440,7 @@ class OutputRuntime:
             finally:
                 admitted.set()
 
-        task = self._create_task(deliver(), task_name="self-overlay-delivery")
+        task = self._create_task(deliver(), task_name=f"{event.channel}-overlay-delivery")
         self._active_delivery_tasks.add(task)
         task.add_done_callback(self._active_delivery_tasks.discard)
         await admitted.wait()
@@ -1437,10 +1459,14 @@ class OutputRuntime:
             raise ValueError("overlay output requires a product channel")
         if not event.event_id.strip():
             raise ValueError("overlay output requires a publication identity")
-        if event.channel == "peer" and (
-            publication_generation is not None
-            or source_order is not None
-            or self._peer_generation is not None
+        if (
+            event.direct_voice_is_current is None
+            and event.channel == "peer"
+            and (
+                publication_generation is not None
+                or source_order is not None
+                or self._peer_generation is not None
+            )
         ):
             return await self._submit_peer_overlay_event(
                 event,
@@ -1534,6 +1560,13 @@ class OutputRuntime:
         if current_task is None:
             raise RuntimeError("overlay publication task is unavailable")
         async with self._batch_admission.lock:
+            if event.direct_voice_is_current is not None and not event.direct_voice_is_current():
+                self._batch_admission.release(batch, "publication_revoked")
+                return self._overlay_rejection_result(
+                    event,
+                    publication_kind=publication_kind,
+                    reason="publication_revoked",
+                )
             if self._state != "open" or self.overlay_sink is not overlay_sink:
                 self._batch_admission.release(batch, "destination_replaced")
                 return self._overlay_rejection_result(
@@ -2320,6 +2353,12 @@ class OutputRuntime:
         publication_scope: str,
         publication_key: tuple[OutputRoute, str],
     ) -> OutputPublicationResult | None:
+        if event.direct_voice_is_current is not None and not event.direct_voice_is_current():
+            return self._overlay_rejection_result(
+                event,
+                publication_kind=publication_kind,
+                reason="publication_revoked",
+            )
         if self._state != "open":
             return self._overlay_rejection_result(
                 event,

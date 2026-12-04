@@ -385,6 +385,8 @@ def compose_managed_account(
     managed_gemma: ManagedGemmaTranslationOwner | None = None,
     sync_local_translation_demand: Callable[[], Awaitable[None]] | None = None,
     installation_auth: InstallationAuth | None = None,
+    direct_voice_state: Callable[[], tuple[bool, bool]] | None = None,
+    sync_direct_voice: Callable[[], Awaitable[None]] | None = None,
 ) -> ManagedAccountComponents:
     auth_owner: ManagedAuthOwner | None = None
 
@@ -462,6 +464,7 @@ def compose_managed_account(
         ingress_provider=ingress_provider,
         founder_dialog=founder_dialog,
         persist_settings=persist_settings,
+        direct_voice_state=direct_voice_state,
     )
     translation_owner: TranslationEnableOwner | None = None
 
@@ -528,6 +531,7 @@ def compose_managed_account(
         log_error=log_error,
         founder_letter_sink=translation_adapter.show_founder_letter,
         teardown=teardown_translation,
+        sync_direct_voice=sync_direct_voice,
     )
     pkce_flow = OpenRouterPkceFlowOwner(
         client_factory=lambda: OpenRouterPKCEClient(

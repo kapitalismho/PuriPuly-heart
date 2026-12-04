@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from enum import Enum
 
+ASR_LLM_VOICE_ROUTE = "asr_llm"
+GEMINI_LIVE_TRANSLATE_VOICE_ROUTE = "gemini-4-live-translate"
+VOICE_TRANSLATION_ROUTES = (ASR_LLM_VOICE_ROUTE, GEMINI_LIVE_TRANSLATE_VOICE_ROUTE)
+
 
 class TranslationModel(str, Enum):
     INDEX_TRANSLATE_35B = "index_translate_35b"
@@ -108,9 +112,12 @@ def provider_llm_for_translation(model: str, connection: str) -> str:
 
 
 __all__ = [
+    "ASR_LLM_VOICE_ROUTE",
+    "GEMINI_LIVE_TRANSLATE_VOICE_ROUTE",
     "MANAGED_GEMMA_MODELS",
     "TRANSLATION_CONNECTIONS_BY_MODEL",
     "TRANSLATION_CONNECTION_PRIORITY",
+    "VOICE_TRANSLATION_ROUTES",
     "TranslationConnection",
     "TranslationModel",
     "default_translation_connection",

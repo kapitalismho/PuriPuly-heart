@@ -78,6 +78,7 @@ from puripuly_heart.app.services.settings.settings_transaction_result import (
 from puripuly_heart.config.alibaba_connection import AlibabaEndpointMode, AlibabaRegion
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import provider_llm_for_translation
+from puripuly_heart.config.voice_routing import uses_direct_voice
 from puripuly_heart.core.diagnostics import emit_failure, safe_exception_fields
 from puripuly_heart.core.lifecycle import (
     SHUTDOWN_PHASE_FREEZE_INGRESS,
@@ -859,6 +860,8 @@ class UiApplicationBoundary:
         return self._peer_capture.overlay_peer_presentation_state()
 
     def dashboard_managed_auth_action(self) -> str:
+        if uses_direct_voice(self.compatibility_settings(), "self"):
+            return "continue"
         if self._managed_auth_runtime.external_task_names:
             return "in_progress"
         return str(self._managed.dashboard_managed_auth_action())
@@ -1033,7 +1036,9 @@ class UiApplicationBoundary:
         self._provider.cancel_chatgpt_sign_in()
 
     def chatgpt_sign_in_required(self) -> bool:
-        return bool(self._provider.chatgpt_sign_in_required())
+        return not uses_direct_voice(self.compatibility_settings(), "self") and bool(
+            self._provider.chatgpt_sign_in_required()
+        )
 
     async def select_chatgpt_translation(self) -> object:
         from dataclasses import replace
@@ -1075,7 +1080,11 @@ class UiApplicationBoundary:
 
     async def sign_out_chatgpt(self) -> ChatGptSignOutResult:
         settings = self.compatibility_settings()
-        if settings is not None and self.state().translation_enabled:
+        if (
+            settings is not None
+            and not uses_direct_voice(settings, "self")
+            and self.state().translation_enabled
+        ):
             translation = settings.intent.translation
             if provider_llm_for_translation(translation.model, translation.connection) == "chatgpt":
                 await self.set_translation_enabled(False)

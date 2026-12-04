@@ -22,6 +22,7 @@ from puripuly_heart.config.provider_values import (
 )
 from puripuly_heart.config.resolved import normalize_legacy_vad_onset_threshold
 from puripuly_heart.config.service_endpoints import DEFAULT_OPENROUTER_BROKER_BASE_URL
+from puripuly_heart.config.translation_values import ASR_LLM_VOICE_ROUTE, VOICE_TRANSLATION_ROUTES
 from puripuly_heart.core.translation_policy import (
     FIXED_TRANSLATION_POLICY,
     TranslationRuntimePolicy,
@@ -331,8 +332,14 @@ class TranslationIntent:
     deepseek: DeepSeekTranslationIntent = field(default_factory=DeepSeekTranslationIntent)
     qwen: QwenTranslationIntent = field(default_factory=QwenTranslationIntent)
     gpu_device_id: str = "auto"
+    self_voice_route: str = ASR_LLM_VOICE_ROUTE
+    peer_voice_route: str = ASR_LLM_VOICE_ROUTE
 
     def __post_init__(self) -> None:
+        if self.self_voice_route not in VOICE_TRANSLATION_ROUTES:
+            raise ValueError("Unsupported Self voice translation route")
+        if self.peer_voice_route not in VOICE_TRANSLATION_ROUTES:
+            raise ValueError("Unsupported Peer voice translation route")
         if self.model == "managed_gemma_26b":
             object.__setattr__(self, "connection", "gpu")
         history = dict(self.connection_history)

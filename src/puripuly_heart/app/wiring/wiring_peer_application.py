@@ -74,12 +74,14 @@ def compose_peer_application(
     translation_demand_sink: Callable[[], Awaitable[None]] | None = None,
     mutation_settled: Callable[[], None] | None = None,
     transaction_result_sink: Callable[[TransactionResult], None] | None = None,
+    direct_voice_ready: Callable[[], bool] | None = None,
 ) -> PeerApplicationRuntime:
     state = PeerApplicationStateAdapter(
         settings_provider=settings_provider,
         runtime_provider=runtime_provider,
         overlay_owner_provider=overlay_provider,
         ingress_frozen_provider=ingress_frozen,
+        direct_voice_ready=direct_voice_ready,
     )
 
     def require_canonical() -> AppSettingsVNext:

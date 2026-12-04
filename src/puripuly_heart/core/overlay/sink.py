@@ -63,6 +63,9 @@ class OverlayEvent:
     retained_payload_bytes: int = 0
     operation_id: str | None = None
     request_id: str | None = None
+    direct_voice_is_current: Callable[[], bool] | None = field(
+        default=None, compare=False, repr=False
+    )
 
     EVENT_TYPE: ClassVar[str] = "overlay_event"
 

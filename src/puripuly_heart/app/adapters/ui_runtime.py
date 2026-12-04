@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
@@ -496,6 +496,7 @@ class UiProviderRuntimeAdapter:
     chatgpt: ChatGptAccountOwner | None = None
     connection_readiness: LlmConnectionReadinessOwner | None = None
     model_assets: ModelAssetsApplication | None = None
+    gemini_key_changed: Callable[[], Awaitable[None]] | None = None
     _alibaba_workspace: AlibabaWorkspaceOwner | None = field(default=None, init=False)
 
     def alibaba_workspace(self) -> AlibabaWorkspaceOwner:
@@ -712,6 +713,8 @@ class UiProviderRuntimeAdapter:
             rebind = getattr(self.provider_application, "rebind_rolling_stt_secret", None)
             if callable(rebind):
                 rebind(key, value)
+            if key == "gemini_api_key" and self.gemini_key_changed is not None:
+                await self.gemini_key_changed()
         if succeeded and key in {"alibaba_api_key_beijing", "alibaba_api_key_singapore"}:
             await self.apply_providers(persist_settings=False)
         current = self.settings.canonical

@@ -1454,10 +1454,14 @@ class ManagedTranslationRuntimeAdapter:
     ingress_provider: ManagedTranslationIngressProvider
     founder_dialog: ManagedTranslationFounderDialog
     persist_settings: ManagedTranslationPersistSettings
+    direct_voice_state: Callable[[], tuple[bool, bool]] | None = None
 
     def state(self) -> TranslationEnableState:
         canonical = self.settings.projected_canonical()
         runtime_available, translation_enabled, llm = self.runtime_snapshot_provider()
+        direct_selected, direct_ready = (
+            self.direct_voice_state() if self.direct_voice_state is not None else (False, False)
+        )
         auth_state = self.auth.state()
         is_custom_http = (
             canonical is not None
@@ -1482,6 +1486,8 @@ class ManagedTranslationRuntimeAdapter:
                 auth_state.release_service_available and not is_custom_http
             ),
             ingress_frozen=self.ingress_provider(),
+            direct_voice_selected=direct_selected,
+            direct_voice_ready=direct_ready,
         )
 
     async def prepare(self, allow_authorization: bool = True) -> ManagedTranslationPreparation:

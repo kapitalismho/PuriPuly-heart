@@ -16,7 +16,7 @@ from puripuly_heart.app.ports.ui_models import (
 )
 from puripuly_heart.config.runtime_resolution import stt_supports_peer_auto_detection
 from puripuly_heart.core.language import get_all_language_options
-from puripuly_heart.domain.events import SelfTurnPresentation
+from puripuly_heart.domain.events import SelfTurnPresentation, bound_direct_caption_text
 from puripuly_heart.ui import motion
 from puripuly_heart.ui.components.display_card import DisplayCard, choose_input_hint_key
 from puripuly_heart.ui.components.language_card import LanguageCard
@@ -809,7 +809,10 @@ class DashboardView(ft.Column):
         )
 
     def set_self_turn(self, snapshot: SelfTurnPresentation) -> None:
-        previous = getattr(self, "_self_turn_snapshot", None)
+        peer = snapshot.direct_voice_channel == "peer"
+        previous = getattr(
+            self, "_peer_direct_turn_snapshot" if peer else "_self_turn_snapshot", None
+        )
         if previous is not None:
             order = (snapshot.turn_generation, snapshot.turn_order)
             previous_order = (previous.turn_generation, previous.turn_order)
@@ -819,9 +822,16 @@ class DashboardView(ft.Column):
             ):
                 return
         self._pending_submit_echo = None
-        self._self_turn_snapshot = snapshot
+        if peer:
+            self._peer_direct_turn_snapshot = snapshot
+        else:
+            self._self_turn_snapshot = snapshot
         self._primary_display_revision += 1
-        self._current_display_text = snapshot.source_text
+        progressive = snapshot.direct_voice_channel is not None
+        source_text = (
+            bound_direct_caption_text(snapshot.source_text) if progressive else snapshot.source_text
+        )
+        self._current_display_text = source_text
         primary = snapshot.targets[0] if snapshot.targets else None
         translation = (
             primary.translation
@@ -831,14 +841,18 @@ class DashboardView(ft.Column):
             and snapshot.status not in ("cancelled", "expired")
             else None
         )
+        translation_text = translation.text if translation is not None else None
+        if progressive and translation_text is not None:
+            translation_text = bound_direct_caption_text(translation_text)
         self.display_card.set_turn(
-            snapshot.source_text,
-            translation.text if translation is not None else None,
+            source_text,
+            translation_text,
             source_face=self._typeface(snapshot.source_language),
             translation_face=self._typeface(
                 primary.target_language if translation is not None else snapshot.source_language
             ),
             utterance_id=snapshot.utterance_id,
+            progressive=progressive,
         )
 
     def set_managed_auth_pending(self, pending: bool) -> None:
