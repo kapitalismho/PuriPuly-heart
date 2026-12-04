@@ -8,7 +8,7 @@ import {
   signCanonicalDiscordIssueRequest,
   type DeviceKeyPair,
   type SignedDiscordIssueRequestInput,
-} from './test-support/ed25519';
+} from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import { sha256Base64Url } from './test-support/hash';
 import {
@@ -17,7 +17,7 @@ import {
   type TestBrokerEnv,
   seedRequestEvent,
 } from './test-support/sqlite-d1';
-import { postDiscordIssue, postDiscordStart } from './test-support/trial-api';
+import { postDiscordIssue, postDiscordStart, seedBoundEd25519Installation } from './test-support/trial-api';
 import {
   insertSubjectHook,
   updateAbuseControls,
@@ -90,11 +90,15 @@ describe('Discord issue gate', () => {
     vi.useRealTimers();
   });
 
-  it('reservation success exchanges Discord code with PKCE, activates one managed key, monitors success, and consumes the session', async () => {
+  it.each(['ml-dsa-44', 'ed25519'] as const)('activates one managed key for %s, with PKCE, monitoring and session consumption', async (algorithm) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(NOW_ISO));
 
-    const started = await startDiscordSession('install-discord-issue-gate-valid');
+    const env = createTestBrokerEnv();
+    const installationId = 'install-discord-issue-gate-valid';
+    const keyPair = await createDeviceKeyPair(algorithm);
+    if (algorithm === 'ed25519') seedBoundEd25519Installation(env.__db, installationId, keyPair.devicePublicKey);
+    const started = await startDiscordSession(installationId, env, keyPair);
     const sessionBefore = await readSessionByState(started.env, started.state);
     const code = 'discord-oauth-code-valid';
     const rawDiscordUserId = discordSnowflakeForAgeDays(31);
@@ -394,6 +398,33 @@ describe('Discord issue gate', () => {
     expect(discordApi.fetchMock).not.toHaveBeenCalled();
   });
 
+  it('requires an existing Ed binding at both Discord start and pending issue claim', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+    const env = createTestBrokerEnv();
+    const installationId = 'install-discord-legacy-pending';
+    const keyPair = await createDeviceKeyPair('ed25519');
+    const start = await postDiscordStart(env, {
+      installation_id: installationId,
+      device_public_key: keyPair.devicePublicKey,
+      redirect_uri: REGISTERED_REDIRECT_URI,
+      app_version: APP_VERSION,
+    });
+    expect(start.status).toBe(426);
+    expect(env.__db.prepare('SELECT COUNT(*) AS count FROM discord_oauth_sessions').get()).toEqual({ count: 0 });
+
+    seedBoundEd25519Installation(env.__db, installationId, keyPair.devicePublicKey);
+    const pending = await startDiscordSession(installationId, env, keyPair);
+    env.__db.prepare('DELETE FROM installations WHERE installation_id = ?').run(installationId);
+    const discordApi = mockDiscordApi({ user: { id: discordSnowflakeForAgeDays(31), verified: true } });
+    const signed = await signedIssueRequest(pending);
+    const refused = await postDiscordIssue(env, signed);
+    expect(refused.status).toBe(426);
+    expect(discordApi.fetchMock).not.toHaveBeenCalled();
+    await expect(readSessionByState(env, pending.state)).resolves.toMatchObject({ status: 'pending' });
+    expect(env.__db.prepare('SELECT 1 FROM installations WHERE installation_id = ?').get(installationId)).toBeUndefined();
+  });
+
   it('keeps pending session reusable after invalid signature', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(NOW_ISO));
@@ -401,7 +432,15 @@ describe('Discord issue gate', () => {
     const started = await startDiscordSession('install-discord-issue-invalid-signature');
     const code = 'discord-oauth-code-invalid-signature';
     const signedRequest = await signedIssueRequest(started, { code });
-    const invalidSignature = encodeBase64Url(new Uint8Array(64).fill(7));
+    const discordApi = mockDiscordApi({
+      user: {
+        id: discordSnowflakeForAgeDays(31),
+        verified: true,
+      },
+    });
+    const mislabeled = await postDiscordIssue(started.env, { ...signedRequest, signature_alg: 'ed25519' });
+    expect(mislabeled.status).toBe(400);
+    const invalidSignature = encodeBase64Url(new Uint8Array(2420).fill(7));
 
     const invalidResponse = await postDiscordIssue(started.env, {
       ...signedRequest,
@@ -409,6 +448,7 @@ describe('Discord issue gate', () => {
     });
 
     expect(invalidResponse.status).toBe(401);
+    expect(discordApi.fetchMock).not.toHaveBeenCalled();
     await expect(readSessionByState(started.env, started.state)).resolves.toEqual(
       expect.objectContaining({
         status: 'pending',
@@ -417,12 +457,6 @@ describe('Discord issue gate', () => {
     );
 
     const sessionBeforeRetry = await readSessionByState(started.env, started.state);
-    const discordApi = mockDiscordApi({
-      user: {
-        id: discordSnowflakeForAgeDays(31),
-        verified: true,
-      },
-    });
     const validResponse = await postDiscordIssue(started.env, signedRequest);
 
     expect(validResponse.status).toBe(200);
@@ -1110,7 +1144,7 @@ describe('Discord issue gate', () => {
     const invalidSignatureBody = await signedIssueRequest(invalidSignatureSession, {
       code: 'discord-oauth-code-pkce-invalid-signature',
     });
-    const invalidSignature = encodeBase64Url(new Uint8Array(64).fill(9));
+    const invalidSignature = encodeBase64Url(new Uint8Array(2420).fill(9));
 
     const invalidSignatureResponse = await postDiscordIssue(invalidSignatureSession.env, {
       ...invalidSignatureBody,
@@ -2267,7 +2301,7 @@ async function signedIssueRequest(
   overrides: Partial<SignedDiscordIssueRequestInput> = {},
 ): Promise<
   SignedDiscordIssueRequestInput & {
-    signature_alg: 'ed25519';
+    signature_alg: 'ed25519' | 'ml-dsa-44';
     signature: string;
   }
 > {

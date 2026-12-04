@@ -37,11 +37,20 @@ function seedDiscordReservation(
     .run(seeded.installationId, input.status, input.credentialRef, seeded.subjectRef, input.issueStatus, now.toISOString());
 }
 
+async function seedDispatchedOperation(env: TestBrokerEnv, source: 'discord' | 'qq') {
+  const seeded = await seedRecoverableOperation(env, source, now);
+  if (source === 'discord') {
+    env.__db.prepare('INSERT INTO installations (installation_id, device_public_key, app_version) VALUES (?, ?, ?)')
+      .run(seeded.installationId, seeded.operation.device_public_key, '1.0.0');
+  }
+  return seeded;
+}
+
 describe.each(['discord', 'qq'] as const)('%s outstanding create responsibility', (source) => {
   it.each([false, true])('retains a held real create before a later ACK, provider visibility=%s', async (visibleBeforeResponse) => {
     vi.useFakeTimers(); vi.setSystemTime(now);
     const env = createTestBrokerEnv(); const provider = controlledProvider(); vi.stubGlobal('fetch', provider.fetchImpl);
-    const seeded = await seedRecoverableOperation(env, source, now);
+    const seeded = await seedDispatchedOperation(env, source);
     const gate = provider.gateCreate(visibleBeforeResponse);
     const delayed = workerPost(env, RESUME_PATH, seeded.authority);
     await gate.entered;
@@ -95,7 +104,7 @@ describe.each(['discord', 'qq'] as const)('%s outstanding create responsibility'
       return provider.fetchImpl(input, init);
     };
     vi.stubGlobal('fetch', fetchImpl);
-    const seeded = await seedRecoverableOperation(env, source, now);
+    const seeded = await seedDispatchedOperation(env, source);
     expect(await (await workerPost(env, RESUME_PATH, seeded.authority)).json()).not.toHaveProperty('openrouter_api_key');
     vi.setSystemTime(sixMinutesLater);
     await sweepStaleManagedOperations(env, sixMinutesLater);
@@ -120,7 +129,7 @@ describe.each(['discord', 'qq'] as const)('%s outstanding create responsibility'
       if (init?.method === 'POST' && new URL(String(input)).pathname === '/api/v1/keys') throw new Error('controlled lost response');
       return provider.fetchImpl(input, init);
     }) satisfies typeof fetch);
-    const seeded = await seedRecoverableOperation(env, source, now);
+    const seeded = await seedDispatchedOperation(env, source);
     await workerPost(env, RESUME_PATH, seeded.authority);
     for (const minutes of [6, 62, 90]) {
       const later = new Date(now.getTime() + minutes * 60_000); vi.setSystemTime(later);

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createDeviceKeyPair, signCanonicalStatusRequest } from './test-support/ed25519';
+import { createDeviceKeyPair, signCanonicalStatusRequest } from './test-support/installation-proof';
 import { createTestBrokerEnv, insertEntitlement } from './test-support/sqlite-d1';
-import { getTrialStatus, issueChallenge } from './test-support/trial-api';
+import { getTrialStatus, issueChallenge, seedBoundEd25519Installation } from './test-support/trial-api';
 
 
 function collectResponseKeys(value: unknown): string[] {
@@ -29,12 +29,13 @@ describe('GET /v1/trial/status response contract', () => {
   });
 
 
-  it('returns normalized active managed state with broker-side eligibility metadata', async () => {
+  it.each(['ml-dsa-44', 'ed25519'] as const)('returns normalized active managed state for a bound %s proof', async (algorithm) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-04-08T06:00:00Z'));
 
     const env = createTestBrokerEnv();
-    const keyPair = await createDeviceKeyPair();
+    const keyPair = await createDeviceKeyPair(algorithm);
+    if (algorithm === 'ed25519') seedBoundEd25519Installation(env.__db, 'install-status-active', keyPair.devicePublicKey);
     await issueChallenge({
       env,
       installationId: 'install-status-active',

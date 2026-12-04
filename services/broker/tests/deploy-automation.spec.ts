@@ -52,6 +52,7 @@ describe('broker direct deploy automation', () => {
     const renderedConfig = readFileSync(outputPath, 'utf8');
     const config = JSON.parse(renderedConfig);
     expect(config.name).toBe('puripuly-heart-broker');
+    expect(config.compatibility_flags).toContain('webcrypto_modern_algorithms');
     expect(config.placement).toEqual({ mode: 'smart' });
     expect(config.triggers.crons).toEqual(['* * * * *']);
     expect(config.d1_databases).toEqual([

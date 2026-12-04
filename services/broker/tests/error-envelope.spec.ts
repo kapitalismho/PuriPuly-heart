@@ -4,7 +4,7 @@ import app from '../src/index';
 import {
   createDeviceKeyPair,
   signCanonicalIssueRequest,
-} from './test-support/ed25519';
+} from './test-support/installation-proof';
 import {
   createPendingReleaseSession,
   mockOpenRouterManagementApi,

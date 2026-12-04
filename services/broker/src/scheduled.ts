@@ -22,6 +22,7 @@ import type {
 import { hasOtherLiveOperation, markOperationActiveOnAck, sweepStaleManagedOperations } from './managed-operation';
 import { runNetworkIdentityBackfill } from './network-identity-migration';
 import { resolveNetworkIdentitySecrets } from './network-identity';
+import { deleteExpiredInstallationRotationState } from './installation-rotation';
 import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { deleteExpiredPuriProofNonces } from './puri-token';
 import { getRelayDailyUsage } from './relay-usage';
@@ -131,6 +132,7 @@ async function applyScheduledRetention(db: D1Database, now: Date): Promise<void>
     deleteExpiredChallengePreflightInstallations(db, { now }),
   );
   await runScheduledPhase(failures, () => deleteExpiredPuriProofNonces(db, now));
+  await runScheduledPhase(failures, () => deleteExpiredInstallationRotationState(db, now));
   throwFirstScheduledFailure(failures);
 }
 

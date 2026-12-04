@@ -4,7 +4,7 @@ import app from '../src/index';
 import {
   createDeviceKeyPair,
   signCanonicalStatusRequest,
-} from './test-support/ed25519';
+} from './test-support/installation-proof';
 import { insertVelocityCapHook } from './test-support/abuse-controls';
 import {
   createTestBrokerEnv,

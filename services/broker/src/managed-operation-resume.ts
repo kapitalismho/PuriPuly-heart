@@ -7,6 +7,7 @@ import {
   authenticateManagedOperationRequest,
   authorizeManagedOperationRequest,
   buildManagedOperationStatusBodyWithDelivery,
+  getDiscordOperationDevicePublicKey,
   getManagedOperation,
   isManagedOperationId,
   listManagedOperationAttempts,
@@ -194,7 +195,20 @@ export async function handleManagedOperationResume(c: Context<BrokerEnv>): Promi
       message: 'operation predates durable issuance context; start fresh authentication after cleanup',
     });
   }
-  const started = await startManagedOperationAttempt(db, operation, now);
+  const devicePublicKey = operation.issue_source === 'discord'
+    ? await getDiscordOperationDevicePublicKey(db, operation)
+    : null;
+  if (operation.issue_source === 'discord' && !devicePublicKey) {
+    return c.json({
+      ok: false, code: 'invalid_request', message: 'operation installation binding changed',
+    }, 409);
+  }
+  const started = await startManagedOperationAttempt(
+    db, operation, now,
+    devicePublicKey && operation.installation_id
+      ? { installationId: operation.installation_id, devicePublicKey }
+      : undefined,
+  );
   if (!started.ok) {
     const current = (await getManagedOperation(db, operation.operation_id)) ?? operation;
     return c.json(await resumeStateBody(db, current));
@@ -206,9 +220,10 @@ export async function handleManagedOperationResume(c: Context<BrokerEnv>): Promi
     const latest = await getLatestOperationDelivery(db, operation.operation_id);
     hasLiveDelivery = !!latest && latest.status === 'pending' && latest.expires_at > now.toISOString();
   }
-  if (operation.issue_source === 'discord') {
+  if (operation.issue_source === 'discord' && devicePublicKey) {
     return executeDiscordResumeIssuance(c, {
       operation,
+      devicePublicKey,
       attemptIndex: attempt.attempt_index,
       hasLiveDelivery,
       now,

@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 
-import { isBase64Url, randomBase64Url, sha256Base64Url, verifyEd25519Signature } from './crypto';
+import { installationProofAlgorithm, randomBase64Url, sha256Base64Url, validInstallationSignature, validInstallationSignatureEncoding, verifyInstallationSignature, type InstallationProofAlgorithm } from './crypto';
 
 import type {
   InstallationRecord,
@@ -21,7 +21,7 @@ import {
   resolveClientIp,
   resolveRequestNetworkIdentitySecrets,
 } from './abuse-controls';
-import { errorResponse as publicErrorResponse } from './broker-error';
+import { errorResponse as publicErrorResponse, installationUpgradeRequired } from './broker-error';
 import {
   normalizeManagedState,
   normalizeTrialStatusResponse,
@@ -122,12 +122,13 @@ export async function handleTrialChallenge(
     return errorResponse(c, 400, 'invalid_request', appVersionBoundsError);
   }
 
-  if (!isBase64Url(devicePublicKey, 32)) {
+  const algorithm = installationProofAlgorithm(devicePublicKey);
+  if (!algorithm) {
     return errorResponse(
       c,
       400,
       'invalid_request',
-      'device_public_key must be base64url-encoded Ed25519 public key bytes',
+      'device_public_key must be a supported installation public key',
     );
   }
 
@@ -241,6 +242,10 @@ export async function handleTrialChallenge(
     });
   }
 
+  if (!existingInstallation && algorithm === 'ed25519') {
+    return installationUpgradeRequired(c);
+  }
+
   if (entitlement && isDiscordManagedPendingRelease(entitlement)) {
     return releaseNotAllowedResponse(c, entitlement);
   }
@@ -280,7 +285,7 @@ export async function handleTrialChallenge(
 
   if (existingInstallation) {
     if (entitlement?.status === 'pending_release') {
-      await clearPendingReleaseSessionTokenState(c.env.BROKER_DB, entitlement);
+      await clearPendingReleaseSessionTokenState(c.env.BROKER_DB, entitlement, devicePublicKey);
     }
 
     const updateSucceeded = await updateChallengeForInstallation(c.env.BROKER_DB, {
@@ -303,13 +308,19 @@ export async function handleTrialChallenge(
           nowIso: now.toISOString(),
         },
       );
+      if (!persistedChallenge) {
+        return errorResponse(
+          c, 409, 'device_public_key_mismatch',
+          'challenge must use the registered device_public_key for installation_id',
+        );
+      }
 
       responseChallenge = persistedChallenge.challenge;
       responseChallengeExpiresAt = persistedChallenge.challenge_expires_at;
     }
   } else {
     try {
-      await insertChallengeForInstallation(c.env.BROKER_DB, challengeWriteInput);
+      await insertChallengeForInstallation(c.env.BROKER_DB, { ...challengeWriteInput, algorithm });
     } catch (error) {
       if (!isUniqueConstraintError(error)) {
         throw error;
@@ -432,12 +443,12 @@ export async function handleTrialChallengeVerify(
     return errorResponse(c, 400, 'invalid_request', hardwareHashBoundsError);
   }
 
-  if (!isBase64Url(devicePublicKey, 32) || !isBase64Url(signature, 64)) {
+  if (!validInstallationSignature(devicePublicKey, signature)) {
     return errorResponse(
       c,
       400,
       'invalid_request',
-      'device_public_key and signature must be base64url-encoded Ed25519 values',
+      'device_public_key and signature must be matching installation proof values',
     );
   }
 
@@ -549,7 +560,9 @@ export async function handleTrialChallengeVerify(
     );
   }
 
-  const signatureIsValid = await verifyEd25519Signature({
+  const signatureIsValid = await verifyInstallationSignature({
+    method: 'POST',
+    path: '/v1/trial/challenge/verify',
     devicePublicKey,
     signature,
     payload: buildCanonicalVerifyPayload({
@@ -660,10 +673,10 @@ export async function handleTrialChallengeVerify(
   }
 
   if (entitlement?.status === 'pending_release') {
-    await clearPendingReleaseSessionTokenState(c.env.BROKER_DB, entitlement);
+    await clearPendingReleaseSessionTokenState(c.env.BROKER_DB, entitlement, devicePublicKey);
   }
 
-  const challengeConsumed = await consumeChallenge(c.env.BROKER_DB, {
+  const consume = prepareConsumeChallenge(c.env.BROKER_DB, {
     installationId,
     devicePublicKey,
     challenge,
@@ -673,18 +686,6 @@ export async function handleTrialChallengeVerify(
     appVersion,
     lastSeenAt: now.toISOString(),
   });
-
-  if (!challengeConsumed) {
-    return respondVerifyFailure(
-      errorResponse(
-        c,
-        409,
-        'challenge_consumed',
-        'challenge has already been consumed or replaced',
-      ),
-    );
-  }
-
   const releaseToken = randomBase64Url(32);
   const releaseTokenExpiresAt = new Date(
     now.getTime() + TRIAL_RELEASE_TOKEN_TTL_SECONDS * 1000,
@@ -692,8 +693,8 @@ export async function handleTrialChallengeVerify(
   const releaseSessionRef = randomBase64Url(16);
   const releaseTokenHash = await sha256Base64Url(releaseToken);
 
-  if (entitlement) {
-    const updateResult = await c.env.BROKER_DB.prepare(
+  const publishRelease = entitlement
+    ? c.env.BROKER_DB.prepare(
       `UPDATE openrouter_entitlements
           SET release_session_ref = ?,
               release_token_hash = ?,
@@ -702,9 +703,11 @@ export async function handleTrialChallengeVerify(
               verified_hardware_hash_salt_version = ?
         WHERE installation_id = ?
           AND status = ?
+          AND changes() = 1
+          AND (managed_credential_ref IS NULL OR managed_credential_ref NOT GLOB '__issue_lock__:*')
           AND (
             discord_issue_status IS NULL
-            OR discord_issue_status NOT IN ('issuing', 'cleanup_required')
+            OR discord_issue_status NOT IN ('issuing', 'delivery_pending', 'cleanup_required')
           )`,
     )
       .bind(
@@ -716,20 +719,7 @@ export async function handleTrialChallengeVerify(
         installationId,
         'pending_release',
       )
-      .run();
-
-    if ((updateResult.meta.changes ?? 0) !== 1) {
-      const currentEntitlement = await getEntitlement(c.env.BROKER_DB, installationId);
-      if (currentEntitlement) {
-        return respondVerifyFailure(
-          releaseNotAllowedResponse(c, currentEntitlement),
-        );
-      }
-
-      throw new Error('pending_release entitlement missing after challenge consumption');
-    }
-  } else {
-    await c.env.BROKER_DB.prepare(
+    : c.env.BROKER_DB.prepare(
       `INSERT INTO openrouter_entitlements (
           installation_id,
           status,
@@ -742,7 +732,8 @@ export async function handleTrialChallengeVerify(
           release_token_expires_at,
           verified_hardware_hash,
           verified_hardware_hash_salt_version
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1
+          ON CONFLICT(installation_id) DO NOTHING`,
     )
       .bind(
         installationId,
@@ -756,11 +747,27 @@ export async function handleTrialChallengeVerify(
         releaseTokenExpiresAt,
         hardwareHash,
         installation.challenge_salt_version,
-      )
-      .run();
+      );
+
+  const [consumed, published] = await c.env.BROKER_DB.batch([consume, publishRelease]);
+  if ((consumed.meta.changes ?? 0) !== 1) {
+    return respondVerifyFailure(
+      errorResponse(
+        c,
+        409,
+        'challenge_consumed',
+        'challenge has already been consumed or replaced',
+      ),
+    );
   }
 
   const nextEntitlement = await getEntitlement(c.env.BROKER_DB, installationId);
+  if ((published.meta.changes ?? 0) !== 1) {
+    if (nextEntitlement) {
+      return respondVerifyFailure(releaseNotAllowedResponse(c, nextEntitlement));
+    }
+    throw new Error('pending_release entitlement missing after challenge consumption');
+  }
 
   return respondVerifySuccess(
     c.json({
@@ -820,12 +827,12 @@ export async function handleTrialStatus(c: Context<BrokerEnv>): Promise<Response
     );
   }
 
-  if (!isBase64Url(signature, 64)) {
+  if (!validInstallationSignatureEncoding(signature)) {
     return errorResponse(
       c,
       400,
       'invalid_request',
-      `${TRIAL_STATUS_SIGNATURE_HEADER} must be a base64url-encoded Ed25519 signature`,
+      `${TRIAL_STATUS_SIGNATURE_HEADER} must be a supported base64url installation signature`,
     );
   }
 
@@ -880,7 +887,9 @@ export async function handleTrialStatus(c: Context<BrokerEnv>): Promise<Response
     );
   }
 
-  const signatureIsValid = await verifyEd25519Signature({
+  const signatureIsValid = await verifyInstallationSignature({
+    method: 'GET',
+    path: '/v1/trial/status',
     devicePublicKey: installation.device_public_key,
     signature,
     payload: buildCanonicalStatusPayload({
@@ -924,6 +933,16 @@ export async function handleTrialStatus(c: Context<BrokerEnv>): Promise<Response
       message: velocityCapDecision.message,
       entitlement,
     });
+  }
+
+  const currentKey = await c.env.BROKER_DB.prepare(
+    'SELECT 1 FROM installations WHERE installation_id = ? AND device_public_key = ?',
+  ).bind(installationId, installation.device_public_key).first();
+  if (!currentKey) {
+    return errorResponse(
+      c, 401, 'signature_invalid',
+      'signature verification failed for the registered device_public_key',
+    );
   }
 
   return c.json(normalizeTrialStatusResponse(entitlement));
@@ -974,6 +993,7 @@ function isDiscordManagedPendingRelease(
   return (
     entitlement?.status === 'pending_release' &&
     (entitlement.discord_issue_status === 'issuing' ||
+      entitlement.discord_issue_status === 'delivery_pending' ||
       entitlement.discord_issue_status === 'cleanup_required')
   );
 }
@@ -1032,7 +1052,7 @@ function buildCanonicalStatusPayload(input: {
   );
 }
 
-async function consumeChallenge(
+function prepareConsumeChallenge(
   db: D1Database,
   input: {
     installationId: string;
@@ -1044,8 +1064,8 @@ async function consumeChallenge(
     appVersion: string;
     lastSeenAt: string;
   },
-): Promise<boolean> {
-  const result = await db
+): D1PreparedStatement {
+  return db
     .prepare(
       `UPDATE installations
           SET hardware_hash = ?,
@@ -1071,10 +1091,7 @@ async function consumeChallenge(
       input.challenge,
       input.challengeExpiresAt,
       input.challengeSaltVersion,
-    )
-    .run();
-
-  return (result.meta.changes ?? 0) === 1;
+    );
 }
 
 async function updateChallengeForInstallation(
@@ -1143,9 +1160,11 @@ async function clearPendingReleaseSessionTokenState(
     | 'release_token_expires_at'
     | 'discord_issue_status'
   >,
+  devicePublicKey: string,
 ): Promise<void> {
   if (
     entitlement.discord_issue_status === 'issuing' ||
+    entitlement.discord_issue_status === 'delivery_pending' ||
     entitlement.discord_issue_status === 'cleanup_required'
   ) {
     return;
@@ -1178,12 +1197,17 @@ async function clearPendingReleaseSessionTokenState(
           AND status = 'pending_release'
           AND (
             discord_issue_status IS NULL
-            OR discord_issue_status NOT IN ('issuing', 'cleanup_required')
+            OR discord_issue_status NOT IN ('issuing', 'delivery_pending', 'cleanup_required')
           )
           AND release_session_ref IS ?
           AND release_token_hash IS ?
           AND release_token_expires_at IS ?
-          AND managed_credential_ref IS ?`,
+          AND managed_credential_ref IS ?
+          AND EXISTS (
+            SELECT 1 FROM installations
+             WHERE installation_id = openrouter_entitlements.installation_id
+               AND device_public_key = ?
+          )`,
     )
     .bind(
       entitlement.installation_id,
@@ -1191,6 +1215,7 @@ async function clearPendingReleaseSessionTokenState(
       entitlement.release_token_hash,
       entitlement.release_token_expires_at,
       entitlement.managed_credential_ref,
+      devicePublicKey,
     )
     .run();
 }
@@ -1209,7 +1234,7 @@ async function resolveExistingInstallationChallengeReissue(
 ): Promise<{
   challenge: string;
   challenge_expires_at: string;
-}> {
+} | null> {
   const latestInstallation = await getInstallation(db, input.installationId);
 
   if (
@@ -1228,12 +1253,12 @@ async function resolveExistingInstallationChallengeReissue(
     !latestInstallation ||
     latestInstallation.device_public_key !== input.devicePublicKey
   ) {
-    throw new Error('existing installation challenge reissue lost installation binding');
+    return null;
   }
 
   const latestEntitlement = await getEntitlement(db, input.installationId);
   if (latestEntitlement?.status === 'pending_release') {
-    await clearPendingReleaseSessionTokenState(db, latestEntitlement);
+    await clearPendingReleaseSessionTokenState(db, latestEntitlement, input.devicePublicKey);
   }
 
   const retriedUpdateSucceeded = await updateChallengeForInstallation(db, {
@@ -1264,6 +1289,10 @@ async function resolveExistingInstallationChallengeReissue(
     };
   }
 
+  if (!finalInstallation || finalInstallation.device_public_key !== input.devicePublicKey) {
+    return null;
+  }
+
   throw new Error('existing installation challenge reissue lost persisted challenge state');
 }
 
@@ -1281,6 +1310,7 @@ async function insertChallengeForInstallation(
     challengeExpiresAt: string;
     challengeSaltVersion: number;
     nowIso: string;
+    algorithm: InstallationProofAlgorithm;
   },
 ): Promise<void> {
   await db
@@ -1294,7 +1324,7 @@ async function insertChallengeForInstallation(
           challenge_salt_version,
           created_at,
           last_seen_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 'ml-dsa-44'`,
     )
     .bind(
       input.installationId,
@@ -1305,6 +1335,7 @@ async function insertChallengeForInstallation(
       input.challengeSaltVersion,
       input.nowIso,
       input.nowIso,
+      input.algorithm,
     )
     .run();
 }

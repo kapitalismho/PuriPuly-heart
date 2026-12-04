@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { signCanonicalIssueRequest } from './test-support/ed25519';
+import { signCanonicalIssueRequest } from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import {
   createPendingReleaseSession,
