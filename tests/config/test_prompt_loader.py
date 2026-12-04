@@ -136,11 +136,22 @@ def test_chinese_target_variants_use_shared_chinese_rules() -> None:
     assert "Prefer natural softeners" in variables["targetLanguageRules"]
 
 
-def test_spanish_target_uses_spanish_rules() -> None:
-    variables = build_translation_prompt_variables("English", "Spanish")
+def test_target_rule_file_applies_without_loader_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "translation_prompt.md").write_text(
+        "${targetLanguageRulesSection}", encoding="utf-8"
+    )
+    rules_dir = tmp_path / "prompt-rules" / "target-language"
+    rules_dir.mkdir(parents=True)
+    (rules_dir / "spanish.md").write_text("* Spanish rule.", encoding="utf-8")
+    monkeypatch.setenv("PURIPULY_HEART_PROMPTS_DIR", str(tmp_path))
 
-    assert '"tú" or "usted"' in variables["targetLanguageRules"]
-    assert variables["targetLanguageRulesSection"].startswith("### Target language Rules\n")
+    spanish = build_translation_prompt_variables("English", "Spanish")
+    french = build_translation_prompt_variables("English", "French")
+
+    assert spanish["targetLanguageRulesSection"] == "### Target language Rules\n* Spanish rule.\n\n"
+    assert french["targetLanguageRulesSection"] == ""
 
 
 def test_warm_prompt_cache_prevents_request_time_file_reads(monkeypatch) -> None:
