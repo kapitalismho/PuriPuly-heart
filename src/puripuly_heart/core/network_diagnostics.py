@@ -6,10 +6,6 @@ from collections.abc import Iterator, Mapping
 from types import MappingProxyType
 from typing import Final, Literal, TypeAlias
 
-import httpx
-from requests import exceptions as requests_errors
-from urllib3 import exceptions as urllib3_errors
-
 from puripuly_heart.core.external_network import NetworkConfigurationError
 from puripuly_heart.core.messages import DiagnosticFieldValue
 
@@ -112,6 +108,10 @@ def transport_exception_chain(exc: BaseException | None) -> Iterator[BaseExcepti
 
 
 def classify_transport_error(exc: BaseException) -> TransportErrorKind | None:
+    import httpx
+    from requests import exceptions as requests_errors
+    from urllib3 import exceptions as urllib3_errors
+
     fallback: TransportErrorKind | None = None
     for item in transport_exception_chain(exc):
         if isinstance(item, NetworkConfigurationError):
@@ -147,6 +147,8 @@ def classify_transport_error(exc: BaseException) -> TransportErrorKind | None:
 
 
 def safe_transport_fields(exc: BaseException) -> dict[str, DiagnosticFieldValue]:
+    from requests import exceptions as requests_errors
+
     fields: dict[str, DiagnosticFieldValue] = {
         key: "unknown" for key in ("transport", "tls_source", "proxy_source", "tls_backend")
     }

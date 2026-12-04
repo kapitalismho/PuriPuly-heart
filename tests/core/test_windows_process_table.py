@@ -5,11 +5,13 @@ import os
 import subprocess
 import sys
 import threading
+from types import SimpleNamespace
 
 import pytest
 
 from puripuly_heart.config.process_capture_resolution import ResolvedProcessCaptureIdentity
 from puripuly_heart.config.settings_vnext.schema import ProcessCaptureTargetIntent
+from puripuly_heart.core.audio import windows_process_table
 from puripuly_heart.core.audio.process_identity import (
     SystemProcessIdentityWatcher,
     WindowsCurrentUserProcessSnapshots,
@@ -69,6 +71,43 @@ def test_process_list_reports_child_name_and_parent(child_process) -> None:
     entry = entries[child_process.pid]
     assert entry.parent_pid == os.getpid()
     assert entry.image_name.casefold() == expected_name.casefold()
+
+
+@pytest.mark.parametrize("after_first_entry", [False, True], ids=["first", "next"])
+def test_process_list_raises_instead_of_returning_failed_or_partial_snapshot(
+    monkeypatch, after_first_entry
+) -> None:
+    entry_type = windows_process_table._api().PROCESSENTRY32W
+    closed = []
+
+    def fail(_snapshot, _entry):
+        ctypes.set_last_error(5)
+        return False
+
+    def first(snapshot, entry):
+        if not after_first_entry:
+            return fail(snapshot, entry)
+        record = ctypes.cast(entry, ctypes.POINTER(entry_type)).contents
+        record.th32ProcessID = 42
+        record.szExeFile = "example.exe"
+        return True
+
+    def close(snapshot):
+        closed.append(snapshot)
+        ctypes.set_last_error(0)
+
+    kernel32 = SimpleNamespace(
+        CreateToolhelp32Snapshot=lambda *_args: 1,
+        Process32FirstW=first,
+        Process32NextW=fail,
+        CloseHandle=close,
+    )
+    api = SimpleNamespace(kernel32=kernel32, PROCESSENTRY32W=entry_type)
+    monkeypatch.setattr(windows_process_table, "_api", lambda: api)
+    with pytest.raises(OSError) as exc:
+        list_windows_processes()
+    assert exc.value.winerror == 5
+    assert closed == [1]
 
 
 def test_snapshot_reports_child_identity_like_psutil(child_process) -> None:

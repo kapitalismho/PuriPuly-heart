@@ -25,6 +25,7 @@ from puripuly_heart.app.services.managed.managed_auth import (
     ManagedAuthOwner,
     ManagedAuthState,
 )
+from puripuly_heart.app.services.overlay import overlay_application as overlay_app_module
 from puripuly_heart.app.services.overlay.overlay_application import OverlayApplicationOwner
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
@@ -746,6 +747,7 @@ async def test_cli_vr_compatibility_setting_replaces_running_steamvr_child(
                 child._exit_future.set_result(0)
                 return
 
+    monkeypatch.setattr(overlay_app_module, "sys", SimpleNamespace(platform="unavailable"))
     monkeypatch.setattr(DefaultOverlayProcessRunner, "prepare", prepare)
     monkeypatch.setattr(DefaultOverlayProcessRunner, "spawn", spawn)
     monkeypatch.setattr(OverlayBridge, "broadcast_shutdown", shutdown)

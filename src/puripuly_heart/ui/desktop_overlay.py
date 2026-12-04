@@ -1603,6 +1603,7 @@ class FletDesktopRendererWindow:
         bounds = self._startup_window_bounds
         if bounds is None:
             return None
+        generation = self._startup_generation
         try:
             result = await self._window_z_order_port.confirm_window_visible(
                 title,
@@ -1610,7 +1611,7 @@ class FletDesktopRendererWindow:
                 y=int(round(float(bounds["y"]))),
                 width=int(round(float(bounds["width"]))),
                 height=int(round(float(bounds["height"]))),
-                on_first_visible=self._on_first_visible_sample,
+                on_first_visible=lambda: self._on_first_visible_sample(generation),
             )
         except asyncio.CancelledError:
             raise
@@ -1653,13 +1654,12 @@ class FletDesktopRendererWindow:
             )
         return result
 
-    def _on_first_visible_sample(self) -> None:
-        generation = self._startup_generation
+    def _on_first_visible_sample(self, generation: int) -> None:
         if self._preview_catalog is not None:
             return
         if self._first_visible_generation is not None:
             return
-        if not isinstance(generation, int) or generation <= 0:
+        if generation <= 0 or generation != self._startup_generation:
             return
         if self._closed.is_set():
             return

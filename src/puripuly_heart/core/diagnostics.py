@@ -16,8 +16,6 @@ from itertools import islice
 from threading import RLock
 from uuid import uuid4
 
-import httpx
-
 from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.core.diagnostic_codes import (
     AUDIO_DIAGNOSE_FAILURE_CODES,
@@ -1226,6 +1224,8 @@ def exception_diagnostics(
     category: DiagnosticCategory = "lifecycle",
     fields: Mapping[str, object] | None = None,
 ) -> ErrorDiagnostics:
+    import httpx
+
     seen: set[int] = set()
     remaining = [DIAGNOSTIC_CAUSE_MAX_COUNT]
 
