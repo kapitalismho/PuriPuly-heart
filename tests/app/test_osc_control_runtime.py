@@ -25,6 +25,7 @@ from puripuly_heart.app.services.osc import control_runtime as control_runtime_m
 from puripuly_heart.app.services.osc.control_runtime import OscControlIntegrationOwner
 from puripuly_heart.app.services.osc.state_publisher import (
     OscCanonicalState,
+    OscStatePublisher,
     state_from_settings,
 )
 from puripuly_heart.app.services.settings.settings_application import osc_control_presentation_state
@@ -679,6 +680,7 @@ async def test_in_process_complete_control_matrix_projects_final_canonical_state
         ("PuriPuly_MuteSync", True),
         ("PuriPuly_ChatboxSource", True),
         ("PuriPuly_SelfSrcLang", 16),
+        ("PuriPuly_SelfSrcLang2", 7),
         ("PuriPuly_SelfDstLang", 11),
         ("PuriPuly_SelfDstLang2", 16),
         ("PuriPuly_PeerSrcLang", 5),
@@ -698,15 +700,80 @@ async def test_in_process_complete_control_matrix_projects_final_canonical_state
         assert projected[-1] == presentation_state(name)
 
     assert [state.changed_control for state in projected] == [name for name, _value in packets]
+    assert current[0].intent.languages.secondary_source_language == "en"
+    assert projected[-1].self_secondary_source_language == "en"
     assert current[0].intent.translation.model == "qwen38_flash"
     assert current[0].intent.translation.connection == "official_byok"
     assert projected[-1].translation_model == "qwen38_flash"
     assert projected[-1].translation_connection == "official_byok"
     assert len(runtime_calls) == 4
     assert translation_authorization_calls == [False]
-    assert len(settings_apply_calls) == 11
+    assert len(settings_apply_calls) == 12
     assert sender.messages == []
     await integration.close()
+
+
+@pytest.mark.asyncio
+async def test_secondary_source_osc_stores_inactive_language_and_publishes_effective_state() -> None:
+    current = AppSettingsVNext()
+
+    async def apply_settings(value: AppSettingsVNext) -> None:
+        nonlocal current
+        current = value
+
+    sender = FakeSender()
+    integration = OscControlIntegrationOwner(
+        receiver_owner=FakeReceiverOwner(),
+        settings_provider=lambda: current,
+        apply_settings=apply_settings,
+        application_provider=lambda: None,
+        sender_provider=lambda: sender,
+        state_provider=lambda: state_from_settings(current),
+        language_state_provider=lambda: (
+            current.intent.languages.source_language,
+            current.intent.languages.target_language,
+            current.intent.languages.peer_source_language,
+            current.intent.languages.peer_target_language,
+        ),
+        translation_model_normalizer=materialize_canonical_translation_settings,
+        query_service=FakeService(None),
+    )
+    address = "/avatar/parameters/PuriPuly_SelfSrcLang2"
+    await integration.configure_connection(mode="manual", send_port=9020, receive_port=9021)
+    try:
+        assert (address, 255) in sender.messages
+        sender.messages.clear()
+        for changed, value, stored, published, correction in (
+            ("SelfSrcLang2", 7, "en", 255, 255),
+            ("SelfASR", 10, "en", 7, 7),
+            ("SelfSrcLang", 1, "en", 255, 255),
+            ("SelfSrcLang", 17, "en", 7, 7),
+            ("SelfASR", 5, "en", 255, 255),
+            ("SelfSrcLang2", 16, "ja", 255, 255),
+            ("SelfSrcLang2", 17, "", 255, 255),
+            ("SelfSrcLang2", 16, "ja", 255, 255),
+            ("SelfASR", 7, "ja", 16, 16),
+            ("SelfSrcLang2", 255, "", 255, None),
+            ("SelfSrcLang2", 16, "ja", 16, None),
+            ("SelfSrcLang2", 17, "", 255, 255),
+        ):
+            result = await integration.router.dispatch_packet(
+                f"/avatar/parameters/PuriPuly_{changed}", value
+            )
+            assert result.applied
+            assert current.intent.languages.secondary_source_language == stored
+            assert sender.messages == ([(address, correction)] if correction is not None else [])
+            snapshot = FakeSender()
+            OscStatePublisher(snapshot).start(state_from_settings(current))
+            assert (address, published) in snapshot.messages
+            sender.messages.clear()
+            if correction is not None and changed == "SelfSrcLang2":
+                echo = await integration.router.dispatch_packet(address, correction)
+                assert echo.error == "echo_suppressed"
+                assert current.intent.languages.secondary_source_language == stored
+                assert sender.messages == []
+    finally:
+        await integration.close()
 
 
 @pytest.mark.asyncio
@@ -770,7 +837,9 @@ async def test_gemma_osc_inputs_restore_connection_and_publish_canonical_after_r
     assert current[0].intent.translation.connection == "openrouter"
     assert current[0].intent.translation.connection_history["gpt_6_luna"] == "official_byok"
     assert current[0].intent.translation.connection_history["gemma4_26b_31b"] == "openrouter"
-    assert sender.messages[15:] == ([(address, 0)] if model_id in (1, 2) else [])
+    assert sender.messages[len(OSC_PARAMETER_DEFINITIONS) :] == (
+        [(address, 0)] if model_id in (1, 2) else []
+    )
     assert saved and saved[-1]["intent"]["translation"]["model"] == "gemma4_26b_31b"
     await owner.close()
 
@@ -877,7 +946,7 @@ async def test_integration_shares_dynamic_receiver_and_transitions_modes() -> No
     assert service.advertisements[0].port == 49152
     assert sender.destinations[-1] == ("127.0.0.1", 9010)
     automatic_messages = len(sender.messages)
-    assert automatic_messages >= 15
+    assert automatic_messages >= len(OSC_PARAMETER_DEFINITIONS)
     diagnostics = integration.avatar_parameter_diagnostics
     assert "PuriPuly_Talk" in diagnostics["present"]
     assert "PuriPuly_SelfASR" in diagnostics["present"]
@@ -892,7 +961,7 @@ async def test_integration_shares_dynamic_receiver_and_transitions_modes() -> No
     assert receiver_owner.control_calls[-1] == (True, "127.0.0.1", 9021, True)
     assert service.stopped == 1
     assert sender.destinations[-1] == ("127.0.0.1", 9020)
-    assert len(sender.messages) == automatic_messages + 15
+    assert len(sender.messages) == automatic_messages + len(OSC_PARAMETER_DEFINITIONS)
 
     message_count = len(sender.messages)
     await integration.configure_connection(
@@ -1032,7 +1101,7 @@ async def test_avatar_change_requeries_and_republishes_full_state() -> None:
     await integration.query_runtime.on_avatar_change()
 
     assert service.avatar_queries > initial_queries
-    assert len(sender.messages) == 15
+    assert len(sender.messages) == len(OSC_PARAMETER_DEFINITIONS)
     await integration.close()
 
 
@@ -1089,13 +1158,12 @@ async def test_connection_start_fences_parameters_until_each_canonical_value_arr
     assert "PuriPuly_SelfSrcLang" in integration._resync_unsettled
     assert control_handler("/avatar/parameters/PuriPuly_SelfDstLang", (11,)) is True
 
-    assert (
-        "/avatar/parameters/PuriPuly_SelfDstLang2",
-        255,
-    ) in sender.messages
-    assert control_handler("/avatar/parameters/PuriPuly_SelfDstLang2", (255,)) is False
-    assert "PuriPuly_SelfDstLang2" not in integration._resync_unsettled
-    assert control_handler("/avatar/parameters/PuriPuly_SelfDstLang2", (16,)) is True
+    for name in ("PuriPuly_SelfSrcLang2", "PuriPuly_SelfDstLang2"):
+        address = f"/avatar/parameters/{name}"
+        assert (address, 255) in sender.messages
+        assert control_handler(address, (255,)) is False
+        assert name not in integration._resync_unsettled
+        assert control_handler(address, (16,)) is True
 
     translator = "/avatar/parameters/PuriPuly_Translator"
     assert control_handler(translator, (0,)) is False
@@ -1548,7 +1616,7 @@ async def test_invalid_control_republishes_full_canonical_state() -> None:
     control_handler = receiver_owner.packet_handlers["control_packet_handler"]
     assert control_handler("/avatar/parameters/PuriPuly_SelfASR", (99,)) is False
 
-    assert len(sender.messages) == 15
+    assert len(sender.messages) == len(OSC_PARAMETER_DEFINITIONS)
     assert {address for address, _value in sender.messages} == {
         f"/avatar/parameters/{name}"
         for name in (
@@ -1567,6 +1635,7 @@ async def test_invalid_control_republishes_full_canonical_state() -> None:
             "PuriPuly_SelfASR",
             "PuriPuly_PeerASR",
             "PuriPuly_Translator",
+            "PuriPuly_SelfSrcLang2",
         )
     }
     await integration.close()
@@ -1651,10 +1720,12 @@ async def test_off_transition_drains_an_admitted_dashboard_command() -> None:
     assert result.error == "router_disabled"
     assert application.completed is True
     assert integration.connection_mode == "off"
-    assert len(sender.messages) == 15
+    assert len(sender.messages) == len(OSC_PARAMETER_DEFINITIONS)
     assert ("/avatar/parameters/PuriPuly_Talk", True) not in sender.messages
     await integration.configure_connection(mode="manual", send_port=9020, receive_port=9021)
-    assert ("/avatar/parameters/PuriPuly_Talk", True) in sender.messages[15:]
+    assert ("/avatar/parameters/PuriPuly_Talk", True) in sender.messages[
+        len(OSC_PARAMETER_DEFINITIONS) :
+    ]
     await integration.close()
 
 
@@ -1731,10 +1802,10 @@ async def test_failed_cached_full_resync_requires_observed_obligation_completion
             and getattr(record, DIAGNOSTIC_RECORD_ATTRIBUTE)[0].code == "osc_state_send_recovered"
         )
         assert recovery.cause_id == failure["diagnostic_id"]
-        assert recovery.fields["local_send_completed"] == 15
+        assert recovery.fields["local_send_completed"] == len(OSC_PARAMETER_DEFINITIONS)
         assert recovery.fields["remote_delivery"] == "unacknowledged"
         if endpoint is not None:
-            assert len(sender.messages) == 45
+            assert len(sender.messages) == sent_after_failure + 1 + len(OSC_PARAMETER_DEFINITIONS)
             for _ in sender.messages:
                 packet, _source = endpoint.recvfrom(65535)
                 assert packet.startswith(b"/avatar/parameters/PuriPuly")

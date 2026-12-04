@@ -13,6 +13,7 @@ from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.domain.events import SelfTurnPresentation, SelfTurnTargetPresentation
 from puripuly_heart.domain.models import Translation
+from puripuly_heart.ui.components.language_modal import COLOR_ACTIVE_CONTROL, LanguageModal
 from puripuly_heart.ui.dashboard import capture as dashboard_capture_module
 from puripuly_heart.ui.dashboard.contract import (
     DashboardCaptureIntents,
@@ -25,7 +26,7 @@ from puripuly_heart.ui.overlay_peer_contract import (
     build_overlay_peer_consumer_contract,
 )
 from puripuly_heart.ui.views import dashboard as dashboard_module
-from tests.helpers.flet_page import attach_dummy_page
+from tests.helpers.flet_page import DummyPage, attach_dummy_page
 from tests.helpers.osc_presentation import osc_control_presentation_state
 from tests.ui.test_motion import LoopPage, Mount
 
@@ -107,6 +108,7 @@ class FakeDisplayCard:
         as_translation: bool = False,
         utterance_id=None,
         animate: bool = True,
+        enter: bool = True,
     ) -> None:
         _ = letter_spacing
         self._showing_status = False
@@ -187,6 +189,7 @@ class FakeLanguageCard:
         on_peer_swap_click,
         on_self_secondary_target_click=lambda: None,
         *,
+        on_self_secondary_source_click=lambda: None,
         motion_scope=None,
     ):
         self.on_self_source_click = on_self_source_click
@@ -195,10 +198,16 @@ class FakeLanguageCard:
         self.on_peer_source_click = on_peer_source_click
         self.on_peer_target_click = on_peer_target_click
         self.on_peer_swap_click = on_peer_swap_click
+        self.on_self_secondary_source_click = on_self_secondary_source_click
         self.on_self_secondary_target_click = on_self_secondary_target_click
         self.languages: list[tuple[str, str, str, str]] = []
         self.secondary_targets: list[str] = []
+        self.secondary_sources: list[str] = []
         self.row_labels: list[tuple[str, str]] = []
+        self.secondary_source_enabled: list[bool] = []
+
+    def set_self_secondary_source_enabled(self, enabled: bool) -> None:
+        self.secondary_source_enabled.append(enabled)
 
     def set_languages(
         self,
@@ -208,11 +217,13 @@ class FakeLanguageCard:
         peer_target: str,
         self_secondary_target: str = "",
         *,
+        self_secondary_source: str = "",
         swap: str | None = None,
         animate_change: bool = False,
     ) -> None:
         self.languages.append((self_source, self_target, peer_source, peer_target))
         self.secondary_targets.append(self_secondary_target)
+        self.secondary_sources.append(self_secondary_source)
 
     def set_row_labels(self, self_label: str, peer_label: str) -> None:
         self.row_labels.append((self_label, peer_label))
@@ -493,7 +504,7 @@ def test_dashboard_language_selection_animates_only_on_user_picker_changes(
     holders = {
         "self_source": self_row._source_slot._slot_content,
         "self_target": self_row._target_slot._slot_content,
-        "self_secondary": self_row._secondary_slot._slot_content,
+        "self_secondary": self_row._secondary_target_slot._slot_content,
         "peer_source": peer_row._source_slot._slot_content,
         "peer_target": peer_row._target_slot._slot_content,
     }
@@ -874,7 +885,7 @@ def test_dashboard_download_progress_updates_text_without_replaying_notice(
 
 
 @pytest.mark.parametrize("superseded", [False, True])
-def test_dashboard_manual_echo_does_not_reenter_optimistically_displayed_text(
+def test_dashboard_manual_submit_enters_and_echo_keeps_the_entrance(
     monkeypatch: pytest.MonkeyPatch, superseded: bool
 ) -> None:
     view = dashboard_module.DashboardView()
@@ -889,16 +900,18 @@ def test_dashboard_manual_echo_does_not_reenter_optimistically_displayed_text(
         view._on_submit("typed message")
         assert submissions == [("You", "typed message")]
         assert card._display_text.value == "typed message"
-        assert holder.opacity == 1.0
+        assert holder.opacity == 0.0
 
         if superseded:
             view.set_display_text("a newer notice", is_error=True, animate=False)
+            assert holder.opacity == 1.0
 
         echo_id = uuid4()
         view.set_display_text("typed message", language_code="ko", utterance_id=echo_id)
         assert card._display_text.value == "typed message"
-        assert holder.opacity == (0.0 if superseded else 1.0)
+        assert holder.opacity == 0.0
         page.drain(0.05)
+        assert holder.opacity == 1.0
 
         view.set_display_text("typed message, revised", language_code="ko", utterance_id=echo_id)
         assert holder.opacity == 1.0
@@ -1083,7 +1096,9 @@ def test_dashboard_projects_osc_state_without_emitting_intents(
                 peer_source_language="de",
                 peer_target_language="ko",
                 peer_source_mode="auto",
+                secondary_source_language="fr",
             ),
+            stt=replace(baseline.intent.stt, provider=STTProviderName.SONIOX.value),
             peer_stt=replace(baseline.intent.peer_stt, provider=STTProviderName.SONIOX.value),
         ),
     )
@@ -1104,10 +1119,11 @@ def test_dashboard_projects_osc_state_without_emitting_intents(
     )
     view.project_osc_control_state(
         osc_control_presentation_state(
-            "PuriPuly_SelfSrcLang",
+            "PuriPuly_SelfSrcLang2",
             settings=settings,
         )
     )
+    assert view.language_card.secondary_sources[-1] == "name-fr"
     view.project_osc_control_state(
         osc_control_presentation_state(
             "PuriPuly_SelfDstLang2",
@@ -1444,6 +1460,149 @@ def test_dashboard_apply_locale_and_dialog_open_paths(monkeypatch: pytest.Monkey
     assert dashboard_module.t("dashboard.warn_llm_key") in warning_texts
 
 
+def test_dashboard_primary_self_picker_excludes_auto(monkeypatch: pytest.MonkeyPatch) -> None:
+    view = _make_dashboard(monkeypatch)
+    attach_dummy_page(monkeypatch, view)
+    view.set_languages_from_codes("ja", "en", secondary_source_language="en")
+
+    view.language_card.on_self_source_click()
+
+    assert "auto" not in dict(FakeLanguageModal.languages)
+    assert FakeLanguageModal.opened[-1][0] == "ja"
+
+
+@pytest.mark.parametrize(
+    ("provider", "unsupported_code"),
+    [(STTProviderName.GEMINI_TRANSCRIBE, "bg"), (STTProviderName.QWEN_AUDIO, "tr")],
+)
+def test_dashboard_secondary_source_picker_disables_primary_and_unmapped_languages(
+    monkeypatch: pytest.MonkeyPatch, provider: STTProviderName, unsupported_code: str
+) -> None:
+    view = _make_dashboard(monkeypatch)
+    monkeypatch.setattr(dashboard_module, "LanguageModal", LanguageModal)
+    page = DummyPage()
+    attach_dummy_page(monkeypatch, view, page)
+    settings = AppSettingsVNext()
+    settings = replace(
+        settings,
+        intent=replace(
+            settings.intent,
+            languages=replace(settings.intent.languages, secondary_source_language=unsupported_code),
+            stt=replace(settings.intent.stt, provider=provider.value),
+        ),
+    )
+    view.project_osc_control_state(
+        osc_control_presentation_state("PuriPuly_SelfSrcLang2", settings=settings)
+    )
+    assert view.language_card.secondary_sources[-1] == ""
+    changes = []
+    view.on_language_change = changes.append
+
+    view.language_card.on_self_secondary_source_click()
+    options = page.opened[-1].content.content.controls[-1].controls
+    assert options[0].content.value == dashboard_module.t("dashboard.language.secondary_target.none")
+    assert options[0].bgcolor == COLOR_ACTIVE_CONTROL
+    assert next(option for option in options if option.content.value == "name-ko").on_click is None
+    assert (
+        next(option for option in options if option.content.value == f"name-{unsupported_code}")
+        .on_click
+        is None
+    )
+    next(option for option in options if option.content.value == "name-en").on_click(None)
+
+    assert changes[-1].secondary_source_code == "en"
+    assert changes[-1].recent_source_codes == ("en",)
+    assert view.language_card.secondary_sources[-1] == "name-en"
+
+    view.language_card.on_self_secondary_source_click()
+    options = page.opened[-1].content.content.controls[-1].controls
+    options[0].on_click(None)
+
+    assert changes[-1].secondary_source_code == ""
+    assert view.language_card.secondary_sources[-1] == ""
+
+
+def test_dashboard_secondary_source_reappears_when_asr_support_returns() -> None:
+    view = dashboard_module.DashboardView()
+    slot = view.language_card._self_row._secondary_source_slot
+    changes = []
+    view.on_language_change = changes.append
+    settings = AppSettingsVNext()
+    settings = replace(
+        settings,
+        intent=replace(
+            settings.intent,
+            languages=replace(settings.intent.languages, secondary_source_language="en"),
+        ),
+    )
+    view.project_osc_control_state(
+        osc_control_presentation_state("PuriPuly_SelfSrcLang2", settings=settings)
+    )
+
+    for provider, visible in ((STTProviderName.DEEPGRAM, False), (STTProviderName.SONIOX, True)):
+        projected = replace(
+            settings,
+            intent=replace(
+                settings.intent,
+                stt=replace(settings.intent.stt, provider=provider.value),
+            ),
+        )
+        view.project_osc_control_state(
+            osc_control_presentation_state("PuriPuly_SelfASR", settings=projected)
+        )
+        assert slot._text.visible is visible
+        assert slot._text.value == (dashboard_module.language_name("en") if visible else "")
+
+    assert changes == []
+
+
+@pytest.mark.parametrize(
+    ("provider", "unsupported_code"),
+    [(STTProviderName.GEMINI_TRANSCRIBE, "bg"), (STTProviderName.QWEN_AUDIO, "tr")],
+)
+def test_dashboard_secondary_source_plus_tracks_the_primary_language(
+    monkeypatch: pytest.MonkeyPatch, provider: STTProviderName, unsupported_code: str
+) -> None:
+    monkeypatch.setattr(dashboard_module, "LanguageModal", FakeLanguageModal)
+    FakeLanguageModal.opened = []
+    view = dashboard_module.DashboardView()
+    attach_dummy_page(monkeypatch, view, DummyPage())
+    slot = view.language_card._self_row._secondary_source_slot
+
+    assert slot.on_click is None
+    assert FakeLanguageModal.opened == []
+
+    settings = AppSettingsVNext()
+    settings = replace(
+        settings,
+        intent=replace(
+            settings.intent,
+            languages=replace(settings.intent.languages, secondary_source_language="en"),
+            stt=replace(settings.intent.stt, provider=provider.value),
+        ),
+    )
+    view.project_osc_control_state(
+        osc_control_presentation_state("PuriPuly_SelfSrcLang2", settings=settings)
+    )
+    assert slot._text.visible
+    slot.on_click(None)
+
+    assert FakeLanguageModal.languages[0][0] == dashboard_module.SECONDARY_LANGUAGE_NONE
+    assert len(FakeLanguageModal.opened) == 1
+
+    changes = []
+    view.on_language_change = changes.append
+    view._on_source_select(unsupported_code)
+    assert slot.on_click is None
+    assert not slot._text.visible
+    assert changes[-1].secondary_source_code == "en"
+
+    view._on_source_select("ko")
+
+    assert slot.on_click is not None
+    assert slot._text.value == dashboard_module.language_name("en")
+
+
 def test_dashboard_peer_source_dialog_lists_automatic_detection_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1452,7 +1611,7 @@ def test_dashboard_peer_source_dialog_lists_automatic_detection_first(
 
     view._open_peer_source_dialog()
 
-    assert FakeLanguageModal.languages[0][0] == dashboard_module.PEER_SOURCE_MODE_AUTO
+    assert FakeLanguageModal.languages[0][0] == "auto"
 
 
 def test_dashboard_automatic_peer_selection_preserves_manual_source_and_emits_auto_mode(
@@ -1471,7 +1630,7 @@ def test_dashboard_automatic_peer_selection_preserves_manual_source_and_emits_au
     )
     view.set_languages_from_codes("ko", "en", "ja", "fr")
 
-    view._on_peer_source_select(dashboard_module.PEER_SOURCE_MODE_AUTO)
+    view._on_peer_source_select("auto")
 
     assert view._peer_source_lang_code == "ja"
     assert changes[-1] == ("ko", "en", "ja", "fr", "auto")
@@ -1490,7 +1649,7 @@ def test_dashboard_automatic_peer_callback_type_error_is_not_retried(
     view.on_language_change = fail_after_recording
 
     with pytest.raises(TypeError, match="callback failure"):
-        view._on_peer_source_select(dashboard_module.PEER_SOURCE_MODE_AUTO)
+        view._on_peer_source_select("auto")
 
     assert len(calls) == 1
     assert calls[0][0].peer_source_mode == "auto"
@@ -1503,7 +1662,7 @@ def test_dashboard_automatic_peer_selection_emits_typed_change(
     calls = []
     view.on_language_change = calls.append
 
-    view._on_peer_source_select(dashboard_module.PEER_SOURCE_MODE_AUTO)
+    view._on_peer_source_select("auto")
 
     assert calls[-1].peer_source_mode == "auto"
 
@@ -2158,9 +2317,9 @@ def test_dashboard_secondary_target_dialog_offers_none_and_blocks_the_primary(
 
     view._open_secondary_target_dialog()
 
-    assert FakeLanguageModal.languages[0] == (dashboard_module.SECONDARY_TARGET_NONE, "")
+    assert FakeLanguageModal.languages[0] == (dashboard_module.SECONDARY_LANGUAGE_NONE, "")
     assert FakeLanguageModal.disabled_codes[-1] == {"en"}
-    assert FakeLanguageModal.opened[-1][0] == dashboard_module.SECONDARY_TARGET_NONE
+    assert FakeLanguageModal.opened[-1][0] == dashboard_module.SECONDARY_LANGUAGE_NONE
 
 
 def test_dashboard_secondary_target_selection_emits_and_renders(
@@ -2187,7 +2346,7 @@ def test_dashboard_secondary_target_none_clears_the_selection(
     view.set_languages_from_codes("ko", "en", "ja", "fr")
     view._on_secondary_target_select("ja")
 
-    view._on_secondary_target_select(dashboard_module.SECONDARY_TARGET_NONE)
+    view._on_secondary_target_select(dashboard_module.SECONDARY_LANGUAGE_NONE)
 
     assert view._secondary_target_lang_code == ""
     assert changes[-1] == ""
@@ -2297,20 +2456,26 @@ def test_dashboard_talk_loading_click_requests_off(
     assert view._stt_is_starting is False
 
 
-def test_dashboard_self_swap_keeps_the_secondary_target(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_dashboard_self_swap_keeps_noncolliding_secondaries(monkeypatch: pytest.MonkeyPatch) -> None:
     view = _make_dashboard(monkeypatch)
-    changes: list[tuple[str, str, str]] = []
-    view.on_language_change = lambda change: changes.append(
-        (change.source_code, change.target_code, change.secondary_target_code)
-    )
-    view.set_languages_from_codes("ko", "en", "ja", "fr")
+    changes = []
+    view.on_language_change = changes.append
+    view.set_self_secondary_source_language_codes({"ko", "en", "de"})
+    view.set_languages_from_codes("ko", "en", "ja", "fr", secondary_source_language="de")
     view._on_secondary_target_select("ja")
 
-    view._swap_languages()
+    view.language_card.on_self_swap_click()
 
-    assert changes[-1] == ("en", "ko", "ja")
+    change = changes[-1]
+    assert (change.source_code, change.target_code, change.secondary_target_code) == (
+        "en",
+        "ko",
+        "ja",
+    )
+    assert change.secondary_source_code == "de"
+    assert view.language_card.languages[-1][:2] == ("name-en", "name-ko")
+    assert view.language_card.secondary_sources[-1] == "name-de"
+    assert view.display_card.input_fonts[-1] == "font-en"
 
 
 def test_dashboard_self_swap_clears_a_secondary_that_would_collide(
@@ -2324,6 +2489,25 @@ def test_dashboard_self_swap_clears_a_secondary_that_would_collide(
 
     assert view._target_lang_code == "ko"
     assert view._secondary_target_lang_code == ""
+
+
+@pytest.mark.parametrize("action", ["select", "swap"])
+def test_dashboard_primary_source_change_clears_a_colliding_secondary(
+    monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    view = _make_dashboard(monkeypatch)
+    view.set_languages_from_codes("ko", "en", secondary_source_language="en")
+    changes = []
+    view.on_language_change = changes.append
+
+    if action == "select":
+        view._on_source_select("en")
+    else:
+        view.language_card.on_self_swap_click()
+    view.set_self_secondary_source_language_codes({"ko", "en"})
+
+    assert (changes[-1].source_code, changes[-1].secondary_source_code) == ("en", "")
+    assert view.language_card.secondary_sources[-1] == ""
 
 
 def test_dashboard_accepts_a_secondary_target_from_settings_projection(

@@ -53,6 +53,8 @@ async def test_model_context_lists_each_setting_once_by_tool_field_without_priva
 ):
     records = Records()
     records.values["settings.choices"] = catalog
+    languages = records.values["settings.current"]["settings"]["intent"]["languages"]
+    languages["secondary_source_language"] = "en"
     records.values["settings.current"]["private_presence"] = {
         "prompts.system_prompt_override": True,
         "local_llm.base_url": False,
@@ -73,6 +75,10 @@ async def test_model_context_lists_each_setting_once_by_tool_field_without_priva
     assert setting(view, "languages.secondary_target")["value"] == ""
     assert setting(view, "languages.target")["options_from"] == "languages.source"
     assert setting(view, "languages.secondary_target")["empty_label"]
+    assert view["languages"]["settings"]["languages.secondary_source"] == "en"
+    assert view["recognition"]["input_languages"]["languages.secondary_source"] == "en"
+    assert setting(view, "languages.secondary_source")["empty_label"]
+    assert "ko" not in setting(view, "languages.secondary_source")["options"]
     assert "official_byok" in setting(view, "translation.connection")["options"]["gpt_6_luna"]
     for field, source in (
         ("peer_stt.provider", "stt.provider"),

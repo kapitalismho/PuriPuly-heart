@@ -10,14 +10,26 @@ use windows::core::{Interface, PCWSTR};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 #[cfg(windows)]
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteFactory3, IDWriteFactory5, IDWriteFontCollection,
-    DWRITE_FACTORY_TYPE_SHARED,
+    DWriteCreateFactory, IDWriteFactory, IDWriteFactory2, IDWriteFactory3, IDWriteFactory5,
+    IDWriteFont1, IDWriteFontCollection, IDWriteFontFallback, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_MEDIUM,
+    DWRITE_UNICODE_RANGE,
 };
 
-pub const BUNDLED_NOTO_CJK_FILE_NAME: &str = "NotoSansCJK-Medium.ttc";
+pub const BUNDLED_FONT_FILE_NAMES: [&str; 5] = [
+    "NotoSansCJK-Medium.ttc",
+    "NotoSans-Medium.ttf",
+    "NotoSansArabic-Medium.ttf",
+    "NotoSansDevanagari-Medium.ttf",
+    "NotoSansThai-Medium.ttf",
+];
 const DIRECTWRITE_SYSTEM_FALLBACK: &str = "DirectWrite system fallback";
 
 const GENERAL_SYSTEM_FALLBACKS: &[&str] = &["Noto Sans", "Segoe UI", DIRECTWRITE_SYSTEM_FALLBACK];
+const ARABIC_SYSTEM_FALLBACKS: &[&str] = &["Segoe UI", DIRECTWRITE_SYSTEM_FALLBACK];
+const DEVANAGARI_SYSTEM_FALLBACKS: &[&str] =
+    &["Nirmala UI", "Segoe UI", DIRECTWRITE_SYSTEM_FALLBACK];
+const THAI_SYSTEM_FALLBACKS: &[&str] = &["Leelawadee UI", "Segoe UI", DIRECTWRITE_SYSTEM_FALLBACK];
 const KOREAN_SYSTEM_FALLBACKS: &[&str] =
     &["Malgun Gothic", "Segoe UI", DIRECTWRITE_SYSTEM_FALLBACK];
 const JAPANESE_SYSTEM_FALLBACKS: &[&str] = &[
@@ -40,6 +52,9 @@ const TRADITIONAL_CHINESE_SYSTEM_FALLBACKS: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontLanguageBucket {
     General,
+    Arabic,
+    Devanagari,
+    Thai,
     CjkKo,
     CjkJa,
     CjkZhHans,
@@ -68,9 +83,20 @@ impl FontLanguageBucket {
         }
     }
 
+    pub fn is_cjk(self) -> bool {
+        matches!(
+            self,
+            Self::CjkKo | Self::CjkJa | Self::CjkZhHans | Self::CjkZhHant
+        )
+    }
+
     pub fn directwrite_locale(self, language: Option<&str>) -> String {
+        let explicit = || normalize_explicit_locale(language);
         match self {
-            Self::General => normalize_explicit_locale(language).unwrap_or_else(|| "en-US".into()),
+            Self::General => explicit().unwrap_or_else(|| "en-US".into()),
+            Self::Arabic => explicit().unwrap_or_else(|| "ar".into()),
+            Self::Devanagari => explicit().unwrap_or_else(|| "hi".into()),
+            Self::Thai => explicit().unwrap_or_else(|| "th".into()),
             Self::CjkKo => "ko-KR".into(),
             Self::CjkJa => "ja-JP".into(),
             Self::CjkZhHans => "zh-CN".into(),
@@ -81,6 +107,9 @@ impl FontLanguageBucket {
     pub fn system_fallback_families(self) -> &'static [&'static str] {
         match self {
             Self::General => GENERAL_SYSTEM_FALLBACKS,
+            Self::Arabic => ARABIC_SYSTEM_FALLBACKS,
+            Self::Devanagari => DEVANAGARI_SYSTEM_FALLBACKS,
+            Self::Thai => THAI_SYSTEM_FALLBACKS,
             Self::CjkKo => KOREAN_SYSTEM_FALLBACKS,
             Self::CjkJa => JAPANESE_SYSTEM_FALLBACKS,
             Self::CjkZhHans => SIMPLIFIED_CHINESE_SYSTEM_FALLBACKS,
@@ -88,19 +117,26 @@ impl FontLanguageBucket {
         }
     }
 
-    fn bundled_face(self) -> Option<BundledFaceId> {
+    pub fn bundled_face(self) -> BundledFaceId {
         match self {
-            Self::General => None,
-            Self::CjkKo => Some(BundledFaceId::NotoCjkKrMedium),
-            Self::CjkJa => Some(BundledFaceId::NotoCjkJpMedium),
-            Self::CjkZhHans => Some(BundledFaceId::NotoCjkScMedium),
-            Self::CjkZhHant => Some(BundledFaceId::NotoCjkTcMedium),
+            Self::General => BundledFaceId::NotoSansMedium,
+            Self::Arabic => BundledFaceId::NotoSansArabicMedium,
+            Self::Devanagari => BundledFaceId::NotoSansDevanagariMedium,
+            Self::Thai => BundledFaceId::NotoSansThaiMedium,
+            Self::CjkKo => BundledFaceId::NotoCjkKrMedium,
+            Self::CjkJa => BundledFaceId::NotoCjkJpMedium,
+            Self::CjkZhHans => BundledFaceId::NotoCjkScMedium,
+            Self::CjkZhHant => BundledFaceId::NotoCjkTcMedium,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BundledFaceId {
+    NotoSansMedium,
+    NotoSansArabicMedium,
+    NotoSansDevanagariMedium,
+    NotoSansThaiMedium,
     NotoCjkKrMedium,
     NotoCjkJpMedium,
     NotoCjkScMedium,
@@ -108,19 +144,61 @@ pub enum BundledFaceId {
 }
 
 impl BundledFaceId {
+    pub const ALL: [Self; 8] = [
+        Self::NotoSansMedium,
+        Self::NotoSansArabicMedium,
+        Self::NotoSansDevanagariMedium,
+        Self::NotoSansThaiMedium,
+        Self::NotoCjkKrMedium,
+        Self::NotoCjkJpMedium,
+        Self::NotoCjkScMedium,
+        Self::NotoCjkTcMedium,
+    ];
+
     pub fn family_name(self) -> &'static str {
         match self {
+            Self::NotoSansMedium => "Noto Sans",
+            Self::NotoSansArabicMedium => "Noto Sans Arabic",
+            Self::NotoSansDevanagariMedium => "Noto Sans Devanagari",
+            Self::NotoSansThaiMedium => "Noto Sans Thai",
             Self::NotoCjkKrMedium => "Noto Sans CJK KR",
             Self::NotoCjkJpMedium => "Noto Sans CJK JP",
             Self::NotoCjkScMedium => "Noto Sans CJK SC",
             Self::NotoCjkTcMedium => "Noto Sans CJK TC",
         }
     }
+
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct BundledFaceSet(u8);
+
+impl BundledFaceSet {
+    pub const ALL: Self = Self(u8::MAX);
+
+    pub fn contains(self, face: BundledFaceId) -> bool {
+        self.0 & face.bit() != 0
+    }
+
+    pub fn insert(&mut self, face: BundledFaceId) {
+        self.0 |= face.bit();
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn len(self) -> u32 {
+        self.0.count_ones()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontSource {
-    BundledNotoCjkMedium,
+    BundledNotoMedium,
     SystemFont,
     SystemFallbackSentinel,
 }
@@ -298,7 +376,7 @@ impl ResolvedFontStyle {
     }
 
     pub fn fallback_chain(&self) -> Vec<&'static str> {
-        if self.source == FontSource::BundledNotoCjkMedium {
+        if self.source == FontSource::BundledNotoMedium {
             let mut chain = Vec::with_capacity(self.system_fallback_families.len() + 1);
             chain.push(self.family_name);
             chain.extend_from_slice(self.system_fallback_families);
@@ -311,7 +389,7 @@ impl ResolvedFontStyle {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontResolver {
-    bundled_font_available: bool,
+    bundled_faces: BundledFaceSet,
     bundled_font_failure: Option<String>,
     ui_language_hint: Option<String>,
 }
@@ -324,17 +402,17 @@ impl Default for FontResolver {
 
 impl FontResolver {
     pub fn with_bundle_available() -> Self {
-        Self {
-            bundled_font_available: true,
-            bundled_font_failure: None,
-            ui_language_hint: None,
-        }
+        Self::with_bundled_faces(BundledFaceSet::ALL, None)
     }
 
     pub fn with_bundle_unavailable(reason: impl Into<String>) -> Self {
+        Self::with_bundled_faces(BundledFaceSet::default(), Some(reason.into()))
+    }
+
+    pub fn with_bundled_faces(faces: BundledFaceSet, failure: Option<String>) -> Self {
         Self {
-            bundled_font_available: false,
-            bundled_font_failure: Some(reason.into()),
+            bundled_faces: faces,
+            bundled_font_failure: failure,
             ui_language_hint: None,
         }
     }
@@ -362,33 +440,19 @@ impl FontResolver {
         );
         let locale = bucket.directwrite_locale(language);
         let system_fallback_families = bucket.system_fallback_families();
-
-        if let Some(bundled_face) = bucket.bundled_face() {
-            if self.bundled_font_available {
-                return ResolvedFontStyle {
-                    bucket,
-                    source: FontSource::BundledNotoCjkMedium,
-                    bundled_face: Some(bundled_face),
-                    family_name: bundled_face.family_name(),
-                    weight: FontWeight::Medium,
-                    locale,
-                    system_fallback_families,
-                    fallback_reason: None,
-                };
-            }
-
+        let bundled_face = bucket.bundled_face();
+        if self.bundled_faces.contains(bundled_face) {
             return ResolvedFontStyle {
                 bucket,
-                source: FontSource::SystemFont,
-                bundled_face: None,
-                family_name: first_real_family(system_fallback_families),
-                weight: FontWeight::Regular,
+                source: FontSource::BundledNotoMedium,
+                bundled_face: Some(bundled_face),
+                family_name: bundled_face.family_name(),
+                weight: FontWeight::Medium,
                 locale,
                 system_fallback_families,
-                fallback_reason: Some(FontFallbackReason::BundledFontUnavailable),
+                fallback_reason: None,
             };
         }
-
         ResolvedFontStyle {
             bucket,
             source: FontSource::SystemFont,
@@ -397,8 +461,12 @@ impl FontResolver {
             weight: FontWeight::Regular,
             locale,
             system_fallback_families,
-            fallback_reason: None,
+            fallback_reason: Some(FontFallbackReason::BundledFontUnavailable),
         }
+    }
+
+    pub fn default_cjk_bucket(&self) -> FontLanguageBucket {
+        ui_language_bucket_hint(self.ui_language_hint.as_deref()).unwrap_or_else(unknown_cjk_bucket)
     }
 
     pub fn style_resolution_failure_fallback(bucket: FontLanguageBucket) -> ResolvedFontStyle {
@@ -434,18 +502,15 @@ impl FontResolver {
     }
 }
 
-pub fn bundled_font_path_from_exe_dir(exe_dir: &Path) -> PathBuf {
-    exe_dir
-        .join("puripuly_heart")
-        .join("data")
-        .join("fonts")
-        .join(BUNDLED_NOTO_CJK_FILE_NAME)
+pub fn bundled_font_dir_candidates(exe_dir: &Path) -> [PathBuf; 2] {
+    let fonts = |root: &Path| root.join("puripuly_heart").join("data").join("fonts");
+    [fonts(&exe_dir.join("app")), fonts(exe_dir)]
 }
 
-pub fn runtime_bundled_font_path() -> Result<PathBuf, std::io::Error> {
+pub fn runtime_bundled_font_dirs() -> Result<[PathBuf; 2], std::io::Error> {
     let current_exe = std::env::current_exe()?;
     let exe_dir = current_exe.parent().unwrap_or_else(|| Path::new("."));
-    Ok(bundled_font_path_from_exe_dir(exe_dir))
+    Ok(bundled_font_dir_candidates(exe_dir))
 }
 
 pub fn system_ui_language_hint() -> Option<String> {
@@ -492,43 +557,56 @@ fn ui_language_hint_from_windows_langid(langid: u16) -> Option<String> {
 #[cfg(windows)]
 #[derive(Debug, Clone)]
 pub struct WindowsBundledFontCollection {
-    path: PathBuf,
+    dir: PathBuf,
     collection: IDWriteFontCollection,
+    font_fallback: IDWriteFontFallback,
+    faces: BundledFaceSet,
+    problems: Vec<String>,
 }
 
 #[cfg(windows)]
 impl WindowsBundledFontCollection {
-    pub fn load_from_path(path: &Path) -> Result<Self, String> {
+    pub fn load_from_dir(dir: &Path, default_cjk: FontLanguageBucket) -> Result<Self, String> {
         let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
             .map_err(|error| format!("create DirectWrite factory: {error}"))?;
-        Self::load_with_factory(&factory, path)
+        Self::load_with_factory(&factory, dir, default_cjk)
     }
 
-    pub(crate) fn load_with_factory(factory: &IDWriteFactory, path: &Path) -> Result<Self, String> {
-        let absolute_path = path
+    pub(crate) fn load_with_factory(
+        factory: &IDWriteFactory,
+        dir: &Path,
+        default_cjk: FontLanguageBucket,
+    ) -> Result<Self, String> {
+        let absolute_dir = dir
             .canonicalize()
-            .map_err(|error| format!("canonicalize bundled font path {path:?}: {error}"))?;
+            .map_err(|error| format!("canonicalize bundled font directory {dir:?}: {error}"))?;
         let factory5: IDWriteFactory5 = factory
             .cast()
             .map_err(|error| format!("DirectWrite factory5 unavailable: {error}"))?;
         let factory3: IDWriteFactory3 = factory
             .cast()
             .map_err(|error| format!("DirectWrite factory3 unavailable: {error}"))?;
-        let path_wide = utf16_path_null(&absolute_path);
-        let font_file = unsafe {
-            factory
-                .CreateFontFileReference(PCWSTR::from_raw(path_wide.as_ptr()), None)
-                .map_err(|error| format!("create bundled font file reference: {error}"))?
-        };
         let builder = unsafe {
             factory5
                 .CreateFontSetBuilder()
                 .map_err(|error| format!("create bundled font set builder: {error}"))?
         };
-        unsafe {
-            builder
-                .AddFontFile(&font_file)
-                .map_err(|error| format!("add bundled TTC to font set: {error}"))?;
+        let mut problems = Vec::new();
+        for name in BUNDLED_FONT_FILE_NAMES {
+            let path = absolute_dir.join(name);
+            if !path.is_file() {
+                problems.push(format!("{name} missing"));
+                continue;
+            }
+            let path_wide = utf16_path_null(&path);
+            let added = unsafe {
+                factory
+                    .CreateFontFileReference(PCWSTR::from_raw(path_wide.as_ptr()), None)
+                    .and_then(|font_file| builder.AddFontFile(&font_file))
+            };
+            if let Err(error) = added {
+                problems.push(format!("{name} unloadable: {error}"));
+            }
         }
         let font_set = unsafe {
             builder
@@ -540,23 +618,196 @@ impl WindowsBundledFontCollection {
                 .CreateFontCollectionFromFontSet(&font_set)
                 .map_err(|error| format!("create bundled font collection: {error}"))?
         };
-        let collection = collection1
+        let collection: IDWriteFontCollection = collection1
             .cast()
             .map_err(|error| format!("upcast bundled font collection: {error}"))?;
-
+        let mut faces = BundledFaceSet::default();
+        for face in BundledFaceId::ALL {
+            if find_bundled_family(&collection, face)?.is_some() {
+                faces.insert(face);
+            }
+        }
+        if faces.is_empty() {
+            return Err(format!("no bundled font loaded: {}", problems.join("; ")));
+        }
+        let font_fallback = bundled_font_fallback(factory, &collection, faces, default_cjk)?;
         Ok(Self {
-            path: absolute_path,
+            dir: absolute_dir,
             collection,
+            font_fallback,
+            faces,
+            problems,
         })
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn faces(&self) -> BundledFaceSet {
+        self.faces
+    }
+
+    pub fn problems(&self) -> &[String] {
+        &self.problems
     }
 
     pub(crate) fn collection(&self) -> &IDWriteFontCollection {
         &self.collection
     }
+
+    pub(crate) fn font_fallback(&self) -> &IDWriteFontFallback {
+        &self.font_fallback
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn load_bundled_fonts(
+    factory: &IDWriteFactory,
+    dirs: Result<Vec<PathBuf>, String>,
+    ui_language_hint: Option<String>,
+) -> (FontResolver, Option<WindowsBundledFontCollection>) {
+    let default_cjk = FontResolver::with_bundle_available()
+        .with_optional_ui_language_hint(ui_language_hint.clone())
+        .default_cjk_bucket();
+    let mut best: Option<WindowsBundledFontCollection> = None;
+    let mut errors = Vec::new();
+    match dirs {
+        Ok(dirs) => {
+            for dir in dirs {
+                match WindowsBundledFontCollection::load_with_factory(factory, &dir, default_cjk) {
+                    Ok(loaded) => {
+                        let complete = loaded.faces() == BundledFaceSet::ALL;
+                        if best
+                            .as_ref()
+                            .is_none_or(|best| loaded.faces().len() > best.faces().len())
+                        {
+                            best = Some(loaded);
+                        }
+                        if complete {
+                            break;
+                        }
+                    }
+                    Err(error) => errors.push(format!("{} ({error})", dir.display())),
+                }
+            }
+        }
+        Err(error) => errors.push(error),
+    }
+    let resolver = match &best {
+        Some(collection) => FontResolver::with_bundled_faces(
+            collection.faces(),
+            (!collection.problems().is_empty()).then(|| {
+                format!(
+                    "{} ({})",
+                    collection.dir().display(),
+                    collection.problems().join("; ")
+                )
+            }),
+        ),
+        None => FontResolver::with_bundle_unavailable(errors.join("; ")),
+    };
+    (
+        resolver.with_optional_ui_language_hint(ui_language_hint),
+        best,
+    )
+}
+
+#[cfg(windows)]
+fn find_bundled_family(
+    collection: &IDWriteFontCollection,
+    face: BundledFaceId,
+) -> Result<Option<u32>, String> {
+    let family: Vec<u16> = face
+        .family_name()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut index = 0;
+    let mut exists = false.into();
+    unsafe {
+        collection.FindFamilyName(PCWSTR::from_raw(family.as_ptr()), &mut index, &mut exists)
+    }
+    .map_err(|error| format!("find bundled family {}: {error}", face.family_name()))?;
+    Ok(exists.as_bool().then_some(index))
+}
+
+#[cfg(windows)]
+fn bundled_face_unicode_ranges(
+    collection: &IDWriteFontCollection,
+    face: BundledFaceId,
+) -> Result<Vec<DWRITE_UNICODE_RANGE>, String> {
+    let error =
+        |error: windows::core::Error| format!("read {} coverage: {error}", face.family_name());
+    let index = find_bundled_family(collection, face)?
+        .ok_or_else(|| format!("bundled family {} missing", face.family_name()))?;
+    let font: IDWriteFont1 = unsafe {
+        collection
+            .GetFontFamily(index)
+            .and_then(|family| {
+                family.GetFirstMatchingFont(
+                    DWRITE_FONT_WEIGHT_MEDIUM,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                )
+            })
+            .and_then(|font| font.cast())
+    }
+    .map_err(error)?;
+    let mut count = 0;
+    let _ = unsafe { font.GetUnicodeRanges(None, &mut count) };
+    let mut ranges = vec![DWRITE_UNICODE_RANGE::default(); count as usize];
+    unsafe { font.GetUnicodeRanges(Some(&mut ranges), &mut count) }.map_err(error)?;
+    ranges.truncate(count as usize);
+    Ok(ranges)
+}
+
+#[cfg(windows)]
+fn bundled_font_fallback(
+    factory: &IDWriteFactory,
+    collection: &IDWriteFontCollection,
+    faces: BundledFaceSet,
+    default_cjk: FontLanguageBucket,
+) -> Result<IDWriteFontFallback, String> {
+    let factory2: IDWriteFactory2 = factory
+        .cast()
+        .map_err(|error| format!("DirectWrite factory2 unavailable: {error}"))?;
+    let builder = unsafe { factory2.CreateFontFallbackBuilder() }
+        .map_err(|error| format!("create bundled font fallback builder: {error}"))?;
+    for face in [
+        BundledFaceId::NotoSansMedium,
+        BundledFaceId::NotoSansArabicMedium,
+        BundledFaceId::NotoSansDevanagariMedium,
+        BundledFaceId::NotoSansThaiMedium,
+        default_cjk.bundled_face(),
+    ] {
+        if !faces.contains(face) {
+            continue;
+        }
+        let ranges = bundled_face_unicode_ranges(collection, face)?;
+        let family: Vec<u16> = face
+            .family_name()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            builder.AddMapping(
+                &ranges,
+                &[family.as_ptr()],
+                collection,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                1.0,
+            )
+        }
+        .map_err(|error| format!("map bundled font {}: {error}", face.family_name()))?;
+    }
+    let system = unsafe { factory2.GetSystemFontFallback() }
+        .map_err(|error| format!("system font fallback unavailable: {error}"))?;
+    unsafe { builder.AddMappings(&system) }
+        .map_err(|error| format!("append system font fallback: {error}"))?;
+    unsafe { builder.CreateFontFallback() }
+        .map_err(|error| format!("create bundled font fallback: {error}"))
 }
 
 #[cfg(windows)]
@@ -591,9 +842,8 @@ fn unknown_cjk_bucket() -> FontLanguageBucket {
 
 fn ui_language_bucket_hint(ui_language_hint: Option<&str>) -> Option<FontLanguageBucket> {
     match normalize_language_bucket(ui_language_hint) {
-        LanguageBucketNormalization::Known(FontLanguageBucket::General)
-        | LanguageBucketNormalization::Unknown => None,
-        LanguageBucketNormalization::Known(bucket) => Some(bucket),
+        LanguageBucketNormalization::Known(bucket) if bucket.is_cjk() => Some(bucket),
+        LanguageBucketNormalization::Known(_) | LanguageBucketNormalization::Unknown => None,
     }
 }
 
@@ -622,6 +872,9 @@ fn normalize_language_bucket(language: Option<&str>) -> LanguageBucketNormalizat
             LanguageBucketNormalization::Known(normalize_chinese_bucket(&subtags, false))
         }
         "yue" => LanguageBucketNormalization::Known(normalize_chinese_bucket(&subtags, true)),
+        "ar" | "ara" => LanguageBucketNormalization::Known(FontLanguageBucket::Arabic),
+        "hi" | "hin" => LanguageBucketNormalization::Known(FontLanguageBucket::Devanagari),
+        "th" | "tha" => LanguageBucketNormalization::Known(FontLanguageBucket::Thai),
         "und" | "x" => LanguageBucketNormalization::Unknown,
         _ if is_well_formed_general_language_tag(&subtags) => {
             LanguageBucketNormalization::Known(FontLanguageBucket::General)
@@ -742,5 +995,249 @@ mod tests {
             Some("zh-HK")
         );
         assert_eq!(ui_language_hint_from_windows_langid(0x0409), None);
+    }
+
+    #[cfg(windows)]
+    mod bundled_chain {
+        use std::cell::RefCell;
+        use std::path::PathBuf;
+
+        use windows::core::{implement, PCWSTR};
+        use windows::Win32::Graphics::DirectWrite::{
+            DWriteCreateFactory, IDWriteFactory, IDWriteFontFace3, IDWriteInlineObject,
+            IDWritePixelSnapping_Impl, IDWriteTextLayout2, IDWriteTextRenderer,
+            IDWriteTextRenderer_Impl, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_GLYPH_RUN,
+            DWRITE_GLYPH_RUN_DESCRIPTION, DWRITE_MATRIX, DWRITE_MEASURING_MODE,
+            DWRITE_STRIKETHROUGH, DWRITE_UNDERLINE,
+        };
+        use windows_core::{AsImpl, IUnknown, Interface, Ref, BOOL};
+
+        use super::super::{
+            bundled_font_dir_candidates, load_bundled_fonts, BundledFaceSet, FontLanguageBucket,
+            FontResolver, FontSource, WindowsBundledFontCollection, BUNDLED_FONT_FILE_NAMES,
+        };
+
+        #[implement(IDWriteTextRenderer)]
+        struct RunFamilies {
+            text: Vec<u16>,
+            runs: RefCell<Vec<(String, String)>>,
+        }
+
+        impl IDWritePixelSnapping_Impl for RunFamilies_Impl {
+            fn IsPixelSnappingDisabled(
+                &self,
+                _: *const core::ffi::c_void,
+            ) -> windows::core::Result<BOOL> {
+                Ok(false.into())
+            }
+
+            fn GetCurrentTransform(
+                &self,
+                _: *const core::ffi::c_void,
+                transform: *mut DWRITE_MATRIX,
+            ) -> windows::core::Result<()> {
+                unsafe {
+                    transform.write(DWRITE_MATRIX {
+                        m11: 1.0,
+                        m12: 0.0,
+                        m21: 0.0,
+                        m22: 1.0,
+                        dx: 0.0,
+                        dy: 0.0,
+                    })
+                };
+                Ok(())
+            }
+
+            fn GetPixelsPerDip(&self, _: *const core::ffi::c_void) -> windows::core::Result<f32> {
+                Ok(1.0)
+            }
+        }
+
+        impl IDWriteTextRenderer_Impl for RunFamilies_Impl {
+            fn DrawGlyphRun(
+                &self,
+                _: *const core::ffi::c_void,
+                _: f32,
+                _: f32,
+                _: DWRITE_MEASURING_MODE,
+                glyph_run: *const DWRITE_GLYPH_RUN,
+                description: *const DWRITE_GLYPH_RUN_DESCRIPTION,
+                _: Ref<IUnknown>,
+            ) -> windows::core::Result<()> {
+                let (glyph_run, description) = unsafe { (&*glyph_run, &*description) };
+                let face: IDWriteFontFace3 = glyph_run.fontFace.as_ref().unwrap().cast()?;
+                let names = unsafe { face.GetFamilyNames()? };
+                let length = unsafe { names.GetStringLength(0)? } as usize;
+                let mut family = vec![0u16; length + 1];
+                unsafe { names.GetString(0, &mut family)? };
+                let start = description.textPosition as usize;
+                let end = start + description.stringLength as usize;
+                self.runs.borrow_mut().push((
+                    String::from_utf16_lossy(&self.text[start..end]),
+                    String::from_utf16_lossy(&family[..length]),
+                ));
+                Ok(())
+            }
+
+            fn DrawUnderline(
+                &self,
+                _: *const core::ffi::c_void,
+                _: f32,
+                _: f32,
+                _: *const DWRITE_UNDERLINE,
+                _: Ref<IUnknown>,
+            ) -> windows::core::Result<()> {
+                Ok(())
+            }
+
+            fn DrawStrikethrough(
+                &self,
+                _: *const core::ffi::c_void,
+                _: f32,
+                _: f32,
+                _: *const DWRITE_STRIKETHROUGH,
+                _: Ref<IUnknown>,
+            ) -> windows::core::Result<()> {
+                Ok(())
+            }
+
+            fn DrawInlineObject(
+                &self,
+                _: *const core::ffi::c_void,
+                _: f32,
+                _: f32,
+                _: Ref<IDWriteInlineObject>,
+                _: BOOL,
+                _: BOOL,
+                _: Ref<IUnknown>,
+            ) -> windows::core::Result<()> {
+                Ok(())
+            }
+        }
+
+        fn run_families(
+            factory: &IDWriteFactory,
+            collection: &WindowsBundledFontCollection,
+            language: &str,
+            text: &str,
+        ) -> Vec<(String, String)> {
+            let style = FontResolver::with_bundle_available().resolve(Some(language), text);
+            let family: Vec<u16> = style.family_name.encode_utf16().chain([0]).collect();
+            let locale: Vec<u16> = style.locale.encode_utf16().chain([0]).collect();
+            let format = unsafe {
+                factory.CreateTextFormat(
+                    PCWSTR(family.as_ptr()),
+                    collection.collection(),
+                    DWRITE_FONT_WEIGHT_MEDIUM,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    40.0,
+                    PCWSTR(locale.as_ptr()),
+                )
+            }
+            .unwrap();
+            let units: Vec<u16> = text.encode_utf16().collect();
+            let layout =
+                unsafe { factory.CreateTextLayout(&units, &format, 10000.0, 1000.0) }.unwrap();
+            let layout2: IDWriteTextLayout2 = layout.cast().unwrap();
+            unsafe { layout2.SetFontFallback(collection.font_fallback()) }.unwrap();
+            let renderer: IDWriteTextRenderer = RunFamilies {
+                text: units,
+                runs: RefCell::new(Vec::new()),
+            }
+            .into();
+            unsafe { layout.Draw(None, &renderer, 0.0, 0.0) }.unwrap();
+            let recorded: &RunFamilies = unsafe { renderer.as_impl() };
+            let runs = recorded.runs.borrow().clone();
+            runs
+        }
+
+        fn family_of<'a>(runs: &'a [(String, String)], piece: &str) -> &'a str {
+            runs.iter()
+                .find(|(text, _)| text.contains(piece))
+                .map(|(_, family)| family.as_str())
+                .unwrap_or_else(|| panic!("no glyph run for {piece:?} in {runs:?}"))
+        }
+
+        #[test]
+        fn windows_graphics_bundled_chain_prefers_script_noto_before_system_fonts() {
+            let factory: IDWriteFactory =
+                unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.unwrap();
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../src/puripuly_heart/data/fonts");
+            let collection = WindowsBundledFontCollection::load_with_factory(
+                &factory,
+                &dir,
+                FontLanguageBucket::CjkKo,
+            )
+            .unwrap();
+
+            let japanese = run_families(&factory, &collection, "ja", "会おうPřijď a\u{1AB0} 😀");
+            assert_eq!(family_of(&japanese, "会"), "Noto Sans CJK JP");
+            assert_eq!(family_of(&japanese, "ř"), "Noto Sans");
+            assert_eq!(family_of(&japanese, "\u{1AB0}"), "Noto Sans");
+            assert!(!family_of(&japanese, "😀").starts_with("Noto Sans"));
+
+            let english = run_families(
+                &factory,
+                &collection,
+                "en",
+                "Hi 東京﹑大阪 مرحبا नमस्ते \u{11B00} สวัสดี",
+            );
+            assert_eq!(family_of(&english, "Hi"), "Noto Sans");
+            assert_eq!(family_of(&english, "東京"), "Noto Sans CJK KR");
+            assert_eq!(family_of(&english, "﹑"), "Noto Sans CJK KR");
+            assert_eq!(family_of(&english, "مرحبا"), "Noto Sans Arabic");
+            assert_eq!(family_of(&english, "नमस्ते"), "Noto Sans Devanagari");
+            assert_eq!(family_of(&english, "\u{11B00}"), "Noto Sans Devanagari");
+            assert_eq!(family_of(&english, "สวัสดี"), "Noto Sans Thai");
+        }
+
+        #[test]
+        fn windows_graphics_bundled_fonts_skip_incomplete_installed_dir_and_keep_partial_faces() {
+            let factory: IDWriteFactory =
+                unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.unwrap();
+            let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../src/puripuly_heart/data/fonts");
+            let root = std::env::temp_dir().join(format!(
+                "puripuly-bundled-font-candidates-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            let [installed, staged] = bundled_font_dir_candidates(&root);
+            std::fs::create_dir_all(&installed).unwrap();
+            std::fs::create_dir_all(&staged).unwrap();
+            std::fs::copy(
+                source.join(BUNDLED_FONT_FILE_NAMES[0]),
+                installed.join(BUNDLED_FONT_FILE_NAMES[0]),
+            )
+            .unwrap();
+            for name in BUNDLED_FONT_FILE_NAMES {
+                std::fs::copy(source.join(name), staged.join(name)).unwrap();
+            }
+
+            let (complete, chosen) =
+                load_bundled_fonts(&factory, Ok(vec![installed.clone(), staged.clone()]), None);
+            let chosen = chosen.unwrap();
+            assert_eq!(chosen.dir(), staged.canonicalize().unwrap());
+            assert_eq!(chosen.faces(), BundledFaceSet::ALL);
+            assert_eq!(complete.bundled_font_failure(), None);
+
+            let (partial, chosen) = load_bundled_fonts(&factory, Ok(vec![installed]), None);
+            assert!(chosen.is_some());
+            assert!(partial.bundled_font_failure().is_some());
+            assert_eq!(
+                partial.resolve(Some("ja"), "日本語").source,
+                FontSource::BundledNotoMedium
+            );
+            assert_eq!(
+                partial.resolve(Some("cs"), "Přijď").source,
+                FontSource::SystemFont
+            );
+            drop(chosen);
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 }

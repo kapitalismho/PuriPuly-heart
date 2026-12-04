@@ -585,6 +585,7 @@ async def test_strict_real_schema_excludes_private_content_and_uses_catalog_boun
             {"overlay.background_alpha": float("nan")},
             {"stt.provider": "local_parakeet_v3"},
             {"languages": {"source": "invented"}},
+            {"languages": {"secondary_source": "invented"}},
             {"languages": {"api_key": None}},
             {"languages": {}},
             {"languages": {"source": None}},
@@ -601,13 +602,16 @@ async def test_strict_real_schema_excludes_private_content_and_uses_catalog_boun
                 await tools.execute("manage_proposal", {"action": "settings", "changes": changes})
             )["status"] == "rejected"
         assert not control.submissions
-        values = {"languages": {"source": "en"}}
+        values = {"languages": {"target": "fr", "secondary_source": "ko", "source": "en"}}
         applied = await tools.execute("manage_proposal", {"action": "settings", "changes": values})
         assert applied["status"] == "needs_confirmation"
+        source_pair = {"languages": {"source": "en", "secondary_source": "ko"}}
+        assert applied["confirmation"]["changes"] == source_pair
         assert not control.submissions
         applied = await tools.confirm(applied["confirmation"]["id"], True)
         assert applied["status"] == "applied"
-        assert control.submissions[0]["changes"] == {"languages": {"source": "en"}}
+        assert control.submissions[0]["changes"] == source_pair
+        assert applied["confirmation"]["changes"] == {"languages": {"target": "fr"}}
     finally:
         await tools.close()
 

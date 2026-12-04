@@ -173,9 +173,8 @@ async fn real_gpu_outline_preserves_logical_exterior_ink_radius() {
         mask_ms: 0.0,
         erase_ms: 0.0,
     };
-    let font = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../src/puripuly_heart/data/fonts/NotoSansCJK-Medium.ttc");
-    let mut typesetter = PhotoTypesetter::with_font_path(&font).unwrap();
+    let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/puripuly_heart/data/fonts");
+    let mut typesetter = PhotoTypesetter::with_font_dir(&fonts).unwrap();
     let text = typesetter.typeset(&working, &prepared, "한글H").unwrap();
     let logical = text.style.outline.as_ref().unwrap().width;
     assert!(logical >= 6.0);

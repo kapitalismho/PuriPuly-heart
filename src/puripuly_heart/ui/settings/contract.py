@@ -137,8 +137,6 @@ class SettingsProviderStateSink(Protocol):
         remaining_percent: int | None = None,
     ) -> None: ...
 
-    def set_local_cpu_auto_available(self, available: bool) -> None: ...
-
     def set_gpu_devices(
         self,
         *,

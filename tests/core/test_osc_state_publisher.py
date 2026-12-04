@@ -11,6 +11,7 @@ from puripuly_heart.app.services.osc.state_publisher import (
     state_from_settings,
 )
 from puripuly_heart.config.provider_values import STTProviderName
+from puripuly_heart.config.settings_vnext import migration, serialization
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationConnection, TranslationModel
 
@@ -35,12 +36,13 @@ def test_state_publisher_sends_full_snapshot_then_only_deltas() -> None:
     state = OscCanonicalState()
 
     full = publisher.start(state)
-    assert len(full) == 15
-    assert len(sender.messages) == 15
+    assert len(full) == len(OSC_PARAMETER_DEFINITIONS)
+    assert len(sender.messages) == len(OSC_PARAMETER_DEFINITIONS)
     assert (
         "/avatar/parameters/PuriPuly_SelfDstLang2",
         255,
     ) in sender.messages
+    assert ("/avatar/parameters/PuriPuly_SelfSrcLang2", 255) in sender.messages
     assert (
         "/avatar/parameters/PuriPuly_ChatboxSource",
         False,
@@ -50,6 +52,18 @@ def test_state_publisher_sends_full_snapshot_then_only_deltas() -> None:
 
     changed = publisher.publish_delta(OscCanonicalState(translation=True, mute_sync=True))
     assert {item.parameter for item in changed} == {"PuriPuly_Trans", "PuriPuly_MuteSync"}
+
+
+def test_osc_snapshot_reports_off_for_an_invalid_persisted_secondary_source() -> None:
+    raw = serialization.to_dict(AppSettingsVNext())
+    raw["intent"]["stt"]["provider"] = "soniox"
+    raw["intent"]["languages"]["secondary_source_language"] = "en-GB"
+    settings = migration.from_dict(raw)
+    sender = FakeSender()
+
+    OscStatePublisher(sender).start(state_from_settings(settings))
+
+    assert ("/avatar/parameters/PuriPuly_SelfSrcLang2", 255) in sender.messages
 
 
 @pytest.mark.parametrize(
@@ -82,7 +96,7 @@ def test_state_publisher_full_snapshot_republishes_after_discovery() -> None:
     publisher.start(state)
     publisher.on_discovery(state)
 
-    assert len(sender.messages) == 30
+    assert len(sender.messages) == 2 * len(OSC_PARAMETER_DEFINITIONS)
 
 
 @pytest.mark.parametrize(
@@ -232,7 +246,7 @@ def test_partial_local_state_send_preserves_prefix_cache_and_failed_parameter() 
         publisher.start(OscCanonicalState())
     failure = caught.value
     assert failure.completed == 2
-    assert failure.requested == 15
+    assert failure.requested == len(OSC_PARAMETER_DEFINITIONS)
     assert len(publisher.last_published) == 2
     assert failure.parameter not in publisher.last_published
     assert isinstance(failure.__cause__, OSError)
@@ -240,5 +254,5 @@ def test_partial_local_state_send_preserves_prefix_cache_and_failed_parameter() 
     assert "forbidden-udp-body" not in str(failure)
     sender.fail = False
     remaining = publisher.publish_delta(OscCanonicalState())
-    assert len(remaining) == 13
-    assert len(publisher.last_published) == 15
+    assert len(remaining) == len(OSC_PARAMETER_DEFINITIONS) - failure.completed
+    assert len(publisher.last_published) == len(OSC_PARAMETER_DEFINITIONS)

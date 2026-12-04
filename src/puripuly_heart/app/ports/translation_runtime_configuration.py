@@ -11,6 +11,7 @@ class TranslationRuntimeSettingsValues:
     peer_source_language: str
     peer_target_language: str
     peer_source_mode: str
+    self_source_mode: str
     system_prompt: str
     chatbox_include_source: bool
     hangover_s: float

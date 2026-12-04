@@ -11,6 +11,7 @@ from uuid import UUID, uuid5
 
 from puripuly_heart.core.diagnostics import emit_failure
 from puripuly_heart.core.error_messages import provider_failure_report
+from puripuly_heart.core.language import map_detected_language_for_llm
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.orchestrator.configuration import (
@@ -84,6 +85,23 @@ class _FinalTranscriptSegment:
     attribution_state: str = "unavailable"
     source_text_start: int = 0
     source_text_end: int = 0
+
+
+def _self_speech_language(transcript: Transcript) -> str:
+    language = ""
+    for run in transcript.final_language_runs:
+        if not run.text.strip():
+            continue
+        code = run.language.strip().replace("_", "-").lower()
+        if not code or (language and code != language):
+            return ""
+        language = code
+    if not language or (
+        "".join(run.text for run in transcript.final_language_runs) != transcript.text
+    ):
+        return ""
+    detected = map_detected_language_for_llm(language)
+    return detected.code if detected is not None else ""
 
 
 def _final_transcript_segments(
@@ -884,16 +902,17 @@ class TranslationTurnLifecycleOwner:
         source_revision: int,
     ) -> TranslationTurnProcessResult:
         result = await self._process_child(child)
-        current = parent.children[child.target_index]
         if (
             parent.closed
             or self.is_child_cancellation_requested(child)
-            or current.provider_generation != child.provider_generation
             or (
                 source_revision != parent.source_revision
                 and parent.operations.get(child.target_index) is not asyncio.current_task()
             )
         ):
+            return result
+        current = parent.children[child.target_index]
+        if current.provider_generation != child.provider_generation:
             return result
         parent.results[child.target_index] = result
         parent.result_revisions[child.target_index] = parent.source_revision
@@ -1405,10 +1424,25 @@ class TranslationTurnLifecycleOwner:
         turn_generation: int,
         turn_order: int,
     ) -> tuple[TranslationTurnChild, ...]:
-        segments = _final_transcript_segments(
-            request.transcript,
-            split_speakers=request.turn_kind == "peer",
+        self_auto = (
+            request.turn_kind == "self" and request.config_snapshot.value.self_source_mode == "auto"
         )
+        if self_auto:
+            text = request.transcript.text
+            if not any(character.isalnum() for character in text):
+                return ()
+            segments = (
+                _FinalTranscriptSegment(
+                    text,
+                    _self_speech_language(request.transcript),
+                    source_text_end=len(text),
+                ),
+            )
+        else:
+            segments = _final_transcript_segments(
+                request.transcript,
+                split_speakers=request.turn_kind == "peer",
+            )
         child_specs = [
             (segment_index, target_index, segment, target_language)
             for segment_index, segment in enumerate(segments)
@@ -1427,7 +1461,7 @@ class TranslationTurnLifecycleOwner:
                 turn_kind=request.turn_kind,
                 run_index=run_index,
                 target_index=target_index,
-                run_language=segment.language,
+                run_language="" if self_auto else segment.language,
                 target_language=target_language,
                 primary_uses_parent_identity=primary_uses_parent_identity,
             )

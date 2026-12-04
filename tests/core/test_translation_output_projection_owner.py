@@ -10,6 +10,7 @@ import pytest
 
 from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.core.clock import FakeClock
+from puripuly_heart.core.conversation_history import ConversationHistory
 from puripuly_heart.core.orchestrator.configuration import (
     TranslationRuntimeConfig,
     TranslationRuntimeConfigurationOwner,
@@ -425,9 +426,17 @@ async def complete_cancelled_translation_target(
 
 
 @pytest.mark.asyncio
-async def test_translated_self_projects_ui_overlay_and_chatbox_once() -> None:
+@pytest.mark.parametrize(
+    ("source_mode", "turn_kind", "expected_source_language"),
+    [("manual", "self", "ja"), ("auto", "self", "ko"), ("auto", "manual", "ja")],
+)
+async def test_translated_self_projects_ui_overlay_and_chatbox_once(
+    source_mode: str, turn_kind: str, expected_source_language: str
+) -> None:
     overlay = RecordingOverlay()
-    owner, chatbox, ui_messages, config_owner = make_owner(overlay=overlay)
+    owner, chatbox, ui_messages, config_owner = make_owner(
+        overlay=overlay, configuration=TranslationRuntimeConfig(self_source_mode=source_mode)
+    )
     translation = Translation(
         utterance_id=uuid4(),
         text="translated",
@@ -439,11 +448,15 @@ async def test_translated_self_projects_ui_overlay_and_chatbox_once() -> None:
 
     receipt = await admit_and_project_single_translation(
         owner,
-        submission(
-            config_owner,
-            channel="self",
-            outcome="translated",
-            translation=translation,
+        replace(
+            submission(
+                config_owner,
+                channel="self",
+                outcome="translated",
+                translation=translation,
+            ),
+            source="Mic" if turn_kind == "self" else "You",
+            turn_kind=turn_kind,
         ),
     )
 
@@ -457,6 +470,7 @@ async def test_translated_self_projects_ui_overlay_and_chatbox_once() -> None:
         "translation_final",
         "utterance_closed",
     ]
+    assert overlay.events[0].source_language == expected_source_language
     assert [message.text for message in chatbox.messages] == ["source text (translated)"]
     assert chatbox.messages[0].self_turn_key == (0, 0)
 
@@ -511,6 +525,7 @@ async def test_dual_target_projection_publishes_first_completion_then_ordered_sn
     configuration = TranslationRuntimeConfig(
         target_language="zh-CN",
         self_target_languages=("zh-CN", "ja"),
+        self_source_mode="auto",
     )
     overlay = RecordingOverlay()
     owner, chatbox, ui_messages, config_owner = make_owner(
@@ -526,7 +541,9 @@ async def test_dual_target_projection_publishes_first_completion_then_ordered_sn
     await owner.complete_self_target(secondary, "translated")
     assert [event.type for event in ui_messages.events] == [UIEventType.OSC_SENT]
     assert overlay.events == []
-    await project_admitted_translation(owner, self_submission(primary, text="你好"))
+    await project_admitted_translation(
+        owner, replace(self_submission(primary, text="你好"), turn_kind="self")
+    )
     await owner.complete_self_target(primary, "translated")
 
     assert [message.utterance_id for message in chatbox.messages] == [
@@ -567,6 +584,7 @@ async def test_dual_target_projection_publishes_first_completion_then_ordered_sn
         primary.utterance_id,
         primary.utterance_id,
     ]
+    assert overlay.events[0].source_language == configuration.source_language
     assert owner.self_turn_aggregate_count == 0
     assert owner.self_turn_tombstone_count == 1
 
@@ -887,6 +905,32 @@ async def test_target_with_multiple_source_runs_publishes_only_after_all_runs_co
     ]
 
 
+@pytest.mark.parametrize("outcome", ["source_only", "failed", "cancelled"])
+def test_unsubmitted_manual_terminal_records_configured_source_language(outcome) -> None:
+    owner, _chatbox, _ui, config_owner = make_owner(
+        configuration=TranslationRuntimeConfig(source_language="ko", self_source_mode="auto")
+    )
+    runtime_logging, _stream = _make_runtime_logging_capture()
+    history = ConversationHistory()
+    runtime_logging.set_conversation_history_observer(history.observe_conversation)
+    owner.diagnostics.runtime_logging = runtime_logging
+    (child,) = self_children(config_owner, source_parts=("안녕하세요",))
+    child = replace(child, source="Clipboard", turn_kind="manual", detected_language=None)
+
+    try:
+        owner.record_child_terminal_conversation(child, outcome)
+
+        (record,) = history.conversation_records
+        assert (record.source_text, record.source_language, record.disposition) == (
+            "안녕하세요",
+            "ko",
+            outcome,
+        )
+        assert record.translated_text is None
+    finally:
+        runtime_logging.close()
+
+
 def test_peer_segment_conversation_sources_keep_distinct_semantic_identity() -> None:
     owner, _chatbox, _ui_messages, config_owner = make_owner()
     runtime_logging, log_stream = _make_runtime_logging_capture()
@@ -972,45 +1016,81 @@ def _conversation_messages(log_stream) -> list[str]:
     ]
 
 
-def test_self_conversation_without_detected_language_uses_configured_source() -> None:
+@pytest.mark.parametrize(
+    ("source_mode", "turn_kind", "detected_language", "translated_source", "expected_languages"),
+    [
+        ("manual", "self", None, "", ("ko", "ko")),
+        ("manual", "self", "ja", "en", ("ja", "en")),
+        ("auto", "self", None, "auto", ("ko", "ko")),
+        ("auto", "self", "ja", "en", ("ko", "ko")),
+        ("auto", "manual", None, "ja", ("ko", "ja")),
+    ],
+)
+def test_self_conversation_uses_configured_source_only_for_auto_speech(
+    source_mode: str,
+    turn_kind: str,
+    detected_language: str | None,
+    translated_source: str,
+    expected_languages: tuple[str, str],
+) -> None:
     owner, _chatbox, _ui_messages, config_owner = make_owner(
-        configuration=TranslationRuntimeConfig(source_language="ko", target_language="ja")
+        configuration=TranslationRuntimeConfig(
+            source_language="ko", target_language="ja", self_source_mode=source_mode
+        )
     )
-    runtime_logging, log_stream = _make_runtime_logging_capture()
+    runtime_logging, _stream = _make_runtime_logging_capture()
+    observed = []
+    runtime_logging.set_conversation_history_observer(observed.append)
     owner.diagnostics.runtime_logging = runtime_logging
-    child = replace(self_children(config_owner)[0], detected_language=None)
+    child = replace(
+        self_children(config_owner)[0],
+        detected_language=detected_language,
+        turn_kind=turn_kind,
+        source="Mic" if turn_kind == "self" else "You",
+    )
     submission = self_submission(child)
     assert submission.translation is not None
     submission = replace(
         submission,
-        translation=replace(submission.translation, source_language=""),
+        turn_kind=turn_kind,
+        translation=replace(submission.translation, source_language=translated_source),
     )
 
     try:
         owner._record_conversation_submission(submission)
 
-        conversation = _conversation_messages(log_stream)
-        assert conversation
-        assert all("Unknown language" not in message for message in conversation)
-        assert any("Original (Korean)" in message for message in conversation)
+        assert tuple(record.source_language for record in observed) == expected_languages
     finally:
         runtime_logging.close()
 
 
-def test_self_terminal_conversation_without_detected_language_uses_configured_source() -> None:
+@pytest.mark.parametrize(
+    ("source_mode", "detected_language", "expected_label"),
+    [
+        ("manual", None, "Korean"),
+        ("manual", "ja", "Japanese"),
+        ("auto", None, "Korean"),
+        ("auto", "ja", "Korean"),
+    ],
+)
+def test_self_terminal_conversation_preserves_source_language_for_speech_mode(
+    source_mode: str, detected_language: str | None, expected_label: str
+) -> None:
     owner, _chatbox, _ui_messages, config_owner = make_owner(
-        configuration=TranslationRuntimeConfig(source_language="ko", target_language="ja")
+        configuration=TranslationRuntimeConfig(
+            source_language="ko", target_language="ja", self_source_mode=source_mode
+        )
     )
     runtime_logging, log_stream = _make_runtime_logging_capture()
     owner.diagnostics.runtime_logging = runtime_logging
-    child = replace(self_children(config_owner)[0], detected_language=None)
+    child = replace(self_children(config_owner)[0], detected_language=detected_language)
 
     try:
         owner.record_child_terminal_conversation(child, "cancelled")
 
         conversation = _conversation_messages(log_stream)
         assert len(conversation) == 1
-        assert "Original (Korean)" in conversation[0]
+        assert f"Original ({expected_label})" in conversation[0]
     finally:
         runtime_logging.close()
 
@@ -1341,11 +1421,12 @@ async def test_closed_self_turn_uses_only_current_target_without_unowned_live_ca
             target_language="en",
             self_target_languages=("en", "ja"),
             chatbox_include_source=False,
+            self_source_mode="auto",
         ),
         overlay=presenter,
     )
     turn_id = uuid4()
-    primary = Translation(turn_id, "current primary", source_language="ko", target_language="en")
+    primary = Translation(turn_id, "current primary", source_language="ja", target_language="en")
     secondary = Translation(
         uuid4(), "secondary translation", source_language="ko", target_language="ja"
     )
@@ -1391,6 +1472,7 @@ async def test_closed_self_turn_uses_only_current_target_without_unowned_live_ca
             )
         )
         block = presenter.snapshot().blocks[0]
+        assert block.primary_language == "ko"
         assert block.secondary_text == expected_secondary
         assert block.secondary_language == ("en" if expected_secondary else None)
         assert chatbox.messages[-1].text == "secondary translation"
@@ -1412,6 +1494,7 @@ async def test_closed_self_turn_uses_only_current_target_without_unowned_live_ca
             lambda: any(block.block_variant == "finalized" for block in presenter.snapshot().blocks)
         )
         block = presenter.snapshot().blocks[0]
+        assert block.primary_language == "ko"
         assert block.secondary_text == "current primary"
         assert block.secondary_language == "en"
         assert chatbox.messages[-1].text == "current primary\nsecondary translation"

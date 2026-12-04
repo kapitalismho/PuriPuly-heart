@@ -449,9 +449,11 @@ async def test_set_languages_applies_when_any_value_differs() -> None:
 
 
 @pytest.mark.asyncio
-async def test_primary_osc_target_change_clears_an_equal_secondary_target() -> None:
+async def test_primary_osc_language_changes_clear_matching_secondary_languages() -> None:
     current = _with_languages(
         AppSettingsVNext(),
+        source_language="ko",
+        secondary_source_language="en",
         target_language="en",
         secondary_target_language="fr",
     )
@@ -469,13 +471,15 @@ async def test_primary_osc_target_change_clears_an_equal_secondary_target() -> N
     )
 
     result = await application.set_languages(
-        self_source="ko",
+        self_source="en",
         self_target="fr",
         peer_source="en",
         peer_target="ko",
     )
 
     assert result is True
+    assert current.intent.languages.source_language == "en"
+    assert current.intent.languages.secondary_source_language == ""
     assert current.intent.languages.target_language == "fr"
     assert current.intent.languages.secondary_target_language == ""
 

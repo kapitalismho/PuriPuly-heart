@@ -1127,6 +1127,52 @@ async def test_settings_routes_converge_provider_and_general_effects(
         await app.stop()
 
 
+@pytest.mark.asyncio
+async def test_settings_apply_and_read_secondary_source_language(tmp_path, monkeypatch):
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(path)
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["intent"]["stt"]["provider"] = "gemini_transcribe"
+    settings["intent"]["languages"]["source_language"] = "ko"
+    settings["intent"]["languages"]["target_language"] = "en"
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    app = compose_headless_application(path)
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("secondary-source-control")
+        catalog = await control.query("settings.choices", {})
+        choices = catalog["choices"]["languages"]
+        assert choices["secondary_source_unset"] == ""
+        assert set(choices["secondary_source_codes"]) == set(choices["codes"]) - {"ko"}
+        pending = await control.submit(
+            "settings.apply",
+            {"changes": {"languages": {"secondary_source": "en"}}},
+            request_id="set-secondary-source",
+        )
+        assert (await control.wait(pending["operation_id"], timeout=5))["status"] == "applied"
+        current = await control.query("settings.current", {})
+        languages = current["settings"]["intent"]["languages"]
+        assert languages["secondary_source_language"] == "en"
+        assert languages["source_language"] == "ko"
+        assert languages["target_language"] == "en"
+        assert languages["peer_source_mode"] == "manual"
+        persisted = json.loads(path.read_text(encoding="utf-8"))
+        assert persisted["intent"]["languages"]["secondary_source_language"] == "en"
+
+        pending = await control.submit(
+            "settings.apply",
+            {"changes": {"languages": {"secondary_source": ""}}},
+            request_id="clear-secondary-source",
+        )
+        assert (await control.wait(pending["operation_id"], timeout=5))["status"] == "applied"
+        current = await control.query("settings.current", {})
+        assert current["settings"]["intent"]["languages"]["secondary_source_language"] == ""
+    finally:
+        await app.stop()
+
+
 @pytest.mark.parametrize("retry_route", ("mixed", "provider_only"))
 @pytest.mark.parametrize("failure_mode", ("exception", "unavailable"))
 async def test_failed_mixed_settings_explicit_retry_converges_without_general_only_retry(

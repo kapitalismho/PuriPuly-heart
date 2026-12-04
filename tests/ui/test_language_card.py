@@ -34,15 +34,18 @@ def _build_language_card(clicks: dict[str, int] | None = None) -> LanguageCard:
         on_peer_source_click=record("peer_source"),
         on_peer_target_click=record("peer_target"),
         on_peer_swap_click=record("peer_swap"),
-        on_self_secondary_target_click=record("self_secondary"),
+        on_self_secondary_source_click=record("self_secondary_source"),
+        on_self_secondary_target_click=record("self_secondary_target"),
     )
 
 
 def _mute(monkeypatch: pytest.MonkeyPatch, card: LanguageCard) -> None:
     for row in (card._self_row, card._peer_row):
         slots = [row._source_slot, row._target_slot]
-        if row._secondary_slot is not None:
-            slots.append(row._secondary_slot)
+        if row._secondary_source_slot is not None:
+            slots.append(row._secondary_source_slot)
+        if row._secondary_target_slot is not None:
+            slots.append(row._secondary_target_slot)
         for slot in slots:
             monkeypatch.setattr(type(slot._text), "update", lambda self: None)
             monkeypatch.setattr(type(slot._placeholder_icon), "update", lambda self: None)
@@ -97,14 +100,17 @@ def test_rows_expose_no_tooltip() -> None:
     assert card._peer_row.tooltip is None
 
 
-def test_only_the_self_row_carries_a_secondary_target_slot() -> None:
+def test_only_the_self_row_carries_secondary_slots() -> None:
     card = _build_language_card()
 
-    assert card._self_row._secondary_slot is not None
-    assert card._peer_row._secondary_slot is None
+    assert card._self_row._source_holder.content.controls == [
+        card._self_row._source_slot,
+        card._self_row._secondary_source_slot,
+    ]
+    assert card._peer_row._source_holder.content is card._peer_row._source_slot
     assert card._self_row._target_column.controls == [
         card._self_row._target_slot,
-        card._self_row._secondary_slot,
+        card._self_row._secondary_target_slot,
     ]
     assert card._peer_row._target_column.controls == [card._peer_row._target_slot]
 
@@ -118,7 +124,7 @@ def test_secondary_target_is_styled_exactly_like_the_primary(
     card.set_languages("한국어", "English", "English", "한국어", "日本語")
 
     primary = card._self_row._target_slot._text
-    secondary = card._self_row._secondary_slot._text
+    secondary = card._self_row._secondary_target_slot._text
 
     assert secondary.value == "日本語"
     assert secondary.color == primary.color == COLOR_NEUTRAL_DARK
@@ -131,7 +137,7 @@ def test_the_add_placeholder_keeps_its_own_colour(monkeypatch: pytest.MonkeyPatc
     _mute(monkeypatch, card)
 
     card.set_languages("한국어", "English", "English", "한국어")
-    secondary = card._self_row._secondary_slot
+    secondary = card._self_row._secondary_target_slot
 
     assert secondary._placeholder_icon.color == COLOR_DISPLAY_SOURCE
 
@@ -143,33 +149,36 @@ def test_the_add_placeholder_keeps_its_own_colour(monkeypatch: pytest.MonkeyPatc
     assert secondary._text.color == COLOR_NEUTRAL_DARK
 
 
-def test_an_empty_secondary_target_hides_the_add_placeholder_until_the_target_area_is_hovered(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("side", ["source", "target"])
+def test_an_empty_secondary_hides_the_add_placeholder_until_its_area_is_hovered(
+    monkeypatch: pytest.MonkeyPatch, side: str
 ) -> None:
     card = _build_language_card()
     _mute(monkeypatch, card)
 
     card.set_languages("한국어", "English", "English", "한국어")
-    secondary = card._self_row._secondary_slot
+    row = card._self_row
+    secondary = getattr(row, f"_secondary_{side}_slot")
+    hover = getattr(row, f"_{side}_holder").on_hover
 
     assert secondary._text.visible is False
     assert secondary._placeholder_icon.visible is True
     assert secondary._placeholder_icon.opacity == 0.0
     assert secondary._placeholder_icon.scale == 0.84
-    assert secondary._placeholder_icon.icon == language_card_module.SECONDARY_TARGET_ADD_ICON
+    assert secondary._placeholder_icon.icon == ft.Icons.ADD
 
-    card._self_row._on_target_area_hover(SimpleNamespace(data="true"))
+    hover(SimpleNamespace(data="true"))
     assert secondary._placeholder_icon.opacity == 1.0
     assert secondary._placeholder_icon.scale == 1.0
 
-    card._self_row._on_target_area_hover(SimpleNamespace(data="false"))
+    hover(SimpleNamespace(data="false"))
     assert secondary._placeholder_icon.opacity == 0.0
     assert secondary._placeholder_icon.scale == 0.84
 
 
 def test_the_placeholder_fades_instead_of_toggling_layout() -> None:
     card = _build_language_card()
-    placeholder = card._self_row._secondary_slot._placeholder_icon
+    placeholder = card._self_row._secondary_target_slot._placeholder_icon
 
     assert placeholder.animate_opacity is not None
     assert placeholder.animate_opacity.duration == language_card_module.LANGUAGE_HOVER_ANIMATION_MS
@@ -182,7 +191,7 @@ def test_hovering_the_target_area_never_reveals_a_placeholder_over_a_chosen_seco
     _mute(monkeypatch, card)
 
     card.set_languages("한국어", "English", "English", "한국어", "日本語")
-    secondary = card._self_row._secondary_slot
+    secondary = card._self_row._secondary_target_slot
 
     card._self_row._on_target_area_hover(SimpleNamespace(data="true"))
 
@@ -191,13 +200,13 @@ def test_hovering_the_target_area_never_reveals_a_placeholder_over_a_chosen_seco
     assert secondary._placeholder_icon.opacity == 0.0
 
 
-def test_only_the_target_area_carries_the_reveal_hover() -> None:
+def test_only_the_language_areas_carry_the_reveal_hover() -> None:
     card = _build_language_card()
     row = card._self_row
 
     assert row.on_hover is None
     assert row._target_holder.on_hover is not None
-    assert row._source_holder.on_hover is None
+    assert row._source_holder.on_hover is not None
     assert row._icon_holder.on_hover is None
 
 
@@ -209,7 +218,7 @@ def test_the_reveal_survives_a_language_refresh(monkeypatch: pytest.MonkeyPatch)
     card._self_row._on_target_area_hover(SimpleNamespace(data="true"))
     card.set_languages("한국어", "Français", "English", "한국어")
 
-    assert card._self_row._secondary_slot._placeholder_icon.opacity == 1.0
+    assert card._self_row._secondary_target_slot._placeholder_icon.opacity == 1.0
 
 
 def test_the_blank_secondary_slot_stays_clickable(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -218,10 +227,10 @@ def test_the_blank_secondary_slot_stays_clickable(monkeypatch: pytest.MonkeyPatc
     _mute(monkeypatch, card)
     card.set_languages("한국어", "English", "English", "한국어")
 
-    assert card._self_row._secondary_slot._placeholder_icon.opacity == 0.0
-    card._self_row._secondary_slot.on_click(None)
+    assert card._self_row._secondary_target_slot._placeholder_icon.opacity == 0.0
+    card._self_row._secondary_target_slot.on_click(None)
 
-    assert clicks["self_secondary"] == 1
+    assert clicks["self_secondary_target"] == 1
 
 
 def test_the_row_height_is_identical_with_and_without_a_secondary_target(
@@ -233,14 +242,14 @@ def test_the_row_height_is_identical_with_and_without_a_secondary_target(
     card.set_languages("한국어", "English", "English", "한국어", "日本語")
     with_secondary = (
         card._self_row._target_slot.height,
-        card._self_row._secondary_slot.height,
+        card._self_row._secondary_target_slot.height,
         card._self_row._arrow.height,
     )
 
     card.set_languages("한국어", "English", "English", "한국어")
     without_secondary = (
         card._self_row._target_slot.height,
-        card._self_row._secondary_slot.height,
+        card._self_row._secondary_target_slot.height,
         card._self_row._arrow.height,
     )
 
@@ -254,7 +263,8 @@ def test_every_slot_opens_its_own_picker(monkeypatch: pytest.MonkeyPatch) -> Non
 
     card._self_row._source_slot.on_click(None)
     card._self_row._target_slot.on_click(None)
-    card._self_row._secondary_slot.on_click(None)
+    card._self_row._secondary_source_slot.on_click(None)
+    card._self_row._secondary_target_slot.on_click(None)
     card._self_row._arrow.on_click(None)
     card._peer_row._source_slot.on_click(None)
     card._peer_row._target_slot.on_click(None)
@@ -263,7 +273,8 @@ def test_every_slot_opens_its_own_picker(monkeypatch: pytest.MonkeyPatch) -> Non
     assert clicks == {
         "self_source": 1,
         "self_target": 1,
-        "self_secondary": 1,
+        "self_secondary_source": 1,
+        "self_secondary_target": 1,
         "self_swap": 1,
         "peer_source": 1,
         "peer_target": 1,
@@ -280,10 +291,10 @@ def test_hover_highlights_the_slot_and_the_arrow(monkeypatch: pytest.MonkeyPatch
     card._self_row._source_slot._on_hover(SimpleNamespace(data="false"))
     assert card._self_row._source_slot._text.color == COLOR_NEUTRAL_DARK
 
-    card._self_row._secondary_slot._on_hover(SimpleNamespace(data="true"))
-    assert card._self_row._secondary_slot._text.color == COLOR_PRIMARY
-    card._self_row._secondary_slot._on_hover(SimpleNamespace(data="false"))
-    assert card._self_row._secondary_slot._text.color == COLOR_NEUTRAL_DARK
+    card._self_row._secondary_target_slot._on_hover(SimpleNamespace(data="true"))
+    assert card._self_row._secondary_target_slot._text.color == COLOR_PRIMARY
+    card._self_row._secondary_target_slot._on_hover(SimpleNamespace(data="false"))
+    assert card._self_row._secondary_target_slot._text.color == COLOR_NEUTRAL_DARK
 
     card._peer_row._on_arrow_hover(SimpleNamespace(data="true"))
     assert card._peer_row._arrow_icon.color == COLOR_PRIMARY
@@ -295,16 +306,17 @@ def test_all_slots_share_one_font_size(monkeypatch: pytest.MonkeyPatch) -> None:
     card = _build_language_card()
     _mute(monkeypatch, card)
 
-    card.set_languages("한국어", "English", "English", "한국어", "日本語")
+    card.set_languages("한국어", "English", "English", "한국어", "日本語", self_secondary_source="中文")
     expected = language_card_module._row_text_size(
-        source_texts=("한국어", "English"),
+        source_texts=("한국어", "中文", "English"),
         target_texts=("English", "日本語", "한국어"),
         target_lines=2,
     )
 
     assert card._self_row._source_slot._text.size == expected
     assert card._self_row._target_slot._text.size == expected
-    assert card._self_row._secondary_slot._text.size == expected
+    assert card._self_row._secondary_source_slot._text.size == expected
+    assert card._self_row._secondary_target_slot._text.size == expected
     assert card._peer_row._source_slot._text.size == expected
     assert card._peer_row._target_slot._text.size == expected
     assert (
@@ -367,12 +379,18 @@ def test_no_slot_carries_an_inert_hover_animation() -> None:
     card = _build_language_card()
     row = card._self_row
 
-    for control in (row._source_slot, row._target_slot, row._secondary_slot, row._arrow):
+    for control in (
+        row._source_slot,
+        row._secondary_source_slot,
+        row._target_slot,
+        row._secondary_target_slot,
+        row._arrow,
+    ):
         assert control.animate is None
 
 
-def test_the_channel_gap_is_wider_than_the_gap_between_the_two_targets() -> None:
-    assert language_card_module.LANGUAGE_ROW_GAP > language_card_module.LANGUAGE_TARGET_LINE_GAP * 4
+def test_the_channel_gap_is_wider_than_the_gap_between_languages_in_a_column() -> None:
+    assert language_card_module.LANGUAGE_ROW_GAP > language_card_module.LANGUAGE_SLOT_LINE_GAP * 4
 
 
 @pytest.mark.parametrize("row_attr", ["_self_row", "_peer_row"])
@@ -409,7 +427,7 @@ def test_adding_secondary_target_runs_delayed_drop_and_pop(
 ) -> None:
     card = _build_language_card()
     card.set_languages("한국어", "English", "English", "한국어")
-    holder = card._self_row._secondary_slot._slot_content
+    holder = card._self_row._secondary_target_slot._slot_content
     page = LoopPage()
     try:
         Mount(monkeypatch, holder, page)
@@ -445,7 +463,7 @@ def test_replacing_any_language_slot_runs_drop_without_pop_and_leaves_unchanged_
     slots = (
         card._self_row._source_slot._slot_content,
         card._self_row._target_slot._slot_content,
-        card._self_row._secondary_slot._slot_content,
+        card._self_row._secondary_target_slot._slot_content,
         card._peer_row._source_slot._slot_content,
         card._peer_row._target_slot._slot_content,
     )
@@ -495,7 +513,7 @@ def test_secondary_add_clears_and_cancels_cleanly_on_clear_swap_and_unmount(
 ) -> None:
     card = _build_language_card()
     card.set_languages("한국어", "English", "English", "한국어")
-    secondary = card._self_row._secondary_slot._slot_content
+    secondary = card._self_row._secondary_target_slot._slot_content
     source = card._self_row._source_slot._slot_content
     page = LoopPage()
     try:

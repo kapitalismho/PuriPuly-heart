@@ -39,7 +39,7 @@ RECENT_CHIP_HEIGHT = (
     _FORMER_RECENT_ROWS * _FORMER_RECENT_CHIP_HEIGHT
     + (_FORMER_RECENT_ROWS - 1) * _FORMER_RECENT_RUN_SPACING
 )
-_DISABLED_LANGUAGE_TEXT = ft.Colors.with_opacity(0.35, COLOR_NEUTRAL_DARK)
+DISABLED_LANGUAGE_TEXT = ft.Colors.with_opacity(0.35, COLOR_NEUTRAL_DARK)
 
 
 def build_recent_language_chip(
@@ -55,7 +55,7 @@ def build_recent_language_chip(
     """One recent-language chip. Three of these fill the old six-chip block."""
     selected = selected and not disabled
     text_color = (
-        _DISABLED_LANGUAGE_TEXT
+        DISABLED_LANGUAGE_TEXT
         if disabled
         else COLOR_ON_ACTIVE_CONTROL if selected else COLOR_NEUTRAL_DARK
     )
@@ -245,8 +245,8 @@ class LanguageModal:
             # Colors
             if is_disabled:
                 bg_color = COLOR_WINDOW_BACKGROUND
-                text_color = _DISABLED_LANGUAGE_TEXT
-                desc_color = _DISABLED_LANGUAGE_TEXT
+                text_color = DISABLED_LANGUAGE_TEXT
+                desc_color = DISABLED_LANGUAGE_TEXT
                 border = None
             else:
                 bg_color = COLOR_ACTIVE_CONTROL if is_selected else COLOR_WINDOW_BACKGROUND

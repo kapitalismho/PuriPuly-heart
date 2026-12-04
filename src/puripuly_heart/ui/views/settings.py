@@ -583,13 +583,9 @@ class SettingsView(ft.Column):
         self._overlay_peer_contract: OverlayPeerConsumerContract | None = None
         self._gpu_devices: tuple[GpuDeviceOption, ...] = ()
         self._llm_gpu_devices: tuple[GpuDeviceOption, ...] = ()
-        self._local_cpu_auto_available = False
 
         # Build UI components
         self._build_ui()
-
-    def set_local_cpu_auto_available(self, available: bool) -> None:
-        self._local_cpu_auto_available = bool(available)
 
     def self_stt_control(self) -> ft.Control:
         return self._self_stt_card
@@ -3728,16 +3724,10 @@ class SettingsView(ft.Column):
         )
 
     def _stt_option_item(self, provider: STTProviderName) -> OptionItem:
-        auto_unavailable = (
-            provider == STTProviderName.LOCAL_CPU_AUTO and not self._local_cpu_auto_available
-        )
-        description = t(f"provider.{provider.value}.description", default="")
-        if auto_unavailable:
-            description = f"{description} {t('local_stt.cpu_auto_install_hint')}".strip()
         return OptionItem(
             value=provider.value,
             label=provider_label(provider.value).replace("\n", " "),
-            description=description,
+            description=t(f"provider.{provider.value}.description", default=""),
         )
 
     def _classified_stt_option_item(self, provider: STTProviderName) -> OptionItem:
@@ -4290,6 +4280,7 @@ class SettingsView(ft.Column):
         if control in {
             "PuriPuly_PeerAuto",
             "PuriPuly_SelfSrcLang",
+            "PuriPuly_SelfSrcLang2",
             "PuriPuly_SelfDstLang",
             "PuriPuly_SelfDstLang2",
             "PuriPuly_PeerSrcLang",

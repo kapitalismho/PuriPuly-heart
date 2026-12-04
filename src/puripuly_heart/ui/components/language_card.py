@@ -3,6 +3,7 @@ from typing import Callable, Literal, Sequence
 import flet as ft
 
 from puripuly_heart.ui import motion
+from puripuly_heart.ui.components.language_modal import DISABLED_LANGUAGE_TEXT
 from puripuly_heart.ui.flet_runtime import is_hover_active, update_control_if_mounted
 from puripuly_heart.ui.foundation.tokens import FOUNDATION_DESIGN_TOKENS
 from puripuly_heart.ui.theme import (
@@ -32,7 +33,7 @@ LANGUAGE_SLOT_VERTICAL_PADDING = FOUNDATION_DESIGN_TOKENS.spacing.compact
 LANGUAGE_SLOT_RADIUS = FOUNDATION_DESIGN_TOKENS.radius.control
 LANGUAGE_ROW_ICON_GAP = FOUNDATION_DESIGN_TOKENS.spacing.compact
 LANGUAGE_ROW_ICON_SIZE_DELTA = -6
-LANGUAGE_TARGET_LINE_GAP = 2
+LANGUAGE_SLOT_LINE_GAP = 2
 LANGUAGE_ARROW_SIZE_DELTA = 4
 
 LANGUAGE_ROW_WIDTH = 600 - 2 * LANGUAGE_CARD_HORIZONTAL_PADDING
@@ -45,7 +46,6 @@ LANGUAGE_SIZE_CANDIDATES: tuple[int, ...] = (40, 36, 32, 28, 24, 20, 16)
 
 SELF_ROW_ICON = ft.Icons.MIC
 PEER_ROW_ICON = ft.Icons.RECORD_VOICE_OVER
-SECONDARY_TARGET_ADD_ICON = ft.Icons.ADD
 
 
 def _weighted_len(text: str) -> int:
@@ -85,7 +85,7 @@ def _text_fits(text: str, size: int, available_width: float) -> bool:
 
 def _card_height(size: int, *, target_lines: int) -> int:
     line = _slot_line_height(size)
-    self_pair = target_lines * line + (target_lines - 1) * LANGUAGE_TARGET_LINE_GAP
+    self_pair = target_lines * line + (target_lines - 1) * LANGUAGE_SLOT_LINE_GAP
     return 2 * LANGUAGE_CARD_VERTICAL_PADDING + self_pair + LANGUAGE_ROW_GAP + line
 
 
@@ -116,6 +116,8 @@ class _LanguageSlot(ft.Container):
         motion_scope: motion.MotionScope,
     ) -> None:
         self._motion_scope = motion_scope
+        self._on_click = on_click
+        self._enabled = True
         self._placeholder_revealed = False
         self._base_color = COLOR_NEUTRAL_DARK
         self._placeholder_base_color = COLOR_DISPLAY_SOURCE
@@ -130,7 +132,7 @@ class _LanguageSlot(ft.Container):
             visible=False,
         )
         self._placeholder_icon = ft.Icon(
-            icon=SECONDARY_TARGET_ADD_ICON,
+            icon=ft.Icons.ADD,
             size=LANGUAGE_SIZE_CANDIDATES[0] + LANGUAGE_ROW_ICON_SIZE_DELTA,
             color=self._placeholder_base_color,
             scale=motion.POP_SCALE,
@@ -166,13 +168,27 @@ class _LanguageSlot(ft.Container):
             bgcolor=ft.Colors.TRANSPARENT,
             alignment=ft.Alignment.CENTER,
             height=_slot_line_height(LANGUAGE_SIZE_CANDIDATES[0]),
-            on_click=lambda _event: on_click(),
+            on_click=self._handle_click,
             on_tap_down=self._on_tap_down,
             on_hover=self._on_hover,
         )
 
+    def _handle_click(self, _event: ft.ControlEvent) -> None:
+        self._on_click()
+
     def _on_tap_down(self, _event: ft.ControlEvent) -> None:
         motion.press(self, depth=LANGUAGE_SLOT_PRESS_DEPTH, scope=self._motion_scope)
+
+    def set_enabled(self, enabled: bool) -> None:
+        if self._enabled == enabled:
+            return
+        self._enabled = enabled
+        self._placeholder_base_color = COLOR_DISPLAY_SOURCE if enabled else DISABLED_LANGUAGE_TEXT
+        self.on_click = self._handle_click if enabled else None
+        self.on_tap_down = self._on_tap_down if enabled else None
+        self.on_hover = self._on_hover if enabled else None
+        self._set_hover(False)
+        update_control_if_mounted(self)
 
     def _on_hover(self, event: ft.ControlEvent) -> None:
         self._set_hover(is_hover_active(event))
@@ -264,6 +280,16 @@ class _LanguageSlot(ft.Container):
             update_control_if_mounted(self._placeholder_icon)
 
 
+def _slot_column(primary: _LanguageSlot, secondary: _LanguageSlot | None) -> ft.Column:
+    return ft.Column(
+        [primary] if secondary is None else [primary, secondary],
+        spacing=LANGUAGE_SLOT_LINE_GAP,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        tight=True,
+        expand=True,
+    )
+
+
 class _LanguageRow(ft.Container):
     def __init__(
         self,
@@ -273,6 +299,7 @@ class _LanguageRow(ft.Container):
         on_target_click: Callable[[], None],
         motion_scope: motion.MotionScope,
         on_swap_click: Callable[[], None] | None = None,
+        on_secondary_source_click: Callable[[], None] | None = None,
         on_secondary_target_click: Callable[[], None] | None = None,
     ):
         self._on_swap_click = on_swap_click
@@ -290,7 +317,12 @@ class _LanguageRow(ft.Container):
 
         self._source_slot = _LanguageSlot(on_click=on_source_click, motion_scope=motion_scope)
         self._target_slot = _LanguageSlot(on_click=on_target_click, motion_scope=motion_scope)
-        self._secondary_slot = (
+        self._secondary_source_slot = (
+            _LanguageSlot(on_click=on_secondary_source_click, motion_scope=motion_scope)
+            if on_secondary_source_click is not None
+            else None
+        )
+        self._secondary_target_slot = (
             _LanguageSlot(on_click=on_secondary_target_click, motion_scope=motion_scope)
             if on_secondary_target_click is not None
             else None
@@ -314,17 +346,16 @@ class _LanguageRow(ft.Container):
             on_hover=self._on_arrow_hover,
         )
 
-        target_lines: list[ft.Control] = [self._target_slot]
-        if self._secondary_slot is not None:
-            target_lines.append(self._secondary_slot)
-        self._target_column = ft.Column(
-            target_lines,
-            spacing=LANGUAGE_TARGET_LINE_GAP,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-            tight=True,
+        self._source_holder = ft.Container(
+            content=(
+                self._source_slot
+                if self._secondary_source_slot is None
+                else _slot_column(self._source_slot, self._secondary_source_slot)
+            ),
             expand=True,
+            on_hover=self._on_source_area_hover if self._secondary_source_slot is not None else None,
         )
-        self._source_holder = ft.Container(content=self._source_slot, expand=True)
+        self._target_column = _slot_column(self._target_slot, self._secondary_target_slot)
         self._target_holder = ft.Container(
             content=self._target_column,
             expand=True,
@@ -340,10 +371,13 @@ class _LanguageRow(ft.Container):
             ),
         )
 
+    def _on_source_area_hover(self, event: ft.ControlEvent) -> None:
+        if self._secondary_source_slot is not None:
+            self._secondary_source_slot.reveal_placeholder(is_hover_active(event))
+
     def _on_target_area_hover(self, event: ft.ControlEvent) -> None:
-        if self._secondary_slot is None:
-            return
-        self._secondary_slot.reveal_placeholder(is_hover_active(event))
+        if self._secondary_target_slot is not None:
+            self._secondary_target_slot.reveal_placeholder(is_hover_active(event))
 
     def _on_arrow_hover(self, e):
         self._arrow_icon.color = COLOR_PRIMARY if is_hover_active(e) else COLOR_SECONDARY
@@ -352,8 +386,10 @@ class _LanguageRow(ft.Container):
     def clear_hover(self) -> None:
         self._source_slot.clear_hover()
         self._target_slot.clear_hover()
-        if self._secondary_slot is not None:
-            self._secondary_slot.clear_hover()
+        if self._secondary_source_slot is not None:
+            self._secondary_source_slot.clear_hover()
+        if self._secondary_target_slot is not None:
+            self._secondary_target_slot.clear_hover()
         self._arrow_icon.color = COLOR_SECONDARY
 
     def set_languages(
@@ -362,6 +398,7 @@ class _LanguageRow(ft.Container):
         target: str,
         *,
         size: int,
+        secondary_source: str = "",
         secondary_target: str = "",
         swap: bool = False,
         animate_change: bool = False,
@@ -385,8 +422,15 @@ class _LanguageRow(ft.Container):
             animate_change=animate_change,
             enter_delay=delay,
         )
-        if self._secondary_slot is not None:
-            self._secondary_slot.set_value(
+        if self._secondary_source_slot is not None:
+            self._secondary_source_slot.set_value(
+                secondary_source,
+                size=size,
+                animate_change=animate_change,
+                enter_delay=delay,
+            )
+        if self._secondary_target_slot is not None:
+            self._secondary_target_slot.set_value(
                 secondary_target,
                 size=size,
                 animate_change=animate_change,
@@ -403,7 +447,7 @@ class _LanguageRow(ft.Container):
 
 
 class LanguageCard(ft.Container):
-    """Language card with a self row that can carry a secondary target."""
+    """Language card with secondary source and target slots for Self."""
 
     def __init__(
         self,
@@ -415,6 +459,7 @@ class LanguageCard(ft.Container):
         on_peer_swap_click: Callable[[], None] | None = None,
         on_self_secondary_target_click: Callable[[], None] = lambda: None,
         *,
+        on_self_secondary_source_click: Callable[[], None] = lambda: None,
         motion_scope: motion.MotionScope | None = None,
     ):
         self._motion_scope = motion_scope if motion_scope is not None else motion.MotionScope()
@@ -424,6 +469,7 @@ class LanguageCard(ft.Container):
             on_source_click=on_self_source_click,
             on_target_click=on_self_target_click,
             on_swap_click=on_self_swap_click,
+            on_secondary_source_click=on_self_secondary_source_click,
             on_secondary_target_click=on_self_secondary_target_click,
             motion_scope=self._motion_scope,
         )
@@ -463,6 +509,10 @@ class LanguageCard(ft.Container):
         self._self_row.clear_hover()
         self._peer_row.clear_hover()
 
+    def set_self_secondary_source_enabled(self, enabled: bool) -> None:
+        if self._self_row._secondary_source_slot is not None:
+            self._self_row._secondary_source_slot.set_enabled(enabled)
+
     def set_languages(
         self,
         self_source: str,
@@ -471,11 +521,12 @@ class LanguageCard(ft.Container):
         peer_target: str,
         self_secondary_target: str = "",
         *,
+        self_secondary_source: str = "",
         swap: Literal["self", "peer"] | None = None,
         animate_change: bool = False,
     ):
         size = _row_text_size(
-            source_texts=(self_source, peer_source),
+            source_texts=(self_source, self_secondary_source, peer_source),
             target_texts=(self_target, self_secondary_target, peer_target),
             target_lines=2,
         )
@@ -483,6 +534,7 @@ class LanguageCard(ft.Container):
             self_source,
             self_target,
             size=size,
+            secondary_source=self_secondary_source,
             secondary_target=self_secondary_target,
             swap=swap == "self",
             animate_change=animate_change,

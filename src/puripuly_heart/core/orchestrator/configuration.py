@@ -11,6 +11,7 @@ TranslationRuntimeConfigField = Literal[
     "source_language",
     "target_language",
     "self_target_languages",
+    "self_source_mode",
     "peer_source_language",
     "peer_target_language",
     "peer_source_mode",
@@ -51,6 +52,7 @@ class TranslationRuntimeConfig:
     source_language: str = "ko"
     target_language: str = "en"
     self_target_languages: tuple[str, ...] = ()
+    self_source_mode: str = "manual"
     peer_source_language: str = ""
     peer_target_language: str = ""
     peer_source_mode: str = "manual"
@@ -106,6 +108,7 @@ def translation_configs_match(
         left.source_language,
         left.target_language,
         left.self_target_languages,
+        left.self_source_mode,
         left.peer_source_language,
         left.peer_target_language,
         left.peer_source_mode,
@@ -121,6 +124,7 @@ def translation_configs_match(
         right.source_language,
         right.target_language,
         right.self_target_languages,
+        right.self_source_mode,
         right.peer_source_language,
         right.peer_target_language,
         right.peer_source_mode,
@@ -153,9 +157,11 @@ class TranslationRuntimeConfigChange:
         return (
             self.before.value.source_language,
             self.before.value.self_target_languages,
+            self.before.value.self_source_mode,
         ) != (
             self.after.value.source_language,
             self.after.value.self_target_languages,
+            self.after.value.self_source_mode,
         )
 
     @property
@@ -202,6 +208,7 @@ _FIELDS_BY_CATEGORY: dict[
             "source_language",
             "target_language",
             "self_target_languages",
+            "self_source_mode",
             "peer_source_language",
             "peer_target_language",
             "peer_source_mode",

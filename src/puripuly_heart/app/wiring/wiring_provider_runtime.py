@@ -63,6 +63,7 @@ from .wiring_stt_factory import (
     build_self_capture_session_config_from_vnext,
     build_self_stt_provider_signature_from_vnext,
     build_self_stt_runtime_signature_from_vnext,
+    effective_self_stt_source_mode,
     rebind_rolling_stt_provider,
 )
 from .wiring_translation_backend import create_translation_backend
@@ -97,6 +98,7 @@ def project_translation_runtime_settings_from_vnext(
         peer_source_language=languages.peer_source_language,
         peer_target_language=languages.peer_target_language,
         peer_source_mode=languages.peer_source_mode,
+        self_source_mode=effective_self_stt_source_mode(settings),
         system_prompt=resolve_system_prompt(
             settings.intent.prompts.system_prompt_override,
             model=llm_config.primary.model,

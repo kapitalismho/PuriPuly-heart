@@ -172,6 +172,7 @@ class TranslationRequestPort(Protocol):
         *,
         channel: ChannelId = "self",
         detected_language: str | None = None,
+        turn_kind: TranslationTurnKind | None = None,
         target_language: str | None = None,
         context_policy: TranslationContextPolicy = "integrated_preferred",
         config_snapshot: TranslationRuntimeConfigSnapshot | None = None,
@@ -560,18 +561,21 @@ class TranslationRequestOwner:
         source_language: str,
         configuration: TranslationRuntimeConfig,
         exclude_utterance_ids: frozenset[UUID],
+        *,
+        turn_kind: TranslationTurnKind | None = None,
     ) -> tuple[ContextEntry, ...]:
         other_channel: ChannelId = "self" if channel == "peer" else "peer"
-        other_source_language = self.source_language_for(other_channel, configuration)
-        if configuration.peer_source_mode == "auto":
-            if channel == "peer":
-                source_language = "auto"
-            else:
-                other_source_language = "auto"
+        other_source_language = (
+            "auto"
+            if self._auto_source_for(other_channel, configuration)
+            else self.source_language_for(other_channel, configuration)
+        )
         return self.context_resolver.snapshot_integrated(
             runtime=self.runtime_for_channel(channel),
             other_runtime=self.runtime_for_channel(other_channel),
-            source_language=source_language,
+            source_language="auto"
+            if self._auto_source_for(channel, configuration, turn_kind=turn_kind)
+            else source_language,
             other_source_language=other_source_language,
             configuration=configuration,
             exclude_utterance_ids=exclude_utterance_ids,
@@ -583,6 +587,7 @@ class TranslationRequestOwner:
         *,
         channel: ChannelId = "self",
         detected_language: str | None = None,
+        turn_kind: TranslationTurnKind | None = None,
         target_language: str | None = None,
         context_policy: TranslationContextPolicy = "integrated_preferred",
         config_snapshot: TranslationRuntimeConfigSnapshot | None = None,
@@ -597,6 +602,7 @@ class TranslationRequestOwner:
         request_source = self._request_source_language(
             channel,
             detected_language=detected_language,
+            turn_kind=turn_kind,
             configuration=configuration,
         )
         if request_source is None:
@@ -617,6 +623,7 @@ class TranslationRequestOwner:
                     if parent_utterance_id is not None
                     else frozenset()
                 ),
+                turn_kind=turn_kind,
             )
         return PreparedTranslationRequest(
             system_prompt=render_translation_system_prompt(
@@ -657,6 +664,7 @@ class TranslationRequestOwner:
                     request.text,
                     channel=request.channel,
                     detected_language=request.detected_language,
+                    turn_kind=request.turn_kind,
                     target_language=request.target_language,
                     context_policy=request.context_policy,
                     config_snapshot=request.config_snapshot,
@@ -764,6 +772,7 @@ class TranslationRequestOwner:
         request_source = self._request_source_language(
             request.channel,
             detected_language=request.detected_language,
+            turn_kind=request.turn_kind,
             configuration=configuration,
         )
         if request_source is None:
@@ -802,6 +811,7 @@ class TranslationRequestOwner:
                     request.text,
                     channel=request.channel,
                     detected_language=request.detected_language,
+                    turn_kind=request.turn_kind,
                     target_language=request.target_language,
                     context_policy=request.context_policy,
                     config_snapshot=request.config_snapshot,
@@ -996,17 +1006,34 @@ class TranslationRequestOwner:
         *,
         detected_language: str | None,
         configuration: TranslationRuntimeConfig,
+        turn_kind: TranslationTurnKind | None = None,
     ) -> tuple[str, str] | None:
-        normalized_detected = (detected_language or "").strip() or None
-        if normalized_detected is not None:
+        if channel == "self" and turn_kind == "manual":
+            source_language = self.source_language_for(channel, configuration)
+            return source_language, get_llm_language_name(source_language)
+        normalized_detected = (detected_language or "").strip()
+        auto_source = self._auto_source_for(channel, configuration, turn_kind=turn_kind)
+        if normalized_detected:
             detected = map_detected_language_for_llm(normalized_detected)
-            if detected is None:
+            if detected is not None:
+                return detected.code, detected.name
+            if channel == "peer" or not auto_source:
                 return None
-            return detected.code, detected.name
-        if channel == "peer" and configuration.peer_source_mode == "auto":
+        if auto_source:
             return "auto", UNSPECIFIED_SOURCE_TEXT_REF
         source_language = self.source_language_for(channel, configuration)
         return source_language, get_llm_language_name(source_language)
+
+    @staticmethod
+    def _auto_source_for(
+        channel: ChannelId,
+        configuration: TranslationRuntimeConfig,
+        *,
+        turn_kind: TranslationTurnKind | None = None,
+    ) -> bool:
+        if channel == "peer":
+            return configuration.peer_source_mode == "auto"
+        return turn_kind == "self" and configuration.self_source_mode == "auto"
 
     @staticmethod
     def _normalize_translation(

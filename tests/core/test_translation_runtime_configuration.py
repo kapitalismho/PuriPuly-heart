@@ -96,14 +96,16 @@ def test_change_tracks_effective_peer_language_fallback() -> None:
     assert peer_change.peer_language_changed is True
 
 
-def test_change_tracks_peer_source_mode() -> None:
-    initial = TranslationRuntimeConfig(peer_source_mode="manual")
-    owner = TranslationRuntimeConfigurationOwner(initial)
+@pytest.mark.parametrize("channel", ["self", "peer"])
+def test_change_tracks_source_mode_for_affected_channel(channel: str) -> None:
+    owner = TranslationRuntimeConfigurationOwner()
 
-    change = owner.replace(replace(initial, peer_source_mode="auto"))
+    field = f"{channel}_source_mode"
+    change = owner.replace(replace(owner.snapshot().value, **{field: "auto"}))
 
-    assert change.peer_language_changed is True
-    assert change.changed_fields == {"peer_source_mode"}
+    assert change.self_language_changed is (channel == "self")
+    assert change.peer_language_changed is (channel == "peer")
+    assert change.changed_fields == {field}
     assert change.categories == {TranslationRuntimeConfigCategory.LANGUAGES}
 
 

@@ -14,6 +14,10 @@ from puripuly_heart.app.ports.osc_control import (
     translation_model_id_for_selection,
     validate_control_value,
 )
+from puripuly_heart.config.runtime_resolution import (
+    effective_secondary_source_language,
+    stt_secondary_source_language_codes,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +30,7 @@ class OscCanonicalState:
     mute_sync: bool = False
     chatbox_source: bool = False
     self_source_language: str = "ko"
+    self_secondary_source_language: str = ""
     self_target_language: str = "en"
     self_secondary_target_language: str = ""
     peer_source_language: str = "en"
@@ -200,6 +205,9 @@ class OscStatePublisher:
                 state.translation_model,
                 state.translation_connection,
             ),
+            "PuriPuly_SelfSrcLang2": SECONDARY_LANGUAGE_ID_BY_CODE[
+                state.self_secondary_source_language
+            ],
         }
 
 
@@ -223,6 +231,13 @@ def state_from_settings(
         mute_sync=bool(intent.osc.vrc_mic_intercept),
         chatbox_source=bool(intent.osc.chatbox_include_source),
         self_source_language=languages.source_language,
+        self_secondary_source_language=effective_secondary_source_language(
+            languages.source_language,
+            languages.secondary_source_language,
+            stt_secondary_source_language_codes(
+                intent.stt.provider, rolling_members=intent.stt.cloud_free_tier_providers
+            ),
+        ),
         self_target_language=languages.target_language,
         self_secondary_target_language=languages.secondary_target_language,
         peer_source_language=languages.peer_source_language,

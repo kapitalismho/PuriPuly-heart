@@ -45,6 +45,8 @@ from puripuly_heart.providers.llm.openrouter import (
     HttpxOpenRouterClient,
     OpenRouterLLMProvider,
 )
+from tests.helpers.fakes import RecordingOscQueue
+from tests.helpers.translation_owners import compose_translation_test_harness
 
 
 @dataclass
@@ -647,6 +649,26 @@ def test_prepare_peer_auto_blank_detected_language_uses_unspecified_source() -> 
     assert prepared.system_prompt == "<input>|Japanese"
 
 
+def test_only_auto_self_speech_uses_context_from_other_detected_self_languages() -> None:
+    fixture = build_owner()
+    fixture.configuration.replace(
+        replace(fixture.configuration.snapshot().value, self_source_mode="auto")
+    )
+    fixture.self_runtime.remember_context(
+        "昨日の発言", timestamp=fixture.clock.now(), source_language="ja", target_language="en"
+    )
+    fixture.self_runtime.remember_context(
+        "earlier Korean", timestamp=fixture.clock.now(), source_language="ko", target_language="en"
+    )
+
+    speech = fixture.owner.prepare("bonjour", detected_language="fr", turn_kind="self")
+    assert speech.context_texts == ("昨日の発言", "earlier Korean")
+    assert fixture.owner.prepare("안녕", turn_kind="manual").context_texts == ("earlier Korean",)
+    assert fixture.owner.prepare("hello", channel="peer").context_texts == ("earlier Korean",)
+    peer_history = fixture.owner.snapshot_context(channel="peer")
+    assert tuple(entry.text for entry in peer_history) == ("earlier Korean",)
+
+
 def test_prepare_uses_integrated_context_without_eligible_peer_entry() -> None:
     fixture = build_owner(RecordingProvider())
     fixture.self_runtime.remember_context(
@@ -1000,6 +1022,94 @@ async def test_process_contains_stale_provider_completion_without_output_error(
     assert fresh.output is not None
     assert fresh.output.translation is not None
     assert fresh.output.translation.text == "replacement translation"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["You", "Clipboard"])
+async def test_manual_self_submission_keeps_primary_source_with_auto_speech(source: str) -> None:
+    provider = RecordingProvider()
+    harness = compose_translation_test_harness(
+        llm=provider,
+        osc=RecordingOscQueue(),
+        source_language="ko",
+        self_source_mode="auto",
+        target_language="en",
+        system_prompt="${sourceName}|${targetName}",
+    )
+    try:
+        await harness.self_owner.submit_text("안녕하세요", source=source)
+        await asyncio.wait_for(harness.translation_turns.wait_for_idle(), timeout=1.0)
+
+        (call,) = provider.calls
+        assert call["source_language"] == "ko"
+        assert call["system_prompt"] == "Korean|English"
+        (entry,) = harness.self_runtime.translation_history
+        assert entry.source_language == "ko"
+        assert entry.translation_for("en") == "translated"
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("runs", "source_language", "system_prompt"),
+    [
+        ((FinalLanguageRun("Hello", "en-US"),), "en", "English|English"),
+        ((FinalLanguageRun("Hello", "unsupported"),), "auto", "<input>|English"),
+        ((), "auto", "<input>|English"),
+        (
+            (FinalLanguageRun("Hello. ", "en"), FinalLanguageRun("안녕", "ko")),
+            "auto",
+            "<input>|English",
+        ),
+        (
+            (FinalLanguageRun("Hello ", "en"), FinalLanguageRun("there", "")),
+            "auto",
+            "<input>|English",
+        ),
+    ],
+)
+async def test_self_auto_speech_selects_source_and_translates_full_text(
+    runs: tuple[FinalLanguageRun, ...], source_language: str, system_prompt: str
+) -> None:
+    provider = RecordingProvider()
+    harness = compose_translation_test_harness(
+        llm=provider,
+        osc=RecordingOscQueue(),
+        source_language="ko",
+        self_source_mode="auto",
+        target_language="en",
+        system_prompt="${sourceName}|${targetName}",
+    )
+    utterance_id = uuid4()
+    text = "".join(run.text for run in runs) or "Hello"
+    try:
+        await harness.self_owner.handle_stt_event(
+            STTProviderTurnTerminal(
+                STTProviderTurnIdentity(
+                    segment=AudioSegmentIdentity(1, 1, utterance_id, 1),
+                    provider_epoch_id="epoch",
+                    provider_turn_id="turn",
+                ),
+                "final",
+                text=text,
+                text_authority="authoritative",
+                final_language_runs=runs,
+            )
+        )
+        await asyncio.wait_for(harness.translation_turns.wait_for_idle(), timeout=1.0)
+
+        (call,) = provider.calls
+        assert (call["text"], call["source_language"], call["system_prompt"]) == (
+            text,
+            source_language,
+            system_prompt,
+        )
+        (entry,) = harness.self_runtime.translation_history
+        assert entry.text == text
+        assert entry.translation_for("en") == "translated"
+    finally:
+        await harness.stop()
 
 
 @pytest.mark.asyncio

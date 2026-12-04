@@ -202,7 +202,16 @@ jobs:
         run: |
           $fontDir = Join-Path $env:CARGO_TARGET_DIR 'debug/deps/puripuly_heart/data/fonts'
           New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
-          Copy-Item -LiteralPath 'src/puripuly_heart/data/fonts/NotoSansCJK-Medium.ttc' -Destination $fontDir -Force
+          $sourceDir = 'src/puripuly_heart/data/fonts'
+          foreach ($font in @(
+            'NotoSansCJK-Medium.ttc',
+            'NotoSans-Medium.ttf',
+            'NotoSansArabic-Medium.ttf',
+            'NotoSansDevanagari-Medium.ttf',
+            'NotoSansThai-Medium.ttf'
+          )) {
+            Copy-Item -LiteralPath (Join-Path $sourceDir $font) -Destination $fontDir -Force
+          }
 
       - name: Cargo test graphics
         run: cargo test --locked --manifest-path native/overlay/Cargo.toml windows_graphics_ -- --test-threads=1

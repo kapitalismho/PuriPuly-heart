@@ -27,6 +27,7 @@ from puripuly_heart.core.orchestrator.translation_diagnostics import (
 from puripuly_heart.core.orchestrator.translation_turn import (
     TranslationOutputSubmission,
     TranslationTurnChild,
+    TranslationTurnKind,
     TranslationTurnOutcome,
 )
 from puripuly_heart.core.output.models import (
@@ -1635,27 +1636,30 @@ class TranslationOutputProjectionOwner:
         if not retained_only and not cancelled and eligible:
             self._self_caption_order = order
         translation = caption.translation
+        source_language = configuration.value.source_language
+        if configuration.value.self_source_mode != "auto":
+            source_language = (
+                translation.source_language
+                if translation is not None
+                else next(
+                    (
+                        target.translation.source_language
+                        for target in snapshot.targets
+                        if target.target_language == target_language
+                        and target.status == "ready"
+                        and target.source_revision == snapshot.source_revision
+                        and target.translation is not None
+                    ),
+                    snapshot.source_language,
+                )
+            )
         await self.publish_overlay_event(
             self.overlay_event_adapter.self_active_update(
                 text=caption.source_text,
                 utterance_id=snapshot.utterance_id,
                 occupant_key=f"self:{snapshot.utterance_id}",
                 secondary_text=translation.text if translation is not None else "",
-                source_language=(
-                    translation.source_language
-                    if translation is not None
-                    else next(
-                        (
-                            target.translation.source_language
-                            for target in snapshot.targets
-                            if target.target_language == target_language
-                            and target.status == "ready"
-                            and target.source_revision == snapshot.source_revision
-                            and target.translation is not None
-                        ),
-                        snapshot.source_language,
-                    )
-                ),
+                source_language=source_language,
                 target_language=(
                     translation.target_language if translation is not None else target_language
                 ),
@@ -2841,6 +2845,10 @@ class TranslationOutputProjectionOwner:
         )
         if channel == "peer":
             await self.project_peer_overlay(submission)
+        if channel == "self" and not (
+            self._is_auto_self_speech(configuration, submission.turn_kind)
+        ):
+            source_language = self._language_or_fallback(translation.source_language, source_language)
         self_turn_key = (submission.turn_generation, submission.turn_order)
         parent_utterance_id = submission.parent_utterance_id
         if channel != "self":
@@ -2884,10 +2892,7 @@ class TranslationOutputProjectionOwner:
                     await self.emit_translation(
                         TranslationOverlayProjection(
                             translation=translation,
-                            source_language=self._language_or_fallback(
-                                translation.source_language,
-                                source_language,
-                            ),
+                            source_language=source_language,
                             target_language=self._language_or_fallback(
                                 translation.target_language,
                                 target_language,
@@ -2922,10 +2927,7 @@ class TranslationOutputProjectionOwner:
             await self.emit_translation(
                 TranslationOverlayProjection(
                     translation=translation,
-                    source_language=self._language_or_fallback(
-                        translation.source_language,
-                        source_language,
-                    ),
+                    source_language=source_language,
                     target_language=self._language_or_fallback(
                         translation.target_language,
                         target_language,
@@ -3024,6 +3026,7 @@ class TranslationOutputProjectionOwner:
                 child.channel,
                 child.detected_language,
                 child.config_snapshot.value,
+                turn_kind=child.turn_kind,
             ),
             target_language=None,
             source=child.source,
@@ -3067,6 +3070,7 @@ class TranslationOutputProjectionOwner:
             submission.channel,
             submission.source_language,
             configuration,
+            turn_kind=submission.turn_kind,
         )
         self._record_conversation(
             utterance_id=submission.parent_utterance_id,
@@ -3108,6 +3112,7 @@ class TranslationOutputProjectionOwner:
                 submission.channel,
                 submission.source_language,
                 configuration,
+                turn_kind=submission.turn_kind,
                 translation_source_language=translation.source_language,
             ),
             target_language=translation.target_language or submission.target_language,
@@ -3342,6 +3347,12 @@ class TranslationOutputProjectionOwner:
             return language
         return fallback
 
+    @staticmethod
+    def _is_auto_self_speech(
+        configuration: TranslationRuntimeConfig, turn_kind: TranslationTurnKind | None
+    ) -> bool:
+        return turn_kind == "self" and configuration.self_source_mode == "auto"
+
     @classmethod
     def conversation_source_language(
         cls,
@@ -3349,8 +3360,11 @@ class TranslationOutputProjectionOwner:
         detected_language: str | None,
         configuration: TranslationRuntimeConfig,
         *,
+        turn_kind: TranslationTurnKind | None = None,
         translation_source_language: str | None = None,
     ) -> str | None:
+        if channel == "self" and cls._is_auto_self_speech(configuration, turn_kind):
+            return configuration.source_language
         if channel == "peer" and configuration.peer_source_mode == "auto":
             for language in (translation_source_language, detected_language):
                 if language is not None and language.strip() not in ("", "auto"):

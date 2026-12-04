@@ -158,6 +158,7 @@ class FakeRuntimeEffects:
             effective_peer_target_changed=False,
             peer_source_language_changed=False,
             peer_target_language_changed=False,
+            secondary_source_language_changed=False,
             peer_source_mode_changed=False,
             desktop_runtime_controls=(),
         )

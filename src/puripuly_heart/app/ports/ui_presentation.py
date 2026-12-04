@@ -130,7 +130,9 @@ class UiPresentationPort(Protocol):
         recent_source_languages: list[str],
         recent_target_languages: list[str],
         peer_auto_detect_available: bool,
+        self_secondary_source_language_codes: frozenset[str],
         secondary_target_language: str = "",
+        secondary_source_language: str = "",
     ) -> None: ...
 
     def project_osc_control_state(self, state: OscControlPresentationState) -> None: ...
@@ -159,8 +161,6 @@ class UiPresentationPort(Protocol):
     def refresh_settings_loopback_capture_target(
         self, general: GeneralSettingsSnapshot
     ) -> None: ...
-
-    def set_settings_local_cpu_auto_available(self, available: bool) -> None: ...
 
     def set_settings_managed_key_state(
         self,

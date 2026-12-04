@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,6 +55,8 @@ from puripuly_heart.config.runtime_resolution import (
     STT_PROVIDER_ROLLING_FREE,
     STT_PROVIDER_SONIOX,
     STTRuntimeIntent,
+    effective_secondary_source_language,
+    stt_secondary_source_language_codes,
 )
 from puripuly_heart.config.runtime_resolution import (
     resolve_stt_config as resolve_stt_runtime_config,
@@ -214,20 +216,94 @@ def _stt_provider_value_or_raise(
     return _stt_provider_name_or_raise(provider, peer=peer).value
 
 
+def effective_self_stt_source_mode(settings: AppSettingsVNext) -> str:
+    intent = settings.intent
+    return (
+        "auto"
+        if effective_secondary_source_language(
+            intent.languages.source_language,
+            intent.languages.secondary_source_language,
+            stt_secondary_source_language_codes(
+                intent.stt.provider, rolling_members=intent.stt.cloud_free_tier_providers
+            ),
+        )
+        else "manual"
+    )
+
+
+def _self_stt_languages(settings: AppSettingsVNext, source_mode: str) -> tuple[str, ...]:
+    languages = settings.intent.languages
+    return (
+        languages.self_source_languages if source_mode == "auto" else (languages.source_language,)
+    )
+
+
+def _self_stt_custom_terms(
+    settings: AppSettingsVNext, source_languages: tuple[str, ...]
+) -> tuple[str, ...]:
+    config = build_custom_vocabulary_runtime_config(settings)
+    if not config.enabled:
+        return ()
+    if len(source_languages) == 1:
+        return tuple(get_effective_custom_terms(config, source_languages[0]))
+    return tuple(
+        dict.fromkeys(
+            term
+            for language in source_languages
+            for term in get_effective_custom_terms(config, language)
+        )
+    )
+
+
+def _automatic_gemini_language_hints(languages: Sequence[str]) -> tuple[str, ...] | None:
+    from puripuly_heart.core.language import (
+        GEMINI_TRANSCRIBE_MAX_LANGUAGE_HINTS,
+        gemini_transcribe_language_hints,
+    )
+
+    return (
+        gemini_transcribe_language_hints(languages, limit=GEMINI_TRANSCRIBE_MAX_LANGUAGE_HINTS)
+        or None
+    )
+
+
+def _mapped_soniox_language_hints(languages: Sequence[str]) -> tuple[str, ...] | None:
+    from puripuly_heart.core.language import get_soniox_language_hints
+
+    hints = tuple(
+        dict.fromkeys(
+            hint for language in languages for hint in get_soniox_language_hints(language)
+        )
+    )
+    return hints or None
+
+
 def self_stt_runtime_intent_from_vnext(settings: AppSettingsVNext) -> STTRuntimeIntent:
     intent = settings.intent
     source_language = intent.languages.source_language
     provider = _stt_provider_value_or_raise(intent.stt.provider, peer=False)
+    source_mode = effective_self_stt_source_mode(settings)
+    source_languages = _self_stt_languages(settings, source_mode)
+    automatic = source_mode == "auto"
+    automatic_soniox = provider == STT_PROVIDER_SONIOX and automatic
+    automatic_gemini = (
+        provider in {STT_PROVIDER_GEMINI_TRANSCRIBE, STT_PROVIDER_ROLLING_FREE} and automatic
+    )
     soniox_language_hints = None
-    soniox_language_hints_strict = False
     gemini_transcribe_language_hints: tuple[str, ...] | None = None
     elevenlabs_scribe_language: str | None = None
+    qwen_hints = None
     if provider == STT_PROVIDER_SONIOX:
         from puripuly_heart.core.language import get_soniox_language_hints
 
-        soniox_language_hints = tuple(get_soniox_language_hints(source_language))
-        soniox_language_hints_strict = True
-    if provider == STT_PROVIDER_GEMINI_TRANSCRIBE:
+        soniox_language_hints = (
+            _mapped_soniox_language_hints(source_languages)
+            if automatic_soniox
+            else tuple(get_soniox_language_hints(source_language))
+        )
+    if automatic_gemini:
+        gemini_transcribe_language_hints = _automatic_gemini_language_hints(source_languages)
+    elif provider == STT_PROVIDER_GEMINI_TRANSCRIBE:
         from puripuly_heart.providers.stt.gemini_transcribe import (
             gemini_transcribe_language_codes,
         )
@@ -237,24 +313,21 @@ def self_stt_runtime_intent_from_vnext(settings: AppSettingsVNext) -> STTRuntime
         from puripuly_heart.providers.stt.elevenlabs_scribe import scribe_language_code
 
         elevenlabs_scribe_language = scribe_language_code(source_language)
+    if provider == STT_PROVIDER_QWEN_AUDIO and automatic:
+        from puripuly_heart.core.language import qwen_audio_asr_language_hints
+
+        qwen_hints = qwen_audio_asr_language_hints(source_languages)
     custom_mode, custom_compatibility = custom_stt_selection_for_provider(
         provider,
         stored_mode=intent.stt.custom.mode,
         stored_compatibility=intent.stt.custom.compatibility,
     )
-    terms = tuple(
-        get_effective_custom_terms(
-            CustomVocabularyRuntimeConfig(
-                enabled=intent.stt.custom_vocabulary_enabled,
-                terms=intent.stt.custom_terms,
-            ),
-            source_language,
-        )
-    )
+    terms = _self_stt_custom_terms(settings, source_languages)
     return STTRuntimeIntent(
         channel="self",
         provider=provider,
         source_language=source_language,
+        source_mode=source_mode,
         input_host_api=intent.audio.input_host_api,
         input_device=intent.audio.input_device,
         output_device=None,
@@ -275,9 +348,8 @@ def self_stt_runtime_intent_from_vnext(settings: AppSettingsVNext) -> STTRuntime
         deepgram_model=intent.stt.deepgram.model,
         gemini_transcribe_model=intent.stt.gemini_transcribe.model,
         gemini_transcribe_language_codes=gemini_transcribe_language_hints,
-        gemini_transcribe_auto_language=False,
+        gemini_transcribe_auto_language=automatic_gemini,
         elevenlabs_scribe_language_code=elevenlabs_scribe_language,
-        elevenlabs_scribe_auto_language=False,
         qwen_region=intent.translation.qwen.region,
         qwen_connection=(
             resolve_alibaba_connection(
@@ -292,8 +364,10 @@ def self_stt_runtime_intent_from_vnext(settings: AppSettingsVNext) -> STTRuntime
         soniox_keepalive_interval_s=intent.stt.soniox.keepalive_interval_s,
         soniox_trailing_silence_ms=intent.stt.soniox.trailing_silence_ms,
         soniox_enable_speaker_diarization=intent.stt.soniox.enable_speaker_diarization,
+        soniox_enable_language_identification=automatic_soniox,
         soniox_language_hints=soniox_language_hints,
-        soniox_language_hints_strict=soniox_language_hints_strict,
+        soniox_language_hints_strict=provider == STT_PROVIDER_SONIOX,
+        qwen_audio_language_hints=qwen_hints,
         custom_stt_mode=custom_mode,
         custom_stt_compatibility=custom_compatibility,
         custom_stt_realtime_profile=intent.stt.custom.realtime_profile,
@@ -325,28 +399,16 @@ def peer_stt_runtime_intent_from_vnext(settings: AppSettingsVNext) -> STTRuntime
     gemini_transcribe_language_hints: tuple[str, ...] | None = None
     elevenlabs_scribe_language: str | None = None
     qwen_audio_language_hints = None
-    if (
-        provider in {STT_PROVIDER_GEMINI_TRANSCRIBE, STT_PROVIDER_ROLLING_FREE}
-        and not automatic_gemini
-    ):
+    if automatic_gemini:
+        gemini_transcribe_language_hints = _automatic_gemini_language_hints(
+            intent.languages.peer_expected_languages
+        )
+    elif provider in {STT_PROVIDER_GEMINI_TRANSCRIBE, STT_PROVIDER_ROLLING_FREE}:
         from puripuly_heart.providers.stt.gemini_transcribe import (
             gemini_transcribe_language_codes,
         )
 
         gemini_transcribe_language_hints = tuple(gemini_transcribe_language_codes(source_language))
-    if provider in {STT_PROVIDER_GEMINI_TRANSCRIBE, STT_PROVIDER_ROLLING_FREE} and automatic_gemini:
-        from puripuly_heart.core.language import GEMINI_TRANSCRIBE_MAX_LANGUAGE_HINTS
-        from puripuly_heart.core.language import (
-            gemini_transcribe_language_hints as build_gemini_transcribe_language_hints,
-        )
-
-        gemini_transcribe_language_hints = (
-            build_gemini_transcribe_language_hints(
-                intent.languages.peer_expected_languages,
-                limit=GEMINI_TRANSCRIBE_MAX_LANGUAGE_HINTS,
-            )
-            or None
-        )
     if provider == STT_PROVIDER_ELEVENLABS_SCRIBE and not automatic_scribe:
         from puripuly_heart.providers.stt.elevenlabs_scribe import scribe_language_code
 
@@ -355,14 +417,7 @@ def peer_stt_runtime_intent_from_vnext(settings: AppSettingsVNext) -> STTRuntime
         from puripuly_heart.core.language import get_soniox_language_hints
 
         if automatic_soniox:
-            mapped_language_hints = tuple(
-                dict.fromkeys(
-                    hint
-                    for language in intent.languages.peer_expected_languages
-                    for hint in get_soniox_language_hints(language)
-                )
-            )
-            language_hints = mapped_language_hints or None
+            language_hints = _mapped_soniox_language_hints(intent.languages.peer_expected_languages)
         else:
             language_hints = tuple(get_soniox_language_hints(source_language))
     if automatic_qwen_audio:
@@ -443,27 +498,22 @@ def resolve_self_stt_runtime_config(settings: AppSettingsVNext) -> ResolvedSTTCo
 
 
 def _self_stt_custom_vocabulary_signature_for_provider(
-    *,
-    provider: object,
-    enabled: bool,
-    terms: Mapping[str, list[str]],
-    source_language: str,
-    provider_identity: bool = False,
+    settings: AppSettingsVNext, source_languages: tuple[str, ...]
 ) -> tuple[bool, tuple[str, ...]]:
-    provider_value = provider.value if isinstance(provider, STTProviderName) else str(provider)
-    config = CustomVocabularyRuntimeConfig(enabled=enabled, terms=terms)
-    if provider_value in {
+    provider = settings.intent.stt.provider
+    enabled = settings.intent.stt.custom_vocabulary_enabled
+    if provider in {
         STTProviderName.DEEPGRAM.value,
         STTProviderName.SONIOX.value,
         STTProviderName.GEMINI_TRANSCRIBE.value,
         STTProviderName.QWEN_AUDIO.value,
         STT_PROVIDER_ROLLING_FREE,
     }:
-        return enabled, tuple(get_effective_custom_terms(config, source_language))
-    if provider_value == STTProviderName.ELEVENLABS_SCRIBE.value:
+        return enabled, _self_stt_custom_terms(settings, source_languages)
+    if provider == STTProviderName.ELEVENLABS_SCRIBE.value:
         from puripuly_heart.providers.stt.elevenlabs_scribe import scribe_keyterms
 
-        return enabled, tuple(scribe_keyterms(get_effective_custom_terms(config, source_language)))
+        return enabled, tuple(scribe_keyterms(_self_stt_custom_terms(settings, source_languages)))
     return False, ()
 
 
@@ -619,7 +669,7 @@ def build_self_capture_session_config_from_vnext(
         vad_hangover_ms=self_vad_hangover_ms_from_vnext(settings),
         source_mode=resolved.source_mode,
         source_language=resolved.source_language,
-        expected_languages=(resolved.source_language,),
+        expected_languages=_self_stt_languages(settings, resolved.source_mode),
         session_options=transition.session_options if transition is not None else None,
         local_cpu=runtime_provider in LOCAL_CPU_PROVIDERS,
         local_gpu=runtime_provider == STTProviderName.LOCAL_QWEN_GPU.value,
@@ -657,14 +707,15 @@ def _self_custom_realtime_profile(settings: AppSettingsVNext) -> str | None:
 def build_self_stt_runtime_signature_from_vnext(settings: AppSettingsVNext) -> tuple[object, ...]:
     intent = settings.intent
     provider = intent.stt.provider
+    source_mode = effective_self_stt_source_mode(settings)
+    source_languages = _self_stt_languages(settings, source_mode)
     custom_vocab_enabled, custom_terms = _self_stt_custom_vocabulary_signature_for_provider(
-        provider=provider,
-        enabled=intent.stt.custom_vocabulary_enabled,
-        terms=intent.stt.custom_terms,
-        source_language=intent.languages.source_language,
+        settings, source_languages
     )
     return (
         intent.languages.source_language,
+        source_mode,
+        source_languages if source_mode == "auto" else (),
         intent.audio.input_host_api,
         intent.audio.input_device,
         provider,
@@ -743,12 +794,10 @@ def _custom_stt_extra_signature(extra: Mapping[str, object]) -> tuple[object, ..
 def build_self_stt_provider_signature_from_vnext(settings: AppSettingsVNext) -> tuple[object, ...]:
     intent = settings.intent
     provider = intent.stt.provider
+    source_mode = effective_self_stt_source_mode(settings)
+    source_languages = _self_stt_languages(settings, source_mode)
     custom_vocab_enabled, custom_terms = _self_stt_custom_vocabulary_signature_for_provider(
-        provider=provider,
-        enabled=intent.stt.custom_vocabulary_enabled,
-        terms=intent.stt.custom_terms,
-        source_language=intent.languages.source_language,
-        provider_identity=True,
+        settings, source_languages
     )
     custom_extra_signature = (
         _custom_stt_extra_signature(intent.stt.custom.extra)
@@ -759,6 +808,8 @@ def build_self_stt_provider_signature_from_vnext(settings: AppSettingsVNext) -> 
     return (
         provider,
         None if transition is not None else intent.languages.source_language,
+        source_mode,
+        source_languages if source_mode == "auto" else (),
         None if transition is None else transition.model_id,
         intent.stt.deepgram.model if provider == STTProviderName.DEEPGRAM.value else None,
         (

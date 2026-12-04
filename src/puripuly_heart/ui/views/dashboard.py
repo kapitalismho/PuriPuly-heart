@@ -1,4 +1,5 @@
 import inspect
+from collections.abc import Iterable
 from dataclasses import replace
 from typing import Callable, Literal
 from uuid import UUID
@@ -14,7 +15,10 @@ from puripuly_heart.app.ports.ui_models import (
     ManagedGemmaNoticeAction,
     OscControlPresentationState,
 )
-from puripuly_heart.config.runtime_resolution import stt_supports_peer_auto_detection
+from puripuly_heart.config.runtime_resolution import (
+    effective_secondary_source_language,
+    stt_supports_auto_language_detection,
+)
 from puripuly_heart.core.language import get_all_language_options
 from puripuly_heart.domain.events import SelfTurnPresentation
 from puripuly_heart.ui import motion
@@ -70,8 +74,12 @@ __all__ = [
     "DashboardView",
 ]
 OVERLAY_YIELDING_NOTICE_SOURCES = {"overlay_fallback", "overlay_failure"}
-PEER_SOURCE_MODE_AUTO = "auto"
-SECONDARY_TARGET_NONE = "none"
+SOURCE_MODE_AUTO = "auto"
+SECONDARY_LANGUAGE_NONE = "none"
+
+
+def _source_language_label(code: str) -> str:
+    return t("dashboard.peer_source.automatic") if code == SOURCE_MODE_AUTO else language_name(code)
 
 
 class DashboardView(ft.Column):
@@ -125,12 +133,14 @@ class DashboardView(ft.Column):
 
         # Current language settings
         self._source_lang_code = "ko"
+        self._secondary_source_lang_code = ""
         self._target_lang_code = "en"
         self._secondary_target_lang_code = ""
         self._peer_source_lang_code = "en"
         self._peer_target_lang_code = "ko"
         self._peer_source_mode = "manual"
         self._peer_auto_detect_available = True
+        self._self_secondary_source_language_codes: frozenset[str] = frozenset()
         self._message_input_focused = False
 
         # One recent-language queue shared by every language modal.
@@ -184,6 +194,7 @@ class DashboardView(ft.Column):
             on_peer_source_click=self._open_peer_source_dialog,
             on_peer_target_click=self._open_peer_target_dialog,
             on_peer_swap_click=self._swap_peer_languages,
+            on_self_secondary_source_click=self._open_secondary_source_dialog,
             on_self_secondary_target_click=self._open_secondary_target_dialog,
             motion_scope=self._motion_scope,
         )
@@ -368,7 +379,7 @@ class DashboardView(ft.Column):
             self.on_toggle_translation(self.is_translation_on)
 
     def _on_submit(self, text: str):
-        self.set_display_text(text, language_code=self._source_lang_code, animate=False)
+        self.set_display_text(text, language_code=self._source_lang_code)
         if self.on_send_message:
             self._pending_submit_echo = text
             self.on_send_message("You", text)
@@ -399,6 +410,16 @@ class DashboardView(ft.Column):
         )
         modal.open(current=self._source_lang_code, recent=self._recent_langs)
 
+    def _open_secondary_source_dialog(self) -> None:
+        if self._source_lang_code not in self._self_secondary_source_language_codes:
+            return
+        self._open_secondary_language_dialog(
+            primary_code=self._source_lang_code,
+            secondary_code=self._effective_secondary_source_code(),
+            on_select=self._on_secondary_source_select,
+            supported_codes=self._self_secondary_source_language_codes,
+        )
+
     def _open_target_dialog(self):
         modal = LanguageModal(
             page=self.page,
@@ -408,47 +429,51 @@ class DashboardView(ft.Column):
         modal.open(current=self._target_lang_code, recent=self._recent_langs)
 
     def _open_secondary_target_dialog(self):
+        self._open_secondary_language_dialog(
+            primary_code=self._target_lang_code,
+            secondary_code=self._secondary_target_lang_code,
+            on_select=self._on_secondary_target_select,
+        )
+
+    def _open_secondary_language_dialog(
+        self,
+        *,
+        primary_code: str,
+        secondary_code: str,
+        on_select: Callable[[str], None],
+        supported_codes: frozenset[str] | None = None,
+    ) -> None:
+        disabled_codes = {primary_code}
+        if supported_codes is not None:
+            disabled_codes.update(code for code, _ in self._LANG_OPTIONS if code not in supported_codes)
         modal = LanguageModal(
             page=self.page,
-            languages=((SECONDARY_TARGET_NONE, ""), *self._LANG_OPTIONS),
-            on_select=self._on_secondary_target_select,
+            languages=((SECONDARY_LANGUAGE_NONE, ""), *self._LANG_OPTIONS),
+            on_select=on_select,
             label_for_code=lambda code: (
                 t("dashboard.language.secondary_target.none")
-                if code == SECONDARY_TARGET_NONE
+                if code == SECONDARY_LANGUAGE_NONE
                 else language_name(code)
             ),
-            disabled_codes={self._target_lang_code},
+            disabled_codes=disabled_codes,
         )
         modal.open(
-            current=self._secondary_target_lang_code or SECONDARY_TARGET_NONE,
+            current=secondary_code or SECONDARY_LANGUAGE_NONE,
             recent=self._recent_langs,
         )
 
     def _open_peer_source_dialog(self):
         modal = LanguageModal(
             page=self.page,
-            languages=((PEER_SOURCE_MODE_AUTO, ""), *self._LANG_OPTIONS),
+            languages=((SOURCE_MODE_AUTO, ""), *self._LANG_OPTIONS),
             on_select=self._on_peer_source_select,
-            label_for_code=lambda code: (
-                t("dashboard.peer_source.automatic")
-                if code == PEER_SOURCE_MODE_AUTO
-                else language_name(code)
-            ),
+            label_for_code=_source_language_label,
             description_for_code=lambda code: (
-                t("dashboard.peer_source.automatic.description")
-                if code == PEER_SOURCE_MODE_AUTO
-                else ""
+                t("dashboard.peer_source.automatic.description") if code == SOURCE_MODE_AUTO else ""
             ),
-            disabled_codes=(set() if self._peer_auto_detect_available else {PEER_SOURCE_MODE_AUTO}),
+            disabled_codes=set() if self._peer_auto_detect_available else {SOURCE_MODE_AUTO},
         )
-        modal.open(
-            current=(
-                PEER_SOURCE_MODE_AUTO
-                if self._peer_source_mode == PEER_SOURCE_MODE_AUTO
-                else self._effective_peer_source_lang_code()
-            ),
-            recent=self._recent_langs,
-        )
+        modal.open(current=self._effective_peer_source_lang_code(), recent=self._recent_langs)
 
     def _open_peer_target_dialog(self):
         modal = LanguageModal(
@@ -461,9 +486,24 @@ class DashboardView(ft.Column):
     def _on_source_select(self, lang_code: str):
         """Handle source language selection."""
         self._source_lang_code = lang_code
+        if self._secondary_source_lang_code == lang_code:
+            self._secondary_source_lang_code = ""
         self._add_to_recent(lang_code)
         self._update_input_font()
         self._refresh_language_card(animate_change=True)
+        self._notify_language_change()
+
+    def _on_secondary_source_select(self, lang_code: str) -> None:
+        codes = self._self_secondary_source_language_codes
+        if self._source_lang_code not in codes or (
+            lang_code != SECONDARY_LANGUAGE_NONE
+            and (lang_code == self._source_lang_code or lang_code not in codes)
+        ):
+            return
+        self._secondary_source_lang_code = "" if lang_code == SECONDARY_LANGUAGE_NONE else lang_code
+        if self._secondary_source_lang_code:
+            self._add_to_recent(lang_code)
+        self._refresh_language_card(animate_change=bool(self._secondary_source_lang_code))
         self._notify_language_change()
 
     def _on_target_select(self, lang_code: str):
@@ -477,7 +517,7 @@ class DashboardView(ft.Column):
 
     def _on_secondary_target_select(self, lang_code: str):
         """Handle secondary target language selection."""
-        if lang_code == SECONDARY_TARGET_NONE or lang_code == self._target_lang_code:
+        if lang_code == SECONDARY_LANGUAGE_NONE or lang_code == self._target_lang_code:
             self._secondary_target_lang_code = ""
             self._refresh_language_card()
             self._notify_language_change()
@@ -488,8 +528,8 @@ class DashboardView(ft.Column):
         self._notify_language_change()
 
     def _on_peer_source_select(self, lang_code: str):
-        if lang_code == PEER_SOURCE_MODE_AUTO:
-            self._peer_source_mode = PEER_SOURCE_MODE_AUTO
+        if lang_code == SOURCE_MODE_AUTO:
+            self._peer_source_mode = SOURCE_MODE_AUTO
             self._refresh_language_card(animate_change=True)
             self._notify_language_change()
             return
@@ -506,11 +546,13 @@ class DashboardView(ft.Column):
         self._notify_language_change()
 
     def _swap_languages(self):
-        """Swap source and primary target languages, leaving the secondary target alone."""
+        """Swap the primary languages and clear any resulting duplicate."""
         self._source_lang_code, self._target_lang_code = (
             self._target_lang_code,
             self._source_lang_code,
         )
+        if self._secondary_source_lang_code == self._source_lang_code:
+            self._secondary_source_lang_code = ""
         if self._secondary_target_lang_code == self._target_lang_code:
             self._secondary_target_lang_code = ""
         self._update_input_font()
@@ -518,7 +560,7 @@ class DashboardView(ft.Column):
         self._notify_language_change()
 
     def _swap_peer_languages(self):
-        if self._peer_source_mode == PEER_SOURCE_MODE_AUTO:
+        if self._peer_source_mode == SOURCE_MODE_AUTO:
             manual_peer_source = self._peer_source_lang_code or self._source_lang_code
             self._peer_source_lang_code = self._effective_peer_target_lang_code()
             self._peer_target_lang_code = manual_peer_source
@@ -556,16 +598,24 @@ class DashboardView(ft.Column):
                     peer_source_mode=self._peer_source_mode,
                     recent_source_codes=tuple(self._recent_langs),
                     recent_target_codes=tuple(self._recent_langs),
+                    secondary_source_code=self._secondary_source_lang_code,
                 )
             )
 
     def _effective_peer_source_lang_code(self) -> str:
-        if self._peer_source_mode == PEER_SOURCE_MODE_AUTO:
-            return PEER_SOURCE_MODE_AUTO
+        if self._peer_source_mode == SOURCE_MODE_AUTO:
+            return SOURCE_MODE_AUTO
         return self._peer_source_lang_code or self._source_lang_code
 
     def _effective_peer_target_lang_code(self) -> str:
         return self._peer_target_lang_code or self._target_lang_code
+
+    def _effective_secondary_source_code(self) -> str:
+        return effective_secondary_source_language(
+            self._source_lang_code,
+            self._secondary_source_lang_code,
+            self._self_secondary_source_language_codes,
+        )
 
     def _refresh_language_card(
         self,
@@ -573,20 +623,21 @@ class DashboardView(ft.Column):
         swap: Literal["self", "peer"] | None = None,
         animate_change: bool = False,
     ) -> None:
+        self.language_card.set_self_secondary_source_enabled(
+            self._source_lang_code in self._self_secondary_source_language_codes
+        )
+        secondary_source = self._effective_secondary_source_code()
         self.language_card.set_languages(
             language_name(self._source_lang_code),
             language_name(self._target_lang_code),
-            (
-                t("dashboard.peer_source.automatic")
-                if self._peer_source_mode == PEER_SOURCE_MODE_AUTO
-                else language_name(self._effective_peer_source_lang_code())
-            ),
+            _source_language_label(self._effective_peer_source_lang_code()),
             language_name(self._effective_peer_target_lang_code()),
             (
                 language_name(self._secondary_target_lang_code)
                 if self._secondary_target_lang_code
                 else ""
             ),
+            self_secondary_source=language_name(secondary_source) if secondary_source else "",
             swap=swap,
             animate_change=animate_change,
         )
@@ -613,8 +664,13 @@ class DashboardView(ft.Column):
         peer_target_code: str = "",
         peer_source_mode: str = "manual",
         secondary_target_code: str = "",
+        *,
+        secondary_source_language: str = "",
     ) -> None:
         self._source_lang_code = source_code
+        self._secondary_source_lang_code = (
+            "" if secondary_source_language == source_code else secondary_source_language
+        )
         self._target_lang_code = target_code
         self._secondary_target_lang_code = (
             "" if secondary_target_code == target_code else secondary_target_code
@@ -637,6 +693,7 @@ class DashboardView(ft.Column):
         elif control in {
             "PuriPuly_PeerAuto",
             "PuriPuly_SelfSrcLang",
+            "PuriPuly_SelfSrcLang2",
             "PuriPuly_SelfDstLang",
             "PuriPuly_SelfDstLang2",
             "PuriPuly_PeerSrcLang",
@@ -649,9 +706,15 @@ class DashboardView(ft.Column):
                 state.peer_target_language,
                 state.peer_source_mode,
                 state.self_secondary_target_language,
+                secondary_source_language=state.self_secondary_source_language,
             )
+            self.set_self_secondary_source_language_codes(state.self_secondary_source_language_codes)
+        elif control == "PuriPuly_SelfASR":
+            self.set_self_secondary_source_language_codes(state.self_secondary_source_language_codes)
         elif control == "PuriPuly_PeerASR":
-            self.set_peer_auto_detect_available(stt_supports_peer_auto_detection(state.peer_asr))
+            self.set_peer_auto_detect_available(
+                stt_supports_auto_language_detection(state.peer_asr)
+            )
         elif control in {"PuriPuly_Listen", "PuriPuly_Captions"}:
             capture = capture_presentation_from_contract(self._overlay_peer_contract)
             if control == "PuriPuly_Listen":
@@ -675,6 +738,13 @@ class DashboardView(ft.Column):
                 )
             else:
                 self._capture_controls.apply_overlay_state(enabled=state.captions)
+
+    def set_self_secondary_source_language_codes(self, language_codes: Iterable[str]) -> None:
+        codes = frozenset(language_codes)
+        if self._self_secondary_source_language_codes == codes:
+            return
+        self._self_secondary_source_language_codes = codes
+        self._refresh_language_card()
 
     def set_peer_auto_detect_available(self, available: bool) -> None:
         self._peer_auto_detect_available = bool(available)
@@ -775,8 +845,7 @@ class DashboardView(ft.Column):
         self._pending_submit_echo = None
         self._primary_display_revision += 1
         self._current_display_text = text
-        if utterance_id is not None:
-            animate = animate and pending_echo != text
+        echo = utterance_id is not None and pending_echo == text
         face = self._typeface(language_code)
         self.display_card.set_display(
             text,
@@ -787,6 +856,7 @@ class DashboardView(ft.Column):
             as_translation=as_translation,
             utterance_id=utterance_id,
             animate=animate,
+            enter=not echo,
         )
 
     def set_display_translation_text(

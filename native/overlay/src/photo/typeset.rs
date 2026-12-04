@@ -3,16 +3,17 @@ use std::path::Path;
 
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteFactory2, IDWriteFontFallback, IDWriteTextFormat,
-    IDWriteTextFormat1, IDWriteTextLayout, IDWriteTextLayout2, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_MEDIUM,
-    DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWriteCreateFactory, IDWriteFactory, IDWriteFactory2, IDWriteFontCollection,
+    IDWriteFontFallback, IDWriteTextFormat, IDWriteTextFormat1, IDWriteTextLayout,
+    IDWriteTextLayout2, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_METRICS,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 
 use super::processing::{PreparedRegion, Rect, WorkingPhoto};
 use crate::renderer::{
-    runtime_bundled_font_path, FontResolver, FontSource, ResolvedFontStyle,
-    WindowsBundledFontCollection,
+    load_bundled_fonts, runtime_bundled_font_dirs, system_ui_language_hint, BundledFaceSet,
+    FontResolver, FontSource, ResolvedFontStyle, TextStyleKey, WindowsBundledFontCollection,
 };
 
 mod layout;
@@ -91,23 +92,34 @@ pub struct TextMetrics {
 pub struct PhotoTypesetter {
     metrics: DirectWriteMetrics,
     placed: Vec<Rect>,
+    language: Option<String>,
 }
 
 impl PhotoTypesetter {
     pub fn new() -> Result<Self, String> {
-        let path = runtime_bundled_font_path().ok();
-        Self::create(path.as_deref(), false)
+        let dirs = runtime_bundled_font_dirs()
+            .map(Vec::from)
+            .map_err(|error| format!("resolve photo bundled font directory: {error}"));
+        Self::create(dirs, false)
     }
 
-    pub fn with_font_path(path: &Path) -> Result<Self, String> {
-        Self::create(Some(path), true)
+    pub fn with_font_dir(dir: &Path) -> Result<Self, String> {
+        Self::create(Ok(vec![dir.to_path_buf()]), true)
     }
 
-    fn create(path: Option<&Path>, required: bool) -> Result<Self, String> {
+    fn create(
+        dirs: Result<Vec<std::path::PathBuf>, String>,
+        required: bool,
+    ) -> Result<Self, String> {
         Ok(Self {
-            metrics: DirectWriteMetrics::new(path, required)?,
+            metrics: DirectWriteMetrics::new(dirs, required)?,
             placed: Vec::new(),
+            language: None,
         })
+    }
+
+    pub fn set_language(&mut self, language: Option<&str>) {
+        self.language = language.map(str::to_owned);
     }
 
     pub fn reset(&mut self) {
@@ -166,6 +178,7 @@ impl PhotoTypesetter {
         });
         let cap = info.glyph_size / self.metrics.font_metrics.hangul_ink_ratio;
         let text = translation.trim();
+        self.metrics.select(self.language.as_deref(), text)?;
         if text.is_empty() {
             return Ok(TypesetBlock {
                 runs: Vec::new(),
@@ -231,9 +244,13 @@ impl PhotoTypesetter {
 struct DirectWriteMetrics {
     factory: IDWriteFactory,
     fallback: IDWriteFontFallback,
+    system: IDWriteFontCollection,
     collection: Option<WindowsBundledFontCollection>,
-    resolved: ResolvedFontStyle,
+    resolver: FontResolver,
+    style_key: TextStyleKey,
     family: String,
+    locale: String,
+    bundled: bool,
     normalized_format: IDWriteTextFormat,
     cache: HashMap<String, TextMetrics>,
     formats: HashMap<u32, IDWriteTextFormat>,
@@ -242,77 +259,93 @@ struct DirectWriteMetrics {
 }
 
 impl DirectWriteMetrics {
-    fn new(path: Option<&Path>, required: bool) -> Result<Self, String> {
+    fn new(dirs: Result<Vec<std::path::PathBuf>, String>, required: bool) -> Result<Self, String> {
         let factory: IDWriteFactory =
             unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.map_err(dwrite_error)?;
-        let collection = path
-            .and_then(|path| WindowsBundledFontCollection::load_with_factory(&factory, path).ok());
-        if required && collection.is_none() {
-            return Err("photo bundled font loading failed".into());
+        let (resolver, collection) = load_bundled_fonts(&factory, dirs, system_ui_language_hint());
+        if required
+            && collection
+                .as_ref()
+                .is_none_or(|collection| collection.faces() != BundledFaceSet::ALL)
+        {
+            return Err(format!(
+                "photo bundled font loading failed: {}",
+                resolver.bundled_font_failure().unwrap_or_default()
+            ));
         }
-        let resolver = if collection.is_some() {
-            FontResolver::with_bundle_available()
-        } else {
-            FontResolver::with_bundle_unavailable("photo bundled font unavailable")
-        };
-        let resolved = resolver.resolve(Some("ko"), "한글");
-        let mut family = resolved.family_name.to_string();
-        if collection.is_none() {
-            let mut system = None;
-            unsafe { factory.GetSystemFontCollection(&mut system, false) }.map_err(dwrite_error)?;
-            let system = system.ok_or("photo system font collection unavailable")?;
-            for candidate in resolved
-                .system_fallback_families()
-                .iter()
-                .copied()
-                .filter(|family| *family != "DirectWrite system fallback")
-            {
-                let wide = utf16(candidate);
-                let mut index = 0;
-                let mut exists = false.into();
-                unsafe {
-                    system.FindFamilyName(PCWSTR::from_raw(wide.as_ptr()), &mut index, &mut exists)
-                }
-                .map_err(dwrite_error)?;
-                if exists.as_bool() {
-                    family = candidate.to_owned();
-                    break;
-                }
+        let mut system = None;
+        unsafe { factory.GetSystemFontCollection(&mut system, false) }.map_err(dwrite_error)?;
+        let system = system.ok_or("photo system font collection unavailable")?;
+        let fallback = match &collection {
+            Some(collection) => collection.font_fallback().clone(),
+            None => {
+                let factory2: IDWriteFactory2 = factory.cast().map_err(dwrite_error)?;
+                unsafe { factory2.GetSystemFontFallback() }.map_err(dwrite_error)?
             }
-        }
-        let factory2: IDWriteFactory2 = factory.cast().map_err(dwrite_error)?;
-        let fallback = unsafe { factory2.GetSystemFontFallback() }.map_err(dwrite_error)?;
+        };
+        let style = resolver.resolve(None, "한글");
+        let (family, source, bundled) = style_font(&system, &style).map_err(dwrite_error)?;
         let normalized_format = create_format(
             &factory,
             &fallback,
-            collection.as_ref(),
+            collection.as_ref().filter(|_| bundled),
             &family,
-            &resolved.locale,
+            &style.locale,
             200.0,
         )?;
         let mut result = Self {
             factory,
             fallback,
+            system,
             collection,
-            resolved,
+            resolver,
+            style_key: style.style_key(),
             family: family.clone(),
+            locale: style.locale,
+            bundled,
             normalized_format,
             cache: HashMap::new(),
             formats: HashMap::new(),
             layouts: HashMap::new(),
             font_metrics: FontMetrics {
                 family,
-                source: FontSource::SystemFont,
+                source,
                 hangul_ink_ratio: 1.0,
             },
         };
-        result.font_metrics.source = result.resolved.source;
         result.font_metrics.hangul_ink_ratio = result.measure("한글가나다라", 1.0)?.ink.height();
         if result.font_metrics.hangul_ink_ratio <= 0.0 {
             return Err("photo Hangul ink measurement is empty".into());
         }
         result.cache.clear();
         Ok(result)
+    }
+
+    fn select(&mut self, language: Option<&str>, text: &str) -> Result<(), String> {
+        let style = self.resolver.resolve(language, text);
+        let style_key = style.style_key();
+        if style_key == self.style_key {
+            return Ok(());
+        }
+        let (family, source, bundled) = style_font(&self.system, &style).map_err(dwrite_error)?;
+        self.normalized_format = create_format(
+            &self.factory,
+            &self.fallback,
+            self.collection.as_ref().filter(|_| bundled),
+            &family,
+            &style.locale,
+            200.0,
+        )?;
+        self.style_key = style_key;
+        self.font_metrics.family = family.clone();
+        self.font_metrics.source = source;
+        self.family = family;
+        self.locale = style.locale;
+        self.bundled = bundled;
+        self.cache.clear();
+        self.formats.clear();
+        self.layouts.clear();
+        Ok(())
     }
 
     fn measure(&mut self, text: &str, size: f32) -> Result<TextMetrics, String> {
@@ -370,9 +403,9 @@ impl DirectWriteMetrics {
             let format = create_format(
                 &self.factory,
                 &self.fallback,
-                self.collection.as_ref(),
+                self.collection.as_ref().filter(|_| self.bundled),
                 &self.family,
-                &self.resolved.locale,
+                &self.locale,
                 size,
             )?;
             self.formats.insert(size.to_bits(), format.clone());
@@ -395,6 +428,34 @@ impl DirectWriteMetrics {
             .insert(text.to_owned(), layout.clone());
         Ok(layout)
     }
+}
+
+fn style_font(
+    system: &IDWriteFontCollection,
+    style: &ResolvedFontStyle,
+) -> windows::core::Result<(String, FontSource, bool)> {
+    if style.source == FontSource::BundledNotoMedium {
+        return Ok((style.family_name.to_owned(), style.source, true));
+    }
+    for family in style
+        .system_fallback_families()
+        .iter()
+        .copied()
+        .filter(|family| *family != "DirectWrite system fallback")
+    {
+        let wide = utf16(family);
+        let mut index = 0;
+        let mut exists = false.into();
+        unsafe { system.FindFamilyName(PCWSTR::from_raw(wide.as_ptr()), &mut index, &mut exists) }?;
+        if exists.as_bool() {
+            return Ok((family.to_owned(), FontSource::SystemFont, false));
+        }
+    }
+    Ok((
+        "Segoe UI".to_owned(),
+        FontSource::SystemFallbackSentinel,
+        false,
+    ))
 }
 
 fn create_format(

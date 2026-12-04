@@ -14,6 +14,20 @@ Use synthetic content and disposable state. A separate settings file still share
 
 **Windows source GUI:** From the checkout, run `uv sync --locked --extra dev --extra build`, `pwsh -File scripts/ci/build-flet-dev-client.ps1`, then `uv run --locked python -m puripuly_heart.main run-gui`. The [development client](../scripts/ci/build-flet-dev-client.ps1) includes the project's Flutter controls; reuse it for Python-only changes and restart the host. Rebuild after [wheel](../extensions/puri_scroll/build_wheel.py) or Flutter changes. [Flutter CI](../.github/workflows/flutter-extension.yml) owns the SDK, wheel checks, and mounted tests. The packaged executable instead starts embedded Python.
 
+### Isolated Windows GUI from an agent
+
+Start the GUI as a child of a persistent Python cell, not as a named service waiting for a startup log. Keep the runner's own profile unchanged. In a copy of its environment, set `USERPROFILE` to a new temporary directory, `APPDATA` and `LOCALAPPDATA` to its `AppData\Roaming` and `AppData\Local`, and `FLET_APP_STORAGE_DATA`, `FLET_APP_STORAGE_CACHE` and `FLET_APP_STORAGE_TEMP` to separate directories inside it. Create those directories and prepare disposable settings there for the check.
+
+```python
+entry = [str(Path(".venv/Scripts/python.exe").resolve()), "-m", "puripuly_heart.main"]
+with (profile / "gui.log").open("wb") as log:
+    gui = subprocess.Popen([*entry, "--config", str(config), "run-gui"], env=env,
+                           stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+client = [*entry, "cli", "--config", str(config)]
+```
+
+The launch cell returns immediately; the child PID is **not** proof of readiness. Within a fixed startup deadline, check `gui.poll()` for early exit and run `[*client, "app", "status"]` with `env=env` and a subprocess timeout. Inspect `gui.log` on failure. Observe the Dashboard separately for a visible-window claim. To finish, run `[*client, "app", "stop"]` with the same environment and a timeout, then `gui.wait(timeout=15)` before removing the disposable state.
+
 ## Settings and application management
 
 To distinguish a failed save from a failed activation, apply a harmless change in an isolated instance using Settings or [`settings apply`](cli.md#settings-and-runtime-state). Read the terminal result, saved value and effective state. Stop that instance, start a different process on the same state and compare. A preference that survives restart may still point to a provider that could not start. [Account controls](cli.md#credentials-authorization-and-consent) let you inspect sign-in separately from provider readiness.
@@ -47,6 +61,8 @@ To separate a SteamVR-version regression in support logs, read the persisted `[O
 To verify the complete photo path, offer a newly captured synthetic image, pull to authorize it, and follow that photo/attempt to the translated headset card. The [watcher](../src/puripuly_heart/core/photo/capture.py) establishes acquisition; the provider request establishes upload; the headset shows masking, text placement and legibility. They require different inputs and permissions. To check renderer recovery rather than provider quality, hold one request across a renderer change and count submissions for that same attempt.
 
 When only pixels are in question, the [offline renderer](../native/overlay/README.md#offline-rendering) compares supplied images and blocks without a provider or headset. For a provider comparison, reuse the prepared JPEG, language and instructions and inspect the resulting composites, not just whether the boxes parsed. The [paired provider experiment](https://github.com/kapitalismho/PuriPuly-heart/issues/562) separates provider timing, validated blocks and native presentation.
+
+Translated text uses the bundled Noto face for the photo's target language; characters it lacks go to the bundled Noto face for their script, then to system fonts. In an offline job, set the optional `target_language` field to the translation's language; without it, Han, kana and Hangul text uses the CJK face for the Windows display language (Korean otherwise) and other text starts from Noto Sans. `metadata.json` records the base `font` family and source of the first drawn block, not the faces that filled missing characters. Run the job from a disposable stage when the claim is about what an installed app finds: the renderer prefers `app/puripuly_heart/data/fonts` beside its executable, falls back to `puripuly_heart/data/fonts` when that set is incomplete, and keeps the faces it could load.
 
 ## Chatbot
 

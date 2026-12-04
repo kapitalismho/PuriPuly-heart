@@ -440,7 +440,16 @@ def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -
     required = [
         *required_paths.values(),
         target_root / "app/product_bootstrap.pyc",
-        target_root / "app/puripuly_heart/data/fonts/NotoSansCJK-Medium.ttc",
+        *(
+            target_root / "app/puripuly_heart/data/fonts" / name
+            for name in (
+                "NotoSansCJK-Medium.ttc",
+                "NotoSans-Medium.ttf",
+                "NotoSansArabic-Medium.ttf",
+                "NotoSansDevanagari-Medium.ttf",
+                "NotoSansThai-Medium.ttf",
+            )
+        ),
         target_root / "site-packages/soxr/soxr.dll",
         target_root.joinpath("site-packages", *_SOUNDDEVICE_STANDARD_DLL.parts),
         *(
@@ -457,7 +466,11 @@ def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -
                 "ggml-cpu-x64.dll",
             )
         ),
-        *(target_root / "third_party/noto-sans-cjk" / name for name in ("OFL.txt", "README.md")),
+        *(
+            target_root / "third_party" / directory / name
+            for directory in ("noto-sans-cjk", "noto-sans")
+            for name in ("OFL.txt", "README.md")
+        ),
     ]
     missing = sorted(str(path) for path in required if not path.is_file())
     if missing:

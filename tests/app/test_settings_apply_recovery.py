@@ -314,6 +314,7 @@ async def test_transient_local_asr_failure_preserves_requested_change_after_comp
         peer_source_code=language.peer_source_language,
         peer_target_code=language.peer_target_language,
         peer_source_mode=language.peer_source_mode,
+        secondary_source_code=language.secondary_source_language,
         recent_source_codes=(),
         recent_target_codes=(),
     )
