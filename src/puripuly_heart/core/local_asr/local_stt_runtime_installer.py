@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import errno
 import hashlib
 import inspect
 import json
 import logging
 import os
+import re
 import shutil
+import stat
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -28,6 +31,7 @@ from puripuly_heart.core.model_download_sources import (
     HF_MIRROR_ENDPOINT,
     model_download_source_candidates,
 )
+from puripuly_heart.core.model_install_removal import ModelInstallInUseError
 from puripuly_heart.core.runtime.logging import emit_basic_log
 
 from .local_stt_assets import (
@@ -48,6 +52,7 @@ from .local_stt_download_port import (
 )
 
 RuntimeLocalSTTStatus = Literal["downloading", "ready", "download_failed"]
+_ASRResidue = Literal["python_staging", "setup_staging", "deleting"]
 logger = logging.getLogger(__name__)
 
 
@@ -142,60 +147,6 @@ class LocalSTTProvisioningLease:
             self._handle.close()
 
 
-def cleanup_local_stt_install_residue(
-    *,
-    model_root: Path | None = None,
-    install_dirnames: tuple[str, ...],
-    wait_for_lease: bool = False,
-    cancel_event: threading.Event | None = None,
-) -> tuple[Path, ...] | None:
-    resolved_root = (model_root or default_local_stt_model_root()).resolve()
-    normalized_dirnames = tuple(dict.fromkeys(install_dirnames))
-    if not normalized_dirnames or any(
-        not name
-        or name.startswith(".")
-        or Path(name).name != name
-        or any(not (character.isalnum() or character in "._-") for character in name)
-        for name in normalized_dirnames
-    ):
-        raise ValueError("install_dirnames must contain safe directory names")
-    lease = LocalSTTProvisioningLease.acquire(
-        model_root=resolved_root,
-        wait=wait_for_lease,
-        cancel_event=cancel_event,
-    )
-    if lease is None:
-        return None
-    try:
-        reconciled: list[Path] = []
-        for dirname in normalized_dirnames:
-            install_dir = resolved_root / dirname
-            backup_dir = resolved_root / f"{dirname}.backup"
-            if backup_dir.exists() or backup_dir.is_symlink():
-                if not install_dir.exists() and backup_dir.is_dir() and not backup_dir.is_symlink():
-                    backup_dir.rename(install_dir)
-                elif backup_dir.is_symlink() or not backup_dir.is_dir():
-                    backup_dir.unlink(missing_ok=True)
-                else:
-                    shutil.rmtree(backup_dir)
-                reconciled.append(backup_dir)
-            for staging_dir in resolved_root.glob(f"{dirname}.staging-*"):
-                if staging_dir.is_symlink() or not staging_dir.is_dir():
-                    staging_dir.unlink(missing_ok=True)
-                else:
-                    shutil.rmtree(staging_dir)
-                reconciled.append(staging_dir)
-            for trash_dir in resolved_root.glob(f"{dirname}.deleting-*"):
-                if trash_dir.is_symlink() or not trash_dir.is_dir():
-                    trash_dir.unlink(missing_ok=True)
-                else:
-                    shutil.rmtree(trash_dir)
-                reconciled.append(trash_dir)
-        return tuple(reconciled)
-    finally:
-        lease.close()
-
-
 class LocalSTTRuntimeInstallError(LocalSTTAssetError):
     """Raised when runtime local STT provisioning fails."""
 
@@ -209,6 +160,239 @@ class LocalSTTRuntimeInstallError(LocalSTTAssetError):
         super().__init__(message)
         self.failure_code = failure_code
         self.failure_diagnostics = failure_diagnostics
+
+
+class _ProtectedASRPath(LocalSTTRuntimeInstallError):
+    def __init__(self, message: str):
+        super().__init__(message, failure_code="install_failed")
+
+
+def _plain_stat(path: Path) -> os.stat_result | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(info.st_mode) or (
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        raise _ProtectedASRPath("Local ASR model path is a link or reparse point")
+    return info
+
+
+def _plain_path(path: Path) -> os.stat_result | None:
+    for ancestor in reversed(path.parents):
+        _plain_stat(ancestor)
+    return _plain_stat(path)
+
+
+def _acquire_asr_lease(
+    *, model_root: Path, wait: bool, cancel_event: threading.Event | None = None
+) -> LocalSTTProvisioningLease | None:
+    info = _plain_path(model_root / ".local-asr-provisioning.lock")
+    if info is not None and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+        raise _ProtectedASRPath("Local ASR provisioning lock is not an ordinary file")
+    return LocalSTTProvisioningLease.acquire(
+        model_root=model_root, wait=wait, cancel_event=cancel_event
+    )
+
+
+def _model_install_dir(root: Path, manifest: LocalSTTAssetManifest) -> Path:
+    name = manifest.install_dirname
+    if not name or name.startswith(".") or not all(c.isalnum() or c in "._-" for c in name):
+        raise ValueError("Local ASR install directory name must be a safe component")
+    return root / name
+
+
+def _owns_receipt(receipt: Path, manifest: LocalSTTAssetManifest) -> bool:
+    try:
+        identity = json.loads(receipt.read_text(encoding="utf-8-sig"))
+    except ValueError:
+        return False
+    return (
+        isinstance(identity, dict)
+        and identity.get("model_id") == manifest.model_id
+        and identity.get("engine") == manifest.engine
+        and identity.get("install_dirname") == manifest.install_dirname
+    )
+
+
+def _owned_entries(
+    directory: Path,
+    manifest: LocalSTTAssetManifest,
+    *,
+    residue: _ASRResidue | None = None,
+) -> tuple[list[Path], list[Path], Path | None] | None:
+    info = _plain_path(directory)
+    if info is None:
+        return None
+    if not stat.S_ISDIR(info.st_mode):
+        raise _ProtectedASRPath("Local ASR model path is not a directory")
+    receipt = Path(manifest.installed_manifest_filename)
+    allowed_files = {receipt, *(Path(asset.relative_path) for asset in manifest.files)}
+    incomplete_prefixes: dict[Path, set[str]] = {}
+    if residue == "python_staging":
+        download_paths = {
+            Path(asset.remote_path_for_source(source))
+            for asset in manifest.files
+            for source in manifest.sources
+        }
+        for path in download_paths:
+            metadata = Path(".cache/huggingface/download") / path
+            allowed_files.update(
+                (
+                    path,
+                    path.with_name(path.name + ".partial"),
+                    metadata.with_name(metadata.name + ".lock"),
+                    metadata.with_name(metadata.name + ".metadata"),
+                )
+            )
+            prefix = base64.urlsafe_b64encode(
+                hashlib.sha1((metadata.name + ".metadata").encode(), usedforsecurity=False).digest()
+            ).decode()
+            incomplete_prefixes.setdefault(metadata.parent, set()).add(prefix)
+        allowed_files.update(
+            Path(".cache/huggingface") / name
+            for name in (".gitignore", ".gitignore.lock", "CACHEDIR.TAG")
+        )
+    allowed_dirs = {parent for path in allowed_files for parent in path.parents}
+    files: list[Path] = []
+    dirs: list[Path] = []
+
+    def scan(parent: Path) -> None:
+        for entry in parent.iterdir():
+            entry_info = _plain_stat(entry)
+            if entry_info is None:
+                continue
+            relative_path = entry.relative_to(directory)
+            if stat.S_ISDIR(entry_info.st_mode) and relative_path in allowed_dirs:
+                scan(entry)
+                dirs.append(entry)
+            elif stat.S_ISREG(entry_info.st_mode) and (
+                relative_path in allowed_files
+                or (
+                    entry.suffix == ".incomplete"
+                    and entry.name.partition(".")[0]
+                    in incomplete_prefixes.get(relative_path.parent, ())
+                )
+                or (
+                    residue == "python_staging"
+                    and relative_path.parent == Path(".")
+                    and re.fullmatch(
+                        r"\.hf-xet-(?:request-[0-9a-f]{32}\.json|events-[0-9a-f]{32}\.jsonl)",
+                        entry.name,
+                    )
+                )
+            ):
+                files.append(entry)
+            else:
+                raise _ProtectedASRPath("Local ASR model directory contains unrecognized files")
+
+    scan(directory)
+    receipt_path = directory / receipt
+    if receipt_path in files:
+        if not _owns_receipt(receipt_path, manifest):
+            raise _ProtectedASRPath("Local ASR model directory has an unrecognized receipt")
+        files.remove(receipt_path)
+    elif residue is None:
+        raise _ProtectedASRPath("Local ASR model directory has no ownership receipt")
+    else:
+        receipt_path = None
+    return files, dirs, receipt_path
+
+
+def _remove_owned_directory(
+    directory: Path,
+    manifest: LocalSTTAssetManifest,
+    *,
+    residue: _ASRResidue | None = None,
+) -> bool:
+    entries = _owned_entries(directory, manifest, residue=residue)
+    if entries is None:
+        return False
+    files, dirs, receipt = entries
+    for path in files:
+        if _plain_path(path) is not None:
+            path.unlink()
+    for path in dirs:
+        if _plain_path(path) is not None:
+            path.rmdir()
+    if receipt is not None and _plain_path(receipt) is not None:
+        receipt.unlink()
+    directory.rmdir()
+    return True
+
+
+def _reconcile_backup(install_dir: Path, manifest: LocalSTTAssetManifest) -> bool:
+    backup = install_dir.with_name(f"{install_dir.name}.backup")
+    if _owned_entries(backup, manifest) is None:
+        return False
+    if _owned_entries(install_dir, manifest) is None:
+        backup.rename(install_dir)
+    else:
+        _remove_owned_directory(backup, manifest)
+    return True
+
+
+def cleanup_local_stt_install_residue(
+    *,
+    model_root: Path | None = None,
+    manifests: tuple[LocalSTTAssetManifest, ...],
+    wait_for_lease: bool = False,
+    cancel_event: threading.Event | None = None,
+) -> tuple[Path, ...] | None:
+    root = (model_root or default_local_stt_model_root()).absolute()
+    installs = {_model_install_dir(root, manifest): manifest for manifest in manifests}
+    lease = _acquire_asr_lease(model_root=root, wait=wait_for_lease, cancel_event=cancel_event)
+    if lease is None:
+        return None
+    try:
+        reconciled: list[Path] = []
+        for install_dir, manifest in installs.items():
+            try:
+                if _reconcile_backup(install_dir, manifest):
+                    reconciled.append(install_dir.with_name(f"{install_dir.name}.backup"))
+            except _ProtectedASRPath:
+                pass
+            for path in root.glob(f"{install_dir.name}.*-*"):
+                suffix = path.name[len(install_dir.name) :]
+                kind: _ASRResidue
+                if re.fullmatch(r"\.staging-[0-9a-f]{32}", suffix):
+                    kind = "python_staging"
+                elif re.fullmatch(r"\.staging-is-[0-9A-Z]{10}", suffix):
+                    kind = "setup_staging"
+                elif re.fullmatch(r"\.deleting-[0-9a-f]{32}", suffix):
+                    kind = "deleting"
+                else:
+                    continue
+                try:
+                    if _remove_owned_directory(path, manifest, residue=kind):
+                        reconciled.append(path)
+                except _ProtectedASRPath:
+                    pass
+        return tuple(reconciled)
+    finally:
+        lease.close()
+
+
+def delete_local_stt_install(*, model_root: Path, manifest: LocalSTTAssetManifest) -> None:
+    root = model_root.absolute()
+    install_dir = _model_install_dir(root, manifest)
+    lease = _acquire_asr_lease(model_root=root, wait=False)
+    if lease is None:
+        raise LocalSTTRuntimeInstallError("Another model task is active", failure_code="task_busy")
+    try:
+        if _owned_entries(install_dir, manifest) is None:
+            return
+        trash = install_dir.with_name(f"{install_dir.name}.deleting-{uuid4().hex}")
+        if _plain_stat(trash) is not None:
+            raise _ProtectedASRPath("Local ASR model removal path is occupied")
+        try:
+            install_dir.rename(trash)
+        except OSError as error:
+            raise ModelInstallInUseError("Model files are in use") from error
+        _remove_owned_directory(trash, manifest)
+    finally:
+        lease.close()
 
 
 class LocalSTTRuntimeInstallCancelled(LocalSTTAssetError):
@@ -349,6 +533,7 @@ async def _cleanup_failed_download(
     download_task: asyncio.Task[InstalledLocalSTTManifest] | None,
     *,
     staging_dir: Path,
+    manifest: LocalSTTAssetManifest,
     cancel_event: threading.Event | None,
     primary_failure: BaseException,
 ) -> None:
@@ -382,9 +567,7 @@ async def _cleanup_failed_download(
                 if cleanup_failure is not None:
                     cleanup_failures.append(cleanup_failure)
     try:
-        shutil.rmtree(staging_dir)
-    except FileNotFoundError:
-        pass
+        _remove_owned_directory(staging_dir, manifest, residue="python_staging")
     except BaseException as cleanup_failure:
         cleanup_failures.append(cleanup_failure)
     if cleanup_failures:
@@ -535,9 +718,17 @@ async def _download_huggingface_xet_source_into_staging(
                 on_progress=on_progress,
             )
             asset_path = staging_dir / asset.relative_path
-            if downloaded_path.resolve() != asset_path.resolve():
+            download_file = staging_dir / remote_path
+            _plain_path(download_file)
+            if downloaded_path.resolve() != download_file.resolve():
+                raise _ProtectedASRPath("Download returned an unexpected Local ASR model path")
+            if download_file != asset_path:
                 asset_path.parent.mkdir(parents=True, exist_ok=True)
-                downloaded_path.replace(asset_path)
+                download_file.replace(asset_path)
+                for parent in download_file.parents:
+                    if parent == staging_dir or any(parent.iterdir()):
+                        break
+                    parent.rmdir()
             await _owned_io(
                 _validate_downloaded_asset,
                 asset_path=asset_path,
@@ -621,67 +812,42 @@ def _promote_staging_install(
     *,
     staging_dir: Path,
     install_dir: Path,
+    manifest: LocalSTTAssetManifest,
     cancel_event: threading.Event | None = None,
 ) -> tuple[ErrorDiagnostics, ...]:
     _raise_if_cancelled(cancel_event)
     backup_dir = install_dir.with_name(f"{install_dir.name}.backup")
-    install_dir.parent.mkdir(parents=True, exist_ok=True)
-    cleanup_diagnostics: list[ErrorDiagnostics] = []
-
-    def remove_backup() -> None:
+    _owned_entries(staging_dir, manifest)
+    if _plain_path(backup_dir) is not None:
+        raise _ProtectedASRPath("Local ASR backup path is occupied")
+    had_existing_install = _owned_entries(install_dir, manifest) is not None
+    if had_existing_install:
+        install_dir.rename(backup_dir)
+    try:
+        staging_dir.rename(install_dir)
+    except OSError as primary:
+        if had_existing_install:
+            try:
+                if _plain_path(install_dir) is not None:
+                    raise _ProtectedASRPath("Local ASR model restoration path is occupied")
+                _owned_entries(backup_dir, manifest)
+                backup_dir.rename(install_dir)
+            except (OSError, _ProtectedASRPath) as restore:
+                raise ExceptionGroup("Model promotion and restoration failed", [primary, restore])
+        raise
+    if had_existing_install:
         try:
-            shutil.rmtree(backup_dir)
-        except FileNotFoundError:
-            pass
-        except Exception as exc:
-            cleanup_diagnostics.append(
+            _remove_owned_directory(backup_dir, manifest)
+        except (OSError, _ProtectedASRPath) as cleanup:
+            return (
                 model_asset_failure_diagnostics(
-                    exc,
+                    cleanup,
                     operation="cleanup",
                     code="local_asr.cleanup_failed",
                     fields={"cleanup_complete": False},
-                )
+                ),
             )
-
-    def retain_cleanup(failure: BaseException) -> None:
-        if cleanup_diagnostics:
-            diagnostics = model_asset_failure_diagnostics(
-                failure, operation="installation", code="local_asr.install_failed"
-            )
-            failure.failure_diagnostics = sanitize_diagnostics(
-                replace(diagnostics, causes=diagnostics.causes + tuple(cleanup_diagnostics))
-            )
-
-    remove_backup()
-    had_existing_install = install_dir.exists()
-    if had_existing_install:
-        try:
-            install_dir.rename(backup_dir)
-        except Exception as failure:
-            retain_cleanup(failure)
-            raise
-    try:
-        staging_dir.rename(install_dir)
-    except Exception as primary:
-        retain_cleanup(primary)
-        failures: list[BaseException] = [primary]
-        if install_dir.exists():
-            try:
-                shutil.rmtree(install_dir)
-            except Exception as cleanup:
-                failures.append(cleanup)
-        if had_existing_install and backup_dir.exists():
-            try:
-                backup_dir.rename(install_dir)
-            except Exception as restore:
-                failures.append(restore)
-        if len(failures) > 1:
-            raise ExceptionGroup("Model promotion and restoration failed", failures) from primary
-        raise
-    else:
-        if backup_dir.exists():
-            remove_backup()
-    return tuple(cleanup_diagnostics)
+    return ()
 
 
 async def ensure_local_stt_installed(
@@ -703,7 +869,7 @@ async def ensure_local_stt_installed(
         raise LocalSTTRuntimeInstallError(
             "Retired local ASR models cannot be installed", failure_code="retired_model"
         )
-    resolved_root = (model_root or default_local_stt_model_root()).resolve()
+    resolved_root = (model_root or default_local_stt_model_root()).absolute()
     cancellation = cancel_event or threading.Event()
     _raise_if_cancelled(cancellation)
     lease = None
@@ -711,11 +877,7 @@ async def ensure_local_stt_installed(
 
     def acquire_lease() -> None:
         nonlocal lease
-        lease = LocalSTTProvisioningLease.acquire(
-            model_root=resolved_root,
-            wait=True,
-            cancel_event=cancellation,
-        )
+        lease = _acquire_asr_lease(model_root=resolved_root, wait=True, cancel_event=cancellation)
 
     try:
         await _owned_io(acquire_lease, io_cancel_event=cancellation)
@@ -783,10 +945,12 @@ async def _ensure_local_stt_installed_with_lease(
         )
     resolved_manifest = manifest or load_local_stt_asset_manifest(model_id or GRANITE_MODEL_ID)
     resolved_root = model_root or default_local_stt_model_root()
-    install_dir = resolved_root / resolved_manifest.install_dirname
+    install_dir = _model_install_dir(resolved_root, resolved_manifest)
     total_bytes = sum(asset.size_bytes or 0 for asset in resolved_manifest.files)
 
     _raise_if_cancelled(cancel_event)
+    _reconcile_backup(install_dir, resolved_manifest)
+    _owned_entries(install_dir, resolved_manifest)
     state = inspect_local_stt_install_state(install_dir, manifest=resolved_manifest)
     if state.status == "ready" and state.installed_manifest is not None:
         try:
@@ -824,7 +988,7 @@ async def _ensure_local_stt_installed_with_lease(
             level=logging.INFO,
         )
         staging_dir = resolved_root / f"{resolved_manifest.install_dirname}.staging-{uuid4().hex}"
-        shutil.rmtree(staging_dir, ignore_errors=True)
+        staging_dir.mkdir()
         progress = _DownloadProgress(total_bytes)
         download_task: asyncio.Task[InstalledLocalSTTManifest] | None = None
         try:
@@ -872,6 +1036,7 @@ async def _ensure_local_stt_installed_with_lease(
                 _promote_staging_install,
                 staging_dir=staging_dir,
                 install_dir=install_dir,
+                manifest=resolved_manifest,
                 cancel_event=cancel_event,
                 io_cancel_event=cancel_event or threading.Event(),
             )
@@ -897,6 +1062,7 @@ async def _ensure_local_stt_installed_with_lease(
             await _cleanup_failed_download(
                 download_task,
                 staging_dir=staging_dir,
+                manifest=resolved_manifest,
                 cancel_event=cancel_event,
                 primary_failure=exc,
             )
@@ -926,6 +1092,7 @@ async def _ensure_local_stt_installed_with_lease(
             await _cleanup_failed_download(
                 download_task,
                 staging_dir=staging_dir,
+                manifest=resolved_manifest,
                 cancel_event=cancel_event,
                 primary_failure=exc,
             )
@@ -941,6 +1108,7 @@ async def _ensure_local_stt_installed_with_lease(
             await _cleanup_failed_download(
                 download_task,
                 staging_dir=staging_dir,
+                manifest=resolved_manifest,
                 cancel_event=cancel_event,
                 primary_failure=exc,
             )

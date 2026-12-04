@@ -193,16 +193,19 @@ async def test_owner_cleans_only_known_stale_install_residue_before_inspection(
     tmp_path,
 ) -> None:
     manifest = load_local_stt_asset_manifest(FUN_ASR_NANO_MODEL_ID)
-    stale_staging = tmp_path / f"{manifest.install_dirname}.staging-abcd"
+    stale_staging = tmp_path / f"{manifest.install_dirname}.staging-{uuid4().hex}"
     stale_backup = tmp_path / f"{manifest.install_dirname}.backup"
-    stale_deleting = tmp_path / f"{manifest.install_dirname}.deleting-abcd"
+    stale_deleting = tmp_path / f"{manifest.install_dirname}.deleting-{uuid4().hex}"
     restored_install = tmp_path / manifest.install_dirname
     unrelated = tmp_path / f"{manifest.install_dirname}.evidence"
     unrelated_deleting = tmp_path / "unknown-model.deleting-abcd"
     stale_staging.mkdir()
     stale_backup.mkdir()
+    (stale_backup / manifest.installed_manifest_filename).write_text(
+        json.dumps(_installed(manifest.model_id).to_dict()), encoding="utf-8"
+    )
     stale_deleting.mkdir()
-    (stale_deleting / "weights.bin").write_bytes(b"stale")
+    (stale_deleting / manifest.files[0].relative_path).write_bytes(b"stale")
     unrelated.mkdir()
     unrelated_deleting.mkdir()
     (unrelated_deleting / "weights.bin").write_bytes(b"preserve")

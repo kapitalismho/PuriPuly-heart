@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .local_stt_assets import default_local_stt_model_root
-from .local_stt_runtime_installer import LocalSTTProvisioningLease
+from .local_stt_runtime_installer import _acquire_asr_lease, _ProtectedASRPath
 
 _GIGAAM_V3_MODEL_ID = "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu"
 _RETIRED_PAYLOADS = {
@@ -225,7 +225,9 @@ def cleanup_retired_cpu_asr_assets(
                     return RetiredLocalASRCleanupResult(0, 1, ("protected_reparse_point",))
         if not root.exists():
             return RetiredLocalASRCleanupResult(0, 0, ())
-        lease = LocalSTTProvisioningLease.acquire(model_root=root, wait=False)
+        lease = _acquire_asr_lease(model_root=root, wait=False)
+    except _ProtectedASRPath:
+        return RetiredLocalASRCleanupResult(0, 1, ("protected_reparse_point",))
     except OSError:
         return RetiredLocalASRCleanupResult(0, 1, ("root_unavailable",))
     if lease is None:

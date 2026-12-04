@@ -491,9 +491,11 @@ import sys
 import time
 
 request, event, ready = map(pathlib.Path, sys.argv[1:])
-cache = request.parent / ".cache"
-cache.mkdir(parents=True)
-with (cache / "held.lock").open("w"):
+metadata = request.parent / ".cache" / "huggingface" / "download" / json.loads(
+    request.read_text(encoding="utf-8")
+)["remote_path"]
+metadata.parent.mkdir(parents=True)
+with metadata.with_name(metadata.name + ".lock").open("w"):
     event.write_text(
         json.dumps({"type": "progress", "downloaded_bytes": 1, "total_bytes": 100}) + "\\n"
     )
