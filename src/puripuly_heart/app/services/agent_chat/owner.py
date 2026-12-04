@@ -1773,6 +1773,8 @@ class AgentChatOwner:
         return AgentTurnResult(status, text, tuple(self._results), diagnostics)
 
     def _valid_calls(self, calls: list[dict]) -> bool:
+        if not calls:
+            return True
         ids = [call.get("call_id") for call in calls]
         prior = {item.get("call_id") for item in self._items if item.get("type") == "function_call"}
         return (
