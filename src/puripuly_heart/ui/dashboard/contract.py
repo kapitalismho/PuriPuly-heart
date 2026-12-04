@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum, auto
 from typing import Protocol
 
 import flet as ft
@@ -11,12 +12,16 @@ from puripuly_heart.app.ports.ui_models import ManagedGemmaNoticeAction
 from puripuly_heart.ui.gpu_notice import GpuNoticeAction
 
 
+class InputActivityEffect(Enum):
+    NOTIFICATION_ONLY = auto()
+
+
 @dataclass(frozen=True, slots=True)
 class DashboardTranslationIntents:
     submit_message: Callable[[str, str], None]
     toggle_translation: Callable[[bool], None]
     change_language: Callable[[LanguageSelectionChange], None]
-    report_input_activity: Callable[[bool], None]
+    report_input_activity: Callable[[bool], InputActivityEffect | None]
 
 
 @dataclass(frozen=True, slots=True)

@@ -77,6 +77,7 @@ from puripuly_heart.ui.components.title_bar import TitleBar
 from puripuly_heart.ui.dashboard.contract import (
     DashboardCaptureIntents,
     DashboardTranslationIntents,
+    InputActivityEffect,
 )
 from puripuly_heart.ui.fonts import (
     font_for_language,
@@ -1527,11 +1528,12 @@ class TranslatorApp:
 
         self._run_page_task(_task)
 
-    def _on_message_input_activity(self, has_text: bool) -> None:
+    def _on_message_input_activity(self, has_text: bool) -> InputActivityEffect:
         async def _task():
             self.application.set_manual_input_activity(has_text)
 
         self._run_page_task(_task)
+        return InputActivityEffect.NOTIFICATION_ONLY
 
     def _on_keyboard_event(self, event) -> None:
         if getattr(event, "key", None) != "Tab":

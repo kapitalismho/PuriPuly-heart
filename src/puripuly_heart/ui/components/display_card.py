@@ -7,7 +7,9 @@ from uuid import UUID
 import flet as ft
 
 from puripuly_heart.ui import motion
+from puripuly_heart.ui.dashboard.contract import InputActivityEffect
 from puripuly_heart.ui.flet_runtime import (
+    control_page,
     run_control_method,
     update_control_if_mounted,
 )
@@ -125,7 +127,7 @@ class DisplayCard(ft.Container):
         self,
         on_submit: Callable[[str], None],
         on_input_focus_change: Callable[[bool], None] | None = None,
-        on_input_activity: Callable[[bool], None] | None = None,
+        on_input_activity: Callable[[bool], InputActivityEffect | None] | None = None,
         *,
         motion_scope: motion.MotionScope | None = None,
     ):
@@ -279,7 +281,15 @@ class DisplayCard(ft.Container):
             run_control_method(e.control, "focus")
 
     def _handle_input_change(self, e) -> None:
-        self._emit_input_activity(bool((e.control.value or "").strip()))
+        page = control_page(ft.context)
+        effect = self._emit_input_activity(bool((e.control.value or "").strip()))
+        if (
+            effect is InputActivityEffect.NOTIFICATION_ONLY
+            and page is not None
+            and control_page(e) is page
+        ):
+            ft.context.reset_auto_update()
+            ft.context.disable_auto_update()
 
     def _handle_input_focus(self, _e) -> None:
         self._set_input_focus(True)
@@ -293,9 +303,10 @@ class DisplayCard(ft.Container):
         if self._on_input_focus_change is not None:
             self._on_input_focus_change(self.input_is_focused)
 
-    def _emit_input_activity(self, has_text: bool) -> None:
+    def _emit_input_activity(self, has_text: bool) -> InputActivityEffect | None:
         if self._on_input_activity is not None:
-            self._on_input_activity(bool(has_text))
+            return self._on_input_activity(bool(has_text))
+        return None
 
     def set_input_hint_key(self, key: str) -> None:
         self._input_hint_key = key
