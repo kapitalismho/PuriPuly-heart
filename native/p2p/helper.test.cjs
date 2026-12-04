@@ -86,6 +86,7 @@ function controlled(t, overrides, options) {
       listen: () => Promise.resolve(),
       join: (topic) => actions.push(['join', topic]),
       leave: () => actions.push(['leave']),
+      refresh: () => actions.push(['refresh']),
       destroy: () => actions.push(['destroy']),
       ...overrides
     }
@@ -313,6 +314,97 @@ test('a parent that stops reading cannot accumulate unbounded output', async () 
   output.destroy()
 })
 
+test('recovery starts only after a live loss, paces serial refreshes and exhausts its budget', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const firstRefresh = Promise.withResolvers()
+  let lookups = 0
+  const host = controlled(t, {
+    refresh() { return ++lookups === 1 ? firstRefresh.promise : false }
+  }, { recoveryDelayMs: 10 })
+  await topic(host)
+  t.mock.timers.tick(100)
+  assert.equal(lookups, 0)
+  const unopened = new Socket()
+  unopened.opened = forever
+  host.onConnection(unopened)
+  unopened.destroy()
+  await turn()
+  t.mock.timers.tick(100)
+  assert.equal(lookups, 0)
+
+  const live = await connect(host)
+  t.mock.timers.tick(100)
+  assert.equal(lookups, 0)
+  live.destroy()
+  await turn()
+  t.mock.timers.tick(9)
+  assert.equal(lookups, 0)
+  t.mock.timers.tick(1)
+  t.mock.timers.tick(100)
+  assert.equal(lookups, 1)
+  firstRefresh.resolve(false)
+  await turn()
+  for (let expected = 2; expected <= 8; expected++) {
+    t.mock.timers.tick(9)
+    assert.equal(lookups, expected - 1)
+    t.mock.timers.tick(1)
+    assert.equal(lookups, expected)
+    await turn()
+  }
+  t.mock.timers.tick(100)
+  assert.equal(lookups, 8)
+  const replacement = await connect(host)
+  replacement.receive(frame(21))
+  await host.observed('heartbeat', 21)
+})
+
+test('reconnection, topic replacement, window expiry and stop revoke pending recovery', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let clock = 0
+  t.mock.method(performance, 'now', () => clock)
+  const inFlight = Promise.withResolvers()
+  let lookups = 0
+  const host = controlled(t, {
+    refresh() { return ++lookups === 1 ? inFlight.promise : false }
+  }, { recoveryDelayMs: 10 })
+  await topic(host)
+  const lose = async (socket) => {
+    socket.destroy()
+    await turn()
+  }
+
+  await lose(await connect(host))
+  const replacement = await connect(host)
+  t.mock.timers.tick(10)
+  assert.equal(lookups, 0)
+  await lose(replacement)
+  t.mock.timers.tick(10)
+  assert.equal(lookups, 1)
+  await lose(await connect(host))
+  t.mock.timers.tick(30)
+  assert.equal(lookups, 1)
+  inFlight.resolve(false)
+  await turn()
+  t.mock.timers.tick(9)
+  assert.equal(lookups, 1)
+  t.mock.timers.tick(1)
+  assert.equal(lookups, 2)
+  await turn()
+
+  await topic(host, next)
+  t.mock.timers.tick(100)
+  assert.equal(lookups, 2)
+  await lose(await connect(host))
+  clock += 60_000
+  t.mock.timers.tick(10)
+  assert.equal(lookups, 2)
+  await lose(await connect(host))
+  host.command({ op: 'stop' })
+  assert.equal(await host.done, 0)
+  t.mock.timers.tick(100)
+  assert.equal(lookups, 2)
+})
+
 test('pinned Hyperswarm discovers a private loopback peer and carries ordered frames', { timeout: 6_000 }, async (t) => {
   const network = await require('hyperdht/testnet')(2)
   t.after(() => network.destroy())
@@ -357,25 +449,29 @@ test('pinned Hyperswarm discovers a private loopback peer and carries ordered fr
   assert.deepEqual(await Promise.all([a.done, b.done]), [0, 0])
 })
 
-test('a survivor dials fresh same-topic listen-only peers through old-key churn', { timeout: 6_000 }, async (t) => {
+test('a survivor finds later listen-only replacements without a network-change stimulus', { timeout: 6_000 }, async (t) => {
   const Hyperswarm = require('hyperswarm')
   const network = await require('hyperdht/testnet')(2)
   t.after(() => network.destroy())
   const topicKey = randomBytes(32)
   const dht = network.createNode({ firewalled: false })
   const announce = dht.announce.bind(dht)
-  let pendingLookup
+  const lookups = []
+  const announced = new EventEmitter()
   dht.announce = (...args) => {
     const query = announce(...args)
-    pendingLookup = new Promise((resolve) => query.once('close', resolve))
+    lookups.push({
+      started: performance.now(),
+      done: new Promise((resolve) => query.once('close', resolve))
+    })
+    announced.emit('lookup')
     return query
   }
-  async function refreshSurvivor() {
-    await pendingLookup
-    await turn()
-    dht.emit('network-change')
-    await turn()
-    await pendingLookup
+  async function lookupAt(index) {
+    const signal = AbortSignal.timeout(3_000)
+    while (lookups.length <= index) await once(announced, 'lookup', { signal })
+    await lookups[index].done
+    return lookups[index].started
   }
 
   const retired = new Set()
@@ -401,23 +497,22 @@ test('a survivor dials fresh same-topic listen-only peers through old-key churn'
   }
 
   let current = await listenOnly(1)
-  const survivor = parent(t, (hooks) => createTransport(hooks, dht))
+  const pace = 80
+  const survivor = parent(t, (hooks) => createTransport(hooks, dht), { recoveryDelayMs: pace })
   await survivor.observed('listening')
   await topic(survivor, topicKey.toString('hex'))
   await survivor.observed('heartbeat', 1)
   for (let generation = 2; generation <= 4; generation++) {
-    const replacement = await listenOnly(generation)
-    await refreshSurvivor()
-    current.opened[0].write(frame(100 + generation))
-    await survivor.observed('heartbeat', 100 + generation)
-    assert.equal(replacement.opened.length, 0)
-
+    const firstLossLookup = lookups.length
     retired.add(current.swarm.keyPair.publicKey.toString('hex'))
     if (generation === 2) current.opened[0].write(frame(0))
     else current.opened[0].destroy()
     await survivor.observed('disconnected', undefined, generation - 1)
-    await refreshSurvivor()
+    const firstStarted = await lookupAt(firstLossLookup)
+    const replacement = await listenOnly(generation)
     await survivor.observed('heartbeat', generation)
+    const secondStarted = await lookupAt(firstLossLookup + 1)
+    assert(secondStarted - firstStarted >= pace - 5)
     assert.equal(replacement.opened.length, 1)
     assert.equal(replacement.opened[0].isInitiator, false)
     current = replacement

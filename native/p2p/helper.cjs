@@ -6,6 +6,9 @@ const MAX_LINE_BYTES = 128
 const MAX_COMMANDS_PER_SECOND = 256
 const MAX_PEER_FRAMES_PER_SECOND = 64
 const MAX_CANDIDATES = 8
+const RECOVERY_DELAY_MS = 4_000
+const RECOVERY_ATTEMPTS = 8
+const RECOVERY_WINDOW_MS = 60_000
 const STARTUP_MS = 20_000
 const LEAVE_MS = 12_000
 const STOP_MS = 1_000
@@ -72,6 +75,7 @@ function createTransport({ onConnection, onLookup, onFailure }, dht) {
   dht ??= new (require('hyperdht'))()
 
   let topic = null
+  let discovery = null
   let found = false
   const allowIncoming = rateLimit(4)
 
@@ -130,22 +134,26 @@ function createTransport({ onConnection, onLookup, onFailure }, dht) {
     join(nextTopic) {
       topic = Buffer.from(nextTopic, 'hex')
       found = false
-      swarm.join(topic, { server: true, client: true, limit: MAX_CANDIDATES })
+      discovery = swarm.join(topic, { server: true, client: true, limit: MAX_CANDIDATES })
     },
+    refresh: () => discovery.refresh({ limit: MAX_CANDIDATES }),
     leave() {
-      const previous = topic
+      const previous = discovery
       topic = null
-      return swarm.leave(previous)
+      discovery = null
+      return previous.destroy()
     },
     destroy() {
       topic = null
+      discovery = null
       return swarm.destroy()
     }
   }
 }
 
 function runHelper(input, output, makeTransport = createTransport, {
-  startupMs = STARTUP_MS, leaveMs = LEAVE_MS, stopMs = STOP_MS
+  startupMs = STARTUP_MS, leaveMs = LEAVE_MS, stopMs = STOP_MS,
+  recoveryDelayMs = RECOVERY_DELAY_MS
 } = {}) {
   let transport
   let connection = null
@@ -157,6 +165,9 @@ function runHelper(input, output, makeTransport = createTransport, {
   let outputFailed = false
   let startupTimer
   let topicTimer
+  let recovery = null
+  let recoveryTimer = null
+  let refreshing = false
   let finish
   const done = new Promise((resolve) => { finish = resolve })
 
@@ -169,11 +180,47 @@ function runHelper(input, output, makeTransport = createTransport, {
     stop('internal_error')
   }
 
+  function cancelRecovery() {
+    recovery = null
+    clearTimeout(recoveryTimer)
+    recoveryTimer = null
+  }
+
+  function queueRecovery() {
+    if (recovery === null || recoveryTimer !== null || refreshing) return
+    if (recovery.remaining === 0 || performance.now() + recoveryDelayMs >= recovery.until) {
+      recovery = null
+      return
+    }
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = null
+      if (performance.now() >= recovery.until) {
+        recovery = null
+        return
+      }
+      recovery.remaining--
+      void refreshAfterLoss(recovery)
+    }, recoveryDelayMs)
+  }
+
+  async function refreshAfterLoss(loss) {
+    refreshing = true
+    try {
+      await transport.refresh()
+    } catch (error) {
+      if (recovery === loss) stop(errorCategory(error, 'topic_failed'))
+    } finally {
+      refreshing = false
+      queueRecovery()
+    }
+  }
+
   function stop(reason) {
     if (stopping) return
     stopping = true
     clearTimeout(startupTimer)
     clearTimeout(topicTimer)
+    cancelRecovery()
     input.pause()
     if (connection) closePeer(connection)
     if (reason) emit({ event: 'error', reason })
@@ -190,6 +237,7 @@ function runHelper(input, output, makeTransport = createTransport, {
 
   async function applyTopic() {
     if (applying || !listening || stopping || joinedTopic === desiredTopic) return
+    cancelRecovery()
     applying = true
     topicTimer = setTimeout(() => stop('topic_failed'), leaveMs)
     try {
@@ -239,11 +287,16 @@ function runHelper(input, output, makeTransport = createTransport, {
     socket.on('end', () => closePeer(peer))
     socket.on('close', () => {
       connection = null
-      if (peer.open && !stopping) emit({ event: 'disconnected' })
+      if (!peer.open || stopping) return
+      emit({ event: 'disconnected' })
+      if (stopping || joinedTopic === null) return
+      recovery = { remaining: RECOVERY_ATTEMPTS, until: performance.now() + RECOVERY_WINDOW_MS }
+      queueRecovery()
     })
     void socket.opened.then((open) => {
       if (!open || stopping || peer.closing || connection !== peer) return
       peer.open = true
+      cancelRecovery()
       emit({ event: 'connected' })
       socket.on('data', (bytes) => {
         if (!stopping && !peer.closing) frames.push(bytes)
