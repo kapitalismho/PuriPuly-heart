@@ -17,6 +17,8 @@ from .capture import PhotoCapture
 from .image import PhotoImageError, PreparedPhoto
 from .parsing import PhotoBlockParser, PhotoParseError, PhotoParseEvent
 from .protocol import (
+    GEMINI_PHOTO_FALLBACK_MODEL,
+    GEMINI_PHOTO_PRIMARY_MODEL,
     PhotoProviderConnection,
     PhotoProviderError,
     PhotoRequestSent,
@@ -544,10 +546,10 @@ class PhotoLifecycle:
                     ):
                         raise error from None
                     model = (
-                        "gemini-3.1-flash-lite"
+                        GEMINI_PHOTO_FALLBACK_MODEL
                         if error.quota
                         and connection.google
-                        and connection.model == "gemini-3.5-flash-lite"
+                        and connection.model == GEMINI_PHOTO_PRIMARY_MODEL
                         and not photo.blocks
                         else connection.model
                     )
