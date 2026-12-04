@@ -4,7 +4,7 @@ import asyncio
 import json
 from copy import deepcopy
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from itertools import count
 from types import SimpleNamespace
 
 import httpx
@@ -756,6 +756,11 @@ async def test_live_attempts_use_fresh_synthetic_identity_with_actual_refresh_ow
 ):
     from benchmarks.chatbot import __main__ as cli
     from puripuly_heart.app.adapters.agent_relay_auth import AgentRelayTokenOwner
+    from tests.app.test_agent_relay_network import reply, service
+    from tests.app.test_agent_relay_recovery import token_response
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
 
     class ReadyModels:
         attempts = []
@@ -781,60 +786,15 @@ async def test_live_attempts_use_fresh_synthetic_identity_with_actual_refresh_ow
         assert relay_contexts == relay_context_manifest
         app = ScenarioApp(case)
         transport = factory(app)
-        proofs = []
-
-        def issue_token(request: httpx.Request) -> httpx.Response:
-            assert request.method == "POST"
-            assert request.url.path == "/v1/puri/token"
-            proof = json.loads(request.content)
-            assert proof["installation_id"] == app.synthetic_installation_id
-            assert proof["signature_alg"] == "ml-dsa-44"
-            tag, public_key = proof["device_public_key"].split(":")
-            assert tag == "ml-dsa-44"
-            canonical = "\n".join(
-                (
-                    "puripuly-heart:installation-proof:v2",
-                    "ml-dsa-44",
-                    "POST",
-                    "/v1/puri/token",
-                    "puripuly-heart:puri-token:v1",
-                    "POST",
-                    "/v1/puri/token",
-                    "puripuly-agent-relay",
-                    proof["installation_id"],
-                    proof["device_public_key"],
-                    proof["app_version"],
-                    proof["signed_at"],
-                    proof["nonce"],
-                )
-            )
-            MLDSA44PublicKey.from_public_bytes(decode_base64url(public_key)).verify(
-                decode_base64url(proof["signature"]), canonical.encode(), b""
-            )
-            proofs.append(proof)
-            return httpx.Response(
-                200,
-                json={
-                    "access_token": f"synthetic-token-{len(proofs)}",
-                    "token_type": "Bearer",
-                    "expires_in": 3600,
-                    "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
-                },
-            )
-
         try:
             auth = transport._token_owner
             assert isinstance(auth, AgentRelayTokenOwner)
-            auth._client = httpx.AsyncClient(transport=httpx.MockTransport(issue_token))
             assert await auth.installation_id() == app.synthetic_installation_id
             token = await auth.get_token()
-            assert token == "synthetic-token-1"
+            assert await auth.get_token() == token
             auth.invalidate(token)
-            assert await auth.get_token() == "synthetic-token-2"
-            first, second = proofs
-            assert first["device_public_key"] == second["device_public_key"]
-            assert first["nonce"] != second["nonce"]
-            installations.append(first["installation_id"])
+            assert await auth.get_token() != token
+            installations.append(app.synthetic_installation_id)
         finally:
             await transport.close()
         return {"id": identity, "status": "blocked"}
@@ -843,29 +803,74 @@ async def test_live_attempts_use_fresh_synthetic_identity_with_actual_refresh_ow
     monkeypatch.setattr(cli, "run_attempt", inspect_attempt)
     manifest = tmp_path / "relay-context.json"
     cli.write_json(manifest, relay_context_manifest)
-    arguments = cli.parser().parse_args(
-        [
-            "run",
-            "--case",
-            "report-ticket-contact",
-            "--relay",
-            "http://127.0.0.1:18791/v1/respond",
-            "--broker",
-            "http://127.0.0.1:18793",
-            "--relay-build",
-            relay_context_manifest["relay_build"],
-            "--relay-context",
-            str(manifest),
-            "--isolated-staging",
-            "--output",
-            str(tmp_path / "isolated.json"),
-        ]
-    )
-    assert await cli.execute(arguments) == 2
+    token_numbers = count(1)
+
+    def respond(path, writer):
+        assert path == "/v1/puri/token"
+        token = token_response(f"synthetic-token-{next(token_numbers)}")
+        reply(writer, token.content, "application/json")
+
+    async with service(respond) as (origin, requests, _):
+        arguments = cli.parser().parse_args(
+            [
+                "run",
+                "--case",
+                "report-ticket-contact",
+                "--relay",
+                f"{origin}/v1/respond",
+                "--broker",
+                origin,
+                "--relay-build",
+                relay_context_manifest["relay_build"],
+                "--relay-context",
+                str(manifest),
+                "--isolated-staging",
+                "--output",
+                str(tmp_path / "isolated.json"),
+            ]
+        )
+        async with asyncio.timeout(5):
+            assert await cli.execute(arguments) == 2
+
     assert len(installations) == 3
     assert len(set(installations)) == 3
     assert len(model_clients) == 4
     assert all(models.closed for models in model_clients)
+
+    by_installation = {installation_id: [] for installation_id in installations}
+    assert len(requests) == 6
+    for path, headers, body in requests:
+        assert path == "/v1/puri/token"
+        assert "authorization" not in headers
+        proof = json.loads(body)
+        assert proof["signature_alg"] == "ml-dsa-44"
+        tag, public_key = proof["device_public_key"].split(":")
+        assert tag == "ml-dsa-44"
+        canonical = "\n".join(
+            (
+                "puripuly-heart:installation-proof:v2",
+                "ml-dsa-44",
+                "POST",
+                "/v1/puri/token",
+                "puripuly-heart:puri-token:v1",
+                "POST",
+                "/v1/puri/token",
+                "puripuly-agent-relay",
+                proof["installation_id"],
+                proof["device_public_key"],
+                proof["app_version"],
+                proof["signed_at"],
+                proof["nonce"],
+            )
+        )
+        MLDSA44PublicKey.from_public_bytes(decode_base64url(public_key)).verify(
+            decode_base64url(proof["signature"]), canonical.encode(), b""
+        )
+        by_installation[proof["installation_id"]].append(proof)
+
+    for first, second in by_installation.values():
+        assert first["device_public_key"] == second["device_public_key"]
+        assert first["nonce"] != second["nonce"]
 
 
 def scripted_relay(responses, observations):

@@ -615,7 +615,9 @@ async def execute(args) -> int:
                     )
                     app.synthetic_installation_id = bundle.installation_id
 
-                    async def identity(_rotate: RotationRequest) -> ManagedIdentityBundle:
+                    async def identity(
+                        _origin: str, _rotate: RotationRequest
+                    ) -> ManagedIdentityBundle:
                         return bundle
 
                     async def installation_id() -> str:

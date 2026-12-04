@@ -763,15 +763,14 @@ print(replacement.device_public_key)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="uses Windows Credential Manager")
-def test_native_keyring_rotation_removes_compound_and_primary_values(tmp_path, monkeypatch) -> None:
+def test_native_keyring_rotation_removes_compound_and_primary_values(monkeypatch) -> None:
     from keyring.backends.Windows import WinVaultKeyring
 
     from puripuly_heart.core import managed_identity
 
-    namespace = "pph-test-identity-" + hashlib.sha256(str(tmp_path).encode()).hexdigest()
+    namespace = "pph-test-identity-" + uuid.uuid4().hex
     backend = WinVaultKeyring()
     monkeypatch.setattr(KeyringSecretStore, "_keyring", lambda _: backend)
-    monkeypatch.setattr(managed_identity, "user_config_dir", lambda: tmp_path)
     store = KeyringSecretStore(namespace)
     settings = ReleaseSettings()
     state = _managed_state(settings, _raise_persist_failed)
@@ -823,6 +822,179 @@ def test_native_keyring_rotation_removes_compound_and_primary_values(tmp_path, m
                 store.delete(slot)
         assert backend._read_credential(namespace) is None
         assert all(backend._read_credential(f"{slot}@{namespace}") is None for slot in owned_slots)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="uses Windows Credential Manager")
+@pytest.mark.parametrize("operation", ["write", "delete", "abandon"])
+def test_native_keyring_provider_mutation_cannot_race_rotation(monkeypatch, operation: str) -> None:
+    from keyring.backends.Windows import WinVaultKeyring
+
+    from puripuly_heart.core import managed_identity
+    from puripuly_heart.core.storage._windows_credential_lock import _windows_api
+
+    checkout = Path(__file__).resolve().parents[2]
+    namespace = "pph-test-identity-" + uuid.uuid4().hex
+    key = OPENROUTER_MANAGED_API_KEY_SECRET
+    expected = {
+        "write": "updated-managed-key",
+        "delete": None,
+        "abandon": "initial-managed-key",
+    }[operation]
+    writer_scope = namespace.upper() if operation == "delete" else namespace
+    child_code = """
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import keyring
+from keyring.backends.Windows import WinVaultKeyring
+
+from puripuly_heart.core.storage.secrets import KeyringSecretStore
+
+scope, key, operation = sys.argv[2:]
+
+class GatedNativeVault(WinVaultKeyring):
+    @staticmethod
+    def gate():
+        print("primary mutation pending", flush=True)
+        if sys.stdin.readline().strip() != "continue":
+            raise RuntimeError("test did not release native mutation")
+
+    def _set_password(self, target, username, password):
+        if target == scope and username == key:
+            self.gate()
+        super()._set_password(target, username, password)
+
+    def _delete_password(self, target):
+        if target == scope:
+            self.gate()
+        super()._delete_password(target)
+
+keyring.set_keyring(GatedNativeVault())
+store = KeyringSecretStore(scope)
+if operation == "delete":
+    store.delete(key)
+else:
+    store.set(key, "updated-managed-key")
+"""
+    backend = WinVaultKeyring()
+    monkeypatch.setattr(KeyringSecretStore, "_keyring", lambda _: backend)
+    store = KeyringSecretStore(namespace)
+    settings = ReleaseSettings()
+    state = _managed_state(settings, _raise_persist_failed)
+    owned_slots = (
+        *_LEGACY_SLOTS,
+        MANAGED_IDENTITY_ACTIVE_SEED_SECRET,
+        MANAGED_IDENTITY_STAGED_SEED_SECRET,
+        MANAGED_IDENTITY_ROTATION_INTENT_SECRET,
+        managed_identity._ROTATION_COMMITTED_SECRET,
+        key,
+    )
+
+    kernel, _ = _windows_api()
+    native_wait = kernel.WaitForSingleObject
+    reading = threading.Event()
+    contended = threading.Event()
+
+    def observe_reader(handle, timeout):
+        if reading.is_set():
+            observed = native_wait(handle, 0)
+            if observed != 0x102:
+                return observed
+            contended.set()
+        return native_wait(handle, timeout)
+
+    monkeypatch.setattr(kernel, "WaitForSingleObject", observe_reader)
+
+    try:
+        legacy = _existing_ed_identity(settings, store)
+        store.set(key, "initial-managed-key")
+        with (
+            ThreadPoolExecutor(max_workers=2) as executor,
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    child_code,
+                    str(checkout / "src"),
+                    writer_scope,
+                    key,
+                    operation,
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            ) as writer,
+        ):
+            try:
+                ready = executor.submit(writer.stdout.readline)
+                assert ready.result(timeout=6).strip() == "primary mutation pending"
+
+                def prepare() -> ManagedIdentityBundle:
+                    reading.set()
+                    try:
+                        observed = KeyringSecretStore(namespace).get(key)
+                    finally:
+                        reading.clear()
+                    assert observed == expected
+                    return prepare_managed_identity_rotation(state, store, legacy)
+
+                staged = executor.submit(prepare)
+                assert contended.wait(6), "provider mutation and identity read did not contend"
+                assert not staged.done()
+                if operation == "abandon":
+                    writer.kill()
+                else:
+                    writer.stdin.write("continue\n")
+                    writer.stdin.flush()
+                _, stderr = writer.communicate(timeout=6)
+                if operation != "abandon":
+                    assert writer.returncode == 0, stderr
+                replacement = staged.result(timeout=6)
+            finally:
+                if writer.poll() is None:
+                    writer.kill()
+
+        restarted = KeyringSecretStore(namespace)
+        assert prepare_managed_identity_rotation(state, restarted, legacy) == replacement
+        assert finish_managed_identity_rotation(state, restarted, legacy, replacement) == replacement
+        assert load_existing_managed_identity_bundle(state, restarted) == replacement
+        assert restarted.get(key) == expected
+    finally:
+        for slot in owned_slots:
+            if store.get(slot) is not None:
+                store.delete(slot)
+        assert backend._read_credential(namespace) is None
+        assert all(backend._read_credential(f"{slot}@{namespace}") is None for slot in owned_slots)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="uses Windows Credential Manager")
+def test_settings_persistence_does_not_block_another_vault_writer(monkeypatch) -> None:
+    from keyring.backends.Windows import WinVaultKeyring
+
+    namespace = "pph-test-identity-" + uuid.uuid4().hex
+    backend = WinVaultKeyring()
+    monkeypatch.setattr(KeyringSecretStore, "_keyring", lambda _: backend)
+    store = KeyringSecretStore(namespace)
+    settings = ReleaseSettings()
+    slot = OPENROUTER_BYOK_API_KEY_SECRET
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+
+            def persist(_: ReleaseSettings) -> None:
+                other_store = KeyringSecretStore(namespace)
+                executor.submit(other_store.set, slot, "disposable-provider-key").result(timeout=6)
+
+            active = ensure_managed_identity_bundle(_managed_state(settings, persist), store)
+        assert load_existing_managed_identity_bundle(_managed_state(settings), store) == active
+        assert store.get(slot) == "disposable-provider-key"
+    finally:
+        for owned in (slot, MANAGED_IDENTITY_ACTIVE_SEED_SECRET):
+            if store.get(owned) is not None:
+                store.delete(owned)
+            assert backend._read_credential(f"{owned}@{namespace}") is None
+        assert backend._read_credential(namespace) is None
 
 
 @pytest.mark.parametrize(

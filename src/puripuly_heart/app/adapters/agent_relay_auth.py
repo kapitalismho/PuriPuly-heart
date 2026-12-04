@@ -26,8 +26,10 @@ from puripuly_heart.app.ports.agent_chat import (
     AgentTransportError,
 )
 from puripuly_heart.core.external_network import NetworkConfigurationError
+from puripuly_heart.core.first_party_http import broker_rate_limit_ms
 from puripuly_heart.core.installation_auth import (
     InstallationRotationBusy,
+    InstallationRotationRejected,
     InstallationRotationUnavailable,
     RotationRequest,
     installation_signed_at,
@@ -191,6 +193,18 @@ class AgentRelayTokenOwner:
                     },
                 ),
             )
+        except InstallationRotationRejected as error:
+            diagnostics = error.failure_diagnostics
+            code = diagnostics.code or "invalid_response"
+            fields = {**diagnostics.fields, "agent_endpoint": "broker_token"}
+            if diagnostics.category != "rate_limit":
+                fields["agent_failure"] = code
+            evidence = AgentFailureEvidence(
+                diagnostics.category, fields, diagnostics.status_code, diagnostics.retry_after_ms
+            )
+            if diagnostics.category == "rate_limit":
+                return self._remember_rate_limit(evidence)
+            return AgentTransportError(code, evidence=evidence)
         except InstallationRotationUnavailable:
             return AgentServiceError("service_authentication_unavailable")
         except (NetworkConfigurationError, httpx.HTTPError) as exc:
@@ -231,10 +245,8 @@ class AgentRelayTokenOwner:
             evidence = error.evidence
         else:
             evidence = None
-        delay = self._retry_delay(response, error_body)
-        self._retry_at = self._clock() + delay
-        retry_after_ms = int(delay * 1000)
-        self._rate_limit = (
+        retry_after_ms = broker_rate_limit_ms(response, error_body)
+        return self._remember_rate_limit(
             replace(evidence, category="rate_limit", retry_after_ms=retry_after_ms)
             if evidence is not None
             else response_details(
@@ -245,26 +257,12 @@ class AgentRelayTokenOwner:
                 retry_after_ms=retry_after_ms,
             )
         )
-        return AgentServiceError("service_rate_limited", evidence=self._rate_limit)
 
-    @staticmethod
-    def _retry_delay(response: httpx.Response, error: dict) -> float:
-        milliseconds = (
-            error.get("retry_after_ms")
-            if error.get("code") == "rate_limited" and error.get("class") == "retryable"
-            else None
-        )
-        if type(milliseconds) in (int, float) and 0 < milliseconds <= 86_400_000:
-            return max(1.0, milliseconds / 1000)
-        header = response.headers.get("retry-after", "")
-        if (
-            len(header) <= 5
-            and header.isascii()
-            and header.isdecimal()
-            and 0 < int(header) <= 86_400
-        ):
-            return float(header)
-        return 30.0
+    def _remember_rate_limit(self, evidence: AgentFailureEvidence) -> AgentServiceError:
+        assert evidence.retry_after_ms is not None
+        self._retry_at = self._clock() + evidence.retry_after_ms / 1000
+        self._rate_limit = evidence
+        return AgentServiceError("service_rate_limited", evidence=evidence)
 
     async def close(self) -> None:
         self._closed = True

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import ssl
 from dataclasses import replace
 
 import httpx
@@ -10,9 +11,10 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PublicKey
 
-from puripuly_heart.app.ports.agent_chat import AgentServiceError
+from puripuly_heart.app.ports.agent_chat import AgentServiceError, AgentTransportError
 from puripuly_heart.app.wiring import wiring_agent_chat
-from puripuly_heart.core.managed_credential import managed_key_secret
+from puripuly_heart.core.installation_auth import InstallationAuth
+from puripuly_heart.core.managed_credential import credential_binding_secret, managed_key_secret
 from puripuly_heart.core.managed_identity import (
     MANAGED_DEVICE_PRIVATE_KEY_SECRET,
     MANAGED_DEVICE_PUBLIC_KEY_SECRET,
@@ -32,6 +34,7 @@ from tests.app.test_agent_relay_recovery import token_response
 from tests.app.test_managed_auth_reliability_258 import (
     FUTURE,
     assert_wire_ack_is_durable,
+    authorize,
     component,
     isolated_home as isolated_home,
     pending,
@@ -193,6 +196,80 @@ async def test_agent_only_rotates_at_configured_primary_and_reconciles_provision
         await release.close()
 
 
+@pytest.mark.parametrize(
+    "profile", ["qq_only", "mixed", "legacy_unsourced", "discord_credential", "discord_pending"]
+)
+async def test_agent_unregistered_uses_claim_provenance_without_changing_qq(
+    isolated_home, monkeypatch, profile
+):
+    owner, store, _, broker, release, adapter = component(isolated_home, "qq")
+    configure_primary(owner, PRIMARY)
+    state = release.managed_state
+    old_public = legacy_identity(state, store)
+    monkeypatch.delenv("PURIPULY_AGENT_BROKER_URL", raising=False)
+    monkeypatch.setattr(wiring_agent_chat, "create_secret_store", lambda *_a, **_kw: store)
+
+    calls = []
+    replacement = None
+
+    def respond(request):
+        nonlocal replacement
+        calls.append(request.url.path)
+        body = json.loads(request.content)
+        if request.url.path == ROTATE:
+            replacement = body["new_public_key"]
+            return httpx.Response(200, json=rotation_reply(body, old_public, "unregistered"))
+        assert request.url.path == TOKEN
+        verify_token(body, replacement)
+        return token_response()
+
+    auth = token_owner(owner, respond, release.installation_auth)
+    try:
+        result = await authorize(adapter, "qq")
+        assert result.succeeded and broker.ack_observations == [(True, True)]
+        assert state.local_managed_claim_sources == ("qq",)
+        assert state.active_managed_credential_ref == broker.ref
+        assert load_existing_managed_identity_bundle(state, store).device_public_key == old_public
+        qq_key = store.get(managed_key_secret("qq"))
+        qq_binding = store.get(credential_binding_secret("qq"))
+        assert qq_key == broker.key and qq_binding is not None
+
+        if profile == "mixed":
+            state.local_managed_claim_sources = ("discord", "qq")
+        elif profile == "legacy_unsourced":
+            state.local_managed_claim_sources = ()
+        elif profile == "discord_credential":
+            store.set(managed_key_secret("discord"), "historical-discord-key")
+        elif profile == "discord_pending":
+            pending(owner, store, "discord", stage_ack=False)
+        state.persist()
+        before = state.snapshot()
+
+        if profile == "qq_only":
+            token = await auth.get_token()
+            auth.invalidate(token)
+            assert await auth.get_token() == token
+            assert calls == [ROTATE, TOKEN, TOKEN]
+            assert load_existing_managed_identity_bundle(state, store).device_public_key == replacement
+            ready = await release.prepare_for_translation(allow_authorization=False)
+            assert ready.behavior == ManagedOpenRouterReleaseBehavior.READY
+            assert ready.api_key == qq_key
+        else:
+            with pytest.raises(AgentServiceError, match="service_authentication_failed"):
+                await auth.get_token()
+            assert calls == [ROTATE]
+            assert load_existing_managed_identity_bundle(state, store).device_public_key == old_public
+            if profile == "discord_credential":
+                assert store.get(managed_key_secret("discord")) == "historical-discord-key"
+        assert state.snapshot() == before
+        assert state.installation_id == INSTALLATION
+        assert store.get(managed_key_secret("qq")) == qq_key
+        assert store.get(credential_binding_secret("qq")) == qq_binding
+    finally:
+        await auth.close()
+        await release.close()
+
+
 @pytest.mark.parametrize("first_result", ["timeout", "absent_with_claim", "wrong_busy", "duplicate"])
 async def test_retained_release_fails_closed_and_recovers_same_proof_pair(
     isolated_home, first_result
@@ -267,6 +344,224 @@ async def test_retained_release_fails_closed_and_recovers_same_proof_pair(
         assert release.managed_state.release_token is None
     finally:
         await release.close()
+
+
+@pytest.mark.parametrize("consumer", ["agent", "retained"])
+@pytest.mark.parametrize("failure", ["edge", "html", "tls", "ca_file", "proxy"])
+async def test_rotation_distinguishes_transport_rejections_and_recovers(
+    isolated_home, monkeypatch, caplog, consumer, failure
+):
+    owner, store, _, _, release, _ = component(isolated_home, "discord")
+    configure_primary(owner, PRIMARY)
+    state = release.managed_state
+    old_public = legacy_identity(state, store)
+    state.release_token = "retained-release"
+    state.verified_hardware_hash = "hardware"
+    state.verified_hardware_hash_salt_version = 1
+    state.persist()
+    before = state.snapshot()
+    monkeypatch.delenv("PURIPULY_AGENT_BROKER_URL", raising=False)
+    monkeypatch.setattr(wiring_agent_chat, "create_secret_store", lambda *_a, **_kw: store)
+    private = "synthetic-private-response-or-certificate-details"
+    calls, rotations = [], []
+    fail = failure
+
+    def respond(request):
+        body = json.loads(request.content)
+        path = request.url.path
+        calls.append(path)
+        if path == ROTATE:
+            rotations.append(body)
+            if fail == "edge":
+                return httpx.Response(
+                    403,
+                    headers={
+                        "cf-mitigated": "challenge",
+                        "cf-ray": "1234567890abcdef-ICN",
+                        "content-type": "application/json",
+                    },
+                    text=private,
+                )
+            if fail == "html":
+                return httpx.Response(
+                    403, headers={"content-type": "text/plain"}, text=f"<html>{private}</html>"
+                )
+            if fail == "tls":
+                raise httpx.ConnectError(private, request=request) from ssl.SSLCertVerificationError(
+                    private
+                )
+            if fail == "proxy":
+                error = httpx.ProxyError(private, request=request)
+                error.connection_diagnostics = {"proxy_source": "env"}
+                raise error
+            status = "committed" if consumer == "agent" else "legacy_busy"
+            return httpx.Response(200, json=rotation_reply(body, old_public, status))
+        if consumer == "agent":
+            assert path == TOKEN
+            verify_token(body, rotations[-1]["new_public_key"])
+            return token_response()
+        assert path == "/v1/providers/openrouter/issue"
+        assert body["device_public_key"] == old_public
+        return httpx.Response(200, json={"openrouter_api_key": "retained-key"})
+
+    if failure == "ca_file":
+        monkeypatch.setenv("SSL_CERT_FILE", str(isolated_home / "not-a-real-ca.pem"))
+        release.client = HttpManagedOpenRouterBrokerClient(PRIMARY)
+        auth = wiring_agent_chat.compose_relay_token_owner(
+            settings=owner, config_path=owner.path, installation_auth=release.installation_auth
+        )
+    else:
+        release.client = HttpManagedOpenRouterBrokerClient(
+            PRIMARY, transport=httpx.MockTransport(respond)
+        )
+        auth = token_owner(owner, respond, release.installation_auth)
+
+    try:
+        if consumer == "agent":
+            with pytest.raises(AgentTransportError) as caught:
+                await auth.get_token()
+            assert caught.value.code == {
+                "edge": "edge_challenge",
+                "html": "unexpected_html",
+                "tls": "tls_failed",
+                "ca_file": "tls_failed",
+                "proxy": "proxy_failed",
+            }[failure]
+            diagnostics = caught.value.evidence
+        else:
+            result = await release.ensure_key_for_llm_start()
+            if failure == "ca_file":
+                assert result.message_key == "discord_auth.error.network_configuration"
+            else:
+                assert result.behavior == ManagedOpenRouterReleaseBehavior.RETRY
+            diagnostics = result.diagnostics.failure_diagnostics
+        assert diagnostics is not None
+        if failure in {"edge", "html"}:
+            assert diagnostics.status_code == 403
+            assert diagnostics.category == "invalid_response"
+            assert diagnostics.fields["response_shape"] == (
+                "edge_challenge" if failure == "edge" else "html"
+            )
+            if failure == "edge":
+                assert diagnostics.fields["cf_ray"] == "1234567890abcdef-ICN"
+        else:
+            assert diagnostics.category == "network"
+            if failure == "ca_file":
+                assert diagnostics.fields["configuration_error"] == "invalid_tls_configuration"
+                assert diagnostics.fields["dispatch_certainty"] == "not_dispatched"
+            else:
+                assert diagnostics.fields["network_error_kind"] == failure
+        assert private not in repr(diagnostics) and private not in caplog.text
+        assert calls == ([] if failure == "ca_file" else [ROTATE])
+        assert state.snapshot() == before
+        assert store.get(MANAGED_DEVICE_PUBLIC_KEY_SECRET) == old_public
+
+        fail = None
+        if failure == "ca_file":
+            monkeypatch.delenv("SSL_CERT_FILE")
+            release.client = HttpManagedOpenRouterBrokerClient(
+                PRIMARY, transport=httpx.MockTransport(respond)
+            )
+            auth._client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        if consumer == "agent":
+            assert await auth.get_token() == "synthetic-token"
+        else:
+            assert (await release.ensure_key_for_llm_start()).api_key == "retained-key"
+        assert_same_transition(rotations)
+    finally:
+        await auth.close()
+        await release.close()
+
+
+@pytest.mark.parametrize("first", ["agent", "retained"])
+async def test_rotation_cooldown_is_shared_between_agent_and_retained_release(
+    isolated_home, monkeypatch, first
+):
+    owner, store, _, _, release, _ = component(isolated_home, "discord")
+    configure_primary(owner, PRIMARY)
+    state = release.managed_state
+    old_public = legacy_identity(state, store)
+    state.release_token = "retained-release"
+    state.verified_hardware_hash = "hardware"
+    state.verified_hardware_hash_salt_version = 1
+    state.persist()
+    monkeypatch.delenv("PURIPULY_AGENT_BROKER_URL", raising=False)
+    monkeypatch.setattr(wiring_agent_chat, "create_secret_store", lambda *_a, **_kw: store)
+    now = [100.0]
+    release.installation_auth = InstallationAuth(clock=lambda: now[0])
+    release.monotonic_ms_provider = lambda: int(now[0] * 1000)
+    rotations, calls = [], []
+
+    def respond(request):
+        body = json.loads(request.content)
+        path = request.url.path
+        calls.append(path)
+        if path == ROTATE:
+            rotations.append(body)
+            receipt = rotation_reply(
+                body, old_public, "legacy_busy" if len(rotations) <= 2 else "committed"
+            )
+            if len(rotations) == 1:
+                return httpx.Response(
+                    429,
+                    headers={"retry-after": "99"},
+                    json={
+                        "error": {
+                            "code": "rate_limited",
+                            "class": "retryable",
+                            "retry_after_ms": 7000,
+                            "message": "synthetic-private-broker-detail",
+                        }
+                    },
+                )
+            return httpx.Response(200, json=receipt)
+        if path == TOKEN:
+            verify_token(body, rotations[-1]["new_public_key"])
+            return token_response()
+        assert path == "/v1/providers/openrouter/issue" and body["device_public_key"] == old_public
+        return httpx.Response(200, json={"openrouter_api_key": "retained-key"})
+
+    release.client = HttpManagedOpenRouterBrokerClient(
+        PRIMARY, transport=httpx.MockTransport(respond)
+    )
+    auth = token_owner(owner, respond, release.installation_auth)
+    auth._clock = lambda: now[0]
+
+    async def reject(consumer):
+        if consumer == "agent":
+            with pytest.raises(AgentServiceError, match="service_rate_limited") as caught:
+                await auth.get_token()
+            diagnostics = caught.value.evidence
+        else:
+            result = await release.ensure_key_for_llm_start()
+            assert result.behavior == ManagedOpenRouterReleaseBehavior.RETRY
+            diagnostics = result.diagnostics.failure_diagnostics
+        assert diagnostics.category == "rate_limit"
+        assert diagnostics.status_code == 429
+        assert diagnostics.retry_after_ms == 7000
+        assert "synthetic-private-broker-detail" not in repr(diagnostics)
+
+    try:
+        await reject(first)
+        await reject("retained" if first == "agent" else "agent")
+        assert calls == [ROTATE]
+        now[0] += 6
+        assert (await release.ensure_key_for_llm_start()).retry_after_ms == 1000
+        with pytest.raises(AgentServiceError, match="service_rate_limited"):
+            await auth.get_token()
+        assert calls == [ROTATE]
+        assert state.release_token == "retained-release"
+        assert store.get(MANAGED_DEVICE_PUBLIC_KEY_SECRET) == old_public
+        now[0] += 1
+        assert (await release.ensure_key_for_llm_start()).api_key == "retained-key"
+        assert await auth.get_token() == "synthetic-token"
+        assert calls == [ROTATE, ROTATE, "/v1/providers/openrouter/issue", ROTATE, TOKEN]
+        assert_same_transition(rotations)
+        assert store.get(managed_key_secret("discord")) == "retained-key"
+    finally:
+        await auth.close()
+        await release.close()
+
 
 async def test_agent_reconciles_committed_rotation_after_local_write_failure(
     isolated_home, monkeypatch

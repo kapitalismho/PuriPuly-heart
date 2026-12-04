@@ -90,7 +90,11 @@ from puripuly_heart.core.discord.discord_oauth_loopback import (
     DiscordOAuthLoopbackListener,
 )
 from puripuly_heart.core.hardware_fingerprint import compute_hardware_hash
-from puripuly_heart.core.installation_auth import InstallationAuth, InstallationRotationBusy
+from puripuly_heart.core.installation_auth import (
+    InstallationAuth,
+    InstallationRotationBusy,
+    installation_preflight_diagnostics,
+)
 from puripuly_heart.core.llm.provider import SemaphoreLLMProvider
 from puripuly_heart.core.managed_identity import ManagedIdentityBundle
 from puripuly_heart.core.messages import (
@@ -271,12 +275,20 @@ class ManagedIdentityPreflightAdapter:
         try:
             bundle = await self.ensure_bundle()
         except Exception as exc:
+            diagnostics = installation_preflight_diagnostics(exc)
+            configuration_error = (
+                diagnostics is not None and diagnostics.fields.get("configuration_error")
+            )
             return ManagedIdentityPreflightResult(
                 succeeded=False,
                 local_public_key=None,
                 local_identity_revision=None,
-                message=_message("discord_auth.error.retry"),
-                diagnostics=_diagnostics(
+                message=_message(
+                    "discord_auth.error.network_configuration"
+                    if configuration_error
+                    else "discord_auth.error.retry"
+                ),
+                diagnostics=diagnostics or _diagnostics(
                     component="managed_identity_preflight",
                     operation="preflight_managed_identity",
                     code=(

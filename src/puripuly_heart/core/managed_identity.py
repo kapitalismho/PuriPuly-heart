@@ -22,6 +22,7 @@ from puripuly_heart.core.openrouter.openrouter_credentials import (
     OPENROUTER_MANAGED_USER_ID_SECRET,
     OPENROUTER_MANAGED_USER_INSTALLATION_ID_SECRET,
 )
+from puripuly_heart.core.storage._windows_credential_lock import windows_credential_lock
 from puripuly_heart.core.storage.secrets import (
     EncryptedFileSecretStore,
     KeyringSecretStore,
@@ -577,11 +578,15 @@ class _RecoveryRequired(ValueError):
 def _identity_transaction(secret_store: SecretStore) -> Iterator[None]:
     with _identity_lock:
         if isinstance(secret_store, KeyringSecretStore):
-            directory = user_config_dir() / "identity-locks"
-            directory.mkdir(parents=True, exist_ok=True)
-            namespace = hashlib.sha256(secret_store.service_name.casefold().encode()).hexdigest()
-            with _secret_file_lock(directory / namespace):
-                yield
+            if os.name == "nt":
+                with windows_credential_lock(secret_store.service_name, operation_group="identity"):
+                    yield
+            else:
+                directory = user_config_dir() / "identity-locks"
+                directory.mkdir(parents=True, exist_ok=True)
+                namespace = hashlib.sha256(secret_store.service_name.encode("utf-8")).hexdigest()
+                with _secret_file_lock(directory / namespace):
+                    yield
         elif isinstance(secret_store, EncryptedFileSecretStore):
             path = secret_store.path.resolve()
             with _secret_file_lock(path.with_suffix(path.suffix + ".identity")):

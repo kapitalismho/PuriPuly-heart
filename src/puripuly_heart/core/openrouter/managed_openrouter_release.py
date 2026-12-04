@@ -57,6 +57,7 @@ from puripuly_heart.core.installation_auth import (
     InstallationAuth,
     InstallationRotationBusy,
     InstallationRotationUnavailable,
+    installation_preflight_diagnostics,
     installation_signed_at,
 )
 from puripuly_heart.core.llm.provider import LLMProvider
@@ -731,6 +732,19 @@ class ManagedOpenRouterReleaseService:
     def _identity_preparation_failure(
         self, error: Exception
     ) -> ManagedOpenRouterReleaseResult:
+        diagnostics = installation_preflight_diagnostics(error)
+        if diagnostics is not None:
+            return self._handle_release_error(
+                ManagedOpenRouterReleaseError(
+                    code=diagnostics.code,
+                    error_class="retryable",
+                    message="Installation proof rotation did not complete.",
+                    operation=diagnostics.operation,
+                    http_status=diagnostics.status_code,
+                    retry_after_ms=diagnostics.retry_after_ms,
+                    failure_diagnostics=diagnostics,
+                )
+            )
         _release_failure(error, "managed_identity_preflight")
         if isinstance(error, (InstallationRotationBusy, InstallationRotationUnavailable)):
             return self._handle_release_error(
