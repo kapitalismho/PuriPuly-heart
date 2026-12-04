@@ -28,6 +28,10 @@ Choose the entrypoint by the suspected loss. [Audio tests](cli.md#peer-capture-a
 
 For a recognition comparison, replay the same recording at the same pace and compare ordered words and first usable text, not just the number of final events. The [ASR benchmark](../benchmarks/asr/README.md) defines what its decode and replay timings include.
 
+For **Gemini 4 Live Translate**, select the Self voice route with the text provider unavailable. Replay a short phrase, then one that continues after a pause; release PTT or mute on the last word. Measure onset to the first useful translated text and speech end to the last translated words. Check their meaning. Time visible pixels separately from provider callbacks. Repeat with Peer and confirm no Peer chatbox packets.
+
+Enable a second Self target and hold or fail one Gemini session. The ready language should reach the loopback chatbox without waiting for its sibling; when both are ready, expect configured order, no source, and no identical resend on settlement. Check that the dashboard and overlay update the primary caption in place and History settles one row. Change a target while text is pending, then send fresh speech: retired text must not return. With the selected text provider ready, submit keyboard text with one and two targets; only that provider should receive it. Switch speech back to ASR and follow a fresh result. See [#571](https://github.com/kapitalismho/PuriPuly-heart/issues/571) for observed timings and display boundaries.
+
 ## Captions and output
 
 For wrapping or clipping, submit long known [manual text](cli.md#manual-text) through the changed output path and inspect the text at the intended destination. Send a correction or clear it when revision order matters. The same turn can succeed on the Dashboard and fail on the headset. A packet at a local [OSC](vrchat-osc.md) receiver establishes packet order, not how long the game displayed the message.
