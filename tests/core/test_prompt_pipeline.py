@@ -7,7 +7,6 @@ import pytest
 
 from puripuly_heart.config.prompts import _reset_prompt_cache_for_tests, resolve_system_prompt
 from puripuly_heart.core.clock import FakeClock
-from puripuly_heart.core.orchestrator.translation_request import DirectTranslationRequest
 from puripuly_heart.domain.models import Translation
 from tests.helpers.translation_owners import compose_translation_test_harness
 
@@ -228,13 +227,11 @@ async def test_detected_peer_language_drives_prompt_context_and_request() -> Non
         target_language="ja",
     )
 
-    await harness.translation_requests.translate(
-        DirectTranslationRequest(
-            utterance_id=uuid4(),
-            text="你好",
-            channel="peer",
-            detected_language="zh",
-        )
+    await harness.process_translation(
+        uuid4(),
+        "你好",
+        runtime=harness.peer_runtime,
+        detected_language="zh",
     )
 
     assert fake_llm.last_prompt == "Chinese|Japanese"

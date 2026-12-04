@@ -26,8 +26,6 @@ from puripuly_heart.core.orchestrator.translation_diagnostics import (
 )
 from puripuly_heart.core.orchestrator.translation_output_projection import TranslationUiMessage
 from puripuly_heart.core.orchestrator.translation_request import (
-    DirectTranslationRequest,
-    StaleProviderCompletion,
     TranslationProcessRequest,
     TranslationRequestOwner,
 )
@@ -790,45 +788,23 @@ def test_history_renders_source_and_exact_matching_target_as_safe_single_lines()
 
 
 @pytest.mark.asyncio
-async def test_direct_request_uses_captured_configuration_snapshot() -> None:
-    provider = BlockingProvider()
+async def test_process_uses_captured_configuration_snapshot() -> None:
+    provider = RecordingProvider()
     fixture = build_owner(provider)
-    snapshot = fixture.configuration.snapshot()
-    task = asyncio.create_task(
-        fixture.owner.translate(
-            DirectTranslationRequest(
-                utterance_id=uuid4(),
-                text="hello",
-                config_snapshot=snapshot,
-            )
-        )
+    request = process_request(fixture)
+    fixture.configuration.transform(
+        lambda current: replace(current, source_language="es", target_language="ja")
     )
-    await provider.entered.wait()
-    fixture.configuration.transform(lambda current: replace(current, target_language="ja"))
-    provider.release.set()
 
-    result = await task
+    result = await fixture.owner.process(request)
 
+    assert provider.calls[0]["source_language"] == "ko"
     assert provider.calls[0]["target_language"] == "en"
-    assert result.target_language == "en"
-
-
-@pytest.mark.asyncio
-async def test_direct_request_rejects_stale_provider_completion() -> None:
-    old_provider = BlockingProvider()
-    fixture = build_owner(old_provider)
-    task = asyncio.create_task(
-        fixture.owner.translate(DirectTranslationRequest(utterance_id=uuid4(), text="hello"))
-    )
-    await old_provider.entered.wait()
-    await fixture.provider_runtime.replace_provider(
-        LlmTranslationBackend(RecordingProvider()),
-        start=False,
-    )
-    old_provider.release.set()
-
-    with pytest.raises(StaleProviderCompletion):
-        await task
+    assert provider.calls[0]["system_prompt"] == "Korean|English"
+    assert result.outcome == "translated"
+    assert result.output is not None
+    assert result.output.translation is not None
+    assert result.output.translation.target_language == "en"
 
 
 @pytest.mark.asyncio
@@ -850,10 +826,8 @@ async def test_http_backend_rejects_completion_after_runtime_replacement() -> No
         client_factory=lambda **_kwargs: client,
     )
     fixture = build_owner(backend)
-    task = asyncio.create_task(
-        fixture.owner.translate(DirectTranslationRequest(utterance_id=uuid4(), text="hello"))
-    )
-    await client.entered.wait()
+    task = asyncio.create_task(fixture.owner.process(process_request(fixture)))
+    await asyncio.wait_for(client.entered.wait(), timeout=1)
 
     await fixture.provider_runtime.replace_provider(
         LlmTranslationBackend(RecordingProvider()),
@@ -861,8 +835,12 @@ async def test_http_backend_rejects_completion_after_runtime_replacement() -> No
     )
     client.release.set()
 
-    with pytest.raises(StaleProviderCompletion):
-        await task
+    result = await task
+    assert result.outcome == "failed"
+    assert result.output is not None
+    assert result.output.failure_code == "stale_provider_completion"
+    assert result.output.translation is None
+    assert fixture.presentation.messages == []
     assert client.closed is True
 
 
@@ -991,15 +969,20 @@ async def test_process_keeps_prepared_context_when_translation_unavailable() -> 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("channel", ["self", "peer"])
-async def test_process_contains_stale_provider_completion_without_output_error(channel) -> None:
-    old_provider = BlockingProvider(failure=RuntimeError("retired provider secret"))
-    fixture = build_owner(old_provider)
-    task = asyncio.create_task(fixture.owner.process(process_request(fixture, channel=channel)))
-    await old_provider.entered.wait()
-    await fixture.provider_runtime.replace_provider(
-        LlmTranslationBackend(RecordingProvider()),
-        start=False,
+@pytest.mark.parametrize("retired_fails", [False, True])
+async def test_process_contains_stale_provider_completion_without_output_error(
+    channel, retired_fails
+) -> None:
+    old_provider = BlockingProvider(
+        response="retired translation",
+        failure=RuntimeError("retired provider secret") if retired_fails else None,
     )
+    replacement = RecordingProvider(response="replacement translation")
+    fixture = build_owner(old_provider)
+    request = process_request(fixture, channel=channel)
+    task = asyncio.create_task(fixture.owner.process(request))
+    await asyncio.wait_for(old_provider.entered.wait(), timeout=1)
+    await fixture.provider_runtime.replace_provider(LlmTranslationBackend(replacement), start=False)
     old_provider.release.set()
 
     result = await task
@@ -1007,7 +990,16 @@ async def test_process_contains_stale_provider_completion_without_output_error(c
     assert result.outcome == "failed"
     assert result.output is not None
     assert result.output.failure_code == "stale_provider_completion"
+    assert result.output.translation is None
+    assert fixture.owner.prepare("next", channel=channel).context == f'- [{channel}] "request"'
     assert fixture.presentation.messages == []
+
+    fresh_request = replace(process_request(fixture, channel=channel), text="fresh")
+    fresh = await fixture.owner.process(fresh_request)
+    assert fresh.outcome == "translated"
+    assert fresh.output is not None
+    assert fresh.output.translation is not None
+    assert fresh.output.translation.text == "replacement translation"
 
 
 @pytest.mark.asyncio
@@ -1069,27 +1061,6 @@ async def test_process_contains_provider_failure_and_publishes_safe_error(channe
     ]
     assert diagnostics == [result.failure_diagnostics]
     assert "secret detail" not in caplog.text
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("record_latency", [False, True])
-async def test_direct_provider_failure_is_rethrown_without_publishing_error(record_latency) -> None:
-    from puripuly_heart.core.llm.index_translate import IndexServiceUnavailableError
-
-    failure = IndexServiceUnavailableError("timeout")
-    provider = RecordingProvider(failure=failure)
-    fixture = build_owner(provider)
-
-    with pytest.raises(IndexServiceUnavailableError) as raised:
-        await fixture.owner.translate(
-            DirectTranslationRequest(
-                utterance_id=uuid4(), text="synthetic", record_latency=record_latency
-            )
-        )
-
-    assert raised.value is failure
-    assert len(provider.calls) == 1
-    assert fixture.presentation.messages == []
 
 
 @pytest.mark.asyncio
