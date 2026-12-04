@@ -479,7 +479,35 @@ impl CaptionLayoutPolicy {
             block_height_px,
         );
 
-        let (primary_lines_text, truncated_primary) = engine.wrap_primary_text(
+        let build_line = |(text, measurement): FittedLine,
+                          style: &DirectWriteResolvedTextStyle,
+                          role,
+                          font_size_px,
+                          origin_y| {
+            let measured = match measurement {
+                Some(measured) => measured,
+                None => engine.measure_centered_line_for_resolved_style(
+                    self,
+                    style,
+                    &text,
+                    content_width_px,
+                    font_size_px,
+                )?,
+            };
+            let origin_x = self.strip_horizontal_padding_px as f32 + measured.origin_x_px;
+            Ok::<_, windows::core::Error>(CachedLineLayoutTemplate {
+                text,
+                role,
+                style_key: measured.style_key,
+                style: measured.style,
+                width_px: measured.width_px,
+                origin_x,
+                origin_y,
+                font_size_px,
+                visual_bounds: measured.visual_bounds.translate(origin_x, origin_y),
+            })
+        };
+        let (fitted_primary, truncated_primary) = engine.wrap_primary_text(
             self,
             &prepared.primary_style,
             &block.primary_text,
@@ -487,66 +515,39 @@ impl CaptionLayoutPolicy {
             primary_font_size_px,
             primary_budget,
         )?;
-        let primary_lines = primary_lines_text
-            .iter()
+        let primary_lines = fitted_primary
+            .into_iter()
             .enumerate()
-            .map(|(index, text)| {
-                let measured = engine.measure_centered_line_for_resolved_style(
-                    self,
+            .map(|(index, line)| {
+                build_line(
+                    line,
                     &prepared.primary_style,
-                    text,
-                    content_width_px,
+                    LineRole::Primary,
                     primary_font_size_px,
-                )?;
-                let origin_x = self.strip_horizontal_padding_px as f32 + measured.origin_x_px;
-                let origin_y = vertical_padding_px + index as f32 * primary_line_height_px;
-                Ok::<CachedLineLayoutTemplate, windows::core::Error>(CachedLineLayoutTemplate {
-                    text: text.clone(),
-                    role: LineRole::Primary,
-                    style_key: measured.style_key,
-                    style: measured.style,
-                    width_px: measured.width_px,
-                    origin_x,
-                    origin_y,
-                    font_size_px: primary_font_size_px,
-                    visual_bounds: measured.visual_bounds.translate(origin_x, origin_y),
-                })
+                    vertical_padding_px + index as f32 * primary_line_height_px,
+                )
             })
             .collect::<Result<Vec<_>, windows::core::Error>>()?;
 
         let (secondary_line, truncated_secondary) = if block.secondary_enabled {
-            let (text, truncated) = engine.ellipsize_secondary_text(
+            let (fitted, truncated) = engine.ellipsize_secondary_text(
                 self,
                 &prepared.secondary_style,
                 &block.secondary_text,
                 content_width_px,
                 secondary_font_size_px,
             )?;
-            let line = text
-                .as_ref()
-                .map(|text| {
-                    let measured = engine.measure_centered_line_for_resolved_style(
-                        self,
+            let line = fitted
+                .map(|line| {
+                    build_line(
+                        line,
                         &prepared.secondary_style,
-                        text,
-                        content_width_px,
+                        LineRole::Secondary,
                         secondary_font_size_px,
-                    )?;
-                    let origin_x = self.strip_horizontal_padding_px as f32 + measured.origin_x_px;
-                    let origin_y = vertical_padding_px
-                        + primary_budget as f32 * primary_line_height_px
-                        + primary_secondary_gap_px;
-                    Ok::<CachedLineLayoutTemplate, windows::core::Error>(CachedLineLayoutTemplate {
-                        text: text.clone(),
-                        role: LineRole::Secondary,
-                        style_key: measured.style_key,
-                        style: measured.style,
-                        width_px: measured.width_px,
-                        origin_x,
-                        origin_y,
-                        font_size_px: secondary_font_size_px,
-                        visual_bounds: measured.visual_bounds.translate(origin_x, origin_y),
-                    })
+                        vertical_padding_px
+                            + primary_budget as f32 * primary_line_height_px
+                            + primary_secondary_gap_px,
+                    )
                 })
                 .transpose()?;
             (line, truncated)
@@ -692,7 +693,11 @@ struct PreparedWindowsBlockLayout {
 }
 
 #[cfg(windows)]
+type FittedLine = (String, Option<MeasuredLine>);
+
+#[cfg(windows)]
 #[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq))]
 struct MeasuredLine {
     style_key: TextStyleKey,
     style: TextStyleDescriptor,
@@ -821,7 +826,7 @@ impl DirectWriteLayoutEngine {
         max_width_px: f32,
         font_size_px: f32,
         budget: usize,
-    ) -> Result<(Vec<String>, bool), windows::core::Error> {
+    ) -> Result<(Vec<FittedLine>, bool), windows::core::Error> {
         let mut lines = Vec::new();
         let mut truncated = false;
         for paragraph in text.trim().lines() {
@@ -831,10 +836,10 @@ impl DirectWriteLayoutEngine {
                 break;
             }
             if remaining.is_empty() {
-                lines.push(String::new());
+                lines.push((String::new(), None));
             }
             while !remaining.is_empty() && lines.len() < budget {
-                let line = self.longest_fitting_prefix(
+                let (line, measured) = self.longest_fitting_prefix(
                     policy,
                     style,
                     remaining,
@@ -844,7 +849,7 @@ impl DirectWriteLayoutEngine {
                 if line.is_empty() {
                     break;
                 }
-                lines.push(line.trim().to_string());
+                lines.push((line.trim().to_string(), measured));
                 remaining = remaining[line.len()..].trim_start();
             }
             if !remaining.is_empty() {
@@ -853,7 +858,7 @@ impl DirectWriteLayoutEngine {
             }
         }
         if lines.is_empty() {
-            lines.push(String::new());
+            lines.push((String::new(), None));
         }
 
         Ok((lines, truncated))
@@ -866,30 +871,27 @@ impl DirectWriteLayoutEngine {
         text: &str,
         max_width_px: f32,
         font_size_px: f32,
-    ) -> Result<(Option<String>, bool), windows::core::Error> {
+    ) -> Result<(Option<FittedLine>, bool), windows::core::Error> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return Ok((None, false));
         }
         let first_line = trimmed.lines().next().unwrap_or("");
-        if first_line.len() == trimmed.len()
-            && self
-                .measure_centered_line_for_resolved_style(
-                    policy,
-                    style,
-                    first_line,
-                    max_width_px,
-                    font_size_px,
-                )?
-                .width_px
-                <= max_width_px
-        {
-            return Ok((Some(trimmed.to_string()), false));
+        if first_line.len() == trimmed.len() {
+            let measured = self.measure_centered_line_for_resolved_style(
+                policy,
+                style,
+                first_line,
+                max_width_px,
+                font_size_px,
+            )?;
+            if measured.width_px <= max_width_px {
+                let reusable = (measured.style_key == style.style_key).then_some(measured);
+                return Ok((Some((trimmed.to_string(), reusable)), false));
+            }
         }
-        Ok((
-            Some(self.ellipsize_text(policy, style, first_line, max_width_px, font_size_px)?),
-            true,
-        ))
+        let shortened = self.ellipsize_text(policy, style, first_line, max_width_px, font_size_px)?;
+        Ok((Some((shortened, None)), true))
     }
 
     fn ellipsize_text(
@@ -959,10 +961,10 @@ impl DirectWriteLayoutEngine {
         text: &'a str,
         max_width_px: f32,
         font_size_px: f32,
-    ) -> Result<&'a str, windows::core::Error> {
+    ) -> Result<(&'a str, Option<MeasuredLine>), windows::core::Error> {
         let trimmed = text.trim_start();
         if trimmed.is_empty() {
-            return Ok("");
+            return Ok(("", None));
         }
 
         let full_measurement = self.measure_centered_line_for_resolved_style(
@@ -973,7 +975,9 @@ impl DirectWriteLayoutEngine {
             font_size_px,
         )?;
         if full_measurement.width_px <= max_width_px {
-            return Ok(trimmed);
+            let reusable =
+                (full_measurement.style_key == style.style_key).then_some(full_measurement);
+            return Ok((trimmed, reusable));
         }
         let mut cacheable = full_measurement.style_key == style.style_key;
         if cacheable {
@@ -987,7 +991,7 @@ impl DirectWriteLayoutEngine {
                 let entry = boundaries.remove(index);
                 let best_end = entry.best_end;
                 boundaries.push(entry);
-                return Ok(trimmed[..best_end].trim_end());
+                return Ok((trimmed[..best_end].trim_end(), None));
             }
         }
 
@@ -1043,24 +1047,25 @@ impl DirectWriteLayoutEngine {
                     .width_px
                     > max_width_px
                 {
-                    return Ok(trimmed[..index].trim_end());
+                    return Ok((trimmed[..index].trim_end(), None));
                 }
                 if end == trimmed.len() {
-                    return Ok(candidate);
+                    return Ok((candidate, None));
                 }
             }
         }
 
         let prefix = trimmed[..best_end].trim_end();
-        if prefix.is_empty() {
-            Ok(trimmed
+        let prefix = if prefix.is_empty() {
+            trimmed
                 .chars()
                 .next()
                 .map(|ch| &trimmed[..ch.len_utf8()])
-                .unwrap_or(""))
+                .unwrap_or("")
         } else {
-            Ok(prefix)
-        }
+            prefix
+        };
+        Ok((prefix, None))
     }
 
     fn measure_centered_line_for_resolved_style(
