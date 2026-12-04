@@ -288,8 +288,10 @@ class WindowsWindowZOrderPort:
                 target_bounds = (
                     _native_target_bounds(logical_bounds, observed_bounds) or target_bounds
                 )
+            remaining = bounds_deadline - loop.time()
             if (
-                observed_bounds is not None
+                remaining >= 0
+                and observed_bounds is not None
                 and target_bounds is not None
                 and _window_bounds_close(observed_bounds, target_bounds)
             ):
@@ -303,7 +305,6 @@ class WindowsWindowZOrderPort:
                     observed_bounds=observed_bounds,
                     hwnd_owner_pid=pid,
                 )
-            remaining = bounds_deadline - loop.time()
             if remaining <= 0:
                 return WindowBoundsConfirmation(
                     confirmed=False,
@@ -366,10 +367,11 @@ class WindowsWindowZOrderPort:
                 and target_bounds is not None
                 and _window_bounds_close(observed_bounds, target_bounds)
             )
-            confirmed = visible_confirmed and bounds_confirmed
+            matches = visible_confirmed and bounds_confirmed
             remaining = startup_window.deadline - loop.time()
-            if confirmed or remaining <= 0:
+            if matches or remaining <= 0:
                 title_confirmed = self._api.window_title(hwnd) == expected_title
+                confirmed = matches and loop.time() <= startup_window.deadline
                 if confirmed and title_confirmed and on_first_visible is not None:
                     with contextlib.suppress(Exception):
                         on_first_visible()
