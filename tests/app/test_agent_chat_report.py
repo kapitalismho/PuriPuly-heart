@@ -56,10 +56,8 @@ class ReportResponses(Responses):
         return {"ticket": request["ticket"]}
 
 
-def owner_for(transport, snapshot=lambda: b"synthetic runtime log\n"):
-    return AgentChatOwner(
-        Records(), transport, localize=lambda key: key, support_log_snapshot=snapshot
-    )
+def owner_for(transport, snapshot=lambda: b"synthetic runtime log\n", localize=lambda key: key):
+    return AgentChatOwner(Records(), transport, localize=localize, support_log_snapshot=snapshot)
 
 
 async def make_offer(owner):
@@ -92,7 +90,11 @@ async def test_inline_consent_sends_complete_archive_and_static_receipt(tmp_path
         },
         answer("Send the evidence to the developer if you want."),
     )
-    owner = owner_for(transport, read_log)
+    owner = owner_for(
+        transport,
+        read_log,
+        localize=lambda key: "Sent: {ticket}" if key == "agent_chat.report.sent" else key,
+    )
     await owner.start()
     tasks = []
 
@@ -158,6 +160,8 @@ async def test_inline_consent_sends_complete_archive_and_static_receipt(tmp_path
         }
         assert not any(item.get("content") == notice for item in owner._items)
         assert before == (len(transport.classifications), len(transport.requests))
+        assert owner.snapshot.messages[-1].role == "assistant"
+        assert owner.snapshot.messages[-1].text == f"Sent: {sent.ticket}"
         receipt = view._switcher.content.content.content.controls[1]
         assert sent.ticket in [text.value for text in agent_chat_texts(receipt)]
         receipt.on_click(None)

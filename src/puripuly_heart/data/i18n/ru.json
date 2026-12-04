@@ -783,6 +783,7 @@
   "agent_chat.report.failed": "Ошибка",
   "agent_chat.report.retry": "Отправить снова",
   "agent_chat.report.contact": "Написать в X",
+  "agent_chat.report.sent": "Отчёт отправлен! Напиши этот номер @kapitalismho в личные сообщения в X, чтобы разработчик мог с тобой связаться. {ticket}",
   "agent_chat.account.login": "Войти",
   "agent_chat.account.usage": "Использование",
   "agent_chat.ask_puri": "Спросить Puri",

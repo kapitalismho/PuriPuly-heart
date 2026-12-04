@@ -36,6 +36,8 @@ For wrapping or clipping, submit long known [manual text](cli.md#manual-text) th
 
 For a stale SteamVR caption, distinguish the current Python revision, the texture the [native renderer](../native/overlay/README.md) submitted, and the physical display. Match capture/readback windows to submissions when comparing frames; a read spanning later work cannot identify the first submission. For History, revise one row while reading an older one and observe both its content and the reader's scroll position. The optional [History timing probe](../scripts/trace_history_entry.py) measures handler and scroll replies on a fresh source launch, not mouse release to visible pixels.
 
+To separate a SteamVR-version regression in support logs, read the persisted `[Overlay] runtime_state` line. `steamvr_scene_app` reflects SteamVR scene focus (`present` with VRChat launched through SteamVR, `absent` without a SteamVR scene application), not headset visibility; `steamvr_version` should match SteamVR's settings or `vrserver.txt`, and `unknown` means no numeric version was reported.
+
 ## Image translation
 
 To verify the complete photo path, offer a newly captured synthetic image, pull to authorize it, and follow that photo/attempt to the translated headset card. The [watcher](../src/puripuly_heart/core/photo/capture.py) establishes acquisition; the provider request establishes upload; the headset shows masking, text placement and legibility. They require different inputs and permissions. To check renderer recovery rather than provider quality, hold one request across a renderer change and count submissions for that same attempt.

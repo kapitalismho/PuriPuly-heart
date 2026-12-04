@@ -79,6 +79,7 @@ _ID = re.compile(
     r"(?:[a-z][a-z0-9_-]{0,31}-)?"
     r"(?:[0-9a-fA-F]{8,64}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\Z"
 )
+_STEAMVR_VERSION = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}")
 _EXCEPTION_CLASSES = frozenset(
     name
     for name in dir(builtins)
@@ -1076,7 +1077,20 @@ _OVERLAY_NATIVE_STAGES = frozenset(
     }
 )
 _ENUM_FIELDS.update({"native_stage": _OVERLAY_NATIVE_STAGES})
-_NUMERIC_FIELDS = _NUMERIC_FIELDS | frozenset({"runtime_build"})
+_ENUM_FIELDS["presentation_classification"] = frozenset(
+    {
+        "terminal_failed",
+        "pose_unavailable",
+        "recovering",
+        "due",
+        "intentional_hidden",
+        "no_drawable_content",
+        "healthy_idle",
+        "unknown",
+    }
+)
+_ENUM_FIELDS["steamvr_scene_app"] = frozenset({"absent", "present", "unknown"})
+_NUMERIC_FIELDS = _NUMERIC_FIELDS | frozenset({"runtime_build", "applied_revision"})
 _BOOLEAN_FIELDS = _BOOLEAN_FIELDS | frozenset({"build_match", "commit_match"})
 _COMPONENTS = _COMPONENTS | frozenset({"audio_test", "stt.provider_runtime"})
 _BOUNDARIES = _BOUNDARIES | frozenset(
@@ -1378,6 +1392,8 @@ def sanitize_diagnostic_fields(
             accepted = is_cf_ray(value)
         elif key in _ENUM_FIELDS:
             accepted = type(value) is str and value in _ENUM_FIELDS[key]
+        elif key == "steamvr_version":
+            accepted = value == "unknown" or is_steamvr_version(value)
         elif key == "recognition_cause" and type(value) is str:
             from puripuly_heart.core.stt.diagnostics import recognition_cause
 
@@ -1413,6 +1429,10 @@ def sanitize_diagnostic_fields(
         else:
             rejected += 1
     return fields, rejected
+
+
+def is_steamvr_version(value: object) -> bool:
+    return type(value) is str and _STEAMVR_VERSION.fullmatch(value) is not None
 
 
 def normalize_diagnostic(
