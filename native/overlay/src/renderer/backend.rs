@@ -1195,24 +1195,6 @@ impl WindowsCaptionRenderer {
         }
     }
 
-    fn cached_block_visual(
-        &mut self,
-        policy: &CaptionLayoutPolicy,
-        block: &ResolvedBlockLayout,
-        prepared: &PreparedFrameVisuals,
-        diagnostics: &mut RenderDiagnostics,
-    ) -> Result<ID2D1CommandList, CaptionRenderError> {
-        let key = self.block_cache_key(block);
-        if let Some(cached) = self.caches.block_cache.get(&key) {
-            diagnostics.block_cache_hits += 1;
-            return Ok(cached.clone());
-        }
-        diagnostics.block_cache_misses += 1;
-        let cached = self.build_cached_block_visual(policy, block, prepared)?;
-        self.caches.block_cache.insert(key, cached.clone());
-        Ok(cached)
-    }
-
     fn build_debug_overlay_visual(
         &mut self,
         policy: &CaptionLayoutPolicy,
@@ -1291,13 +1273,21 @@ impl WindowsCaptionRenderer {
         }
     }
 
-    fn prepare_line_visuals(
+    fn prepare_frame_visuals(
         &mut self,
+        policy: &CaptionLayoutPolicy,
         layout: &ResolvedFrameLayout,
         diagnostics: &mut RenderDiagnostics,
     ) -> Result<PreparedFrameVisuals, CaptionRenderError> {
         let mut prepared = PreparedFrameVisuals::default();
         for block in &layout.visible_blocks {
+            if self.cacheable_block(block) {
+                let key = self.block_cache_key(block);
+                if let Some(visual) = self.caches.block_cache.peek(&key) {
+                    prepared.blocks.insert(key, visual.clone());
+                    continue;
+                }
+            }
             for (role, line) in block_lines(block) {
                 if line.text.trim().is_empty() {
                     continue;
@@ -1312,26 +1302,29 @@ impl WindowsCaptionRenderer {
                 prepared.lines.insert(key, visual);
             }
         }
-        Ok(prepared)
-    }
-
-    fn prepare_block_visuals(
-        &mut self,
-        policy: &CaptionLayoutPolicy,
-        layout: &ResolvedFrameLayout,
-        prepared: &mut PreparedFrameVisuals,
-        diagnostics: &mut RenderDiagnostics,
-    ) -> Result<(), CaptionRenderError> {
         for block in &layout.visible_blocks {
             if !self.cacheable_block(block) {
                 continue;
             }
-            let visual = self
-                .cached_block_visual(policy, block, prepared, diagnostics)
-                .map_err(|error| prefix_render_error("block_cache_build", error))?;
-            prepared.blocks.insert(self.block_cache_key(block), visual);
+            let key = self.block_cache_key(block);
+            if self.caches.block_cache.get(&key).is_some() {
+                diagnostics.block_cache_hits += 1;
+                continue;
+            }
+            diagnostics.block_cache_misses += 1;
+            let visual = match prepared.blocks.get(&key) {
+                Some(pinned) => pinned.clone(),
+                None => {
+                    let visual = self
+                        .build_cached_block_visual(policy, block, &prepared)
+                        .map_err(|error| prefix_render_error("block_cache_build", error))?;
+                    prepared.blocks.insert(key.clone(), visual.clone());
+                    visual
+                }
+            };
+            self.caches.block_cache.insert(key, visual);
         }
-        Ok(())
+        Ok(prepared)
     }
 
     fn record_cache_sizes(&self, diagnostics: &mut RenderDiagnostics) {
@@ -1400,8 +1393,7 @@ impl WindowsCaptionRenderer {
         } else {
             None
         };
-        let mut prepared = self.prepare_line_visuals(&layout, &mut diagnostics)?;
-        self.prepare_block_visuals(policy, &layout, &mut prepared, &mut diagnostics)?;
+        let prepared = self.prepare_frame_visuals(policy, &layout, &mut diagnostics)?;
         let debug_overlay_visual = debug_overlay
             .as_ref()
             .map(|overlay| self.build_debug_overlay_visual(policy, overlay))
@@ -2670,6 +2662,38 @@ mod tests {
                 .map(|(x, y)| (x, y, pixel(&before, *x, *y), pixel(&after, *x, *y)))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_graphics_finalized_block_replays_after_its_line_is_evicted() {
+        use crate::renderer::cache::BoundedLruCache;
+
+        let mut renderer = super::WindowsCaptionRenderer::new(None).unwrap();
+        renderer.caches.line_cache = BoundedLruCache::with_capacity(1);
+        renderer.caches.block_cache = BoundedLruCache::with_capacity(2);
+        let a = CaptionBlock::new("a", "original");
+        let b = CaptionBlock::new("b", "replacement");
+        let render = |renderer: &mut super::WindowsCaptionRenderer, block| {
+            renderer
+                .render(
+                    &CaptionLayoutPolicy::default(),
+                    &CaptionPresentation::default(),
+                    vec![block],
+                    super::DEFAULT_SURFACE_WIDTH_PX,
+                    super::DEFAULT_SURFACE_HEIGHT_PX,
+                    None,
+                )
+                .unwrap()
+        };
+        render(&mut renderer, a.clone());
+        let original = texture_pixels(&renderer);
+        render(&mut renderer, b);
+        assert!(texture_pixels(&renderer) != original);
+        let replay = render(&mut renderer, a);
+        assert_eq!(replay.diagnostics().block_cache_hits, 1);
+        assert_eq!(replay.diagnostics().line_cache_misses, 0);
+        assert!(texture_pixels(&renderer) == original);
     }
 
     #[cfg(windows)]
