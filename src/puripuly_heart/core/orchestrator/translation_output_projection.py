@@ -2848,7 +2848,9 @@ class TranslationOutputProjectionOwner:
         if channel == "self" and not (
             self._is_auto_self_speech(configuration, submission.turn_kind)
         ):
-            source_language = self._language_or_fallback(translation.source_language, source_language)
+            source_language = self._language_or_fallback(
+                translation.source_language, source_language
+            )
         self_turn_key = (submission.turn_generation, submission.turn_order)
         parent_utterance_id = submission.parent_utterance_id
         if channel != "self":

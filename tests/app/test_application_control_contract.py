@@ -1130,6 +1130,7 @@ async def test_settings_routes_converge_provider_and_general_effects(
 @pytest.mark.asyncio
 async def test_settings_apply_and_read_secondary_source_language(tmp_path, monkeypatch):
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-gemini")
     path = tmp_path / "settings.json"
     isolated_settings(path)
     settings = json.loads(path.read_text(encoding="utf-8"))
