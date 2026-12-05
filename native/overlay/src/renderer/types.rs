@@ -254,9 +254,20 @@ impl CaptionBlock {
     }
 
     pub fn has_drawable_text(&self) -> bool {
-        !self.primary_text.trim().is_empty()
-            || (self.secondary_enabled && !self.secondary_text.trim().is_empty())
+        has_drawable_caption_text(
+            &self.primary_text,
+            &self.secondary_text,
+            self.secondary_enabled,
+        )
     }
+}
+
+pub(crate) fn has_drawable_caption_text(
+    primary: &str,
+    secondary: &str,
+    secondary_enabled: bool,
+) -> bool {
+    !primary.trim().is_empty() || (secondary_enabled && !secondary.trim().is_empty())
 }
 
 fn clean_language_option(language: String) -> Option<String> {
