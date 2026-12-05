@@ -189,7 +189,9 @@ class ModelAssetsDialog:
             if entry is None:
                 continue
             card.set_detail(f"{_size_label(entry)} ({_status_label(entry)})")
-            card.set_state(selected=model_id == self._selected)
+            selected = model_id == self._selected
+            if card.selected != selected:
+                card.set_state(selected=selected)
         entry = entries.get(self._selected) if self._selected else None
         if entry is not None:
             self._render_actions(entry, busy)
@@ -284,6 +286,7 @@ class ModelAssetsDialog:
                     entry.name,
                     on_click=lambda model_id=entry.model_id: self.select(model_id),
                     detail="",
+                    selected=entry.model_id == self._selected,
                 )
                 card.key = ft.ScrollKey(entry.model_id)
                 self._cards[entry.model_id] = card
