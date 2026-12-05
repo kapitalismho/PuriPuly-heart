@@ -176,11 +176,11 @@ class PhotoApplicationOwner:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    async def _next_capture(self) -> PhotoCapture | Exception:
+    async def _next_capture(self) -> PhotoCapture | None:
         try:
             return await self._watcher.wait_capture()
-        except Exception as exc:
-            return exc
+        except Exception:
+            return None
 
     async def _close_watcher(self) -> None:
         await self._cancel_capture()
@@ -270,7 +270,7 @@ class PhotoApplicationOwner:
                 if self._capture_task is not None and self._capture_task in done:
                     task, self._capture_task = self._capture_task, None
                     capture = task.result()
-                    if isinstance(capture, Exception):
+                    if capture is None:
                         self._capture_failed()
                         await self._close_watcher()
                         continue

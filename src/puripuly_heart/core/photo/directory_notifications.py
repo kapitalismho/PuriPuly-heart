@@ -51,9 +51,6 @@ class WindowsDirectoryNotifications:
         self._loop = asyncio.get_running_loop()
         self._available.clear()
         with self._lock:
-            self._paths.clear()
-            self._created.clear()
-            self._rescan = False
             self._failure = None
             self._notified = False
         self._active = True
@@ -113,6 +110,10 @@ class WindowsDirectoryNotifications:
         try:
             await run_owned_thread_call(lambda: self._join(watches))
         finally:
+            with self._lock:
+                self._paths.clear()
+                self._created.clear()
+                self._rescan = False
             self._loop = None
             self._available.set()
 

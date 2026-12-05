@@ -506,6 +506,39 @@ async def test_notification_failure_reaches_waiter_and_close_settles_worker(tmp_
     assert watcher._task is None
 
 
+async def test_waiter_keeps_original_scan_failure_across_close(tmp_path, monkeypatch):
+    source = Notifications()
+    watcher = PhotoCaptureWatcher(
+        tmp_path / "photos", tmp_path / "logs", notification_source=source
+    )
+    await watcher.start()
+    entered, notified, resume = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    wait = watcher._available.wait
+
+    async def delayed_wait():
+        entered.set()
+        await wait()
+        notified.set()
+        await resume.wait()
+
+    monkeypatch.setattr(watcher._available, "wait", delayed_wait)
+    waiter = asyncio.create_task(watcher.wait_capture())
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        failure = OSError("scan failed before close")
+        source.fail(failure)
+        await asyncio.wait_for(notified.wait(), 2)
+        await watcher.close()
+        resume.set()
+        with pytest.raises(OSError, match="scan failed before close") as raised:
+            await asyncio.wait_for(waiter, 2)
+        assert raised.value is failure
+    finally:
+        resume.set()
+        await watcher.close()
+        await asyncio.gather(waiter, return_exceptions=True)
+
+
 async def test_log_candidate_expiry_stops_scoped_retries(tmp_path):
     photos = tmp_path / "photos"
     logs = tmp_path / "logs"
