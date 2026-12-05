@@ -573,9 +573,7 @@ class ScenarioApp:
             "expected_languages": (
                 deepcopy(language["peer_expected_languages"])
                 if peer
-                else [language["source_language"], secondary]
-                if secondary
-                else []
+                else [language["source_language"], secondary] if secondary else []
             ),
             "vad": {
                 key: value
@@ -2321,9 +2319,11 @@ class ScenarioApp:
                         {"languages": output["languages"]}
                         if stage == "vrchat_chatbox"
                         else {
-                            "language": output["configuration"]["source_language"]
-                            if stage == "recognition"
-                            else output["language"]
+                            "language": (
+                                output["configuration"]["source_language"]
+                                if stage == "recognition"
+                                else output["language"]
+                            )
                         }
                     ),
                     "text": output["text"],
