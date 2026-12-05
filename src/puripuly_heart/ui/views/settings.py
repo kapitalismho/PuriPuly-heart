@@ -275,7 +275,6 @@ _DESKTOP_OVERLAY_REOPEN_FAILURE_REASONS = frozenset(
         "window_visibility_unstable",
     }
 )
-_CUSTOM_VOCAB_DELIMITER_RE = re.compile(r"\s+")
 _STT_UI_PROVIDERS = (
     STTProviderName.DEEPGRAM,
     STTProviderName.LOCAL_CPU_AUTO,
@@ -3542,15 +3541,6 @@ class SettingsView(ft.Column):
                 if current != language
             ]
         )
-
-    def _normalize_custom_vocabulary_submitted_terms(self, raw_terms: list[str]) -> list[str]:
-        terms: list[str] = []
-        for raw_term in raw_terms:
-            for part in _CUSTOM_VOCAB_DELIMITER_RE.split(str(raw_term)):
-                normalized = part.strip()
-                if normalized:
-                    terms.append(normalized)
-        return terms
 
     @property
     def managed_trial_usage_state(self) -> dict[str, object]:
@@ -7335,15 +7325,8 @@ class SettingsView(ft.Column):
             )
         )
 
-    def _on_custom_vocabulary_add_terms(self, raw_terms: list[str]) -> None:
+    def _on_custom_vocabulary_add_terms(self, submitted_terms: list[str]) -> None:
         if self._prompt_snapshot is None:
-            return
-
-        raw_values = [str(term) for term in raw_terms]
-        if any(value != "" for value in raw_values):
-            self._custom_vocab_tag_editor.clear_input()
-        submitted_terms = self._normalize_custom_vocabulary_submitted_terms(raw_values)
-        if not submitted_terms:
             return
 
         current_terms = list(self._prompt_snapshot.custom_vocabulary_terms)
