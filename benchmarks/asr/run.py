@@ -224,6 +224,7 @@ async def execute(args, configs):
                         flush=True,
                     )
         else:
+            del audio
             from replay import replay
 
             manifest = json.loads(
