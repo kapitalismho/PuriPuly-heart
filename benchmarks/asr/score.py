@@ -19,11 +19,25 @@ def units(text, language):
 
 
 def distance(reference, hypothesis):
-    previous = list(range(len(hypothesis) + 1))
-    for i, a in enumerate(reference, 1):
-        current = [i]
-        for j, b in enumerate(hypothesis, 1):
-            current.append(min(current[-1] + 1, previous[j] + 1, previous[j - 1] + (a != b)))
+    start = 0
+    ref_end, hyp_end = len(reference), len(hypothesis)
+    while start < ref_end and start < hyp_end and reference[start] == hypothesis[start]:
+        start += 1
+    while start < ref_end and start < hyp_end and reference[ref_end - 1] == hypothesis[hyp_end - 1]:
+        ref_end -= 1
+        hyp_end -= 1
+    if start == ref_end or start == hyp_end:
+        return abs(ref_end - hyp_end)
+
+    columns = range(start, hyp_end)
+    previous = list(range(len(columns) + 1))
+    for row in range(start, ref_end):
+        a = reference[row]
+        current = [row - start + 1]
+        for j, col in enumerate(columns, 1):
+            current.append(
+                min(current[-1] + 1, previous[j] + 1, previous[j - 1] + (a != hypothesis[col]))
+            )
         previous = current
     return previous[-1]
 
