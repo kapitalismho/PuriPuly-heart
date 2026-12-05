@@ -247,7 +247,7 @@ class AgentChatOwner:
         report.clicked = True
         if report.ticket is None:
             report.ticket = "PP-" + secrets.token_hex(8).upper()
-            report.archive = self.report_archive
+            report.archive = tuple(self._conversation.archive)
         report.status = "sending"
         report.attempt += 1
         task = self._scope.create_task(

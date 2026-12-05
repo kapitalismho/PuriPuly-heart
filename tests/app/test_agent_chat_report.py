@@ -506,11 +506,15 @@ async def test_close_freezes_new_clicks_and_settles_owned_thread_and_upload():
     )
     owner = owner_for(transport, read_log)
     offer = await make_offer(owner)
+    clicked_archive = owner.report_archive
     sending = asyncio.create_task(owner.send_report(offer.id))
     closing = None
     try:
         await entered.wait()
         owner.freeze_ingress()
+        detached = owner.report_archive
+        detached[0]["content"] = "external edit"
+        owner.archive_support_report("Notice after click")
         assert (await owner.send_report(offer.id))["status"] == "rejected"
         closing = asyncio.create_task(owner.close())
         await asyncio.sleep(0)
@@ -520,6 +524,8 @@ async def test_close_freezes_new_clicks_and_settles_owned_thread_and_upload():
         assert not closing.done()
         finish.set()
         assert (await sending)["status"] == "sent"
+        payload = contents(transport.uploads[0]["bundle"])
+        assert json.loads(payload["puri_chat.json"]) == list(clicked_archive)
         await closing
         assert transport.closed and owner.snapshot.phase == "closed"
         assert owner.snapshot.report_offers[0].status == "sent"
