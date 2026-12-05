@@ -445,7 +445,9 @@ class DashboardView(ft.Column):
     ) -> None:
         disabled_codes = {primary_code}
         if supported_codes is not None:
-            disabled_codes.update(code for code, _ in self._LANG_OPTIONS if code not in supported_codes)
+            disabled_codes.update(
+                code for code, _ in self._LANG_OPTIONS if code not in supported_codes
+            )
         modal = LanguageModal(
             page=self.page,
             languages=((SECONDARY_LANGUAGE_NONE, ""), *self._LANG_OPTIONS),
@@ -708,9 +710,13 @@ class DashboardView(ft.Column):
                 state.self_secondary_target_language,
                 secondary_source_language=state.self_secondary_source_language,
             )
-            self.set_self_secondary_source_language_codes(state.self_secondary_source_language_codes)
+            self.set_self_secondary_source_language_codes(
+                state.self_secondary_source_language_codes
+            )
         elif control == "PuriPuly_SelfASR":
-            self.set_self_secondary_source_language_codes(state.self_secondary_source_language_codes)
+            self.set_self_secondary_source_language_codes(
+                state.self_secondary_source_language_codes
+            )
         elif control == "PuriPuly_PeerASR":
             self.set_peer_auto_detect_available(
                 stt_supports_auto_language_detection(state.peer_asr)

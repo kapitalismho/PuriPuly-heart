@@ -353,7 +353,9 @@ class _LanguageRow(ft.Container):
                 else _slot_column(self._source_slot, self._secondary_source_slot)
             ),
             expand=True,
-            on_hover=self._on_source_area_hover if self._secondary_source_slot is not None else None,
+            on_hover=(
+                self._on_source_area_hover if self._secondary_source_slot is not None else None
+            ),
         )
         self._target_column = _slot_column(self._target_slot, self._secondary_target_slot)
         self._target_holder = ft.Container(

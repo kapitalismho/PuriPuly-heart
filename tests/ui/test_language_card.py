@@ -306,7 +306,9 @@ def test_all_slots_share_one_font_size(monkeypatch: pytest.MonkeyPatch) -> None:
     card = _build_language_card()
     _mute(monkeypatch, card)
 
-    card.set_languages("한국어", "English", "English", "한국어", "日本語", self_secondary_source="中文")
+    card.set_languages(
+        "한국어", "English", "English", "한국어", "日本語", self_secondary_source="中文"
+    )
     expected = language_card_module._row_text_size(
         source_texts=("한국어", "中文", "English"),
         target_texts=("English", "日本語", "한국어"),

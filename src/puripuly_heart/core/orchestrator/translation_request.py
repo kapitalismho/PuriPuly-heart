@@ -573,9 +573,11 @@ class TranslationRequestOwner:
         return self.context_resolver.snapshot_integrated(
             runtime=self.runtime_for_channel(channel),
             other_runtime=self.runtime_for_channel(other_channel),
-            source_language="auto"
-            if self._auto_source_for(channel, configuration, turn_kind=turn_kind)
-            else source_language,
+            source_language=(
+                "auto"
+                if self._auto_source_for(channel, configuration, turn_kind=turn_kind)
+                else source_language
+            ),
             other_source_language=other_source_language,
             configuration=configuration,
             exclude_utterance_ids=exclude_utterance_ids,
