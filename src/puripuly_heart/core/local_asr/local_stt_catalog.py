@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.core.diagnostics import exception_diagnostics
 
 from .local_stt_assets import (
@@ -19,6 +20,17 @@ from .local_stt_assets import (
     inspect_local_stt_install_state,
     load_local_stt_asset_manifest,
 )
+
+LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER = {
+    STTProviderName.LOCAL_GRANITE.value: GRANITE_MODEL_ID,
+    STTProviderName.LOCAL_GIGAAM.value: GIGAAM_MODEL_ID,
+    STTProviderName.LOCAL_FUN_ASR_NANO.value: FUN_ASR_NANO_MODEL_ID,
+    STTProviderName.LOCAL_FUN_ASR_MLT_NANO.value: FUN_ASR_MLT_NANO_MODEL_ID,
+    STTProviderName.LOCAL_PARAKEET_JAPANESE.value: PARAKEET_JAPANESE_MODEL_ID,
+}
+LOCAL_CPU_DIRECT_PROVIDER_BY_MODEL = {
+    model_id: provider for provider, model_id in LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER.items()
+}
 
 GRANITE_SUPPORTED_LANGUAGE_CODES = frozenset({"en", "fr", "de", "es", "pt", "it", "ja"})
 GIGAAM_SUPPORTED_LANGUAGE_CODES = frozenset({"ru", "en"})

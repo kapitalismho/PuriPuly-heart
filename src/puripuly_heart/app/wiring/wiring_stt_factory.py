@@ -45,10 +45,6 @@ from puripuly_heart.config.runtime_resolution import (
     STT_PROVIDER_ELEVENLABS_SCRIBE,
     STT_PROVIDER_GEMINI_TRANSCRIBE,
     STT_PROVIDER_LOCAL_CPU_AUTO,
-    STT_PROVIDER_LOCAL_FUN_ASR_MLT_NANO,
-    STT_PROVIDER_LOCAL_FUN_ASR_NANO,
-    STT_PROVIDER_LOCAL_GIGAAM,
-    STT_PROVIDER_LOCAL_GRANITE,
     STT_PROVIDER_LOCAL_PARAKEET_JAPANESE,
     STT_PROVIDER_LOCAL_QWEN_GPU,
     STT_PROVIDER_QWEN_AUDIO,
@@ -66,13 +62,11 @@ from puripuly_heart.core.asr_worker import ASRWorkerProcessFactoryPort
 from puripuly_heart.core.language import get_local_qwen_language_hint
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
-    FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
     GRANITE_MODEL_ID,
     LOCAL_QWEN_GPU_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
 )
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER
 from puripuly_heart.core.peer_capture import (
     PeerCaptureLanguageFacts,
     PeerCaptureSessionConfig,
@@ -103,20 +97,13 @@ from .wiring_llm_factory import _qwen_api_key_for_resolved_credential
 from .wiring_secrets_factory import require_secret
 
 logger = logging.getLogger(__name__)
-_LOCAL_CPU_MODEL_BY_PROVIDER = {
-    STT_PROVIDER_LOCAL_GRANITE: GRANITE_MODEL_ID,
-    STT_PROVIDER_LOCAL_GIGAAM: GIGAAM_MODEL_ID,
-    STT_PROVIDER_LOCAL_FUN_ASR_NANO: FUN_ASR_NANO_MODEL_ID,
-    STT_PROVIDER_LOCAL_FUN_ASR_MLT_NANO: FUN_ASR_MLT_NANO_MODEL_ID,
-    STT_PROVIDER_LOCAL_PARAKEET_JAPANESE: PARAKEET_JAPANESE_MODEL_ID,
-}
 
 
 def prepare_local_stt_backend_dependencies(config: ResolvedSTTConfig) -> None:
     from puripuly_heart.providers.stt.local_cpu import local_cpu_backend_type
 
     if config.provider != STT_PROVIDER_LOCAL_CPU_AUTO:
-        local_cpu_backend_type(_LOCAL_CPU_MODEL_BY_PROVIDER[config.provider])
+        local_cpu_backend_type(LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER[config.provider])
 
 
 def _log_gemini_vocabulary_truncation(input_count: int, kept_count: int) -> None:
@@ -1183,11 +1170,11 @@ def create_stt_backend_from_resolved_config(
             process_factory=asr_process_factory or DefaultASRWorkerProcessFactory(),
             attempt_log_sink=basic_log_sink,
         )
-    if config.provider in _LOCAL_CPU_MODEL_BY_PROVIDER:
+    if (model_id := LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER.get(config.provider)) is not None:
         from puripuly_heart.providers.stt.local_cpu import create_local_cpu_backend
 
         return create_local_cpu_backend(
-            _LOCAL_CPU_MODEL_BY_PROVIDER[config.provider],
+            model_id,
             model_root=cpu_model_root,
             source_language=config.source_language,
             sample_rate_hz=config.sample_rate_hz,
