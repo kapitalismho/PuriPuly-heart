@@ -306,3 +306,47 @@ async def test_blocked_grounding_evidence_is_not_an_invalid_judgment(monkeypatch
     assert result["status"] == "blocked"
     assert result["error"] == "upstream_context_missing"
     assert result["judgment"]["status"] == "blocked"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("judge_fails", [False, True])
+async def test_judge_and_final_decision_evidence_are_independent(monkeypatch, judge_fails):
+    judge_payload = {}
+    recorded_events = []
+    recorder_type = runner.ConversationRecorder
+    original = runner.judge
+
+    def record(owner, transport):
+        nonlocal recorded_events
+        recorder = recorder_type(owner, transport)
+        recorded_events = recorder.events
+        return recorder
+
+    async def observe_judge(models, payload, calls):
+        judge_payload.update(payload)
+        verdict = await original(models, payload, calls)
+        event = next(event for event in recorded_events if event["kind"] == "decision")
+        event["context_modules"].append("late_observation")
+        if judge_fails:
+            raise RuntimeError("controlled judge failure")
+        return verdict
+
+    monkeypatch.setattr(runner, "ConversationRecorder", record)
+    monkeypatch.setattr(runner, "judge", observe_judge)
+    result = await runner.run_attempt(
+        select_scenarios(["recognition-capture-off"])[0],
+        runner.ControlledModels(),
+        runner.controlled_transport,
+        identity="controlled-late-observation",
+        controlled=True,
+    )
+    assert result["status"] == ("blocked" if judge_fails else "passed")
+    before = judge_payload["effective_decisions"]
+    after = [event for event in result["events"] if event["kind"] == "decision"]
+    assert "late_observation" not in before[0]["context_modules"]
+    assert after[0]["context_modules"] == [*before[0]["context_modules"], "late_observation"]
+    assert judge_payload["code"]["effective_decisions"] == before
+    assert result["effective_decisions"] == after
+    result["effective_decisions"][0]["context_modules"].clear()
+    assert result["code"]["effective_decisions"] == (after if judge_fails else before)
+    assert after[0]["context_modules"][-1] == "late_observation"
