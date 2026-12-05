@@ -227,9 +227,24 @@ def test_valid_blocks_are_delivered_even_when_same_delta_later_becomes_invalid()
 
 def test_invalid_source_never_emits_source_or_completion_stages() -> None:
     parser = PhotoBlockParser()
-    events = parser.feed('{"blocks":[{"bbox":[0,0,1,1],"source":"bad\\u12xz","translation":"b"}]}')
-    assert events == [BboxReady(0, (0, 0, 1, 1))]
-    with pytest.raises(PhotoParseError):
+    prefix = '{"blocks":[{"bbox":[0,0,1,1],"source":"bad\\u12xz'
+    assert parser.feed(prefix) == [BboxReady(0, (0, 0, 1, 1))]
+    assert parser.feed('","translation":"b"}]}') == []
+    message = f"invalid JSON string at character {len(prefix) + 1}"
+    with pytest.raises(PhotoParseError, match=f"^{message}$"):
+        parser.finish()
+
+
+def test_iterated_string_fragments_cannot_publish_a_valid_prefix_as_the_source() -> None:
+    class Fragmented(str):
+        def __iter__(self):
+            yield self[:-1]
+            yield self[-1]
+
+    parser = PhotoBlockParser()
+    assert parser.feed('{"blocks":[{"bbox":[0,0,1,1],"source":"') == [BboxReady(0, (0, 0, 1, 1))]
+    assert parser.feed(Fragmented('Exit" ignored"')) == []
+    with pytest.raises(PhotoParseError, match="invalid JSON string"):
         parser.finish()
 
 
