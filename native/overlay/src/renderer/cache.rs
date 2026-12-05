@@ -44,11 +44,6 @@ where
         self.entries.contains_key(key)
     }
 
-    #[cfg(windows)]
-    pub(crate) fn peek(&self, key: &K) -> Option<&V> {
-        self.entries.get(key)
-    }
-
     pub(crate) fn get(&mut self, key: &K) -> Option<&V> {
         if !self.entries.contains_key(key) {
             return None;
