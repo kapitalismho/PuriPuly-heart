@@ -76,15 +76,7 @@ class PhotoCaptureWatcher:
             self.photo_directory = (self.photo_directory or default_photo_directory()).resolve()
             self.log_directory = self.log_directory.resolve()
             self._failure = None
-            self._capture = None
             self._available.clear()
-            self._seen.clear()
-            self._baseline_seen.clear()
-            self._logs.clear()
-            self._baseline_logs.clear()
-            self._log_path = None
-            self._log_id = None
-            self._pending_paths.clear()
             self._start_unix_ns = time.time_ns()
             try:
                 await self._source.start((self.photo_directory, self.log_directory))
@@ -94,7 +86,7 @@ class PhotoCaptureWatcher:
                     self._scope = LifecycleScope("PhotoCaptureWatcher")
                 self._task = self._scope.create_task(self._run(), name="capture")
             except BaseException:
-                await self._source.close()
+                await self._close()
                 raise
 
     async def wait_capture(self) -> PhotoCapture:
@@ -113,16 +105,28 @@ class PhotoCaptureWatcher:
 
     async def close(self) -> None:
         async with self._lock:
-            self._started = False
-            self._task = None
+            await self._close()
+
+    async def _close(self) -> None:
+        self._started = False
+        self._task = None
+        try:
+            await self._scope.close()
+        finally:
             try:
-                await self._scope.close()
+                await self._source.close()
             finally:
-                try:
-                    await self._source.close()
-                finally:
-                    self._capture = None
-                    self._available.set()
+                self._capture = None
+                self._seen.clear()
+                self._baseline_seen.clear()
+                self._logs.clear()
+                self._baseline_logs.clear()
+                self._log_path = None
+                self._log_id = None
+                self._pending_line = ""
+                self._decoder.reset()
+                self._pending_paths.clear()
+                self._available.set()
 
     def _files(self, root: Path) -> dict[Path, os.stat_result]:
         found: dict[Path, os.stat_result] = {}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -388,6 +389,102 @@ async def test_waiter_cancellation_does_not_stop_watching_and_restart_rebaseline
         source.emit(next_photo, created=(next_photo,))
         assert (await capture(watcher)).path == next_photo.resolve()
     finally:
+        await watcher.close()
+
+
+@pytest.mark.parametrize("failure", ["baseline", "close"])
+async def test_failed_start_or_close_releases_inventory_and_allows_retry(
+    tmp_path, monkeypatch, failure
+):
+    photos = tmp_path / "photos"
+    logs = tmp_path / "logs"
+    photos.mkdir()
+    logs.mkdir()
+    old = photos / "old.png"
+    old.write_bytes(b"old")
+    log = logs / "output_log_current.txt"
+    log.write_text("startup\n", encoding="utf-8")
+    source = Notifications()
+    watcher = PhotoCaptureWatcher(photos, logs, notification_source=source)
+    error = OSError(f"{failure} failed")
+
+    with monkeypatch.context() as patch:
+        if failure == "baseline":
+            baseline = watcher._baseline
+
+            def fail_baseline():
+                baseline()
+                raise error
+
+            patch.setattr(watcher, "_baseline", fail_baseline)
+            operation = watcher.start
+        else:
+            await watcher.start()
+            close = source.close
+
+            async def fail_close():
+                await close()
+                raise error
+
+            patch.setattr(source, "close", fail_close)
+            operation = watcher.close
+        with pytest.raises(OSError) as raised:
+            await operation()
+    assert raised.value is error
+    assert not source.started
+    assert old not in watcher._seen and old not in watcher._baseline_seen
+    assert log not in watcher._logs and log not in watcher._baseline_logs
+    assert watcher._log_path is None
+
+    disabled = photos / "disabled.png"
+    disabled.write_bytes(b"disabled")
+    await watcher.start()
+    try:
+        source.emit(old, disabled, log)
+        await quiet(watcher)
+        fresh = photos / "fresh.png"
+        fresh.write_bytes(b"fresh")
+        source.emit(fresh, created=(fresh,))
+        assert (await capture(watcher)).path == fresh
+    finally:
+        await watcher.close()
+
+
+async def test_close_drains_inflight_scan_before_releasing_its_inventory(tmp_path, monkeypatch):
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    source = Notifications()
+    watcher = PhotoCaptureWatcher(photos, tmp_path / "logs", notification_source=source)
+    entered = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    process = watcher._process
+    scanned = []
+
+    def gated_scan(changes):
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(2)
+        capture = process(changes)
+        scanned.append(capture.path)
+        return capture
+
+    monkeypatch.setattr(watcher, "_process", gated_scan)
+    await watcher.start()
+    try:
+        late = photos / "late.png"
+        late.write_bytes(b"late")
+        source.emit(rescan=True)
+        await asyncio.wait_for(entered.wait(), 2)
+        closing = asyncio.create_task(watcher.close())
+        await asyncio.sleep(0)
+        assert not closing.done()
+        release.set()
+        await closing
+        assert scanned == [late]
+        assert late not in watcher._seen
+        assert watcher._capture is None
+    finally:
+        release.set()
         await watcher.close()
 
 
