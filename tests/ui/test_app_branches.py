@@ -3388,6 +3388,37 @@ async def test_audio_test_modal_reopens_in_the_current_language() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("already_polling", [False, True])
+async def test_reopened_audio_test_only_polls_from_the_current_opening(already_polling) -> None:
+    device_name = "First input"
+
+    def snapshot():
+        assert device_name is not None, "A retired dialog polled after reopen"
+        return _audio_snapshot("ready", self_={"state": "ready", "device": {"name": device_name}})
+
+    app = _audio_test_app(SimpleNamespace(audio_test_snapshot=snapshot))
+    dialog = app._get_audio_test_dialog()
+    dialog.open()
+    old = asyncio.create_task(app.page.tasks[-1]())
+    if already_polling:
+        await asyncio.sleep(0)
+        assert dialog.panel("self").device_text.value == "First input"
+
+    dialog.close()
+    dialog.open()
+    device_name = None
+    await asyncio.wait_for(old, timeout=1)
+    device_name = "Current input"
+    current = asyncio.create_task(app.page.tasks[-1]())
+    try:
+        await asyncio.sleep(0)
+        assert dialog.panel("self").device_text.value == "Current input"
+    finally:
+        dialog.close()
+        await asyncio.wait_for(current, timeout=1)
+
+
+@pytest.mark.asyncio
 async def test_audio_test_modal_threshold_changes_use_the_settings_view_path() -> None:
     async def fake_start_audio_test(**_kwargs) -> bool:
         return True
