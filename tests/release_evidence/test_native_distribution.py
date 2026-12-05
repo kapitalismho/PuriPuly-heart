@@ -380,7 +380,8 @@ def test_bundle_cli_and_manifest_preserve_required_payload(
     for key in ("archive", "stdlib_archive"):
         record = bundled[key]
         with zipfile.ZipFile(tmp_path / record["path"]) as archive:
-            assert {entry["path"] for entry in record["members"]} == set(archive.namelist())
+            names = archive.namelist()
+            assert [entry["path"] for entry in record["members"]] == names == sorted(names)
         assert (
             inventory[record["path"]]["sha256"]
             == hashlib.sha256((tmp_path / record["path"]).read_bytes()).hexdigest()

@@ -770,11 +770,12 @@ def _write_archive(
         for parent in PurePosixPath(name).parents
         if parent != PurePosixPath(".")
     }
+    ordered_names = sorted(directories.union(members))
     destination.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(
         destination, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
     ) as archive:
-        for name in sorted(set(members) | directories):
+        for name in ordered_names:
             info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.compress_level = 9
@@ -790,8 +791,7 @@ def _write_archive(
     return {
         "path": destination.relative_to(target_root).as_posix(),
         "members": [
-            {"path": name} if name in directories else records[name]
-            for name in sorted(set(members) | directories)
+            {"path": name} if name in directories else records[name] for name in ordered_names
         ],
     }
 
