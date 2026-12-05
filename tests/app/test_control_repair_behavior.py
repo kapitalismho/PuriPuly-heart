@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from puripuly_heart.app.ports.settings_view import LocaleSettingsIntent
+from puripuly_heart.app.services.application_control import InvalidArgumentsError
 from puripuly_heart.app.services.canonical_settings_persistence import (
     CanonicalSettingsPatchRepository,
 )
@@ -193,6 +194,25 @@ async def test_audio_target_control_preserves_failed_runtime_exception(tmp_path,
     finally:
         await harness.peer.owner.close()
         await harness.control.drain_operations()
+
+
+@pytest.mark.asyncio
+async def test_editing_advertised_topics_cannot_change_follow_admission(offline):
+    control = compose_headless_application(offline).control()
+    advertised = control.capabilities()["topics"]
+    advertised.remove("logs")
+    advertised.append("unlisted")
+
+    with pytest.raises(InvalidArgumentsError, match="unsupported event topic"):
+        control.subscribe(topics=["logs", "unlisted"])
+
+    control.events.publish({"topic": "logs", "level": "warning"})
+    stream = control.subscribe(topics=["logs"], after=0)
+    try:
+        event = await asyncio.wait_for(anext(stream), timeout=1)
+        assert (event["topic"], event["level"]) == ("logs", "warning")
+    finally:
+        await stream.aclose()
 
 
 @pytest.mark.asyncio

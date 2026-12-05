@@ -193,6 +193,18 @@ QUERIES = {
     "diagnostics.history",
     "diagnostics.health",
 }
+_EVENT_TOPICS = (
+    "operation",
+    "settings",
+    "auth",
+    "capture",
+    "transcript",
+    "translation",
+    "session_state_changed",
+    "error",
+    "logs",
+    "gap",
+)
 MODEL_BACKENDS = ("cpu", "gpu")
 COMMAND_ARGUMENTS = {
     "app.stop": {},
@@ -1015,18 +1027,7 @@ class ApplicationControlOwner:
             },
             "settings_fields": sorted(SETTINGS_FIELDS),
             "secret_keys": list(_secret_keys(self.application)),
-            "topics": [
-                "operation",
-                "settings",
-                "auth",
-                "capture",
-                "transcript",
-                "translation",
-                "session_state_changed",
-                "error",
-                "logs",
-                "gap",
-            ],
+            "topics": list(_EVENT_TOPICS),
         }
 
     def _snapshot_json(self, value: object) -> object:
@@ -3635,8 +3636,9 @@ class ApplicationControlOwner:
     ) -> AsyncIterator[dict]:
         if channel not in (None, "self", "peer"):
             raise InvalidArgumentsError("unsupported channel")
-        if set(topics) - set(self.capabilities()["topics"]):
-            raise InvalidArgumentsError("unsupported event topic")
+        for topic in topics:
+            if topic not in _EVENT_TOPICS:
+                raise InvalidArgumentsError("unsupported event topic")
         return self.events.subscribe(
             topics=topics,
             channel=channel,
