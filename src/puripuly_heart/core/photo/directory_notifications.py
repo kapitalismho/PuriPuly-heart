@@ -50,9 +50,6 @@ class WindowsDirectoryNotifications:
             raise RuntimeError("Photo directory notifications require Windows")
         self._loop = asyncio.get_running_loop()
         self._available.clear()
-        with self._lock:
-            self._failure = None
-            self._notified = False
         self._active = True
         try:
             for root in dict.fromkeys(roots):
@@ -114,6 +111,8 @@ class WindowsDirectoryNotifications:
                 self._paths.clear()
                 self._created.clear()
                 self._rescan = False
+                self._failure = None
+                self._notified = False
             self._loop = None
             self._available.set()
 
