@@ -449,7 +449,6 @@ impl PhotoCompositor {
     }
 
     pub fn clear_photo(&mut self) {
-        let released = self.original.is_some() && !self.warming_up;
         unsafe {
             self.d2d
                 .SetTarget(None::<&windows::Win32::Graphics::Direct2D::ID2D1Image>);
@@ -469,9 +468,6 @@ impl PhotoCompositor {
         self.timings.clear();
         self.dirty = false;
         self.fade_until = None;
-        if released {
-            unsafe { self.d3d.Flush() };
-        }
     }
 
     pub fn set_font(&mut self, font: super::image::PhotoFont) {
