@@ -456,6 +456,59 @@ async def test_failed_uncertain_delivery_retries_exact_bytes_after_new_input_and
 
 
 @pytest.mark.asyncio
+async def test_matching_receipt_retires_only_its_report_before_notifying_observers():
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def upload(request):
+        if len(transport.uploads) == 1:
+            entered.set()
+            await release.wait()
+            return {"ticket": transport.uploads[1]["ticket"]}
+        return {"ticket": request["ticket"]}
+
+    transport = ReportResponses(
+        {"status": "completed", "output": [proposal()]},
+        answer("First offer"),
+        {"status": "completed", "output": [{**proposal(), "call_id": "second"}]},
+        answer("Second offer"),
+        upload=upload,
+    )
+    owner = owner_for(transport)
+    first = await make_offer(owner)
+    sending = asyncio.create_task(owner.send_report(first.id))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        await owner.send("A different unresolved issue")
+        second = owner.snapshot.report_offers[-1]
+        observed = []
+
+        def reset_on_receipt(snapshot):
+            if not observed and snapshot.report_offers[-1].status == "sent":
+                observed.append(
+                    (
+                        owner._reports[first.id].diagnostics is not None,
+                        owner._reports[second.id].diagnostics is None,
+                    )
+                )
+                owner.new_conversation()
+
+        owner.observe(reset_on_receipt)
+        assert (await owner.send_report(second.id))["status"] == "sent"
+        assert observed == [(True, True)]
+        release.set()
+        failed = await sending
+        assert failed["status"] == "failed"
+        assert owner._reports[first.id].diagnostics is not None
+        assert await owner.send_report(first.id) == {"status": "sent", "ticket": failed["ticket"]}
+        assert transport.uploads[2] == transport.uploads[0]
+        assert owner._reports[first.id].diagnostics is None
+    finally:
+        release.set()
+        await owner.close()
+        await sending
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("missing_callback", (False, True))
 async def test_missing_optional_log_keeps_report_with_explicit_missing_material(missing_callback):
     attempts = []
