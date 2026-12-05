@@ -506,16 +506,16 @@ class ChatboxPaginator:
             )
             return
 
-        head = parts[0]
-        tail = parts[1:]
+        page_count = len(parts)
         self._active_message = message
         self._active_page_index = 0
-        self._active_page_count = len(parts)
+        self._active_page_count = page_count
         self._active_message_has_success = False
-        self._send_page(mode="queued", text=head, remaining_parts=len(tail))
+        self._send_page(mode="queued", text=parts[0], remaining_parts=page_count - 1)
 
-        if tail:
-            self._pending_pages.extend(tail)
+        if page_count > 1:
+            del parts[0]
+            self._pending_pages.extend(parts)
             self._next_page_at = self.clock.now() + self.page_interval_s
             self._schedule_changed.set()
             return
