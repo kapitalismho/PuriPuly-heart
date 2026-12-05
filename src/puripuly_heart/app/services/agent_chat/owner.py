@@ -17,6 +17,7 @@ from puripuly_heart.app.ports.agent_chat import (
     AgentContextMode,
     AgentDecisionEntry,
     AgentEffort,
+    AgentRoute,
     AgentSecureEntryPort,
     AgentSecureEntryRequest,
     AgentServiceError,
@@ -1151,6 +1152,18 @@ class AgentChatOwner:
             modules = ordered_modules((*self._context_scope.modules, *modules))
         return modules, "model", None
 
+    def _response_input(self, route: AgentRoute, text: str) -> list[dict]:
+        if route == "out_of_scope":
+            return [{"role": "user", "content": text}]
+        if route == "social":
+            memo = {}
+            return [
+                {"role": message.role, "content": deepcopy(message.text, memo)}
+                for message in self._conversation.active_messages
+                if message.role in {"user", "assistant"}
+            ]
+        return deepcopy(self._items)
+
     async def _run_turn(
         self,
         text: str,
@@ -1226,7 +1239,6 @@ class AgentChatOwner:
                 context_source=context_source,
                 context_reason=context_reason,
             )
-            out_of_scope = decision.route == "out_of_scope"
             brief = decision.route in {"social", "out_of_scope"}
             if brief:
                 context_task.cancel()
@@ -1279,19 +1291,7 @@ class AgentChatOwner:
                 try:
                     stream = self._transport.respond(
                         turn_id=turn_id,
-                        input=(
-                            [{"role": "user", "content": text}]
-                            if out_of_scope
-                            else deepcopy(
-                                [
-                                    {"role": message.role, "content": message.text}
-                                    for message in self._conversation.active_messages
-                                    if message.role in {"user", "assistant"}
-                                ]
-                                if decision.route == "social"
-                                else self._items
-                            )
-                        ),
+                        input=self._response_input(decision.route, text),
                         effort=decision.effort,
                         route=decision.route,
                         allow_tools=calls < 10
@@ -1348,7 +1348,7 @@ class AgentChatOwner:
                     self._presentation = None
                     return self._finish("interrupted", self._localize("agent_chat.interrupted"))
                 presentation.complete(reply)
-                if out_of_scope:
+                if decision.route == "out_of_scope":
                     if function_calls:
                         self._presentation = None
                         return self._finish("interrupted", self._localize("agent_chat.interrupted"))
