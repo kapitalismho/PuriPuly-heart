@@ -601,50 +601,42 @@ def compile_runtime(target_root: Path, layout_path: Path) -> dict[str, Any]:
 
 
 def _dependency_modules(root: Path) -> dict[str, str]:
-    files = [path for path in _runtime_files(root) if path.relative_to(root).parts[0] != "flet"]
-    paths = {path.relative_to(root).as_posix() for path in files}
-
-    def native_module(parent: PurePosixPath, stem: str) -> bool:
-        return any(
-            (parent / (stem + suffix)).as_posix() in paths
-            for suffix in importlib.machinery.EXTENSION_SUFFIXES
-        )
-
-    def package(parent: PurePosixPath, stem: str) -> bool:
-        directory = parent / stem
-        return (directory / "__init__.py").as_posix() in paths or native_module(
-            directory, "__init__"
-        )
+    sources_by_stem: dict[tuple[str, ...], str | None] = {}
+    native_suffixes = {suffix[1:] for suffix in importlib.machinery.EXTENSION_SUFFIXES}
+    for path in _runtime_files(root):
+        stem, _, suffix = path.name.partition(".")
+        if not stem or (suffix != "py" and suffix not in native_suffixes):
+            continue
+        relative = path.relative_to(root)
+        parents = relative.parts[:-1]
+        if relative.parts[0] == "flet" or any("." in part for part in parents):
+            continue
+        key = (*parents, stem)
+        if suffix == "py" and "__pycache__" not in path.parts:
+            sources_by_stem.setdefault(key, relative.as_posix())
+        else:
+            sources_by_stem[key] = None
 
     modules = {}
     folded_names = set()
-    for path in files:
-        if path.suffix != ".py" or "__pycache__" in path.parts:
+    for parts, source in sources_by_stem.items():
+        if source is None:
             continue
-        relative = PurePosixPath(path.relative_to(root).as_posix())
-        parts = relative.with_suffix("").parts
         is_package = parts[-1] == "__init__" and len(parts) > 1
         module_parts = parts[:-1] if is_package else parts
-        if any(not part or "." in part for part in module_parts):
+        if not is_package and (*parts, "__init__") in sources_by_stem:
             continue
-        parent = PurePosixPath(".")
-        hidden = False
-        for part in module_parts[:-1]:
-            if not package(parent, part) and (
-                (parent / (part + ".py")).as_posix() in paths or native_module(parent, part)
-            ):
-                hidden = True
-                break
-            parent /= part
-        if hidden or native_module(relative.parent, relative.stem):
-            continue
-        if not is_package and package(relative.parent, relative.stem):
+        if any(
+            module_parts[:depth] in sources_by_stem
+            and (*module_parts[:depth], "__init__") not in sources_by_stem
+            for depth in range(1, len(module_parts))
+        ):
             continue
         fullname = ".".join(module_parts)
         if fullname.casefold() in folded_names:
             raise ValueError(f"ambiguous dependency module: {fullname}")
         folded_names.add(fullname.casefold())
-        modules[fullname] = relative.as_posix()
+        modules[fullname] = source
     return dict(sorted(modules.items()))
 
 

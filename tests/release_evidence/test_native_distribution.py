@@ -517,6 +517,18 @@ def test_validate_target_requires_the_deployed_python_archive(
         )
 
 
+def test_dependency_index_verification_observes_new_shadowing_package(
+    tmp_path: Path, staged_compact_bundled_runtime: tuple[Path, Path, dict[str, object]]
+) -> None:
+    dependencies = tmp_path / "site-packages"
+    archive = tmp_path / "app/python.zip"
+    members = _archive_members(archive, dependency_root=dependencies)
+    assert "_native_dependencies/masked.pyc" in members
+    (dependencies / "masked/__init__.py").write_text("VALUE = 42\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="differs from filesystem import precedence"):
+        _archive_members(archive, dependency_root=dependencies)
+
+
 @pytest.mark.parametrize(
     "damage",
     [
