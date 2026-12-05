@@ -1487,7 +1487,9 @@ def test_dashboard_secondary_source_picker_disables_primary_and_unmapped_languag
         settings,
         intent=replace(
             settings.intent,
-            languages=replace(settings.intent.languages, secondary_source_language=unsupported_code),
+            languages=replace(
+                settings.intent.languages, secondary_source_language=unsupported_code
+            ),
             stt=replace(settings.intent.stt, provider=provider.value),
         ),
     )
@@ -1500,12 +1502,15 @@ def test_dashboard_secondary_source_picker_disables_primary_and_unmapped_languag
 
     view.language_card.on_self_secondary_source_click()
     options = page.opened[-1].content.content.controls[-1].controls
-    assert options[0].content.value == dashboard_module.t("dashboard.language.secondary_target.none")
+    assert options[0].content.value == dashboard_module.t(
+        "dashboard.language.secondary_target.none"
+    )
     assert options[0].bgcolor == COLOR_ACTIVE_CONTROL
     assert next(option for option in options if option.content.value == "name-ko").on_click is None
     assert (
-        next(option for option in options if option.content.value == f"name-{unsupported_code}")
-        .on_click
+        next(
+            option for option in options if option.content.value == f"name-{unsupported_code}"
+        ).on_click
         is None
     )
     next(option for option in options if option.content.value == "name-en").on_click(None)
@@ -2456,7 +2461,9 @@ def test_dashboard_talk_loading_click_requests_off(
     assert view._stt_is_starting is False
 
 
-def test_dashboard_self_swap_keeps_noncolliding_secondaries(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dashboard_self_swap_keeps_noncolliding_secondaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     view = _make_dashboard(monkeypatch)
     changes = []
     view.on_language_change = changes.append

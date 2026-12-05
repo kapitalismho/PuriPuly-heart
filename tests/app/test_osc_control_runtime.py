@@ -714,7 +714,9 @@ async def test_in_process_complete_control_matrix_projects_final_canonical_state
 
 
 @pytest.mark.asyncio
-async def test_secondary_source_osc_stores_inactive_language_and_publishes_effective_state() -> None:
+async def test_secondary_source_osc_stores_inactive_language_and_publishes_effective_state() -> (
+    None
+):
     current = AppSettingsVNext()
 
     async def apply_settings(value: AppSettingsVNext) -> None:
