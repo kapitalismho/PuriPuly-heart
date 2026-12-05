@@ -328,6 +328,7 @@ class HttpxManagedGemmaTransport:
             raise LLMResponseError(
                 "managed Gemma template response did not contain a prompt", provider="managed_gemma"
             )
+        del template_response, template_payload
         body: dict[str, object] = {
             "prompt": prompt,
             "stream": False,
