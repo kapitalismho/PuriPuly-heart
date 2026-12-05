@@ -923,6 +923,19 @@ impl PhotoCompositor {
         self.presented_texture = Some(texture.pointer() as usize);
     }
 
+    pub(super) fn release_settled_spare(&mut self, expected_blocks: usize) {
+        if self.spare_target.is_some()
+            && self.pending.is_none()
+            && !self.dirty
+            && self.fade_until.is_none()
+            && self.completed.as_ref().is_some_and(|frame| frame.block_count == expected_blocks)
+            && self.texture.as_ref().is_some_and(|texture| self.presented_texture == Some(texture.as_raw() as usize))
+        {
+            self.spare_target = None;
+            unsafe { self.d3d.Flush() };
+        }
+    }
+
     pub fn completed_texture(&self) -> Option<PhotoTexture> {
         if self.pending.is_some() || self.completed.is_none() {
             return None;
