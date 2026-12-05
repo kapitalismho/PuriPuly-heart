@@ -1,29 +1,26 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import contextlib
 import logging
 import os
 import sys
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
-from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
-from puripuly_heart.core.messages import ErrorDiagnostics
-from puripuly_heart.runtime_layout import current_runtime_layout
-
 if TYPE_CHECKING:
     from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+    from puripuly_heart.core.messages import ErrorDiagnostics
     from puripuly_heart.core.runtime_logging import RuntimeLoggingSinks
 
 logger = logging.getLogger(__name__)
 
 
 def _launcher_failure(operation: str, error: BaseException) -> ErrorDiagnostics:
+    from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
+
     diagnostics = exception_diagnostics(
         error,
         component="gui_launcher",
@@ -40,6 +37,10 @@ def _launcher_failure(operation: str, error: BaseException) -> ErrorDiagnostics:
 
 
 def _launcher_cleanup_failure(error: Exception, primary: BaseException | None) -> None:
+    from dataclasses import replace
+
+    from puripuly_heart.core.messages import ErrorDiagnostics
+
     diagnostics = _launcher_failure("gui_cleanup", error)
     if primary is not None:
         original = getattr(primary, "failure_diagnostics", None)
@@ -275,6 +276,10 @@ def _run_gui_with_lease(
     debug_ui_preview: bool,
     runtime_logging_sinks: RuntimeLoggingSinks,
 ) -> int:
+    import asyncio
+
+    from puripuly_heart.runtime_layout import current_runtime_layout
+
     ft, vrchat_osc_presence_adapter, compose_ui_application, main_gui, assets_dir = (
         _load_gui_runtime()
     )
@@ -359,8 +364,11 @@ def _run_desktop_overlay_preview() -> int:
 def _load_settings_or_default(
     path: Path,
 ) -> AppSettingsVNext:
+    from dataclasses import replace
+
     from puripuly_heart.config.settings_vnext.defaults import new_settings_for_first_run
     from puripuly_heart.config.settings_vnext.facade import load_vnext_settings
+    from puripuly_heart.core.messages import ErrorDiagnostics
 
     if path.exists():
         result = load_vnext_settings(path)
@@ -473,6 +481,8 @@ def main(argv: list[str] | None = None) -> int:
             return _run_desktop_overlay_preview()
 
         if args.command == "run-headless":
+            import asyncio
+
             from puripuly_heart.cli.host import run_headless
 
             try:
