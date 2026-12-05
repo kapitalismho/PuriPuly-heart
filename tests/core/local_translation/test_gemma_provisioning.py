@@ -65,6 +65,10 @@ class CoordinatedDownloader(FakeDownloader):
 
 
 class BurstDownloader(FakeDownloader):
+    def __init__(self, contents):
+        super().__init__(contents)
+        self.middle_observed = asyncio.Event()
+
     async def download(self, request, *, cancel_event, on_progress):
         self.requests.append(request)
         content = self.content_by_name[request.remote_path]
@@ -72,6 +76,8 @@ class BurstDownloader(FakeDownloader):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
         on_progress(HuggingFaceDownloadProgress(1, len(content)))
+        on_progress(HuggingFaceDownloadProgress(2, len(content)))
+        await asyncio.wait_for(self.middle_observed.wait(), timeout=5)
         on_progress(HuggingFaceDownloadProgress(len(content), len(content)))
         return path
 
@@ -579,11 +585,18 @@ async def test_all_submitted_progress_failures_are_observed(tmp_path, monkeypatc
     spec = assets.e4b_gemma_spec()
     asset = spec.assets[0]
     downloader = BurstDownloader(contents)
+    final_observed = asyncio.Event()
 
     async def fail_progress(update):
-        if update.downloaded_bytes:
-            await asyncio.sleep(0)
-            raise RuntimeError(f"progress-{update.downloaded_bytes}")
+        if update.filename is None:
+            return
+        if update.downloaded_bytes == 1:
+            await asyncio.wait_for(final_observed.wait(), timeout=5)
+        elif update.downloaded_bytes == 2:
+            asyncio.get_running_loop().call_soon(downloader.middle_observed.set)
+        else:
+            final_observed.set()
+        raise RuntimeError(f"progress-{update.downloaded_bytes}")
 
     with pytest.raises(BaseExceptionGroup) as caught:
         await provisioning.ensure_gemma_installed(
@@ -593,8 +606,9 @@ async def test_all_submitted_progress_failures_are_observed(tmp_path, monkeypatc
             spec=spec,
         )
 
-    assert sorted(str(error) for error in caught.value.exceptions) == [
+    assert [str(error) for error in caught.value.exceptions] == [
         "progress-1",
+        "progress-2",
         f"progress-{asset.size_bytes}",
     ]
 

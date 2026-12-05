@@ -290,6 +290,11 @@ async def _download_asset(
                 ),
                 loop,
             )
+            if progress_futures:
+                previous = progress_futures[-1]
+                if previous.done() and not previous.cancelled() and previous.exception() is None:
+                    progress_futures[-1] = future
+                    return
             progress_futures.append(future)
 
     async def drain_progress() -> tuple[BaseException, ...]:
