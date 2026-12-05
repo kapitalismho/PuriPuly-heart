@@ -245,8 +245,10 @@ async def execute(args, configs):
                 print(f"{cell} replay {variant}: {summary['counts']}", flush=True)
     finally:
         metadata["resources_before_close"] = sampler.snapshot()
-        await adapter.close()
-        metadata["resources"] = sampler.close()
+        try:
+            await adapter.close()
+        finally:
+            metadata["resources"] = sampler.close()
         metadata["utc_finished"] = datetime.datetime.now(datetime.UTC).isoformat()
         metadata["cleanup"] = (
             "Owned backend closed; worker shutdown requested and awaited; temporary WAV/worker launch directories cleaned by app API. No settings/secrets/discovery/translation/TTS/network inference initialized."
