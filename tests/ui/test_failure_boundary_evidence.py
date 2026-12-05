@@ -148,7 +148,9 @@ async def test_update_unavailable_retains_owned_evidence_without_notification(mo
 
     shown = []
     retained = await app._check_and_notify_update(
-        SimpleNamespace(show_dialog=shown.append), load_update_info=load
+        SimpleNamespace(show_dialog=shown.append),
+        load_update_info=load,
+        on_launch_snackbar_shown=shown.append,
     )
     assert retained is diagnostics
     assert shown == []
