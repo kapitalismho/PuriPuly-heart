@@ -29,6 +29,7 @@ from puripuly_heart.core.diagnostics import (
     exception_diagnostics,
 )
 from puripuly_heart.core.error_messages import stt_failure_report
+from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     ProviderRuntimeAttachment,
     ProviderRuntimeBuildRequest,
@@ -545,6 +546,7 @@ class SelfCaptureSessionOwner:
         "_transition_task",
         "_vad_dispatch",
         "_fault_tasks",
+        "_readiness_scope",
         "_retired_sources",
         "_retention_budget",
         "_generation",
@@ -607,6 +609,7 @@ class SelfCaptureSessionOwner:
         self._current_stream_capture_epoch: int | None = None
         self._transition_task: asyncio.Task[None] | None = None
         self._fault_tasks: set[asyncio.Task[None]] = set()
+        self._readiness_scope = LifecycleScope("self-capture-readiness")
         self._retired_sources: list[object] = []
         self._failure_reason: SelfCaptureFailureReason | None = None
         self._primary_failure: tuple[int, ErrorDiagnostics] | None = None
@@ -1168,12 +1171,15 @@ class SelfCaptureSessionOwner:
             if not transition_task.done():
                 transition_task.cancel()
             await asyncio.gather(transition_task, return_exceptions=True)
-        async with self._activation_lock:
-            await self._teardown(
-                generation=generation,
-                target_state=SelfCaptureSessionState.STOPPED,
-                release_mode="abort",
-            )
+        try:
+            async with self._activation_lock:
+                await self._teardown(
+                    generation=generation,
+                    target_state=SelfCaptureSessionState.STOPPED,
+                    release_mode="abort",
+                )
+        finally:
+            await self._readiness_scope.close()
         fault_tasks = tuple(self._fault_tasks)
         for task in fault_tasks:
             if not task.done():
@@ -1248,6 +1254,13 @@ class SelfCaptureSessionOwner:
                     return
             await self._start_generation(generation, config)
 
+    async def _configuration_error(self) -> Exception | None:
+        try:
+            await self._provider.validate_configuration()
+        except Exception as exc:
+            return exc
+        return None
+
     async def _start_generation(
         self,
         generation: int,
@@ -1291,9 +1304,11 @@ class SelfCaptureSessionOwner:
         attachment_token = self._provider_attachment_token
         provider_was_ready = self._attached_provider_matches(config)
         if provider_was_ready:
-            try:
-                await self._provider.validate_configuration()
-            except Exception as exc:
+            check = start_lifecycle_task(
+                self._readiness_scope, self._configuration_error(), name=str(generation)
+            )
+            exc = await asyncio.shield(check)
+            if exc is not None:
                 await self._fail_start(
                     generation,
                     config,

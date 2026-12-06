@@ -202,21 +202,24 @@ class RollingMemberBinding:
     name: STTProviderName
     build: Callable[[str], STTBackend]
     backend: STTBackend | None = None
-    configured: bool = False
+    _key: str = field(init=False, default="", repr=False)
     _retired_backends: list[STTBackend] = field(init=False, default_factory=list, repr=False)
     _backend_used: bool = field(init=False, default=False, repr=False)
 
-    def apply_key(self, api_key: str) -> None:
+    def apply_key(self, api_key: str) -> bool:
         key = (api_key or "").strip()
+        if key == self._key:
+            return False
         backend = self.build(key) if key else None
         if self.backend is not None and self._backend_used:
             self._retired_backends.append(self.backend)
-        self.configured = bool(key)
+        self._key = key
         self.backend = backend
         self._backend_used = False
+        return True
 
     def is_configured(self) -> bool:
-        return self.configured
+        return self.backend is not None
 
     def build_backend(self) -> STTBackend:
         if self.backend is None:
@@ -251,7 +254,7 @@ class RollingProviderDefinition:
     is_configured: Callable[[], bool]
     session_deadline_s: float | None = None
     classify_error: Callable[[BaseException], str] | None = None
-    rebind: Callable[[str], None] | None = None
+    rebind: Callable[[str], bool] | None = None
     prepare_backend: Callable[[], Awaitable[None]] | None = None
     close_backend: Callable[[], Awaitable[None]] | None = None
 
@@ -354,9 +357,8 @@ class RollingSTTBackend(STTBackend):
             definition = self._definition(name)
         except KeyError:
             return False
-        if definition.rebind is None:
+        if definition.rebind is None or not definition.rebind(api_key):
             return False
-        definition.rebind(api_key)
         self.providers = tuple(
             replace(member) if member is definition else member for member in self.providers
         )
@@ -399,6 +401,13 @@ class RollingSTTBackend(STTBackend):
             raise failures[0]
         if failures:
             raise ExceptionGroup("Rolling member cleanup incomplete", failures)
+
+    async def validate_configuration(self) -> None:
+        if not any(definition.is_configured() for definition in self.providers):
+            raise RuntimeError(
+                "No rolling ASR provider is configured; configure an ElevenLabs, Gemini, "
+                "or Deepgram API key"
+            )
 
     async def open_probe_session(
         self, *, projection: STTSessionProjection
@@ -468,22 +477,18 @@ class RollingSTTBackend(STTBackend):
         if last_error is not None:
             last_error.failure_diagnostics = self._aggregate_failure()
             raise last_error
-        if any(definition.is_configured() for definition in self.providers):
-            emit_basic_log(
-                logger,
-                "[Recognition] All configured speech recognition services are unavailable.",
-                level=logging.WARNING,
-            )
-            failure = RuntimeError(
-                "All rolling ASR providers are excluded (quota/auth); "
-                "see statuses() for per-provider state"
-            )
-            failure.failure_diagnostics = self._aggregate_failure()
-            raise failure
-        raise RuntimeError(
-            "No rolling ASR provider is configured; configure an ElevenLabs, Gemini, "
-            "or Deepgram API key"
+        await self.validate_configuration()
+        emit_basic_log(
+            logger,
+            "[Recognition] All configured speech recognition services are unavailable.",
+            level=logging.WARNING,
         )
+        failure = RuntimeError(
+            "All rolling ASR providers are excluded (quota/auth); "
+            "see statuses() for per-provider state"
+        )
+        failure.failure_diagnostics = self._aggregate_failure()
+        raise failure
 
     def _aggregate_failure(self) -> ErrorDiagnostics:
         diagnostics = recognition_failure_diagnostics(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Literal
@@ -19,6 +20,7 @@ from puripuly_heart.core.audio.ownership import (
     OwnedVadEvent,
 )
 from puripuly_heart.core.audio.source import AudioSourceOpenFailure
+from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
 from puripuly_heart.core.self_capture import (
     SelfCaptureAdmission,
@@ -2048,6 +2050,48 @@ async def test_prepared_provider_rejects_missing_configuration_then_recovers_wit
         assert recovered.effective_active
         assert provider.replace_calls == [(("provider-one", False), False)]
     finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("late_error", [False, True])
+async def test_off_supersedes_owned_readiness_while_shutdown_drains_it(late_error):
+    entered = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def read():
+        loop.call_soon_threadsafe(entered.set)
+        release.wait()
+        if late_error:
+            raise ValueError("superseded credential unavailable")
+
+    class Provider(RecordingProvider):
+        async def validate_configuration(self):
+            await run_owned_thread_call(read)
+
+    owner, _, provider, sources, _, _ = build_owner(provider=Provider())
+    selected = config()
+    await owner.prepare_provider(selected)
+    enabling = asyncio.create_task(owner.apply_intent(selected, enabled=True))
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        stopped = await asyncio.wait_for(owner.apply_intent(selected, enabled=False), 1)
+        assert not stopped.desired_active and not stopped.effective_active
+        assert not (await asyncio.wait_for(enabling, 1)).effective_active
+        assert not sources and provider.start_calls == 0
+        assert (await owner.apply_intent(selected, enabled=True)).effective_active
+        assert len(sources) == provider.start_calls == 1
+        closing = asyncio.create_task(owner.close())
+        await wait_until(lambda: sources[0].close_calls == 1)
+        assert not closing.done()
+        release.set()
+        await asyncio.wait_for(closing, 1)
+        assert len(sources) == provider.start_calls == 1
+        assert sources[0].close_calls == 1
+    finally:
+        release.set()
+        await enabling
         await owner.close()
 
 

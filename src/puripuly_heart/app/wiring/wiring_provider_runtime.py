@@ -64,7 +64,6 @@ from .wiring_stt_factory import (
     build_self_stt_provider_signature_from_vnext,
     build_self_stt_runtime_signature_from_vnext,
     effective_self_stt_source_mode,
-    rebind_rolling_stt_provider,
 )
 from .wiring_translation_backend import create_translation_backend
 from .wiring_translation_runtime_configuration import (
@@ -339,11 +338,9 @@ class ProviderRuntimeEffects:
         if not callable(current_provider):
             return
         for channel in ("self", "peer"):
-            rebind_rolling_stt_provider(
-                current_provider(channel),
-                secret_key=secret_key,
-                api_key=api_key,
-            )
+            rebind = getattr(current_provider(channel), "rebind_rolling_secret", None)
+            if rebind is not None:
+                rebind(secret_key, api_key)
 
     async def refresh_peer(self, settings: AppSettingsVNext) -> None:
         await self.refresh_peer_runtime(settings)

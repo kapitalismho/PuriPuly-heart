@@ -91,7 +91,11 @@ from puripuly_heart.core.stt.custom_vocab import (
     CustomVocabularyRuntimeConfig,
     get_effective_custom_terms,
 )
-from puripuly_heart.core.stt.rolling import RollingMemberBinding, RollingProviderDefinition
+from puripuly_heart.core.stt.rolling import (
+    RollingMemberBinding,
+    RollingProviderDefinition,
+    RollingSTTBackend,
+)
 from puripuly_heart.core.translation_policy import FIXED_TRANSLATION_POLICY
 
 from .wiring_llm_factory import _qwen_api_key_for_resolved_credential
@@ -989,28 +993,11 @@ def _prepared_rolling_definition(
     )
 
 
-def rebind_rolling_stt_provider(
-    provider: object,
-    *,
-    secret_key: str,
-    api_key: str,
-) -> bool:
-    from puripuly_heart.core.stt.rolling import RollingSTTBackend
-
-    member = next(
-        (
-            STTProviderName(name)
-            for name, (key, _env) in _ROLLING_MEMBER_SECRET_KEYS.items()
-            if key == secret_key
-        ),
-        None,
-    )
-    if member is None:
-        return False
-    backend = getattr(provider, "backend", None)
-    if not isinstance(backend, RollingSTTBackend):
-        return False
-    return backend.rebind_member(member, api_key)
+def rebind_rolling_stt_secret(backend: RollingSTTBackend, secret_key: str, api_key: str) -> bool:
+    for name, (key, env_var) in _ROLLING_MEMBER_SECRET_KEYS.items():
+        if key == secret_key:
+            return backend.rebind_member(STTProviderName(name), api_key or os.getenv(env_var, ""))
+    return False
 
 
 def _create_rolling_stt_backend(
@@ -1019,7 +1006,6 @@ def _create_rolling_stt_backend(
     secrets: SecretStore,
 ) -> STTBackend:
     from puripuly_heart.core.language import get_deepgram_language
-    from puripuly_heart.core.stt.rolling import RollingSTTBackend
     from puripuly_heart.providers.stt.elevenlabs_scribe import scribe_language_code
     from puripuly_heart.providers.stt.gemini_transcribe import gemini_transcribe_language_codes
 

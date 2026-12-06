@@ -49,6 +49,7 @@ from puripuly_heart.core.stt.backend import (
 )
 from puripuly_heart.core.stt.custom import validate_peer_custom_stt_configuration
 from puripuly_heart.core.stt.notifications import FinalTranscriptSuppressedNotification
+from puripuly_heart.core.stt.rolling import RollingSTTBackend
 from puripuly_heart.core.stt.scoped_engine import (
     ScopedRecognitionEngine,
     STTRecognitionWatchdogs,
@@ -66,6 +67,7 @@ from puripuly_heart.providers.stt.soniox import SONIOX_MAX_SESSION_AGE_S
 from .wiring_stt_factory import (
     create_stt_backend_from_resolved_config,
     prepare_local_stt_backend_dependencies,
+    rebind_rolling_stt_secret,
 )
 
 FinalTranscriptSuppressedSink = Callable[[FinalTranscriptSuppressedNotification], object]
@@ -289,7 +291,12 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
             backend_prepare=backend.prepare if isinstance(backend, LocalGpuSTTBackend) else None,
             validate_configuration=(
                 backend.validate_configuration
-                if isinstance(backend, DeepgramRealtimeSTTBackend)
+                if isinstance(backend, DeepgramRealtimeSTTBackend | RollingSTTBackend)
+                else None
+            ),
+            rebind_rolling_secret=(
+                partial(rebind_rolling_stt_secret, backend)
+                if isinstance(backend, RollingSTTBackend)
                 else None
             ),
             event_drain_timeout_s=config.drain_timeout_s,

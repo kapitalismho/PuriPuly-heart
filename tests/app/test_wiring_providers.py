@@ -2324,8 +2324,10 @@ def test_rolling_backend_skips_prepare_for_members_without_keys() -> None:
     assert secrets.gets == gets_after_prepare
 
 
-def test_rolling_backend_rebinds_only_the_changed_member() -> None:
-    from puripuly_heart.app.wiring.wiring_stt_factory import rebind_rolling_stt_provider
+async def test_rolling_backend_rebinds_only_the_changed_member(monkeypatch) -> None:
+    from puripuly_heart.app.wiring import wiring_local_asr_provider_runtime as wiring
+    from puripuly_heart.core.clock import FakeClock
+    from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
     from puripuly_heart.core.stt.rolling import RollingSTTBackend
     from puripuly_heart.providers.stt.gemini_transcribe import GeminiTranscribeSTTBackend
 
@@ -2339,16 +2341,24 @@ def test_rolling_backend_rebinds_only_the_changed_member() -> None:
 
     backend = create_stt_backend(settings, secrets=secrets)
     assert isinstance(backend, RollingSTTBackend)
+    monkeypatch.setattr(
+        wiring, "create_stt_backend_from_resolved_config", lambda *args, **kwargs: backend
+    )
+    engine = await wiring.SharedSTTProviderFactory(secrets, FakeClock(), 300, None).create(
+        ProviderRuntimeBuildRequest(
+            config=resolve_self_stt_runtime_config_from_vnext(settings),
+            recognition_projection="scoped",
+            provider_signature=("rolling_free",),
+            runtime_signature=("self",),
+        ),
+        gpu_runtime=object(),
+    )
     gets_after_prepare = list(secrets.gets)
     by_name = {definition.name.value: definition for definition in backend.providers}
     gemini_backend = by_name["gemini_transcribe"].build_backend()
     deepgram_backend = by_name["deepgram"].build_backend()
 
-    assert rebind_rolling_stt_provider(
-        SimpleNamespace(backend=backend),
-        secret_key="gemini_api_key",
-        api_key="gemini-rotated",
-    )
+    assert engine.rebind_rolling_secret("gemini_api_key", "gemini-rotated")
     rebound_gemini = by_name["gemini_transcribe"].build_backend()
     assert isinstance(rebound_gemini, GeminiTranscribeSTTBackend)
     assert rebound_gemini.api_key == "gemini-rotated"
@@ -2357,15 +2367,17 @@ def test_rolling_backend_rebinds_only_the_changed_member() -> None:
     assert deepgram_backend.api_key == "deepgram-key"
     assert secrets.gets == gets_after_prepare
     assert backend.rebind_member(STTProviderName.ELEVENLABS_SCRIBE, "scribe-key") is False
-    assert rebind_rolling_stt_provider(
-        SimpleNamespace(backend=backend),
-        secret_key="gemini_api_key",
-        api_key="",
-    )
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-env")
+    assert engine.rebind_rolling_secret("gemini_api_key", "")
+    assert by_name["gemini_transcribe"].build_backend().api_key == "gemini-env"
+    assert not engine.rebind_rolling_secret("gemini_api_key", "gemini-env")
+    monkeypatch.delenv("GEMINI_API_KEY")
+    assert engine.rebind_rolling_secret("gemini_api_key", "")
     assert by_name["gemini_transcribe"].is_configured() is False
     with pytest.raises(RuntimeError, match="was not prepared"):
         by_name["gemini_transcribe"].build_backend()
     assert by_name["deepgram"].build_backend() is deepgram_backend
+    await engine.close_backend_and_wait()
 
 
 def test_create_stt_backend_soniox_passes_effective_custom_terms() -> None:

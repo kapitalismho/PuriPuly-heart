@@ -261,7 +261,12 @@ async def test_old_credential_failure_cannot_exclude_rebound_member():
     name = STTProviderName.ELEVENLABS_SCRIBE
     definition, backend = _definition(name, inner)
     replacement = _ScriptedSession()
-    definition = replace(definition, rebind=lambda _: setattr(backend, "_session", replacement))
+
+    def rebind(_key):
+        backend._session = replacement
+        return True
+
+    definition = replace(definition, rebind=rebind)
     rolling = _make(definition)
     session = await rolling.open_session(
         projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch-1")
@@ -342,6 +347,7 @@ async def test_rebind_couples_opened_credential_to_its_exclusion_authority(inter
             with pytest.raises(RuntimeError, match="401 new"):
                 await asyncio.wait_for(opening, 1)
         assert rolling.status(member).state is RollingProviderState.AUTH_FAILED
+        assert not rolling.rebind_member(member, "new")
         with pytest.raises(RuntimeError, match="All rolling ASR providers are excluded"):
             await rolling.open_session()
         assert (
@@ -439,10 +445,11 @@ async def test_rebind_member_clears_only_that_member_exclusion() -> None:
         assert scribe_backend is not None
         return scribe_backend
 
-    def scribe_rebind(api_key: str) -> None:
+    def scribe_rebind(api_key: str) -> bool:
         nonlocal scribe_backend, scribe_configured
         scribe_configured = bool((api_key or "").strip())
         scribe_backend = scribe_ready if scribe_configured else None
+        return True
 
     gemini_session = _ScriptedSession(error=RuntimeError("quota_exceeded"))
     gemini, gemini_backend = _definition(
