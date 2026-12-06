@@ -202,10 +202,13 @@ class AgentChatOwner:
     def archive_support_report(self, text: str) -> None:
         if not isinstance(text, str) or not text.strip():
             return
+        self._record_support_report(text)
+        self._publish(self._phase)
+
+    def _record_support_report(self, text: str) -> None:
         self._conversation.display("notice", text, grouped=False)
         self._conversation.record({"type": "support_report", "role": "system", "content": text})
         self._quiet_notices.append((len(self._messages), {"role": "user", "content": text}))
-        self._publish(self._phase)
 
     def _propose_report(self, summary: str, generation: int) -> dict:
         if not summary.strip():
@@ -294,14 +297,6 @@ class AgentChatOwner:
             )
             if not isinstance(receipt, dict) or receipt.get("ticket") != report.ticket:
                 raise AgentTransportError("invalid_support_receipt")
-            report.status = "sent"
-            report.bundle = None
-            report.diagnostics = None
-            self.archive_support_report(f"[app notice] support_report sent ticket={ticket}")
-            self._conversation.display(
-                "assistant", self._localize("agent_chat.report.sent").replace("{ticket}", ticket)
-            )
-            return {"status": "sent", "ticket": report.ticket}
         except asyncio.CancelledError:
             report.status = "failed"
             raise
@@ -314,9 +309,26 @@ class AgentChatOwner:
                     exc, code="support_report_failed", operation="support_report", stage=stage
                 ),
             }
+        else:
+            confirmation = self._report_confirmation(ticket)
+            self._record_support_report(f"[app notice] support_report sent ticket={ticket}")
+            self._conversation.display("assistant", confirmation)
+            report.bundle = None
+            report.diagnostics = None
+            report.status = "sent"
+            return {"status": "sent", "ticket": ticket}
         finally:
             self._report_tasks.pop(report.id, None)
             self._publish(self._phase)
+
+    def _report_confirmation(self, ticket: str) -> str:
+        try:
+            template = self._localize("agent_chat.report.sent")
+        except Exception, asyncio.CancelledError:
+            return ticket
+        if isinstance(template, str) and "{ticket}" in template:
+            return template.replace("{ticket}", ticket)
+        return ticket
 
     def _failure_evidence(
         self, exception: Exception, *, code: str, operation: str, stage: str
@@ -830,9 +842,10 @@ class AgentChatOwner:
         if phase != "working":
             self._active_tool = None
         for callback in tuple(self._observers):
+            snapshot = self.snapshot
             try:
-                callback(self.snapshot)
-            except Exception:
+                callback(snapshot)
+            except Exception, asyncio.CancelledError:
                 self._observers.discard(callback)
 
     async def start(self) -> None:
