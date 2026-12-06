@@ -65,7 +65,7 @@ from puripuly_heart.domain.models import Transcript, Translation
 from tests.app.test_overlay_process_manager import FakeOverlayManagedProcess
 
 
-def isolated_settings(path, *, osc=None):
+def isolated_settings(path, *, osc=None, stt=None):
     settings = AppSettingsVNext()
     settings = replace(
         settings,
@@ -73,6 +73,7 @@ def isolated_settings(path, *, osc=None):
             settings.intent,
             secrets=SecretsIntent(backend="encrypted_file", encrypted_file_path="secrets.json"),
             osc=osc if osc is not None else replace(settings.intent.osc, connection_mode="off"),
+            stt=stt if stt is not None else settings.intent.stt,
             telemetry=replace(settings.intent.telemetry, enabled=False),
         ),
     )
@@ -2754,6 +2755,84 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
         persisted = json.loads(path.read_text(encoding="utf-8"))["intent"]
         assert persisted["stt"]["provider"] == "local_cpu_auto"
         assert persisted["peer_stt"]["provider"] == "local_fun_asr_mlt_nano"
+    finally:
+        await app.stop()
+
+
+@pytest.mark.parametrize("recovery", [None, "failed", "incomplete"])
+async def test_gpu_only_apply_preserves_saved_preference_through_runtime_outcome(
+    tmp_path, monkeypatch, memory_osc_transports, recovery
+):
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    stt = AppSettingsVNext().intent.stt
+    isolated_settings(
+        path,
+        stt=replace(
+            stt,
+            provider=stt.provider if recovery is None else "local_qwen_gpu",
+            gpu_device_id="previous-device",
+        ),
+    )
+    app = compose_headless_application(path)
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("gpu-preference")
+        current = await control.query("settings.current", {})
+        original_bytes = path.read_bytes()
+        rejected = await control.submit(
+            "settings.apply",
+            {"changes": {"stt.gpu_device_id": "unknown-device"}},
+            request_id="invalid-gpu",
+        )
+        receipt = await control.wait(rejected["operation_id"], timeout=5)
+        assert receipt["status"] == "rejected" and receipt["terminal"]
+        assert receipt["error"]["code"] == "invalid_arguments"
+        assert await control.query("settings.current", {}) == current
+        assert path.read_bytes() == original_bytes
+
+        attempts = []
+        if recovery is not None:
+            capture = control.pipeline.self_capture
+            monkeypatch.setattr(capture, "_desired_active", True)
+            runtime = control.pipeline.local_asr_runtime
+
+            async def recover(request, *, quiesce):
+                attempts.append(
+                    (request.device_id, tuple(c.request.channel for c in request.channels))
+                )
+                if recovery == "failed":
+                    capture.invalidate_intent()
+                    raise RuntimeError("controlled GPU activation failure")
+                return runtime.snapshot
+
+            monkeypatch.setattr(runtime, "recover_gpu", recover)
+
+        submitted = await control.submit(
+            "settings.apply",
+            {"changes": {"stt.gpu_device_id": "auto"}},
+            request_id="auto-gpu",
+            expected_revision=current["revision"],
+        )
+        receipt = await control.wait(submitted["operation_id"], timeout=5)
+        expected = "applied" if recovery is None else "degraded"
+        assert receipt["terminal"] and receipt["status"] == expected
+        assert receipt["transaction"]["status"] == f"settings_commit_success_runtime_{expected}"
+        assert attempts == ([] if recovery is None else [("auto", ("self",))])
+        updated = await control.query("settings.current", {})
+        assert updated["revision"] == receipt["revision"] == current["revision"] + 1
+        expected_intent = deepcopy(current["settings"]["intent"])
+        expected_intent["stt"]["gpu_device_id"] = "auto"
+        assert updated["settings"]["intent"] == expected_intent
+        assert app._input_runtime.self_capture.settings_provider().config.gpu_device_id == "auto"
+        assert (
+            json.loads(path.read_text(encoding="utf-8"))["intent"]["stt"]["gpu_device_id"] == "auto"
+        )
+        channels = (await control.query("capture.channels", {}))["channels"]
+        assert channels["self"]["desired_active"] is (recovery == "incomplete")
+        assert not channels["self"]["effective_active"]
+        assert not channels["peer"]["desired_active"]
     finally:
         await app.stop()
 

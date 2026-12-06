@@ -346,6 +346,26 @@ async def test_transient_local_asr_failure_preserves_requested_change_after_comp
     assert settings.peer_translation_enabled()
 
 
+async def test_local_asr_compensation_reverts_language_but_keeps_gpu_preference(tmp_path):
+    app, settings = persistent_application(tmp_path, FakeRuntimeEffects([]))
+    base = settings.require_committed()
+    changed = replace(
+        base,
+        intent=replace(
+            base.intent,
+            languages=replace(base.intent.languages, source_language="ja"),
+            stt=replace(base.intent.stt, gpu_device_id="selected-device"),
+        ),
+    )
+    committed = settings.commit_delta(base, changed)
+    await app._settings.application.compensate_failed_local_asr_settings_apply(
+        base_settings=base, committed_settings=committed
+    )
+    for snapshot in (settings.require_committed(), load_vnext_settings(settings.path).settings):
+        assert snapshot.intent.languages == base.intent.languages
+        assert snapshot.intent.stt.gpu_device_id == "selected-device"
+
+
 async def test_failed_compensation_keeps_saved_intent_for_runtime_retry(tmp_path, monkeypatch):
     from puripuly_heart.app.ports.settings_view import (
         AudioSettingsIntent,

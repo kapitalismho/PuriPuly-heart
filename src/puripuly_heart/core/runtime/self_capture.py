@@ -1290,7 +1290,21 @@ class SelfCaptureSessionOwner:
 
         attachment_token = self._provider_attachment_token
         provider_was_ready = self._attached_provider_matches(config)
-        if not provider_was_ready:
+        if provider_was_ready:
+            try:
+                await self._provider.validate_configuration()
+            except Exception as exc:
+                await self._fail_start(
+                    generation,
+                    config,
+                    SelfCaptureFailureReason.PROVIDER_FAILED,
+                    exc,
+                    failure_stage="readiness",
+                )
+                return
+            if self._is_stale(generation):
+                return
+        else:
             attachment_token = object()
             self._provider_status = SelfCaptureProviderStatus.PENDING
             self._notify_state_changed()

@@ -91,6 +91,9 @@ class _RecordingProvider:
         _ = config
         return self.ready
 
+    async def validate_configuration(self) -> None:
+        assert self.ready
+
     async def replace(
         self,
         request: object,

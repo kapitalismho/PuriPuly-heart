@@ -122,7 +122,10 @@ from puripuly_heart.app.services.photo_application import PhotoApplicationOwner
 from puripuly_heart.app.services.provider.provider_credential_verification import (
     ProviderCredentialVerificationInteractionOwner,
 )
-from puripuly_heart.app.services.provider.provider_runtime_apply import ProviderRuntimeApplyPlan
+from puripuly_heart.app.services.provider.provider_runtime_apply import (
+    ProviderRuntimeApplyPlan,
+    ProviderRuntimeConvergenceError,
+)
 from puripuly_heart.app.services.provider.provider_settings import (
     ProviderApplicationOwner,
     ProviderSettingsOwner,
@@ -405,6 +408,7 @@ def _copy_provider_prompt_apply_fields(
             stt=replace(
                 target.intent.stt,
                 provider=source.intent.stt.provider,
+                gpu_device_id=source.intent.stt.gpu_device_id,
                 cloud_free_tier_providers=list(source.intent.stt.cloud_free_tier_providers),
                 custom=copy.deepcopy(source.intent.stt.custom),
                 elevenlabs_scribe=replace(
@@ -1829,7 +1833,7 @@ def compose_application_runtime(
         )
 
     async def recover_gpu(value, plan: ProviderRuntimeApplyPlan) -> None:
-        await require_gpu_recovery().recover(
+        result = await require_gpu_recovery().recover(
             lambda: gpu_recovery_request(
                 settings.project(value, authoritative=True),
                 reason="settings_restart",
@@ -1837,6 +1841,8 @@ def compose_application_runtime(
                 peer_enabled=settings.peer_translation_enabled(),
             )
         )
+        if result.status != "applied":
+            raise ProviderRuntimeConvergenceError(f"GPU settings restart {result.status}")
 
     chatgpt_session = ChatGptSession(secret_store=create_settings_secret_store)
     chatgpt_account = ChatGptAccountOwner(

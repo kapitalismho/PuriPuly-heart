@@ -4,6 +4,7 @@ import logging
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from puripuly_heart.app.adapters.asr_worker_process import DefaultASRWorkerProcessFactory
@@ -1212,9 +1213,12 @@ def create_stt_backend_from_resolved_config(
         from puripuly_heart.core.language import get_deepgram_language
         from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
 
-        api_key = _deepgram_api_key_for_resolved_credential(config.credential, secrets=secrets)
+        resolve_key = partial(
+            _deepgram_api_key_for_resolved_credential, config.credential, secrets=secrets
+        )
+        resolve_key()
         return DeepgramRealtimeSTTBackend(
-            api_key=api_key,
+            api_key=resolve_key,
             model=config.model or "nova-3",
             language=get_deepgram_language(config.source_language),
             sample_rate_hz=config.sample_rate_hz,

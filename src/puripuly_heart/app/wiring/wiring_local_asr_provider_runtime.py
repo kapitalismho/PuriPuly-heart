@@ -55,6 +55,7 @@ from puripuly_heart.core.stt.scoped_engine import (
     STTRetentionProfile,
 )
 from puripuly_heart.core.stt.scoped_normalizer import STTNormalizationDiagnostic
+from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
 from puripuly_heart.providers.stt.gemini_transcribe import (
     GEMINI_TRANSCRIBE_MAX_SESSION_AGE_S,
 )
@@ -286,6 +287,11 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
             ),
             backend_close=close_backend,
             backend_prepare=backend.prepare if isinstance(backend, LocalGpuSTTBackend) else None,
+            validate_configuration=(
+                backend.validate_configuration
+                if isinstance(backend, DeepgramRealtimeSTTBackend)
+                else None
+            ),
             event_drain_timeout_s=config.drain_timeout_s,
             terminal_failure_sink=on_terminal_failure,
             diagnostic_sink=(

@@ -90,6 +90,9 @@ class RecordingProvider:
         _ = config
         return self.ready
 
+    async def validate_configuration(self) -> None:
+        assert self.ready
+
     async def replace(
         self,
         request: object,
@@ -2018,6 +2021,34 @@ async def test_prepare_provider_reuses_ready_provider_with_same_identity() -> No
 
     assert provider.replace_calls == [(("provider-one", False), False)]
     await owner.close()
+
+
+@pytest.mark.asyncio
+async def test_prepared_provider_rejects_missing_configuration_then_recovers_without_detach():
+    class Provider(RecordingProvider):
+        configured = True
+
+        async def validate_configuration(self):
+            if not self.configured:
+                raise ValueError("missing credential")
+
+    provider = Provider()
+    owner, _, _, sources, _, _ = build_owner(provider=provider)
+    selected = config()
+    try:
+        await owner.prepare_provider(selected)
+        provider.configured = False
+        failed = await owner.apply_intent(selected, enabled=True)
+        assert failed.failure_reason is SelfCaptureFailureReason.PROVIDER_FAILED
+        assert not failed.desired_active and not failed.effective_active
+        assert not sources and not provider.release_calls
+
+        provider.configured = True
+        recovered = await owner.apply_intent(selected, enabled=True)
+        assert recovered.effective_active
+        assert provider.replace_calls == [(("provider-one", False), False)]
+    finally:
+        await owner.close()
 
 
 @pytest.mark.asyncio

@@ -1072,7 +1072,11 @@ def test_create_llm_provider_requires_secret(monkeypatch: pytest.MonkeyPatch) ->
         create_llm_provider(settings, secrets=secrets)
 
 
-def test_create_stt_backend_from_resolved_deepgram_uses_dto_values_and_secret() -> None:
+async def test_create_stt_backend_from_resolved_deepgram_uses_dto_values_and_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from puripuly_heart.providers.stt.deepgram import _DeepgramSDKSession
+
     resolved = _resolved_stt_config(
         provider="deepgram",
         source_language="ko-KR",
@@ -1086,7 +1090,26 @@ def test_create_stt_backend_from_resolved_deepgram_uses_dto_values_and_secret() 
     backend = wiring_module.create_stt_backend_from_resolved_config(resolved, secrets=secrets)
 
     assert isinstance(backend, DeepgramRealtimeSTTBackend)
-    assert backend.api_key == "dto-deepgram-key"
+
+    connected = []
+
+    async def start(session):
+        connected.append(session)
+
+    monkeypatch.setattr(_DeepgramSDKSession, "start", start)
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "fallback")
+    first = await backend.open_session()
+    secrets.set("deepgram_api_key", "replacement")
+    second = await backend.open_session()
+    assert first.api_key == "dto-deepgram-key" and second.api_key == "replacement"
+    secrets.delete("deepgram_api_key")
+    assert (await backend.open_session()).api_key == "fallback"
+    monkeypatch.delenv("DEEPGRAM_API_KEY")
+    with pytest.raises(ValueError, match="Missing secret"):
+        await backend.open_session()
+    assert len(connected) == 3
+    secrets.set("deepgram_api_key", "restored")
+    assert (await backend.open_session()).api_key == "restored"
     assert backend.model == "nova-3-general"
     assert backend.language == get_deepgram_language("ko-KR")
     assert backend.sample_rate_hz == 16000
@@ -1202,7 +1225,7 @@ def test_peer_qwen_gpu_auto_omits_hint_while_manual_uses_qwen_code(tmp_path: Pat
     assert manual_backend.language_hint == "ja"
 
 
-def test_create_peer_stt_backend_from_resolved_uses_peer_dto_without_raw_self_settings() -> None:
+async def test_peer_deepgram_backend_uses_resolved_peer_configuration() -> None:
     resolved = _resolved_stt_config(
         channel="peer",
         provider="deepgram",
@@ -1221,7 +1244,7 @@ def test_create_peer_stt_backend_from_resolved_uses_peer_dto_without_raw_self_se
     )
 
     assert isinstance(backend, DeepgramRealtimeSTTBackend)
-    assert backend.api_key == "peer-key"
+    assert await backend.resolve_api_key() == "peer-key"
     assert backend.model == "dto-peer-model"
     assert backend.language == get_deepgram_language("zh-CN")
     assert backend.stream_label == "peer"
@@ -1303,7 +1326,7 @@ def test_create_stt_backend_rejects_invalid_compatibility_provider() -> None:
         resolve_self_stt_runtime_config_from_vnext(settings)
 
 
-def test_create_peer_stt_backend_uses_dedicated_deepgram_configuration_without_hint_terms() -> None:
+async def test_peer_deepgram_uses_dedicated_configuration_without_hint_terms() -> None:
     settings = _vnext(
         stt_provider="soniox",
         peer_stt_provider="deepgram",
@@ -1317,7 +1340,7 @@ def test_create_peer_stt_backend_uses_dedicated_deepgram_configuration_without_h
     backend = create_peer_stt_backend(settings, secrets=secrets)
 
     assert isinstance(backend, DeepgramRealtimeSTTBackend)
-    assert backend.api_key == "peer-k"
+    assert await backend.resolve_api_key() == "peer-k"
     assert backend.model == "nova-3"
     assert backend.sample_rate_hz == 16000
     assert backend.language == get_deepgram_language(
