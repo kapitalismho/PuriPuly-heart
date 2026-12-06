@@ -1303,23 +1303,7 @@ class SelfCaptureSessionOwner:
 
         attachment_token = self._provider_attachment_token
         provider_was_ready = self._attached_provider_matches(config)
-        if provider_was_ready:
-            check = start_lifecycle_task(
-                self._readiness_scope, self._configuration_error(), name=str(generation)
-            )
-            exc = await asyncio.shield(check)
-            if exc is not None:
-                await self._fail_start(
-                    generation,
-                    config,
-                    SelfCaptureFailureReason.PROVIDER_FAILED,
-                    exc,
-                    failure_stage="readiness",
-                )
-                return
-            if self._is_stale(generation):
-                return
-        else:
+        if not provider_was_ready:
             attachment_token = object()
             self._provider_status = SelfCaptureProviderStatus.PENDING
             self._notify_state_changed()
@@ -1364,10 +1348,24 @@ class SelfCaptureSessionOwner:
                     mutation=result,
                 )
                 return
-        self._provider_status = SelfCaptureProviderStatus.READY
-        self._provider_signature = config.provider_signature
-        if not provider_was_ready:
+            self._provider_signature = config.provider_signature
             self._commit_provider_attachment(attachment_token)
+        check = start_lifecycle_task(
+            self._readiness_scope, self._configuration_error(), name=str(generation)
+        )
+        exc = await asyncio.shield(check)
+        if exc is not None:
+            await self._fail_start(
+                generation,
+                config,
+                SelfCaptureFailureReason.PROVIDER_FAILED,
+                exc,
+                failure_stage="readiness",
+            )
+            return
+        if self._is_stale(generation):
+            return
+        self._provider_status = SelfCaptureProviderStatus.READY
         self._emit(SelfCaptureDiagnosticEvent.PROVIDER_CHANGED, generation=generation)
 
         try:

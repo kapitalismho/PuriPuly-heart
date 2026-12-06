@@ -1088,9 +1088,91 @@ async def test_gpu_backend_resolves_default_path_without_blocking_or_starting_ca
         await asyncio.gather(task, return_exceptions=True)
 
 
+@pytest.mark.parametrize("replacement", ["second", ""])
+async def test_retained_rolling_handshake_uses_credential_committed_after_handoff(
+    monkeypatch, replacement
+):
+    from puripuly_heart.core.storage.secrets import InMemorySecretStore
+    from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
+    from puripuly_heart.providers.stt.elevenlabs_scribe import ElevenLabsScribeSTTBackend
+    from tests.core.runtime.test_local_asr_provider_runtime import FakeGpuRuntimeFactory
+
+    store = InMemorySecretStore()
+    store.set("elevenlabs_scribe_api_key", "higher")
+    store.set("deepgram_api_key", "first")
+    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
+    entered, release = asyncio.Event(), asyncio.Event()
+    attempts = []
+
+    async def higher(self, *, projection):
+        entered.set()
+        await release.wait()
+        raise RuntimeError("401")
+
+    async def lower(self, *, projection):
+        attempts.append(await self.resolve_api_key())
+        return _TerminalBatchSession()
+
+    monkeypatch.setattr(ElevenLabsScribeSTTBackend, "open_session", higher)
+    monkeypatch.setattr(DeepgramRealtimeSTTBackend, "open_session", lower)
+    factory = SharedSTTProviderFactory(store, FakeClock(), 300, None)
+    owner = LocalASRProviderRuntimeOwner(
+        provider_factory=factory,
+        gpu_runtime_factory=FakeGpuRuntimeFactory(),
+        provisioning=FakeProvisioningPort(),
+    )
+    rolling = ProviderRuntimeBuildRequest(
+        config=replace(
+            _resolved_config("self", "rolling_free"),
+            provider_options={"members": ("elevenlabs_scribe", "deepgram")},
+        ),
+        recognition_projection="scoped",
+        provider_signature=("rolling_free",),
+        runtime_signature=("rolling_free",),
+    )
+    direct = replace(
+        rolling,
+        config=_resolved_config("self", "deepgram"),
+        provider_signature=("deepgram",),
+        runtime_signature=("deepgram",),
+    )
+    await owner.start()
+    pending = None
+    try:
+        assert (await owner.replace_provider(rolling, start=True)).status == "applied"
+        original = owner.current_provider("self")
+        start, end = _retention_owned_events(original.probe_settings, content_samples=1600)
+        pending = asyncio.create_task(owner.handle_owned_vad_event("self", start))
+        await asyncio.wait_for(entered.wait(), 1)
+        assert (await owner.handoff_provider(direct, start=True)).status == "applied"
+        current = owner.current_provider("self")
+        assert current is not original
+        if replacement:
+            store.set("deepgram_api_key", replacement)
+        else:
+            store.delete("deepgram_api_key")
+        factory.rolling_credentials.rebind("deepgram_api_key", replacement)
+        release.set()
+        await asyncio.wait_for(pending, 1)
+        await owner.handle_owned_vad_event("self", end)
+        assert attempts == ([replacement] if replacement else [])
+
+        store.set("deepgram_api_key", "restored")
+        factory.rolling_credentials.rebind("deepgram_api_key", "restored")
+        start, end = _retention_owned_events(current.probe_settings, content_samples=1600)
+        await owner.handle_owned_vad_event("self", start)
+        await owner.handle_owned_vad_event("self", end)
+        assert attempts == ([replacement, "restored"] if replacement else ["restored"])
+    finally:
+        release.set()
+        if pending is not None:
+            await asyncio.gather(pending, return_exceptions=True)
+        await owner.close()
+
+
 async def test_rolling_startup_cleanup_debt_reaches_runtime_close_and_rebind_gate(monkeypatch):
     from puripuly_heart.app.wiring.wiring_stt_factory import _prepared_rolling_definition
-    from puripuly_heart.core.stt.rolling import RollingSTTBackend
+    from puripuly_heart.core.stt.rolling import RollingMemberCredential, RollingSTTBackend
     from puripuly_heart.providers.stt.elevenlabs_scribe import ElevenLabsScribeSTTBackend
 
     failed_connections = []
@@ -1134,14 +1216,15 @@ async def test_rolling_startup_cleanup_debt_reaches_runtime_close_and_rebind_gat
                 await session.close()
 
     available = AvailableBackend()
+    credential = RollingMemberCredential("synthetic-old-key")
     failed = _prepared_rolling_definition(
         name=STTProviderName.ELEVENLABS_SCRIBE,
-        api_key="synthetic-old-key",
+        credential=credential,
         build=lambda key: ElevenLabsScribeSTTBackend(api_key=key, websocket_factory=connect),
     )
     alternate = _prepared_rolling_definition(
         name=STTProviderName.DEEPGRAM,
-        api_key="synthetic-alternate-key",
+        credential=RollingMemberCredential("synthetic-alternate-key"),
         build=lambda key: available,
     )
     rolling = RollingSTTBackend(providers=(failed, alternate), channel="self")
@@ -1170,12 +1253,12 @@ async def test_rolling_startup_cleanup_debt_reaches_runtime_close_and_rebind_gat
             await session.close()
         assert len(failed_connections) == 1
         assert len(failed.build_backend()._starting_sessions) == 1
-        assert rolling.rebind_member(STTProviderName.ELEVENLABS_SCRIBE, "synthetic-rotated-key")
+        credential.update("synthetic-rotated-key")
         session = await rolling.open_session()
         assert session.provider_name is STTProviderName.DEEPGRAM
         await session.close()
         assert len(failed_connections) == 1
-        assert rolling.rebind_member(STTProviderName.ELEVENLABS_SCRIBE, "")
+        credential.update("")
         with pytest.raises(Exception):
             await provider.close_backend_and_wait()
         assert not failed_connections[0].closed

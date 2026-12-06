@@ -93,6 +93,7 @@ from puripuly_heart.core.stt.custom_vocab import (
 )
 from puripuly_heart.core.stt.rolling import (
     RollingMemberBinding,
+    RollingMemberCredential,
     RollingProviderDefinition,
     RollingSTTBackend,
 )
@@ -970,40 +971,50 @@ _ROLLING_MEMBER_SECRET_KEYS = {
 }
 
 
-def _rolling_member_api_key(member: str, secrets: SecretStore) -> str:
-    secret_key, env_var = _ROLLING_MEMBER_SECRET_KEYS[member]
-    return (secrets.get(secret_key) or os.environ.get(env_var, "") or "").strip()
+class RollingSTTCredentials:
+    def __init__(self) -> None:
+        self._members: dict[str, tuple[str, RollingMemberCredential]] = {}
+
+    def bind(self, member: STTProviderName, secrets: SecretStore) -> RollingMemberCredential:
+        secret_key, env_var = _ROLLING_MEMBER_SECRET_KEYS[member.value]
+        entry = self._members.get(secret_key)
+        if entry is None:
+            credential = RollingMemberCredential()
+            self._members[secret_key] = (env_var, credential)
+        else:
+            _, credential = entry
+        credential.update(secrets.get(secret_key) or os.getenv(env_var, ""))
+        return credential
+
+    def rebind(self, secret_key: str, value: str) -> None:
+        entry = self._members.get(secret_key)
+        if entry is not None:
+            env_var, credential = entry
+            credential.update(value or os.getenv(env_var, ""))
 
 
 def _prepared_rolling_definition(
     *,
     name: STTProviderName,
-    api_key: str,
+    credential: RollingMemberCredential,
     build: Callable[[str], STTBackend],
 ) -> RollingProviderDefinition:
-    binding = RollingMemberBinding(name=name, build=build)
-    binding.apply_key(api_key)
+    binding = RollingMemberBinding(name=name, build=build, credential=credential)
     return RollingProviderDefinition(
         name=name,
         build_backend=binding.build_backend,
         is_configured=binding.is_configured,
-        rebind=binding.apply_key,
+        refresh=binding.refresh,
         prepare_backend=binding.prepare_backend,
         close_backend=binding.close,
     )
-
-
-def rebind_rolling_stt_secret(backend: RollingSTTBackend, secret_key: str, api_key: str) -> bool:
-    for name, (key, env_var) in _ROLLING_MEMBER_SECRET_KEYS.items():
-        if key == secret_key:
-            return backend.rebind_member(STTProviderName(name), api_key or os.getenv(env_var, ""))
-    return False
 
 
 def _create_rolling_stt_backend(
     config: ResolvedSTTConfig,
     *,
     secrets: SecretStore,
+    credentials: RollingSTTCredentials,
 ) -> STTBackend:
     from puripuly_heart.core.language import get_deepgram_language
     from puripuly_heart.providers.stt.elevenlabs_scribe import scribe_language_code
@@ -1040,20 +1051,6 @@ def _create_rolling_stt_backend(
     include_deepgram = STTProviderName.DEEPGRAM.value in enabled_members and not auto_language
     if not include_gemini and not include_scribe and not include_deepgram:
         include_scribe = True
-
-    gemini_key = (
-        _rolling_member_api_key(STTProviderName.GEMINI_TRANSCRIBE.value, secrets)
-        if include_gemini
-        else ""
-    )
-    scribe_key = (
-        _rolling_member_api_key(STTProviderName.ELEVENLABS_SCRIBE.value, secrets)
-        if include_scribe
-        else ""
-    )
-    deepgram_key = (
-        _rolling_member_api_key(STTProviderName.DEEPGRAM.value, secrets) if include_deepgram else ""
-    )
 
     def build_gemini(api_key: str) -> STTBackend:
         from puripuly_heart.providers.stt.gemini_transcribe import GeminiTranscribeSTTBackend
@@ -1096,7 +1093,7 @@ def _create_rolling_stt_backend(
         definitions.append(
             _prepared_rolling_definition(
                 name=STTProviderName.ELEVENLABS_SCRIBE,
-                api_key=scribe_key,
+                credential=credentials.bind(STTProviderName.ELEVENLABS_SCRIBE, secrets),
                 build=build_scribe,
             )
         )
@@ -1104,7 +1101,7 @@ def _create_rolling_stt_backend(
         definitions.append(
             _prepared_rolling_definition(
                 name=STTProviderName.GEMINI_TRANSCRIBE,
-                api_key=gemini_key,
+                credential=credentials.bind(STTProviderName.GEMINI_TRANSCRIBE, secrets),
                 build=build_gemini,
             )
         )
@@ -1112,7 +1109,7 @@ def _create_rolling_stt_backend(
         definitions.append(
             _prepared_rolling_definition(
                 name=STTProviderName.DEEPGRAM,
-                api_key=deepgram_key,
+                credential=credentials.bind(STTProviderName.DEEPGRAM, secrets),
                 build=build_deepgram,
             )
         )
@@ -1142,6 +1139,7 @@ def create_stt_backend_from_resolved_config(
     basic_log_sink: Callable[[str, int], None] | None = None,
     asr_process_factory: ASRWorkerProcessFactoryPort | None = None,
     cpu_model_root: Path | None = None,
+    rolling_credentials: RollingSTTCredentials | None = None,
 ) -> STTBackend:
     stream_label = config.channel
     keyterms = _resolved_stt_keyterms(config)
@@ -1193,7 +1191,9 @@ def create_stt_backend_from_resolved_config(
         )
 
     if config.provider == STT_PROVIDER_ROLLING_FREE:
-        return _create_rolling_stt_backend(config, secrets=secrets)
+        return _create_rolling_stt_backend(
+            config, secrets=secrets, credentials=rolling_credentials or RollingSTTCredentials()
+        )
 
     if config.provider == STT_PROVIDER_DEEPGRAM:
         from puripuly_heart.core.language import get_deepgram_language

@@ -221,6 +221,7 @@ from puripuly_heart.app.wiring.wiring_runtime_pipeline import (
     RuntimePipelineHandle,
     RuntimePipelineLauncher,
 )
+from puripuly_heart.app.wiring.wiring_stt_factory import RollingSTTCredentials
 from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
     replace_translation_runtime_enabled,
 )
@@ -1653,6 +1654,8 @@ def compose_application_runtime(
             )
         return audio_diagnostics
 
+    rolling_credentials = RollingSTTCredentials()
+
     def build_local_asr_factory(
         secrets: object,
     ) -> LocalASRProviderRuntimeFactory:
@@ -1662,6 +1665,7 @@ def compose_application_runtime(
                 clock=clock,
                 reset_deadline_s=STT_RESET_DEADLINE_S,
                 gpu_model_path=None,
+                rolling_credentials=rolling_credentials,
                 on_final_transcript_suppressed=(
                     require_audio_diagnostics().on_final_transcript_suppressed
                 ),
@@ -2122,7 +2126,7 @@ def compose_application_runtime(
         ),
         llm_retry_pending=lambda: signatures.last_llm_provider == (),
         mark_llm_retry=signatures.mark_llm_retry,
-        rolling_stt_secret_rebind=provider_runtime.effects.rebind_rolling_stt_secret,
+        rolling_stt_secret_rebind=rolling_credentials.rebind,
     )
     require_settings_application().provider_runtime = provider_runtime.runtime
 

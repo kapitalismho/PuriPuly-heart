@@ -4,7 +4,7 @@ import contextlib
 import inspect
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import cast
@@ -65,9 +65,9 @@ from puripuly_heart.providers.stt.qwen_audio import QwenAudioStreamingSTTBackend
 from puripuly_heart.providers.stt.soniox import SONIOX_MAX_SESSION_AGE_S
 
 from .wiring_stt_factory import (
+    RollingSTTCredentials,
     create_stt_backend_from_resolved_config,
     prepare_local_stt_backend_dependencies,
-    rebind_rolling_stt_secret,
 )
 
 FinalTranscriptSuppressedSink = Callable[[FinalTranscriptSuppressedNotification], object]
@@ -137,6 +137,7 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
     event_ingress_observer: Callable[..., object] | None = None
     asr_process_factory: ASRWorkerProcessFactoryPort | None = None
     cpu_model_root: Path | None = None
+    rolling_credentials: RollingSTTCredentials = field(default_factory=RollingSTTCredentials)
 
     async def create(
         self,
@@ -167,6 +168,7 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
             secrets=self.secrets,
             gpu_runtime=cast(SharedGpuASRRuntime, gpu_runtime),
             gpu_model_path=gpu_model_path,
+            rolling_credentials=self.rolling_credentials,
             gpu_device_id=request.gpu_device_id,
             asr_process_factory=self.asr_process_factory,
             cpu_model_root=self.cpu_model_root,
@@ -292,11 +294,6 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
             validate_configuration=(
                 backend.validate_configuration
                 if isinstance(backend, DeepgramRealtimeSTTBackend | RollingSTTBackend)
-                else None
-            ),
-            rebind_rolling_secret=(
-                partial(rebind_rolling_stt_secret, backend)
-                if isinstance(backend, RollingSTTBackend)
                 else None
             ),
             event_drain_timeout_s=config.drain_timeout_s,

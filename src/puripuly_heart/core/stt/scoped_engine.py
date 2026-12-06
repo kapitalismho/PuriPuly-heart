@@ -282,7 +282,6 @@ class ScopedRecognitionEngine:
     backend_close: Callable[[], Awaitable[None] | None] | None = None
     backend_prepare: Callable[..., Awaitable[None] | None] | None = None
     validate_configuration: Callable[[], Awaitable[None]] | None = None
-    rebind_rolling_secret: Callable[[str, str], bool] | None = None
     retention_profile_resolver: (
         Callable[[AudioSegmentSettingsSnapshot], STTRetentionProfile] | None
     ) = None

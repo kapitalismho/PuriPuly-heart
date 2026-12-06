@@ -2326,6 +2326,7 @@ def test_rolling_backend_skips_prepare_for_members_without_keys() -> None:
 
 async def test_rolling_backend_rebinds_only_the_changed_member(monkeypatch) -> None:
     from puripuly_heart.app.wiring import wiring_local_asr_provider_runtime as wiring
+    from puripuly_heart.app.wiring.wiring_stt_factory import RollingSTTCredentials
     from puripuly_heart.core.clock import FakeClock
     from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
     from puripuly_heart.core.stt.rolling import RollingSTTBackend
@@ -2339,7 +2340,8 @@ async def test_rolling_backend_rebinds_only_the_changed_member(monkeypatch) -> N
         cloud_free_tier_providers=["gemini_transcribe", "deepgram"],
     )
 
-    backend = create_stt_backend(settings, secrets=secrets)
+    credentials = RollingSTTCredentials()
+    backend = create_stt_backend(settings, secrets=secrets, rolling_credentials=credentials)
     assert isinstance(backend, RollingSTTBackend)
     monkeypatch.setattr(
         wiring, "create_stt_backend_from_resolved_config", lambda *args, **kwargs: backend
@@ -2358,7 +2360,8 @@ async def test_rolling_backend_rebinds_only_the_changed_member(monkeypatch) -> N
     gemini_backend = by_name["gemini_transcribe"].build_backend()
     deepgram_backend = by_name["deepgram"].build_backend()
 
-    assert engine.rebind_rolling_secret("gemini_api_key", "gemini-rotated")
+    credentials.rebind("gemini_api_key", "gemini-rotated")
+    await engine.validate_configuration()
     rebound_gemini = by_name["gemini_transcribe"].build_backend()
     assert isinstance(rebound_gemini, GeminiTranscribeSTTBackend)
     assert rebound_gemini.api_key == "gemini-rotated"
@@ -2366,13 +2369,20 @@ async def test_rolling_backend_rebinds_only_the_changed_member(monkeypatch) -> N
     assert by_name["deepgram"].build_backend() is deepgram_backend
     assert deepgram_backend.api_key == "deepgram-key"
     assert secrets.gets == gets_after_prepare
-    assert backend.rebind_member(STTProviderName.ELEVENLABS_SCRIBE, "scribe-key") is False
+    credentials.rebind("elevenlabs_scribe_api_key", "scribe-key")
+    with pytest.raises(KeyError):
+        backend.status(STTProviderName.ELEVENLABS_SCRIBE)
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-env")
-    assert engine.rebind_rolling_secret("gemini_api_key", "")
+    credentials.rebind("gemini_api_key", "")
+    await engine.validate_configuration()
     assert by_name["gemini_transcribe"].build_backend().api_key == "gemini-env"
-    assert not engine.rebind_rolling_secret("gemini_api_key", "gemini-env")
+    fallback = by_name["gemini_transcribe"].build_backend()
+    credentials.rebind("gemini_api_key", "gemini-env")
+    await engine.validate_configuration()
+    assert by_name["gemini_transcribe"].build_backend() is fallback
     monkeypatch.delenv("GEMINI_API_KEY")
-    assert engine.rebind_rolling_secret("gemini_api_key", "")
+    credentials.rebind("gemini_api_key", "")
+    await engine.validate_configuration()
     assert by_name["gemini_transcribe"].is_configured() is False
     with pytest.raises(RuntimeError, match="was not prepared"):
         by_name["gemini_transcribe"].build_backend()

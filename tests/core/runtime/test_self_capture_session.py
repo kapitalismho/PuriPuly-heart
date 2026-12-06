@@ -2026,7 +2026,10 @@ async def test_prepare_provider_reuses_ready_provider_with_same_identity() -> No
 
 
 @pytest.mark.asyncio
-async def test_prepared_provider_rejects_missing_configuration_then_recovers_without_detach():
+@pytest.mark.parametrize("detach_first", [False, True])
+async def test_prepared_provider_rejects_missing_configuration_then_recovers_without_detach(
+    detach_first,
+):
     class Provider(RecordingProvider):
         configured = True
 
@@ -2039,16 +2042,22 @@ async def test_prepared_provider_rejects_missing_configuration_then_recovers_wit
     selected = config()
     try:
         await owner.prepare_provider(selected)
+        if detach_first:
+            assert (await owner.apply_intent(selected, enabled=True)).effective_active
+            await owner.apply_intent(selected, enabled=False, explicit_toggle_off=True)
         provider.configured = False
         failed = await owner.apply_intent(selected, enabled=True)
         assert failed.failure_reason is SelfCaptureFailureReason.PROVIDER_FAILED
         assert not failed.desired_active and not failed.effective_active
-        assert not sources and not provider.release_calls
+        assert len(sources) == len(provider.release_calls) == int(detach_first)
 
         provider.configured = True
         recovered = await owner.apply_intent(selected, enabled=True)
         assert recovered.effective_active
-        assert provider.replace_calls == [(("provider-one", False), False)]
+        assert len(sources) == 1 + int(detach_first)
+        assert provider.replace_calls == [(("provider-one", False), False)] * (
+            1 + int(detach_first)
+        )
     finally:
         await owner.close()
 
@@ -2068,7 +2077,8 @@ async def test_off_supersedes_owned_readiness_while_shutdown_drains_it(late_erro
 
     class Provider(RecordingProvider):
         async def validate_configuration(self):
-            await run_owned_thread_call(read)
+            if not entered.is_set():
+                await run_owned_thread_call(read)
 
     owner, _, provider, sources, _, _ = build_owner(provider=Provider())
     selected = config()

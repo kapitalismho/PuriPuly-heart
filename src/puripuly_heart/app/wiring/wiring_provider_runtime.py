@@ -330,18 +330,6 @@ class ProviderRuntimeEffects:
             integrated_context_enabled=peer_enabled,
         )
 
-    def rebind_rolling_stt_secret(self, secret_key: str, api_key: str) -> None:
-        runtime = self.local_asr_runtime_provider()
-        if runtime is None:
-            return
-        current_provider = getattr(runtime, "current_provider", None)
-        if not callable(current_provider):
-            return
-        for channel in ("self", "peer"):
-            rebind = getattr(current_provider(channel), "rebind_rolling_secret", None)
-            if rebind is not None:
-                rebind(secret_key, api_key)
-
     async def refresh_peer(self, settings: AppSettingsVNext) -> None:
         await self.refresh_peer_runtime(settings)
         self.sync_effective_flags()
