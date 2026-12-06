@@ -7,6 +7,7 @@ import { classifierInstructions, workInstructions } from '../src/instructions';
 import { classifierQuestions } from '../src/scope';
 import { photoPolicy } from '../src/usage';
 import { authHeaders, installationHash, responseEvents, testEnv } from './fixtures';
+import { authoredGuide, expectCurrentDiagnosis } from './troubleshooting';
 
 type AppRequest = { path: string; body: { agent_protocol: number; route?: string; allow_tools?: boolean; input: Record<string, unknown>[] } };
 
@@ -17,8 +18,11 @@ const recorded = new Map(readdirSync(fixtures).map((name) => {
   return [Number(protocol), JSON.parse(readFileSync(new URL(name, fixtures), 'utf8')) as AppRequest[]];
 }));
 const prompts = new URL('../prompts/agent/', import.meta.url);
-const sharedPrompts = ['system.md', 'guide.md', 'scope.md', 'references/keys-and-costs.md', 'references/benchmark.md']
-  .map((name) => readFileSync(new URL(name, prompts), 'utf8')).join('\n');
+const sharedPrompts = [
+  authoredGuide,
+  ...['system.md', 'scope.md', 'references/keys-and-costs.md', 'references/benchmark.md']
+    .map((name) => readFileSync(new URL(name, prompts), 'utf8')),
+].join('\n');
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -123,6 +127,7 @@ describe('app protocol contracts', () => {
           prompt_cache_options: { mode: 'explicit', ttl: '30m' },
         }));
       } else if (body.route === 'work' || body.route === 'unclear') {
+        expectCurrentDiagnosis(sent.input[0], `protocol ${protocol} ${path} ${body.route}`);
         expect(wireBody).toBe(JSON.stringify({
           model: 'gpt-5.6-terra',
           safety_identifier: installationHash,
