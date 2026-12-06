@@ -496,28 +496,69 @@ async def test_windows_zorder_port_uses_flet_native_scale_for_final_bounds() -> 
 
 
 @pytest.mark.asyncio
-async def test_windows_zorder_port_bounds_confirmation_has_a_bounded_deadline() -> None:
+async def test_windows_zorder_port_stops_search_when_window_stays_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     api = FakeWin32WindowApi(windows=())
+    clock = 0.0
+    timeout_s = 0.5
+
+    async def advance_clock(delay: float) -> None:
+        nonlocal clock
+        assert clock < timeout_s, "polled for a missing window after the search deadline"
+        assert delay > 0
+        clock += delay
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "time", lambda: clock)
     port = desktop_window_zorder.WindowsWindowZOrderPort(
         api=api,
-        timeout_s=0.02,
-        poll_interval_s=0.001,
+        timeout_s=timeout_s,
+        poll_interval_s=0.25,
+        sleep=advance_clock,
     )
     port.bind_process(4321)
 
-    result = await asyncio.wait_for(
-        port.confirm_window_bounds(
-            "PuriPuly Overlay",
-            x=320,
-            y=720,
-            width=1344,
-            height=320,
-        ),
-        timeout=0.1,
-    )
+    result = await port.confirm_window_bounds("PuriPuly Overlay", x=0, y=0, width=800, height=600)
 
-    assert result.confirmed is False
+    assert not result.confirmed
     assert result.reason == "window_not_found"
+    assert clock >= timeout_s
+
+
+@pytest.mark.asyncio
+async def test_windows_zorder_port_confirms_window_arriving_before_search_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = FakeWin32WindowApi(windows=(), titles={101: "PuriPuly Overlay"})
+    clock = 0.0
+    timeout_s = 0.5
+    arrival_s = 0.125
+
+    async def advance_clock(delay: float) -> None:
+        nonlocal clock
+        assert clock < timeout_s, "kept polling after the search deadline"
+        assert delay > 0
+        clock += delay
+        if clock >= arrival_s:
+            api.windows = (101,)
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "time", lambda: clock)
+    port = desktop_window_zorder.WindowsWindowZOrderPort(
+        api=api,
+        timeout_s=timeout_s,
+        poll_interval_s=0.25,
+        sleep=advance_clock,
+    )
+    port.bind_process(4321)
+
+    result = await port.confirm_window_bounds("PuriPuly Overlay", x=0, y=0, width=800, height=600)
+
+    assert result.confirmed, result.reason
+    assert arrival_s <= clock < timeout_s
+    assert result.hwnd == 101
+    assert result.hwnd_owner_pid == 4321
+    assert result.bounds_confirmed
+    assert result.observed_bounds == (0, 0, 800, 600)
 
 
 @pytest.mark.asyncio
