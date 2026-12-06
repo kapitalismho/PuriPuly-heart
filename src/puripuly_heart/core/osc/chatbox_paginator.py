@@ -604,11 +604,16 @@ class ChatboxPaginator:
         )
 
     def _send_page(self, *, text: str, remaining_parts: int) -> bool:
+        active = self._active_message
+        assert active is not None
+        self_turn_final = self._stream_final_revisions.get(
+            (active.utterance_id, active.presentation_revision)
+        )
         first_attempt = self._active_page_index == self._revision_first_page
         try:
             self.sender.send_chatbox(text)
         except Exception as exc:
-            diagnostics = self._local_send_diagnostics(exc, message=self._active_message)
+            diagnostics = self._local_send_diagnostics(exc, message=active)
             self.last_failure_diagnostics = diagnostics
             emit_failure(
                 logger,
@@ -617,47 +622,41 @@ class ChatboxPaginator:
                 disposition="degraded",
                 stage="chatbox_page",
             )
-            if self._active_message is not None:
-                self._notify_delivery(
-                    self._active_message,
-                    "output_send_failed" if first_attempt else "page_send_failed",
-                    diagnostics,
-                )
+            self._notify_delivery(
+                active, "output_send_failed" if first_attempt else "page_send_failed", diagnostics
+            )
             if remaining_parts == 0:
-                active = self._active_message
                 self._record_stage(
-                    "message_terminal",
-                    utterance_id=None if active is None else str(active.utterance_id),
+                    (
+                        "preview_revision_exhausted"
+                        if self_turn_final is False
+                        else "message_terminal"
+                    ),
+                    utterance_id=str(active.utterance_id),
+                    presentation_revision=active.presentation_revision,
                     status="output_send_failed",
                 )
             return False
         first_successful_page = not self._active_message_has_success
         self._active_message_has_success = True
-        active = self._active_message
-        if active is not None and first_attempt:
+        if first_attempt:
             self._notify_delivery(
                 active, "first_page_sent" if self._active_page_index == 0 else "revision_page_sent"
             )
         self._record_stage(
             "page_send",
-            utterance_id=None if active is None else str(active.utterance_id),
+            utterance_id=str(active.utterance_id),
             page_index=self._active_page_index,
             first_successful_page=first_successful_page,
             page_count=self._active_page_count,
             remaining_parts=remaining_parts,
             text_len=len(text),
-            turn_generation=None if active is None else active.turn_generation,
-            turn_order=None if active is None else active.turn_order,
-            presentation_revision=(None if active is None else active.presentation_revision),
-            target_indexes=() if active is None else active.target_indexes,
-            target_languages=() if active is None else active.target_languages,
-            self_turn_final=(
-                None
-                if active is None
-                else self._stream_final_revisions.get(
-                    (active.utterance_id, active.presentation_revision)
-                )
-            ),
+            turn_generation=active.turn_generation,
+            turn_order=active.turn_order,
+            presentation_revision=active.presentation_revision,
+            target_indexes=active.target_indexes,
+            target_languages=active.target_languages,
+            self_turn_final=self_turn_final,
         )
         return True
 

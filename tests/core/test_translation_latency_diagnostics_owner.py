@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import socket
+from contextlib import closing
 from dataclasses import replace
 from uuid import uuid4
 
 import pytest
+from pythonosc.osc_message import OscMessage
 
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.orchestrator.configuration import (
@@ -24,12 +27,16 @@ from puripuly_heart.core.orchestrator.translation_output_projection import (
     TranslationUiMessageQueue,
 )
 from puripuly_heart.core.osc.chatbox_paginator import ChatboxPaginator
+from puripuly_heart.core.osc.udp_sender import VrchatOscUdpSender
 from puripuly_heart.core.runtime.output import OutputRuntime
 from puripuly_heart.core.stt.backend import STTRecognitionUnit
+from puripuly_heart.core.vad.gating import SpeechEnd
 from puripuly_heart.domain.events import SelfTurnPresentation, SelfTurnTargetPresentation
 from puripuly_heart.domain.models import ChannelId, OSCMessage, Translation
 from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionUnitIdentity
 from tests.helpers.fakes import FakeSender
+from tests.helpers.self_stream import Provider, begin, until
+from tests.helpers.translation_owners import compose_translation_test_harness
 
 
 class RuntimeLogging:
@@ -1056,6 +1063,100 @@ async def test_failed_preview_later_success_stays_preview_until_genuine_final_se
         assert dispositions == ["output_send_failed", "first_page_sent"]
     finally:
         await runtime.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("final_send_fails", [False, True])
+async def test_exhausted_en_preview_preserves_latency_until_ja_final_delivery(final_send_fails):
+    attempted = []
+
+    class Sender(VrchatOscUdpSender):
+        def send_chatbox(self, text):
+            attempted.append(text)
+            if text == "alp" and attempted.count(text) <= 2:
+                raise OSError("controlled middle-page failure")
+            super().send_chatbox(text)
+
+    provider, clock, logging = Provider(), FakeClock(_now=10.0), RuntimeLogging()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as rx:
+        rx.bind(("127.0.0.1", 0))
+        rx.settimeout(0.1)
+        with closing(Sender(port=rx.getsockname()[1])) as tx:
+            pages = ChatboxPaginator(sender=tx, clock=clock, max_chars=3)
+            harness = compose_translation_test_harness(
+                clock=clock,
+                llm=provider,
+                osc=pages,
+                runtime_logging=logging,
+                low_latency_mode=True,
+                low_latency_finalize_wait_ms=0,
+                low_latency_awaiting_vad_timeout_s=0,
+                chatbox_include_source=False,
+                self_target_languages=("en", "ja"),
+            )
+            owner = harness.translation_diagnostics
+            pages.stage_recorder = owner.record_chatbox_stage
+            try:
+                source_id = await begin(harness, "alpha")
+                parent_id = harness.self_owner.merge_buffer.merge_id
+                provider.release("alpha", "en")
+                await until(lambda: attempted == ["en:"])
+                for _ in range(2):
+                    clock.advance(3)
+                    pages.process_due()
+                assert attempted == ["en:", "alp", "ha"]
+                await harness.self_owner.handle_vad_event(
+                    SpeechEnd(source_id, trailing_silence_ms=400)
+                )
+                assert attempted == ["en:", "alp", "ha", "alp"]
+                assert ("self", parent_id) in owner.snapshot().timeline_keys
+                assert not any("[Latency]" in message for message in logging.basic)
+                assert [
+                    (decision.reason, decision.diagnostics.code)
+                    for decision in harness.output_runtime.routing_decisions
+                    if decision.publication_id == str(parent_id) and decision.diagnostics
+                ] == [
+                    ("page_send_failed", "osc_local_send_failed"),
+                    ("output_send_failed", "osc_local_send_failed"),
+                ]
+
+                clock.advance(3)
+                if final_send_fails:
+                    tx.close()
+                provider.release("alpha", "ja")
+                await asyncio.wait_for(harness.translation_turns.wait_for_idle(), 2)
+                final_pages = ["en:", "alp", "ha\n", "ja:", "alp", "ha"]
+                for _ in final_pages[1:]:
+                    clock.advance(3)
+                    pages.process_due()
+                assert attempted == ["en:", "alp", "ha", "alp", *final_pages]
+                packets = []
+                while True:
+                    try:
+                        packet = OscMessage(rx.recv(65535))
+                    except TimeoutError:
+                        break
+                    if packet.address == "/chatbox/input":
+                        packets.append(packet.params[0])
+                assert packets == ["en:", "ha"] + ([] if final_send_fails else final_pages)
+                assert [
+                    decision.reason
+                    for decision in harness.output_runtime.routing_decisions
+                    if decision.publication_id == str(parent_id)
+                    and decision.metadata.get("stage") == "self_stream_delivery"
+                    and decision.metadata["self_turn_final"]
+                ] == ["output_send_failed" if final_send_fails else "first_page_sent"]
+                assert [message for message in logging.basic if "[Latency]" in message] == (
+                    []
+                    if final_send_fails
+                    else [
+                        "[Basic][Latency] channel=self endpoint=chatbox_send "
+                        "last_speech_to_chatbox_send_ms=3400"
+                    ]
+                )
+                assert owner.snapshot().timeline_keys == frozenset()
+            finally:
+                await harness.stop()
 
 
 @pytest.mark.asyncio
