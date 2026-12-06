@@ -964,33 +964,31 @@ def _qwen_audio_endpoint_for_resolved_config(config: ResolvedSTTConfig) -> str:
     return config.endpoint
 
 
-_ROLLING_MEMBER_SECRET_KEYS = {
-    STTProviderName.ELEVENLABS_SCRIBE.value: ("elevenlabs_scribe_api_key", "ELEVENLABS_API_KEY"),
-    STTProviderName.GEMINI_TRANSCRIBE.value: ("gemini_api_key", "GEMINI_API_KEY"),
-    STTProviderName.DEEPGRAM.value: ("deepgram_api_key", "DEEPGRAM_API_KEY"),
+_ROLLING_SECRET_ENV = {
+    "elevenlabs_scribe_api_key": "ELEVENLABS_API_KEY",
+    "gemini_api_key": "GEMINI_API_KEY",
+    "deepgram_api_key": "DEEPGRAM_API_KEY",
 }
 
 
 class RollingSTTCredentials:
     def __init__(self) -> None:
-        self._members: dict[str, tuple[str, RollingMemberCredential]] = {}
+        self._members: dict[str, RollingMemberCredential] = {}
 
-    def bind(self, member: STTProviderName, secrets: SecretStore) -> RollingMemberCredential:
-        secret_key, env_var = _ROLLING_MEMBER_SECRET_KEYS[member.value]
-        entry = self._members.get(secret_key)
-        if entry is None:
-            credential = RollingMemberCredential()
-            self._members[secret_key] = (env_var, credential)
-        else:
-            _, credential = entry
-        credential.update(secrets.get(secret_key) or os.getenv(env_var, ""))
-        return credential
+    def bind(self, secret_key: str, secrets: SecretStore) -> RollingMemberCredential:
+        if secret_key not in self._members:
+            self.initialize_secret(secret_key, secrets.get(secret_key))
+        return self._members[secret_key]
+
+    def initialize_secret(self, secret_key: str, value: str | None) -> None:
+        if secret_key in _ROLLING_SECRET_ENV and secret_key not in self._members:
+            self._members[secret_key] = RollingMemberCredential()
+            self.rebind(secret_key, value or "")
 
     def rebind(self, secret_key: str, value: str) -> None:
-        entry = self._members.get(secret_key)
-        if entry is not None:
-            env_var, credential = entry
-            credential.update(value or os.getenv(env_var, ""))
+        credential = self._members.get(secret_key)
+        if credential is not None:
+            credential.update(value or os.getenv(_ROLLING_SECRET_ENV[secret_key], ""))
 
 
 def _prepared_rolling_definition(
@@ -1093,7 +1091,7 @@ def _create_rolling_stt_backend(
         definitions.append(
             _prepared_rolling_definition(
                 name=STTProviderName.ELEVENLABS_SCRIBE,
-                credential=credentials.bind(STTProviderName.ELEVENLABS_SCRIBE, secrets),
+                credential=credentials.bind("elevenlabs_scribe_api_key", secrets),
                 build=build_scribe,
             )
         )
@@ -1101,7 +1099,7 @@ def _create_rolling_stt_backend(
         definitions.append(
             _prepared_rolling_definition(
                 name=STTProviderName.GEMINI_TRANSCRIBE,
-                credential=credentials.bind(STTProviderName.GEMINI_TRANSCRIBE, secrets),
+                credential=credentials.bind("gemini_api_key", secrets),
                 build=build_gemini,
             )
         )
@@ -1109,7 +1107,7 @@ def _create_rolling_stt_backend(
         definitions.append(
             _prepared_rolling_definition(
                 name=STTProviderName.DEEPGRAM,
-                credential=credentials.bind(STTProviderName.DEEPGRAM, secrets),
+                credential=credentials.bind("deepgram_api_key", secrets),
                 build=build_deepgram,
             )
         )

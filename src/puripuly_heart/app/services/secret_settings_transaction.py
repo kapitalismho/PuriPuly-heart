@@ -126,16 +126,29 @@ class DashboardNeedsKeySnapshotPublisher(Protocol):
     ) -> None: ...
 
 
+class SecretBindingObserver(Protocol):
+    def initialize_secret(self, secret_key: str, value: str | None) -> None: ...
+
+    def rebind(self, secret_key: str, value: str) -> None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class SecretSettingsTransaction:
     secret_store: SecretStorePort
     settings_repository: SettingsRepositoryPort
     dashboard_needs_key_publisher: DashboardNeedsKeySnapshotPublisher | None = None
     provider_verifier: ProviderVerifierPort | None = None
+    secret_binding: SecretBindingObserver | None = None
+
+    async def _snapshot_before_write(self, key: str) -> SecretSnapshot:
+        snapshot = await self.secret_store.snapshot_secret(key)
+        if self.secret_binding is not None:
+            self.secret_binding.initialize_secret(key, snapshot.value)
+        return snapshot
 
     async def set_provider_secret(self, request: SecretSetRequest) -> TransactionResult:
         try:
-            snapshot = await self.secret_store.snapshot_secret(request.secret_key)
+            snapshot = await self._snapshot_before_write(request.secret_key)
         except Exception as exc:
             return _secret_write_failed_result(
                 secret_key=request.secret_key,
@@ -173,7 +186,7 @@ class SecretSettingsTransaction:
 
     async def clear_provider_secret(self, request: SecretClearRequest) -> TransactionResult:
         try:
-            snapshot = await self.secret_store.snapshot_secret(request.secret_key)
+            snapshot = await self._snapshot_before_write(request.secret_key)
         except Exception as exc:
             return _secret_write_failed_result(
                 secret_key=request.secret_key,
@@ -366,6 +379,9 @@ class SecretSettingsTransaction:
             )
 
         if commit_result.succeeded and commit_result.snapshot is not None:
+            if self.secret_binding is not None:
+                value = request.secret_value if isinstance(request, SecretSetRequest) else ""
+                self.secret_binding.rebind(request.secret_key, value)
             notification = await self._publish_dashboard_needs_key_snapshot(
                 request.dashboard_needs_key,
                 settings_revision=commit_result.snapshot.revision,
@@ -706,6 +722,7 @@ __all__ = [
     "DashboardNeedsKeySnapshot",
     "DashboardNeedsKeySnapshotPublisher",
     "ProviderSecretVerificationRequest",
+    "SecretBindingObserver",
     "SecretClearRequest",
     "SecretSetRequest",
     "SecretSettingsTransaction",

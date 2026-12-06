@@ -1549,6 +1549,7 @@ def compose_application_runtime(
                     config_path=config_path,
                 ).get(secret_key),
                 results=require_settings_application().results,
+                secret_binding=rolling_credentials,
             )
         return provider_settings
 
@@ -2126,7 +2127,6 @@ def compose_application_runtime(
         ),
         llm_retry_pending=lambda: signatures.last_llm_provider == (),
         mark_llm_retry=signatures.mark_llm_retry,
-        rolling_stt_secret_rebind=rolling_credentials.rebind,
     )
     require_settings_application().provider_runtime = provider_runtime.runtime
 
