@@ -1072,7 +1072,11 @@ def test_create_llm_provider_requires_secret(monkeypatch: pytest.MonkeyPatch) ->
         create_llm_provider(settings, secrets=secrets)
 
 
-def test_create_stt_backend_from_resolved_deepgram_uses_dto_values_and_secret() -> None:
+async def test_create_stt_backend_from_resolved_deepgram_uses_dto_values_and_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from puripuly_heart.providers.stt.deepgram import _DeepgramSDKSession
+
     resolved = _resolved_stt_config(
         provider="deepgram",
         source_language="ko-KR",
@@ -1086,7 +1090,26 @@ def test_create_stt_backend_from_resolved_deepgram_uses_dto_values_and_secret() 
     backend = wiring_module.create_stt_backend_from_resolved_config(resolved, secrets=secrets)
 
     assert isinstance(backend, DeepgramRealtimeSTTBackend)
-    assert backend.api_key == "dto-deepgram-key"
+
+    connected = []
+
+    async def start(session):
+        connected.append(session)
+
+    monkeypatch.setattr(_DeepgramSDKSession, "start", start)
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "fallback")
+    first = await backend.open_session()
+    secrets.set("deepgram_api_key", "replacement")
+    second = await backend.open_session()
+    assert first.api_key == "dto-deepgram-key" and second.api_key == "replacement"
+    secrets.delete("deepgram_api_key")
+    assert (await backend.open_session()).api_key == "fallback"
+    monkeypatch.delenv("DEEPGRAM_API_KEY")
+    with pytest.raises(ValueError, match="Missing secret"):
+        await backend.open_session()
+    assert len(connected) == 3
+    secrets.set("deepgram_api_key", "restored")
+    assert (await backend.open_session()).api_key == "restored"
     assert backend.model == "nova-3-general"
     assert backend.language == get_deepgram_language("ko-KR")
     assert backend.sample_rate_hz == 16000
@@ -1202,7 +1225,7 @@ def test_peer_qwen_gpu_auto_omits_hint_while_manual_uses_qwen_code(tmp_path: Pat
     assert manual_backend.language_hint == "ja"
 
 
-def test_create_peer_stt_backend_from_resolved_uses_peer_dto_without_raw_self_settings() -> None:
+async def test_peer_deepgram_backend_uses_resolved_peer_configuration() -> None:
     resolved = _resolved_stt_config(
         channel="peer",
         provider="deepgram",
@@ -1221,7 +1244,7 @@ def test_create_peer_stt_backend_from_resolved_uses_peer_dto_without_raw_self_se
     )
 
     assert isinstance(backend, DeepgramRealtimeSTTBackend)
-    assert backend.api_key == "peer-key"
+    assert await backend.resolve_api_key() == "peer-key"
     assert backend.model == "dto-peer-model"
     assert backend.language == get_deepgram_language("zh-CN")
     assert backend.stream_label == "peer"
@@ -1303,7 +1326,7 @@ def test_create_stt_backend_rejects_invalid_compatibility_provider() -> None:
         resolve_self_stt_runtime_config_from_vnext(settings)
 
 
-def test_create_peer_stt_backend_uses_dedicated_deepgram_configuration_without_hint_terms() -> None:
+async def test_peer_deepgram_uses_dedicated_configuration_without_hint_terms() -> None:
     settings = _vnext(
         stt_provider="soniox",
         peer_stt_provider="deepgram",
@@ -1317,7 +1340,7 @@ def test_create_peer_stt_backend_uses_dedicated_deepgram_configuration_without_h
     backend = create_peer_stt_backend(settings, secrets=secrets)
 
     assert isinstance(backend, DeepgramRealtimeSTTBackend)
-    assert backend.api_key == "peer-k"
+    assert await backend.resolve_api_key() == "peer-k"
     assert backend.model == "nova-3"
     assert backend.sample_rate_hz == 16000
     assert backend.language == get_deepgram_language(
@@ -2301,8 +2324,11 @@ def test_rolling_backend_skips_prepare_for_members_without_keys() -> None:
     assert secrets.gets == gets_after_prepare
 
 
-def test_rolling_backend_rebinds_only_the_changed_member() -> None:
-    from puripuly_heart.app.wiring.wiring_stt_factory import rebind_rolling_stt_provider
+async def test_rolling_backend_rebinds_only_the_changed_member(monkeypatch) -> None:
+    from puripuly_heart.app.wiring import wiring_local_asr_provider_runtime as wiring
+    from puripuly_heart.app.wiring.wiring_stt_factory import RollingSTTCredentials
+    from puripuly_heart.core.clock import FakeClock
+    from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
     from puripuly_heart.core.stt.rolling import RollingSTTBackend
     from puripuly_heart.providers.stt.gemini_transcribe import GeminiTranscribeSTTBackend
 
@@ -2314,18 +2340,28 @@ def test_rolling_backend_rebinds_only_the_changed_member() -> None:
         cloud_free_tier_providers=["gemini_transcribe", "deepgram"],
     )
 
-    backend = create_stt_backend(settings, secrets=secrets)
+    credentials = RollingSTTCredentials()
+    backend = create_stt_backend(settings, secrets=secrets, rolling_credentials=credentials)
     assert isinstance(backend, RollingSTTBackend)
+    monkeypatch.setattr(
+        wiring, "create_stt_backend_from_resolved_config", lambda *args, **kwargs: backend
+    )
+    engine = await wiring.SharedSTTProviderFactory(secrets, FakeClock(), 300, None).create(
+        ProviderRuntimeBuildRequest(
+            config=resolve_self_stt_runtime_config_from_vnext(settings),
+            recognition_projection="scoped",
+            provider_signature=("rolling_free",),
+            runtime_signature=("self",),
+        ),
+        gpu_runtime=object(),
+    )
     gets_after_prepare = list(secrets.gets)
     by_name = {definition.name.value: definition for definition in backend.providers}
     gemini_backend = by_name["gemini_transcribe"].build_backend()
     deepgram_backend = by_name["deepgram"].build_backend()
 
-    assert rebind_rolling_stt_provider(
-        SimpleNamespace(backend=backend),
-        secret_key="gemini_api_key",
-        api_key="gemini-rotated",
-    )
+    credentials.rebind("gemini_api_key", "gemini-rotated")
+    await engine.validate_configuration()
     rebound_gemini = by_name["gemini_transcribe"].build_backend()
     assert isinstance(rebound_gemini, GeminiTranscribeSTTBackend)
     assert rebound_gemini.api_key == "gemini-rotated"
@@ -2333,16 +2369,25 @@ def test_rolling_backend_rebinds_only_the_changed_member() -> None:
     assert by_name["deepgram"].build_backend() is deepgram_backend
     assert deepgram_backend.api_key == "deepgram-key"
     assert secrets.gets == gets_after_prepare
-    assert backend.rebind_member(STTProviderName.ELEVENLABS_SCRIBE, "scribe-key") is False
-    assert rebind_rolling_stt_provider(
-        SimpleNamespace(backend=backend),
-        secret_key="gemini_api_key",
-        api_key="",
-    )
+    credentials.rebind("elevenlabs_scribe_api_key", "scribe-key")
+    with pytest.raises(KeyError):
+        backend.status(STTProviderName.ELEVENLABS_SCRIBE)
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-env")
+    credentials.rebind("gemini_api_key", "")
+    await engine.validate_configuration()
+    assert by_name["gemini_transcribe"].build_backend().api_key == "gemini-env"
+    fallback = by_name["gemini_transcribe"].build_backend()
+    credentials.rebind("gemini_api_key", "gemini-env")
+    await engine.validate_configuration()
+    assert by_name["gemini_transcribe"].build_backend() is fallback
+    monkeypatch.delenv("GEMINI_API_KEY")
+    credentials.rebind("gemini_api_key", "")
+    await engine.validate_configuration()
     assert by_name["gemini_transcribe"].is_configured() is False
     with pytest.raises(RuntimeError, match="was not prepared"):
         by_name["gemini_transcribe"].build_backend()
     assert by_name["deepgram"].build_backend() is deepgram_backend
+    await engine.close_backend_and_wait()
 
 
 def test_create_stt_backend_soniox_passes_effective_custom_terms() -> None:

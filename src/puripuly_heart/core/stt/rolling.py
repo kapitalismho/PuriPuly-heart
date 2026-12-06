@@ -198,25 +198,44 @@ _ERROR_CLASSIFIER_BY_PROVIDER = {
 
 
 @dataclass(slots=True)
+class RollingMemberCredential:
+    value: str = field(default="", repr=False)
+    revision: int = field(init=False, default=0)
+
+    def update(self, value: str) -> None:
+        value = value.strip()
+        if value != self.value:
+            self.value = value
+            self.revision += 1
+
+
+@dataclass(slots=True)
 class RollingMemberBinding:
     name: STTProviderName
     build: Callable[[str], STTBackend]
-    backend: STTBackend | None = None
-    configured: bool = False
+    credential: RollingMemberCredential
+    backend: STTBackend | None = field(init=False, default=None)
+    _revision: int = field(init=False, default=-1)
     _retired_backends: list[STTBackend] = field(init=False, default_factory=list, repr=False)
     _backend_used: bool = field(init=False, default=False, repr=False)
 
-    def apply_key(self, api_key: str) -> None:
-        key = (api_key or "").strip()
+    def __post_init__(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> bool:
+        if self._revision == self.credential.revision:
+            return False
+        key = self.credential.value
         backend = self.build(key) if key else None
         if self.backend is not None and self._backend_used:
             self._retired_backends.append(self.backend)
-        self.configured = bool(key)
+        self._revision = self.credential.revision
         self.backend = backend
         self._backend_used = False
+        return True
 
     def is_configured(self) -> bool:
-        return self.configured
+        return self.backend is not None
 
     def build_backend(self) -> STTBackend:
         if self.backend is None:
@@ -251,7 +270,7 @@ class RollingProviderDefinition:
     is_configured: Callable[[], bool]
     session_deadline_s: float | None = None
     classify_error: Callable[[BaseException], str] | None = None
-    rebind: Callable[[str], None] | None = None
+    refresh: Callable[[], bool] | None = None
     prepare_backend: Callable[[], Awaitable[None]] | None = None
     close_backend: Callable[[], Awaitable[None]] | None = None
 
@@ -320,7 +339,15 @@ class RollingSTTBackend(STTBackend):
     def _definition(self, name: STTProviderName) -> RollingProviderDefinition:
         for definition in self.providers:
             if definition.name == name:
-                return definition
+                if definition.refresh is None or not definition.refresh():
+                    return definition
+                current = replace(definition)
+                self.providers = tuple(
+                    current if member is definition else member for member in self.providers
+                )
+                self._states[name] = None
+                self._last_failures.pop(name, None)
+                return current
         raise KeyError(name)
 
     def _mark(self, name: STTProviderName, state: RollingProviderState) -> None:
@@ -348,21 +375,6 @@ class RollingSTTBackend(STTBackend):
 
     def _is_eligible(self, definition: RollingProviderDefinition) -> bool:
         return self._provider_state(definition) is RollingProviderState.AVAILABLE
-
-    def rebind_member(self, name: STTProviderName, api_key: str) -> bool:
-        try:
-            definition = self._definition(name)
-        except KeyError:
-            return False
-        if definition.rebind is None:
-            return False
-        definition.rebind(api_key)
-        self.providers = tuple(
-            replace(member) if member is definition else member for member in self.providers
-        )
-        self._states[name] = None
-        self._last_failures.pop(name, None)
-        return True
 
     async def _prepare_member(
         self, definition: RollingProviderDefinition
@@ -400,10 +412,18 @@ class RollingSTTBackend(STTBackend):
         if failures:
             raise ExceptionGroup("Rolling member cleanup incomplete", failures)
 
+    async def validate_configuration(self) -> None:
+        if not any(self._definition(member.name).is_configured() for member in self.providers):
+            raise RuntimeError(
+                "No rolling ASR provider is configured; configure an ElevenLabs, Gemini, "
+                "or Deepgram API key"
+            )
+
     async def open_probe_session(
         self, *, projection: STTSessionProjection
     ) -> tuple[STTBackendSession, str]:
-        for definition in self.providers:
+        for member in self.providers:
+            definition = self._definition(member.name)
             if definition.is_configured() and self._states.get(definition.name) in {
                 None,
                 RollingProviderState.AVAILABLE,
@@ -468,22 +488,18 @@ class RollingSTTBackend(STTBackend):
         if last_error is not None:
             last_error.failure_diagnostics = self._aggregate_failure()
             raise last_error
-        if any(definition.is_configured() for definition in self.providers):
-            emit_basic_log(
-                logger,
-                "[Recognition] All configured speech recognition services are unavailable.",
-                level=logging.WARNING,
-            )
-            failure = RuntimeError(
-                "All rolling ASR providers are excluded (quota/auth); "
-                "see statuses() for per-provider state"
-            )
-            failure.failure_diagnostics = self._aggregate_failure()
-            raise failure
-        raise RuntimeError(
-            "No rolling ASR provider is configured; configure an ElevenLabs, Gemini, "
-            "or Deepgram API key"
+        await self.validate_configuration()
+        emit_basic_log(
+            logger,
+            "[Recognition] All configured speech recognition services are unavailable.",
+            level=logging.WARNING,
         )
+        failure = RuntimeError(
+            "All rolling ASR providers are excluded (quota/auth); "
+            "see statuses() for per-provider state"
+        )
+        failure.failure_diagnostics = self._aggregate_failure()
+        raise failure
 
     def _aggregate_failure(self) -> ErrorDiagnostics:
         diagnostics = recognition_failure_diagnostics(
@@ -584,7 +600,9 @@ class RollingSTTBackend(STTBackend):
             if (
                 isinstance(event, STTProviderTurnTerminal | STTProviderEpochEnded)
                 and (excluded or ambiguous_payment or not current)
-                and any(self._is_eligible(member) for member in self.providers)
+                and any(
+                    self._is_eligible(self._definition(member.name)) for member in self.providers
+                )
             ):
                 if current and self._fallback_cause is None:
                     self._fallback_cause = diagnostics

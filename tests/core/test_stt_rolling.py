@@ -22,6 +22,7 @@ from puripuly_heart.core.stt.backend import (
 from puripuly_heart.core.stt.rolling import (
     RollingAmbiguousPaymentError,
     RollingMemberBinding,
+    RollingMemberCredential,
     RollingProviderDefinition,
     RollingProviderState,
     RollingQuotaObservability,
@@ -254,20 +255,26 @@ async def test_scoped_scribe_failure_before_first_turn_affects_only_future_selec
     await fresh.close()
 
 
-async def test_old_credential_failure_cannot_exclude_rebound_member():
+@pytest.mark.parametrize("restore_same_value", [False, True])
+async def test_old_credential_failure_cannot_exclude_rebound_member(restore_same_value):
     from tests.helpers.scoped_provider_sessions import _scribe_session
 
     inner, socket = await _scribe_session()
     name = STTProviderName.ELEVENLABS_SCRIBE
-    definition, backend = _definition(name, inner)
-    replacement = _ScriptedSession()
-    definition = replace(definition, rebind=lambda _: setattr(backend, "_session", replacement))
+    credential = RollingMemberCredential("old")
+    sessions = iter((inner, _ScriptedSession()))
+    binding = RollingMemberBinding(name, lambda _key: _ScriptedBackend(next(sessions)), credential)
+    definition = RollingProviderDefinition(
+        name, binding.build_backend, binding.is_configured, refresh=binding.refresh
+    )
     rolling = _make(definition)
     session = await rolling.open_session(
         projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch-1")
     )
     try:
-        assert rolling.rebind_member(name, "replacement")
+        credential.update("replacement")
+        if restore_same_value:
+            credential.update("old")
         socket.push("auth_error")
         ended = await asyncio.wait_for(anext(session.turn_events()), 1)
         assert ended.reason == "scribe_auth_error"
@@ -308,8 +315,8 @@ async def test_rebind_couples_opened_credential_to_its_exclusion_authority(inter
         await binding.prepare_backend()
 
     member = STTProviderName.DEEPGRAM
-    binding = RollingMemberBinding(member, Backend)
-    binding.apply_key("old")
+    credential = RollingMemberCredential("old")
+    binding = RollingMemberBinding(member, Backend, credential)
     rolling = _make(
         RollingProviderDefinition(
             STTProviderName.ELEVENLABS_SCRIBE,
@@ -320,7 +327,7 @@ async def test_rebind_couples_opened_credential_to_its_exclusion_authority(inter
             member,
             binding.build_backend,
             binding.is_configured,
-            rebind=binding.apply_key,
+            refresh=binding.refresh,
             prepare_backend=prepare,
             close_backend=binding.close,
         ),
@@ -328,7 +335,7 @@ async def test_rebind_couples_opened_credential_to_its_exclusion_authority(inter
     opening = asyncio.create_task(rolling.open_session())
     try:
         await asyncio.wait_for(paused.wait(), 1)
-        assert rolling.rebind_member(member, "new")
+        credential.update("new")
         resume.set()
         if interruption == "member_handshake":
             with pytest.raises(ConnectionError) as obsolete:
@@ -342,6 +349,7 @@ async def test_rebind_couples_opened_credential_to_its_exclusion_authority(inter
             with pytest.raises(RuntimeError, match="401 new"):
                 await asyncio.wait_for(opening, 1)
         assert rolling.status(member).state is RollingProviderState.AUTH_FAILED
+        credential.update("new")
         with pytest.raises(RuntimeError, match="All rolling ASR providers are excluded"):
             await rolling.open_session()
         assert (
@@ -429,20 +437,12 @@ async def test_rebind_member_clears_only_that_member_exclusion() -> None:
         fail_times=99,
     )
     scribe_ready = _ScriptedBackend(_ScriptedSession())
-    scribe_backend: _ScriptedBackend | None = scribe_failed
-    scribe_configured = True
-
-    def scribe_is_configured() -> bool:
-        return scribe_configured
-
-    def scribe_build_backend() -> _ScriptedBackend:
-        assert scribe_backend is not None
-        return scribe_backend
-
-    def scribe_rebind(api_key: str) -> None:
-        nonlocal scribe_backend, scribe_configured
-        scribe_configured = bool((api_key or "").strip())
-        scribe_backend = scribe_ready if scribe_configured else None
+    credential = RollingMemberCredential("original")
+    binding = RollingMemberBinding(
+        STTProviderName.ELEVENLABS_SCRIBE,
+        lambda key: scribe_failed if key == "original" else scribe_ready,
+        credential,
+    )
 
     gemini_session = _ScriptedSession(error=RuntimeError("quota_exceeded"))
     gemini, gemini_backend = _definition(
@@ -453,10 +453,10 @@ async def test_rebind_member_clears_only_that_member_exclusion() -> None:
     )
     scribe = RollingProviderDefinition(
         name=STTProviderName.ELEVENLABS_SCRIBE,
-        build_backend=scribe_build_backend,
-        is_configured=scribe_is_configured,
+        build_backend=binding.build_backend,
+        is_configured=binding.is_configured,
         classify_error=lambda exc: "auth",
-        rebind=scribe_rebind,
+        refresh=binding.refresh,
     )
     rolling = _make(gemini, scribe)
 
@@ -470,7 +470,7 @@ async def test_rebind_member_clears_only_that_member_exclusion() -> None:
     )
     assert gemini_backend.open_count == 1
 
-    assert rolling.rebind_member(STTProviderName.ELEVENLABS_SCRIBE, "rotated-key")
+    credential.update("rotated-key")
     assert rolling.status(STTProviderName.ELEVENLABS_SCRIBE).state is (
         RollingProviderState.AVAILABLE
     )

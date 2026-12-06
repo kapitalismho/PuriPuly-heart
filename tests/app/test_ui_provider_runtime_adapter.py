@@ -77,45 +77,16 @@ async def test_active_custom_http_secret_change_rebuilds_runtime_backend() -> No
 
 
 @pytest.mark.asyncio
-async def test_rolling_member_secret_change_rebinds_without_provider_apply() -> None:
+@pytest.mark.parametrize("committed", [True, False])
+async def test_rolling_secret_change_does_not_reapply_providers(committed: bool) -> None:
     settings = AppSettingsVNext()
-    change_secret = AsyncMock(return_value=True)
+    change_secret = AsyncMock(return_value=committed)
     apply = AsyncMock(return_value=True)
-    rebound: list[tuple[str, str]] = []
     adapter = _adapter(settings, change_secret=change_secret, apply=apply)
-    adapter.provider_application.rebind_rolling_stt_secret = lambda key, value: rebound.append(
-        (key, value)
-    )
 
-    assert await adapter.persist_provider_secret_change(
-        "gemini_api_key",
-        "rotated-key",
-    )
+    result = await adapter.persist_provider_secret_change("gemini_api_key", "rotated-key")
+    assert result is committed
 
-    assert rebound == [("gemini_api_key", "rotated-key")]
-    apply.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_failed_secret_change_does_not_rebind_rolling() -> None:
-    settings = AppSettingsVNext()
-    change_secret = AsyncMock(return_value=False)
-    apply = AsyncMock(return_value=True)
-    rebound: list[tuple[str, str]] = []
-    adapter = _adapter(settings, change_secret=change_secret, apply=apply)
-    adapter.provider_application.rebind_rolling_stt_secret = lambda key, value: rebound.append(
-        (key, value)
-    )
-
-    assert (
-        await adapter.persist_provider_secret_change(
-            "gemini_api_key",
-            "rotated-key",
-        )
-        is False
-    )
-
-    assert rebound == []
     apply.assert_not_awaited()
 
 
