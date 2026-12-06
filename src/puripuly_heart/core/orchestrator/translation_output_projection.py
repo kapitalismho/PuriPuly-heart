@@ -1563,6 +1563,8 @@ class TranslationOutputProjectionOwner:
         if (
             decision.reason == "status_promoted"
             and decision.metadata.get("reused_preview_send") is True
+        ) or (
+            decision.reason == "pages_reused" and decision.metadata.get("self_turn_final") is True
         ):
             self.diagnostics.record_output_latency_stage(
                 LatencyStageDiagnostic(
@@ -1573,7 +1575,13 @@ class TranslationOutputProjectionOwner:
                 )
             )
             return
-        if decision.reason not in {"status_promoted", "first_page_sent", "output_send_failed"}:
+        if decision.reason not in {
+            "status_promoted",
+            "first_page_sent",
+            "revision_page_sent",
+            "pages_reused",
+            "output_send_failed",
+        }:
             self.diagnostics.abandon_pending_latency_output("self", UUID(decision.publication_id))
 
     def _dashboard_order(self, channel: ChannelId, utterance_id: UUID) -> int:

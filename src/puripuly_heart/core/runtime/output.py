@@ -70,6 +70,8 @@ from puripuly_heart.domain.models import ChannelId, OSCMessage
 OutputRuntimeState = Literal["open", "closing", "closed"]
 SELF_SPEECH_TYPING_REASON = "self_speech_pending"
 _COMPLETED_PUBLICATION_LIMIT = COMPLETED_BATCH_LIMIT
+_SELF_STREAM_PAGE_SUCCESS = {"first_page_sent", "revision_page_sent", "pages_reused"}
+_SELF_STREAM_SEND_FAILURE = {"output_send_failed", "page_send_failed", "destination_publish_failed"}
 logger = logging.getLogger(__name__)
 
 
@@ -149,7 +151,6 @@ class _SelfStreamDelivery:
     offered_source_revision: int = 0
     promotion_revision: int = -1
     offered_fingerprint: tuple[object, ...] | None = None
-    sent_fingerprint: tuple[object, ...] | None = None
     receipt: str | None = None
     settled: bool = False
     batch: DestinationBatch | None = None
@@ -865,6 +866,12 @@ class OutputRuntime:
         state = self._self_streams.get(message.utterance_id)
         if (
             status == "page_send_failed"
+            and state is not None
+            and message.presentation_revision == state.offered_revision
+        ):
+            state.receipt = status
+        if (
+            status == "page_send_failed"
             or state is None
             or message.presentation_revision != state.offered_revision
         ):
@@ -891,12 +898,10 @@ class OutputRuntime:
                 )
             return
         state.receipt = status
-        if status == "first_page_sent":
-            state.sent_fingerprint = state.offered_fingerprint
         result = self._observe_result(
             status=(
                 OUTPUT_ROUTING_DECISION_PUBLISHED
-                if status == "first_page_sent"
+                if status in _SELF_STREAM_PAGE_SUCCESS
                 else OUTPUT_ROUTING_DECISION_SKIPPED
             ),
             route=OUTPUT_ROUTE_SELF_CHATBOX,
@@ -907,6 +912,7 @@ class OutputRuntime:
                 "stage": "self_stream_delivery",
                 "physical_ack": False,
                 "presentation_revision": message.presentation_revision,
+                "self_turn_final": state.snapshot.status != "active",
                 "source_revision": state.offered_source_revision,
                 "turn_generation": message.turn_generation,
                 "turn_order": message.turn_order,
@@ -995,11 +1001,13 @@ class OutputRuntime:
                         if state.is_current is not None
                         else (payload, snapshot.source_text, indexes, languages)
                     )
+                    same_offer = state.offered_fingerprint == fingerprint
+                    already_sent = same_offer and state.receipt in _SELF_STREAM_PAGE_SUCCESS
                     if (
                         terminal
-                        and state.offered_fingerprint == fingerprint
+                        and same_offer
                         and state.promotion_revision != snapshot.revision
-                        and (state.sent_fingerprint == fingerprint or state.receipt is None)
+                        and (already_sent or state.receipt is None)
                     ):
                         promote = getattr(self.chatbox, "promote_self_turn", None)
                         if promote is not None:
@@ -1014,7 +1022,7 @@ class OutputRuntime:
                             metadata={
                                 "stage": "self_turn_status_promoted",
                                 "physical_ack": False,
-                                "reused_preview_send": state.sent_fingerprint == fingerprint,
+                                "reused_preview_send": already_sent,
                                 "queued_payload": state.receipt is None,
                                 "presentation_revision": snapshot.revision,
                                 "preview_revision": state.offered_revision,
@@ -1023,12 +1031,17 @@ class OutputRuntime:
                         )
                         if self._self_stream_delivery_observer is not None:
                             self._self_stream_delivery_observer(result.decision)
-                    if state.sent_fingerprint == fingerprint:
+                    if already_sent:
                         if terminal:
                             state.settled = True
                     elif state.offered_revision != snapshot.revision:
-                        same_pending = state.offered_fingerprint == fingerprint and (
-                            state.receipt is None or state.is_current is not None
+                        same_pending = same_offer and (
+                            state.receipt is None
+                            or state.promotion_revision == snapshot.revision
+                            or (
+                                state.is_current is not None
+                                and state.receipt not in _SELF_STREAM_SEND_FAILURE
+                            )
                         )
                         if not same_pending:
                             state.offered_revision = snapshot.revision

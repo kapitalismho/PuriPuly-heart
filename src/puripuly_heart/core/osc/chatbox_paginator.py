@@ -42,6 +42,9 @@ class ChatboxPaginator:
     _active_message: OSCMessage | None = field(default=None, init=False, repr=False)
     _active_page_index: int = field(default=0, init=False, repr=False)
     _active_page_count: int = field(default=0, init=False, repr=False)
+    _revision_first_page: int = field(default=0, init=False, repr=False)
+    _sent_turn_key: tuple[int, int] | None = field(default=None, init=False, repr=False)
+    _sent_pages: list[str | None] = field(default_factory=list, init=False, repr=False)
     _active_message_has_success: bool = field(default=False, init=False, repr=False)
     _latest_self_turn_key: tuple[int, int] | None = field(default=None, init=False, repr=False)
     _latest_self_utterance_id: UUID | None = field(default=None, init=False, repr=False)
@@ -107,6 +110,7 @@ class ChatboxPaginator:
                 )
         if forget_revision and status not in {
             "first_page_sent",
+            "revision_page_sent",
             "output_send_failed",
             "page_send_failed",
         }:
@@ -201,6 +205,7 @@ class ChatboxPaginator:
         active = self._active_message
         if active is not None and active.is_current is not None and not active.is_current():
             self._notify_delivery(active, "publication_revoked")
+            self._sent_pages.clear()
             self._clear_active_message()
         if not self._is_paginating():
             self._drain_pending_messages()
@@ -213,10 +218,8 @@ class ChatboxPaginator:
         self._send_next_page()
 
         if self._pending_pages:
-            self._next_page_at = now + self.page_interval_s
             return
 
-        self._next_page_at = 0.0
         if self._active_message is not None:
             self._stream_final_revisions.pop(
                 (self._active_message.utterance_id, self._active_message.presentation_revision),
@@ -231,7 +234,10 @@ class ChatboxPaginator:
         assert self._pending_pages is not None
         page = self._pending_pages.pop(0)
         self._active_page_index += 1
-        self._send_page(mode="queued", text=page, remaining_parts=len(self._pending_pages))
+        sent = self._send_page(text=page, remaining_parts=len(self._pending_pages))
+        if self._sent_turn_key is not None:
+            self._sent_pages.append(page if sent else None)
+        self._next_page_at = self.clock.now() + self.page_interval_s
 
     def send_immediate(self, text: str) -> tuple[bool, ErrorDiagnostics | None]:
         """Return local send outcome and safe cause without changing pagination."""
@@ -310,6 +316,8 @@ class ChatboxPaginator:
         self._pending_pages.clear()
         self._pending_messages.clear()
         self._stream_final_revisions.clear()
+        self._sent_pages.clear()
+        self._sent_turn_key = None
         self._next_page_at = 0.0
         self._schedule_changed.set()
         self._active_message = None
@@ -483,7 +491,6 @@ class ChatboxPaginator:
         assert self._pending_pages is not None
         dropped_pages = len(self._pending_pages)
         self._pending_pages.clear()
-        self._next_page_at = 0.0
         self._schedule_changed.set()
         if self._active_message is not None:
             self._stream_final_revisions.pop(
@@ -503,9 +510,11 @@ class ChatboxPaginator:
 
     def _start_message(self, message: OSCMessage, parts: list[str]) -> None:
         if message.is_current is not None and not message.is_current():
+            self._sent_pages.clear()
             self._notify_delivery(message, "publication_revoked")
             return
         if not parts:
+            self._sent_pages.clear()
             self._notify_delivery(message, "output_empty")
             self._record_stage(
                 "message_terminal",
@@ -514,17 +523,33 @@ class ChatboxPaginator:
             )
             return
 
-        head = parts[0]
-        tail = parts[1:]
+        prefix = 0
+        if message.self_turn_key is not None and message.self_turn_key == self._sent_turn_key:
+            for sent, part in zip(self._sent_pages, parts):
+                if sent != part:
+                    break
+                prefix += 1
+            if prefix == len(parts) and any(
+                self._sent_pages[i] is not None for i in range(prefix, len(self._sent_pages))
+            ):
+                prefix -= 1
+        correct_now = prefix < len(self._sent_pages)
+        del self._sent_pages[prefix:]
+        self._sent_turn_key = message.self_turn_key
+        if prefix == len(parts):
+            self._notify_delivery(message, "pages_reused")
+            return
+
         self._active_message = message
-        self._active_page_index = 0
+        self._revision_first_page = prefix
+        self._active_page_index = prefix - 1
         self._active_page_count = len(parts)
         self._active_message_has_success = False
-        self._send_page(mode="queued", text=head, remaining_parts=len(tail))
-
-        if tail:
-            self._pending_pages.extend(tail)
-            self._next_page_at = self.clock.now() + self.page_interval_s
+        del parts[:prefix]
+        self._pending_pages = parts
+        if not prefix or correct_now or self.clock.now() >= self._next_page_at:
+            self._send_next_page()
+        if self._pending_pages:
             self._schedule_changed.set()
             return
         self._stream_final_revisions.pop(
@@ -565,7 +590,8 @@ class ChatboxPaginator:
             break_on_hyphens=False,
         )
 
-    def _send_page(self, *, mode: str, text: str, remaining_parts: int) -> bool:
+    def _send_page(self, *, text: str, remaining_parts: int) -> bool:
+        first_attempt = self._active_page_index == self._revision_first_page
         try:
             self.sender.send_chatbox(text)
         except Exception as exc:
@@ -581,10 +607,10 @@ class ChatboxPaginator:
             if self._active_message is not None:
                 self._notify_delivery(
                     self._active_message,
-                    "output_send_failed" if self._active_page_index == 0 else "page_send_failed",
+                    "output_send_failed" if first_attempt else "page_send_failed",
                     diagnostics,
                 )
-            if mode == "queued" and remaining_parts == 0:
+            if remaining_parts == 0:
                 active = self._active_message
                 self._record_stage(
                     "message_terminal",
@@ -592,33 +618,34 @@ class ChatboxPaginator:
                     status="output_send_failed",
                 )
             return False
-        if mode == "queued":
-            first_successful_page = not self._active_message_has_success
-            self._active_message_has_success = True
-            if self._active_message is not None and self._active_page_index == 0:
-                self._notify_delivery(self._active_message, "first_page_sent")
-            active = self._active_message
-            self._record_stage(
-                "page_send",
-                utterance_id=None if active is None else str(active.utterance_id),
-                page_index=self._active_page_index,
-                first_successful_page=first_successful_page,
-                page_count=self._active_page_count,
-                remaining_parts=remaining_parts,
-                text_len=len(text),
-                turn_generation=None if active is None else active.turn_generation,
-                turn_order=None if active is None else active.turn_order,
-                presentation_revision=(None if active is None else active.presentation_revision),
-                target_indexes=() if active is None else active.target_indexes,
-                target_languages=() if active is None else active.target_languages,
-                self_turn_final=(
-                    None
-                    if active is None
-                    else self._stream_final_revisions.get(
-                        (active.utterance_id, active.presentation_revision)
-                    )
-                ),
+        first_successful_page = not self._active_message_has_success
+        self._active_message_has_success = True
+        active = self._active_message
+        if active is not None and first_attempt:
+            self._notify_delivery(
+                active, "first_page_sent" if self._active_page_index == 0 else "revision_page_sent"
             )
+        self._record_stage(
+            "page_send",
+            utterance_id=None if active is None else str(active.utterance_id),
+            page_index=self._active_page_index,
+            first_successful_page=first_successful_page,
+            page_count=self._active_page_count,
+            remaining_parts=remaining_parts,
+            text_len=len(text),
+            turn_generation=None if active is None else active.turn_generation,
+            turn_order=None if active is None else active.turn_order,
+            presentation_revision=(None if active is None else active.presentation_revision),
+            target_indexes=() if active is None else active.target_indexes,
+            target_languages=() if active is None else active.target_languages,
+            self_turn_final=(
+                None
+                if active is None
+                else self._stream_final_revisions.get(
+                    (active.utterance_id, active.presentation_revision)
+                )
+            ),
+        )
         return True
 
     def _record_stage(self, event: str, **fields: object) -> None:

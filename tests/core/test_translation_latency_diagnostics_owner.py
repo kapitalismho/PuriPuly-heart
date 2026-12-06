@@ -893,6 +893,39 @@ async def test_promoted_preview_measures_final_acceptance_without_inventing_fina
 
 
 @pytest.mark.asyncio
+async def test_final_retracts_unsent_tail_and_accepts_already_sent_page():
+    clock, logging, sender = FakeClock(_now=10.0), RuntimeLogging(), FakeSender()
+    owner, paginator, runtime, projection = _stream_latency_projection(clock, logging, sender)
+    uid = uuid4()
+    owner.record_latency_stage(
+        LatencyStageDiagnostic(channel="self", utterance_id=uid, stage="last_speech", timestamp=9.0)
+    )
+    config = owner.config_snapshot()
+    config = replace(config, value=replace(config.value, chatbox_include_source=False))
+    long = _stream_latency_snapshot(uid, final=False)
+    target = long.targets[0]
+    short = replace(
+        long, targets=(replace(target, translation=Translation(uid, "abcd", target_language="en")),)
+    )
+    try:
+        await projection.project_self_turn(short, config, source="Mic")
+        clock.advance(1)
+        await projection.project_self_turn(replace(long, revision=2), config, source="Mic")
+        clock.advance(1)
+        await projection.project_self_turn(
+            replace(short, revision=3, source_closed=True, status="complete"), config, source="Mic"
+        )
+        clock.advance(3)
+        paginator.process_due()
+        assert sender.sent == ["abcd"]
+        assert logging.basic == [
+            "[Basic][Latency] channel=self endpoint=chatbox_final_accepted last_speech_to_chatbox_final_accepted_ms=3000"
+        ]
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
 async def test_failed_preview_later_success_stays_preview_until_genuine_final_send():
     class FailsOnceSender(FakeSender):
         def __init__(self):
