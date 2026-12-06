@@ -113,10 +113,13 @@ class SelfSourceCapture:
         return not self._failed and self._member != "rolling_free"
 
     def cutoff(self) -> None:
+        self._break_continuity()
+        self._pieces.clear()
+
+    def _break_continuity(self) -> None:
         self._epoch_scope = None
         self._last_provider_audio = None
         self._last_speech = self._previous_end = None
-        self._pieces.clear()
         self._sent_ids.clear()
 
     def session_opened(self, epoch: str, member: str, scope: _Scope | None) -> None:
@@ -140,10 +143,20 @@ class SelfSourceCapture:
         floor = max(self._started_at, scope.since)
         total = 0
         for span in ranges:
-            if span.source_start_monotonic_s < floor:
+            if span.source_start_monotonic_s < floor or span.normalized_start_sample is None:
                 return False
             total += span.normalized_sample_count
         return total == count
+
+    def needs_fresh_writer(self, ranges: tuple[AudioCaptureSpan, ...], samples: int) -> bool:
+        scope = self.scope
+        return (
+            self._member == "gemini_transcribe"
+            and scope is not None
+            and self._epoch_scope is not scope
+            and samples > 0
+            and self._owned(ranges, samples, scope)
+        )
 
     def provider_audio(self, ranges: tuple[AudioCaptureSpan, ...], samples: int) -> None:
         scope = self._epoch_scope
@@ -161,7 +174,10 @@ class SelfSourceCapture:
         if scope is None:
             return
         if event.boundary_reason == "source_discontinuity":
-            self.cutoff()
+            self._break_continuity()
+            open_ids = [uid for uid, piece in self._pieces.items() if piece.seal is None]
+            for uid in open_ids:
+                del self._pieces[uid]
             self.sender.refresh()
         elif (
             event.speech_observed

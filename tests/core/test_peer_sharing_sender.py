@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -125,11 +126,18 @@ async def test_native_gemini_units_survive_cutoff_only_on_ordinary_self(
     async def retransmit(session):
         async for event in receive(session):
             yield event
+            if isinstance(event, STTRecognitionUnit) and event.is_final:
+                origins.append((event.text, event.identity))
             if isinstance(event, STTRecognitionUnit):
                 yield event
 
     monkeypatch.setattr(_GeminiTranscribeLiveSession, "turn_events", retransmit)
     lives = []
+    origins = []
+    clock = asyncio.get_running_loop()
+    real_clock = clock.time
+    offset = 0.0
+    monkeypatch.setattr(clock, "time", lambda: real_clock() + offset)
 
     async def factory(_settings, epoch):
         session, live = await _gemini_session(epoch=epoch)
@@ -166,28 +174,41 @@ async def test_native_gemini_units_survive_cutoff_only_on_ordinary_self(
         if cutoff == "stop":
             sender.set_scope(new_scope)
         assert not sender.ready
-        lives[0].push(_gemini_message(final="old pending"))
-        await wait_until(lambda: len(local.messages) == 4)
-        assert len(lives) == 1 and not lives[0].closed
-        assert [u.text for _, u in sent] == [" one ", "repeat", "repeat"]
-        _retire(lives[0])
-        await wait_until(lambda: lives[0].closed)
-        await sink.handle_stream_input(replace(_audio(16), speech_observed=False))
-        await wait_until(lambda: len(lives) == 2 and lives[1].sent)
+        uid = await _onset(sink, 16)
+        await sink.handle_vad_event(SpeechEnd(uid))
+        await wait_until(
+            lambda: len(lives) == 2 and any(i.get("audio_stream_end") for i in lives[1].sent)
+        )
         lives[1].push(_gemini_message(final="fresh"))
+        await wait_until(lambda: len(local.messages) == 4)
+        # A slow old final arrives after the successor has already published; neither waits.
+        offset += 6
+        await asyncio.sleep(0)
+        assert not lives[0].closed
+        lives[0].push(_gemini_message(final="old pending"))
         await wait_until(lambda: len(local.messages) == 5)
         assert [msg.text for msg in local.messages] == [
             " one ",
             "repeat",
             "repeat",
-            "old pending",
             "fresh",
+            "old pending",
         ]
+        assert [str(identity.unit_id) for text, identity in origins if text] == [
+            str(msg.utterance_id) for msg in local.messages
+        ]
+        assert origins[-1][1].stream == origins[0][1].stream != origins[-2][1].stream
+        assert [unit.text for _, unit in sent] == [" one ", "repeat", "repeat", "fresh"]
         assert (sent[-1][0], sent[-1][1].text) == (new_scope, "fresh")
         assert [value for value, _ in readiness] == [True, False, True]
         record_property(
             "cutoff_to_successor_ready_ms", round(1000 * (readiness[-1][1] - cutoff_at), 3)
         )
+        if cutoff == "room":
+            offset += 60
+            await wait_until(lambda: lives[0].closed)
+            assert not lives[1].closed and sender.ready
+    assert all(live.closed for live in lives)
 
 
 @pytest.mark.asyncio
@@ -231,6 +252,117 @@ async def test_enabling_does_not_promote_existing_session_or_pre_cutoff_preroll(
             "after detach",
         ]
         assert not sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["gemini_transcribe", "rolling_free"])
+async def test_active_and_debounced_turn_finish_on_old_writer_then_handoff_once(provider):
+    from puripuly_heart.core.audio.format import float32_to_pcm16le_bytes
+
+    lives = []
+
+    class GeminiBackend:
+        async def open_session(self, *, projection):
+            assert sum(not old.closed for old in lives) < 2
+            # An evicted reader must actually close before the next socket is opened.
+            session, live = await _gemini_session(epoch=projection.provider_epoch_id)
+            lives.append(live)
+            return session
+
+    backend = (
+        RollingSTTBackend(
+            (
+                RollingProviderDefinition(
+                    STTProviderName.GEMINI_TRANSCRIBE, GeminiBackend, lambda: True
+                ),
+            ),
+            channel="self",
+        )
+        if provider == "rolling_free"
+        else GeminiBackend()
+    )
+
+    async def factory(_, epoch):
+        return await backend.open_session(projection=STTSessionProjection("scoped", epoch))
+
+    def audio(first, *, speech=True):
+        frame = _audio(first)
+        frame.chunk.fill((first + 1) / 128)
+        return replace(frame, speech_observed=speech)
+
+    def start(frame, pre):
+        return SpeechStart(uuid4(), pre.chunk, frame.chunk, pre.capture, frame.capture)
+
+    def pcm(live):
+        return b"".join(item["audio"]["data"] for item in live.sent if "audio" in item)
+
+    encoded = float32_to_pcm16le_bytes
+    async with _pipeline(provider, factory, backend_close=getattr(backend, "close", None)) as setup:
+        _, sink, local, sender, sent, _, _ = setup
+        uid = await _onset(sink, 0)
+        await sink.handle_vad_event(SpeechEnd(uid))
+        await wait_until(lambda: lives and any(i.get("audio_stream_end") for i in lives[0].sent))
+        # The first positive frame is already at Gemini, but local VAD is still debouncing.
+        candidate = audio(16)
+        await sink.handle_stream_input(candidate)
+        await wait_until(lambda: pcm(lives[0]).endswith(encoded(candidate.chunk)))
+        sender.set_scope("b")
+        crossing = start(candidate, _audio(0))
+        await sink.handle_vad_event(crossing)
+        middle = audio(32)
+        await sink.handle_stream_input(middle)
+        sender.set_scope("c")
+        await sink.handle_vad_event(SpeechEnd(crossing.utterance_id))
+        await wait_until(lambda: sum(bool(i.get("audio_stream_end")) for i in lives[0].sent) == 2)
+        assert len(lives) == 1 and not sender.ready
+
+        idle = audio(48, speech=False)
+        await sink.handle_stream_input(idle)
+        await wait_until(lambda: pcm(lives[0]).endswith(encoded(idle.chunk)))
+        assert len(lives) == 1
+        old_bytes = pcm(lives[0])
+        # Capture reports an overlapping span: half was already submitted as idle.
+        fresh = audio(56)
+        fresh.chunk[:8] = idle.chunk[-8:]
+        await sink.handle_stream_input(
+            replace(fresh, pre_roll=idle.chunk, pre_roll_capture=idle.capture)
+        )
+        event = start(fresh, idle)
+        await sink.handle_vad_event(event)
+        await sink.handle_vad_event(SpeechEnd(event.utterance_id))
+        await wait_until(
+            lambda: len(lives) == 2 and any(i.get("audio_stream_end") for i in lives[1].sent)
+        )
+        assert pcm(lives[0]) == old_bytes and pcm(lives[1]) == encoded(fresh.chunk[8:])
+        lives[1].push(_gemini_message(final="fresh c"))
+        await wait_until(lambda: len(local.messages) == 1)
+        lives[0].push(_gemini_message(final="crossing"))
+        await wait_until(lambda: len(local.messages) == 2)
+
+        sender.set_scope(None)
+        sender.set_scope("d")
+        sender.set_scope("e")
+        assert len(lives) == 2
+        fresh = audio(80)
+        await sink.handle_stream_input(fresh)
+        await wait_until(lambda: len(lives) == 3 and pcm(lives[2]) == encoded(fresh.chunk))
+        assert lives[0].closed and not lives[1].closed
+        lives[0].push(_gemini_message(final="after eviction"))
+        lives[2].push(_gemini_message(final="fresh e"))
+        await wait_until(lambda: len(local.messages) == 3)
+        lives[1].push(_gemini_message(final="pending c"))
+        await wait_until(lambda: len(local.messages) == 4)
+        assert [msg.text for msg in local.messages] == [
+            "fresh c",
+            "crossing",
+            "fresh e",
+            "pending c",
+        ]
+        assert [(scope, unit.text) for scope, unit in sent] == [("c", "fresh c"), ("e", "fresh e")]
+        _retire(lives[1])
+        await wait_until(lambda: lives[1].closed)
+        assert not lives[2].closed
+    assert all(live.closed for live in lives)
 
 
 @pytest.mark.asyncio
@@ -363,6 +495,94 @@ async def test_segment_authority_is_captured_at_onset_and_self_still_merges():
         assert sent[-1][1].gap_s is None
         capture.note_recognition_failure("provider_failed")
         assert not sender.ready and readiness[-1][0] is False
+
+
+class _DelayedSegmentSession(BlockingScopedSession):
+    def __init__(self):
+        super().__init__()
+        self.release_first_send.set()
+        self.release_second_send.set()
+        self.sealed = {}
+
+    async def open(self, _settings, _epoch):
+        return self
+
+    async def seal_turn(self, identity, **kwargs):
+        self.sealed[identity.segment.segment_id] = identity
+
+    async def final(self, uid, text, *, retry=False):
+        from puripuly_heart.core.stt.backend import STTProviderTurnTerminal
+
+        await wait_until(lambda: uid in self.sealed)
+        terminal = STTProviderTurnTerminal(
+            self.sealed.pop(uid), "final", text, text_authority="authoritative"
+        )
+        self.events.put_nowait(terminal)
+        if retry:
+            self.events.put_nowait(terminal)
+
+
+async def _mute_boundary(sink):
+    await sink.handle_stream_input(
+        CaptureStreamInput(np.empty(0, np.float32), (), boundary_reason="source_discontinuity")
+    )
+
+
+@pytest.mark.asyncio
+async def test_mute_preserves_delayed_sealed_final_but_not_open_speech():
+    session = _DelayedSegmentSession()
+    async with _pipeline("local_granite", session.open) as setup:
+        _, sink, local, _, sent, readiness, _ = setup
+        sealed = await _onset(sink, 0)
+        await sink.handle_vad_event(SpeechEnd(sealed, reason="decay"))
+        await wait_until(lambda: sealed in session.sealed)
+        await _mute_boundary(sink)
+        await session.final(sealed, "before mute", retry=True)
+        await wait_until(lambda: len(local.messages) == 1)
+        assert [(key, u.unit_id, u.text, u.seal) for key, u in sent] == [
+            ("a", str(sealed), "before mute", "decay")
+        ]
+
+        after = await _onset(sink, 16)
+        await sink.handle_vad_event(SpeechEnd(after))
+        await session.final(after, "after mute")
+        await wait_until(lambda: len(local.messages) == 2)
+        assert sent[-1][1].unit_id == str(after) and sent[-1][1].gap_s is None
+
+        crossing = await _onset(sink, 32)
+        await _mute_boundary(sink)
+        await sink.handle_stream_input(_audio(48))
+        await sink.handle_vad_event(SpeechEnd(crossing))
+        await session.final(crossing, "spans mute")
+        await wait_until(lambda: len(local.messages) == 3)
+        assert [m.text for m in local.messages] == ["before mute", "after mute", "spans mute"]
+        assert [u.text for _, u in sent] == ["before mute", "after mute"]
+        assert [ready for ready, _ in readiness] == [True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("next_scope", ["new room", "new roster", None])
+async def test_scope_change_revokes_sealed_final_held_across_mute(next_scope):
+    session = _DelayedSegmentSession()
+    async with _pipeline("local_granite", session.open) as setup:
+        _, sink, local, sender, sent, _, _ = setup
+        sealed = await _onset(sink, 0)
+        await sink.handle_vad_event(SpeechEnd(sealed))
+        await wait_until(lambda: sealed in session.sealed)
+        await _mute_boundary(sink)
+        sender.set_scope(next_scope)
+        if next_scope is None:
+            sender.set_scope("a")
+        await session.final(sealed, "old conversation")
+        await wait_until(lambda: len(local.messages) == 1)
+        assert not sent
+
+        fresh = await _onset(sink, 16)
+        await sink.handle_vad_event(SpeechEnd(fresh))
+        await session.final(fresh, "new conversation")
+        await wait_until(lambda: len(local.messages) == 2)
+        assert [m.text for m in local.messages] == ["old conversation", "new conversation"]
+        assert [(key, u.text) for key, u in sent] == [(next_scope or "a", "new conversation")]
 
 
 def test_segment_timing_uses_gated_capture_not_final_or_seal_receipt():
