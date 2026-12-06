@@ -299,10 +299,13 @@ class DirectVoiceChannel:
         if lane.cleanup is None:
             self._targets[lane.index] = None
 
+    def _session_failed(self, lane: _Target) -> None:
+        self._fail(lane, "transport_failed" if lane.ready else "startup_failed")
+
     def _fail(self, lane: _Target, reason: DirectVoiceFailureReason) -> None:
         if self._closed or not lane.active:
             return
-        if lane.standby is not None:
+        if not lane.used:
             self._retire_unused(lane)
         else:
             self._revoke(lane)
@@ -343,7 +346,7 @@ class DirectVoiceChannel:
                     target_language=lane.language,
                     on_source=lambda text, language: self._on_source(lane, text, language),
                     on_translation=lambda text: self._on_translation(lane, text),
-                    on_error=lambda: self._fail(lane, "transport_failed"),
+                    on_error=lambda: self._session_failed(lane),
                 )
             finally:
                 open_deadline.cancel()
@@ -379,7 +382,7 @@ class DirectVoiceChannel:
             self._fail(lane, "startup_failed")
             self._report_cleanup_failure(lane)
         except Exception:
-            self._fail(lane, "transport_failed" if lane.ready else "startup_failed")
+            self._session_failed(lane)
         finally:
             if opened:
                 await self._close_lane(lane)

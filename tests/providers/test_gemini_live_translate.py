@@ -7,7 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from puripuly_heart.core.runtime.direct_voice import DirectVoiceStartupCleanupError
+from puripuly_heart.core.runtime.direct_voice import (
+    DirectVoiceChannel,
+    DirectVoiceStartupCleanupError,
+)
 from puripuly_heart.providers.stt import gemini_live_translate, gemini_transcribe
 from puripuly_heart.providers.stt.gemini_live_translate import GeminiLiveTranslateBackend
 from puripuly_heart.providers.stt.genai_network import _LiveRedirectGuard
@@ -106,6 +109,103 @@ async def test_live_translate_wire_delivers_independent_deltas_across_turn_compl
         for data in ("AQA=", "AgA=")
     ]
     assert all(client.is_closed for client in clients)
+
+
+@pytest.mark.parametrize("stage", ["handshake", "client"])
+async def test_failed_setup_releases_fresh_speech_only_after_old_client_cleanup(
+    certificates, monkeypatch, stage
+):
+    root, _, contexts = certificates
+    monkeypatch.setenv("SSL_CERT_FILE", str(root))
+    cleanup_started, release = asyncio.Event(), asyncio.Event()
+    openings = []
+    failures = []
+    failed_transports = []
+    loop = asyncio.get_running_loop()
+    packets = {target: asyncio.Queue() for target in ("en", "ja")}
+    real_closers = gemini_live_translate._live_resource_closers
+
+    def hold_first_cleanup(resources):
+        close, *remaining = real_closers(resources)
+
+        async def held_close():
+            if not cleanup_started.is_set():
+                cleanup_started.set()
+                await release.wait()
+            await close()
+
+        return held_close, *remaining
+
+    async def handler(ws):
+        setup = json.loads(await ws.recv())["setup"]
+        target = setup["generationConfig"]["translationConfig"]["targetLanguageCode"]
+        openings.append(target)
+        if stage == "handshake" and target == "en" and openings.count("en") == 1:
+            await ws.close(code=1011)
+            return
+        await ws.send(json.dumps({"setupComplete": {}}))
+        async for packet in ws:
+            packets[target].put_nowait(json.loads(packet)["realtime_input"]["audio"]["data"])
+
+    async def publish(_snapshot):
+        pytest.fail("received a caption without a transcription")
+
+    def open_session(*, target_language, **kwargs):
+        return GeminiLiveTranslateBackend(api_key=target_language).open_session(
+            target_language=target_language, **kwargs
+        )
+
+    if stage == "handshake":
+        monkeypatch.setattr(gemini_live_translate, "_live_resource_closers", hold_first_cleanup)
+    async with (
+        asyncio.timeout(5),
+        loopback_websocket_server(handler, ssl=contexts["valid"]) as server,
+    ):
+        create_client = gemini_transcribe._create_genai_client_sync
+        url = f"https://localhost:{server.sockets[0].getsockname()[1]}"
+
+        def loopback_client(api_key, options):
+            if stage == "client" and api_key == "en" and not failed_transports:
+                failed_transports.extend((options.httpx_client, options.httpx_async_client))
+                close = options.httpx_client.close
+
+                def held_close():
+                    loop.call_soon_threadsafe(cleanup_started.set)
+                    asyncio.run_coroutine_threadsafe(release.wait(), loop).result(3)
+                    close()
+
+                options.httpx_client.close = held_close
+                raise OSError("synthetic client construction failure")
+            options.base_url = url
+            return create_client(api_key, options)
+
+        monkeypatch.setattr(gemini_transcribe, "_create_genai_client_sync", loopback_client)
+        channel = DirectVoiceChannel(
+            channel="self",
+            source_language="ko",
+            target_languages=("en", "ja"),
+            open_session=open_session,
+            publish=publish,
+            on_failure=lambda target, reason: failures.append((target, reason)),
+        )
+        try:
+            channel.prepare()
+            await cleanup_started.wait()
+            failure_at_cleanup = failures.copy()
+            channel.feed(b"\x01\x00", speech=True)
+            channel.feed(b"\x02\x00", speech=False)
+            assert [await packets["ja"].get(), await packets["ja"].get()] == ["AQA=", "AgA="]
+            prior_opens = 1 if stage == "handshake" else 0
+            assert openings.count("en") == prior_opens and packets["en"].empty()
+            release.set()
+            assert await asyncio.wait_for(packets["en"].get(), 1) == "AQA="
+            assert await packets["en"].get() == "AgA="
+            assert failure_at_cleanup == failures == [("en", "startup_failed")]
+            assert openings.count("en") == prior_opens + 1 and openings.count("ja") == 1
+            assert all(transport.is_closed for transport in failed_transports)
+        finally:
+            release.set()
+            await channel.close()
 
 
 @pytest.mark.parametrize("cancel_startup", [False, True])

@@ -107,7 +107,7 @@ def _create_transports_sync() -> tuple[Any, Any]:
             tls=tls, policy=policy, timeout=None, follow_redirects=True
         )
     except BaseException as primary:
-        _close_failed_preparation(primary, (sync_transport.close,))
+        primary._gemini_cleanup_retry = (sync_transport.close,)
         raise
     return sync_transport, async_transport
 
@@ -137,7 +137,12 @@ def _prepare_gemini_resources_sync(
     api_key: str, language_codes: Sequence[str], custom_vocabulary: Sequence[str]
 ) -> _GeminiClientResources:
     config = _build_live_config_sync(language_codes, custom_vocabulary)
-    return _prepare_live_resources_sync(api_key, config)
+    try:
+        return _prepare_live_resources_sync(api_key, config)
+    except BaseException as primary:
+        if closers := getattr(primary, "_gemini_cleanup_retry", ()):
+            _close_failed_preparation(primary, closers)
+        raise
 
 
 def _prepare_live_resources_sync(api_key: str, config: Any) -> _GeminiClientResources:
@@ -146,9 +151,9 @@ def _prepare_live_resources_sync(api_key: str, config: Any) -> _GeminiClientReso
         http_options = _build_http_options_sync(sync_transport, async_transport)
         client = _create_genai_client_sync(api_key, http_options)
     except BaseException as primary:
-        _close_failed_preparation(
-            primary,
-            (sync_transport.close, lambda: asyncio.run(async_transport.aclose())),
+        primary._gemini_cleanup_retry = (
+            sync_transport.close,
+            lambda: asyncio.run(async_transport.aclose()),
         )
         raise
     return _GeminiClientResources(

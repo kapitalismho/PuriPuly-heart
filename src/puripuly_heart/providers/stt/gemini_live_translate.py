@@ -63,7 +63,11 @@ class GeminiLiveTranslateBackend:
         )
         session = _GeminiLiveTranslateSession(preparation, on_source, on_translation, on_error)
         try:
-            await session.start()
+            try:
+                await session.start()
+            except Exception:
+                on_error()
+                raise
         except BaseException:
             try:
                 await session.close()

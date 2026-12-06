@@ -374,7 +374,10 @@ async def test_failed_setup_stays_idle_until_speech_and_preserves_other_used_lan
         await h.channel.close()
 
 
-async def test_speech_after_standby_open_timeout_waits_for_cancelled_opener_cleanup(clock):
+@pytest.mark.parametrize("prior_speech", [False, True])
+async def test_speech_after_standby_open_timeout_waits_for_cancelled_opener_cleanup(
+    clock, prior_speech
+):
     h = Harness()
     h.startup["en"] = asyncio.Event()
     release = asyncio.Event()
@@ -383,13 +386,18 @@ async def test_speech_after_standby_open_timeout_waits_for_cancelled_opener_clea
         await clock.advance()
         en, ja = h.sessions["en"][0], h.sessions["ja"][0]
         en.release_close = release
-        await clock.advance(6.1)
+        prior, speech, pause = b"\x03\x00", b"\x07\x00", b"\x00\x00"
+        await clock.advance(5.7)
+        if prior_speech:
+            h.channel.feed(prior, speech=True)
+            h.channel.feed(pause, speech=False)
+        await clock.advance(0.4)
         assert en.close_entered and not en.closed
-        speech, pause = b"\x07\x00", b"\x00\x00"
         h.channel.feed(speech, speech=True)
         h.channel.feed(pause, speech=False)
         await clock.advance()
-        assert h.sessions["en"] == [en] and ja.issued == [speech, pause]
+        expected_ja = [prior, pause, speech, pause] if prior_speech else [speech, pause]
+        assert h.sessions["en"] == [en] and ja.issued == expected_ja
         en.translation("stale")
         h.startup["en"].set()
         release.set()
