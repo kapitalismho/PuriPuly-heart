@@ -187,19 +187,23 @@ async def test_gate_drains_paced_audio_but_can_receive_after_three_seconds(clock
     try:
         h.channel.feed(captured, speech=True)
         await clock.advance()
+        session = h.sessions["en"][0]
+        hold = session.release_write = asyncio.Event()
+        gate = clock.now
         h.channel.gate_closed()
         await clock.advance()
-        session = h.sessions["en"][0]
-        assert session.audio == [captured]
+        assert session.issued == [captured]
         await clock.advance(0.05)
-        assert session.audio == [captured]
-        await clock.advance(0.051)
-        assert session.audio == [captured, bytes(3200)]
-        for count in range(2, 31):
-            await clock.advance(0.101)
-            assert len(session.audio) == 1 + count
+        assert session.issued == [captured]
+        for count in range(1, 31):
+            await clock.advance(gate + count / 10 + 0.010 - clock.now)
+            assert len(session.issued) == 1 + count
+            await clock.advance(0.012)
+            hold.set()
+            await clock.advance()
+            hold.clear()
         await clock.advance(0.55)
-        assert session.audio[1:] == [bytes(3200)] * 30
+        assert session.issued == session.audio == [captured] + [bytes(3200)] * 30
         session.source("끝까지", "ko")
         session.translation("The final words")
         await clock.advance()
@@ -216,6 +220,40 @@ async def test_gate_drains_paced_audio_but_can_receive_after_three_seconds(clock
         await h.channel.close()
 
 
+async def test_slow_target_and_late_timer_do_not_burst_silence_or_hold_sibling(clock):
+    h = Harness()
+    captured, zero = b"\x01\x00", bytes(3200)
+    try:
+        h.channel.feed(captured, speech=True)
+        await clock.advance()
+        en, ja = h.sessions["en"][0], h.sessions["ja"][0]
+        hold = en.release_write = asyncio.Event()
+        h.channel.gate_closed()
+        await clock.advance()
+        for _ in range(4):
+            await clock.advance(0.101)
+        assert en.issued == [captured, zero] and en.audio == [captured]
+        assert ja.audio == [captured] + [zero] * 4
+
+        hold.set()
+        await clock.advance(0.001)
+        await clock.advance(0.085)
+        assert en.issued == en.audio == [captured, zero]
+        await clock.advance(0.020)
+        assert en.audio == [captured, zero, zero]
+        assert ja.audio == [captured] + [zero] * 5
+
+        await clock.advance(0.380)
+        await clock.advance(0.085)
+        assert en.audio == [captured] + [zero] * 3
+        assert ja.audio == [captured] + [zero] * 6
+        await clock.advance(0.020)
+        assert en.audio == [captured] + [zero] * 4
+        assert ja.audio == [captured] + [zero] * 7
+    finally:
+        await h.channel.close()
+
+
 async def test_gate_reopen_cancels_remaining_padding_without_replay(clock):
     h = Harness(("en",))
     first, second = b"\x02\x00", b"\x03\x00"
@@ -228,6 +266,8 @@ async def test_gate_reopen_cancels_remaining_padding_without_replay(clock):
         session = h.sessions["en"][0]
         assert session.audio == [first, bytes(3200)]
         h.channel.feed(second, speech=True)
+        await clock.advance()
+        assert session.audio == [first, bytes(3200), second]
         for _ in range(4):
             await clock.advance(0.101)
         assert session.audio == [first, bytes(3200), second]

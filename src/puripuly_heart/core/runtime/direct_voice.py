@@ -88,6 +88,7 @@ class _Target:
     cleanup: Callable[[], Awaitable[None]] | None = None
     queued_bytes: int = 0
     tail_frames: int = 0
+    next_tail_at: float = 0.0
     active: bool = True
     ready: bool = False
     used: bool = False
@@ -237,6 +238,7 @@ class DirectVoiceChannel:
             if lane.has_speech:
                 started = True
                 lane.tail_frames = _TAIL_FRAMES
+                lane.next_tail_at = asyncio.get_running_loop().time() + _TAIL_FRAME_S
             lane.wake.set()
         if not already_gated and not started and self._revision == 0:
             self._utterance_id = None
@@ -337,9 +339,8 @@ class DirectVoiceChannel:
     async def _run_lane(self, lane: _Target) -> None:
         opened = False
         try:
-            open_deadline = asyncio.get_running_loop().call_later(
-                _START_TIMEOUT_S, self._fail, lane, "startup_failed"
-            )
+            loop = asyncio.get_running_loop()
+            open_deadline = loop.call_later(_START_TIMEOUT_S, self._fail, lane, "startup_failed")
             try:
                 session = await self._open_session(
                     source_language=self._source_language,
@@ -362,21 +363,25 @@ class DirectVoiceChannel:
                     if not lane.tail_frames:
                         await lane.wake.wait()
                         continue
+                    now = loop.time()
+                    if lane.next_tail_at - now < _TAIL_FRAME_S / 2:
+                        lane.next_tail_at = now + _TAIL_FRAME_S
                     try:
-                        async with asyncio.timeout(_TAIL_FRAME_S):
+                        async with asyncio.timeout_at(lane.next_tail_at):
                             await lane.wake.wait()
                         continue
                     except TimeoutError:
                         if lane.wake.is_set() or not lane.tail_frames:
                             continue
                         lane.tail_frames -= 1
+                        lane.next_tail_at += _TAIL_FRAME_S
                         pcm, speech = _SILENCE, False
                 async with asyncio.timeout(_WRITE_TIMEOUT_S):
                     lane.used = True
                     lane.has_speech |= speech
                     await session.send_audio(pcm)
                 if speech and lane.has_speech:
-                    lane.sent_speech_at = asyncio.get_running_loop().time()
+                    lane.sent_speech_at = loop.time()
         except DirectVoiceStartupCleanupError as error:
             lane.cleanup = error.retry_cleanup
             self._fail(lane, "startup_failed")
