@@ -59,15 +59,13 @@ async def deepgram_listen_connect(
 ):
     from deepgram.listen.v1.socket_client import AsyncV1SocketClient
 
-    query = httpx.QueryParams()
-    for name, value in options.items():
-        if value is None:
-            continue
-        if name == "keyterm" and isinstance(value, (list, tuple)):
-            for term in value:
-                query = query.add(name, term)
-        else:
-            query = query.add(name, value)
+    query = httpx.QueryParams(
+        {
+            name: (value,) if name != "keyterm" and isinstance(value, (list, tuple)) else value
+            for name, value in options.items()
+            if value is not None
+        }
+    )
     headers = {"Authorization": f"Token {api_key}", "X-Deepgram-Session-ID": str(uuid4())}
 
     class DeepgramConnection(ClientConnection):

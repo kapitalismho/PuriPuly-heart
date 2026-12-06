@@ -74,11 +74,12 @@ def test_index_osc_selection_uses_append_only_public_api_id() -> None:
     )
 
 
-def test_codec_validates_absolute_boolean_and_integer_controls() -> None:
+@pytest.mark.parametrize("parameter", ["PuriPuly_SelfSrcLang2", "PuriPuly_SelfDstLang2"])
+def test_codec_validates_absolute_boolean_and_integer_controls(parameter: str) -> None:
     bool_message = decode_control_message("/avatar/parameters/PuriPuly_Talk", True)
     integer_message = decode_control_message("/avatar/parameters/PuriPuly_SelfASR", 5)
     secondary_off = decode_control_message(
-        "/avatar/parameters/PuriPuly_SelfDstLang2",
+        f"/avatar/parameters/{parameter}",
         255,
     )
 
@@ -148,6 +149,7 @@ def test_osc_public_abi_snapshot_is_append_only_and_exact() -> None:
         "PuriPuly_SelfASR",
         "PuriPuly_PeerASR",
         "PuriPuly_Translator",
+        "PuriPuly_SelfSrcLang2",
     )
     assert dict(BOOLEAN_CONTROLS) == {
         "PuriPuly_Talk": "self_capture",
@@ -167,6 +169,7 @@ def test_osc_public_abi_snapshot_is_append_only_and_exact() -> None:
         "PuriPuly_SelfASR": "stt.provider",
         "PuriPuly_PeerASR": "peer_stt.provider",
         "PuriPuly_Translator": "translation.selection",
+        "PuriPuly_SelfSrcLang2": "languages.secondary_source_language",
     }
     assert tuple(
         (name, definition.value_type, definition.target)
@@ -191,6 +194,7 @@ def test_osc_public_abi_snapshot_is_append_only_and_exact() -> None:
         ("PuriPuly_SelfASR", "int", "stt.provider"),
         ("PuriPuly_PeerASR", "int", "peer_stt.provider"),
         ("PuriPuly_Translator", "int", "translation.selection"),
+        ("PuriPuly_SelfSrcLang2", "int", "languages.secondary_source_language"),
     )
     assert dict(ASR_IDS) == {
         0: "local_cpu_auto",

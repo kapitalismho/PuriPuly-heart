@@ -2,16 +2,16 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from datetime import datetime, timezone
 
-from puripuly_heart.app.control_presentation import SETTINGS_PRESENTATION
+from puripuly_heart.app.control_presentation import SETTINGS_PRESENTATION, setting_catalog
 from puripuly_heart.app.ports.application_control import ApplicationControl
 from puripuly_heart.app.ports.settings_secrets import SettingsSecretKey
 from puripuly_heart.app.services.agent_chat.execution import (
     model_safe_catalog,
     project_audio_test,
     project_capture_channel,
-    project_catalog,
     project_overlay_output,
 )
 from puripuly_heart.app.services.agent_chat.modules import TOPICS, topic_queries
@@ -281,18 +281,19 @@ async def collect_agent_context(
     if "settings.choices" in queries:
         choices = await query("settings.choices")
         if choices is not None:
-            source = _mapping(model_safe_catalog(choices).get("choices"))
+            safe_catalog = model_safe_catalog(choices)
+            source = safe_catalog["choices"]
             allowed = set(SETTINGS_FIELD_PATHS) | {"languages", "peer_expected_languages"}
             result["choices"] = {
                 key: (
                     _audio_choices(source[key])
                     if key in {"audio.input_host_api", "audio.input_device"}
-                    else source[key]
+                    else deepcopy(source[key])
                 )
                 for key in allowed
                 if key in source and isinstance(source[key], (list, dict))
             }
-            result["settings_catalog"] = project_catalog(choices, localize)
+            result["settings_catalog"] = setting_catalog(safe_catalog, localize)
     if "secrets.presence" in queries:
         secrets = await query("secrets.presence")
         if secrets is not None:

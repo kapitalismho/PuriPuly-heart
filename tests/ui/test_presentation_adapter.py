@@ -50,7 +50,6 @@ def test_presentation_adapter_exposes_only_named_destinations_and_events() -> No
         ),
         set_overlay_calibration=lambda value: events.append(("calibration", value)),
         refresh_loopback_capture_target=lambda value: events.append(("capture-target", value)),
-        set_local_cpu_auto_available=lambda value: events.append(("cpu-auto", value)),
         set_managed_key_state=lambda **kwargs: events.append(("managed-key", kwargs)),
         set_overlay_peer_contract=lambda value: events.append(("settings-overlay-contract", value)),
     )
@@ -145,9 +144,12 @@ def test_presentation_adapter_projects_semantic_dashboard_and_settings_outputs(
         set_overlay_session_fallback_notice=lambda value: events.append(
             ("overlay-fallback", value)
         ),
-        set_languages_from_codes=lambda *args: events.append(("languages", args)),
+        set_languages_from_codes=lambda *args, **kwargs: events.append(("languages", args, kwargs)),
         set_recent_languages=lambda *args: events.append(("recent-languages", args)),
         set_peer_auto_detect_available=lambda value: events.append(("peer-auto", value)),
+        set_self_secondary_source_language_codes=lambda value: events.append(
+            ("self-secondary", value)
+        ),
     )
     settings = SimpleNamespace(
         set_gpu_devices=lambda **kwargs: events.append(("gpu-devices", kwargs)),
@@ -159,7 +161,6 @@ def test_presentation_adapter_projects_semantic_dashboard_and_settings_outputs(
         or SettingsRenderResult(True),
         set_overlay_calibration=lambda value: events.append(("calibration", value)),
         refresh_loopback_capture_target=lambda value: events.append(("capture-target", value)),
-        set_local_cpu_auto_available=lambda value: events.append(("cpu-auto", value)),
         set_managed_key_state=lambda **kwargs: events.append(("managed-key", kwargs)),
     )
     logs = ConversationHistory()
@@ -218,6 +219,7 @@ def test_presentation_adapter_projects_semantic_dashboard_and_settings_outputs(
         recent_source_languages=["ko"],
         recent_target_languages=["en"],
         peer_auto_detect_available=True,
+        self_secondary_source_language_codes=frozenset(),
     )
     assert adapter.render_settings(
         provider=provider,
@@ -233,7 +235,6 @@ def test_presentation_adapter_projects_semantic_dashboard_and_settings_outputs(
     ).loaded
     adapter.set_settings_overlay_calibration(calibration)
     adapter.refresh_settings_loopback_capture_target(general)
-    adapter.set_settings_local_cpu_auto_available(True)
     adapter.set_settings_managed_key_state(
         visible=True,
         remaining_percent=50,
@@ -350,7 +351,7 @@ async def test_presentation_adapter_awaits_ui_owned_shutdown_hooks() -> None:
     assert events == ["after-launch", "star-runtime", "oauth-runtime"]
 
 
-def test_set_dashboard_languages_forwards_the_secondary_target() -> None:
+def test_set_dashboard_languages_forwards_secondary_languages_and_supported_codes() -> None:
     from types import SimpleNamespace
 
     from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
@@ -358,13 +359,14 @@ def test_set_dashboard_languages_forwards_the_secondary_target() -> None:
     calls: list[tuple] = []
     extras: list[tuple] = []
     dashboard = SimpleNamespace(
-        set_languages_from_codes=(
-            lambda source, target, peer_source, peer_target, peer_mode, secondary: calls.append(
-                (source, target, peer_source, peer_target, peer_mode, secondary)
-            )
+        set_languages_from_codes=lambda *args, secondary_source_language: calls.append(
+            (*args, secondary_source_language)
         ),
         set_recent_languages=lambda *args: extras.append(("recent", args)),
         set_peer_auto_detect_available=lambda value: extras.append(("peer-auto", value)),
+        set_self_secondary_source_language_codes=lambda value: extras.append(
+            ("self-secondary", value)
+        ),
     )
     adapter = FletUiPresentationAdapter(SimpleNamespace(view_dashboard=dashboard))
 
@@ -377,42 +379,14 @@ def test_set_dashboard_languages_forwards_the_secondary_target() -> None:
         recent_source_languages=["ko"],
         recent_target_languages=["en"],
         peer_auto_detect_available=True,
+        self_secondary_source_language_codes=frozenset({"en", "ko"}),
         secondary_target_language="ja",
+        secondary_source_language="en",
     )
 
-    assert calls == [("ko", "en", "ja", "fr", "manual", "ja")]
-    assert extras == [("recent", (["ko"], ["en"])), ("peer-auto", True)]
-
-
-def test_set_dashboard_languages_still_supports_a_dashboard_without_the_secondary() -> None:
-    from types import SimpleNamespace
-
-    from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
-
-    calls: list[tuple] = []
-    extras: list[tuple] = []
-    dashboard = SimpleNamespace(
-        set_languages_from_codes=(
-            lambda source, target, peer_source, peer_target, peer_mode: calls.append(
-                (source, target, peer_source, peer_target, peer_mode)
-            )
-        ),
-        set_recent_languages=lambda *args: extras.append(("recent", args)),
-        set_peer_auto_detect_available=lambda value: extras.append(("peer-auto", value)),
-    )
-    adapter = FletUiPresentationAdapter(SimpleNamespace(view_dashboard=dashboard))
-
-    adapter.set_dashboard_languages(
-        source_language="ko",
-        target_language="en",
-        peer_source_language="ja",
-        peer_target_language="fr",
-        peer_source_mode="manual",
-        recent_source_languages=["ko"],
-        recent_target_languages=["en"],
-        peer_auto_detect_available=True,
-        secondary_target_language="ja",
-    )
-
-    assert calls == [("ko", "en", "ja", "fr", "manual")]
-    assert extras == [("recent", (["ko"], ["en"])), ("peer-auto", True)]
+    assert calls == [("ko", "en", "ja", "fr", "manual", "ja", "en")]
+    assert extras == [
+        ("recent", (["ko"], ["en"])),
+        ("peer-auto", True),
+        ("self-secondary", {"en", "ko"}),
+    ]

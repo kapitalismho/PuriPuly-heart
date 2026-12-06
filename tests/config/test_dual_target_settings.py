@@ -40,6 +40,21 @@ def test_secondary_target_roundtrips_through_canonical_settings() -> None:
     assert restored.intent.languages.secondary_target_language == "ja"
 
 
+@pytest.mark.parametrize(
+    ("supplied_code", "normalized_code"),
+    [("en-GB", ""), (" ko ", ""), (" zh-TW ", "zh-TW")],
+)
+def test_persisted_secondary_source_uses_supported_language_codes(
+    supplied_code: str, normalized_code: str
+) -> None:
+    raw = serialization.to_dict(AppSettingsVNext())
+    raw["intent"]["languages"]["secondary_source_language"] = supplied_code
+
+    restored = migration.from_dict(raw)
+
+    assert restored.intent.languages.secondary_source_language == normalized_code
+
+
 def test_duplicate_secondary_target_normalizes_to_single_target() -> None:
     canonical = LanguageIntent(
         target_language=" ja ",
@@ -79,7 +94,7 @@ def test_materialize_language_selection_stores_one_recent_queue() -> None:
     assert languages.recent_target_languages == ["ja", "ko", "en"]
 
 
-def test_apply_language_selection_writes_the_secondary_target() -> None:
+def test_apply_language_selection_writes_the_secondary_languages() -> None:
     import asyncio
 
     from puripuly_heart.app.language_selection import LanguageSelectionChange
@@ -107,12 +122,14 @@ def test_apply_language_selection_writes_the_secondary_target() -> None:
         recent_source_codes=(),
         recent_target_codes=(),
         secondary_target_code="ja",
+        secondary_source_code="en",
     )
 
     asyncio.run(SettingsApplicationOwner.apply_language_selection(stub, change))
 
     assert applied[-1].intent.languages.secondary_target_language == "ja"
     assert applied[-1].intent.languages.target_language == "en"
+    assert applied[-1].intent.languages.secondary_source_language == "en"
 
 
 def test_apply_language_selection_clears_the_secondary_target() -> None:
@@ -209,6 +226,7 @@ def test_recent_only_language_selection_does_not_reload_the_settings_view() -> N
         peer_source_code=languages.peer_source_language,
         peer_target_code=languages.peer_target_language,
         peer_source_mode=languages.peer_source_mode,
+        secondary_source_code=languages.secondary_source_language,
         recent_source_codes=("ja", "en", "zh-CN"),
         recent_target_codes=("ar", "ja"),
     )
@@ -225,7 +243,10 @@ def test_recent_only_language_selection_does_not_reload_the_settings_view() -> N
     assert stub.settings.canonical.intent.languages.peer_expected_languages == []
 
 
-def test_visible_language_selection_still_reloads_the_settings_view() -> None:
+@pytest.mark.parametrize(("source_code", "secondary_source_code"), [("ja", ""), ("ko", "en")])
+def test_visible_language_selection_still_reloads_the_settings_view(
+    source_code: str, secondary_source_code: str
+) -> None:
     import asyncio
 
     from puripuly_heart.app.language_selection import LanguageSelectionChange
@@ -234,6 +255,9 @@ def test_visible_language_selection_still_reloads_the_settings_view() -> None:
     )
 
     current = AppSettingsVNext()
+    current = replace(
+        current, intent=replace(current.intent, stt=replace(current.intent.stt, provider="soniox"))
+    )
     renders: list[object] = []
 
     class Stub:
@@ -250,16 +274,21 @@ def test_visible_language_selection_still_reloads_the_settings_view() -> None:
 
     languages = current.intent.languages
     change = LanguageSelectionChange(
-        source_code="ja",
+        source_code=source_code,
         target_code=languages.target_language,
         secondary_target_code=languages.secondary_target_language,
         peer_source_code=languages.peer_source_language,
         peer_target_code=languages.peer_target_language,
         peer_source_mode=languages.peer_source_mode,
+        secondary_source_code=secondary_source_code,
         recent_source_codes=("ja",),
         recent_target_codes=("ja",),
     )
 
-    asyncio.run(SettingsApplicationOwner.apply_language_selection(Stub(), change))
+    stub = Stub()
+    asyncio.run(SettingsApplicationOwner.apply_language_selection(stub, change))
 
     assert len(renders) == 1
+    assert (
+        stub.settings.canonical.intent.languages.secondary_source_language == secondary_source_code
+    )

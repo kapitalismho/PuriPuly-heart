@@ -611,6 +611,8 @@ def _diagnostic_provider(exc: BaseException | None, fallback: str) -> str:
             fields, _rejected = sanitize_diagnostic_fields({"provider": provider})
             if "provider" in fields:
                 return str(fields["provider"])
+    if fallback in ("alibaba_beijing", "alibaba_singapore"):
+        fallback = "qwen"
     fields, _rejected = sanitize_diagnostic_fields({"provider": fallback})
     return str(fields.get("provider", "unknown"))
 

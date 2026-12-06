@@ -184,6 +184,7 @@ def test_settings_projects_each_osc_owned_field_and_preserves_unrelated_drafts(
             canonical.intent,
             languages=replace(
                 canonical.intent.languages,
+                secondary_source_language="en",
                 secondary_target_language="en",
             ),
             osc=replace(
@@ -198,6 +199,7 @@ def test_settings_projects_each_osc_owned_field_and_preserves_unrelated_drafts(
         peer_capture=True,
         captions=True,
     )
+    assert canonical_state.self_secondary_source_language == "en"
     assert canonical_state.self_secondary_target_language == "en"
 
     view.project_osc_control_state(
@@ -220,6 +222,7 @@ def test_settings_projects_each_osc_owned_field_and_preserves_unrelated_drafts(
         "PuriPuly_PeerAuto",
         "PuriPuly_ChatboxSource",
         "PuriPuly_SelfSrcLang",
+        "PuriPuly_SelfSrcLang2",
         "PuriPuly_SelfDstLang",
         "PuriPuly_SelfDstLang2",
         "PuriPuly_PeerSrcLang",
@@ -281,21 +284,18 @@ def test_settings_rejects_malformed_osc_ports_without_mutating_snapshot() -> Non
     assert view._general_snapshot == general
 
 
-def test_cpu_auto_remains_selectable_with_install_guidance_when_models_are_missing(
+def test_cpu_stt_picker_uses_only_the_model_name_for_gigaam_and_keeps_cpu_auto_selectable(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
     view, _store = _make_settings_view(monkeypatch, settings_events)
 
-    unavailable = view._stt_option_item(STTProviderName.LOCAL_CPU_AUTO)
-    assert unavailable.disabled is False
-    assert t("local_stt.cpu_auto_install_hint") in unavailable.description
-    assert view._peer_stt_option_item(STTProviderName.LOCAL_CPU_AUTO).disabled is False
+    for option_item in (view._classified_stt_option_item, view._classified_peer_stt_option_item):
+        gigaam = option_item(STTProviderName.LOCAL_GIGAAM)
+        assert gigaam.description == ""
 
-    view.set_local_cpu_auto_available(True)
-    available = view._stt_option_item(STTProviderName.LOCAL_CPU_AUTO)
-    assert available.disabled is False
-    assert available.description == t("provider.local_cpu_auto.description")
-    assert view._peer_stt_option_item(STTProviderName.LOCAL_CPU_AUTO).disabled is False
+        cpu_auto = option_item(STTProviderName.LOCAL_CPU_AUTO)
+        assert cpu_auto.disabled is False
+        assert cpu_auto.description == t("provider.local_cpu_auto.description")
 
 
 def test_telemetry_card_loads_state_and_toggles_enabled(
@@ -2134,19 +2134,25 @@ def test_on_peer_stt_selected_updates_provider_and_pipeline_flags(
 
 
 @pytest.mark.parametrize(
-    "provider",
-    (
-        STTProviderName.LOCAL_FUN_ASR_MLT_NANO,
-        STTProviderName.LOCAL_GRANITE,
-        STTProviderName.LOCAL_GIGAAM,
-    ),
+    ("provider", "language", "supported"),
+    [
+        (STTProviderName.LOCAL_FUN_ASR_MLT_NANO, "en", True),
+        (STTProviderName.LOCAL_GRANITE, "en", True),
+        (STTProviderName.LOCAL_GIGAAM, "ru", True),
+        (STTProviderName.LOCAL_GIGAAM, "en", True),
+        (STTProviderName.LOCAL_GIGAAM, "ja", False),
+    ],
 )
 @pytest.mark.parametrize("peer", (False, True))
 def test_local_stt_menu_choice_changes_only_the_selected_channel(
-    monkeypatch: pytest.MonkeyPatch, settings_events, provider: STTProviderName, peer: bool
+    monkeypatch: pytest.MonkeyPatch,
+    settings_events,
+    provider: STTProviderName,
+    language: str,
+    supported: bool,
+    peer: bool,
 ) -> None:
     settings = AppSettingsVNext()
-    language = "ru" if provider == STTProviderName.LOCAL_GIGAAM else "en"
     settings = replace(
         settings,
         intent=replace(
@@ -2169,6 +2175,8 @@ def test_local_stt_menu_choice_changes_only_the_selected_channel(
     ):
         monkeypatch.setattr(control, "update", lambda: None)
     captured: dict[str, object] = {}
+    warnings: list[str] = []
+    view.show_snackbar = lambda message, _color: warnings.append(message)
 
     class DummyModal:
         def __init__(self, _page, _title, options, on_select, **_kwargs):
@@ -2188,6 +2196,7 @@ def test_local_stt_menu_choice_changes_only_the_selected_channel(
     option = next(option for option in captured["options"] if option.value == provider.value)
     assert option.disabled is False
     captured["select"](option.value)
+    assert warnings == ([] if supported else [t("local_stt.language_unsupported")])
 
     pending = view.build_provider_apply_settings()
     assert pending is not None
@@ -6437,7 +6446,7 @@ def test_custom_vocabulary_token_input_persists_unique_space_terms_and_emits_onc
     assert changed[-1].intent.stt.custom_vocabulary_enabled is True
 
 
-def test_custom_vocabulary_add_normalizes_direct_raw_terms_exact_case_sensitive(
+def test_custom_vocabulary_pasted_terms_are_exact_case_sensitive(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
     settings = AppSettingsVNext()
@@ -6448,9 +6457,10 @@ def test_custom_vocabulary_add_normalizes_direct_raw_terms_exact_case_sensitive(
     view, _ = _make_settings_view(monkeypatch, settings_events)
     settings_events.load(view, settings, config_path=Path("settings.json"))
     settings_events.on_change = changed.append
-    view._custom_vocab_tag_editor._input_field.value = "draft"  # noqa: SLF001
+    field = view._custom_vocab_tag_editor._input_field
+    field.value = " puripuly Puripuly\nPURIPULY  "
 
-    view._on_custom_vocabulary_add_terms([" puripuly Puripuly\nPURIPULY ", " "])
+    field.on_change(None)
 
     assert view._custom_vocab_tag_editor._input_field.value == ""  # noqa: SLF001
     assert settings_events.settings.intent.stt.custom_terms == {
@@ -6563,7 +6573,9 @@ def test_custom_vocabulary_add_caps_partial_terms_and_shows_snackbar(
     settings_events.on_change = changed.append
     view.show_snackbar = lambda msg, bg: snackbars.append((msg, bg))
 
-    view._on_custom_vocabulary_add_terms(["fits overflow"])
+    field = view._custom_vocab_tag_editor._input_field
+    field.value = "fits overflow"
+    field.on_change(None)
 
     assert settings_events.settings.intent.stt.custom_terms == {
         "ko": [*existing_terms, "fits"],
@@ -6593,7 +6605,9 @@ def test_custom_vocabulary_add_when_bucket_full_shows_limit_without_emit(
     settings_events.on_change = changed.append
     view.show_snackbar = lambda msg, bg: snackbars.append((msg, bg))
 
-    view._on_custom_vocabulary_add_terms(["overflow"])
+    field = view._custom_vocab_tag_editor._input_field
+    field.value = "overflow"
+    field.on_submit(None)
 
     assert settings.intent.stt.custom_terms == {"ko": existing_terms, "en": []}
     assert settings.intent.stt.custom_vocabulary_enabled is True

@@ -197,11 +197,12 @@ async def test_explicit_source_error_retains_safe_code_and_status_without_fallba
     assert not (tmp_path / "models" / manifest.install_dirname).exists()
 
 
+@pytest.mark.parametrize("model_id", [FUN_ASR_NANO_MODEL_ID, GIGAAM_MODEL_ID])
 async def test_owner_selected_source_completes_real_install_and_ready_publication(
-    tmp_path, file_server
+    tmp_path, file_server, model_id
 ):
     directory, url = file_server
-    manifest, payload = _local_manifest(FUN_ASR_NANO_MODEL_ID, directory, url)
+    manifest, payload = _local_manifest(model_id, directory, url)
     (directory / "hf" / manifest.files[0].relative_path).write_bytes(b"x" * len(payload))
     transport = _LocalHuggingFaceTransport(url)
     statuses = []
@@ -215,19 +216,19 @@ async def test_owner_selected_source_completes_real_install_and_ready_publicatio
     try:
         result = await owner.start_install(
             LocalASRInstallRequest(
-                "cpu", (FUN_ASR_NANO_MODEL_ID,), "en", "model_assets", preferred_source="hf_mirror"
+                "cpu", (model_id,), "en", "model_assets", preferred_source="hf_mirror"
             ),
             on_status=statuses.append,
         )
-        assert result.installed_model_ids == (FUN_ASR_NANO_MODEL_ID,)
+        assert result.installed_model_ids == (model_id,)
         assert result.failed_model_ids == ()
         assert result.failure_codes == ()
-        assert result.snapshot.state_for(FUN_ASR_NANO_MODEL_ID).integrity == "ready"
+        assert result.snapshot.state_for(model_id).integrity == "ready"
         assert not result.snapshot.cpu_auto_available
-        installed = validate_local_stt_install(
-            tmp_path / "models" / manifest.install_dirname, manifest=manifest
-        )
+        install_dir = tmp_path / "models" / manifest.install_dirname
+        installed = validate_local_stt_install(install_dir, manifest=manifest)
         assert installed.selected_source == "hf_mirror"
+        assert (install_dir / manifest.files[0].relative_path).read_bytes() == payload
         assert statuses[0].status == "downloading"
         assert statuses[-1].status == "ready"
     finally:

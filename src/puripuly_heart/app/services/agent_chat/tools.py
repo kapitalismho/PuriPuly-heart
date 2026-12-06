@@ -82,18 +82,36 @@ def _approval_groups(changes: dict) -> list[dict]:
                 coupled.add(pair)
                 blocks.append({field: changes[field] for field in pair if field in changes})
         elif key == "languages":
-            blocks.extend({"languages": {field: item}} for field, item in value.items())
+            source_pair = (
+                ("source", "secondary_source")
+                if "source" in value and "secondary_source" in value
+                else ()
+            )
+            if source_pair:
+                blocks.append({"languages": {field: value[field] for field in source_pair}})
+            blocks.extend(
+                {"languages": {field: item}}
+                for field, item in value.items()
+                if field not in source_pair
+            )
         else:
             blocks.append({key: value})
     groups = []
-    for offset in range(0, len(blocks), MAX_APPROVAL_BLOCKS):
-        group = {}
-        for block in blocks[offset : offset + MAX_APPROVAL_BLOCKS]:
-            for key, value in block.items():
-                if key == "languages":
-                    group.setdefault(key, {}).update(value)
-                else:
-                    group[key] = value
+    group = {}
+    count = 0
+    for block in blocks:
+        width = len(block["languages"]) if "languages" in block else 1
+        if count + width > MAX_APPROVAL_BLOCKS:
+            groups.append(group)
+            group = {}
+            count = 0
+        for key, value in block.items():
+            if key == "languages":
+                group.setdefault(key, {}).update(value)
+            else:
+                group[key] = value
+        count += width
+    if group:
         groups.append(group)
     return groups
 
@@ -710,34 +728,52 @@ class AgentTools:
             action = select_app_action(name, arguments)
         except ValueError:
             return _rejected("invalid_arguments", "Choose a supported action for this tool.")
-        if action.tool == "manage_proposal" and "summary" not in action.fields:
-            arguments = {key: value for key, value in arguments.items() if key != "summary"}
-        catalog = {}
         if action.settings:
-            try:
-                catalog = await self._control.query("settings.choices", {})
-                require_current()
-            except Exception:
-                return _rejected("settings_unavailable", "Settings choices are unavailable.")
-        schema = action.schema(catalog)
-        try:
-            validate(arguments, schema)
-        except ValueError:
-            problem = _argument_problem(arguments, schema) or "omit other fields and nulls"
+            return await self.propose_settings(action, arguments, require_current)
+        if (
+            action.tool == "manage_proposal"
+            and "summary" not in action.fields
+            and "summary" in arguments
+        ):
+            arguments = {key: value for key, value in arguments.items() if key != "summary"}
+        problem = _argument_problem(arguments, action.schema({}))
+        if problem is not None:
             return _rejected("invalid_arguments", f"Use {action.signature}; {problem}.")
         return await self.execute_action(
-            action, action.arguments(arguments), catalog, require_current, request_id
+            action, action.arguments(arguments), require_current, request_id
+        )
+
+    async def propose_settings(
+        self, action: AppAction, arguments: dict, require_current: Callable[[], None]
+    ) -> dict:
+        require_current()
+        if self._closed:
+            return _rejected("tools_closed", "Settings tools are closed.")
+        if "summary" in arguments:
+            arguments = {key: value for key, value in arguments.items() if key != "summary"}
+        try:
+            catalog = await self._control.query("settings.choices", {})
+            require_current()
+        except Exception:
+            return _rejected("settings_unavailable", "Settings choices are unavailable.")
+        schema = action.schema(catalog)
+        problem = _argument_problem(arguments, schema)
+        if problem is not None:
+            return _rejected("invalid_arguments", f"Use {action.signature}; {problem}.")
+        return await self._change_settings(
+            arguments["changes"], catalog, schema["properties"]["changes"], require_current
         )
 
     async def execute_action(
         self,
         action: AppAction,
         arguments: dict,
-        catalog: dict,
         require_current: Callable[[], None],
         request_id: str | None,
     ) -> dict:
         require_current()
+        if self._closed:
+            return _rejected("tools_closed", "Settings tools are closed.")
         if action.handler == "command":
             command = arguments["command"]
             task = self._scope.create_task(
@@ -782,27 +818,17 @@ class AgentTools:
                 )
             self.cancel_confirmation()
             return {"status": "withdrawn", "card_id": card["id"]}
-        if action.handler != "settings":
-            return _rejected("unsupported_tool", "This action is owned by the conversation.")
-        return await self._change_settings(arguments, catalog, require_current)
+        return _rejected("unsupported_tool", "This action is owned by the conversation.")
 
     async def _change_settings(
-        self, arguments: dict, catalog: dict, require_current: Callable[[], None]
+        self, original: dict, catalog: dict, schema: dict, require_current: Callable[[], None]
     ) -> dict:
-        if arguments.keys() != {"changes"} or type(arguments["changes"]) is not dict:
-            return _rejected("invalid_arguments", "Provide only a changes object.")
-        original = arguments["changes"]
-        if original.keys() - SETTINGS_FIELDS:
-            return _rejected(
-                "invalid_arguments", "The requested settings fields are not supported."
-            )
-        changes = deepcopy(original)
-        if not changes or changes.get("languages") == {}:
+        if not original or original.get("languages") == {}:
             return _rejected("invalid_arguments", "Provide at least one supported change.")
+        changes = deepcopy(original)
         context = deepcopy(self._context)
         if type(context.get("revision")) is not int:
             return _rejected("context_required", "Read current settings before changing them.")
-        schema = settings_tool_schema(catalog)
         try:
             if changes.keys() & {"translation.model", "translation.connection"}:
                 for field in ("translation.model", "translation.connection"):

@@ -25,7 +25,6 @@ from puripuly_heart.core.runtime.peer_channel import (
     PeerCaptureSessionOwner,
     PeerLocalASRTransitionSuperseded,
 )
-from puripuly_heart.core.runtime.provider_rebuild import ProviderRuntimeRebuildService
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,11 +108,6 @@ class PeerApplicationOwner:
     mutation_settled: PeerApplicationEffect | None = field(default=None, repr=False)
     retry_direct_voice_credential: Callable[[], DirectVoiceCredentialStatus] | None = None
     _runtime: PeerCaptureSessionOwner | None = field(init=False, default=None, repr=False)
-    _rebuild: ProviderRuntimeRebuildService = field(
-        init=False,
-        default_factory=ProviderRuntimeRebuildService,
-        repr=False,
-    )
     _last_runtime_signature: tuple[object, ...] | None = field(
         init=False,
         default=None,
@@ -639,8 +633,7 @@ class PeerApplicationOwner:
             self.sync_local_notice()
             self.presentation_changed()
         try:
-            await self._rebuild.apply_peer_policy(
-                peer_runtime=runtime,
+            await runtime.apply_policy(
                 config=config,
                 desired_active=desired_active,
                 stop_mode=stop_mode,

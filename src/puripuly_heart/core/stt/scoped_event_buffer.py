@@ -31,7 +31,7 @@ class STTProviderEventBuffer:
         if max_events <= 0 or max_events > self.MAX_EVENTS:
             raise ValueError(f"max_events must be between 1 and {self.MAX_EVENTS}")
         self._max_events = max_events
-        self._events: deque[STTProviderTurnEvent] = deque()
+        self._events: deque[tuple[STTProviderTurnEvent, int]] = deque()
         self._recognition_bytes = 0
         self._wake = asyncio.Event()
         self._space = asyncio.Event()
@@ -64,15 +64,15 @@ class STTProviderEventBuffer:
         return False
 
     def discard_updates(self, *, epoch_id: str | None = None) -> None:
-        self._events = deque(
-            event
-            for event in self._events
-            if not (
-                isinstance(event, STTProviderTurnUpdate)
-                and (epoch_id is None or _event_epoch_id(event) == epoch_id)
-            )
-        )
-        self._recognition_bytes = sum(_recognition_bytes(event) for event in self._events)
+        for _ in range(len(self._events)):
+            entry = self._events.popleft()
+            event, size = entry
+            if isinstance(event, STTProviderTurnUpdate) and (
+                epoch_id is None or _event_epoch_id(event) == epoch_id
+            ):
+                self._recognition_bytes -= size
+            else:
+                self._events.append(entry)
         self.wake_admission()
 
     def wake_admission(self) -> None:
@@ -82,7 +82,7 @@ class STTProviderEventBuffer:
         self, event: STTFinalSpeakerEvidence
     ) -> STTFinalSpeakerEvidence | None:
         revisions = {item.identity: item for item in event.revisions}
-        for index, queued in enumerate(self._events):
+        for index, (queued, queued_size) in enumerate(self._events):
             if not isinstance(queued, STTProviderTurnTerminal):
                 continue
             item = revisions.get(queued.identity)
@@ -91,12 +91,11 @@ class STTProviderEventBuffer:
             if queued.text != "".join(run.text for run in item.final_speaker_runs):
                 continue
             amended = replace(queued, final_speaker_runs=item.final_speaker_runs)
-            size = (
-                self._recognition_bytes + _recognition_bytes(amended) - _recognition_bytes(queued)
-            )
-            if size <= self.MAX_RECOGNITION_BYTES:
-                self._events[index] = amended
-                self._recognition_bytes = size
+            amended_size = _recognition_bytes(amended)
+            total = self._recognition_bytes - queued_size + amended_size
+            if total <= self.MAX_RECOGNITION_BYTES:
+                self._events[index] = (amended, amended_size)
+                self._recognition_bytes = total
                 revisions.pop(queued.identity)
         if not revisions and event.speaker_merge is None:
             return None
@@ -144,7 +143,7 @@ class STTProviderEventBuffer:
                 return False
             if isinstance(event, STTProviderEpochEnded):
                 return self._append_retirement(event, event.provider_epoch_id)
-        self._events.append(event)
+        self._events.append((event, size))
         self._recognition_bytes += size
         self._wake.set()
         return True
@@ -157,8 +156,8 @@ class STTProviderEventBuffer:
     async def get(self) -> STTProviderTurnEvent:
         while True:
             if self._events:
-                event = self._events.popleft()
-                self._recognition_bytes -= _recognition_bytes(event)
+                event, size = self._events.popleft()
+                self._recognition_bytes -= size
                 self.wake_admission()
                 if not self._events:
                     self._wake.clear()
@@ -180,19 +179,20 @@ class STTProviderEventBuffer:
 
     def _remove_matching_provisional_snapshots(self, incoming: STTProviderTurnUpdate) -> None:
         for _ in range(len(self._events)):
-            event = self._events.popleft()
+            entry = self._events.popleft()
+            event, size = entry
             if (
                 _is_provisional_snapshot(event)
                 and event.identity == incoming.identity
                 and (not incoming.non_retracting_empty or event.non_retracting_empty)
             ):
-                self._recognition_bytes -= _recognition_bytes(event)
+                self._recognition_bytes -= size
             else:
-                self._events.append(event)
+                self._events.append(entry)
 
     def _discard_provisional_snapshots_until_room(self) -> None:
         discard = None
-        for index, event in enumerate(self._events):
+        for index, (event, _) in enumerate(self._events):
             if not _is_provisional_snapshot(event):
                 continue
             if event.non_retracting_empty:
@@ -201,7 +201,7 @@ class STTProviderEventBuffer:
             if discard is None:
                 discard = index
         if discard is not None:
-            self._recognition_bytes -= _recognition_bytes(self._events[discard])
+            self._recognition_bytes -= self._events[discard][1]
             del self._events[discard]
 
     def _fail_scoped_turn(
@@ -228,20 +228,23 @@ class STTProviderEventBuffer:
         )
 
     def _append_retirement(self, event: STTProviderTurnEvent, epoch_id: str) -> bool:
-        retained = deque(
-            queued
-            for queued in self._events
-            if not (
-                _event_epoch_id(queued) == epoch_id
-                and isinstance(queued, STTProviderTurnUpdate | STTFinalSpeakerEvidence)
-            )
-        )
+        retained = deque()
+        removed_bytes = 0
+        for entry in self._events:
+            queued, size = entry
+            if _event_epoch_id(queued) == epoch_id and isinstance(
+                queued, STTProviderTurnUpdate | STTFinalSpeakerEvidence
+            ):
+                removed_bytes += size
+            else:
+                retained.append(entry)
         if len(retained) >= self._max_events + 1:
             return False
         self._events = retained
-        self._events.append(event)
+        size = _recognition_bytes(event)
+        self._events.append((event, size))
         self._retire_epoch(epoch_id)
-        self._recognition_bytes = sum(_recognition_bytes(queued) for queued in self._events)
+        self._recognition_bytes += size - removed_bytes
         self._wake.set()
         self.wake_admission()
         return True

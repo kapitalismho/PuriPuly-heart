@@ -182,6 +182,7 @@ def model_safe_catalog(catalog: dict) -> dict:
             return safe_audio_device_label(value)
         return value if value is None or type(value) in (bool, int, float) else None
 
+    private = private_fields()
     return {
         "fields": [field for field in catalog.get("fields", ()) if field in SETTINGS_FIELDS],
         "field_schemas": {
@@ -192,7 +193,7 @@ def model_safe_catalog(catalog: dict) -> dict:
         "choices": {
             field: options(value)
             for field, value in catalog.get("choices", {}).items()
-            if field in SETTINGS_FIELDS and field not in private_fields()
+            if field in SETTINGS_FIELDS and field not in private
         },
     }
 
@@ -398,8 +399,10 @@ def app_actions() -> tuple[AppAction, ...]:
     return tuple(actions)
 
 
-def select_app_action(tool: str, arguments: dict) -> AppAction:
-    for action in app_actions():
+def select_app_action(
+    tool: str, arguments: dict, actions: tuple[AppAction, ...] | None = None
+) -> AppAction:
+    for action in app_actions() if actions is None else actions:
         if action.tool == tool and arguments.get(action.key) == action.value:
             return action
     raise ValueError("invalid_control_choice")

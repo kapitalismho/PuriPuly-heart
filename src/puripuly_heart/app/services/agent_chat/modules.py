@@ -70,6 +70,7 @@ MODULE_FIELDS = {
     ),
     "languages": (
         "languages.source",
+        "languages.secondary_source",
         "languages.target",
         "languages.secondary_target",
         "languages.peer_source",
@@ -459,7 +460,12 @@ def _module(snapshot: Mapping, module: str, localize: Callable[[str], str]) -> t
         )
         result["input_languages"] = {
             field: deepcopy(values.get(_SETTING_VALUE_PATHS[field]))
-            for field in ("languages.source", "languages.peer_source", "languages.peer_source_mode")
+            for field in (
+                "languages.source",
+                "languages.secondary_source",
+                "languages.peer_source",
+                "languages.peer_source_mode",
+            )
         }
     if module == "audio" and isinstance(snapshot.get("audio"), Mapping):
         result["devices"] = {

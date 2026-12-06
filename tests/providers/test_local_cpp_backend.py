@@ -155,12 +155,27 @@ async def test_cpu_worker_receives_ordered_mono_16khz_pcm16_signal(
         )
 
 
+@pytest.mark.parametrize("model_id", [GRANITE_MODEL_ID, GIGAAM_MODEL_ID])
 async def test_cpu_channels_load_lazily_and_remain_independent_during_stop(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, model_id: str
 ):
     factory = WorkerFactory()
-    talk = backend(tmp_path, "self", factory, monkeypatch)
-    listen = backend(tmp_path, "peer", factory, monkeypatch)
+    talk, listen = (
+        create_local_cpu_backend(
+            model_id,
+            model_root=tmp_path,
+            source_language=language,
+            sample_rate_hz=16000,
+            stream_label=channel,
+            process_factory=factory,
+        )
+        for channel, language in (
+            ("self", "ru" if model_id == GIGAAM_MODEL_ID else "en"),
+            ("peer", "en"),
+        )
+    )
+    monkeypatch.setattr(talk, "_validate_runtime_assets", lambda: None)
+    monkeypatch.setattr(listen, "_validate_runtime_assets", lambda: None)
     assert factory.workers == []
     first = asyncio.create_task(talk.decode_f32(np.ones(160, dtype=np.float32)))
     while not factory.workers:
@@ -177,6 +192,7 @@ async def test_cpu_channels_load_lazily_and_remain_independent_during_stop(
     assert talk_worker.activation["model_path"] == listen_worker.activation["model_path"]
     assert talk_worker.activation["n_threads"] == listen_worker.activation["n_threads"] == 2
     assert talk_worker.activation["backend"] == listen_worker.activation["backend"] == "cpu"
+    assert talk_worker.activation["device_id"] == listen_worker.activation["device_id"] == "cpu"
     closing = asyncio.create_task(talk.close())
     await asyncio.sleep(0)
     assert not closing.done()
@@ -547,6 +563,7 @@ async def test_native_cpu_unexpected_event_failure_remains_a_background_close_er
     [
         (GRANITE_MODEL_ID, "en-US", None, None),
         (GIGAAM_MODEL_ID, "ru-RU", None, None),
+        (GIGAAM_MODEL_ID, "en-GB", None, None),
         (FUN_ASR_NANO_MODEL_ID, "zh-CN", "zh", "en"),
         (FUN_ASR_MLT_NANO_MODEL_ID, "ko-KR", "ko", "en"),
     ],
@@ -591,6 +608,8 @@ async def test_cpu_worker_language_conditioning_survives_reconfiguration(
         (GRANITE_MODEL_ID, "слово <|nospeech|>", "слово <|nospeech|>"),
         (GRANITE_MODEL_ID, "...", "..."),
         (GIGAAM_MODEL_ID, "<|nospeech|>.", "<|nospeech|>."),
+        (GIGAAM_MODEL_ID, "Привет, мир!", "Привет, мир!"),
+        (GIGAAM_MODEL_ID, "Hello, world!", "Hello, world!"),
     ],
 )
 async def test_cpu_scoped_results_suppress_only_granite_marker_only_output(
@@ -632,6 +651,7 @@ async def test_cpu_scoped_results_suppress_only_granite_marker_only_output(
         assert terminal.identity == request.identity
         assert terminal.outcome == ("final" if expected_text else "empty")
         assert terminal.text == expected_text
+        assert terminal.final_language_runs == ()
         await session.close()
     finally:
         await provider.close()

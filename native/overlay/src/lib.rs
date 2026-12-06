@@ -36,13 +36,13 @@ pub use presentation::{
 #[cfg(windows)]
 pub use renderer::WindowsBundledFontCollection;
 pub use renderer::{
-    bundled_font_path_from_exe_dir, runtime_bundled_font_path, BlockBounds, BundledFaceId,
-    CaptionBlock, CaptionBlockVariant, CaptionChannel, CaptionDebugOverlay, CaptionLayoutPolicy,
-    CaptionLayoutResult, CaptionLineLayout, CaptionPresentation, CaptionRenderError,
-    CaptionRenderer, DamageBand, FontFallbackReason, FontLanguageBucket, FontResolver, FontSource,
-    FontWeight, RenderedFrame, ResolvedFontStyle, SpeakerDividerBand, SpeakerStyle,
-    StyleBucketSourceCount, TextFamilyKey, TextLocaleKey, TextStyleDescriptor, TextStyleKey,
-    VisibleCaptionBlock,
+    bundled_font_dir_candidates, runtime_bundled_font_dirs, BlockBounds, BundledFaceId,
+    BundledFaceSet, CaptionBlock, CaptionBlockVariant, CaptionChannel, CaptionDebugOverlay,
+    CaptionLayoutPolicy, CaptionLayoutResult, CaptionLineLayout, CaptionPresentation,
+    CaptionRenderError, CaptionRenderer, DamageBand, FontFallbackReason, FontLanguageBucket,
+    FontResolver, FontSource, FontWeight, RenderedFrame, ResolvedFontStyle, SpeakerDividerBand,
+    SpeakerStyle, StyleBucketSourceCount, TextFamilyKey, TextLocaleKey, TextStyleDescriptor,
+    TextStyleKey, VisibleCaptionBlock, BUNDLED_FONT_FILE_NAMES,
 };
 pub use runtime::{
     run_cli, run_with_manifest, NativePresentationOwner, OverlayRuntime, RuntimeFailure,

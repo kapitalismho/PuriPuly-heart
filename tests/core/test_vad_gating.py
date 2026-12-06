@@ -268,13 +268,17 @@ def test_peer_vad_hard_rollover_replays_available_predecessor_audio() -> None:
     )
 
     initial = []
+    scratch = np.empty(gating.chunk_samples, dtype=np.float32)
     for index in range(3):
-        initial.extend(
-            gating.process_chunk(chunk_samples(float(index + 1), n=gating.chunk_samples))
-        )
+        scratch.fill(index + 1)
+        initial.extend(gating.process_chunk(scratch))
+    scratch.fill(4)
+    for index, event in enumerate(initial):
+        np.testing.assert_array_equal(event.chunk, index + 1)
+    initial[1].chunk.fill(-1)
     first_start = next(event for event in initial if isinstance(event, SpeechStart))
     first_end = gating.seal_active_for_rollover(reason="delivery_deadline")
-    successor = gating.process_chunk(chunk_samples(4.0, n=gating.chunk_samples))
+    successor = gating.process_chunk(scratch)
     second_start = next(event for event in successor if isinstance(event, SpeechStart))
 
     assert first_end is not None

@@ -35,6 +35,7 @@ fn photo() -> Photo {
         expected_file_id: ["1".into(), "2".into()],
         shutter_unix_ms: 1,
         attempt_id: 0,
+        target_language: None,
         phase: PhotoPhase::Offer,
         offer_open: true,
         visible: false,
@@ -899,11 +900,8 @@ async fn actual_native_pipeline() {
     );
     assert_eq!(metadata["original_uploads"], 1);
     assert!(metadata["composition_gpu_ms"].is_number());
-    assert!(metadata["font"]["family"]
-        .as_str()
-        .unwrap()
-        .contains("Noto Sans CJK"));
-    assert_eq!(metadata["font"]["source"], "BundledNotoCjkMedium");
+    assert_eq!(metadata["font"]["family"], "Noto Sans");
+    assert_eq!(metadata["font"]["source"], "BundledNotoMedium");
     assert!(metadata["font"]["hangul_ink_ratio"].as_f64().unwrap() > 0.0);
     current.phase = PhotoPhase::Completed;
     current.visible = true;

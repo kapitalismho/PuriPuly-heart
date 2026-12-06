@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 
+from puripuly_heart.app.services.overlay import overlay_application as overlay_app_module
 from puripuly_heart.app.services.overlay.overlay_application import (
     OverlayApplicationOwner,
     OverlayApplicationState,
@@ -384,6 +385,7 @@ def fake_process_runner(monkeypatch: pytest.MonkeyPatch) -> Any:
         runners.append(runner)
         return runner
 
+    monkeypatch.setattr(overlay_app_module, "sys", SimpleNamespace(platform="unavailable"))
     monkeypatch.setattr(OverlayBridge, "broadcast_shutdown", shutdown)
     yield register
 

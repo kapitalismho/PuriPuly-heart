@@ -1,113 +1,125 @@
 from __future__ import annotations
 
-import uuid
+import os
+import subprocess
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
 from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
+    LocalSTTRuntimeInstallError,
     cleanup_local_stt_install_residue,
+    delete_local_stt_install,
+    ensure_local_stt_installed,
 )
-from puripuly_heart.core.model_install_removal import remove_model_install_dir
+from tests.core.test_local_stt_runtime_installer import _ownership_manifest, _seed_owned_backup
 
 
-def _deleting_residue(root: Path, dirname: str, payload: bytes = b"x" * 16) -> Path:
-    trash = root / f"{dirname}.deleting-{uuid.uuid4().hex}"
-    (trash / "nested").mkdir(parents=True)
-    (trash / "nested" / "weights.bin").write_bytes(payload)
-    return trash
-
-
-def test_startup_cleanup_removes_interrupted_deletion_residue(tmp_path: Path) -> None:
-    trash = _deleting_residue(tmp_path, "model")
-
-    reconciled = cleanup_local_stt_install_residue(
-        model_root=tmp_path,
-        install_dirnames=("model",),
-    )
-
-    assert trash in reconciled
-    assert not trash.exists()
-
-
-def test_startup_cleanup_removes_silently_failed_deletion_residue(
-    tmp_path: Path, monkeypatch
+def test_startup_retries_interrupted_owned_deletion_and_keeps_other_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    install = tmp_path / "model"
-    (install / "nested").mkdir(parents=True)
-    (install / "nested" / "weights.bin").write_bytes(b"x")
+    manifest = _ownership_manifest()
+    install = tmp_path / manifest.install_dirname
+    _seed_owned_backup(install, manifest)
+    foreign = tmp_path / f"{manifest.install_dirname}.deleting-user-notes"
+    other = tmp_path / f"other-model.deleting-{uuid4().hex}"
+    for path in (foreign, other):
+        path.mkdir()
+        (path / "model.int8.onnx").write_bytes(b"unrelated")
+    loose_file = tmp_path / f"{manifest.install_dirname}.deleting-{uuid4().hex}"
+    loose_file.write_bytes(b"unrelated")
 
-    with monkeypatch.context() as patched:
-        patched.setattr("shutil.rmtree", lambda *args, **kwargs: None)
-        assert remove_model_install_dir(install) is True
+    unlink = Path.unlink
 
-    residue = [path for path in tmp_path.iterdir() if path.name.startswith("model.deleting-")]
-    assert len(residue) == 1
+    def interrupted_unlink(path, *args, **kwargs):
+        if ".deleting-" in path.parent.name:
+            raise PermissionError("injected deletion interruption")
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", interrupted_unlink)
+        with pytest.raises(PermissionError):
+            delete_local_stt_install(model_root=tmp_path, manifest=manifest)
+
     assert not install.exists()
-
-    reconciled = cleanup_local_stt_install_residue(
-        model_root=tmp_path,
-        install_dirnames=("model",),
-    )
-
-    assert residue[0] in reconciled
-    assert not residue[0].exists()
+    reconciled = cleanup_local_stt_install_residue(model_root=tmp_path, manifests=(manifest,))
+    assert len(reconciled) == 1 and not reconciled[0].exists()
+    assert loose_file.read_bytes() == b"unrelated"
+    assert all((path / "model.int8.onnx").read_bytes() == b"unrelated" for path in (foreign, other))
 
 
-def test_startup_cleanup_keeps_unrelated_models_and_current_install(
-    tmp_path: Path,
+def _link_directory(path: Path, target: Path) -> None:
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(path), str(target)],
+            capture_output=True,
+            check=True,
+        )
+    else:
+        path.symlink_to(target, target_is_directory=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("location", ["residue", "root", "ancestor"])
+async def test_startup_never_removes_links_or_mutates_redirected_model_roots(
+    tmp_path: Path, location: str
 ) -> None:
-    own_trash = _deleting_residue(tmp_path, "model")
-    other_trash = _deleting_residue(tmp_path, "other-model")
-    install = tmp_path / "model"
-    install.mkdir()
-    (install / "weights.bin").write_bytes(b"live")
-
-    cleanup_local_stt_install_residue(model_root=tmp_path, install_dirnames=("model",))
-
-    assert not own_trash.exists()
-    assert other_trash.exists()
-    assert (install / "weights.bin").read_bytes() == b"live"
-
-
-def test_startup_cleanup_removes_regular_file_deletion_residue(tmp_path: Path) -> None:
-    trash = tmp_path / "model.deleting-file"
-    trash.write_bytes(b"residue")
-
-    reconciled = cleanup_local_stt_install_residue(
-        model_root=tmp_path,
-        install_dirnames=("model",),
-    )
-
-    assert trash in reconciled
-    assert not trash.exists()
-
-
-@pytest.mark.parametrize("target_exists", [True, False], ids=["directory", "dangling"])
-def test_startup_cleanup_unlinks_deletion_symlinks_without_touching_targets(
-    tmp_path: Path, target_exists: bool
-) -> None:
+    manifest = _ownership_manifest()
     target = tmp_path / "external"
     target.mkdir()
-    sentinel = target / "weights.bin"
-    sentinel.write_bytes(b"preserve")
-    link_target = target if target_exists else target / "missing"
     root = tmp_path / "models"
-    root.mkdir()
-    trash = root / "model.deleting-link"
+    name = f"{manifest.install_dirname}.deleting-{uuid4().hex}"
+    if location == "residue":
+        root.mkdir()
+        link = root / name
+        _link_directory(link, target)
+        preserved = target
+    else:
+        link = root
+        _link_directory(link, target)
+        if location == "ancestor":
+            root = root / "child"
+        preserved = (target / "child" if location == "ancestor" else target) / name
+        preserved.mkdir(parents=True)
+    sentinel = preserved / "model.int8.onnx"
+    sentinel.write_bytes(b"preserve")
     try:
-        trash.symlink_to(link_target, target_is_directory=True)
-    except OSError as error:
-        pytest.skip(f"symlink permission unavailable: {type(error).__name__}")
+        if location == "residue":
+            assert cleanup_local_stt_install_residue(model_root=root, manifests=(manifest,)) == ()
+        else:
+            with pytest.raises(LocalSTTRuntimeInstallError, match="reparse point"):
+                cleanup_local_stt_install_residue(model_root=root, manifests=(manifest,))
+            with pytest.raises(LocalSTTRuntimeInstallError, match="reparse point"):
+                delete_local_stt_install(model_root=root, manifest=manifest)
+            with pytest.raises(LocalSTTRuntimeInstallError, match="reparse point"):
+                await ensure_local_stt_installed(model_root=root, manifest=manifest)
+            assert not (preserved.parent / ".local-asr-provisioning.lock").exists()
+        assert link.exists()
+        assert sentinel.read_bytes() == b"preserve"
+    finally:
+        if os.name == "nt":
+            link.rmdir()
+        else:
+            link.unlink()
 
-    reconciled = cleanup_local_stt_install_residue(
-        model_root=root,
-        install_dirnames=("model",),
-    )
 
-    assert trash in reconciled
-    assert not trash.is_symlink()
-    assert not trash.exists()
-    assert sentinel.read_bytes() == b"preserve"
-    if not target_exists:
-        assert not link_target.exists()
+@pytest.mark.asyncio
+@pytest.mark.parametrize("linked_name", ["model.int8.onnx", "installed-manifest.json"])
+async def test_repair_and_deletion_refuse_multiply_linked_asset_paths(tmp_path, linked_name):
+    manifest = _ownership_manifest()
+    install = tmp_path / manifest.install_dirname
+    _seed_owned_backup(install, manifest)
+    path = install / linked_name
+    payload = path.read_bytes()
+    other = tmp_path / "external"
+    os.link(path, other)
+    assert path.stat().st_nlink > 1
+
+    with pytest.raises(LocalSTTRuntimeInstallError, match="multiple hard links"):
+        await ensure_local_stt_installed(model_root=tmp_path, manifest=manifest)
+    with pytest.raises(LocalSTTRuntimeInstallError, match="multiple hard links"):
+        delete_local_stt_install(model_root=tmp_path, manifest=manifest)
+
+    assert path.samefile(other)
+    assert path.read_bytes() == payload

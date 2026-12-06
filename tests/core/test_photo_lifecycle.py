@@ -140,11 +140,16 @@ async def test_offer_preopens_without_preparation_or_send_then_reopen_reuses_res
         assert h.prepares[0] == (photo_id, 1, Path(h.photo["path"]), (1, 2))
         assert h.photo["blocks"][0]["bbox"] == [0.0, 0.0, 150.0, 150.0]
         assert h.photo["preparations"][0]["source_line_count"] == 1
+        preview = h.photo["image"]
+        snapshot_path = Path(preview["path"])
+        assert snapshot_path.read_bytes() == b"immutable"
+        preview.clear()
         h.owner.hidden(photo_id)
         assert not h.photo["visible"]
         h.time = 100
         assert h.owner.pull(photo_id, "pull-2")
         assert h.photo["visible"]
+        assert h.photo["image"] == {"path": str(snapshot_path), "width": 1920, "height": 1080}
         assert not h.owner.pull(photo_id, "pull-2")
         assert h.owner.request_starts == 1
         await eventually(lambda: h.connections[0].closed)

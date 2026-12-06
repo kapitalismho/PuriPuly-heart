@@ -17,6 +17,8 @@ from .capture import PhotoCapture
 from .image import PhotoImageError, PreparedPhoto
 from .parsing import PhotoBlockParser, PhotoParseError, PhotoParseEvent
 from .protocol import (
+    GEMINI_PHOTO_FALLBACK_MODEL,
+    GEMINI_PHOTO_PRIMARY_MODEL,
     PhotoProviderConnection,
     PhotoProviderError,
     PhotoRequestSent,
@@ -40,11 +42,12 @@ class _Photo:
     is_current: Callable[[], bool] = field(default=lambda: True, repr=False)
     photo_id: str = field(default_factory=lambda: str(uuid4()))
     attempt_id: int = 0
+    target_language: str | None = None
     starts: int = 0
     phase: str = "offer"
     visible: bool = False
     failure_code: str | None = None
-    image: PreparedPhoto | None = None
+    preview: dict[str, str | int] | None = None
     preparations: dict[int, dict] = field(default_factory=dict)
     blocks: list[dict] = field(default_factory=list)
     excluded: dict[int, str] = field(default_factory=dict)
@@ -103,7 +106,6 @@ class PhotoLifecycle:
         value = None
         if photo is not None:
             capture = photo.capture
-            image = photo.image
             value = {
                 "photo_id": photo.photo_id,
                 "path": str(capture.path),
@@ -111,18 +113,11 @@ class PhotoLifecycle:
                 "file_size": capture.file_size,
                 "shutter_unix_ms": capture.shutter_unix_ns // 1_000_000,
                 "attempt_id": photo.attempt_id,
+                "target_language": photo.target_language,
                 "phase": photo.phase,
                 "offer_open": photo.phase == "offer" and self._age(photo) < 10,
                 "visible": photo.visible,
-                "image": (
-                    None
-                    if image is None
-                    else {
-                        "path": str(image.source_path),
-                        "width": image.source_width,
-                        "height": image.source_height,
-                    }
-                ),
+                "image": None if photo.preview is None else photo.preview.copy(),
                 "preparations": [dict(item) for item in photo.preparations.values()],
                 "blocks": [dict(item) for item in photo.blocks],
                 "excluded_blocks": list(photo.excluded),
@@ -318,14 +313,18 @@ class PhotoLifecycle:
                 self._exclude(photo, index, "photo_incomplete_block")
 
     def _accept_parsed(
-        self, photo: _Photo, parsed: PhotoParseEvent, google: bool, elapsed: float
+        self,
+        photo: _Photo,
+        image: PreparedPhoto,
+        parsed: PhotoParseEvent,
+        google: bool,
+        elapsed: float,
     ) -> None:
         if parsed.index in photo.excluded:
             return
         if parsed.kind == "bbox_ready":
-            assert photo.image is not None
             try:
-                mapped = photo.image.map_box(parsed.bbox, google=google)
+                mapped = image.map_box(parsed.bbox, google=google)
             except PhotoImageError as error:
                 self._exclude(photo, parsed.index, error.code)
                 return
@@ -444,9 +443,15 @@ class PhotoLifecycle:
             setup_task.result()
             if not self._active(photo):
                 return
-            photo.image = preparation.result()
+            image = preparation.result()
+            photo.preview = {
+                "path": str(image.source_path),
+                "width": image.source_width,
+                "height": image.source_height,
+            }
             self._changed()
             target_language = self._target_language()
+            photo.target_language = target_language
             for execution in range(2):
                 assert connection is not None
                 parser = PhotoBlockParser(google=connection.google)
@@ -456,7 +461,7 @@ class PhotoLifecycle:
                 try:
                     await self._route_for(photo)
                     async with contextlib.aclosing(
-                        connection.stream(photo.image, target_language)
+                        connection.stream(image, target_language)
                     ) as stream:
                         async for event in stream:
                             if not self._active(photo):
@@ -477,7 +482,9 @@ class PhotoLifecycle:
                                     self._measure(photo, "ttft", duration_ms=elapsed)
                                     first_text = False
                                 for parsed in parser.feed(event.text):
-                                    self._accept_parsed(photo, parsed, connection.google, elapsed)
+                                    self._accept_parsed(
+                                        photo, image, parsed, connection.google, elapsed
+                                    )
                             elif isinstance(event, PhotoStreamCompleted):
                                 if sent is None or completed:
                                     raise PhotoProviderError("photo_send_contract", retryable=False)
@@ -544,10 +551,10 @@ class PhotoLifecycle:
                     ):
                         raise error from None
                     model = (
-                        "gemini-3.1-flash-lite"
+                        GEMINI_PHOTO_FALLBACK_MODEL
                         if error.quota
                         and connection.google
-                        and connection.model == "gemini-3.5-flash-lite"
+                        and connection.model == GEMINI_PHOTO_PRIMARY_MODEL
                         and not photo.blocks
                         else connection.model
                     )

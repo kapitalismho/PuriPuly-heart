@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -281,7 +280,9 @@ class FletUiPresentationAdapter:
         recent_source_languages: list[str],
         recent_target_languages: list[str],
         peer_auto_detect_available: bool,
+        self_secondary_source_language_codes: frozenset[str],
         secondary_target_language: str = "",
+        secondary_source_language: str = "",
     ) -> None:
         dashboard = getattr(self._app, "view_dashboard", None)
         if dashboard is None:
@@ -289,61 +290,21 @@ class FletUiPresentationAdapter:
         set_languages = getattr(dashboard, "set_languages_from_codes", None)
         if not callable(set_languages):
             return
-        try:
-            inspect.signature(set_languages).bind(
-                source_language,
-                target_language,
-                peer_source_language,
-                peer_target_language,
-                peer_source_mode,
-                secondary_target_language,
-            )
-        except TypeError, ValueError:
-            pass
-        else:
-            set_languages(
-                source_language,
-                target_language,
-                peer_source_language,
-                peer_target_language,
-                peer_source_mode,
-                secondary_target_language,
-            )
-            self._set_dashboard_language_extras(
-                dashboard,
-                recent_source_languages=recent_source_languages,
-                recent_target_languages=recent_target_languages,
-                peer_auto_detect_available=peer_auto_detect_available,
-            )
-            return
-        try:
-            inspect.signature(set_languages).bind(
-                source_language,
-                target_language,
-                peer_source_language,
-                peer_target_language,
-                peer_source_mode,
-            )
-        except TypeError, ValueError:
-            set_languages(
-                source_language,
-                target_language,
-                peer_source_language,
-                peer_target_language,
-            )
-        else:
-            set_languages(
-                source_language,
-                target_language,
-                peer_source_language,
-                peer_target_language,
-                peer_source_mode,
-            )
+        set_languages(
+            source_language,
+            target_language,
+            peer_source_language,
+            peer_target_language,
+            peer_source_mode,
+            secondary_target_language,
+            secondary_source_language=secondary_source_language,
+        )
         self._set_dashboard_language_extras(
             dashboard,
             recent_source_languages=recent_source_languages,
             recent_target_languages=recent_target_languages,
             peer_auto_detect_available=peer_auto_detect_available,
+            self_secondary_source_language_codes=self_secondary_source_language_codes,
         )
 
     @staticmethod
@@ -353,6 +314,7 @@ class FletUiPresentationAdapter:
         recent_source_languages: list[str],
         recent_target_languages: list[str],
         peer_auto_detect_available: bool,
+        self_secondary_source_language_codes: frozenset[str],
     ) -> None:
         set_recent = getattr(dashboard, "set_recent_languages", None)
         if callable(set_recent):
@@ -363,6 +325,9 @@ class FletUiPresentationAdapter:
         set_peer_auto = getattr(dashboard, "set_peer_auto_detect_available", None)
         if callable(set_peer_auto):
             set_peer_auto(peer_auto_detect_available)
+        set_source_codes = getattr(dashboard, "set_self_secondary_source_language_codes", None)
+        if callable(set_source_codes):
+            set_source_codes(self_secondary_source_language_codes)
 
     def project_osc_control_state(self, state: OscControlPresentationState) -> None:
         dashboard = getattr(self._app, "view_dashboard", None)
@@ -421,12 +386,6 @@ class FletUiPresentationAdapter:
         refresh = getattr(settings_view, "refresh_loopback_capture_target", None)
         if callable(refresh):
             refresh(general)
-
-    def set_settings_local_cpu_auto_available(self, available: bool) -> None:
-        settings_view = getattr(self._app, "view_settings", None)
-        setter = getattr(settings_view, "set_local_cpu_auto_available", None)
-        if callable(setter):
-            setter(available)
 
     def set_settings_managed_key_state(
         self,

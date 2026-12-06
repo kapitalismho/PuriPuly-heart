@@ -164,20 +164,65 @@ async def test_httpx_client_raises_on_empty_choices(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_httpx_client_raises_on_empty_content(monkeypatch):
+@pytest.mark.parametrize(
+    ("choice", "message"),
+    [
+        ({"message": {}}, "did not contain message content"),
+        ({}, "did not contain message content"),
+        ({"message": None}, "message was malformed"),
+    ],
+)
+async def test_httpx_client_distinguishes_missing_content_from_malformed_message(
+    monkeypatch, choice, message
+):
     monkeypatch.setattr(
         "httpx.AsyncClient",
-        lambda **kw: FakeAsyncClient(response_data={"choices": [{"message": {}}]}),
+        lambda **kw: FakeAsyncClient(response_data={"choices": [choice]}),
     )
 
     client = HttpxQwenClient(api_key="k", model="m", base_url="https://example")
-    with pytest.raises(RuntimeError, match="message content"):
+    with pytest.raises(LLMResponseError) as failure:
         await client.translate(
             text="hello",
             system_prompt="SYSTEM",
             source_language="ko",
             target_language="en",
         )
+    assert str(failure.value) == f"DashScope response {message}"
+    assert failure.value.failure_diagnostics.category == "invalid_response"
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_httpx_client_accepts_translation_with_length_finish(monkeypatch):
+    response = {
+        "choices": [
+            {
+                "finish_reason": "length",
+                "message": {
+                    "content": [
+                        {"text": " first "},
+                        {"type": "image"},
+                        "ignored",
+                        {"text": " \t "},
+                        {"type": "other", "text": " second "},
+                    ]
+                },
+            },
+            {"message": {"content": "other choice"}},
+        ]
+    }
+    monkeypatch.setattr("httpx.AsyncClient", lambda **kw: FakeAsyncClient(response_data=response))
+    client = HttpxQwenClient(api_key="k", model="m", base_url="https://example")
+    try:
+        assert (
+            await client.translate(
+                text="hello", system_prompt="SYSTEM", source_language="ko", target_language="en"
+            )
+            == "first\nsecond"
+        )
+    finally:
+        await client.close()
 
 
 @pytest.mark.asyncio

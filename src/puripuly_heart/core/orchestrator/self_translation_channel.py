@@ -1716,6 +1716,7 @@ class SelfTranslationChannelOwner:
             output_utterance_id=buffer.merge_id,
             source_utterance_ids=tuple(buffer.utterance_ids),
         )
+        config_snapshot = self.config_snapshot()
         await self.translation_turns.revise_draft(
             TranslationTurnRequest(
                 transcript=Transcript(
@@ -1730,8 +1731,8 @@ class SelfTranslationChannelOwner:
                 ),
                 source="Mic",
                 turn_kind="self",
-                target_languages=self.config_snapshot().value.self_target_languages,
-                config_snapshot=self.config_snapshot(),
+                target_languages=config_snapshot.value.self_target_languages,
+                config_snapshot=config_snapshot,
             ),
             provider_generation=self.translation_requests.provider_generation,
             compatible=lambda left, right: self.output_projection.soft_reuse_mode(left, right)
@@ -1749,6 +1750,7 @@ class SelfTranslationChannelOwner:
             prepared = self.translation_requests.prepare(
                 child.transcript.text,
                 channel="self",
+                turn_kind=child.turn_kind,
                 target_language=child.target_language,
                 context_policy=child.context_policy,
                 config_snapshot=child.config_snapshot,

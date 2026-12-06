@@ -93,6 +93,7 @@ puripuly.exe settings apply --file .\changes.json --expected-revision <current-r
 - Use `--expected-revision` to reject concurrent edits. Focused changes preserve unrelated settings.
 - Settings commit before runtime application. `degraded` can mean saved but not applied; cancellation does not undo a commit.
 - Apply a translation model and connection together using `settings choices`. For ASR, use `asr set --channel self|peer|both --provider <choice>`.
+- Self second spoken language: apply `{"changes":{"languages":{"secondary_source":"en"}}}`; `""` or the primary source code clears it. Read the saved value at `settings current` → `settings.intent.languages.secondary_source_language`. It takes effect only when both spoken languages are supported by the selected Self ASR: Soniox, Gemini Transcribe, Qwen Audio, or Auto Select (Cloud Free Tier) with Gemini and without Deepgram. Otherwise, it stays saved but is ignored.
 - Retry failed provider application explicitly. Unrelated settings edits do not retry it.
 - SteamVR caption compatibility: apply `{"changes":{"overlay.vr_compatibility_mode":true}}` through the settings command above, or select VR (Compatibility Mode) in Settings → Overlay → Overlay mode. Default `false` avoids periodic retries; `true` keeps Flush and adds bounded redraws/resubmissions. The setting persists without enabling a disabled overlay; switching is manual.
 - Check `overlay status` → `effective_vr_compatibility_mode` for the active mode (`null` unless SteamVR captions are ready), separately from saved settings.

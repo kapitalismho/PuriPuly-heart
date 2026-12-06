@@ -197,8 +197,11 @@ impl SpatialReanchorPolicy {
 }
 
 fn is_drawable(block: &crate::state::OverlayPresentationBlock) -> bool {
-    !block.primary_text.trim().is_empty()
-        || (block.secondary_enabled && !block.secondary_text.trim().is_empty())
+    crate::renderer::has_drawable_caption_text(
+        &block.primary_text,
+        &block.secondary_text,
+        block.secondary_enabled,
+    )
 }
 
 fn semantic_identity(

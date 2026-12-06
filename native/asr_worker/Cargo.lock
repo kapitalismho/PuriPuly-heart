@@ -424,7 +424,7 @@ checksum = "7d56353a2a665ad0f41a421187180aab746c8c325620617ad883a99a1cbe66d2"
 [[package]]
 name = "transcribe-cpp"
 version = "0.5.2"
-source = "git+https://github.com/handy-computer/transcribe.cpp?rev=af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982#af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982"
+source = "git+https://github.com/handy-computer/transcribe.cpp?rev=009bcf1ce218f8fd5be88ee255ce456bce246610#009bcf1ce218f8fd5be88ee255ce456bce246610"
 dependencies = [
  "log",
  "thiserror",
@@ -435,7 +435,7 @@ dependencies = [
 [[package]]
 name = "transcribe-cpp-sys"
 version = "0.5.2"
-source = "git+https://github.com/handy-computer/transcribe.cpp?rev=af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982#af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982"
+source = "git+https://github.com/handy-computer/transcribe.cpp?rev=009bcf1ce218f8fd5be88ee255ce456bce246610#009bcf1ce218f8fd5be88ee255ce456bce246610"
 dependencies = [
  "cmake",
  "serde_json",
@@ -444,7 +444,7 @@ dependencies = [
 [[package]]
 name = "transcribe-cpp-types"
 version = "0.5.2"
-source = "git+https://github.com/handy-computer/transcribe.cpp?rev=af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982#af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982"
+source = "git+https://github.com/handy-computer/transcribe.cpp?rev=009bcf1ce218f8fd5be88ee255ce456bce246610#009bcf1ce218f8fd5be88ee255ce456bce246610"
 
 [[package]]
 name = "unicode-ident"

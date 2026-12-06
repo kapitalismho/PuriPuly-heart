@@ -573,16 +573,14 @@ async def test_production_key_deletion_card_removes_the_stored_key_across_restar
         assert stored["status"] == "applied"
         owner = app.agent_chat()
         arguments = {"action": "secrets.delete", "name": stored_key}
-        offered = await owner._execute_call(
-            {
-                "type": "function_call",
-                "name": "manage_proposal",
-                "call_id": "synthetic-delete",
-                "arguments": json.dumps(arguments),
-            },
-            arguments,
-            owner._generation,
-        )
+        frame = {
+            "type": "function_call",
+            "name": "manage_proposal",
+            "call_id": "synthetic-delete",
+            "arguments": json.dumps(arguments),
+        }
+        prepared = owner._prepare_call(frame, arguments)
+        offered = await owner._execute_call(frame, prepared, owner._generation)
         assert offered["status"] == "needs_confirmation"
         assert owner.snapshot.confirmation_previous == {f"secrets.{stored_key}": True}
         assert (await control.query("secrets.presence", {}))["presence"][stored_key] is True

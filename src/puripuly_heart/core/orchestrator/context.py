@@ -15,6 +15,7 @@ from puripuly_heart.core.orchestrator.configuration import (
 
 ContextMode = Literal["integrated"]
 
+_CONTEXT_JSON_ENCODER = json.JSONEncoder(ensure_ascii=False)
 _CONTEXT_ESCAPES = {
     code: f"\\u{code:04x}" for code in (*map(ord, "<>&\u2028\u2029"), *range(0x7F, 0xA0))
 }
@@ -93,7 +94,7 @@ class ContextResolver:
 
 
 def _escape_context_text(text: str) -> str:
-    return json.dumps(text, ensure_ascii=False).translate(_CONTEXT_ESCAPES)
+    return _CONTEXT_JSON_ENCODER.encode(text).translate(_CONTEXT_ESCAPES)
 
 
 def _format_context_line(entry: ContextEntry, target_language: str) -> str:

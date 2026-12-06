@@ -827,6 +827,13 @@ async def test_reused_socket_resets_sentence_namespace_and_clock_and_rejects_pre
                 )
                 await socket.push(control(first_task, "task-finished"))
             await socket.push(native(current, 1, " repeat ", begin_time=0, end_time=500))
+            await wait_until(
+                lambda: any(
+                    isinstance(event, STTProviderTurnUpdate) and event.identity == req.identity
+                    for event in events
+                )
+            )
+            await send(session, req, start=(order + 1) * 8000, sequence=2)
             await seal(session, req)
             await socket.push(control(current, "task-finished"))
             await wait_until(
@@ -842,6 +849,7 @@ async def test_reused_socket_resets_sentence_namespace_and_clock_and_rejects_pre
             native_evidence.audio_coverage[0].normalized_start_sample
             for native_evidence in evidence
         ] == [8000, 16000, 24000]
+        assert [e.audio_coverage[0].source_end_sample for e in evidence] == [16000, 24000, 32000]
     finally:
         await session.close()
         await receiver

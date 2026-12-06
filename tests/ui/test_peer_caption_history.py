@@ -263,6 +263,7 @@ def test_history_model_merges_each_revision_pair_and_retains_genuine_repetition(
     )
     translation = replace(
         source,
+        timestamp_label="10:00:01",
         source_text=None,
         translated_text="translated:A,",
         utterance_id=str(uuid4()),
@@ -278,6 +279,10 @@ def test_history_model_merges_each_revision_pair_and_retains_genuine_repetition(
             )
         )
     assert len(model.records) == 1
+    assert model.records[0].utterance_id == unit_id
+    assert model.records[0].timestamp_label == (
+        translation.timestamp_label if translation_first else source.timestamp_label
+    )
     assert (model.records[0].source_text, model.records[0].translated_text) == (
         "A,",
         "translated:A,",

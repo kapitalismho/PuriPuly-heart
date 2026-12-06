@@ -288,10 +288,9 @@ impl ImagePipeline {
                                 .map_err(|_| "typesetter_unavailable")?,
                         );
                     }
-                    let typeset = self
-                        .typesetter
-                        .as_mut()
-                        .unwrap()
+                    let typesetter = self.typesetter.as_mut().unwrap();
+                    typesetter.set_language(photo.target_language.as_deref());
+                    let typeset = typesetter
                         .typeset(&working, &region, &block.translation)
                         .map_err(|_| "typeset_failed")?;
                     let typeset_ms = start.elapsed().as_secs_f64() * 1000.0;

@@ -12,7 +12,9 @@ LOCAL_ASR_MODEL_LABEL_KEYS = {
     "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu": (
         "local_stt.model.granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu"
     ),
-    "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu": "local_stt.model.gigaam-v3-e2e-ctc-q8-0-transcribe-cpu",
+    "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu": (
+        "local_stt.model.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu"
+    ),
     "fun-asr-nano-2512-q8-0-transcribe-cpu": "local_stt.model.fun-asr-nano-2512-q8-0-transcribe-cpu",
     "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu": (
         "local_stt.model.fun-asr-mlt-nano-2512-q8-0-transcribe-cpu"

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final, Literal, TypeAlias, cast
@@ -47,6 +47,11 @@ from puripuly_heart.config.resolved import (
     ResolvedSTTConfig,
     is_valid_vad_onset_threshold,
     normalize_legacy_vad_onset_threshold,
+)
+from puripuly_heart.core.language import (
+    SUPPORTED_LANGUAGES,
+    gemini_transcribe_language_hint,
+    qwen_audio_asr_language_hint,
 )
 
 TRANSLATION_MODEL_INDEX_TRANSLATE_35B: Final = "index_translate_35b"
@@ -271,13 +276,13 @@ STT_PROVIDERS: Final[tuple[str, ...]] = (
     STT_PROVIDER_CUSTOM_OFFLINE,
     STT_PROVIDER_CUSTOM_REALTIME,
 )
-PEER_AUTO_DETECTION_STT_PROVIDERS: Final[tuple[str, ...]] = (
+AUTO_LANGUAGE_DETECTION_STT_PROVIDERS: Final[tuple[str, ...]] = (
     STT_PROVIDER_LOCAL_QWEN_GPU,
     STT_PROVIDER_SONIOX,
     STT_PROVIDER_GEMINI_TRANSCRIBE,
     STT_PROVIDER_ELEVENLABS_SCRIBE,
 )
-_ROLLING_PEER_AUTO_DETECTION_MEMBERS: Final[frozenset[str]] = frozenset(
+_ROLLING_AUTO_LANGUAGE_DETECTION_MEMBERS: Final[frozenset[str]] = frozenset(
     {
         STT_PROVIDER_GEMINI_TRANSCRIBE,
         STT_PROVIDER_ELEVENLABS_SCRIBE,
@@ -782,7 +787,7 @@ class STTRuntimeIntent:
             allowed=("manual", "auto"),
             default="manual",
         )
-        if channel != RUNTIME_CHANNEL_PEER or not stt_supports_peer_auto_detection(
+        if source_mode == "auto" and not stt_supports_auto_language_detection(
             provider,
             rolling_members=self.rolling_members,
         ):
@@ -1240,12 +1245,12 @@ def _rolling_member_values(values: object) -> tuple[str, ...]:
     return tuple(members)
 
 
-def stt_supports_peer_auto_detection(
+def stt_supports_auto_language_detection(
     provider: str,
     *,
     rolling_members: object = None,
 ) -> bool:
-    if provider in PEER_AUTO_DETECTION_STT_PROVIDERS:
+    if provider in AUTO_LANGUAGE_DETECTION_STT_PROVIDERS:
         return True
     if provider == STT_PROVIDER_QWEN_AUDIO:
         return True
@@ -1253,8 +1258,41 @@ def stt_supports_peer_auto_detection(
         members = _rolling_member_values(rolling_members)
         if not members:
             return True
-        return any(member in _ROLLING_PEER_AUTO_DETECTION_MEMBERS for member in members)
+        return any(member in _ROLLING_AUTO_LANGUAGE_DETECTION_MEMBERS for member in members)
     return False
+
+
+_SONIOX_SECONDARY_SOURCE_CODES: Final = frozenset(SUPPORTED_LANGUAGES)
+_GEMINI_SECONDARY_SOURCE_CODES: Final = frozenset(
+    code for code in SUPPORTED_LANGUAGES if gemini_transcribe_language_hint(code) is not None
+)
+_QWEN_SECONDARY_SOURCE_CODES: Final = frozenset(
+    code for code in SUPPORTED_LANGUAGES if qwen_audio_asr_language_hint(code) is not None
+)
+
+
+def stt_secondary_source_language_codes(
+    provider: str,
+    *,
+    rolling_members: object = None,
+) -> frozenset[str]:
+    if provider == STT_PROVIDER_SONIOX:
+        return _SONIOX_SECONDARY_SOURCE_CODES
+    if provider == STT_PROVIDER_GEMINI_TRANSCRIBE:
+        return _GEMINI_SECONDARY_SOURCE_CODES
+    if provider == STT_PROVIDER_QWEN_AUDIO:
+        return _QWEN_SECONDARY_SOURCE_CODES
+    if provider == STT_PROVIDER_ROLLING_FREE:
+        members = _rolling_member_values(rolling_members) or (STT_PROVIDER_GEMINI_TRANSCRIBE,)
+        if STT_PROVIDER_GEMINI_TRANSCRIBE in members and STT_PROVIDER_DEEPGRAM not in members:
+            return _GEMINI_SECONDARY_SOURCE_CODES
+    return frozenset()
+
+
+def effective_secondary_source_language(
+    primary: str, secondary: str, language_codes: Collection[str]
+) -> str:
+    return secondary if secondary in language_codes and primary in language_codes else ""
 
 
 def resolve_stt_config(intent: STTRuntimeIntent) -> ResolvedSTTConfig:
@@ -1762,7 +1800,7 @@ __all__ = [
     "STT_PROVIDER_LOCAL_FUN_ASR_NANO",
     "STT_PROVIDER_LOCAL_FUN_ASR_MLT_NANO",
     "STT_PROVIDER_LOCAL_QWEN_GPU",
-    "PEER_AUTO_DETECTION_STT_PROVIDERS",
+    "AUTO_LANGUAGE_DETECTION_STT_PROVIDERS",
     "STT_PROVIDER_QWEN_AUDIO",
     "STT_PROVIDER_SONIOX",
     "STT_PROVIDER_ROLLING_FREE",
@@ -1795,10 +1833,12 @@ __all__ = [
     "TranslationModelName",
     "TranslationRuntimeIntent",
     "derive_translation_runtime_intent_from_compatibility",
+    "effective_secondary_source_language",
     "normalize_openrouter_runtime_intent",
     "normalize_translation_runtime_intent",
     "resolve_overlay_config",
     "resolve_llm_config",
     "resolve_stt_config",
-    "stt_supports_peer_auto_detection",
+    "stt_secondary_source_language_codes",
+    "stt_supports_auto_language_detection",
 ]

@@ -33,6 +33,8 @@ from puripuly_heart.app.wiring.wiring_llm_factory import (
     runtime_resolution_input_from_vnext,
 )
 from puripuly_heart.app.wiring.wiring_stt_factory import (
+    build_self_capture_session_config_from_vnext,
+    build_self_stt_provider_signature_from_vnext,
     create_peer_stt_backend_from_resolved_config,
     create_stt_backend_from_resolved_config,
     peer_stt_runtime_intent_from_vnext,
@@ -1434,6 +1436,133 @@ def test_peer_auto_detection_keeps_self_language_restriction_separate() -> None:
     assert self_config.provider_options["language_hints"] == ("ko",)
     assert self_config.provider_options["language_hints_strict"] is True
     assert "language_hints_strict" not in peer.provider_options
+
+
+@pytest.mark.parametrize(
+    ("provider", "expected_options"),
+    [
+        (
+            "soniox",
+            {
+                "enable_language_identification": True,
+                "language_hints": ("zh", "ko"),
+                "language_hints_strict": True,
+            },
+        ),
+        (
+            "gemini_transcribe",
+            {"auto_language": True, "language_codes": ("zh-TW", "ko-KR")},
+        ),
+        ("rolling_free", {"language_codes": ("zh-TW", "ko-KR")}),
+        ("qwen_audio", {"language_hints": ("zh", "ko")}),
+    ],
+)
+def test_self_secondary_source_sets_only_the_two_source_language_hints(
+    provider: str, expected_options: dict[str, object]
+) -> None:
+    settings = _vnext(stt_provider=provider)
+    languages = replace(
+        settings.intent.languages,
+        secondary_source_language="ko",
+        source_language="zh-TW",
+        target_language="ja",
+        secondary_target_language="en",
+        peer_expected_languages=["fr"],
+    )
+    settings = replace(settings, intent=replace(settings.intent, languages=languages))
+
+    capture = build_self_capture_session_config_from_vnext(settings)
+    config = resolve_self_stt_runtime_config_from_vnext(settings)
+
+    assert capture.expected_languages == ("zh-TW", "ko")
+    assert config.source_mode == "auto"
+    assert config.source_language == "zh-TW"
+    assert {key: config.provider_options[key] for key in expected_options} == expected_options
+
+
+@pytest.mark.parametrize(
+    "build_signature",
+    [build_self_stt_runtime_signature, build_self_stt_provider_signature_from_vnext],
+)
+def test_self_stt_signature_changes_only_for_effective_hint_updates(build_signature) -> None:
+    manual = _vnext(stt_provider="soniox")
+    automatic_languages = replace(manual.intent.languages, secondary_source_language="en")
+    automatic = replace(manual, intent=replace(manual.intent, languages=automatic_languages))
+    automatic_with_new_target = replace(
+        automatic,
+        intent=replace(
+            automatic.intent, languages=replace(automatic_languages, target_language="ja")
+        ),
+    )
+    automatic_with_new_source = replace(
+        automatic,
+        intent=replace(
+            automatic.intent, languages=replace(automatic_languages, secondary_source_language="ja")
+        ),
+    )
+    unsupported = replace(
+        automatic,
+        intent=replace(automatic.intent, stt=replace(automatic.intent.stt, provider="deepgram")),
+    )
+    unsupported_with_new_source = replace(
+        unsupported,
+        intent=replace(unsupported.intent, languages=automatic_with_new_source.intent.languages),
+    )
+
+    assert build_signature(manual) != build_signature(automatic)
+    assert build_signature(automatic) == build_signature(automatic_with_new_target)
+    assert build_signature(automatic) != build_signature(automatic_with_new_source)
+    assert build_signature(unsupported) == build_signature(unsupported_with_new_source)
+
+
+def test_self_secondary_source_combines_custom_vocabulary_only_for_supporting_provider() -> None:
+    baseline = _vnext(
+        stt_provider="soniox",
+        custom_vocabulary_enabled=True,
+        custom_terms={
+            "ko": ["Seoul", "PuriPuly"],
+            "en": [" PuriPuly ", "Monday"],
+            "ja": ["Tokyo"],
+        },
+    )
+    settings = replace(
+        baseline,
+        intent=replace(
+            baseline.intent,
+            languages=replace(baseline.intent.languages, secondary_source_language="en"),
+        ),
+    )
+    switched = replace(
+        settings,
+        intent=replace(
+            settings.intent, stt=replace(settings.intent.stt, provider="elevenlabs_scribe")
+        ),
+    )
+
+    soniox = resolve_self_stt_runtime_config_from_vnext(settings)
+    scribe = resolve_self_stt_runtime_config_from_vnext(switched)
+    assert soniox.custom_terms["ko"] == ("Seoul", "PuriPuly", "Monday")
+    assert scribe.custom_terms["ko"] == ("Seoul", "PuriPuly")
+    assert scribe.provider_options["auto_language"] is False
+    assert scribe.provider_options["language_code"] == "ko"
+
+
+def test_local_qwen_ignores_the_stored_secondary_source() -> None:
+    baseline = _vnext(stt_provider="local_qwen_gpu")
+    settings = replace(
+        baseline,
+        intent=replace(
+            baseline.intent,
+            languages=replace(baseline.intent.languages, secondary_source_language="en"),
+        ),
+    )
+
+    capture = build_self_capture_session_config_from_vnext(settings)
+
+    assert capture.expected_languages == ("ko",)
+    assert capture.session_options is not None
+    assert capture.session_options.source_mode == "manual"
+    assert capture.session_options.language_hint == "ko"
 
 
 def test_peer_auto_detection_falls_back_to_manual_configuration_for_other_providers() -> None:

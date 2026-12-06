@@ -58,13 +58,12 @@ def parse_vrchat_scene_line(line: str) -> VrchatSceneEvent | None:
 
 
 def _user_id_after(payload: str, verb_end: int) -> str | None:
-    remainder = payload[verb_end:]
-    if not remainder.endswith(")"):
+    if not payload.endswith(")"):
         return None
-    start = remainder.rfind(" (")
+    start = payload.rfind(" (", verb_end)
     if start < 0:
         return None
-    user_id = remainder[start + 2 : -1]
+    user_id = payload[start + 2 : -1]
     if _USER_ID.match(user_id) is None:
         return None
     return user_id

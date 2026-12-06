@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from puripuly_heart.cli import commands
 from puripuly_heart.cli import main as cli
 
 
@@ -40,7 +41,7 @@ def test_background_start_uses_current_host_and_matching_readiness(
         )
         return SimpleNamespace(pid=1234)
 
-    monkeypatch.setattr(cli.subprocess, "Popen", launch)
+    monkeypatch.setattr(commands.subprocess, "Popen", launch)
     assert cli.main(["--config", str(config), "app", "start", "--background"]) == 0
     command, options = calls[0]
     assert command[:3] == [
@@ -62,7 +63,7 @@ def test_oauth_without_browser_reports_matching_challenge_and_unfinished_operati
     monkeypatch, capsys
 ):
     submitted = []
-    monkeypatch.setattr(cli, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
+    monkeypatch.setattr(commands, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
 
     async def fake_request(_record, method, arguments=None, *, timeout):
         if method == "submit":
@@ -79,7 +80,7 @@ def test_oauth_without_browser_reports_matching_challenge_and_unfinished_operati
             }
         }
 
-    monkeypatch.setattr(cli, "request", fake_request)
+    monkeypatch.setattr(commands, "request", fake_request)
     assert cli.main(["auth", "login", "discord"]) == 5
     assert submitted[0]["values"] == {"provider": "discord", "open_browser": False}
     result = json.loads(capsys.readouterr().out)
@@ -91,13 +92,13 @@ def test_oauth_without_browser_reports_matching_challenge_and_unfinished_operati
 
 
 def test_unsupported_cancel_does_not_report_success_or_complete_operation(monkeypatch, capsys):
-    monkeypatch.setattr(cli, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
+    monkeypatch.setattr(commands, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
 
     async def fake_request(_record, method, arguments=None, *, timeout):
         assert method == "cancel"
         return {"status": "running", "terminal": False, "cancellation": "unsupported"}
 
-    monkeypatch.setattr(cli, "request", fake_request)
+    monkeypatch.setattr(commands, "request", fake_request)
     assert cli.main(["operation", "cancel", "active-operation"]) == 4
     result = json.loads(capsys.readouterr().out)
     assert result["terminal"] is False
@@ -129,7 +130,7 @@ def test_operation_wait_preserves_receipt_and_reports_exit(
         "instance_id": record.instance_id,
         "operation_id": "operation",
     }
-    monkeypatch.setattr(cli, "_instance", lambda _path: record)
+    monkeypatch.setattr(commands, "_instance", lambda _path: record)
 
     async def fake_request(actual_record, method, arguments=None, *, timeout):
         assert actual_record is record
@@ -137,7 +138,7 @@ def test_operation_wait_preserves_receipt_and_reports_exit(
         assert arguments["operation_id"] == "operation"
         return receipt
 
-    monkeypatch.setattr(cli, "request", fake_request)
+    monkeypatch.setattr(commands, "request", fake_request)
 
     assert cli.main(["operation", "wait", "operation"]) == expected
 
@@ -148,12 +149,12 @@ def test_operation_wait_preserves_receipt_and_reports_exit(
 
 @pytest.mark.parametrize("status", ["accepted", "running", "unknown"])
 def test_operation_wait_rejects_invalid_terminal_status(monkeypatch, capsys, status):
-    monkeypatch.setattr(cli, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
+    monkeypatch.setattr(commands, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
 
     async def fake_request(_record, method, arguments=None, *, timeout):
         return {"status": status, "terminal": True, "operation_id": "operation"}
 
-    monkeypatch.setattr(cli, "request", fake_request)
+    monkeypatch.setattr(commands, "request", fake_request)
 
     assert cli.main(["operation", "wait", "operation"]) == 3
     output = capsys.readouterr()
@@ -177,7 +178,7 @@ def test_submission_distinguishes_acceptance_from_terminal_completion(monkeypatc
     }
     running = {**accepted, "status": "running"}
     calls = []
-    monkeypatch.setattr(cli, "_instance", lambda _path: record)
+    monkeypatch.setattr(commands, "_instance", lambda _path: record)
 
     async def fake_request(actual_record, method, arguments=None, *, timeout):
         assert actual_record is record
@@ -190,7 +191,7 @@ def test_submission_distinguishes_acceptance_from_terminal_completion(monkeypatc
         assert arguments["operation_id"] == accepted["operation_id"]
         return running
 
-    monkeypatch.setattr(cli, "request", fake_request)
+    monkeypatch.setattr(commands, "request", fake_request)
     argv = ["capture", "set", "self", "off"]
     if no_wait:
         argv.append("--no-wait")
@@ -221,7 +222,7 @@ def test_submission_distinguishes_acceptance_from_terminal_completion(monkeypatc
 def test_submission_rejects_missing_or_non_boolean_terminal(
     monkeypatch, capsys, phase, terminal_field
 ):
-    monkeypatch.setattr(cli, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
+    monkeypatch.setattr(commands, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
     calls = []
 
     async def fake_request(_record, method, arguments=None, *, timeout):
@@ -232,7 +233,7 @@ def test_submission_rejects_missing_or_non_boolean_terminal(
         assert method == "submit"
         return receipt
 
-    monkeypatch.setattr(cli, "request", fake_request)
+    monkeypatch.setattr(commands, "request", fake_request)
 
     assert cli.main(["capture", "set", "self", "off"]) == 3
 
@@ -250,12 +251,12 @@ def test_auth_rejects_removed_referral_input_without_dispatch(monkeypatch, capsy
     if provider == "qq":
         fields.update(qq_identity="synthetic-qq", credential="a" * 64)
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(fields)))
-    monkeypatch.setattr(cli, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
+    monkeypatch.setattr(commands, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
 
     async def unexpected(*_args, **_kwargs):
         pytest.fail("Removed auth input must never reach application dispatch")
 
-    monkeypatch.setattr(cli, "request", unexpected)
+    monkeypatch.setattr(commands, "request", unexpected)
     assert cli.main(["auth", "login", provider, "--stdin"]) == 3
     output = capsys.readouterr()
     assert output.out == ""
@@ -276,7 +277,7 @@ def test_audio_diagnose_dispatches_empty_owned_command_and_preserves_terminal_ev
     monkeypatch, capsys, no_wait
 ):
     record = SimpleNamespace(instance_id="session")
-    monkeypatch.setattr(cli, "_instance", lambda _path: record)
+    monkeypatch.setattr(commands, "_instance", lambda _path: record)
     accepted = {
         "instance_id": "session",
         "operation_id": "diagnosis-operation",
@@ -310,7 +311,7 @@ def test_audio_diagnose_dispatches_empty_owned_command_and_preserves_terminal_ev
         assert arguments["operation_id"] == "diagnosis-operation"
         return terminal
 
-    monkeypatch.setattr(cli, "request", request)
+    monkeypatch.setattr(commands, "request", request)
     argv = ["audio", "diagnose"] + (["--no-wait"] if no_wait else [])
     assert cli.main(argv) == 0
     assert calls == (["submit"] if no_wait else ["submit", "wait"])
@@ -325,7 +326,7 @@ def test_osc_discovery_retry_dispatches_empty_command_without_claiming_remote_de
     monkeypatch, capsys, no_wait
 ):
     record = SimpleNamespace(instance_id="session")
-    monkeypatch.setattr(cli, "_instance", lambda _path: record)
+    monkeypatch.setattr(commands, "_instance", lambda _path: record)
     accepted = {
         "instance_id": "session",
         "operation_id": "osc-retry-operation",
@@ -357,7 +358,7 @@ def test_osc_discovery_retry_dispatches_empty_command_without_claiming_remote_de
         assert arguments["operation_id"] == "osc-retry-operation"
         return terminal
 
-    monkeypatch.setattr(cli, "request", request)
+    monkeypatch.setattr(commands, "request", request)
     argv = ["osc", "discovery", "retry"] + (["--no-wait"] if no_wait else [])
     assert cli.main(argv) == 0
     assert calls == (["submit"] if no_wait else ["submit", "wait"])
@@ -368,14 +369,14 @@ def test_osc_discovery_retry_dispatches_empty_command_without_claiming_remote_de
 
 
 def test_osc_status_remains_query_only(monkeypatch, capsys):
-    monkeypatch.setattr(cli, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
+    monkeypatch.setattr(commands, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
 
     async def request(_record, method, arguments=None, *, timeout):
         assert method == "query"
         assert arguments == {"name": "osc.status", "values": {}}
         return {"output": {"remote_delivery": "unacknowledged"}}
 
-    monkeypatch.setattr(cli, "request", request)
+    monkeypatch.setattr(commands, "request", request)
     assert cli.main(["osc", "status"]) == 0
     assert json.loads(capsys.readouterr().out)["output"]["remote_delivery"] == "unacknowledged"
 
@@ -398,7 +399,7 @@ def test_audio_diagnose_rejects_unowned_route_and_duration_arguments():
 
 
 def test_diagnosis_operation_cancel_preserves_cleanup_debt_receipt(monkeypatch, capsys):
-    monkeypatch.setattr(cli, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
+    monkeypatch.setattr(commands, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
     receipt = {
         "operation_id": "diagnosis",
         "status": "cancelled",
@@ -416,6 +417,6 @@ def test_diagnosis_operation_cancel_preserves_cleanup_debt_receipt(monkeypatch, 
         assert arguments == {"operation_id": "diagnosis"}
         return receipt
 
-    monkeypatch.setattr(cli, "request", request)
+    monkeypatch.setattr(commands, "request", request)
     assert cli.main(["operation", "cancel", "diagnosis"]) == 6
     assert json.loads(capsys.readouterr().out) == {"output_version": 1, **receipt}

@@ -20,7 +20,7 @@ _SWP_ASYNCWINDOWPOS = 0x4000
 _WINDOW_TITLE_MAX_CHARS = 512
 _WS_EX_TOPMOST = 0x00000008
 _WS_EX_TRANSPARENT = 0x00000020
-WINDOWS_WINDOW_VISIBILITY_TIMEOUT_S = 2.5
+WINDOWS_STARTUP_CONFIRMATION_TIMEOUT_S = 2.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +61,14 @@ class WindowBoundsConfirmation:
     win32_error: int | None = None
     observed_bounds: tuple[int, int, int, int] | None = None
     hwnd_owner_pid: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _StartupWindow:
+    hwnd: int
+    pid: int
+    binding_generation: int
+    deadline: float
 
 
 class WindowZOrderPort(Protocol):
@@ -183,20 +191,17 @@ class WindowsWindowZOrderPort:
         api: Win32WindowApi | None = None,
         timeout_s: float = 0.5,
         poll_interval_s: float = 0.01,
-        bounds_retain_s: float = 0.05,
-        visibility_timeout_s: float = WINDOWS_WINDOW_VISIBILITY_TIMEOUT_S,
-        visibility_retain_s: float = 0.6,
+        startup_confirmation_timeout_s: float = WINDOWS_STARTUP_CONFIRMATION_TIMEOUT_S,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._api = api or _CtypesWin32WindowApi()
         self._timeout_s = max(0.0, float(timeout_s))
         self._poll_interval_s = max(0.001, float(poll_interval_s))
-        self._bounds_retain_s = max(0.0, float(bounds_retain_s))
-        self._visibility_timeout_s = max(0.0, float(visibility_timeout_s))
-        self._visibility_retain_s = max(0.0, float(visibility_retain_s))
+        self._startup_confirmation_timeout_s = max(0.0, float(startup_confirmation_timeout_s))
         self._sleep = sleep
         self._pid: int | None = None
         self._binding_generation = 0
+        self._startup_window: _StartupWindow | None = None
         self._closed = False
         self._watch: WindowZOrderWatch | None = None
         self._watch_generation = 0
@@ -211,6 +216,7 @@ class WindowsWindowZOrderPort:
         width: int,
         height: int,
     ) -> WindowBoundsConfirmation:
+        self._startup_window = None
         pid = self._pid
         generation = self._binding_generation
         if self._closed:
@@ -219,8 +225,9 @@ class WindowsWindowZOrderPort:
             return WindowBoundsConfirmation(confirmed=False, reason="process_unbound")
 
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._timeout_s
-        hwnd: int | None = None
+        now = loop.time()
+        confirmation_deadline = now + self._startup_confirmation_timeout_s
+        bounds_deadline = min(now + self._timeout_s, confirmation_deadline)
         title_confirmed = False
         while True:
             if not self._binding_is_current(pid, generation):
@@ -249,7 +256,7 @@ class WindowsWindowZOrderPort:
             if len(candidates) == 1:
                 hwnd = candidates[0]
                 break
-            remaining = deadline - loop.time()
+            remaining = bounds_deadline - loop.time()
             if remaining <= 0:
                 return WindowBoundsConfirmation(
                     confirmed=False,
@@ -257,10 +264,8 @@ class WindowsWindowZOrderPort:
                 )
             await self._sleep(min(self._poll_interval_s, remaining))
 
-        logical_bounds = (int(x), int(y), int(width), int(height))
+        logical_bounds = (x, y, width, height)
         target_bounds: tuple[int, int, int, int] | None = None
-        observed_bounds: tuple[int, int, int, int] | None = None
-        confirmed_since: float | None = None
         while True:
             if not self._binding_is_current(pid, generation):
                 return WindowBoundsConfirmation(
@@ -278,40 +283,34 @@ class WindowsWindowZOrderPort:
                     title_confirmed=title_confirmed,
                     hwnd_owner_pid=self._observed_owner_pid(hwnd),
                 )
-            now = loop.time()
             observed_bounds = self._api.window_bounds(hwnd)
             if observed_bounds is not None:
-                scaled_target = _native_target_bounds(logical_bounds, observed_bounds)
-                if scaled_target is not None and scaled_target != target_bounds:
-                    target_bounds = scaled_target
-                    confirmed_since = None
+                target_bounds = (
+                    _native_target_bounds(logical_bounds, observed_bounds) or target_bounds
+                )
+            remaining = bounds_deadline - loop.time()
             if (
-                observed_bounds is not None
+                remaining >= 0
+                and observed_bounds is not None
                 and target_bounds is not None
                 and _window_bounds_close(observed_bounds, target_bounds)
             ):
-                if confirmed_since is None:
-                    confirmed_since = now
-                if now - confirmed_since >= self._bounds_retain_s:
-                    return WindowBoundsConfirmation(
-                        confirmed=True,
-                        reason="confirmed",
-                        hwnd=hwnd,
-                        title_confirmed=title_confirmed,
-                        bounds_confirmed=True,
-                        observed_bounds=observed_bounds,
-                        hwnd_owner_pid=self._observed_owner_pid(hwnd),
-                    )
-            else:
-                confirmed_since = None
-            remaining = deadline - now
+                self._startup_window = _StartupWindow(hwnd, pid, generation, confirmation_deadline)
+                return WindowBoundsConfirmation(
+                    confirmed=True,
+                    reason="confirmed",
+                    hwnd=hwnd,
+                    title_confirmed=title_confirmed,
+                    bounds_confirmed=True,
+                    observed_bounds=observed_bounds,
+                    hwnd_owner_pid=pid,
+                )
             if remaining <= 0:
                 return WindowBoundsConfirmation(
                     confirmed=False,
                     reason="bounds_not_retained",
                     hwnd=hwnd,
                     title_confirmed=title_confirmed,
-                    bounds_confirmed=confirmed_since is not None,
                     observed_bounds=observed_bounds,
                     hwnd_owner_pid=self._observed_owner_pid(hwnd),
                 )
@@ -328,66 +327,22 @@ class WindowsWindowZOrderPort:
         on_first_visible: Callable[[], None] | None = None,
     ) -> WindowVisibilityConfirmation:
         pid = self._pid
-        generation = self._binding_generation
+        startup_window = self._startup_window
+        self._startup_window = None
         if self._closed:
             return WindowVisibilityConfirmation(confirmed=False, reason="closed")
         if pid is None:
             return WindowVisibilityConfirmation(confirmed=False, reason="process_unbound")
 
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._visibility_timeout_s
-        hwnd: int | None = None
-        title_confirmed = False
-        while True:
-            if not self._binding_is_current(pid, generation):
-                return WindowVisibilityConfirmation(confirmed=False, reason="binding_changed")
-            enumeration = self._api.all_top_level_windows_for_process(pid)
-            if enumeration.win32_error is not None:
-                return WindowVisibilityConfirmation(
-                    confirmed=False,
-                    reason="enum_windows_failed",
-                    win32_error=enumeration.win32_error,
-                )
-            candidates = tuple(
-                candidate
-                for candidate in enumeration.windows
-                if self._window_belongs_to_process(candidate, pid)
-            )
-            titled = tuple(
-                candidate
-                for candidate in candidates
-                if self._api.window_title(candidate) == expected_title
-            )
-            if len(titled) == 1:
-                hwnd = titled[0]
-                title_confirmed = True
-                break
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                if len(candidates) == 1:
-                    hwnd = candidates[0]
-                break
-            await self._sleep(min(self._poll_interval_s, remaining))
-
-        if hwnd is None:
+        if startup_window is None:
             return WindowVisibilityConfirmation(confirmed=False, reason="window_not_found")
-        if not self._window_belongs_to_process(hwnd, pid):
-            return WindowVisibilityConfirmation(
-                confirmed=False,
-                reason="window_changed",
-                hwnd=hwnd,
-                hwnd_owner_pid=self._observed_owner_pid(hwnd),
-            )
+
+        loop = asyncio.get_running_loop()
+        hwnd = startup_window.hwnd
         logical_bounds = (x, y, width, height)
         target_bounds: tuple[int, int, int, int] | None = None
-        observed_bounds: tuple[int, int, int, int] | None = None
-        confirmed_since: float | None = None
-        visible_confirmed = False
-        bounds_confirmed = False
-        first_visible_notified = False
-        deadline = loop.time() + self._visibility_timeout_s
         while True:
-            if not self._binding_is_current(pid, generation):
+            if not self._binding_is_current(startup_window.pid, startup_window.binding_generation):
                 return WindowVisibilityConfirmation(
                     confirmed=False,
                     reason="binding_changed",
@@ -401,54 +356,34 @@ class WindowsWindowZOrderPort:
                     hwnd=hwnd,
                     hwnd_owner_pid=self._observed_owner_pid(hwnd),
                 )
-            now = loop.time()
             visible_confirmed = self._api.is_window_visible(hwnd)
             observed_bounds = self._api.window_bounds(hwnd)
             if observed_bounds is not None:
-                scaled_target = _native_target_bounds(logical_bounds, observed_bounds)
-                if scaled_target is not None and scaled_target != target_bounds:
-                    target_bounds = scaled_target
-                    confirmed_since = None
+                target_bounds = (
+                    _native_target_bounds(logical_bounds, observed_bounds) or target_bounds
+                )
             bounds_confirmed = (
                 observed_bounds is not None
                 and target_bounds is not None
                 and _window_bounds_close(observed_bounds, target_bounds)
             )
-            if visible_confirmed and bounds_confirmed and title_confirmed:
-                if not first_visible_notified:
-                    first_visible_notified = True
-                    if on_first_visible is not None:
-                        try:
-                            on_first_visible()
-                        except Exception:
-                            pass
-            if visible_confirmed and bounds_confirmed:
-                if confirmed_since is None:
-                    confirmed_since = now
-                elif now - confirmed_since >= self._visibility_retain_s:
-                    return WindowVisibilityConfirmation(
-                        confirmed=True,
-                        reason="confirmed",
-                        hwnd=hwnd,
-                        title_confirmed=title_confirmed,
-                        visible_confirmed=True,
-                        bounds_confirmed=True,
-                        observed_bounds=observed_bounds,
-                        hwnd_owner_pid=self._observed_owner_pid(hwnd),
-                    )
-            else:
-                confirmed_since = None
-            remaining = deadline - loop.time()
-            if remaining <= 0:
+            matches = visible_confirmed and bounds_confirmed
+            remaining = startup_window.deadline - loop.time()
+            if matches or remaining <= 0:
+                title_confirmed = self._api.window_title(hwnd) == expected_title
+                confirmed = matches and loop.time() <= startup_window.deadline
+                if confirmed and title_confirmed and on_first_visible is not None:
+                    with contextlib.suppress(Exception):
+                        on_first_visible()
                 return WindowVisibilityConfirmation(
-                    confirmed=False,
-                    reason="visible_bounds_not_retained",
+                    confirmed=confirmed,
+                    reason="confirmed" if confirmed else "visible_bounds_not_retained",
                     hwnd=hwnd,
                     title_confirmed=title_confirmed,
                     visible_confirmed=visible_confirmed,
                     bounds_confirmed=bounds_confirmed,
                     observed_bounds=observed_bounds,
-                    hwnd_owner_pid=self._observed_owner_pid(hwnd),
+                    hwnd_owner_pid=pid,
                 )
             await self._sleep(min(self._poll_interval_s, remaining))
 
@@ -611,6 +546,7 @@ class WindowsWindowZOrderPort:
         self._closed = True
         self._pid = None
         self._binding_generation += 1
+        self._startup_window = None
         self.stop_topmost_watch()
 
     def _binding_is_current(self, pid: int, generation: int) -> bool:

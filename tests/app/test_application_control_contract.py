@@ -25,6 +25,7 @@ from puripuly_heart.app.services.managed.managed_auth import (
     ManagedAuthOwner,
     ManagedAuthState,
 )
+from puripuly_heart.app.services.overlay import overlay_application as overlay_app_module
 from puripuly_heart.app.services.overlay.overlay_application import OverlayApplicationOwner
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
@@ -808,6 +809,7 @@ async def test_cli_vr_compatibility_setting_replaces_running_steamvr_child(
                 child._exit_future.set_result(0)
                 return
 
+    monkeypatch.setattr(overlay_app_module, "sys", SimpleNamespace(platform="unavailable"))
     monkeypatch.setattr(DefaultOverlayProcessRunner, "prepare", prepare)
     monkeypatch.setattr(DefaultOverlayProcessRunner, "spawn", spawn)
     monkeypatch.setattr(OverlayBridge, "broadcast_shutdown", shutdown)
@@ -1183,6 +1185,53 @@ async def test_settings_routes_converge_provider_and_general_effects(
                 assert app.effective_osc_ports() == (None, None)
             assert control.settings.mutation_depth == 0
             assert control.settings.rollback_pending is False
+    finally:
+        await app.stop()
+
+
+@pytest.mark.asyncio
+async def test_settings_apply_and_read_secondary_source_language(tmp_path, monkeypatch):
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-gemini")
+    path = tmp_path / "settings.json"
+    isolated_settings(path)
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["intent"]["stt"]["provider"] = "gemini_transcribe"
+    settings["intent"]["languages"]["source_language"] = "ko"
+    settings["intent"]["languages"]["target_language"] = "en"
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    app = compose_headless_application(path)
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("secondary-source-control")
+        catalog = await control.query("settings.choices", {})
+        choices = catalog["choices"]["languages"]
+        assert choices["secondary_source_unset"] == ""
+        assert set(choices["secondary_source_codes"]) == set(choices["codes"]) - {"ko"}
+        pending = await control.submit(
+            "settings.apply",
+            {"changes": {"languages": {"secondary_source": "en"}}},
+            request_id="set-secondary-source",
+        )
+        assert (await control.wait(pending["operation_id"], timeout=5))["status"] == "applied"
+        current = await control.query("settings.current", {})
+        languages = current["settings"]["intent"]["languages"]
+        assert languages["secondary_source_language"] == "en"
+        assert languages["source_language"] == "ko"
+        assert languages["target_language"] == "en"
+        assert languages["peer_source_mode"] == "manual"
+        persisted = json.loads(path.read_text(encoding="utf-8"))
+        assert persisted["intent"]["languages"]["secondary_source_language"] == "en"
+
+        pending = await control.submit(
+            "settings.apply",
+            {"changes": {"languages": {"secondary_source": ""}}},
+            request_id="clear-secondary-source",
+        )
+        assert (await control.wait(pending["operation_id"], timeout=5))["status"] == "applied"
+        current = await control.query("settings.current", {})
+        assert current["settings"]["intent"]["languages"]["secondary_source_language"] == ""
     finally:
         await app.stop()
 

@@ -585,6 +585,7 @@ async def test_strict_real_schema_excludes_private_content_and_uses_catalog_boun
             {"overlay.background_alpha": float("nan")},
             {"stt.provider": "local_parakeet_v3"},
             {"languages": {"source": "invented"}},
+            {"languages": {"secondary_source": "invented"}},
             {"languages": {"api_key": None}},
             {"languages": {}},
             {"languages": {"source": None}},
@@ -601,13 +602,16 @@ async def test_strict_real_schema_excludes_private_content_and_uses_catalog_boun
                 await tools.execute("manage_proposal", {"action": "settings", "changes": changes})
             )["status"] == "rejected"
         assert not control.submissions
-        values = {"languages": {"source": "en"}}
+        values = {"languages": {"target": "fr", "secondary_source": "ko", "source": "en"}}
         applied = await tools.execute("manage_proposal", {"action": "settings", "changes": values})
         assert applied["status"] == "needs_confirmation"
+        source_pair = {"languages": {"source": "en", "secondary_source": "ko"}}
+        assert applied["confirmation"]["changes"] == source_pair
         assert not control.submissions
         applied = await tools.confirm(applied["confirmation"]["id"], True)
         assert applied["status"] == "applied"
-        assert control.submissions[0]["changes"] == {"languages": {"source": "en"}}
+        assert control.submissions[0]["changes"] == source_pair
+        assert applied["confirmation"]["changes"] == {"languages": {"target": "fr"}}
     finally:
         await tools.close()
 
@@ -2511,7 +2515,7 @@ async def test_native_accounts_query_reads_existing_usage_without_refresh_or_acc
         chatgpt_account_snapshot=lambda: ChatGptAccountSnapshot(
             signed_in=True, email="PRIVATE-EMAIL", in_progress=False
         ),
-        chatgpt_sign_in_required=lambda: False,
+        chatgpt_sign_in_required=lambda *, snapshot: False,
     )
     owner = ApplicationControlOwner.__new__(ApplicationControlOwner)
     owner.application = application
@@ -2591,7 +2595,7 @@ async def test_effective_credentials_include_runtime_environment_and_legacy_sour
 async def test_native_account_unknown_credentials_are_not_signed_out(signed_in):
     application = SimpleNamespace(
         chatgpt_account_snapshot=lambda: ChatGptAccountSnapshot(signed_in=signed_in),
-        chatgpt_sign_in_required=lambda: True,
+        chatgpt_sign_in_required=lambda *, snapshot: True,
     )
     owner = ApplicationControlOwner.__new__(ApplicationControlOwner)
     owner.application = application

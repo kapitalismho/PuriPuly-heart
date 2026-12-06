@@ -64,7 +64,7 @@ def select_vrchat_log(
     *,
     create_time: float,
     now: float,
-) -> Path | None:
+) -> VrchatSceneLogCandidate | None:
     start_second = math.floor(create_time)
     earliest_name_time = _earliest_log_name_time(start_second)
     owned = [
@@ -88,7 +88,7 @@ def select_vrchat_log(
         and candidate.modified >= create_time - _MTIME_AFTER_START_TOLERANCE_S
     ]
     if live:
-        return _newest(live).path
+        return _newest(live)
     origin = [
         candidate
         for candidate in owned
@@ -96,7 +96,7 @@ def select_vrchat_log(
         and candidate.modified >= create_time - _MTIME_AFTER_START_TOLERANCE_S
     ]
     if origin:
-        return _newest(origin).path
+        return _newest(origin)
     return None
 
 

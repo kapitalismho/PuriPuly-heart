@@ -282,6 +282,7 @@ async def test_order22_path_validator_accepts_only_stt_language_audio_paths() ->
             "intent.peer_stt.provider": "local_fun_asr_mlt_nano",
             "intent.languages.source_language": "ja",
             "intent.languages.secondary_target_language": "fr",
+            "intent.languages.secondary_source_language": "en",
             "intent.audio.input_device": "Headset Mic",
             "intent.desktop_audio.vad_hangover_ms": 900,
             "intent.stt.soniox.trailing_silence_ms": 150,

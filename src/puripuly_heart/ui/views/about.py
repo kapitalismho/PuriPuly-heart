@@ -179,7 +179,7 @@ class AboutView(PuriScrollView):
 
     def _build_app_name_card(self) -> ft.Control:
         """Build the app name card."""
-        return self._wrap_card(
+        card = self._wrap_card(
             ft.Container(
                 content=ft.Text(
                     t("app.title"),
@@ -188,8 +188,11 @@ class AboutView(PuriScrollView):
                     color=COLOR_PRIMARY,
                 ),
                 alignment=_CENTER_ALIGNMENT,
-            )
+            ),
+            interactive=True,
         )
+        card.on_hover = lambda event, target=card: self._on_card_lift_hover(target, event)
+        return card
 
     def _build_version_card(self) -> ft.Control:
         """Build the clickable version card that opens the git repository."""

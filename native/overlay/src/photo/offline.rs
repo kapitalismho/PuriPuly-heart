@@ -23,6 +23,8 @@ struct OfflineJob {
     #[serde(default = "default_size")]
     max_size: [u32; 2],
     blocks: Vec<PhotoBlock>,
+    #[serde(default)]
+    target_language: Option<String>,
 }
 
 fn default_size() -> [u32; 2] {
@@ -56,6 +58,7 @@ pub async fn run(path: &Path) -> Result<(), PhotoError> {
             ).map_err(|_| PhotoError::Image)?,
             shutter_unix_ms: 1,
             attempt_id: 1,
+            target_language: job.target_language,
             phase: PhotoPhase::Requesting,
             offer_open: false,
             visible: true,

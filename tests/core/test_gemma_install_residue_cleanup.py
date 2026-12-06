@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,8 +23,15 @@ from puripuly_heart.core.diagnostics import serialize_diagnostics
 from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
     LocalSTTProvisioningLease,
 )
+from puripuly_heart.core.local_asr.local_stt_transfer_scratch import (
+    TransferScratch,
+    hold_transfer_worker,
+)
 from puripuly_heart.core.local_translation import assets as gemma_assets
-from puripuly_heart.core.local_translation.provisioning import GemmaProvisioningCancelled
+from puripuly_heart.core.local_translation.provisioning import (
+    GemmaProvisioningCancelled,
+    GemmaProvisioningError,
+)
 from puripuly_heart.core.local_translation.runtime import ManagedGemmaReadiness
 
 GEMMA_E4B = gemma_assets.GEMMA_MODEL_ID
@@ -153,6 +161,90 @@ def test_interrupted_delete_residue_is_reconciled_on_next_inspect(
 
     assert status == "missing"
     assert not trash.exists()
+
+
+def test_first_gemma_inspect_reclaims_its_xet_transfer_only(models_root: Path) -> None:
+    own = TransferScratch.allocate(
+        models_root / f"{GEMMA_E4B}.staging-{uuid.uuid4().hex}", Path("gemma.gguf")
+    )
+    partial = own.payload / "gemma.gguf.partial"
+    partial.write_bytes(b"interrupted Gemma transfer")
+    qwen = TransferScratch.allocate(
+        models_root / f"qwen3-asr-1.7b-q6-k-transcribe-vulkan.staging-{uuid.uuid4().hex}",
+        Path("qwen.gguf"),
+    )
+    qwen_partial = qwen.payload / "qwen.gguf.partial"
+    qwen_partial.write_bytes(b"neighboring ASR transfer")
+
+    assert _owner().install_state(GEMMA_E4B).status == "missing"
+
+    assert not own.directory.exists() and not own.lease.exists()
+    assert qwen_partial.read_bytes() == b"neighboring ASR transfer"
+
+
+@pytest.mark.asyncio
+async def test_gemma_retry_reclaims_space_after_orphaned_worker_settles(
+    models_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = b"verified synthetic Gemma"
+    pinned = gemma_assets.e4b_gemma_spec()
+    spec = replace(
+        pinned,
+        draft_filename=None,
+        assets=(
+            gemma_assets.GemmaAsset(
+                pinned.model_filename, len(payload), hashlib.sha256(payload).hexdigest()
+            ),
+        ),
+    )
+    monkeypatch.setattr(gemma_assets, "e4b_gemma_spec", lambda: spec)
+    scratch, foreign = (
+        TransferScratch.allocate(
+            models_root / f"{spec.install_dirname}.staging-{uuid.uuid4().hex}",
+            Path(spec.model_filename),
+        )
+        for _ in range(2)
+    )
+    partial = scratch.payload / (spec.model_filename + ".partial")
+    partial.write_bytes(b"interrupted")
+    sentinel = foreign.payload / "notes.txt"
+    sentinel.write_bytes(b"keep")
+    request_path = scratch.directory / "request.json"
+    event_path = scratch.directory / "events.jsonl"
+    request_path.touch()
+    event_path.touch()
+    capacity_checks: list[bool] = []
+
+    def capacity(_path: Path) -> SimpleNamespace:
+        enough = not partial.exists()
+        capacity_checks.append(enough)
+        return SimpleNamespace(free=len(payload) + 64 * 1024**2 if enough else 0)
+
+    class Downloader:
+        async def download(self, request, **_controls):
+            target = request.local_dir / request.remote_path
+            target.write_bytes(payload)
+            return target
+
+    monkeypatch.setattr("shutil.disk_usage", capacity)
+    owner = ManagedGemmaTranslationOwner(runtime=_StubRuntime(), downloader=Downloader())
+    try:
+        with hold_transfer_worker(request_path, event_path):
+            assert owner.install_state(spec.model_id).status == "missing"
+            with pytest.raises(GemmaProvisioningError, match="earlier worker") as failure:
+                await owner.install_assets(model_id=spec.model_id, source="huggingface")
+            assert failure.value.failure_code == "task_busy"
+            assert partial.read_bytes() == b"interrupted"
+
+        assert partial.exists()
+        installed = await owner.install_assets(model_id=spec.model_id, source="huggingface")
+
+        assert capacity_checks == [True]
+        assert not scratch.directory.exists() and not scratch.lease.exists()
+        assert sentinel.read_bytes() == b"keep"
+        assert gemma_assets.validate_gemma_install(spec=spec) == installed
+    finally:
+        await owner.close()
 
 
 def test_interrupted_provisioning_and_promote_residue_is_reconciled(

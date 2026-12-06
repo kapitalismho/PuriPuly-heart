@@ -100,7 +100,7 @@ def _model_label(model_id: object) -> str:
     if "granite" in normalized:
         return "Granite Speech 5.0"
     if "gigaam" in normalized:
-        return "GigaAM-v3"
+        return "GigaAM-v4"
     if "fun-asr-mlt" in normalized:
         return "Fun-ASR-MLT-Nano"
     if "fun-asr-nano" in normalized:

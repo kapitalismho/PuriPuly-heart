@@ -333,15 +333,17 @@ class ConversationRecorder:
             await asyncio.wait_for(self.settled.wait(), timeout=600)
 
 
+def _effective_decisions(events: list[dict]) -> list[dict]:
+    return [deepcopy(event) for event in events if event.get("kind") == "decision"]
+
+
 def invocation_evidence(
     calls: list[dict], events: list[dict], *, relay_contexts: dict | None = None
 ) -> dict:
     evidence = {
         "D_invocations": [deepcopy(call) for call in calls if call["method"] == "classify"],
         "M_invocations": [deepcopy(call) for call in calls if call["method"] == "respond"],
-        "effective_decisions": [
-            deepcopy(event) for event in events if event.get("kind") == "decision"
-        ],
+        "effective_decisions": _effective_decisions(events),
     }
     if relay_contexts is not None:
         evidence["relay_contexts"] = deepcopy(relay_contexts)
@@ -682,7 +684,7 @@ async def run_attempt(
             recorder.transcript,
             archive,
             actions=actions,
-            decisions=invocation_evidence(transport.calls, recorder.events)["effective_decisions"],
+            decisions=_effective_decisions(recorder.events),
             model_calls=transport.calls,
         )
         result.update(
@@ -739,9 +741,7 @@ async def run_attempt(
                 recorder.transcript,
                 list(owner.report_archive),
                 actions=actions,
-                decisions=invocation_evidence(transport.calls, recorder.events)[
-                    "effective_decisions"
-                ],
+                decisions=_effective_decisions(recorder.events),
                 model_calls=transport.calls,
             ),
         )

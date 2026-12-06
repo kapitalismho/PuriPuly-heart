@@ -29,6 +29,7 @@ class SettingsRuntimeTransition(Generic[SettingsT]):
     previous_peer_activation_requested: bool
     source_language_changed: bool
     target_language_changed: bool
+    secondary_source_language_changed: bool
     effective_peer_source_changed: bool
     effective_peer_target_changed: bool
     peer_source_language_changed: bool

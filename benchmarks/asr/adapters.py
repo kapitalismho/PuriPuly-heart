@@ -4,7 +4,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from puripuly_heart.app.adapters.asr_worker_process import DefaultASRWorkerProcessFactory
-from puripuly_heart.core.lifecycle import start_lifecycle_task
 from puripuly_heart.providers.stt.local_cpp import LocalCppSTTBackend
 from puripuly_heart.providers.stt.local_cpu import create_local_cpu_backend
 
@@ -42,31 +41,16 @@ class ObservedFactory:
         return ObservedClient(await self.factory.start(**kwargs), self)
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, kw_only=True)
 class ExplicitGGUFBackend(LocalCppSTTBackend):
-    gguf_path: Path | None = None
+    gguf_path: Path
 
-    def _validate_runtime_assets(self):
-        if self.gguf_path is None or not self.gguf_path.is_file():
+    def _validate_runtime_assets(self) -> None:
+        if not self.gguf_path.is_file():
             raise FileNotFoundError(self.gguf_path)
 
-    async def _load_resource(self):
-        client = await self.process_factory.start(mode="persistent")
-        try:
-            await self._settle(
-                client.activate(
-                    model_path=self.gguf_path,
-                    device_id="cpu",
-                    backend="cpu",
-                    channel="self",
-                    n_threads=2,
-                )
-            )
-            start_lifecycle_task(self._scope, self._drain_events(client), name="events")
-            return client
-        except BaseException:
-            await client.close()
-            raise
+    def _resolve_model_path(self) -> Path:
+        return self.gguf_path
 
 
 class ModelAdapter:

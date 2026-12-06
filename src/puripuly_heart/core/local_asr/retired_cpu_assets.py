@@ -2,14 +2,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
 
 from .local_stt_assets import default_local_stt_model_root
-from .local_stt_runtime_installer import LocalSTTProvisioningLease
+from .local_stt_runtime_installer import _acquire_asr_lease, _ProtectedASRPath
+from .local_stt_transfer_scratch import cleanup_transfer_scratch
 
+_GIGAAM_V3_MODEL_ID = "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu"
 _RETIRED_PAYLOADS = {
+    _GIGAAM_V3_MODEL_ID: {
+        "gigaam-v3-e2e-ctc-Q8_0.gguf": (
+            272151136,
+            "9ccce4750dc813a493d96ca15ee251712bedec15ac9a02fa3d2bd732f08ae5eb",
+        ),
+    },
     "orukeet-q8-0-transcribe-cpu": {
         "transcribe-cpp/orukeet-Q8_0.gguf": (
             739508608,
@@ -60,6 +69,7 @@ _RETIRED_PAYLOADS = {
 }
 RETIRED_CPU_ASR_MODEL_IDS = frozenset(_RETIRED_PAYLOADS)
 _RETIRED_ENGINES = {
+    _GIGAAM_V3_MODEL_ID: "transcribe.cpp-cpu",
     "orukeet-q8-0-transcribe-cpu": "transcribe.cpp-cpu",
     "qwen3-asr-0.6b-int8-sherpa": "sherpa-onnx",
     "parakeet-tdt-0.6b-v3-int8-sherpa": "sherpa-onnx",
@@ -86,6 +96,8 @@ class _ProtectedAsset(ValueError):
 
 def _is_reparse(path: Path) -> bool:
     info = path.lstat()
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        raise _ProtectedAsset("protected_hardlink")
     return stat.S_ISLNK(info.st_mode) or bool(
         getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
     )
@@ -96,13 +108,20 @@ def _candidate_model_id(name: str) -> str | None:
         if name in {model_id, f"{model_id}.backup"}:
             return model_id
         if name in {
-            f"{model_id}.staging-{source}" for source in _RETIRED_SETUP_STAGING_SOURCES[model_id]
+            f"{model_id}.staging-{source}"
+            for source in _RETIRED_SETUP_STAGING_SOURCES.get(model_id, ())
         }:
             return model_id
         for suffix in (".staging-", ".deleting-"):
             if name.startswith(f"{model_id}{suffix}"):
                 token = name[len(model_id) + len(suffix) :]
                 if len(token) == 32 and all(char in "0123456789abcdef" for char in token):
+                    return model_id
+                if (
+                    model_id == _GIGAAM_V3_MODEL_ID
+                    and suffix == ".staging-"
+                    and re.fullmatch(r"is-[0-9A-Z]{10}", token)
+                ):
                     return model_id
     return None
 
@@ -209,7 +228,11 @@ def cleanup_retired_cpu_asr_assets(
                     return RetiredLocalASRCleanupResult(0, 1, ("protected_reparse_point",))
         if not root.exists():
             return RetiredLocalASRCleanupResult(0, 0, ())
-        lease = LocalSTTProvisioningLease.acquire(model_root=root, wait=False)
+        lease = _acquire_asr_lease(model_root=root, wait=False)
+    except _ProtectedASRPath:
+        return RetiredLocalASRCleanupResult(0, 1, ("protected_reparse_point",))
+    except _ProtectedAsset as exc:
+        return RetiredLocalASRCleanupResult(0, 1, (str(exc),))
     except OSError:
         return RetiredLocalASRCleanupResult(0, 1, ("root_unavailable",))
     if lease is None:
@@ -218,6 +241,11 @@ def cleanup_retired_cpu_asr_assets(
     pending = 0
     errors: set[str] = set()
     try:
+        transfers, busy = cleanup_transfer_scratch(root, RETIRED_CPU_ASR_MODEL_IDS)
+        removed += len(transfers)
+        if busy:
+            pending += 1
+            errors.add("lease_busy")
         for directory in root.iterdir():
             model_id = _candidate_model_id(directory.name)
             if model_id is None:

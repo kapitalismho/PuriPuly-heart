@@ -318,7 +318,24 @@ def reconstruct_english(data_root: Path, sources: dict) -> None:
     save_json(INPUTS / "sources.json", sources)
 
 
+def _selected_parquet_audio(batch, start, wanted, ihm_schema):
+    import pyarrow as pa
+
+    offsets = (i for i in range(batch.num_rows) if start + i in wanted)
+    if batch.schema == ihm_schema:
+        try:
+            batch.validate(full=True)
+        except pa.ArrowInvalid:
+            pass
+        else:
+            audio = batch.column(0)
+            return ((wanted[start + i], audio[i].as_py()) for i in offsets)
+    records = batch.to_pylist()
+    return ((wanted[start + i], records[i]["audio"]) for i in offsets)
+
+
 def materialize_english(data_root: Path) -> None:
+    import pyarrow as pa
     import pyarrow.parquet as parquet
 
     rows = load_jsonl(INPUTS / "selection-en.jsonl")
@@ -328,23 +345,23 @@ def materialize_english(data_root: Path) -> None:
         if path.exists() and digest(path) == row["input_sha256"]:
             continue
         needed.setdefault(row["source_parquet"], {})[row["source_row_index"]] = row
+    if not needed:
+        return
+    ihm_schema = pa.schema([("audio", pa.struct([("bytes", pa.binary()), ("path", pa.string())]))])
     for shard, wanted in needed.items():
         index = 0
         for batch in parquet.ParquetFile(data_root / shard).iter_batches(
             batch_size=32, columns=["audio"]
         ):
-            for record in batch.to_pylist():
-                row = wanted.get(index)
-                index += 1
-                if row is None:
-                    continue
-                encoded = record["audio"]["bytes"]
+            for row, audio in _selected_parquet_audio(batch, index, wanted, ihm_schema):
+                encoded = audio["bytes"]
                 if hashlib.sha256(encoded).hexdigest() != row["input_sha256"]:
                     raise ValueError(f"Frozen parquet row audio differs: {row['id']}")
                 path = data_root / row["input_path"]
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(encoded)
                 del wanted[row["source_row_index"]]
+            index += batch.num_rows
             if not wanted:
                 break
         if wanted:

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-
-import httpx
+from typing import TYPE_CHECKING
 
 from puripuly_heart.core.network_diagnostics import TRANSPORT_ENUM_FIELDS
+
+if TYPE_CHECKING:
+    import httpx
 
 _CF_RAY = re.compile(r"[0-9a-fA-F]{16}(?:-[A-Z]{3})?")
 _HTML_START = re.compile(rb"(?:<!doctype\s+html\b|<(?:html|head|body|title)(?=[\s>/]))", re.I)

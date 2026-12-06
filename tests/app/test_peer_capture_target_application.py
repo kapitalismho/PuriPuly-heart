@@ -28,7 +28,12 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureSessionState,
 )
 from puripuly_heart.core.runtime import peer_channel
-from tests.core.runtime.test_peer_capture_session import FakeSource, make_owner, wait_until
+from tests.core.runtime.test_peer_capture_session import (
+    FailingCloseSource,
+    FakeSource,
+    make_owner,
+    wait_until,
+)
 from tests.helpers.ui_application import compose_test_ui_application_boundary
 
 
@@ -139,6 +144,67 @@ def capture_application(
         presented=presented,
         results=results,
     )
+
+
+@pytest.mark.parametrize(
+    ("retain", "close_fails"),
+    [
+        pytest.param(True, False, id="retained-local"),
+        pytest.param(False, False, id="listen-off"),
+        pytest.param(False, True, id="listen-off-retries-failed-close"),
+    ],
+)
+async def test_peer_stop_and_reactivation_preserve_resource_lifetime(
+    tmp_path, monkeypatch, retain, close_fails
+):
+    first = FailingCloseSource() if close_fails else FakeSource()
+    sources = []
+    expected_close_calls = 2 if close_fails else 1
+
+    def create_source(_config, _target):
+        if sources:
+            assert first.close_calls == expected_close_calls
+        source = FakeSource() if sources else first
+        sources.append(source)
+        return source
+
+    harness = capture_application(
+        tmp_path, monkeypatch, demand=False, ready=True, source_factory=create_source
+    )
+    try:
+        await harness.app.set_peer_translation_enabled(True)
+        assert harness.peer.owner.snapshot().effective_enabled
+        running_generation = harness.runtime.snapshot.generation
+        assert sources == [first]
+
+        if retain:
+            harness.settings.set_peer_translation_enabled(False)
+            await harness.peer.owner.refresh_dependencies()
+        elif close_fails:
+            with pytest.raises(RuntimeError, match="close failed"):
+                await harness.app.set_peer_translation_enabled(False)
+        else:
+            await harness.app.set_peer_translation_enabled(False)
+
+        stopped = harness.runtime.snapshot
+        assert stopped.state is PeerCaptureSessionState.STOPPED
+        assert not stopped.desired_active and not stopped.effective_active
+        assert not stopped.has_source and not stopped.has_loop_task
+        assert not harness.settings.peer_translation_enabled()
+        assert stopped.cleanup_debt == int(close_fails)
+        assert first.close_calls == 1
+        assert harness.provider.releases == [("dormant" if retain else "abort", None)]
+
+        await harness.app.set_peer_translation_enabled(True)
+        assert harness.peer.owner.snapshot().effective_enabled
+        assert harness.runtime.snapshot.generation > running_generation
+        assert harness.runtime.snapshot.cleanup_debt == 0
+        assert len(harness.provider.requests) == (1 if retain else 2)
+        assert harness.provider.start_calls == 2
+        assert len(sources) == 2
+    finally:
+        await harness.peer.owner.close()
+    assert sources[1].close_calls == 1
 
 
 async def test_pending_capture_target_save_remains_unapplied_until_explicit_application(

@@ -56,7 +56,7 @@ def test_select_accepts_fresh_match_for_current_lifecycle() -> None:
 
     selected = select_vrchat_log((current,), create_time=create, now=now)
 
-    assert selected == current.path
+    assert selected is current
 
 
 def test_select_rejects_previous_lifecycle_log_on_immediate_restart() -> None:
@@ -96,7 +96,7 @@ def test_select_accepts_same_second_name_created_after_process_start() -> None:
     now = create + 0.2
     current = _candidate(Path("output_log_same.txt"), 1788767641.0, create + 0.05, now)
 
-    assert select_vrchat_log((current,), create_time=create, now=now) == current.path
+    assert select_vrchat_log((current,), create_time=create, now=now) is current
 
 
 def test_select_accepts_name_second_before_process_start() -> None:
@@ -104,7 +104,7 @@ def test_select_accepts_name_second_before_process_start() -> None:
     now = create + 1694.0
     current = _candidate(Path("output_log_live.txt"), 1788875101.0, create, now - 2)
 
-    assert select_vrchat_log((current,), create_time=create, now=now) == current.path
+    assert select_vrchat_log((current,), create_time=create, now=now) is current
 
 
 def test_select_rejects_name_beyond_start_tolerance() -> None:
@@ -131,7 +131,7 @@ def test_select_accepts_delayed_fresh_log_over_stale_previous() -> None:
 
     selected = select_vrchat_log((previous, fresh), create_time=create, now=now)
 
-    assert selected == fresh.path
+    assert selected is fresh
 
 
 def test_select_accepts_rotation_substantially_after_process_start() -> None:
@@ -142,7 +142,7 @@ def test_select_accepts_rotation_substantially_after_process_start() -> None:
 
     selected = select_vrchat_log((first, rotated), create_time=create, now=now)
 
-    assert selected == rotated.path
+    assert selected is rotated
 
 
 def test_select_accepts_late_start_long_running_process() -> None:
@@ -152,7 +152,7 @@ def test_select_accepts_late_start_long_running_process() -> None:
 
     selected = select_vrchat_log((active,), create_time=create, now=now)
 
-    assert selected == active.path
+    assert selected is active
 
 
 def test_select_accepts_quiet_origin_log_without_recent_writes() -> None:
@@ -162,7 +162,7 @@ def test_select_accepts_quiet_origin_log_without_recent_writes() -> None:
 
     selected = select_vrchat_log((quiet,), create_time=create, now=now)
 
-    assert selected == quiet.path
+    assert selected is quiet
 
 
 def test_select_rejects_future_names() -> None:
@@ -181,7 +181,23 @@ def test_select_prefers_newest_live_log() -> None:
 
     selected = select_vrchat_log((first, second), create_time=create, now=now)
 
-    assert selected == second.path
+    assert selected is second
+
+
+@pytest.mark.parametrize("quiet", [False, True], ids=["live", "quiet-origin"])
+def test_select_breaks_name_time_ties_by_modification_then_filename(quiet: bool) -> None:
+    now = 1788767641.0
+    create = now - 100
+    modified = create + 2 if quiet else now
+    older_write = _candidate(Path("c.txt"), create + 1, create + 1, modified - 1)
+    newer_creation = _candidate(Path("a.txt"), create + 1, create + 2, modified)
+    expected = _candidate(Path("b.txt"), create + 1, create + 1, modified)
+
+    selected = select_vrchat_log(
+        (newer_creation, expected, older_write), create_time=create, now=now
+    )
+
+    assert selected is expected
 
 
 def test_scan_candidates_skips_unparseable_names() -> None:

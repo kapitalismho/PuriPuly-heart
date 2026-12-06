@@ -4,8 +4,15 @@ from types import SimpleNamespace
 
 import pytest
 
+from puripuly_heart.app.services.osc.state_publisher import state_from_settings
 from puripuly_heart.app.services.settings.settings_application import (
     settings_view_surface_snapshots,
+)
+from puripuly_heart.app.wiring.wiring_provider_runtime import (
+    project_translation_runtime_settings_from_vnext,
+)
+from puripuly_heart.app.wiring.wiring_stt_factory import (
+    build_self_capture_session_config_from_vnext,
 )
 from puripuly_heart.composition.application_runtime import compose_application_runtime
 from puripuly_heart.config.provider_values import STTProviderName
@@ -14,6 +21,7 @@ from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.ui.components.settings.settings_modal import SettingsModal
 from puripuly_heart.ui.i18n import t
 from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
+from puripuly_heart.ui.views.dashboard import DashboardView
 from puripuly_heart.ui.views.settings import SettingsView
 from tests.helpers.flet_page import attach_dummy_page
 
@@ -235,12 +243,21 @@ async def test_voice_route_pickers_apply_independently_of_stt_and_text_translati
     monkeypatch.setattr(SettingsView, "update", lambda self: None)
     view = SettingsView()
     attach_dummy_page(monkeypatch, view)
+    dashboard = DashboardView()
     presentation = FletUiPresentationAdapter(
-        SimpleNamespace(debug_ui_preview=False, view_settings=view)
+        SimpleNamespace(debug_ui_preview=False, view_settings=view, view_dashboard=dashboard)
     )
     path = tmp_path / "settings.json"
     app = compose_application_runtime(presentation=presentation, config_path=path)
-    initial = AppSettingsVNext()
+    base = AppSettingsVNext()
+    initial = replace(
+        base,
+        intent=replace(
+            base.intent,
+            stt=replace(base.intent.stt, provider="soniox"),
+            languages=replace(base.intent.languages, secondary_source_language="en"),
+        ),
+    )
     assert save_vnext_settings(path, initial).ok
     app._settings.settings.canonical = initial
     provider, general, prompt, overlay = settings_view_surface_snapshots(initial)
@@ -272,6 +289,10 @@ async def test_voice_route_pickers_apply_independently_of_stt_and_text_translati
     assert first_saved is not None
     assert first_saved.intent.translation.self_voice_route == direct
     assert first_saved.intent.translation.peer_voice_route == direct
+    assert first_saved.intent.languages.secondary_source_language == "en"
+    assert dashboard._effective_secondary_source_code() == ""
+    assert state_from_settings(first_saved).self_secondary_source_language == ""
+    assert project_translation_runtime_settings_from_vnext(first_saved).self_source_mode == "manual"
 
     view._self_voice_text.on_click(None)
     modal, current = opened.pop()
@@ -290,3 +311,48 @@ async def test_voice_route_pickers_apply_independently_of_stt_and_text_translati
     assert saved.intent.translation.connection == initial.intent.translation.connection
     assert saved.intent.stt == initial.intent.stt
     assert saved.intent.peer_stt == initial.intent.peer_stt
+    assert saved.intent.languages.secondary_source_language == "en"
+    assert dashboard._effective_secondary_source_code() == "en"
+    assert state_from_settings(saved).self_secondary_source_language == "en"
+    assert project_translation_runtime_settings_from_vnext(saved).self_source_mode == "auto"
+
+
+async def test_secondary_source_survives_composed_provider_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(SettingsView, "_load_secrets", lambda self, *args: None)
+    monkeypatch.setattr(SettingsView, "update", lambda self: None)
+    view = SettingsView()
+    presentation = FletUiPresentationAdapter(
+        SimpleNamespace(debug_ui_preview=False, view_settings=view)
+    )
+    path = tmp_path / "settings.json"
+    app = compose_application_runtime(presentation=presentation, config_path=path)
+    base = AppSettingsVNext()
+    initial = replace(
+        base,
+        intent=replace(
+            base.intent,
+            stt=replace(base.intent.stt, provider="soniox"),
+            languages=replace(base.intent.languages, secondary_source_language="en"),
+        ),
+    )
+    assert save_vnext_settings(path, initial).ok
+    app._settings.settings.canonical = initial
+    app.refresh_settings_projection()
+
+    for provider, expected in (("deepgram", ("ko",)), ("soniox", ("ko", "en"))):
+        view._on_stt_selected(provider)
+        intent = view.build_provider_apply_settings()
+        assert intent is not None
+        result = await app.apply_settings_change(intent)
+        assert result.saved
+        view.acknowledge_provider_apply_settings(intent)
+        app.refresh_settings_projection()
+
+        loaded = load_vnext_settings(path)
+        assert loaded.ok and loaded.settings is not None
+        assert loaded.settings.intent.stt.provider == provider
+        assert loaded.settings.intent.languages.secondary_source_language == "en"
+        capture = build_self_capture_session_config_from_vnext(loaded.settings)
+        assert capture.expected_languages == expected

@@ -17,6 +17,10 @@ from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core.diagnostics import exception_diagnostics
 
 from .settings_mutation_legacy import (
+    ORDER22_STT_LANGUAGE_AUDIO_SETTINGS_PATHS,
+    ORDER23_OVERLAY_OSC_OUTPUT_SETTINGS_PATHS,
+    ORDER24_UI_PROMPT_CLIPBOARD_STATE_SETTINGS_PATHS,
+    _canonical_settings_dict,
     _SettingsPathSnapshot,
     apply_settings_path_patch,
     build_overlay_osc_output_settings_path_patch,
@@ -88,9 +92,19 @@ class SettingsProjectionOwner:
         )
 
     def remember_all(self, settings: AppSettingsVNext | None) -> None:
-        self.remember_order22(settings)
-        self.remember_order23(settings)
-        self.remember_order24(settings)
+        if settings is None:
+            self._order22_baseline = self._order23_baseline = self._order24_baseline = None
+            return
+        data = _canonical_settings_dict(settings)
+        self._order22_baseline = _SettingsPathSnapshot.from_dict(
+            data, paths=ORDER22_STT_LANGUAGE_AUDIO_SETTINGS_PATHS
+        )
+        self._order23_baseline = _SettingsPathSnapshot.from_dict(
+            data, paths=ORDER23_OVERLAY_OSC_OUTPUT_SETTINGS_PATHS
+        )
+        self._order24_baseline = _SettingsPathSnapshot.from_dict(
+            data, paths=ORDER24_UI_PROMPT_CLIPBOARD_STATE_SETTINGS_PATHS
+        )
 
     def capture(self, pending_settings: AppSettingsVNext) -> SettingsViewSettingsChange:
         baselines = (
@@ -105,10 +119,11 @@ class SettingsProjectionOwner:
                 can_rebase=False,
             )
 
+        data = _canonical_settings_dict(pending_settings)
         values_by_path: dict[str, object] = {}
         for baseline in baselines:
             if baseline is not None:
-                values_by_path.update(baseline.patch_to(pending_settings))
+                baseline.update_patch(data, values_by_path)
         return SettingsViewSettingsChange(
             values_by_path=values_by_path,
             pending_settings=pending_settings,

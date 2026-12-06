@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from .runtime_resolution import stt_secondary_source_language_codes
 from .settings_vnext.schema import AppSettingsVNext
 from .translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
 
@@ -15,6 +16,15 @@ def uses_direct_voice(settings: AppSettingsVNext | None, channel: Literal["self"
     translation = settings.intent.translation
     route = translation.self_voice_route if channel == "self" else translation.peer_voice_route
     return route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+
+
+def self_secondary_source_language_codes(settings: AppSettingsVNext) -> frozenset[str]:
+    if uses_direct_voice(settings, "self"):
+        return frozenset()
+    stt = settings.intent.stt
+    return stt_secondary_source_language_codes(
+        stt.provider, rolling_members=stt.cloud_free_tier_providers
+    )
 
 
 @dataclass(frozen=True, slots=True)

@@ -2884,6 +2884,8 @@ async def test_desktop_overlay_start_waits_for_visible_confirmation_before_ready
             self.reveal_titles.append(expected_title)
             self.confirmation_started.set()
             await self.release_confirmation.wait()
+            if on_first_visible is not None:
+                on_first_visible()
             return self.reveal_result
 
     app = FakeFletApp()
@@ -2895,6 +2897,7 @@ async def test_desktop_overlay_start_waits_for_visible_confirmation_before_ready
         locale="en",
         window_z_order_port=port,
         window_process_info_provider=lambda: (4321, None),
+        overlay_instance_id="desktop-overlay-test",
     )
     window.prime_startup_runtime_controls(
         (
@@ -2925,6 +2928,14 @@ async def test_desktop_overlay_start_waits_for_visible_confirmation_before_ready
     await start_task
 
     assert window.startup_generation == 1
+    await asyncio.gather(*app.page.tasks)
+    assert sink.events == [
+        {
+            "type": "desktop_first_visible",
+            "overlay_instance_id": "desktop-overlay-test",
+            "generation": 1,
+        }
+    ]
     await window.close()
 
 
@@ -2972,7 +2983,7 @@ async def test_desktop_overlay_unconfirmed_visibility_never_becomes_ready() -> N
     port = RecordingWindowZOrderPort(
         reveal_result=desktop_window_zorder.WindowVisibilityConfirmation(
             confirmed=False,
-            reason="visibility_not_retained",
+            reason="visible_bounds_not_retained",
         )
     )
     window = desktop_overlay.FletDesktopRendererWindow(
@@ -3033,8 +3044,7 @@ def test_desktop_overlay_startup_timeouts_cover_hidden_window_handshake() -> Non
 
     nested_handshake_s = (
         desktop_overlay.DESKTOP_OVERLAY_WAIT_UNTIL_READY_TIMEOUT_S
-        + 0.5
-        + (desktop_window_zorder.WINDOWS_WINDOW_VISIBILITY_TIMEOUT_S * 2)
+        + desktop_window_zorder.WINDOWS_STARTUP_CONFIRMATION_TIMEOUT_S
         + 2.0
     )
     assert desktop_overlay.DESKTOP_OVERLAY_RENDERER_STARTUP_TIMEOUT_S >= nested_handshake_s
@@ -5691,6 +5701,16 @@ async def test_desktop_overlay_initial_pass_through_control_does_not_lock_startu
         locale="en",
         bounds_debounce_s=0.01,
     )
+    caption = "Caption after startup"
+    caption_rendered = asyncio.Event()
+    update_page = app.page.update
+
+    def observe_update() -> None:
+        update_page()
+        if caption in app.page.render_snapshots[-1]["texts"]:
+            caption_rendered.set()
+
+    app.page.update = observe_update
     renderer = desktop_overlay.DesktopOverlayRenderer(
         _manifest(bridge_url=bridge.url, session_token=token),
         window=window,
@@ -5723,6 +5743,23 @@ async def test_desktop_overlay_initial_pass_through_control_does_not_lock_startu
         assert app.page.window.ignore_mouse_events is False
         assert all(snapshot == first_render for snapshot in app.page.render_snapshots)
         assert app.page.visibility_updates == [False, True]
+
+        await bridge.replace_snapshot(
+            OverlayPresentationSnapshot(
+                revision=2,
+                blocks=[
+                    _block(
+                        "after-startup",
+                        channel="self",
+                        block_variant="finalized",
+                        appearance_seq=1,
+                        primary_text=caption,
+                    )
+                ],
+            )
+        )
+        await asyncio.wait_for(caption_rendered.wait(), timeout=1.0)
+        assert app.page.window.visible is True
 
         await bridge.broadcast_shutdown()
         assert await asyncio.wait_for(run_task, timeout=1.0) == 0

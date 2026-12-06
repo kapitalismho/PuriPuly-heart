@@ -34,6 +34,10 @@ Runtime/bundled notice-sensitive components:
 - llama.cpp CPU and Vulkan runtime: MIT.
 - Native Rust overlay/ASR worker dependencies and the Rust standard library retain their upstream licenses. The selected ort, ort-sys, libloading and Tokio license texts are in puripuly_heart\data\licenses\NATIVE-RUST-RUNTIME-LICENSES.txt.
 - Noto Sans CJK Medium TTC: SIL Open Font License 1.1.
+- Noto Sans Medium TTF: SIL Open Font License 1.1.
+- Noto Sans Arabic Medium TTF: SIL Open Font License 1.1.
+- Noto Sans Devanagari Medium TTF: SIL Open Font License 1.1.
+- Noto Sans Thai Medium TTF: SIL Open Font License 1.1.
 - Silero VAD ONNX model: MIT.
 - Smart Turn v3.2 CPU ONNX model: BSD-2-Clause.
 - Bundled fonts: SIL Open Font License 1.1.
@@ -187,8 +191,9 @@ Windows releases contain the pinned llama.cpp server runtime required for manage
 ----
 
 transcribe.cpp CPU and Vulkan ASR runtime
-Source: https://github.com/handy-computer/transcribe.cpp/tree/af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982
-Rust bindings and native source version: 0.5.2
+Source: https://github.com/handy-computer/transcribe.cpp/tree/009bcf1ce218f8fd5be88ee255ce456bce246610
+The Rust bindings report version 0.5.2. The worker uses the post-release
+source revision above with PuriPuly's Fun-ASR language overlay, not tag v0.5.2.
 License: MIT
 
 The authenticated native ASR worker bundles matching transcribe.cpp and ggml
@@ -197,7 +202,7 @@ resident Model. Model weights are downloaded separately and retain the model
 licenses below, independently of the runtime's MIT license.
 
 The upstream transcribe.cpp, ggml, miniz and embedded Silero source licenses
-are packaged under puripuly_heart/data/licenses/ as TRANSCRIBE-CPP-0.5.2-LICENSE.txt,
+are packaged under puripuly_heart/data/licenses/ as TRANSCRIBE-CPP-LICENSE.txt,
 TRANSCRIBE-CPP-GGML-LICENSE.txt, TRANSCRIBE-CPP-MINIZ-LICENSE.txt and
 TRANSCRIBE-CPP-SILERO-VAD-LICENSE.txt. The engine's Silero source is separate
 from the application's Silero VAD ONNX model.
@@ -311,24 +316,20 @@ from the converter.
 
 ----
 
-GigaAM-v3 e2e-CTC Q8_0 local CPU model asset (Russian only)
-Original model and author: https://huggingface.co/ai-sage/GigaAM-v3 ; GigaChat Team
-Pinned source checkpoint: cec030b4c4f35d928e4a9044a3bdb29ebd499fac
-Pinned export repository: https://huggingface.co/handy-computer/gigaam-v3-e2e-ctc-gguf/tree/59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b
-Selected export: gigaam-v3-e2e-ctc-Q8_0.gguf
-Size: 272,151,136 bytes
-SHA-256: 9ccce4750dc813a493d96ca15ee251712bedec15ac9a02fa3d2bd732f08ae5eb
+GigaAM-v4 e2e-RNN-T Q8_0 local CPU model asset (Russian and English)
+Original model: https://huggingface.co/ai-sage/GigaAM-v4/tree/180301a192bb45bc2b2ca122e0d4aab24ffe7a96
+Pinned export repository: https://huggingface.co/handy-computer/gigaam-v4-e2e-rnnt-gguf/tree/442d9ac7b0e71f6db48ad8021600a51bf48509c8
+Selected export: gigaam-v4-e2e-rnnt-Q8_0.gguf
+Size: 255,076,352 bytes
+SHA-256: debd6179b9948beba5c60c0944285e577f732610dd50dee1233884e4b46e3e29
 License: MIT
-Copyright (c) 2024 GigaChat Team
-License source: https://huggingface.co/handy-computer/gigaam-v3-e2e-ctc-gguf/blob/59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b/LICENSE
-Attribution notice: https://huggingface.co/handy-computer/gigaam-v3-e2e-ctc-gguf/blob/59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b/NOTICE
-Packaged texts: puripuly_heart/data/licenses/GIGAAM-V3-LICENSE.txt and GIGAAM-V3-NOTICE.txt
+Copyright (c) 2026 Giga
+License source: https://huggingface.co/ai-sage/GigaAM-v4/blob/180301a192bb45bc2b2ca122e0d4aab24ffe7a96/LICENSE
+Packaged text: puripuly_heart/data/licenses/GIGAAM-V4-LICENSE.txt
 
-Modifications: handy-computer converted the pinned ai-sage/GigaAM-v3 checkpoint
-to GGUF for transcribe.cpp, renaming and re-laying-out tensors. Q8_0 stores
-weights at reduced numeric precision; the weights were not retrained or
-fine-tuned. PuriPuly downloads the selected e2e-CTC export unchanged and uses
-the existing transcribe.cpp runtime pin recorded above.
+Modifications: handy-computer converted the source model to GGUF and quantized
+the weights to Q8_0. PuriPuly downloads that export unchanged and uses it for
+offline transcription.
 
 Both Q8_0 assets use weight quantization, not all-INT8 execution. Both have
 byte-identical alternate downloads through hf-mirror.com using their pinned
@@ -667,13 +668,85 @@ Source URL: https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/
 License: SIL Open Font License 1.1
 Bundled runtime: NotoSansCJK-Medium.ttc
 Bundled source path: src\puripuly_heart\data\fonts\NotoSansCJK-Medium.ttc
-Bundled runtime path: puripuly_heart\data\fonts\NotoSansCJK-Medium.ttc
+Bundled runtime path: app\puripuly_heart\data\fonts\NotoSansCJK-Medium.ttc
 Source/provenance bundle: third_party\noto-sans-cjk\
 Source/provenance files: OFL.txt ; README.md ; SHA256SUMS.txt
 Byte length: 18,354,360
 SHA256: 197d5e1e019faca33a4d55931c7d68b8056f3b97cb862049f5cb8de9efdfb8ce
 
 This application bundles the official static Medium Noto Sans CJK TTC for the native VR Subtitle Overlay. The TTC provides Korean, Japanese, Simplified Chinese, Traditional Chinese, and Hong Kong faces under the SIL Open Font License 1.1. The source-tree app font asset is checked against the provenance bundle's tag-pinned upstream source, license text, byte length, and SHA256 during release staging and installer integrity checks.
+
+----
+
+Noto Sans Medium TTF
+Upstream repository: notofonts/latin-greek-cyrillic
+Upstream tag/version: NotoSans-v2.015 / Noto Sans v2.015
+Upstream path: fonts/NotoSans/unhinted/ttf/NotoSans-Medium.ttf (notofonts/notofonts.github.io)
+Source URL: https://raw.githubusercontent.com/notofonts/notofonts.github.io/28b15b4b43b7bed62b5cf6e6b0b5ff5846270535/fonts/NotoSans/unhinted/ttf/NotoSans-Medium.ttf
+License: SIL Open Font License 1.1
+Bundled runtime: NotoSans-Medium.ttf
+Bundled source path: src\puripuly_heart\data\fonts\NotoSans-Medium.ttf
+Bundled runtime path: app\puripuly_heart\data\fonts\NotoSans-Medium.ttf
+Source/provenance bundle: third_party\noto-sans\
+Source/provenance files: OFL.txt ; README.md ; SHA256SUMS.txt
+Byte length: 431,176
+SHA256: 220e74546aee1b9a17cd50025dd917a064d0224e653f562287446c2328e4160b
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
+
+----
+
+Noto Sans Arabic Medium TTF
+Upstream repository: notofonts/arabic
+Upstream tag/version: NotoSansArabic-v2.013 / Noto Sans Arabic v2.013
+Upstream path: fonts/NotoSansArabic/unhinted/ttf/NotoSansArabic-Medium.ttf (notofonts/notofonts.github.io)
+Source URL: https://raw.githubusercontent.com/notofonts/notofonts.github.io/4dba672c5e3c703bc97966db0f39995bc5d43b5f/fonts/NotoSansArabic/unhinted/ttf/NotoSansArabic-Medium.ttf
+License: SIL Open Font License 1.1
+Bundled runtime: NotoSansArabic-Medium.ttf
+Bundled source path: src\puripuly_heart\data\fonts\NotoSansArabic-Medium.ttf
+Bundled runtime path: app\puripuly_heart\data\fonts\NotoSansArabic-Medium.ttf
+Source/provenance bundle: third_party\noto-sans\
+Source/provenance files: OFL.txt ; README.md ; SHA256SUMS.txt
+Byte length: 142,328
+SHA256: a66dfdfd2fd345d500a8f169d07297eb29fc683938c61d6bdd5717cafca86d51
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)
+
+----
+
+Noto Sans Devanagari Medium TTF
+Upstream repository: notofonts/devanagari
+Upstream tag/version: NotoSansDevanagari-v2.007 / Noto Sans Devanagari v2.007
+Upstream path: fonts/NotoSansDevanagari/unhinted/ttf/NotoSansDevanagari-Medium.ttf (notofonts/notofonts.github.io)
+Source URL: https://raw.githubusercontent.com/notofonts/notofonts.github.io/92d2ea744479d3379927f1fb5f8b0945dd0349b7/fonts/NotoSansDevanagari/unhinted/ttf/NotoSansDevanagari-Medium.ttf
+License: SIL Open Font License 1.1
+Bundled runtime: NotoSansDevanagari-Medium.ttf
+Bundled source path: src\puripuly_heart\data\fonts\NotoSansDevanagari-Medium.ttf
+Bundled runtime path: app\puripuly_heart\data\fonts\NotoSansDevanagari-Medium.ttf
+Source/provenance bundle: third_party\noto-sans\
+Source/provenance files: OFL.txt ; README.md ; SHA256SUMS.txt
+Byte length: 184,468
+SHA256: bf141458ba69442b40126ec3ae083289dd3ca54bae43d5cbc6e27a59a8cfdc44
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/devanagari)
+
+----
+
+Noto Sans Thai Medium TTF
+Upstream repository: notofonts/thai
+Upstream tag/version: NotoSansThai-v2.002 / Noto Sans Thai v2.002
+Upstream path: fonts/NotoSansThai/unhinted/ttf/NotoSansThai-Medium.ttf (notofonts/notofonts.github.io)
+Source URL: https://raw.githubusercontent.com/notofonts/notofonts.github.io/6da9d59fd18f429cb8dbfa87e87669204f77ddab/fonts/NotoSansThai/unhinted/ttf/NotoSansThai-Medium.ttf
+License: SIL Open Font License 1.1
+Bundled runtime: NotoSansThai-Medium.ttf
+Bundled source path: src\puripuly_heart\data\fonts\NotoSansThai-Medium.ttf
+Bundled runtime path: app\puripuly_heart\data\fonts\NotoSansThai-Medium.ttf
+Source/provenance bundle: third_party\noto-sans\
+Source/provenance files: OFL.txt ; README.md ; SHA256SUMS.txt
+Byte length: 20,868
+SHA256: 043a0473caaca159557b0965709cbef586125167771e7714cc7163960175d2f9
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/thai)
 
 ----
 

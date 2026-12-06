@@ -12,6 +12,7 @@ from puripuly_heart.core import network_clients
 from puripuly_heart.core.llm.latency import current_attempt
 from puripuly_heart.core.observability import ProviderObservationPort
 from puripuly_heart.domain.models import Translation
+from puripuly_heart.providers.llm.chat_completions import decode_chat_completion_text
 from puripuly_heart.providers.llm.error_details import LLMResponseError
 from puripuly_heart.providers.llm.messages import build_translation_user_message
 
@@ -49,28 +50,6 @@ def _build_user_message(
     return build_translation_user_message(
         text=text, context=context, scene_participant_count=scene_participant_count
     )
-
-
-def _extract_message_content(content: object) -> str:
-    if isinstance(content, str):
-        result = content.strip()
-        if result:
-            return result
-        raise LLMResponseError(
-            "DashScope response contained empty message content", provider="qwen"
-        )
-
-    if isinstance(content, list):
-        parts: list[str] = []
-        for item in content:
-            if isinstance(item, dict):
-                text = item.get("text")
-                if isinstance(text, str) and text.strip():
-                    parts.append(text.strip())
-        if parts:
-            return "\n".join(parts)
-
-    raise LLMResponseError("DashScope response did not contain message content", provider="qwen")
 
 
 class AsyncQwenClient(Protocol):
@@ -300,18 +279,14 @@ class HttpxQwenClient:
             raise LLMResponseError("DashScope response was not an object", provider="qwen")
         if observation is not None:
             observation.record_openai_response(data)
-        choices = data.get("choices", [])
-        if not isinstance(choices, list) or not choices:
-            raise LLMResponseError("DashScope response did not contain choices", provider="qwen")
-
-        if not isinstance(choices[0], dict):
-            raise LLMResponseError("DashScope response choice was malformed", provider="qwen")
-        message = choices[0].get("message", {})
-        if not isinstance(message, dict):
-            raise LLMResponseError("DashScope response message was malformed", provider="qwen")
-        result = _extract_message_content(message.get("content"))
-
-        return result
+        return decode_chat_completion_text(
+            data,
+            provider="qwen",
+            label="DashScope",
+            length_limit=None,
+            malformed_choice="choice was malformed",
+            malformed_message="message was malformed",
+        )
 
     async def close(self) -> None:
         async with self._client_lock:

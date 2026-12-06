@@ -62,6 +62,7 @@ OscControlPresentationName = Literal[
     "PuriPuly_MuteSync",
     "PuriPuly_ChatboxSource",
     "PuriPuly_SelfSrcLang",
+    "PuriPuly_SelfSrcLang2",
     "PuriPuly_SelfDstLang",
     "PuriPuly_SelfDstLang2",
     "PuriPuly_PeerSrcLang",
@@ -80,6 +81,8 @@ class OscControlPresentationState:
     translation: bool
     captions: bool
     peer_source_mode: str
+    self_secondary_source_language: str
+    self_secondary_source_language_codes: tuple[str, ...]
     mute_sync: bool
     chatbox_source: bool
     self_source_language: str

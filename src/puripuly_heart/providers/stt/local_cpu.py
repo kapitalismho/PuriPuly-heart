@@ -20,6 +20,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     load_local_stt_asset_manifest,
 )
 from puripuly_heart.core.local_asr.local_stt_catalog import (
+    LOCAL_CPU_DIRECT_PROVIDER_BY_MODEL,
     LocalCPUAutoUnavailableError,
     inspect_required_cpu_model_installs,
     resolve_cpu_auto_model,
@@ -88,12 +89,7 @@ def create_local_cpu_backend(
         return backend_type(
             **common,
             model_id=model_id,
-            provider_id={
-                GRANITE_MODEL_ID: "local_granite",
-                GIGAAM_MODEL_ID: "local_gigaam",
-                FUN_ASR_NANO_MODEL_ID: "local_fun_asr_nano",
-                FUN_ASR_MLT_NANO_MODEL_ID: "local_fun_asr_mlt_nano",
-            }[model_id],
+            provider_id=LOCAL_CPU_DIRECT_PROVIDER_BY_MODEL[model_id],
             language_hint=(
                 None
                 if model_id in {GRANITE_MODEL_ID, GIGAAM_MODEL_ID}

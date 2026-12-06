@@ -54,6 +54,8 @@ pub struct Photo {
     pub expected_file_id: [String; 2],
     pub shutter_unix_ms: u64,
     pub attempt_id: u64,
+    #[serde(default)]
+    pub target_language: Option<String>,
     pub phase: PhotoPhase,
     pub offer_open: bool,
     pub visible: bool,
