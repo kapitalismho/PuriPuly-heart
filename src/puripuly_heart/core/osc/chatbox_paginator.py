@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import textwrap
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal
@@ -20,7 +21,7 @@ from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.osc.sender import OscSender
 from puripuly_heart.core.output.chatbox import SelfUtterancePublication, SystemDisclosurePublication
 from puripuly_heart.core.runtime_logging import SessionRuntimeLoggingService
-from puripuly_heart.domain.models import OSCMessage
+from puripuly_heart.domain.models import ChatboxPageCoverage, OSCMessage
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ class ChatboxPaginator:
     self_speech_waiting_capacity: int = 8
     self_speech_waiting_ttl_s: float = 12.0
     stage_recorder: Callable[..., object] | None = None
-    _pending_pages: list[str] | None = None
+    _pending_pages: deque[tuple[int, str]] = field(default_factory=deque, init=False, repr=False)
     _pending_messages: list[OSCMessage] | None = None
     _next_page_at: float = 0.0
     _schedule_changed: asyncio.Event = field(default_factory=asyncio.Event, init=False, repr=False)
@@ -44,6 +45,8 @@ class ChatboxPaginator:
     _active_page_count: int = field(default=0, init=False, repr=False)
     _revision_first_page: int = field(default=0, init=False, repr=False)
     _sent_turn_key: tuple[int, int] | None = field(default=None, init=False, repr=False)
+    _sent_coverage: ChatboxPageCoverage | None = field(default=None, init=False, repr=False)
+    _last_sent_index: int = field(default=-1, init=False, repr=False)
     _sent_pages: list[str | None] = field(default_factory=list, init=False, repr=False)
     _active_message_has_success: bool = field(default=False, init=False, repr=False)
     _latest_self_turn_key: tuple[int, int] | None = field(default=None, init=False, repr=False)
@@ -70,7 +73,6 @@ class ChatboxPaginator:
             raise ValueError("self_speech_waiting_capacity must be positive")
         if self.self_speech_waiting_ttl_s <= 0:
             raise ValueError("self_speech_waiting_ttl_s must be positive")
-        self._pending_pages = []
         self._pending_messages = []
 
     def bind_delivery_observer(
@@ -205,7 +207,7 @@ class ChatboxPaginator:
         active = self._active_message
         if active is not None and active.is_current is not None and not active.is_current():
             self._notify_delivery(active, "publication_revoked")
-            self._sent_pages.clear()
+            self._forget_sent_pages()
             self._clear_active_message()
         if not self._is_paginating():
             self._drain_pending_messages()
@@ -231,12 +233,17 @@ class ChatboxPaginator:
         self._drain_pending_messages()
 
     def _send_next_page(self) -> None:
-        assert self._pending_pages is not None
-        page = self._pending_pages.pop(0)
-        self._active_page_index += 1
+        index, page = self._pending_pages.popleft()
+        self._active_page_index = index
         sent = self._send_page(text=page, remaining_parts=len(self._pending_pages))
         if self._sent_turn_key is not None:
-            self._sent_pages.append(page if sent else None)
+            if index == len(self._sent_pages):
+                self._sent_pages.append(page if sent else None)
+            elif sent:
+                self._sent_pages[index] = page
+            if sent:
+                self._last_sent_index = index
+                del self._sent_pages[self._active_page_count :]
         self._next_page_at = self.clock.now() + self.page_interval_s
 
     def send_immediate(self, text: str) -> tuple[bool, ErrorDiagnostics | None]:
@@ -295,7 +302,6 @@ class ChatboxPaginator:
 
     def drop_pending(self) -> None:
         """Drop queued chatbox pages/messages during output runtime shutdown."""
-        assert self._pending_pages is not None
         assert self._pending_messages is not None
         dropped_pages = len(self._pending_pages)
         dropped_messages = len(self._pending_messages)
@@ -316,8 +322,7 @@ class ChatboxPaginator:
         self._pending_pages.clear()
         self._pending_messages.clear()
         self._stream_final_revisions.clear()
-        self._sent_pages.clear()
-        self._sent_turn_key = None
+        self._forget_sent_pages()
         self._next_page_at = 0.0
         self._schedule_changed.set()
         self._active_message = None
@@ -488,7 +493,6 @@ class ChatboxPaginator:
         return None
 
     def _clear_active_message(self) -> int:
-        assert self._pending_pages is not None
         dropped_pages = len(self._pending_pages)
         self._pending_pages.clear()
         self._schedule_changed.set()
@@ -508,13 +512,19 @@ class ChatboxPaginator:
             return []
         return self._split_text(text, preserve_newlines=message.presentation_revision > 0)
 
+    def _forget_sent_pages(self) -> None:
+        self._sent_pages.clear()
+        self._sent_turn_key = None
+        self._sent_coverage = None
+        self._last_sent_index = -1
+
     def _start_message(self, message: OSCMessage, parts: list[str]) -> None:
         if message.is_current is not None and not message.is_current():
-            self._sent_pages.clear()
+            self._forget_sent_pages()
             self._notify_delivery(message, "publication_revoked")
             return
         if not parts:
-            self._sent_pages.clear()
+            self._forget_sent_pages()
             self._notify_delivery(message, "output_empty")
             self._record_stage(
                 "message_terminal",
@@ -523,31 +533,34 @@ class ChatboxPaginator:
             )
             return
 
-        prefix = 0
-        if message.self_turn_key is not None and message.self_turn_key == self._sent_turn_key:
-            for sent, part in zip(self._sent_pages, parts):
-                if sent != part:
-                    break
-                prefix += 1
-            if prefix == len(parts) and any(
-                self._sent_pages[i] is not None for i in range(prefix, len(self._sent_pages))
-            ):
-                prefix -= 1
-        correct_now = prefix < len(self._sent_pages)
-        del self._sent_pages[prefix:]
-        self._sent_turn_key = message.self_turn_key
-        if prefix == len(parts):
+        key = message.self_turn_key
+        if key is None or key != self._sent_turn_key:
+            self._forget_sent_pages()
+            self._sent_turn_key = key
+        if self._sent_coverage != message.page_coverage:
+            self._sent_pages.clear()
+            self._sent_coverage = message.page_coverage
+        self._pending_pages.extend(
+            (index, page)
+            for index, page in enumerate(parts)
+            if index >= len(self._sent_pages) or self._sent_pages[index] != page
+        )
+        if not self._pending_pages and self._last_sent_index >= len(parts):
+            self._pending_pages.append((len(parts) - 1, parts[-1]))
+        if not self._pending_pages:
+            del self._sent_pages[len(parts) :]
             self._notify_delivery(message, "pages_reused")
             return
 
         self._active_message = message
-        self._revision_first_page = prefix
-        self._active_page_index = prefix - 1
+        self._revision_first_page = self._pending_pages[0][0]
         self._active_page_count = len(parts)
         self._active_message_has_success = False
-        del parts[:prefix]
-        self._pending_pages = parts
-        if not prefix or correct_now or self.clock.now() >= self._next_page_at:
+        if (
+            self._revision_first_page == 0
+            or self._revision_first_page < len(self._sent_pages)
+            or self.clock.now() >= self._next_page_at
+        ):
             self._send_next_page()
         if self._pending_pages:
             self._schedule_changed.set()
@@ -666,7 +679,7 @@ class ChatboxPaginator:
         self.stage_recorder(
             event,
             pending_messages=len(pending),
-            pending_pages=0 if self._pending_pages is None else len(self._pending_pages),
+            pending_pages=len(self._pending_pages),
             oldest_age_s=(
                 None if oldest_created is None else round(max(0.0, now - oldest_created), 3)
             ),

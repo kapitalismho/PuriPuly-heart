@@ -648,6 +648,38 @@ def test_revisions_continue_from_the_sent_prefix_and_correct_a_displayed_page() 
     assert sender.sent[-2:] == ["bbbb", "3333"]
 
 
+def test_correction_skips_unchanged_later_positions_without_spending_intervals_on_them() -> None:
+    clock, sender = FakeClock(), FakeSender()
+    paginator = ChatboxPaginator(sender, clock, max_chars=4)
+    original = _message("aaaabbbbcccc", clock, turn_generation=1, turn_order=1)
+    paginator.enqueue(original)
+    for _ in range(2):
+        clock.advance(3)
+        paginator.process_due()
+    paginator.enqueue(replace(original, presentation_revision=1, text="aaaaxxxxccccdddd"))
+    assert sender.sent == ["aaaa", "bbbb", "cccc", "xxxx"]
+    clock.advance(2)
+    paginator.process_due()
+    assert sender.sent[-1] == "xxxx"
+    clock.advance(1)
+    paginator.process_due()
+    assert sender.sent == ["aaaa", "bbbb", "cccc", "xxxx", "dddd"]
+
+
+def test_shrink_retracts_last_successful_page_after_its_replacement_failed() -> None:
+    clock = FakeClock()
+    sender = SelectivelyFailingSender(fail_texts={"BAD!"})
+    paginator = ChatboxPaginator(sender, clock, max_chars=4)
+    original = _message("HEADOLD!", clock, turn_generation=1, turn_order=1)
+    paginator.enqueue(original)
+    clock.advance(3)
+    paginator.process_due()
+    paginator.enqueue(replace(original, presentation_revision=1, text="HEADBAD!"))
+    paginator.enqueue(replace(original, presentation_revision=2, text="HEAD"))
+    assert sender.attempted == ["HEAD", "OLD!", "BAD!", "HEAD"]
+    assert sender.sent == ["HEAD", "OLD!", "HEAD"]
+
+
 def test_revised_suffix_does_not_skip_failed_pages() -> None:
     clock = FakeClock()
     sender = SelectivelyFailingSender(fail_texts={"bbbb"})

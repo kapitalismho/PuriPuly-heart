@@ -256,6 +256,9 @@ class Translation:
         return self.translated_text
 
 
+ChatboxPageCoverage = tuple[int, str, tuple[int, ...], tuple[str, ...]]
+
+
 @dataclass(frozen=True, slots=True)
 class OSCMessage:
     utterance_id: UUID
@@ -270,6 +273,7 @@ class OSCMessage:
     operation_id: str | None = None
     request_id: str | None = None
     is_current: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
+    page_coverage: ChatboxPageCoverage | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if isinstance(self.presentation_revision, bool) or not isinstance(

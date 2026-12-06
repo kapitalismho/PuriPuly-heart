@@ -850,12 +850,12 @@ async def test_revised_tail_releases_successor_after_one_sealed_correction_oppor
             turn_generation=0,
             turn_order=order,
             revision=revision,
-            source_revision=revision,
+            source_revision=1,
             source_text="source",
             source_language="ko",
             source_closed=final,
             status="complete" if final else "active",
-            targets=(SelfTurnTargetPresentation("en", revision, "ready", Translation(uid, text)),),
+            targets=(SelfTurnTargetPresentation("en", 1, "ready", Translation(uid, text)),),
             created_at=clock.now(),
         )
 

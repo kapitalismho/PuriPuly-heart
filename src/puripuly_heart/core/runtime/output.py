@@ -65,7 +65,7 @@ from puripuly_heart.core.runtime.output_batch import (
     OutputDestination,
 )
 from puripuly_heart.domain.events import SelfTurnPresentation
-from puripuly_heart.domain.models import ChannelId, OSCMessage
+from puripuly_heart.domain.models import ChannelId, ChatboxPageCoverage, OSCMessage
 
 OutputRuntimeState = Literal["open", "closing", "closed"]
 SELF_SPEECH_TYPING_REASON = "self_speech_pending"
@@ -155,7 +155,6 @@ class _SelfStreamDelivery:
     settled: bool = False
     batch: DestinationBatch | None = None
     is_current: Callable[[], bool] | None = None
-    publication_is_current: Callable[[], bool] | None = None
 
 
 @dataclass(slots=True)
@@ -795,7 +794,6 @@ class OutputRuntime:
         configuration: TranslationRuntimeConfig,
         *,
         is_current: Callable[[], bool] | None = None,
-        publication_is_current: Callable[[], bool] | None = None,
     ) -> None:
         if self._state != "open" or (is_current is not None and not is_current()):
             return
@@ -807,7 +805,6 @@ class OutputRuntime:
                 snapshot,
                 configuration,
                 is_current=is_current,
-                publication_is_current=publication_is_current,
             )
             self._self_streams[snapshot.utterance_id] = state
             async with self._batch_admission.lock:
@@ -996,11 +993,12 @@ class OutputRuntime:
                         translation_text=translation_text,
                         include_source=include_source,
                     )
-                    fingerprint = (
-                        (payload,)
-                        if state.is_current is not None
-                        else (payload, snapshot.source_text, indexes, languages)
+                    coverage = (
+                        None
+                        if snapshot.direct_voice_channel == "self"
+                        else (snapshot.source_revision, snapshot.source_text, indexes, languages)
                     )
+                    fingerprint = (payload, coverage)
                     same_offer = state.offered_fingerprint == fingerprint
                     already_sent = same_offer and state.receipt in _SELF_STREAM_PAGE_SUCCESS
                     if (
@@ -1061,7 +1059,8 @@ class OutputRuntime:
                                 target_languages=languages,
                                 self_speech=True,
                                 self_turn_final=terminal,
-                                is_current=state.publication_is_current,
+                                is_current=state.is_current,
+                                page_coverage=coverage,
                             )
                             if result.decision.decision != OUTPUT_ROUTING_DECISION_PUBLISHED:
                                 state.receipt = "destination_publish_failed"
@@ -1105,6 +1104,7 @@ class OutputRuntime:
         operation_id: str | None = None,
         request_id: str | None = None,
         is_current: Callable[[], bool] | None = None,
+        page_coverage: ChatboxPageCoverage | None = None,
     ) -> OutputPublicationResult:
         message = OSCMessage(
             utterance_id=publication_id,
@@ -1123,6 +1123,7 @@ class OutputRuntime:
             operation_id=operation_id,
             request_id=request_id,
             is_current=is_current,
+            page_coverage=page_coverage,
         )
         publication_kind = publication_kind or (
             PUBLICATION_KIND_PEER_SUBTITLE if channel == "peer" else PUBLICATION_KIND_SELF_UTTERANCE

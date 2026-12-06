@@ -1040,6 +1040,7 @@ class TranslationOutputProjectionOwner:
     _self_publish_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     _self_surface_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     _self_presentation_authority: _SelfPresentationAuthority | None = None
+    _non_direct_self_authority: _SelfPresentationAuthority | None = None
     _self_captions: OrderedDict[tuple[int, UUID], _SelfCaptionAssembly] = field(
         default_factory=OrderedDict
     )
@@ -1123,6 +1124,9 @@ class TranslationOutputProjectionOwner:
             return 0
         return aggregate.revision
 
+    def _set_non_direct_self_authority(self, authority: _SelfPresentationAuthority) -> None:
+        self._non_direct_self_authority = self._self_presentation_authority = authority
+
     def _self_presentation_is_current(
         self,
         key: tuple[int | None, int | None],
@@ -1145,7 +1149,7 @@ class TranslationOutputProjectionOwner:
         key = (first.turn_generation, first.turn_order)
         current = self._self_presentation_authority
         if current is None or current.order_watermark is None or key > current.order_watermark:
-            self._self_presentation_authority = (
+            self._set_non_direct_self_authority(
                 replace(current, order_watermark=key)
                 if current is not None
                 and current.source_pending
@@ -1156,8 +1160,8 @@ class TranslationOutputProjectionOwner:
             key == current.order_watermark
             and current.parent_utterance_id == first.parent_utterance_id
         ):
-            self._self_presentation_authority = _SelfPresentationAuthority(
-                key, first.parent_utterance_id
+            self._set_non_direct_self_authority(
+                _SelfPresentationAuthority(key, first.parent_utterance_id)
             )
         if any(
             (child.parent_utterance_id, child.turn_generation, child.turn_order)
@@ -1694,6 +1698,17 @@ class TranslationOutputProjectionOwner:
         primary = translations[0]
         visible = (bound_direct_caption_text(source), bound_direct_caption_text(primary))
 
+        def follows_self_authority(current: _SelfPresentationAuthority | None) -> bool:
+            if current is None:
+                return True
+            if current.source_pending:
+                pending_order = self._dashboard_orders.get((channel, current.parent_utterance_id))
+                if pending_order is not None and turn.dashboard_order < pending_order:
+                    return False
+            return (
+                current.order_watermark is None or turn.admission_order >= current.order_watermark
+            )
+
         def latest_turn(*, retain_settled: bool = False) -> bool:
             if not route_is_current():
                 return False
@@ -1704,18 +1719,14 @@ class TranslationOutputProjectionOwner:
                 and not (retain_settled and turn.admission_order == current_voice.admission_order)
             ):
                 return False
-            if channel == "peer":
-                return True
-            current = self._self_presentation_authority
-            if current is None:
-                return True
-            if current.source_pending:
-                pending_order = self._dashboard_orders.get((channel, current.parent_utterance_id))
-                if pending_order is not None and turn.dashboard_order < pending_order:
-                    return False
-            return (
-                current.order_watermark is None or turn.admission_order >= current.order_watermark
-            )
+            return channel == "peer" or follows_self_authority(self._self_presentation_authority)
+
+        def chatbox_is_current() -> bool:
+            if turn.final:
+                return route_is_current() and follows_self_authority(
+                    self._non_direct_self_authority
+                )
+            return latest_turn()
 
         def presentation() -> SelfTurnPresentation:
             return SelfTurnPresentation(
@@ -1838,8 +1849,7 @@ class TranslationOutputProjectionOwner:
             await self.output_runtime.publish_self_turn(
                 projected if projected is not None else presentation(),
                 configuration,
-                is_current=latest_turn,
-                publication_is_current=route_is_current,
+                is_current=chatbox_is_current,
             )
 
     async def project_self_turn(
@@ -1859,7 +1869,9 @@ class TranslationOutputProjectionOwner:
         await self._project_self_caption(snapshot, config_snapshot)
         current = self._self_presentation_authority
         if current is None or current.order_watermark is None or key > current.order_watermark:
-            self._self_presentation_authority = _SelfPresentationAuthority(key, parent_utterance_id)
+            self._set_non_direct_self_authority(
+                _SelfPresentationAuthority(key, parent_utterance_id)
+            )
         await self.publish_ui(
             TranslationUiMessage(
                 event_type=UIEventType.SELF_TURN_UPDATED,
@@ -2039,10 +2051,12 @@ class TranslationOutputProjectionOwner:
             if message.parent_utterance_id is None and (
                 current is None or current.parent_utterance_id != parent_utterance_id
             ):
-                self._self_presentation_authority = _SelfPresentationAuthority(
-                    current.order_watermark if current is not None else None,
-                    parent_utterance_id,
-                    source_pending=True,
+                self._set_non_direct_self_authority(
+                    _SelfPresentationAuthority(
+                        current.order_watermark if current is not None else None,
+                        parent_utterance_id,
+                        source_pending=True,
+                    )
                 )
 
             def source_presentation_is_current() -> bool:

@@ -1566,10 +1566,10 @@ async def test_keyboard_http_finishes_after_reserved_voice_audio_is_dropped_on_m
             await voice.close()
 
 
-@pytest.mark.parametrize("keyboard_between_fragments", [False, True])
+@pytest.mark.parametrize("keyboard_at", [None, "before_rollover", "after_rollover"])
 async def test_direct_length_rollover_keeps_boundary_words_and_admission_order(
     presentation,
-    keyboard_between_fragments,
+    keyboard_at,
 ):
     callback = None
     pcm_sent, held_secondary = asyncio.Event(), asyncio.Event()
@@ -1588,9 +1588,12 @@ async def test_direct_length_rollover_keeps_boundary_words_and_admission_order(
 
         return SimpleNamespace(send_audio=send_audio, close=close)
 
-    prior = "prior " * 63 + "ab"
+    head = "A" * 144
+    ending = " not three, but four " + "x" * 196
+    prior = head + ending
     fragment = " boundary words remain right through the last line"
-    async with direct_output_destinations(presentation, llm=ControlledProvider()) as (
+    provider = ControlledProvider()
+    async with direct_output_destinations(presentation, llm=provider) as (
         harness,
         overlay,
         sender,
@@ -1600,11 +1603,13 @@ async def test_direct_length_rollover_keeps_boundary_words_and_admission_order(
         try:
             voice.feed(b"\x01\0" * 160, speech=True)
             await asyncio.wait_for(pcm_sent.wait(), timeout=1)
-            callback(prior)
-            await eventually(lambda: bool(sender.sent))
+            callback(head)
+            await eventually(lambda: sender.sent == [head])
+            callback(ending)
+            await eventually(lambda: snapshots and snapshots[-1].translations[0] == prior)
             await harness.ui_events.join()
             assert card._display_text.value.endswith(prior[-50:])
-            if keyboard_between_fragments:
+            if keyboard_at == "before_rollover":
                 typed = await harness.self_owner.submit_text("new keyboard result")
                 await eventually(lambda: harness.translation_turns.is_parent_closed(typed.turn_id))
                 await harness.ui_events.join()
@@ -1619,13 +1624,30 @@ async def test_direct_length_rollover_keeps_boundary_words_and_admission_order(
                 row.translated_text == prior for row in presentation.logs.conversation_records
             )
             blocks = overlay.snapshot().blocks
-            if keyboard_between_fragments:
+            assert tuple(sender.sent) == baseline_packets
+            if keyboard_at == "after_rollover":
+                release = asyncio.Event()
+                for language in ("en", "ja"):
+                    provider.holds[("new keyboard result", language)] = release
+                typed = await harness.self_owner.submit_text("new keyboard result")
+                await eventually(lambda: bool(provider.calls))
+            harness.clock.advance(3)
+            harness.osc.process_due()
+            if keyboard_at == "after_rollover":
+                assert sender.sent == [head]
+                release.set()
+                await eventually(lambda: harness.translation_turns.is_parent_closed(typed.turn_id))
+                await harness.ui_events.join()
+                assert sender.sent[-1] == "en:new keyboard result\nja:new keyboard result"
+                assert card._display_text.value == "en:new keyboard result"
+            elif keyboard_at == "before_rollover":
                 assert card._display_text.value == "en:new keyboard result"
                 assert tuple(sender.sent) == baseline_packets
                 assert all("boundary words" not in block.primary_text for block in blocks)
             else:
                 assert card._display_text.value == fragment.strip()
-                assert sender.sent[-1] == fragment.strip()
+                await eventually(lambda: sender.sent[-1] == fragment.strip())
+                assert sender.sent == [head, ending.strip()[:144], fragment.strip()]
                 assert any(block.primary_text == fragment.strip() for block in blocks)
                 callback(" Confirmed.")
                 extended = f"{fragment.strip()} Confirmed."

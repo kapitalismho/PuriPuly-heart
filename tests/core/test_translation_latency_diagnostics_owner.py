@@ -925,6 +925,49 @@ async def test_final_retracts_unsent_tail_and_accepts_already_sent_page():
         await runtime.close()
 
 
+@pytest.mark.parametrize("coverage_change", ["source", "source_epoch", "target"])
+async def test_legacy_final_with_incompatible_coverage_needs_its_own_send(coverage_change):
+    clock, logging, sender = FakeClock(_now=10.0), RuntimeLogging(), FakeSender()
+    owner, _, runtime, projection = _stream_latency_projection(clock, logging, sender)
+    config = owner.config_snapshot()
+    config = replace(config, value=replace(config.value, chatbox_include_source=False))
+    uid = uuid4()
+    owner.record_latency_stage(
+        LatencyStageDiagnostic(channel="self", utterance_id=uid, stage="last_speech", timestamp=9.0)
+    )
+    preview = _stream_latency_snapshot(uid, final=False)
+    target = replace(preview.targets[0], translation=Translation(uid, "Okay", target_language="en"))
+    preview = replace(preview, targets=(target,))
+    language = "fr" if coverage_change == "target" else "en"
+    source_revision = 1 if coverage_change == "target" else 2
+    final = replace(
+        preview,
+        revision=2,
+        source_text="revised source" if coverage_change == "source" else preview.source_text,
+        source_revision=source_revision,
+        targets=(
+            SelfTurnTargetPresentation(
+                language,
+                source_revision,
+                "ready",
+                Translation(uid, "Okay", target_language=language),
+            ),
+        ),
+        source_closed=True,
+        status="complete",
+    )
+    try:
+        await projection.project_self_turn(preview, config, source="Mic")
+        clock.advance(1)
+        await projection.project_self_turn(final, config, source="Mic")
+        assert sender.sent == ["Okay", "Okay"]
+        assert logging.basic == [
+            "[Basic][Latency] channel=self endpoint=chatbox_send last_speech_to_chatbox_send_ms=2000"
+        ]
+    finally:
+        await runtime.close()
+
+
 @pytest.mark.asyncio
 async def test_failed_preview_later_success_stays_preview_until_genuine_final_send():
     class FailsOnceSender(FakeSender):
@@ -1001,8 +1044,8 @@ async def test_failed_preview_later_success_stays_preview_until_genuine_final_se
         paginator.process_due()
         clock.advance(3.0)
         paginator.process_due()
-        assert sender.sent == ["efgh", "ijkl", "abcd", "efgh", "ijkl"]
-        assert pages[-2:] == [(1, False, True), (2, False, True)]
+        assert sender.attempted == ["abcd", "efgh", "ijkl", "abcd"]
+        assert sender.sent == ["efgh", "ijkl", "abcd"]
         assert len(logging.basic) == 1
         assert owner.snapshot().timeline_keys == frozenset()
         dispositions = [
