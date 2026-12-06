@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { currentProtocol, supportedProtocols } from '../src/contracts';
 import relay from '../src/index';
 import { accountingDatabase, installationHash, relayEvents, responseEvents, signToken, testEnv, turnId, usageDatabase } from './fixtures';
+import { expectCurrentDiagnosis } from './troubleshooting';
 
 const usage = { input_tokens: 10, output_tokens: 2 };
 const completed = { object: 'response', status: 'completed', output: [], usage };
@@ -54,6 +55,10 @@ describe('shared installation admission', () => {
     expect((await relay.fetch(post('/v1/classify', classifyBody(protocol)), env)).status).toBe(200);
     for (const route of ['work', 'unclear', 'social', 'out_of_scope']) {
       expect((await settled(post('/v1/respond', respondBody(protocol, turnId, route)), env)).status).toBe(200);
+      if (route === 'unclear') {
+        const sent = JSON.parse(upstream.mock.calls.at(-1)![1]?.body as string);
+        expectCurrentDiagnosis(sent.input?.[0], `protocol ${protocol} /v1/respond ${route}`);
+      }
     }
     expect(sentModels(upstream)).toEqual([
       ['https://api.openai.com/v1/decisions', 'gpt-6-luna'],
