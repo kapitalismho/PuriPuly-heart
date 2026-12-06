@@ -173,6 +173,9 @@ class _CaptureChannel:
     def _on_failure(self, language, reason) -> None:
         raise AssertionError((language, reason))
 
+    def prepare(self) -> None:
+        self.channel.prepare()
+
     def feed(self, pcm: bytes, *, speech: bool) -> None:
         self.captured.append((len(pcm) // 2, speech))
         self.channel.feed(pcm, speech=speech)
@@ -278,9 +281,12 @@ async def _assert_self_mute(state, gate, packet) -> None:
         await packet(False)
         snapshot = await capture.apply_intent(config, enabled=True)
         assert snapshot.effective_active
-        await source.push(np.full(512, 0.5, dtype=np.float32))
+        ambient = np.full(512, 0.01, dtype=np.float32)
         sessions = dict([await live.next_session(), await live.next_session()])
         assert sessions.keys() == {"en", "ja"}
+        await source.push(ambient)
+        assert not live.captured and all(s.audio.empty() for s in sessions.values())
+        await source.push(np.full(512, 0.5, dtype=np.float32))
         for session in sessions.values():
             assert await session.next_audio() == _pcm(16_384)
 
@@ -315,6 +321,56 @@ async def _assert_self_mute(state, gate, packet) -> None:
         assert live.snapshots.empty()
     finally:
         await capture.close()
+
+
+@pytest.mark.parametrize("initial_mute", [None, True])
+async def test_self_waits_for_known_permission_then_prepares_without_frames(initial_mute):
+    async with _osc_gate() as (_state, gate, packet):
+        source = _Source()
+        live = _CaptureChannel("self", ("en",))
+        if initial_mute is not None:
+            await packet(initial_mute)
+        capture = _self_capture(lambda _: source, lambda _: live, gate)
+        try:
+            assert (await capture.apply_intent(_self_config("en"), enabled=True)).effective_active
+            await source.push(np.zeros(512, dtype=np.float32))
+            assert live.sessions.empty()
+            await packet(False)
+            _, first = await live.next_session()
+            await packet(True)
+            async with asyncio.timeout(1):
+                while not first.closed:
+                    await asyncio.sleep(0)
+            await packet(False)
+            _, second = await live.next_session()
+            await source.push(np.full(512, 0.01, dtype=np.float32))
+            assert first.audio.empty() and second.audio.empty() and not live.captured
+            await source.push(np.full(512, 0.25, dtype=np.float32))
+            assert await second.next_audio() == _pcm(8192)
+        finally:
+            await capture.close()
+
+
+async def test_unknown_osc_grace_expiry_allows_speech_but_not_idle_setup():
+    async with _osc_gate() as (_state, gate, _packet):
+        now = time.monotonic()
+        gate.monotonic = lambda: now
+        gate.reset()
+        source = _Source()
+        live = _CaptureChannel("self", ("en",))
+        capture = _self_capture(lambda _: source, lambda _: live, gate)
+        try:
+            assert (await capture.apply_intent(_self_config("en"), enabled=True)).effective_active
+            await source.push(np.full(512, 0.25, dtype=np.float32))
+            assert live.sessions.empty()
+            now += gate.initial_sync_grace_s + 1
+            await source.push(np.zeros(512, dtype=np.float32), captured_at=now)
+            assert live.sessions.empty()
+            await source.push(np.full(512, 0.5, dtype=np.float32), captured_at=now + 0.032)
+            _, session = await live.next_session()
+            assert await session.next_audio() == _pcm(16_384)
+        finally:
+            await capture.close()
 
 
 async def test_self_unmute_during_source_open_discards_queued_muted_capture():
@@ -432,9 +488,11 @@ async def test_peer_direct_capture_resamples_with_consent_and_retires_on_replace
         admission.allowed = True
         initial = await capture.apply_intent(config, enabled=True)
         assert initial.effective_active
-        await sources[0].push(stereo, sample_rate_hz=48_000)
+        assert not channels[0].captured
         language, first = await channels[0].next_session()
         assert language == "en"
+        assert first.audio.empty()
+        await sources[0].push(stereo, sample_rate_hz=48_000)
         pcm = np.frombuffer(await first.next_audio(), dtype="<i2")
         assert pcm.size >= 512
         settled = pcm[64:512].astype(np.float32)

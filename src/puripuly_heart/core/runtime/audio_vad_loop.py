@@ -601,6 +601,9 @@ async def run_audio_vad_loop(
             if direct_capture_gate is not None:
                 direct_capture_gate.on_close = _close_direct_gate
                 direct_capture_gate.sync()
+                direct_capture_gate.on_prepare = direct_voice.prepare
+            if direct_capture_gate is None or direct_capture_gate.can_prepare:
+                direct_voice.prepare()
         async for frame in _frames_with_progress(
             source,
             channel_label=channel_label,
@@ -743,6 +746,7 @@ async def run_audio_vad_loop(
                 direct_capture_gate.close()
             else:
                 direct_capture_gate.on_close = None
+                direct_capture_gate.on_prepare = None
         _flush_peer_window("exit")
         if delivery_controller is not None:
             primary_exception = sys.exception()

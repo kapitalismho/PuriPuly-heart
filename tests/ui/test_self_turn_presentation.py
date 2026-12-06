@@ -1491,7 +1491,7 @@ def direct_test_channel(harness, open_session):
 async def test_keyboard_http_finishes_after_reserved_voice_audio_is_dropped_on_mute(presentation):
     requests = {}
     release_http, release_connect = asyncio.Event(), asyncio.Event()
-    opening, connected, sent_to_voice = [], [], []
+    opening, abandoned, sent_to_voice = [], [], []
 
     async def translate(request):
         target = request.url.params["target"]
@@ -1501,8 +1501,11 @@ async def test_keyboard_http_finishes_after_reserved_voice_audio_is_dropped_on_m
 
     async def open_session(*, target_language, **_callbacks):
         opening.append(target_language)
-        await release_connect.wait()
-        connected.append(target_language)
+        try:
+            await release_connect.wait()
+        except asyncio.CancelledError:
+            abandoned.append(target_language)
+            raise
 
         async def send_audio(pcm):
             sent_to_voice.append((target_language, pcm))
@@ -1542,8 +1545,8 @@ async def test_keyboard_http_finishes_after_reserved_voice_audio_is_dropped_on_m
             voice.feed(b"\x01\0" * 160, speech=True)
             await eventually(lambda: len(opening) == 2)
             voice.gate_closed()
+            await eventually(lambda: set(abandoned) == {"en", "ja"})
             release_connect.set()
-            await eventually(lambda: len(connected) == 2)
             release_http.set()
             await eventually(lambda: harness.translation_turns.is_parent_closed(typed.turn_id))
             await harness.ui_events.join()

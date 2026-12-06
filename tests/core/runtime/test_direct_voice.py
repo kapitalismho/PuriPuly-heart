@@ -116,11 +116,19 @@ async def test_target_first_and_canonical_source_across_utterances(clock):
     h.startup["en"] = asyncio.Event()
     first_pcm = b"\x01\x00" * 4
     try:
-        h.channel.feed(first_pcm, speech=True)
-        assert len(h.reservations) == 1 and not h.snapshots
+        h.channel.prepare()
         await clock.advance()
         en = h.sessions["en"][0]
         ja = h.sessions["ja"][0]
+        en.source("before admission", "ko")
+        ja.translation("before admission")
+        h.channel.feed(b"\x01\x00", speech=False)
+        await clock.advance()
+        assert not (en.issued or ja.issued or h.reservations or h.snapshots or h.progress)
+        h.channel.feed(first_pcm, speech=True)
+        assert len(h.reservations) == 1 and not h.snapshots
+        await clock.advance()
+        assert h.sessions == {"en": [en], "ja": [ja]}
         assert not en.audio
         assert ja.audio[0] is first_pcm
         ja.source("noncanonical", "ko-KR")
@@ -239,10 +247,16 @@ async def test_mute_discards_unsent_pcm_for_connecting_target_and_resume_is_fres
         assert not en.issued
         assert ja.issued == [spoken, bytes(3200)]
 
+        h.channel.prepare()
+        ambient = b"\x01\0"
+        h.channel.feed(ambient, speech=False)
+        await clock.advance()
+        replacement = h.sessions["en"][1]
+        assert not replacement.issued and ja.issued[-1] == ambient
         h.channel.feed(fresh, speech=True)
         await clock.advance()
-        assert en.issued == [fresh]
-        assert ja.issued == [spoken, bytes(3200), fresh]
+        assert replacement.issued == [fresh] and not en.issued
+        assert ja.issued == [spoken, bytes(3200), ambient, fresh]
     finally:
         await h.channel.close()
 
@@ -278,18 +292,105 @@ async def test_mute_without_issued_audio_abandons_empty_turn(clock):
         (abandoned,) = h.reservations
         h.channel.gate_closed()
         await clock.advance(4.3)
-        session = h.sessions["en"][0]
-        assert not session.issued and not h.snapshots and not h.failures
+        assert not h.sessions["en"] and not h.snapshots and not h.failures
 
         h.channel.feed(b"\x03\0", speech=True)
         assert len(h.reservations) == 2
         await clock.advance()
+        session = h.sessions["en"][0]
         session.translation("fresh")
         await clock.advance()
         assert h.snapshots[-1].utterance_id == h.reservations[1] != abandoned
         assert h.snapshots[-1].translations == ("fresh",)
     finally:
         await h.channel.close()
+
+
+async def test_expired_standby_keeps_fresh_speech_while_its_socket_is_closing(clock):
+    h = Harness()
+    first, following = b"\x03\x00", b"\x04\x00"
+    try:
+        h.channel.prepare()
+        await clock.advance()
+        en, ja = h.sessions["en"][0], h.sessions["ja"][0]
+        en.release_close = asyncio.Event()
+        await clock.advance(29.9)
+        assert not en.close_entered and not ja.closed
+        await clock.advance(0.2)
+        assert en.close_entered and not en.closed and ja.closed
+        h.channel.feed(b"\x01\x00", speech=False)
+        await clock.advance(30)
+        assert len(h.sessions["ja"]) == 1 and not h.reservations
+        h.channel.feed(first, speech=True)
+        h.channel.feed(following, speech=False)
+        await clock.advance()
+        assert h.sessions["en"] == [en]
+        assert h.sessions["ja"][1].audio == [first, following]
+        en.translation("stale")
+        en.release_close.set()
+        await clock.advance()
+        current = h.sessions["en"][1]
+        assert en.closed and current.audio == [first, following]
+        assert not en.issued and not ja.issued and not h.snapshots
+        en.translation("late from retired standby")
+        current.translation("fresh")
+        await clock.advance()
+        assert h.snapshots[-1].translations == ("fresh", "")
+    finally:
+        if h.sessions["en"] and h.sessions["en"][0].release_close is not None:
+            h.sessions["en"][0].release_close.set()
+        await h.channel.close()
+
+
+async def test_failed_setup_stays_idle_until_speech_and_preserves_other_used_lane(clock):
+    h = Harness()
+    h.startup["en"] = asyncio.Event()
+    try:
+        h.channel.prepare()
+        await clock.advance()
+        en, ja = h.sessions["en"][0], h.sessions["ja"][0]
+        await clock.advance(6.1)
+        h.channel.feed(b"\x01\x00", speech=False)
+        await clock.advance(20)
+        assert h.failures == [("en", "startup_failed")]
+        assert h.sessions == {"en": [en], "ja": [ja]} and not h.reservations
+        h.startup["en"].set()
+        speech, pause = b"\x03\x00", b"\x00\x00"
+        h.channel.feed(speech, speech=True)
+        await clock.advance()
+        current = h.sessions["en"][1]
+        current.translation("English")
+        ja.translation("日本語")
+        await clock.advance(35)
+        h.channel.feed(pause, speech=False)
+        await clock.advance()
+        assert not en.issued and current.audio == ja.audio == [speech, pause]
+        assert h.snapshots[-1].final and h.snapshots[-1].translations == ("English", "日本語")
+    finally:
+        await h.channel.close()
+
+
+async def test_stop_revokes_speech_waiting_for_failed_standby_to_close(clock):
+    h = Harness(("en",))
+    release = asyncio.Event()
+    h.channel.prepare()
+    await clock.advance()
+    (old,) = h.sessions["en"]
+    old.release_close = release
+    old.error()
+    h.channel.feed(b"\x03\x00", speech=True)
+    await clock.advance()
+    assert h.reservations and old.close_entered and not old.issued
+    closer = asyncio.create_task(h.channel.close())
+    try:
+        await clock.advance()
+        assert not closer.done()
+        old.translation("retired")
+    finally:
+        release.set()
+        await closer
+    assert old.closed and h.sessions["en"] == [old] and not h.snapshots
+    assert h.failures == [("en", "transport_failed")]
 
 
 async def test_overflow_retires_only_slow_target_without_replaying_queued_speech(clock):

@@ -15,23 +15,31 @@ class DirectCaptureGate:
     def __init__(self, gate: VrcMicAudioGate) -> None:
         self._gate = gate
         self.permitted = True
+        self.can_prepare = False
         self.eligible_since: float | None = None
         self.on_close: Callable[[], None] | None = None
+        self.on_prepare: Callable[[], None] | None = None
         self._remove_observer = gate._observe_direct_gate(self.sync)
         self.sync()
 
     def sync(self) -> None:
-        permitted = self._gate.permits_capture(direct=True)
-        if permitted == self.permitted:
-            return
-        self.permitted = permitted
-        if permitted:
-            self.eligible_since = self._gate.monotonic()
-        elif self.on_close is not None:
-            self.on_close()
+        muted = self._gate._mute_state(direct=True)
+        permitted = self._gate._permits_capture(muted)
+        if permitted != self.permitted:
+            self.permitted = permitted
+            if permitted:
+                self.eligible_since = self._gate.monotonic()
+            elif self.on_close is not None:
+                self.on_close()
+        can_prepare = muted is False
+        if self.can_prepare != can_prepare:
+            self.can_prepare = can_prepare
+            if can_prepare and self.on_prepare is not None:
+                self.on_prepare()
 
     def close(self) -> None:
         self.on_close = None
+        self.on_prepare = None
         self._remove_observer()
 
 
@@ -80,11 +88,15 @@ class VrcMicAudioGate:
         return chunk if self.permits_capture() else np.zeros_like(chunk)
 
     def permits_capture(self, *, direct: bool = False) -> bool:
+        return self._permits_capture(self._mute_state(direct=direct))
+
+    def _mute_state(self, *, direct: bool) -> bool | None:
         if not self.enabled or not self.receiver_active:
-            return True
-        muted = getattr(self.state, "muted", None)
-        if direct:
-            muted = getattr(self.state, "capture_muted", muted)
+            return False
+        muted = self.state.muted
+        return getattr(self.state, "capture_muted", muted) if direct else muted
+
+    def _permits_capture(self, muted: bool | None) -> bool:
         if muted is True:
             return False
         if muted is False:
