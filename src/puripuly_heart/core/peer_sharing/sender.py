@@ -11,6 +11,8 @@ from puripuly_heart.core.peer_sharing.contracts import SourceUnit
 from puripuly_heart.core.vad.gating import SpeechEnd, SpeechStart
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from puripuly_heart.core.audio.format import AudioCaptureSpan
     from puripuly_heart.core.audio.ownership import CaptureStreamInput
     from puripuly_heart.core.stt.backend import STTProviderTurnTerminal, STTRecognitionUnit
@@ -157,6 +159,34 @@ class SelfSourceCapture:
             and samples > 0
             and self._owned(ranges, samples, scope)
         )
+
+    def onset_context(
+        self,
+        context: np.ndarray,
+        ranges: tuple[AudioCaptureSpan, ...],
+        speech: tuple[AudioCaptureSpan, ...],
+        speech_samples: int,
+    ) -> tuple[np.ndarray, tuple[AudioCaptureSpan, ...]]:
+        scope = self._epoch_scope
+        if (
+            self._member != "gemini_transcribe"
+            or scope is None
+            or not self._owned(speech, speech_samples, scope)
+        ):
+            return context, ranges
+        # Keep only whole, authorized spans of optional lookback. Never infer a
+        # sample's capture time from the arrival of the frame or the VAD commit.
+        floor = max(self._started_at, scope.since)
+        total = skipped = first = 0
+        for index, span in enumerate(ranges):
+            if span.normalized_start_sample is None:
+                return context[:0], ()
+            total += span.normalized_sample_count
+            if span.source_start_monotonic_s < floor:
+                skipped, first = total, index + 1
+        if total != context.size:
+            return context[:0], ()
+        return (context[skipped:], ranges[first:]) if first else (context, ranges)
 
     def provider_audio(self, ranges: tuple[AudioCaptureSpan, ...], samples: int) -> None:
         scope = self._epoch_scope

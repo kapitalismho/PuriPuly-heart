@@ -213,6 +213,8 @@ async def test_native_gemini_units_survive_cutoff_only_on_ordinary_self(
 
 @pytest.mark.asyncio
 async def test_enabling_does_not_promote_existing_session_or_pre_cutoff_preroll():
+    from puripuly_heart.core.audio.format import float32_to_pcm16le_bytes
+
     lives = []
 
     async def factory(_, epoch):
@@ -240,18 +242,91 @@ async def test_enabling_does_not_promote_existing_session_or_pre_cutoff_preroll(
         )
         await sink.handle_stream_input(fresh)
         await wait_until(lambda: len(lives) == 2 and lives[1].sent)
-        lives[1].push(_gemini_message(final="mixed prefix"))
+        lives[1].push(_gemini_message(final="fresh onset"))
         await wait_until(lambda: len(local.messages) == 2)
-        assert not sender.ready and not sent
+        assert sender.ready and [unit.text for _, unit in sent] == ["fresh onset"]
+        assert b"".join(i["audio"]["data"] for i in lives[1].sent if "audio" in i) == (
+            float32_to_pcm16le_bytes(fresh.chunk)
+        )
         capture.bind_source_sender(None)
         lives[1].push(_gemini_message(final="after detach"))
         await wait_until(lambda: len(local.messages) == 3)
         assert [m.text for m in local.messages] == [
             "before sharing",
-            "mixed prefix",
+            "fresh onset",
             "after detach",
         ]
-        assert not sent
+        assert [unit.text for _, unit in sent] == ["fresh onset"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sharing", ["on", "off", "cut_during_debounce", "unmapped_context"])
+async def test_idle_recovery_keeps_first_stream_frame_and_vad_commit_on_one_writer(
+    sharing, monkeypatch
+):
+    from puripuly_heart.core.audio.format import float32_to_pcm16le_bytes
+    from puripuly_heart.core.vad.gating import SpeechChunk
+
+    lives = []
+
+    async def factory(_, epoch):
+        session, live = await _gemini_session(epoch=epoch)
+        lives.append(live)
+        return session
+
+    def frame(first):
+        item = _audio(first, at=1000 + first / 16000)
+        item.chunk.fill(first / 128)
+        return item
+
+    def pcm(live):
+        return b"".join(item["audio"]["data"] for item in live.sent if "audio" in item)
+
+    clock = asyncio.get_running_loop()
+    real_time = clock.time
+    offset = 0
+    monkeypatch.setattr(clock, "time", lambda: real_time() + offset)
+    async with _pipeline("gemini_transcribe", factory, sharing=False) as setup:
+        engine, sink, local, sender, sent, _, capture = setup
+        sender.clock = lambda: 1000 + 32 / 16000
+        engine.monotonic_clock = clock.time
+        uid = await _onset(sink, 0)
+        await sink.handle_vad_event(SpeechEnd(uid))
+        await wait_until(lambda: lives and any(i.get("audio_stream_end") for i in lives[0].sent))
+        offset += 61
+        await wait_until(lambda: lives[0].closed)
+        old = frame(16)
+        if sharing != "off":
+            sender.set_scope("room")
+            capture.bind_source_sender(sender)
+        clean_context, first, second = (frame(n) for n in (32, 48, 64))
+        context = np.concatenate((old.chunk, clean_context.chunk))
+        ranges = old.capture + clean_context.capture
+        if sharing == "unmapped_context":
+            ranges = ()
+        await sink.handle_stream_input(replace(first, pre_roll=context, pre_roll_capture=ranges))
+        first_pcm = float32_to_pcm16le_bytes(first.chunk)
+        await wait_until(lambda: len(lives) == 2 and pcm(lives[1]).endswith(first_pcm))
+        if sharing == "cut_during_debounce":
+            sender.set_scope("new room")
+        await sink.handle_stream_input(second)
+        uid = uuid4()
+        await sink.handle_vad_event(SpeechStart(uid, context, first.chunk, ranges, first.capture))
+        await sink.handle_vad_event(SpeechChunk(uid, second.chunk, second.capture))
+        await sink.handle_vad_event(SpeechEnd(uid))
+        await wait_until(lambda: any(i.get("audio_stream_end") for i in lives[-1].sent))
+        assert len(lives) == 2
+        prefix = context if sharing == "off" else clean_context.chunk
+        if sharing == "unmapped_context":
+            prefix = context[:0]
+        expected = np.concatenate((prefix, first.chunk, second.chunk))
+        assert pcm(lives[1]) == float32_to_pcm16le_bytes(expected)
+        lives[1].push(_gemini_message(final="entire onset"))
+        await wait_until(lambda: len(local.messages) == 1)
+        assert [msg.text for msg in local.messages] == ["entire onset"]
+        assert [(key, unit.text) for key, unit in sent] == (
+            [("room", "entire onset")] if sharing in ("on", "unmapped_context") else []
+        )
 
 
 @pytest.mark.asyncio

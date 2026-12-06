@@ -540,12 +540,15 @@ class ScopedRecognitionEngine:
                 return
             if self.channel == "self" and self._session is not None:
                 self._observe_existing_session(owned.self_source, owned.settings)
-                if owned.at_self_turn_boundary and owned.event.boundary_reason is None:
-                    if owned.event.speech_observed and not self._pending_self_onset:
-                        self._handoff_self_writer(
-                            owned.self_source, owned.event.capture, owned.event.chunk.size
-                        )
-                    self._pending_self_onset = owned.event.speech_observed
+                if (
+                    owned.at_self_turn_boundary
+                    and owned.event.boundary_reason is None
+                    and owned.event.speech_observed
+                    and not self._pending_self_onset
+                ):
+                    self._handoff_self_writer(
+                        owned.self_source, owned.event.capture, owned.event.chunk.size
+                    )
             if owned.event.boundary_reason not in (None, "source_eof"):
                 await self.abort(reason=owned.event.boundary_reason)
                 return
@@ -682,6 +685,10 @@ class ScopedRecognitionEngine:
                 or any(span.capture_epoch != stream.capture_epoch for span in owned.event.capture)
             ):
                 return
+            if self.channel == "self" and owned.at_self_turn_boundary:
+                # The first recovery frame can open the writer above. Keep it through
+                # VAD debounce even when the scope changes before the local SpeechStart.
+                self._pending_self_onset = owned.event.speech_observed
             if (
                 resume_pre_roll
                 and owned.event.pre_roll is not None
@@ -691,13 +698,18 @@ class ScopedRecognitionEngine:
                     for span in owned.event.pre_roll_capture
                 )
             ):
+                context, ranges = owned.event.pre_roll, owned.event.pre_roll_capture
+                if owned.self_source is not None:
+                    context, ranges = owned.self_source.onset_context(
+                        context, ranges, capture, owned.event.chunk.size
+                    )
                 if not await self._send_stream_payload(
                     owned,
                     session,
                     stream,
                     watchdogs,
-                    owned.event.pre_roll,
-                    owned.event.pre_roll_capture,
+                    context,
+                    ranges,
                 ):
                     recovery = self._stream_recovery
                     return recovery is not None and recovery.pending
@@ -1383,11 +1395,16 @@ class ScopedRecognitionEngine:
                 self._estimated_speech_scope = speech_scope
                 self._estimated_last_speech_at = startup_last_speech_at
         if event.pre_roll.size:
+            context, ranges = event.pre_roll, event.pre_roll_capture
+            if owned.self_source is not None:
+                context, ranges = owned.self_source.onset_context(
+                    context, ranges, event.chunk_capture, event.chunk.size
+                )
             await self._send_payload(
                 turn,
                 session,
-                event.pre_roll,
-                event.pre_roll_capture,
+                context,
+                ranges,
                 context_only=True,
             )
         if self._has_write_authority(session, turn) and event.chunk.size:
