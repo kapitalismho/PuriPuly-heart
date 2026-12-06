@@ -430,7 +430,7 @@ TASK_CREATION_REVIEWS = (
             "ScopedRecognitionEngine._ensure_session": 2,
             "ScopedRecognitionEngine._prepare_qwen_turn_audio": 1,
             "ScopedRecognitionEngine._run_write": 1,
-            "ScopedRecognitionEngine._retire_current_session": 1,
+            "ScopedRecognitionEngine._schedule_session_cleanup": 1,
             "ScopedRecognitionEngine._schedule_lifetime_check": 1,
             "ScopedRecognitionEngine._bounded_cleanup_call": 1,
             "ScopedRecognitionEngine._schedule_late_factory_reclaim": 1,
