@@ -1302,18 +1302,18 @@ class _SonioxSession(STTBackendSession):
         self,
         tokens: list[_FinalToken],
     ) -> tuple[FinalLanguageRun, ...]:
-        if not self.enable_language_identification:
+        if not self.enable_language_identification or not tokens:
             return ()
         runs: list[FinalLanguageRun] = []
+        parts: list[str] = []
+        language = tokens[0].language
         for token in tokens:
-            if runs and runs[-1].language == token.language:
-                previous = runs[-1]
-                runs[-1] = FinalLanguageRun(
-                    text=previous.text + token.text,
-                    language=previous.language,
-                )
-            else:
-                runs.append(FinalLanguageRun(text=token.text, language=token.language))
+            if token.language != language:
+                runs.append(FinalLanguageRun("".join(parts), language))
+                parts.clear()
+                language = token.language
+            parts.append(token.text)
+        runs.append(FinalLanguageRun("".join(parts), language))
         return tuple(runs)
 
     def _speaker_runs_for_tokens(
@@ -1608,7 +1608,7 @@ class _SonioxSession(STTBackendSession):
             STTBackendTranscriptEvent(
                 text=text,
                 is_final=True,
-                final_language_runs=self._final_language_runs(),
+                final_language_runs=self._language_runs_for_tokens(self._final_tokens),
                 final_speaker_runs=self._final_speaker_runs(),
             )
         )
@@ -1640,21 +1640,6 @@ class _SonioxSession(STTBackendSession):
                 )
             offset = token_end
         return normalized
-
-    def _final_language_runs(self) -> tuple[FinalLanguageRun, ...]:
-        if not self.enable_language_identification:
-            return ()
-        runs: list[FinalLanguageRun] = []
-        for token in self._final_tokens:
-            if runs and runs[-1].language == token.language:
-                previous = runs[-1]
-                runs[-1] = FinalLanguageRun(
-                    text=previous.text + token.text,
-                    language=previous.language,
-                )
-            else:
-                runs.append(FinalLanguageRun(text=token.text, language=token.language))
-        return tuple(runs)
 
     def _final_speaker_runs(self) -> tuple[FinalSpeakerRun, ...]:
         return self._speaker_runs_for_tokens(self._final_tokens)

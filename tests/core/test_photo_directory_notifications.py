@@ -58,15 +58,36 @@ async def test_notification_overflow_exposes_resynchronization_and_discards_grow
     await source.close()
 
 
+@pytest.mark.parametrize("rescan", [False, True])
+async def test_close_discards_final_producer_batch(tmp_path, monkeypatch, rescan):
+    source = WindowsDirectoryNotifications()
+    source._active = True
+    paths = frozenset({tmp_path / "retired.png"})
+
+    def publish_before_join_returns(watches):
+        source._publish(DirectoryChanges(paths, paths, rescan=rescan))
+
+    monkeypatch.setattr(source, "_join", publish_before_join_returns)
+    await source.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        await source.wait_changes()
+
+
 async def test_buffer_failure_is_propagated_without_repeated_recovery(tmp_path):
     source = WindowsDirectoryNotifications()
     source._active = True
+    source._loop = asyncio.get_running_loop()
+    waiter = asyncio.create_task(source.wait_changes())
+    await asyncio.sleep(0)
+    assert not waiter.done()
     error = OSError("notification read failed")
     source._publish(failure=error)
     with pytest.raises(OSError, match="notification read failed") as raised:
-        await source.wait_changes()
+        await asyncio.wait_for(waiter, 2)
     assert raised.value is error
     await source.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        await source.wait_changes()
 
 
 def test_native_record_parser_filters_unrelated_ancestor_contents(tmp_path):

@@ -418,8 +418,8 @@ class VadGating:
         if pre_roll is None:
             pre_roll = np.empty((0,), dtype=np.float32)
         pre_roll_capture = self._pending_start_pre_roll_capture
-        buffered_chunks = list(self._pending_start_chunks)
-        buffered_capture = list(self._pending_start_capture)
+        buffered_chunks = self._pending_start_chunks
+        buffered_capture = self._pending_start_capture
         self._speech_sample_count = sum(int(buffered.size) for buffered in buffered_chunks)
 
         self._reset_pending_start()
@@ -436,10 +436,10 @@ class VadGating:
         events.extend(
             SpeechChunk(
                 utterance_id,
-                chunk=buffered.copy(),
+                chunk=buffered_chunks[index],
                 chunk_capture=buffered_capture[index],
             )
-            for index, buffered in enumerate(buffered_chunks[1:], start=1)
+            for index in range(1, len(buffered_chunks))
         )
         return events
 

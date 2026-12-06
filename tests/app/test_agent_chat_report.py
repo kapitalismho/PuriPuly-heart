@@ -174,6 +174,87 @@ async def test_inline_consent_sends_complete_archive_and_static_receipt(tmp_path
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("missing_key", (False, True), ids=["raises", "missing_key"])
+async def test_unavailable_confirmation_still_delivers_matching_ticket(missing_key):
+    def localize(key):
+        if key == "agent_chat.report.sent" and not missing_key:
+            raise LookupError(key)
+        return key
+
+    transport = ReportResponses(
+        {"status": "completed", "output": [proposal()]}, answer("Offer"), answer("Received.")
+    )
+    owner = owner_for(transport, localize=localize)
+    try:
+        offer = await make_offer(owner)
+        before = len(transport.classifications), len(transport.requests)
+        result = await owner.send_report(offer.id)
+        (request,) = transport.uploads
+        ticket = request["ticket"]
+        assert result == {"status": "sent", "ticket": ticket}
+        assert await owner.send_report(offer.id) == result
+        assert len(transport.uploads) == 1
+        assert before == (len(transport.classifications), len(transport.requests))
+        (sent,) = owner.snapshot.report_offers
+        assert (sent.status, sent.ticket) == ("sent", ticket)
+        (confirmation,) = [
+            row.text
+            for row in owner.snapshot.messages
+            if row.role == "assistant" and ticket in row.text
+        ]
+        assert "agent_chat.report.sent" not in confirmation
+        assert (await owner.send("What happened?")).status == "completed"
+        notice = {"role": "user", "content": f"[app notice] support_report sent ticket={ticket}"}
+        assert transport.requests[-1]["input"].count(notice) == 1
+    finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_task", (False, True), ids=["observer_only", "owner_task"])
+async def test_cancelled_observer_does_not_hide_or_revoke_accepted_receipt(cancel_task):
+    transport = ReportResponses({"status": "completed", "output": [proposal()]}, answer("Offer"))
+    owner = owner_for(
+        transport,
+        localize=lambda key: "Received: {ticket}" if key == "agent_chat.report.sent" else key,
+    )
+    deliveries = []
+
+    def observe(snapshot):
+        (offer,) = snapshot.report_offers
+        if offer.status == "sent":
+            deliveries.append((snapshot.messages, owner.report_archive))
+            if len(deliveries) == 1:
+                if cancel_task:
+                    asyncio.current_task().cancel()
+                raise asyncio.CancelledError
+
+    try:
+        offer = await make_offer(owner)
+        owner.observe(observe)
+        owner.observe(lambda snapshot: observe(snapshot))
+        if cancel_task:
+            with pytest.raises(asyncio.CancelledError):
+                await owner.send_report(offer.id)
+        else:
+            assert (await owner.send_report(offer.id))["status"] == "sent"
+        (request,) = transport.uploads
+        ticket = request["ticket"]
+        assert await owner.send_report(offer.id) == {"status": "sent", "ticket": ticket}
+        assert len(transport.uploads) == 1
+        assert len(deliveries) == 2
+        for messages, archive in deliveries:
+            assert [
+                row.text for row in messages if row.role == "assistant" and ticket in row.text
+            ] == [f"Received: {ticket}"]
+            assert [
+                item["content"] for item in archive if item.get("type") == "support_report"
+            ] == [f"[app notice] support_report sent ticket={ticket}"]
+    finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failed", (False, True))
 @pytest.mark.parametrize("reset", (False, True))
 async def test_next_user_request_distinguishes_sending_and_completed_support_receipts(
@@ -405,13 +486,18 @@ async def test_declined_report_reaches_next_message_without_resuming_or_display(
 
 
 @pytest.mark.asyncio
-async def test_failed_uncertain_delivery_retries_exact_bytes_after_new_input_and_reset():
+@pytest.mark.parametrize("cancel_upload", (False, True), ids=["service_error", "cancelled"])
+async def test_failed_uncertain_delivery_retries_exact_bytes_after_new_input_and_reset(
+    cancel_upload,
+):
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def upload(request):
         if len(transport.uploads) == 1:
             entered.set()
             await release.wait()
+            if cancel_upload:
+                raise asyncio.CancelledError
             raise AgentServiceError("service_allowance_exhausted")
         return {"ticket": request["ticket"]}
 
@@ -439,7 +525,12 @@ async def test_failed_uncertain_delivery_retries_exact_bytes_after_new_input_and
         assert not transport.closed
         release.set()
         task = owner._report_tasks[offer.id]
-        assert (await task)["status"] == "failed"
+        if cancel_upload:
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert owner.snapshot.report_offers[0].status == "failed"
+        else:
+            assert (await task)["status"] == "failed"
         assert not owner._allowance_exhausted
         before = (len(transport.classifications), len(transport.requests))
         await asyncio.sleep(0)
@@ -453,6 +544,64 @@ async def test_failed_uncertain_delivery_retries_exact_bytes_after_new_input_and
     finally:
         release.set()
         await owner.close()
+
+
+@pytest.mark.asyncio
+async def test_matching_receipt_retires_only_its_report_before_notifying_observers():
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def upload(request):
+        if len(transport.uploads) == 1:
+            entered.set()
+            await release.wait()
+            return {"ticket": transport.uploads[1]["ticket"]}
+        return {"ticket": request["ticket"]}
+
+    transport = ReportResponses(
+        {"status": "completed", "output": [proposal()]},
+        answer("First offer"),
+        {"status": "completed", "output": [{**proposal(), "call_id": "second"}]},
+        answer("Second offer"),
+        upload=upload,
+    )
+    owner = owner_for(transport)
+    first = await make_offer(owner)
+    sending = asyncio.create_task(owner.send_report(first.id))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        await owner.send("A different unresolved issue")
+        second = owner.snapshot.report_offers[-1]
+        observed = []
+
+        def reset_on_receipt(snapshot):
+            if not observed and snapshot.report_offers[-1].status == "sent":
+                observed.append(
+                    (
+                        owner._reports[first.id].diagnostics is not None,
+                        owner._reports[second.id].diagnostics is None,
+                    )
+                )
+                owner.new_conversation()
+
+        owner.observe(reset_on_receipt)
+        receipt = await owner.send_report(second.id)
+        assert receipt["status"] == "sent"
+        assert any(
+            row.archived and row.role == "assistant" and receipt["ticket"] in row.text
+            for row in owner.snapshot.messages
+        )
+        assert observed == [(True, True)]
+        release.set()
+        failed = await sending
+        assert failed["status"] == "failed"
+        assert owner._reports[first.id].diagnostics is not None
+        assert await owner.send_report(first.id) == {"status": "sent", "ticket": failed["ticket"]}
+        assert transport.uploads[2] == transport.uploads[0]
+        assert owner._reports[first.id].diagnostics is None
+    finally:
+        release.set()
+        await owner.close()
+        await sending
 
 
 @pytest.mark.asyncio
@@ -506,11 +655,15 @@ async def test_close_freezes_new_clicks_and_settles_owned_thread_and_upload():
     )
     owner = owner_for(transport, read_log)
     offer = await make_offer(owner)
+    clicked_archive = owner.report_archive
     sending = asyncio.create_task(owner.send_report(offer.id))
     closing = None
     try:
         await entered.wait()
         owner.freeze_ingress()
+        detached = owner.report_archive
+        detached[0]["content"] = "external edit"
+        owner.archive_support_report("Notice after click")
         assert (await owner.send_report(offer.id))["status"] == "rejected"
         closing = asyncio.create_task(owner.close())
         await asyncio.sleep(0)
@@ -520,6 +673,8 @@ async def test_close_freezes_new_clicks_and_settles_owned_thread_and_upload():
         assert not closing.done()
         finish.set()
         assert (await sending)["status"] == "sent"
+        payload = contents(transport.uploads[0]["bundle"])
+        assert json.loads(payload["puri_chat.json"]) == list(clicked_archive)
         await closing
         assert transport.closed and owner.snapshot.phase == "closed"
         assert owner.snapshot.report_offers[0].status == "sent"

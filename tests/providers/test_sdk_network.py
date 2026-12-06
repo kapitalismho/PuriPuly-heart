@@ -122,7 +122,9 @@ async def test_deepgram_sdk_verified_proxy_message_flow(certificates, monkeypatc
                     punctuate=True,
                     vad_events=False,
                     endpointing=False,
-                    keyterm=["first", "second"],
+                    keyterm=("a +%", "달", "a +%", None, ""),
+                    optional=None,
+                    extra=["x", 2],
                 ) as connection:
                     await connection.send_media(b"\0\0")
                     result = (await connection.recv()).channel.alternatives[0].transcript
@@ -133,11 +135,12 @@ async def test_deepgram_sdk_verified_proxy_message_flow(certificates, monkeypatc
 
             assert await asyncio.wait_for(operation(), 10) == "recognized"
     path, headers, audio = requests[0]
-    query = parse_qs(urlsplit(path).query)
-    assert query["keyterm"] == ["first", "second"]
-    assert query["interim_results"] == ["false"]
-    assert query["endpointing"] == ["false"]
-    assert query["sample_rate"] == ["16000"]
+    assert path == (
+        "/v1/listen?model=nova-3&language=en&encoding=linear16&sample_rate=16000&channels=1"
+        "&interim_results=false&punctuate=true&vad_events=false&endpointing=false"
+        "&keyterm=a+%2B%25&keyterm=%EB%8B%AC&keyterm=a+%2B%25&keyterm=&keyterm="
+        "&extra=%5B%27x%27%2C+2%5D"
+    )
     assert headers["Authorization"] == "Token test-key"
     assert headers["x-deepgram-session-id"]
     assert audio == b"\0\0"

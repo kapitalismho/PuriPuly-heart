@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from puripuly_heart.cli import commands
 from puripuly_heart.cli import main as cli
 
 
@@ -37,7 +38,7 @@ def stop_host(monkeypatch, tmp_path, host_process):
         "operation_id": "stop-operation",
     }
     calls = []
-    monkeypatch.setattr(cli, "_instance", lambda _path: record)
+    monkeypatch.setattr(commands, "_instance", lambda _path: record)
 
     async def request(_record, method, arguments=None, *, timeout):
         assert _record is record
@@ -50,7 +51,7 @@ def stop_host(monkeypatch, tmp_path, host_process):
         assert arguments["values"] == {}
         return receipt
 
-    monkeypatch.setattr(cli, "request", request)
+    monkeypatch.setattr(commands, "request", request)
     return SimpleNamespace(
         argv=["--config", str(tmp_path / "settings.json"), "app", "stop"],
         record=record,

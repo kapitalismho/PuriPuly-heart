@@ -33,6 +33,12 @@ class RoutedResponses(Responses):
         return self.routing
 
 
+class RetainingResponses(RoutedResponses):
+    async def respond(self, **request):
+        self.requests.append(request)
+        yield {"type": "completed", "response": answer()}
+
+
 def owner_for(transport, records=None, **kwargs):
     return AgentChatOwner(
         records or Records(),
@@ -173,6 +179,68 @@ async def test_effective_effort_history_survives_social_and_tool_continuations()
             "Inspect output.",
             "Inspect settings.",
         ]
+    finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["work", "unclear"])
+async def test_retained_responder_inputs_cannot_change_later_conversation(route):
+    transport = RetainingResponses(decision("work", "medium"))
+    owner = owner_for(transport)
+    await owner.start()
+    try:
+        await owner.send("Check caption output.")
+        transport.routing = decision("social")
+        await owner.send("Thanks!")
+        social = transport.requests[-1]["input"]
+        social[0]["content"] = "Not the original question."
+        social.clear()
+
+        transport.routing = decision(route)
+        await owner.send("Check the settings.")
+        work = transport.requests[-1]["input"]
+        old_reply = next(item for item in work if item.get("type") == "message")
+        old_reply["content"][0]["text"] = "Not the original answer."
+        work[0]["reasoning"]["effort"] = "low"
+        work.clear()
+
+        assert (await owner.send("Double-check.")).status == "completed"
+        current = transport.requests[-1]["input"]
+        assert current[0]["reasoning"]["effort"] == "medium"
+        first_question = {"role": "user", "content": "Check caption output."}
+        assert first_question in current
+        first_reply = next(item for item in current if item.get("type") == "message")
+        assert first_reply == answer()["output"][0]
+        transport.routing = decision("social")
+        await owner.send("Thanks again.")
+        assert transport.requests[-1]["input"][0] == first_question
+    finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
+async def test_social_request_detaches_shared_text_without_breaking_its_alias():
+    class AnnotatedText(str):
+        pass
+
+    transport = RetainingResponses(decision("social"))
+    owner = owner_for(transport)
+    question = AnnotatedText("Thanks!")
+    question.notes = []
+    await owner.start()
+    try:
+        await owner.send(question)
+        await owner.send(question)
+        first, second = (request["input"] for request in transport.requests)
+        old_text = first[0]["content"]
+        text = second[0]["content"]
+        assert text is second[-1]["content"]
+        text.notes.append("local to the request")
+        owner.new_conversation()
+        assert not old_text.notes and not question.notes
+        assert not owner.snapshot.messages[0].text.notes
+        assert second[-1]["content"].notes == ["local to the request"]
     finally:
         await owner.close()
 

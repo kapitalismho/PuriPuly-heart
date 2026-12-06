@@ -135,6 +135,7 @@ from puripuly_heart.config.translation_values import (
     TranslationConnection,
     TranslationModel,
     default_translation_connection,
+    provider_llm_for_translation,
     supported_translation_connections,
 )
 from puripuly_heart.core.diagnostics import exception_diagnostics
@@ -275,7 +276,6 @@ _DESKTOP_OVERLAY_REOPEN_FAILURE_REASONS = frozenset(
         "window_visibility_unstable",
     }
 )
-_CUSTOM_VOCAB_DELIMITER_RE = re.compile(r"\s+")
 _STT_UI_PROVIDERS = (
     STTProviderName.DEEPGRAM,
     STTProviderName.LOCAL_CPU_AUTO,
@@ -3543,15 +3543,6 @@ class SettingsView(ft.Column):
             ]
         )
 
-    def _normalize_custom_vocabulary_submitted_terms(self, raw_terms: list[str]) -> list[str]:
-        terms: list[str] = []
-        for raw_term in raw_terms:
-            for part in _CUSTOM_VOCAB_DELIMITER_RE.split(str(raw_term)):
-                normalized = part.strip()
-                if normalized:
-                    terms.append(normalized)
-        return terms
-
     @property
     def managed_trial_usage_state(self) -> dict[str, object]:
         return {
@@ -5183,19 +5174,14 @@ class SettingsView(ft.Column):
             openrouter_source = OpenRouterCredentialSource.NONE
             openrouter_alias = None
         elif model == TranslationModel.GPT_6_LUNA:
-            if connection == TranslationConnection.OFFICIAL_BYOK:
-                llm_provider = LLMProviderName.OPENAI
-                openrouter_source = OpenRouterCredentialSource.NONE
-                openrouter_alias = None
-            elif connection == TranslationConnection.CHATGPT:
-                llm_provider = LLMProviderName.CHATGPT
-                openrouter_source = OpenRouterCredentialSource.NONE
-                openrouter_alias = None
-            else:
-                llm_provider = LLMProviderName.OPENROUTER
+            llm_provider = LLMProviderName(provider_llm_for_translation(model, connection))
+            if llm_provider == LLMProviderName.OPENROUTER:
                 openrouter_model = OpenRouterLLMModel.GPT_6_LUNA
                 openrouter_source = OpenRouterCredentialSource.BYOK
                 openrouter_alias = OpenRouterSelectionAlias.GPT_6_LUNA_BYOK
+            else:
+                openrouter_source = OpenRouterCredentialSource.NONE
+                openrouter_alias = None
         elif model == TranslationModel.GEMMA4_26B_31B:
             llm_provider = LLMProviderName.OPENROUTER
             openrouter_model = (
@@ -5214,11 +5200,7 @@ class SettingsView(ft.Column):
                 else OpenRouterSelectionAlias.GEMMA4_26B_31B_BYOK
             )
         elif model == TranslationModel.DEEPSEEK_V4_FLASH_41:
-            llm_provider = (
-                LLMProviderName.DEEPSEEK
-                if connection == TranslationConnection.OFFICIAL_BYOK
-                else LLMProviderName.OPENROUTER
-            )
+            llm_provider = LLMProviderName(provider_llm_for_translation(model, connection))
             if llm_provider == LLMProviderName.OPENROUTER:
                 openrouter_model = OpenRouterLLMModel.DEEPSEEK_V4_FLASH_41
                 openrouter_source = (
@@ -7335,15 +7317,8 @@ class SettingsView(ft.Column):
             )
         )
 
-    def _on_custom_vocabulary_add_terms(self, raw_terms: list[str]) -> None:
+    def _on_custom_vocabulary_add_terms(self, submitted_terms: list[str]) -> None:
         if self._prompt_snapshot is None:
-            return
-
-        raw_values = [str(term) for term in raw_terms]
-        if any(value != "" for value in raw_values):
-            self._custom_vocab_tag_editor.clear_input()
-        submitted_terms = self._normalize_custom_vocabulary_submitted_terms(raw_values)
-        if not submitted_terms:
             return
 
         current_terms = list(self._prompt_snapshot.custom_vocabulary_terms)

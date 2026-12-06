@@ -5,6 +5,7 @@ import json
 import math
 import re
 from dataclasses import asdict, dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit
@@ -253,14 +254,13 @@ def render_translation_request(
             )
         secret_values[secret.id] = value
 
-    def replace(value: str) -> str:
-        def replacement(match: re.Match[str]) -> str:
-            token = match.group(1)
-            if token.startswith("secret:"):
-                return secret_values[token.removeprefix("secret:")]
-            return values[token]
+    def replacement(match: re.Match[str]) -> str:
+        token = match.group(1)
+        if token.startswith("secret:"):
+            return secret_values[token.removeprefix("secret:")]
+        return values[token]
 
-        return _PLACEHOLDER_PATTERN.sub(replacement, value)
+    replace = partial(_PLACEHOLDER_PATTERN.sub, replacement)
 
     rendered_headers = {key: replace(value) for key, value in extension.headers.items()}
     rendered_query = {key: replace(value) for key, value in extension.request.query.items()}

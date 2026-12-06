@@ -183,7 +183,7 @@ class QwenAudioStreamingSTTBackend(STTBackend):
             await session.close()
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _QwenTaskCapture:
     input_start: int
     input_end: int
@@ -534,16 +534,13 @@ class _QwenAudioSession(STTBackendSession):
             and previous.capture.source_end_monotonic_s == capture.source_start_monotonic_s
             and capture.discontinuity_before is None
         ):
-            task.captures[-1] = replace(
-                previous,
-                input_end=end,
-                capture=replace(
-                    previous.capture,
-                    source_end_sample=capture.source_end_sample,
-                    normalized_end_sample=capture.normalized_end_sample,
-                    source_end_monotonic_s=capture.source_end_monotonic_s,
-                ),
+            previous.capture = replace(
+                previous.capture,
+                source_end_sample=capture.source_end_sample,
+                normalized_end_sample=capture.normalized_end_sample,
+                source_end_monotonic_s=capture.source_end_monotonic_s,
             )
+            previous.input_end = end
         else:
             task.captures.append(_QwenTaskCapture(task.samples, end, capture, context))
             task.metadata_bytes += 192

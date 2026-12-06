@@ -39,6 +39,10 @@ class PhotoCapture:
     observed_monotonic: float
 
 
+class _CaptureSignal(asyncio.Event):
+    failure: Exception | None = None
+
+
 class PhotoCaptureWatcher:
     def __init__(
         self,
@@ -51,11 +55,10 @@ class PhotoCaptureWatcher:
         self.log_directory = log_directory or default_vrchat_log_directory()
         self._source = notification_source or WindowsDirectoryNotifications()
         self._lock = asyncio.Lock()
-        self._available = asyncio.Event()
+        self._available = _CaptureSignal()
         self._task: asyncio.Task[None] | None = None
         self._scope = LifecycleScope("PhotoCaptureWatcher")
         self._started = False
-        self._failure: BaseException | None = None
         self._capture: PhotoCapture | None = None
         self._seen: dict[Path, tuple[int, int]] = {}
         self._baseline_seen: dict[Path, tuple[int, int]] = {}
@@ -75,16 +78,7 @@ class PhotoCaptureWatcher:
                 return
             self.photo_directory = (self.photo_directory or default_photo_directory()).resolve()
             self.log_directory = self.log_directory.resolve()
-            self._failure = None
-            self._capture = None
             self._available.clear()
-            self._seen.clear()
-            self._baseline_seen.clear()
-            self._logs.clear()
-            self._baseline_logs.clear()
-            self._log_path = None
-            self._log_id = None
-            self._pending_paths.clear()
             self._start_unix_ns = time.time_ns()
             try:
                 await self._source.start((self.photo_directory, self.log_directory))
@@ -94,35 +88,50 @@ class PhotoCaptureWatcher:
                     self._scope = LifecycleScope("PhotoCaptureWatcher")
                 self._task = self._scope.create_task(self._run(), name="capture")
             except BaseException:
-                await self._source.close()
+                await self._close()
                 raise
 
     async def wait_capture(self) -> PhotoCapture:
         if not self._started:
             raise RuntimeError("Photo capture watcher is not started")
+        available = self._available
         while True:
-            self._available.clear()
-            if self._failure is not None:
-                raise self._failure
+            available.clear()
+            if available.failure is not None:
+                raise available.failure
             if self._capture is not None:
                 capture, self._capture = self._capture, None
                 return capture
             if not self._started:
                 raise RuntimeError("Photo capture watcher is closed")
-            await self._available.wait()
+            await available.wait()
 
     async def close(self) -> None:
         async with self._lock:
-            self._started = False
-            self._task = None
+            await self._close()
+
+    async def _close(self) -> None:
+        self._started = False
+        self._task = None
+        try:
+            await self._scope.close()
+        finally:
             try:
-                await self._scope.close()
+                await self._source.close()
             finally:
-                try:
-                    await self._source.close()
-                finally:
-                    self._capture = None
-                    self._available.set()
+                self._capture = None
+                self._seen.clear()
+                self._baseline_seen.clear()
+                self._logs.clear()
+                self._baseline_logs.clear()
+                self._log_path = None
+                self._log_id = None
+                self._pending_line = ""
+                self._decoder.reset()
+                self._pending_paths.clear()
+                self._available.set()
+                if self._available.failure is not None:
+                    self._available = _CaptureSignal()
 
     def _files(self, root: Path) -> dict[Path, os.stat_result]:
         found: dict[Path, os.stat_result] = {}
@@ -328,5 +337,5 @@ class PhotoCaptureWatcher:
         except asyncio.CancelledError:
             raise
         except Exception as error:
-            self._failure = error
+            self._available.failure = error
             self._available.set()

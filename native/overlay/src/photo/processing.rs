@@ -254,29 +254,19 @@ fn resize_tile(source: &RgbImage, rect: PixelRect, input: &mut [u8]) {
 }
 
 fn merge_tile_mask(
-    core: &mut GrayImage,
+    foreground: &mut GrayImage,
     roi: PixelRect,
     tile: PixelRect,
-    bbox: Rect,
     values: &[f32],
 ) {
     let xs: Vec<_> = (0..tile.width)
         .map(|x| linear_coordinate(x, MODEL_SIZE as u32, tile.width))
         .collect();
     for y in 0..tile.height {
-        let local_y = tile.y - roi.y + y;
-        let photo_y = local_y as f32 + roi.y as f32 + 0.5;
-        if photo_y < bbox.top || photo_y >= bbox.bottom {
-            continue;
-        }
+        let start = ((tile.y - roi.y + y) * roi.width + (tile.x - roi.x)) as usize;
+        let row = &mut foreground.as_mut()[start..start + tile.width as usize];
         let (y0, y1, fy) = linear_coordinate(y, MODEL_SIZE as u32, tile.height);
-        for (x, &(x0, x1, fx)) in xs.iter().enumerate() {
-            let local_x = tile.x - roi.x + x as u32;
-            let photo_x = local_x as f32 + roi.x as f32 + 0.5;
-            if photo_x < bbox.left || photo_x >= bbox.right {
-                continue;
-            }
-            let pixel = &mut core.as_mut()[(local_y * roi.width + local_x) as usize];
+        for (pixel, &(x0, x1, fx)) in row.iter_mut().zip(&xs) {
             if *pixel != 0 {
                 continue;
             }
@@ -366,12 +356,6 @@ impl MaskProcessor {
         let (bbox, roi, glyph_size) = geometry(photo, bbox, source_line_count)?;
         let horizontal = roi.width >= roi.height;
         let mut foreground = GrayImage::new(roi.width, roi.height);
-        let whole = Rect {
-            left: roi.x as f32,
-            top: roi.y as f32,
-            right: (roi.x + roi.width) as f32,
-            bottom: (roi.y + roi.height) as f32,
-        };
         for (start, end) in tiles(roi.width.max(roi.height), roi.width.min(roi.height)) {
             let tile = if horizontal {
                 PixelRect {
@@ -408,17 +392,11 @@ impl MaskProcessor {
             {
                 return Err("mask_invalid_probability".into());
             }
-            merge_tile_mask(&mut foreground, roi, tile, whole, values);
+            merge_tile_mask(&mut foreground, roi, tile, values);
         }
-        let core = GrayImage::from_fn(roi.width, roi.height, |x, y| {
-            Luma([if inside(roi, bbox, x, y) {
-                foreground.get_pixel(x, y)[0]
-            } else {
-                0
-            }])
-        });
+        let core = clipped_core(&foreground, roi, bbox);
         let vertical = bbox.height() > 1.6 * bbox.width();
-        let recovered = recover_owned_lines(&foreground, &core, roi, bbox, glyph_size, vertical);
+        let recovered = recover_owned_lines(&foreground, &core, glyph_size, vertical);
         let mask = dilate(
             &recovered,
             erase_radius(glyph_size, photo.reference_scale),
@@ -446,10 +424,16 @@ impl MaskProcessor {
 
 const RECOVERY_REACH: f32 = 0.8;
 
-fn inside(roi: PixelRect, bbox: Rect, x: u32, y: u32) -> bool {
-    let px = x as f32 + roi.x as f32 + 0.5;
-    let py = y as f32 + roi.y as f32 + 0.5;
-    px >= bbox.left && px < bbox.right && py >= bbox.top && py < bbox.bottom
+fn clipped_core(foreground: &GrayImage, roi: PixelRect, bbox: Rect) -> GrayImage {
+    GrayImage::from_fn(roi.width, roi.height, |x, y| {
+        let px = x as f32 + roi.x as f32 + 0.5;
+        let py = y as f32 + roi.y as f32 + 0.5;
+        if px >= bbox.left && px < bbox.right && py >= bbox.top && py < bbox.bottom {
+            *foreground.get_pixel(x, y)
+        } else {
+            Luma([0])
+        }
+    })
 }
 
 struct Part {
@@ -461,8 +445,6 @@ struct Part {
 fn recover_owned_lines(
     foreground: &GrayImage,
     core: &GrayImage,
-    roi: PixelRect,
-    bbox: Rect,
     glyph: f32,
     vertical: bool,
 ) -> GrayImage {
@@ -491,7 +473,7 @@ fn recover_owned_lines(
             part.bounds[2] = part.bounds[2].max(i64::from(x) + 1);
             part.bounds[3] = part.bounds[3].max(i64::from(y) + 1);
             part.total += 1;
-            part.inside += u32::from(inside(roi, bbox, x, y));
+            part.inside += u32::from(core.as_raw()[index as usize] != 0);
             for dy in -1i64..=1 {
                 for dx in -1i64..=1 {
                     let (nx, ny) = (i64::from(x) + dx, i64::from(y) + dy);

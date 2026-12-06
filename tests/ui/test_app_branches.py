@@ -2045,7 +2045,11 @@ def _make_fake_main_gui_app(seen: dict[str, object]) -> type:
         async def start(self) -> None:
             seen["started"] = True
 
-    class FakeApp:
+        async def check_for_update(self):
+            assert seen["started"]
+            return SimpleNamespace(version="9.9.9", download_url="https://example.com")
+
+    class FakeApp(TranslatorApp):
         def __init__(
             self,
             incoming_page,
@@ -2065,7 +2069,8 @@ def _make_fake_main_gui_app(seen: dict[str, object]) -> type:
                 vrchat_osc_presence,
             )
             backend = FakeController()
-            self.application = compose_test_ui_application_boundary(backend)
+            self._ui_application = compose_test_ui_application_boundary(backend)
+            self._ui_application.check_for_update = backend.check_for_update
 
         async def _on_page_lifecycle_end(self, _event=None) -> None:
             return None
@@ -2077,10 +2082,7 @@ def _make_fake_main_gui_app(seen: dict[str, object]) -> type:
             _ = (message, level)
 
         def schedule_after_launch_tasks(self) -> None:
-            async def run() -> None:
-                await app_module._check_and_notify_update(self.page)
-
-            seen["after_launch_task"] = asyncio.create_task(run())
+            seen["after_launch_task"] = asyncio.create_task(self._check_for_update_after_launch())
 
     return FakeApp
 
@@ -2093,11 +2095,7 @@ async def test_main_gui_schedules_update_check_after_start(
     seen: dict[str, object] = {}
     FakeApp = _make_fake_main_gui_app(seen)
 
-    async def fake_check_and_notify_update(incoming_page) -> None:
-        seen["check"] = incoming_page
-
     monkeypatch.setattr(app_module, "TranslatorApp", FakeApp)
-    monkeypatch.setattr(app_module, "_check_and_notify_update", fake_check_and_notify_update)
 
     await app_module.main_gui(
         page,
@@ -2107,7 +2105,7 @@ async def test_main_gui_schedules_update_check_after_start(
     await seen["after_launch_task"]
 
     assert seen["started"] is True
-    assert seen["check"] is page
+    assert page.opened[0].content.controls[1].value == t("update.available", version="9.9.9")
     assert seen["init"] == (page, Path("settings.json"), False)
 
 
@@ -2119,11 +2117,7 @@ async def test_main_gui_forwards_debug_ui_preview_flag(
     seen: dict[str, object] = {}
     FakeApp = _make_fake_main_gui_app(seen)
 
-    async def fake_check_and_notify_update(incoming_page) -> None:
-        seen["check"] = incoming_page
-
     monkeypatch.setattr(app_module, "TranslatorApp", FakeApp)
-    monkeypatch.setattr(app_module, "_check_and_notify_update", fake_check_and_notify_update)
 
     await app_module.main_gui(
         page,
@@ -2135,7 +2129,7 @@ async def test_main_gui_forwards_debug_ui_preview_flag(
 
     assert seen["started"] is True
     assert seen["init"] == (page, Path("settings.json"), True)
-    assert seen["check"] is page
+    assert page.opened[0].content.controls[1].value == t("update.available", version="9.9.9")
 
 
 def test_debug_preview_gpu_states_cycle_in_memory() -> None:
@@ -3394,6 +3388,37 @@ async def test_audio_test_modal_reopens_in_the_current_language() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("already_polling", [False, True])
+async def test_reopened_audio_test_only_polls_from_the_current_opening(already_polling) -> None:
+    device_name = "First input"
+
+    def snapshot():
+        assert device_name is not None, "A retired dialog polled after reopen"
+        return _audio_snapshot("ready", self_={"state": "ready", "device": {"name": device_name}})
+
+    app = _audio_test_app(SimpleNamespace(audio_test_snapshot=snapshot))
+    dialog = app._get_audio_test_dialog()
+    dialog.open()
+    old = asyncio.create_task(app.page.tasks[-1]())
+    if already_polling:
+        await asyncio.sleep(0)
+        assert dialog.panel("self").device_text.value == "First input"
+
+    dialog.close()
+    dialog.open()
+    device_name = None
+    await asyncio.wait_for(old, timeout=1)
+    device_name = "Current input"
+    current = asyncio.create_task(app.page.tasks[-1]())
+    try:
+        await asyncio.sleep(0)
+        assert dialog.panel("self").device_text.value == "Current input"
+    finally:
+        dialog.close()
+        await asyncio.wait_for(current, timeout=1)
+
+
+@pytest.mark.asyncio
 async def test_audio_test_modal_threshold_changes_use_the_settings_view_path() -> None:
     async def fake_start_audio_test(**_kwargs) -> bool:
         return True
@@ -4110,12 +4135,16 @@ async def test_check_and_notify_update_handles_none_and_available(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     page = DummyPage()
+    marked = []
 
     async def no_update():
         return None
 
-    await _check_and_notify_update(page, load_update_info=no_update)
+    await _check_and_notify_update(
+        page, load_update_info=no_update, on_launch_snackbar_shown=marked.append
+    )
     assert page.opened == []
+    assert marked == []
 
     update_info = SimpleNamespace(version="9.9.9", download_url="https://example.com")
 
@@ -4132,10 +4161,13 @@ async def test_check_and_notify_update_handles_none_and_available(
         "TextButton",
         lambda *args, **kwargs: SimpleNamespace(on_click=kwargs.get("on_click")),
     )
-    await _check_and_notify_update(page, load_update_info=has_update)
+    await _check_and_notify_update(
+        page, load_update_info=has_update, on_launch_snackbar_shown=marked.append
+    )
 
     assert len(page.opened) == 1
     snackbar = page.opened[0]
+    assert marked == [snackbar]
     download_btn = snackbar.content.controls[2]
     download_btn.on_click(None)
     assert opened_urls == ["https://example.com"]
@@ -4152,7 +4184,11 @@ async def test_check_and_notify_update_swallows_exceptions(monkeypatch: pytest.M
     async def raise_error():
         raise RuntimeError("network down")
 
-    diagnostics = await _check_and_notify_update(page, load_update_info=raise_error)
+    marked = []
+    diagnostics = await _check_and_notify_update(
+        page, load_update_info=raise_error, on_launch_snackbar_shown=marked.append
+    )
+    assert marked == []
     assert page.opened == []
     assert controller.basic_messages == []
     assert controller.detailed_messages == []

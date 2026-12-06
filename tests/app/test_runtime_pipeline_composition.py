@@ -94,6 +94,28 @@ class CaptureOwner:
             self.events.append(self.label)
 
 
+def test_pipeline_reports_translation_error_before_invalid_self_capture_options() -> None:
+    base = AppSettingsVNext()
+    stt = replace(
+        base.intent.stt,
+        provider="custom_realtime",
+        custom=replace(base.intent.stt.custom, extra={"audio": {}}),
+    )
+    invalid_self = replace(base, intent=replace(base.intent, stt=stt))
+    invalid_both = replace(
+        invalid_self,
+        intent=replace(
+            invalid_self.intent,
+            translation=replace(base.intent.translation, model="unknown-model"),
+        ),
+    )
+
+    with pytest.raises(ValueError, match="model must be one of"):
+        runtime_pipeline_inputs_from_vnext(invalid_both, peer_translation_enabled=False)
+    with pytest.raises(ValueError, match="reserved Custom STT extra key: audio"):
+        runtime_pipeline_inputs_from_vnext(invalid_self, peer_translation_enabled=False)
+
+
 @pytest.mark.asyncio
 async def test_pipeline_composes_each_durable_owner_once_and_injects_same_identity(
     monkeypatch: pytest.MonkeyPatch,

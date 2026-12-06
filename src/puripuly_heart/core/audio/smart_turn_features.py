@@ -79,7 +79,9 @@ def compute_whisper_log_mel_features(audio: np.ndarray) -> np.ndarray:
     elif audio.size > expected_samples:
         audio = audio[:expected_samples]
     mean = audio.mean()
-    audio = (audio - mean) / np.sqrt(audio.var(mean=mean) + _NORMALIZATION_EPSILON)
+    centered = audio - mean
+    scale = np.sqrt(audio.var(mean=mean) + _NORMALIZATION_EPSILON)
+    audio = np.divide(centered, scale, out=centered)
     mel = _MEL_FILTERS.T @ _power_spectrogram(audio)
     np.maximum(_MEL_FLOOR, mel, out=mel)
     np.log10(mel, out=mel)

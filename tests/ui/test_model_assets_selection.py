@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import flet as ft
 import pytest
 
 from puripuly_heart.ui.components.model_assets_dialog import ModelAssetsDialog
 from puripuly_heart.ui.i18n import t
+from puripuly_heart.ui.theme import COLOR_ACTIVE_CONTROL, COLOR_PRIMARY, COLOR_WINDOW_BACKGROUND
 from tests.ui.test_motion import Mount
 
 
@@ -145,6 +147,31 @@ async def test_modal_lists_models_by_purpose_and_shows_actions_for_the_selection
     actions = _texts(dialog._actions)
     assert t("model_assets.action.import") in actions
     assert "model.gguf" not in " ".join(actions)
+
+
+def test_selection_highlight_survives_progress_and_reopen_without_losing_hover() -> None:
+    app = Application()
+    dialog = _dialog(app, [])
+    dialog.open()
+    asr, gemma = dialog._cards["asr"], dialog._cards["gemma"]
+    assert asr.bgcolor == COLOR_ACTIVE_CONTROL
+
+    asr.on_hover(SimpleNamespace(data=True))
+    gemma.on_click(None)
+    assert asr.bgcolor == COLOR_WINDOW_BACKGROUND
+    assert asr.label_text.color == COLOR_PRIMARY
+    app.set("gemma", status="downloading", progress_percent=17)
+    dialog.render()
+    assert gemma.bgcolor == COLOR_ACTIVE_CONTROL
+    assert t("model_assets.status.downloading", percent=17) in gemma.detail_text.value
+
+    dialog.close()
+    app.set("gemma", progress_percent=41)
+    dialog.open()
+    assert dialog._cards["asr"].bgcolor == COLOR_WINDOW_BACKGROUND
+    reopened = dialog._cards["gemma"]
+    assert reopened.bgcolor == COLOR_ACTIVE_CONTROL
+    assert t("model_assets.status.downloading", percent=41) in reopened.detail_text.value
 
 
 @pytest.mark.asyncio

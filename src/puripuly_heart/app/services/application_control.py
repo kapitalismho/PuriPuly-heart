@@ -193,6 +193,18 @@ QUERIES = {
     "diagnostics.history",
     "diagnostics.health",
 }
+_EVENT_TOPICS = (
+    "operation",
+    "settings",
+    "auth",
+    "capture",
+    "transcript",
+    "translation",
+    "session_state_changed",
+    "error",
+    "logs",
+    "gap",
+)
 MODEL_BACKENDS = ("cpu", "gpu")
 COMMAND_ARGUMENTS = {
     "app.stop": {},
@@ -971,15 +983,13 @@ class ApplicationControlOwner:
 
         async with self._resource_lock:
             async with self._lock:
-                current = self.application.compatibility_settings()
-                if current is None:
+                previous = self.application.compatibility_settings()
+                if previous is None:
                     raise RuntimeError("settings not loaded")
                 if not is_current():
-                    return False, current, current
-                previous = copy.deepcopy(current)
-                updated = mutator(copy.deepcopy(current))
+                    return False, previous, previous
+                updated = mutator(copy.deepcopy(previous))
                 result = await self.application._settings.apply_settings(updated)
-                self._current_revision()
                 return result, previous, updated
 
     def capabilities(self) -> dict:
@@ -1017,18 +1027,7 @@ class ApplicationControlOwner:
             },
             "settings_fields": sorted(SETTINGS_FIELDS),
             "secret_keys": list(_secret_keys(self.application)),
-            "topics": [
-                "operation",
-                "settings",
-                "auth",
-                "capture",
-                "transcript",
-                "translation",
-                "session_state_changed",
-                "error",
-                "logs",
-                "gap",
-            ],
+            "topics": list(_EVENT_TOPICS),
         }
 
     def _snapshot_json(self, value: object) -> object:
@@ -3637,8 +3636,9 @@ class ApplicationControlOwner:
     ) -> AsyncIterator[dict]:
         if channel not in (None, "self", "peer"):
             raise InvalidArgumentsError("unsupported channel")
-        if set(topics) - set(self.capabilities()["topics"]):
-            raise InvalidArgumentsError("unsupported event topic")
+        for topic in topics:
+            if topic not in _EVENT_TOPICS:
+                raise InvalidArgumentsError("unsupported event topic")
         return self.events.subscribe(
             topics=topics,
             channel=channel,

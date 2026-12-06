@@ -107,7 +107,7 @@ class OverlayCalibrationApplicationOwner:
             current,
             intent=replace(
                 current.intent,
-                overlay=replace(current.intent.overlay, calibration=calibration.copy()),
+                overlay=replace(current.intent.overlay, calibration=calibration),
             ),
         )
         await self.settings_application_provider().apply_overlay_osc_output(updated)
@@ -115,7 +115,7 @@ class OverlayCalibrationApplicationOwner:
     async def _emit(self, calibration: OverlayCalibration) -> None:
         presenter = self.overlay_provider().current_presenter()
         if presenter is not None:
-            await presenter.update_calibration(calibration.copy())
+            await presenter.update_calibration(calibration)
 
 
 __all__ = ["OverlayCalibrationApplicationOwner"]

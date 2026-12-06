@@ -270,6 +270,10 @@ from puripuly_heart.ui.desktop_overlay_surface.renderer import (
     _build_retained_desktop_caption_surface as _build_retained_desktop_caption_surface,
 )
 from puripuly_heart.ui.desktop_overlay_surface.renderer import (
+    _build_unfitted_desktop_caption_plan,
+    _caption_plan_with_fitted_fonts,
+)
+from puripuly_heart.ui.desktop_overlay_surface.renderer import (
     _caption_background_color as _caption_background_color,
 )
 from puripuly_heart.ui.desktop_overlay_surface.renderer import (
@@ -287,7 +291,6 @@ from puripuly_heart.ui.desktop_overlay_surface.renderer import (
 from puripuly_heart.ui.desktop_overlay_surface.renderer import (
     _caption_lines_for_snapshot as _caption_lines_for_snapshot,
 )
-from puripuly_heart.ui.desktop_overlay_surface.renderer import _caption_plan_with_fitted_fonts
 from puripuly_heart.ui.desktop_overlay_surface.renderer import (
     _caption_slot_with_dynamic_width as _caption_slot_with_dynamic_width,
 )
@@ -1117,7 +1120,7 @@ class FletDesktopRendererWindow:
         page = self._page
         if page is None or self._preview_catalog is not None:
             return
-        plan = build_desktop_caption_plan(
+        plan = _build_unfitted_desktop_caption_plan(
             snapshot,
             window_width=_page_window_number(page, "width", DESKTOP_FLET_DEFAULT_WIDTH),
             window_height=_page_window_number(page, "height", DESKTOP_FLET_DEFAULT_HEIGHT),
@@ -1473,7 +1476,7 @@ class FletDesktopRendererWindow:
             page.update()
             return
 
-        raw_plan = build_desktop_caption_plan(
+        raw_plan = _build_unfitted_desktop_caption_plan(
             self._snapshot,
             window_width=_page_window_number(page, "width", DESKTOP_FLET_DEFAULT_WIDTH),
             window_height=_page_window_number(page, "height", DESKTOP_FLET_DEFAULT_HEIGHT),
@@ -2080,7 +2083,7 @@ class FletDesktopRendererWindow:
 
     def _current_preview_caption_plan(self) -> DesktopCaptionPlan:
         preset = self._preview_selected_size_preset()
-        plan = build_desktop_caption_plan(
+        plan = _build_unfitted_desktop_caption_plan(
             self._preview_selected_fixture().snapshot,
             window_width=preset.window_width,
             window_height=preset.window_height,

@@ -6451,7 +6451,7 @@ def test_custom_vocabulary_token_input_persists_unique_space_terms_and_emits_onc
     assert changed[-1].intent.stt.custom_vocabulary_enabled is True
 
 
-def test_custom_vocabulary_add_normalizes_direct_raw_terms_exact_case_sensitive(
+def test_custom_vocabulary_pasted_terms_are_exact_case_sensitive(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
     settings = AppSettingsVNext()
@@ -6462,9 +6462,10 @@ def test_custom_vocabulary_add_normalizes_direct_raw_terms_exact_case_sensitive(
     view, _ = _make_settings_view(monkeypatch, settings_events)
     settings_events.load(view, settings, config_path=Path("settings.json"))
     settings_events.on_change = changed.append
-    view._custom_vocab_tag_editor._input_field.value = "draft"  # noqa: SLF001
+    field = view._custom_vocab_tag_editor._input_field
+    field.value = " puripuly Puripuly\nPURIPULY  "
 
-    view._on_custom_vocabulary_add_terms([" puripuly Puripuly\nPURIPULY ", " "])
+    field.on_change(None)
 
     assert view._custom_vocab_tag_editor._input_field.value == ""  # noqa: SLF001
     assert settings_events.settings.intent.stt.custom_terms == {
@@ -6577,7 +6578,9 @@ def test_custom_vocabulary_add_caps_partial_terms_and_shows_snackbar(
     settings_events.on_change = changed.append
     view.show_snackbar = lambda msg, bg: snackbars.append((msg, bg))
 
-    view._on_custom_vocabulary_add_terms(["fits overflow"])
+    field = view._custom_vocab_tag_editor._input_field
+    field.value = "fits overflow"
+    field.on_change(None)
 
     assert settings_events.settings.intent.stt.custom_terms == {
         "ko": [*existing_terms, "fits"],
@@ -6607,7 +6610,9 @@ def test_custom_vocabulary_add_when_bucket_full_shows_limit_without_emit(
     settings_events.on_change = changed.append
     view.show_snackbar = lambda msg, bg: snackbars.append((msg, bg))
 
-    view._on_custom_vocabulary_add_terms(["overflow"])
+    field = view._custom_vocab_tag_editor._input_field
+    field.value = "overflow"
+    field.on_submit(None)
 
     assert settings.intent.stt.custom_terms == {"ko": existing_terms, "en": []}
     assert settings.intent.stt.custom_vocabulary_enabled is True

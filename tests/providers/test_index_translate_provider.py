@@ -163,6 +163,8 @@ async def test_default_budget_translations_share_one_owned_client(transport_fact
         _completion("<think>private reasoning</think>Hola."),
         _completion("<analysis>private</analysis>"),
         _completion("<|thinking|>private"),
+        _completion("Hola. <think\u3000"),
+        _completion([{"type": "text", "text": "Hola. <reasoning"}, {"type": "text", "text": ""}]),
         _completion([{"type": "reasoning", "text": "private"}]),
         _completion("Hola.", finish_reason=None),
         _completion("Hola.", finish_reason="tool_calls"),
@@ -205,6 +207,16 @@ async def test_valid_content_does_not_publish_separate_reasoning(transport_facto
     provider = index_translate.IndexTranslateProvider()
     try:
         assert (await provider.translate(**_kwargs())).text == "Hola."
+    finally:
+        await provider.close()
+
+
+async def test_structured_text_is_joined_before_trimming(transport_factory):
+    content = [{"type": "text", "text": "\u3000Hola. "}, {"type": "text", "text": " ¿Qué tal?\n"}]
+    transport_factory(lambda request: httpx.Response(200, json=_completion(content)))
+    provider = index_translate.IndexTranslateProvider()
+    try:
+        assert (await provider.translate(**_kwargs())).text == "Hola. \n ¿Qué tal?"
     finally:
         await provider.close()
 

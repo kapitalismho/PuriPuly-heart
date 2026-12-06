@@ -127,6 +127,11 @@ def test_idless_leave_is_degraded_signal_not_leave() -> None:
     assert parse_vrchat_scene_line(_line("OnPlayerLeft LonelyPlayer")) == IdlessPresence()
 
 
+def test_id_group_separator_must_follow_the_join_verb() -> None:
+    assert parse_vrchat_scene_line(_line("OnPlayerJoined (usr_abc)")) == IdlessPresence()
+    assert parse_vrchat_scene_line(_line("OnPlayerJoined  (usr_abc)")) == PlayerJoined("usr_abc")
+
+
 def test_malformed_user_id_is_degraded_signal() -> None:
     assert parse_vrchat_scene_line(_line("OnPlayerJoined N (not-a-user)")) == IdlessPresence()
     assert parse_vrchat_scene_line(_line("OnPlayerJoined N (usr_)")) == IdlessPresence()

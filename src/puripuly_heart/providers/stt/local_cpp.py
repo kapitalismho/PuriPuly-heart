@@ -96,6 +96,10 @@ class LocalCppSTTBackend(LocalOfflineSTTBackend):
         with contextlib.suppress(Exception):
             await task
 
+    def _resolve_model_path(self) -> Path:
+        manifest = load_local_stt_asset_manifest(self.model_id)
+        return self.model_dir / manifest.files[0].relative_path
+
     async def _load_resource(self) -> object:
         assert self.process_factory is not None
         if self._quarantined_client is not None:
@@ -103,10 +107,10 @@ class LocalCppSTTBackend(LocalOfflineSTTBackend):
             self._quarantined_client = None
         client = await self.process_factory.start(mode="persistent")
         try:
-            manifest = load_local_stt_asset_manifest(self.model_id)
+            model_path = self._resolve_model_path()
             await self._settle(
                 client.activate(
-                    model_path=self.model_dir / manifest.files[0].relative_path,
+                    model_path=model_path,
                     device_id="cpu",
                     backend="cpu",
                     channel=cast(Literal["self", "peer"], self.stream_label),

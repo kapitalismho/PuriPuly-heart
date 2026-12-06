@@ -17,6 +17,7 @@ pub use font_resolver::{
     ResolvedFontStyle, TextFamilyKey, TextLocaleKey, TextStyleKey, BUNDLED_FONT_FILE_NAMES,
 };
 pub use layout::CaptionLayoutPolicy;
+pub(crate) use types::has_drawable_caption_text;
 pub use types::{
     BlockBounds, BlockCacheKey, CaptionBlock, CaptionBlockVariant, CaptionChannel,
     CaptionDebugOverlay, CaptionLayoutResult, CaptionLineLayout, CaptionPresentation,

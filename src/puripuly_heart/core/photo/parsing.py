@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from json.decoder import scanstring
 from typing import Literal
 
 BBox = tuple[int, int, int, int]
@@ -115,7 +116,9 @@ class PhotoBlockParser:
                 token = "".join(self._string)
                 self._string = None
                 try:
-                    value = json.loads(token)
+                    value, end = scanstring(token, 1)
+                    if end != len(token):
+                        value = json.loads(token)
                 except ValueError:
                     self._fail("invalid JSON string")
                 self._accept_string(value, events)

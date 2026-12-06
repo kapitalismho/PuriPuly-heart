@@ -32,7 +32,10 @@ from puripuly_heart.core.speech_boundary import SpeechBoundaryReason
 from puripuly_heart.core.stt.backend import (
     STTChannelAvailability,
     STTContributionConsumptionLedger,
+    STTFinalSpeakerEvidence,
+    STTFinalSpeakerRevision,
     STTNativeProvenance,
+    STTNativeSegmentRef,
     STTProviderAudioFence,
     STTProviderEpochEnded,
     STTProviderInputTerminal,
@@ -58,7 +61,7 @@ from puripuly_heart.core.stt.scoped_normalizer import (
     STTScopedTurnNormalizer,
 )
 from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart
-from puripuly_heart.domain.models import FinalLanguageRun
+from puripuly_heart.domain.models import FinalLanguageRun, FinalSpeakerRun
 from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionUnitIdentity
 from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
 from puripuly_heart.providers.stt.elevenlabs_scribe import ElevenLabsScribeSTTBackend
@@ -786,6 +789,40 @@ async def test_provisional_removal_preserves_fifo_and_exact_byte_capacity(replac
     assert await buffer.get() == STTProviderEpochEnded(
         turn.provider_epoch_id, orderly=False, reason="provider_event_buffer_overflow"
     )
+
+
+async def test_queued_speaker_revision_respects_and_releases_byte_capacity():
+    identity = _request("elevenlabs_scribe", 1).identity
+    other = _request("elevenlabs_scribe", 2).identity
+    buffer = STTProviderEventBuffer()
+    segment = STTNativeSegmentRef("session", 0)
+    terminal = STTProviderTurnTerminal(
+        identity, "final", "말", text_authority="authoritative", native_segment=segment
+    )
+    runs = (FinalSpeakerRun("말", "A", "session", source="scribe", attribution_state="identified"),)
+    evidence = STTFinalSpeakerEvidence(
+        identity.provider_epoch_id, (STTFinalSpeakerRevision(identity, segment, runs),), 1.0
+    )
+    pressure = STTProviderTurnUpdate(
+        other, 1, "stable", "append", "x" * (buffer.MAX_RECOGNITION_BYTES - len("말".encode()))
+    )
+    assert buffer.put(pressure)
+    assert buffer.put(terminal)
+    assert buffer.fold_speaker_evidence(evidence) == evidence
+    assert await buffer.get() is pressure
+    assert buffer.fold_speaker_evidence(evidence) is None
+    assert not buffer.put(pressure)
+    assert await buffer.get() == replace(terminal, final_speaker_runs=runs)
+    assert await buffer.get() == STTProviderEpochEnded(
+        other.provider_epoch_id, orderly=False, reason="provider_event_buffer_overflow"
+    )
+    full = replace(
+        pressure,
+        identity=_request("elevenlabs_scribe", 3).identity,
+        text="x" * buffer.MAX_RECOGNITION_BYTES,
+    )
+    assert buffer.put(full)
+    assert await buffer.get() is full
 
 
 @pytest.mark.parametrize("non_retracting", [False, True], ids=["retraction", "non-retracting"])

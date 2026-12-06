@@ -681,7 +681,12 @@ async def test_main_gui_runs_github_star_prompt_after_update_check(
         async def start(self) -> None:
             events.append("start")
 
-    class FakeApp:
+        async def check_for_update(self) -> None:
+            events.append("update-started")
+            await update_gate.wait()
+            events.append("update")
+
+    class FakeApp(TranslatorApp):
         def __init__(
             self,
             incoming_page,
@@ -701,7 +706,8 @@ async def test_main_gui_runs_github_star_prompt_after_update_check(
             )
             self.page = incoming_page
             backend = FakeController()
-            self.application = compose_test_ui_application_boundary(backend)
+            self._ui_application = compose_test_ui_application_boundary(backend)
+            self._ui_application.check_for_update = backend.check_for_update
 
         async def _on_page_lifecycle_end(self, _event=None) -> None:
             return None
@@ -720,20 +726,9 @@ async def test_main_gui_runs_github_star_prompt_after_update_check(
             return True
 
         def schedule_after_launch_tasks(self) -> None:
-            async def run() -> None:
-                await app_module._check_and_notify_update(self.page)
-                await self.maybe_show_github_star_prompt_after_launch()
-
-            after_launch_tasks.append(asyncio.create_task(run()))
-
-    async def fake_check_and_notify_update(incoming_page, **kwargs) -> None:  # noqa: ANN001
-        _ = (incoming_page, kwargs)
-        events.append("update-started")
-        await update_gate.wait()
-        events.append("update")
+            after_launch_tasks.append(asyncio.create_task(self._run_launch_notification_flow()))
 
     monkeypatch.setattr(app_module, "TranslatorApp", FakeApp)
-    monkeypatch.setattr(app_module, "_check_and_notify_update", fake_check_and_notify_update)
 
     await app_module.main_gui(
         page,

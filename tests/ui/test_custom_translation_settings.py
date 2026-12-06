@@ -147,6 +147,7 @@ def test_custom_http_card_replaces_llm_detail_surface_and_preserves_switch_back(
         ).intent.translation.previous_llm_model
         == TranslationModel.QWEN_38_FLASH.value
     )
+    assert view._active_prompt_key() == "qwen"
     assert view._http_extension_row.visible is True
     assert view._http_extension_host.visible is True
     assert view._translation_connection_row.visible is False
@@ -187,6 +188,10 @@ def test_custom_http_card_replaces_llm_detail_surface_and_preserves_switch_back(
         ).intent.translation.previous_llm_model
         is None
     )
+
+    view._on_llm_selected(TranslationModel.LOCAL_LLM.value)
+    view._on_llm_selected(TranslationModel.CUSTOM_HTTP.value)
+    assert view._active_prompt_key() == "local_llm"
 
 
 def test_custom_http_credentials_use_namespaced_secret_callback_and_reload_isolated_errors(

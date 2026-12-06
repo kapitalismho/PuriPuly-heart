@@ -12,6 +12,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     PARAKEET_JAPANESE_MODEL_ID,
     LocalParakeetSherpaLoadError,
 )
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_CPU_DIRECT_PROVIDER_BY_MODEL
 from puripuly_heart.providers.stt.local_session import (
     LOCAL_ASR_SAMPLE_RATE_HZ,
     LocalOfflineSTTBackend,
@@ -73,7 +74,9 @@ def create_local_parakeet_japanese_sherpa_recognizer(
 @dataclass(slots=True)
 class LocalParakeetJapaneseSherpaSTTBackend(LocalOfflineSTTBackend):
     model_id: str = field(default=PARAKEET_JAPANESE_MODEL_ID, init=False)
-    provider_id: str = field(default="local_parakeet_ja", init=False)
+    provider_id: str = field(
+        default=LOCAL_CPU_DIRECT_PROVIDER_BY_MODEL[PARAKEET_JAPANESE_MODEL_ID], init=False
+    )
 
     def _create_recognizer(self) -> object:
         try:

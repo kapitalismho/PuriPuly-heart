@@ -88,22 +88,24 @@ def default_translation_connection(model: TranslationModel) -> TranslationConnec
 
 
 def provider_llm_for_translation(model: str, connection: str) -> str:
-    if model != "openrouter_qwen35_flash":
-        TranslationModel(model)
+    if model == "gpt_6_luna":
+        if connection == "official_byok":
+            return "openai"
+        if connection == "chatgpt":
+            return "chatgpt"
+        return "openrouter"
+    if model == "deepseek_v4_flash_41":
+        return "deepseek" if connection == "official_byok" else "openrouter"
     if model == "index_translate_35b":
         return "index_translate"
     if model in MANAGED_GEMMA_MODELS:
         return "managed_gemma"
     if model == "local_llm":
         return "local_llm"
-    if model == "deepseek_v4_flash_41" and connection == "official_byok":
-        return "deepseek"
-    if model == "gpt_6_luna" and connection == "official_byok":
-        return "openai"
-    if model == "gpt_6_luna" and connection == "chatgpt":
-        return "chatgpt"
     if model == "qwen38_flash":
         return "qwen"
+    if model != "openrouter_qwen35_flash":
+        TranslationModel(model)
     return "openrouter"
 
 

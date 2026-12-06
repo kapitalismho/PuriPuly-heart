@@ -1699,7 +1699,8 @@ def _bound_diagnostic_record(record: dict) -> None:
         return False
 
     while (
-        len(json.dumps(record, separators=(",", ":")).encode()) + 64 > DIAGNOSTIC_RECORD_MAX_BYTES
+        len(json.dumps(record, separators=(",", ":"), ensure_ascii=True)) + 64
+        > DIAGNOSTIC_RECORD_MAX_BYTES
     ):
         if prune_causes(record) or prune_fields(record):
             continue

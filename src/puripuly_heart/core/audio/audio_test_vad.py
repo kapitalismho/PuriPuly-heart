@@ -47,6 +47,7 @@ class AudioTestVadProbe:
         self._normalizer: MonoFirstStreamingResampler | None = None
         self._source_format: tuple[int, int] | None = None
         self._pending: np.ndarray | None = None
+        self._pending_size = 0
 
     @property
     def settings(self) -> AudioTestVadSettings:
@@ -81,26 +82,37 @@ class AudioTestVadProbe:
         buffer = self._normalizer.resample_chunk(samples.reshape(-1, frame_format[1]))
         if not buffer.size:
             return ()
-        if self._pending is not None:
-            buffer = np.concatenate((self._pending, buffer))
         chunk_samples = self._gating.chunk_samples
         observations: list[AudioTestVadSample] = []
         offset = 0
+        if self._pending is not None:
+            offset = min(chunk_samples - self._pending_size, buffer.size)
+            end = self._pending_size + offset
+            self._pending[self._pending_size : end] = buffer[:offset]
+            if end < chunk_samples:
+                self._pending_size = end
+                return ()
+            observations.append(self._observe_chunk(self._pending))
         while buffer.size - offset >= chunk_samples:
-            chunk = buffer[offset : offset + chunk_samples]
+            observations.append(self._observe_chunk(buffer[offset : offset + chunk_samples]))
             offset += chunk_samples
-            self._gating.process_chunk(chunk)
-            probability = self._gating.last_probability
-            observations.append(
-                AudioTestVadSample(
-                    probability=float(probability) if probability is not None else 0.0,
-                    level=min(1.0, float(np.max(np.abs(chunk)))),
-                    speech=self._gating.in_speech,
-                    threshold=self._gating.speech_threshold,
-                )
-            )
-        self._pending = buffer[offset:].copy() if offset < buffer.size else None
+        self._pending_size = buffer.size - offset
+        if self._pending_size:
+            self._pending = np.empty(chunk_samples, dtype=np.float32)
+            self._pending[: self._pending_size] = buffer[offset:]
+        else:
+            self._pending = None
         return tuple(observations)
+
+    def _observe_chunk(self, chunk: np.ndarray) -> AudioTestVadSample:
+        self._gating.process_chunk(chunk)
+        probability = self._gating.last_probability
+        return AudioTestVadSample(
+            probability=float(probability) if probability is not None else 0.0,
+            level=min(1.0, float(np.max(np.abs(chunk)))),
+            speech=self._gating.in_speech,
+            threshold=self._gating.speech_threshold,
+        )
 
 
 __all__ = [

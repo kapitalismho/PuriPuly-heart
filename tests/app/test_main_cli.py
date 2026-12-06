@@ -213,8 +213,7 @@ def test_native_main_gui_uses_embedded_flet_without_viewer_owner(
         ForbiddenOwner,
     )
     monkeypatch.setattr(
-        main_module,
-        "current_runtime_layout",
+        "puripuly_heart.runtime_layout.current_runtime_layout",
         lambda: type("Layout", (), {"host_kind": "native"})(),
     )
 

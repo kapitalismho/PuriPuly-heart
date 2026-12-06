@@ -77,6 +77,7 @@ from puripuly_heart.ui.components.title_bar import TitleBar
 from puripuly_heart.ui.dashboard.contract import (
     DashboardCaptureIntents,
     DashboardTranslationIntents,
+    InputActivityEffect,
 )
 from puripuly_heart.ui.fonts import (
     font_for_language,
@@ -865,25 +866,15 @@ class TranslatorApp:
             return False
 
     async def _check_for_update_after_launch(self) -> None:
-        update_kwargs = {}
+        load_update_info = self.application.check_for_update
         try:
-            update_parameters = inspect.signature(_check_and_notify_update).parameters
-        except TypeError, ValueError:
-            update_parameters = {}
-        if "load_update_info" in update_parameters or any(
-            parameter.kind == inspect.Parameter.VAR_KEYWORD
-            for parameter in update_parameters.values()
-        ):
-            update_kwargs["load_update_info"] = self.application.check_for_update
-        if "on_launch_snackbar_shown" in update_parameters or any(
-            parameter.kind == inspect.Parameter.VAR_KEYWORD
-            for parameter in update_parameters.values()
-        ):
-            update_kwargs["on_launch_snackbar_shown"] = lambda snackbar: (
-                self._mark_launch_high_priority_feedback_shown("update", snackbar)
+            diagnostics = await _check_and_notify_update(
+                self.page,
+                load_update_info=load_update_info,
+                on_launch_snackbar_shown=lambda snackbar: (
+                    self._mark_launch_high_priority_feedback_shown("update", snackbar)
+                ),
             )
-        try:
-            diagnostics = await _check_and_notify_update(self.page, **update_kwargs)
             self._retain_ui_diagnostics("update_check", diagnostics)
         except asyncio.CancelledError:
             raise
@@ -1527,11 +1518,12 @@ class TranslatorApp:
 
         self._run_page_task(_task)
 
-    def _on_message_input_activity(self, has_text: bool) -> None:
+    def _on_message_input_activity(self, has_text: bool) -> InputActivityEffect:
         async def _task():
             self.application.set_manual_input_activity(has_text)
 
         self._run_page_task(_task)
+        return InputActivityEffect.NOTIFICATION_ONLY
 
     def _on_keyboard_event(self, event) -> None:
         if getattr(event, "key", None) != "Tab":
@@ -2820,13 +2812,11 @@ async def main_gui(
 async def _check_and_notify_update(
     page: ft.Page,
     *,
-    on_launch_snackbar_shown=None,
-    load_update_info=None,
+    load_update_info,
+    on_launch_snackbar_shown: Callable[[ft.SnackBar], None],
 ) -> ErrorDiagnostics | None:
     """Check for updates and show notification as a toast."""
     try:
-        if not callable(load_update_info):
-            return
         update_info = await load_update_info()
         if update_info is None:
             return
@@ -2875,8 +2865,7 @@ async def _check_and_notify_update(
             close_icon_color=COLOR_ON_ACCENT,
         )
         page.show_dialog(snackbar)
-        if callable(on_launch_snackbar_shown):
-            on_launch_snackbar_shown(snackbar)
+        on_launch_snackbar_shown(snackbar)
 
     except Exception as exc:
         diagnostics = getattr(exc, "failure_diagnostics", None)

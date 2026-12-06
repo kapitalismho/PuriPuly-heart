@@ -122,6 +122,21 @@ def test_projection_preserves_values_labels_units_and_nested_static_choices():
     assert view["observed_at"] == snapshot["observed_at"]
 
 
+@pytest.mark.asyncio
+async def test_context_keeps_nested_option_data_independent_from_presented_choices():
+    records = Records()
+    field = "translation.http_extension_id"
+    records.values["settings.choices"] = {
+        "fields": [field],
+        "choices": {field: [{"group": ["extension-a"]}]},
+    }
+
+    snapshot = await collect_agent_context(records, activity=AgentActivity(), topic="languages")
+    snapshot["choices"][field][0]["group"].append("extension-b")
+
+    assert snapshot["settings_catalog"][field]["choices"][0]["group"] == ["extension-a"]
+
+
 def test_output_catalog_names_the_localized_overlay_picker_and_compatibility_option():
     def localize(key: str) -> str:
         return t_for_locale("ko", key)

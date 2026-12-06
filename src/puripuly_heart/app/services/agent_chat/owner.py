@@ -17,6 +17,7 @@ from puripuly_heart.app.ports.agent_chat import (
     AgentContextMode,
     AgentDecisionEntry,
     AgentEffort,
+    AgentRoute,
     AgentSecureEntryPort,
     AgentSecureEntryRequest,
     AgentServiceError,
@@ -201,10 +202,13 @@ class AgentChatOwner:
     def archive_support_report(self, text: str) -> None:
         if not isinstance(text, str) or not text.strip():
             return
+        self._record_support_report(text)
+        self._publish(self._phase)
+
+    def _record_support_report(self, text: str) -> None:
         self._conversation.display("notice", text, grouped=False)
         self._conversation.record({"type": "support_report", "role": "system", "content": text})
         self._quiet_notices.append((len(self._messages), {"role": "user", "content": text}))
-        self._publish(self._phase)
 
     def _propose_report(self, summary: str, generation: int) -> dict:
         if not summary.strip():
@@ -247,7 +251,7 @@ class AgentChatOwner:
         report.clicked = True
         if report.ticket is None:
             report.ticket = "PP-" + secrets.token_hex(8).upper()
-            report.archive = self.report_archive
+            report.archive = tuple(self._conversation.archive)
         report.status = "sending"
         report.attempt += 1
         task = self._scope.create_task(
@@ -293,13 +297,6 @@ class AgentChatOwner:
             )
             if not isinstance(receipt, dict) or receipt.get("ticket") != report.ticket:
                 raise AgentTransportError("invalid_support_receipt")
-            report.status = "sent"
-            report.bundle = None
-            self.archive_support_report(f"[app notice] support_report sent ticket={ticket}")
-            self._conversation.display(
-                "assistant", self._localize("agent_chat.report.sent").replace("{ticket}", ticket)
-            )
-            return {"status": "sent", "ticket": report.ticket}
         except asyncio.CancelledError:
             report.status = "failed"
             raise
@@ -312,9 +309,26 @@ class AgentChatOwner:
                     exc, code="support_report_failed", operation="support_report", stage=stage
                 ),
             }
+        else:
+            confirmation = self._report_confirmation(ticket)
+            self._record_support_report(f"[app notice] support_report sent ticket={ticket}")
+            self._conversation.display("assistant", confirmation)
+            report.bundle = None
+            report.diagnostics = None
+            report.status = "sent"
+            return {"status": "sent", "ticket": ticket}
         finally:
             self._report_tasks.pop(report.id, None)
             self._publish(self._phase)
+
+    def _report_confirmation(self, ticket: str) -> str:
+        try:
+            template = self._localize("agent_chat.report.sent")
+        except Exception, asyncio.CancelledError:
+            return ticket
+        if isinstance(template, str) and "{ticket}" in template:
+            return template.replace("{ticket}", ticket)
+        return ticket
 
     def _failure_evidence(
         self, exception: Exception, *, code: str, operation: str, stage: str
@@ -828,9 +842,10 @@ class AgentChatOwner:
         if phase != "working":
             self._active_tool = None
         for callback in tuple(self._observers):
+            snapshot = self.snapshot
             try:
-                callback(self.snapshot)
-            except Exception:
+                callback(snapshot)
+            except Exception, asyncio.CancelledError:
                 self._observers.discard(callback)
 
     async def start(self) -> None:
@@ -1150,6 +1165,18 @@ class AgentChatOwner:
             modules = ordered_modules((*self._context_scope.modules, *modules))
         return modules, "model", None
 
+    def _response_input(self, route: AgentRoute, text: str) -> list[dict]:
+        if route == "out_of_scope":
+            return [{"role": "user", "content": text}]
+        if route == "social":
+            memo = {}
+            return [
+                {"role": message.role, "content": deepcopy(message.text, memo)}
+                for message in self._conversation.active_messages
+                if message.role in {"user", "assistant"}
+            ]
+        return deepcopy(self._items)
+
     async def _run_turn(
         self,
         text: str,
@@ -1225,7 +1252,6 @@ class AgentChatOwner:
                 context_source=context_source,
                 context_reason=context_reason,
             )
-            out_of_scope = decision.route == "out_of_scope"
             brief = decision.route in {"social", "out_of_scope"}
             if brief:
                 context_task.cancel()
@@ -1278,19 +1304,7 @@ class AgentChatOwner:
                 try:
                     stream = self._transport.respond(
                         turn_id=turn_id,
-                        input=(
-                            [{"role": "user", "content": text}]
-                            if out_of_scope
-                            else deepcopy(
-                                [
-                                    {"role": message.role, "content": message.text}
-                                    for message in self._conversation.active_messages
-                                    if message.role in {"user", "assistant"}
-                                ]
-                                if decision.route == "social"
-                                else self._items
-                            )
-                        ),
+                        input=self._response_input(decision.route, text),
                         effort=decision.effort,
                         route=decision.route,
                         allow_tools=calls < 10
@@ -1347,7 +1361,7 @@ class AgentChatOwner:
                     self._presentation = None
                     return self._finish("interrupted", self._localize("agent_chat.interrupted"))
                 presentation.complete(reply)
-                if out_of_scope:
+                if decision.route == "out_of_scope":
                     if function_calls:
                         self._presentation = None
                         return self._finish("interrupted", self._localize("agent_chat.interrupted"))
@@ -1773,6 +1787,8 @@ class AgentChatOwner:
         return AgentTurnResult(status, text, tuple(self._results), diagnostics)
 
     def _valid_calls(self, calls: list[dict]) -> bool:
+        if not calls:
+            return True
         ids = [call.get("call_id") for call in calls]
         prior = {item.get("call_id") for item in self._items if item.get("type") == "function_call"}
         return (

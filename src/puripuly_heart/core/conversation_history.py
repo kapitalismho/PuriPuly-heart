@@ -107,7 +107,6 @@ class ConversationHistoryModel:
 
     def _append_peer_caption(self, record: ConversationRecord) -> bool:
         unit_id = record.parent_utterance_id or record.utterance_id
-        record = replace(record, utterance_id=unit_id)
         revision = record.peer_caption_revision
         previous_revision = self._peer_revisions.get(unit_id)
         has_source = record.source_text is not None
@@ -141,6 +140,7 @@ class ConversationHistoryModel:
                 continue
             self._records[index] = replace(
                 record,
+                utterance_id=unit_id,
                 timestamp_label=previous.timestamp_label,
                 source=previous.source,
                 source_text=(
@@ -162,6 +162,8 @@ class ConversationHistoryModel:
                 ),
             )
             return True
+        if record.utterance_id is not unit_id:
+            record = replace(record, utterance_id=unit_id)
         if record.peer_history_after is None:
             self._records.append(record)
         else:

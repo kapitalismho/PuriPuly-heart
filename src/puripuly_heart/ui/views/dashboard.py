@@ -42,6 +42,7 @@ from puripuly_heart.ui.dashboard.contract import (
     DashboardCaptureIntents,
     DashboardSurfaceSlots,
     DashboardTranslationIntents,
+    InputActivityEffect,
 )
 from puripuly_heart.ui.dashboard.renderer import (
     DASHBOARD_CONTROL_REGION_EXPAND,
@@ -387,9 +388,10 @@ class DashboardView(ft.Column):
     def _set_message_input_focused(self, focused: bool) -> None:
         self._message_input_focused = bool(focused)
 
-    def _on_message_input_activity(self, has_text: bool) -> None:
+    def _on_message_input_activity(self, has_text: bool) -> InputActivityEffect | None:
         if self.on_message_input_activity:
-            self.on_message_input_activity(bool(has_text))
+            return self.on_message_input_activity(bool(has_text))
+        return None
 
     def apply_launch_input_hint(self, *, first_launch: bool) -> None:
         self.display_card.set_input_hint_key(choose_input_hint_key(first_launch=first_launch))

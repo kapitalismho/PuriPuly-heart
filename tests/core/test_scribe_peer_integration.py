@@ -372,10 +372,16 @@ async def test_peer_scribe_factory_commit_progress_late_identity_then_split_and_
         "Beta.",
         "An independent line.",
     ]
-    assert [record.source_text for record in history.conversation_records] == [
-        "Alpha.",
-        "Beta.",
-        "An independent line.",
+
+    def history_rows():
+        return [
+            (r.utterance_id, r.source_text, r.translated_text) for r in history.conversation_records
+        ]
+
+    assert history_rows() == [
+        (str(first), "Alpha.", "translated:Alpha."),
+        (str(backend.calls[3].utterance_id), "Beta.", "translated:Beta."),
+        (str(second), "An independent line.", "translated:An independent line."),
     ]
     assert presenter.snapshot().blocks[-1].id == second_id
     socket.push("speakers_merged", from_speaker_id="speaker-1", to_speaker_id="speaker-0")
@@ -383,9 +389,9 @@ async def test_peer_scribe_factory_commit_progress_late_identity_then_split_and_
     await _idle(harness)
     assert backend.calls[-1].text == "Alpha. Beta."
     assert backend.calls[-1].context == ""
-    assert [record.source_text for record in history.conversation_records] == [
-        "Alpha. Beta.",
-        "An independent line.",
+    assert history_rows() == [
+        (str(first), "Alpha. Beta.", "translated:Alpha. Beta."),
+        (str(second), "An independent line.", "translated:An independent line."),
     ]
     assert [block.id for block in presenter.snapshot().blocks] == [first_id, second_id]
     assert harness.osc.messages == []
