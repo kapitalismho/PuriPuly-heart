@@ -205,6 +205,9 @@ class DirectVoiceChannel:
                 if not speech:
                     continue
                 lane.cancel_standby()
+                closing = self._closing_unused.get(index)
+                if closing is not None and closing.task is None:
+                    self._retry_unused_close(closing, lane)
             if reopening:
                 lane.tail_frames = 0
             if len(lane.queue) >= _QUEUE_FRAMES or lane.queued_bytes + len(pcm) > _QUEUE_BYTES:
@@ -269,23 +272,30 @@ class DirectVoiceChannel:
             or _language_family(self._source_language) == _language_family(lane.language)
         )
 
-    def _start_lane_task(self, lane: _Target, work: Coroutine[None, None, None]) -> None:
-        task = lane.task = asyncio.create_task(work)
-        task.add_done_callback(lambda _: self._release_lane(lane))
+    def _retry_unused_close(self, closing: _Target, waiting: _Target) -> None:
+        self._start_lane_task(closing, self._close_lane(closing), retry_for=waiting)
 
-    def _release_lane(self, lane: _Target) -> None:
+    def _start_lane_task(
+        self, lane: _Target, work: Coroutine[None, None, None], *, retry_for: _Target | None = None
+    ) -> None:
+        task = lane.task = asyncio.create_task(work)
+        task.add_done_callback(lambda _: self._release_lane(lane, retry_for))
+
+    def _release_lane(self, lane: _Target, retry_for: _Target | None) -> None:
         lane.active = False
         lane.task = None
         if self._closing_unused.get(lane.index) is lane:
-            del self._closing_unused[lane.index]
             waiting = self._targets[lane.index]
             if lane.cleanup is None:
+                del self._closing_unused[lane.index]
                 if waiting is not None and waiting.active:
                     self._start_lane_task(waiting, self._run_lane(waiting))
-                return
-            if waiting is not None:
-                self._revoke(waiting)
-            self._targets[lane.index] = lane
+            elif waiting is not None and waiting.queue:
+                if waiting is retry_for:
+                    self._revoke(waiting)
+                else:
+                    self._retry_unused_close(lane, waiting)
+            return
         if lane.cleanup is None:
             self._targets[lane.index] = None
 
@@ -324,7 +334,10 @@ class DirectVoiceChannel:
     async def _run_lane(self, lane: _Target) -> None:
         opened = False
         try:
-            async with asyncio.timeout(_START_TIMEOUT_S):
+            open_deadline = asyncio.get_running_loop().call_later(
+                _START_TIMEOUT_S, self._fail, lane, "startup_failed"
+            )
+            try:
                 session = await self._open_session(
                     source_language=self._source_language,
                     target_language=lane.language,
@@ -332,6 +345,8 @@ class DirectVoiceChannel:
                     on_translation=lambda text: self._on_translation(lane, text),
                     on_error=lambda: self._fail(lane, "transport_failed"),
                 )
+            finally:
+                open_deadline.cancel()
             lane.cleanup = session.close
             opened = True
             lane.ready = True
@@ -508,17 +523,17 @@ class DirectVoiceChannel:
     async def close(self) -> None:
         self.retire()
         tasks = []
-        for lane in self._targets:
+        lanes = (*self._targets, *self._closing_unused.values())
+        for lane in lanes:
             if lane is None:
                 continue
             if lane.task is None and lane.cleanup is not None:
                 self._start_lane_task(lane, self._close_lane(lane))
             if lane.task is not None:
                 tasks.append(lane.task)
-        tasks.extend(lane.task for lane in self._closing_unused.values() if lane.task is not None)
         if self._publish_task is not None and self._publish_task is not asyncio.current_task():
             tasks.append(self._publish_task)
         if tasks:
             await wait_for_owned_future(asyncio.gather(*tasks, return_exceptions=True))
-        if any(lane is not None and lane.cleanup is not None for lane in self._targets):
+        if any(lane is not None and lane.cleanup is not None for lane in lanes):
             raise RuntimeError("Direct voice session cleanup incomplete")

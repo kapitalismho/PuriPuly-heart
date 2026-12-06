@@ -102,7 +102,11 @@ class Harness:
         )
         self.sessions[target_language].append(session)
         if target_language in self.startup:
-            await self.startup[target_language].wait()
+            try:
+                await self.startup[target_language].wait()
+            except asyncio.CancelledError:
+                await session.close()
+                raise
         if pending := self.startup_cleanup.pop(target_language, None):
             raise DirectVoiceStartupCleanupError(pending.close)
         return session
@@ -367,6 +371,119 @@ async def test_failed_setup_stays_idle_until_speech_and_preserves_other_used_lan
         assert not en.issued and current.audio == ja.audio == [speech, pause]
         assert h.snapshots[-1].final and h.snapshots[-1].translations == ("English", "日本語")
     finally:
+        await h.channel.close()
+
+
+async def test_speech_after_standby_open_timeout_waits_for_cancelled_opener_cleanup(clock):
+    h = Harness()
+    h.startup["en"] = asyncio.Event()
+    release = asyncio.Event()
+    try:
+        h.channel.prepare()
+        await clock.advance()
+        en, ja = h.sessions["en"][0], h.sessions["ja"][0]
+        en.release_close = release
+        await clock.advance(6.1)
+        assert en.close_entered and not en.closed
+        speech, pause = b"\x07\x00", b"\x00\x00"
+        h.channel.feed(speech, speech=True)
+        h.channel.feed(pause, speech=False)
+        await clock.advance()
+        assert h.sessions["en"] == [en] and ja.issued == [speech, pause]
+        en.translation("stale")
+        h.startup["en"].set()
+        release.set()
+        await clock.advance()
+        assert en.closed and not en.issued
+        assert [s.issued for s in h.sessions["en"]] == [[], [speech, pause]]
+        h.sessions["en"][1].translation("recovered")
+        await clock.advance()
+        assert h.snapshots[-1].translations == ("recovered", "")
+        assert h.failures == [("en", "startup_failed")]
+    finally:
+        release.set()
+        await h.channel.close()
+
+
+@pytest.mark.parametrize("speech_during_close", [True, False])
+async def test_fresh_utterance_survives_one_expired_standby_close_failure(
+    clock, speech_during_close
+):
+    h = Harness()
+    release = asyncio.Event()
+    try:
+        h.channel.prepare()
+        await clock.advance()
+        en = h.sessions["en"][0]
+        en.close_failures = 1
+        if speech_during_close:
+            en.release_close = release
+        await clock.advance(30.1)
+        h.channel.feed(b"\x01\x00", speech=False)
+        await clock.advance(5)
+        assert en.close_attempts == 1 and not en.closed and not h.reservations
+        en.release_close = release
+        speech, pause = b"\x07\x00", b"\x00\x00"
+        h.channel.feed(speech, speech=True)
+        h.channel.feed(pause, speech=False)
+        await clock.advance()
+        assert h.sessions["en"] == [en] and h.sessions["ja"][1].issued == [speech, pause]
+        release.set()
+        await clock.advance()
+        assert en.closed and en.close_attempts == 2
+        assert [s.issued for s in h.sessions["en"]] == [[], [speech, pause]]
+        en.translation("stale")
+        h.sessions["en"][1].translation("recovered")
+        await clock.advance()
+        assert h.snapshots[-1].translations == ("recovered", "")
+        assert h.failures == [("en", "cleanup_failed")]
+    finally:
+        release.set()
+        await h.channel.close()
+
+
+@pytest.mark.parametrize("outcome", ["mute", "retire", "failed_retry"])
+async def test_unusable_expiry_retry_does_not_send_waiting_audio(clock, outcome):
+    h = Harness(("en",))
+    release = asyncio.Event()
+    try:
+        h.channel.prepare()
+        await clock.advance()
+        en = h.sessions["en"][0]
+        en.close_failures = 2 if outcome == "failed_retry" else 1
+        await clock.advance(30.1)
+        assert en.close_attempts == 1 and not en.closed
+        en.release_close = release
+        h.channel.feed(b"\x07\x00", speech=True)
+        await clock.advance()
+        assert en.close_attempts == 2 and h.sessions["en"] == [en]
+        if outcome == "mute":
+            h.channel.gate_closed()
+        elif outcome == "retire":
+            h.channel.retire()
+        release.set()
+        await clock.advance()
+        if outcome == "failed_retry":
+            assert h.failures == [("en", "cleanup_failed")] * 2 and not en.closed
+            h.channel.feed(b"\x08\x00", speech=True)
+            await clock.advance()
+        else:
+            assert en.closed
+        en.translation("stale")
+        await clock.advance()
+        assert not h.snapshots
+        assert en.close_attempts == 2 and not en.issued and h.sessions["en"] == [en]
+        if outcome != "retire":
+            fresh = b"\x09\x00"
+            h.channel.feed(b"\x00\x00", speech=False)
+            h.channel.feed(fresh, speech=True)
+            await clock.advance()
+            assert en.closed and h.sessions["en"][1].issued == [fresh]
+            h.sessions["en"][1].translation("fresh")
+            await clock.advance()
+            assert h.snapshots[-1].translations == ("fresh",)
+    finally:
+        release.set()
         await h.channel.close()
 
 
