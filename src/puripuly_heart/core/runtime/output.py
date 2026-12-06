@@ -112,6 +112,7 @@ class UiDeliveryLifecyclePort(Protocol):
     def retire_destination(self) -> None: ...
     async def wait_for_idle(self) -> None: ...
     async def wait_for_peer_idle(self) -> None: ...
+    async def wait_for_peer_caption(self, generation: int, order: int, parent_id: UUID) -> None: ...
     async def close(self) -> None: ...
 
 
@@ -139,6 +140,7 @@ class _PeerOverlayBatch:
     delivery: _PeerOverlayPublication | None = None
     delivery_task: asyncio.Task[Any] | None = None
     delivery_superseded: bool = False
+    settled: asyncio.Event | None = None
 
 
 @dataclass(slots=True)
@@ -487,9 +489,22 @@ class OutputRuntime:
                     batch.delivery_superseded = True
                     if batch.delivery_task is not None:
                         batch.delivery_task.cancel()
+                if batch is not self._peer_active_batch and batch.settled is not None:
+                    batch.settled.set()
             self._peer_overlay_batches = deque(
                 batch for batch in self._peer_overlay_batches if batch.admission_epoch >= epoch
             )
+
+    async def wait_for_peer_caption_output(
+        self, generation: int, order: int, parent_id: UUID
+    ) -> None:
+        batch = self._find_peer_batch(generation, order, parent_id)
+        if batch is not None:
+            if batch.settled is None:
+                batch.settled = asyncio.Event()
+            await batch.settled.wait()
+        if self._ui_delivery is not None:
+            await self._ui_delivery.wait_for_peer_caption(generation, order, parent_id)
 
     async def wait_for_peer_output_idle(self) -> None:
         while True:
@@ -2216,6 +2231,8 @@ class OutputRuntime:
         )
 
     def _reject_peer_batch(self, batch: _PeerOverlayBatch, *, reason: str) -> None:
+        if batch.settled is not None:
+            batch.settled.set()
         records = (*((batch.delivery,) if batch.delivery is not None else ()), *batch.events)
         for event, publication_key, publication_scope, destination_batch in records:
             if publication_key not in self._publications_in_flight:

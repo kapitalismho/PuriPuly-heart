@@ -5,13 +5,16 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from operator import itemgetter
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
 import numpy as np
 
 from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.messages import ErrorDiagnostics
+
+if TYPE_CHECKING:
+    from puripuly_heart.core.peer_sharing.sender import SelfSourceCapture
 
 SegmentTerminalOutcome = Literal[
     "final",
@@ -202,6 +205,7 @@ class OwnedVadEvent:
     event: object
     segment: AudioSegmentSnapshot
     retention: AudioRetentionBinding | None = None
+    self_source: SelfSourceCapture | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,6 +226,8 @@ class OwnedStreamInput:
     activation_generation: int
     retention: AudioRetentionBinding | None = None
     is_current: Callable[[], bool] | None = None
+    self_source: SelfSourceCapture | None = field(default=None, compare=False, repr=False)
+    at_self_turn_boundary: bool = False
 
 
 @dataclass(slots=True)

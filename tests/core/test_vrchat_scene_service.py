@@ -12,9 +12,14 @@ from types import SimpleNamespace
 import pytest
 
 from puripuly_heart.config.process_capture_resolution import ProcessSnapshot
+from puripuly_heart.config.settings_vnext.schema import (
+    CaptureTargetIntent,
+    ProcessCaptureTargetIntent,
+)
 from puripuly_heart.core.audio import process_identity, windows_process_table
 from puripuly_heart.core.diagnostics import exception_diagnostics
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.core.peer_sharing.contracts import RoomObservation
 from puripuly_heart.core.vrchat_scene_service import VrchatSceneService
 
 _USER_A = "usr_11111111-1111-4111-8111-111111111111"
@@ -193,13 +198,14 @@ def test_default_windows_scene_uses_resolved_paths_before_process_enrichment(
     monkeypatch.setattr(windows_process_table, "_create_time", create_time)
 
     service = VrchatSceneService(log_directory=tmp_path)
-    assert service._find_vrchat_identity() is None
+    assert service._inspect_processes() == (None, 0)
     assert resolved == list(inventory)
     assert not enrichment
     assert not opened
 
     paths.update((pid, path) for pid, (_, path) in inventory.items())
-    identity = service._find_vrchat_identity()
+    identity, count = service._inspect_processes()
+    assert count == 7
     assert identity is not None
     assert (identity.pid, identity.instance_id) == (30, "30:30.0")
     assert identity.target.executable_identity == r"d:\replacement\vrchat.exe"
@@ -207,7 +213,7 @@ def test_default_windows_scene_uses_resolved_paths_before_process_enrichment(
     assert sorted(enrichment) == ["drives", "owner"]
 
     paths[30] = r"D:\Replacement\Other.exe"
-    identity = service._find_vrchat_identity()
+    identity, _ = service._inspect_processes()
     assert identity is not None and identity.pid == 20
 
     opened.clear()
@@ -218,20 +224,20 @@ def test_default_windows_scene_uses_resolved_paths_before_process_enrichment(
     paths.update(absent)
     enrichment.clear()
     opened.clear()
-    assert service._find_vrchat_identity() is None
+    assert service._inspect_processes() == (None, 0)
     assert not enrichment
     assert not opened
 
     drive = "E:"
     sids[-1] = sids[30] = b"new-owner"
     paths[30] = inventory[30][1]
-    identity = service._find_vrchat_identity()
+    identity, _ = service._inspect_processes()
     assert identity is not None and identity.pid == 30
     assert identity.target.executable_identity == r"e:\replacement\vrchat.exe"
     assert opened == [30]
 
     sids[-1] = sids[30] = None
-    assert service._find_vrchat_identity() is None
+    assert service._inspect_processes() == (None, 1)
 
 
 def test_scene_scan_does_not_pair_old_image_with_new_instance_during_enrichment(
@@ -262,9 +268,9 @@ def test_scene_scan_does_not_pair_old_image_with_new_instance_during_enrichment(
     monkeypatch.setattr(windows_process_table, "_dos_device_prefixes", replace_instance)
 
     service = VrchatSceneService(log_directory=tmp_path)
-    identity = service._find_vrchat_identity()
+    identity, _ = service._inspect_processes()
     assert identity is not None and identity.instance_id == "42:1.0"
-    assert service._find_vrchat_identity() is None
+    assert service._inspect_processes() == (None, 0)
 
 
 @pytest.mark.parametrize("fail_path_query", [False, True])
@@ -1337,5 +1343,268 @@ async def test_scene_scan_failure_retains_cause_and_recovers_without_false_empty
         await _wait_for_status(service, "ready")
         assert service.snapshot().participant_count == 2
         assert service.lifecycle_owner_snapshot()["file_observation_diagnostic_id"] is None
+    finally:
+        await service.close()
+
+
+_INSTANCE = "wrld_12345678-1234-4234-8234-123456789012:2468"
+
+
+def _private_block(instance: str, *, local: str = "Synthetic Self") -> list[str]:
+    return [
+        _line(f"Joining {instance}"),
+        _line("Entering Room: synthetic fixture"),
+        _join(local, _USER_A),
+        _join("Synthetic Peer", _USER_B),
+        _local_init(local),
+    ]
+
+
+def _append(path: Path, *lines: str) -> None:
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write("\n".join(lines) + "\n")
+
+
+def _room_service(tmp_path: Path):
+    created = time.time() - 10
+    path = tmp_path / _log_name(created)
+    snapshots = CountingSnapshots()
+    snapshots.items = (_snapshot(42, r"C:\Synthetic\VRChat.exe", created),)
+    watcher = PinnedWatcherFactory()
+    service = _pinned_service(snapshots, watcher, tmp_path)
+    service.log_owner = lambda pid, _stream: pid == 42
+    service.quiescence_s = 0
+    events = []
+    service.set_room_observer(lambda room, required: events.append((room, required)))
+    service._started = True
+    return service, snapshots, watcher, path, events
+
+
+@pytest.mark.parametrize(
+    ("qualifiers", "eligible"),
+    [
+        (f"~friends({_USER_A})~region(jp)", True),
+        (f"~hidden({_USER_A})~nonce(012abcdef)", True),
+        (f"~private({_USER_A})", True),
+        (f"~private({_USER_A})~canRequestInvite~region(jp)", True),
+        ("~region(jp)", False),
+        ("~group(grp_synthetic)~groupAccessType(plus)", False),
+        (f"~hidden({_USER_A})~private({_USER_A})", False),
+        (f"~newType({_USER_A})", False),
+        (f"~friends({_USER_A})~mystery", False),
+    ],
+)
+async def test_room_replay_exposes_only_the_current_instance_in_private_observer(
+    tmp_path, qualifiers, eligible, caplog
+):
+    service, _, _, path, events = _room_service(tmp_path)
+    instance = _INSTANCE + qualifiers
+    _append(path, *_private_block(_INSTANCE + "0"), *_private_block(instance))
+    try:
+        await service._poll_once(service.generation)
+        expected = RoomObservation(instance, frozenset({_USER_A, _USER_B}), _USER_A, eligible)
+        assert events == [(None, True), (expected, True)]
+        assert service.room_state() == (expected, True)
+        assert service.snapshot().participant_count == 2
+        diagnostics = repr((service.lifecycle_owner_snapshot(), service.snapshot(), service))
+        diagnostics += caplog.text
+        for sensitive in (instance, _USER_A, _USER_B, "Synthetic Self", "Synthetic Peer"):
+            assert sensitive not in diagnostics
+    finally:
+        await service.close()
+
+
+async def test_live_membership_cutoffs_are_ordered_even_within_one_read(tmp_path):
+    service, _, _, path, events = _room_service(tmp_path)
+    room = _INSTANCE + f"~friends({_USER_A})"
+    _append(path, *_private_block(room))
+    try:
+        await service._poll_once(service.generation)
+        events.clear()
+        with path.open("ab") as stream:
+            split = _join("Synthetic Third", _USER_C).encode()
+            stream.write(split[:-6])
+        await service._poll_once(service.generation)
+        assert not events
+        with path.open("ab") as stream:
+            stream.write(split[-6:] + b"\n")
+        _append(path, _leave("Synthetic Third", _USER_C))
+        await service._poll_once(service.generation)
+        assert [entry.members for entry, _ in events] == [
+            frozenset({_USER_A, _USER_B, _USER_C}),
+            frozenset({_USER_A, _USER_B}),
+        ]
+        events.clear()
+        _append(path, _line("OnLeftRoom"), *_private_block(room))
+        await service._poll_once(service.generation)
+        assert events[0] == (None, True)
+        assert events[-1][0].own_id == _USER_A
+        _append(path, _line("OnPlayerJoined unknown-format"))
+        await service._poll_once(service.generation)
+        assert service.room_state() == (None, True)
+    finally:
+        await service.close()
+
+
+@pytest.mark.parametrize(
+    "conflict",
+    [
+        [_join("Synthetic Self", _USER_C)],
+        [_join("Synthetic Self", _USER_C), _leave("Synthetic Self", _USER_A)],
+        [_line(f"post login checks for Synthetic Self ({_USER_C})")],
+        [_local_init("Synthetic SELF")],
+    ],
+)
+async def test_ambiguous_or_contradictory_local_evidence_never_rebinds(tmp_path, conflict):
+    service, _, _, path, _ = _room_service(tmp_path)
+    room = _INSTANCE + f"~hidden({_USER_A})"
+    _append(path, *_private_block(room), *conflict)
+    try:
+        await service._poll_once(service.generation)
+        observed, required = service.room_state()
+        assert required and (observed is None or observed.own_id is None)
+        _append(
+            path,
+            _line(f"Joining {room}"),
+            _join("Synthetic self", _USER_A),
+            _local_init("Synthetic Self"),
+        )
+        await service._poll_once(service.generation)
+        assert service.room_state()[0].own_id is None
+    finally:
+        await service.close()
+
+
+async def test_terminal_closed_file_rotation_and_detach_do_not_serve_cached_roster(tmp_path):
+    service, snapshots, watcher, path, events = _room_service(tmp_path)
+    owned = path
+    service.log_owner = lambda pid, stream: pid == 42 and Path(stream.name) == owned
+    room = _INSTANCE + f"~private({_USER_A})"
+    _append(path, *_private_block(room))
+    try:
+        await service._poll_once(service.generation)
+        assert service.room_state()[0].own_id == _USER_A
+        rotated = tmp_path / _log_name(time.time() - 2)
+        owned = rotated
+        _append(rotated, _local_init("Synthetic Self"), _join("Synthetic Self", _USER_A))
+        await service._poll_once(service.generation)
+        assert service.room_state() == (None, True)
+        _append(rotated, *_private_block(room + "~region(jp)"))
+        await service._poll_once(service.generation)
+        assert service.room_state()[0].instance == room + "~region(jp)"
+        snapshots.items = ()
+        watcher.terminals[-1]("target_exited", None)
+        await asyncio.sleep(0)
+        assert events[-1] == (None, True)
+        assert service.room_state() == (None, True)
+        await service._poll_once(service.generation)
+        assert service.room_state() == (None, False)
+        service.set_room_observer(None)
+        assert events[-1] == (None, True)
+        snapshots.items = (_snapshot(43, r"C:\Synthetic\VRChat.exe", time.time() - 1),)
+        service.set_room_observer(lambda room, required: events.append((room, required)))
+        await service._poll_once(service.generation)
+        assert service.room_state() == (None, True)
+        assert service.snapshot().participant_count == 2
+    finally:
+        await service.close()
+
+
+async def test_absence_required_for_manual_mode_and_selected_vrchat_fails_closed(tmp_path):
+    service, snapshots, _, path, events = _room_service(tmp_path)
+    _append(path, *_private_block(_INSTANCE))
+    discord = CaptureTargetIntent.process_target(ProcessCaptureTargetIntent.discord("stable"))
+    vrchat = CaptureTargetIntent.process_target(
+        ProcessCaptureTargetIntent.generic_executable(r"C:\Synthetic\VRChat.exe")
+    )
+    try:
+        service.set_capture_target(discord)
+        assert events == [(None, True)]
+        snapshots.items += (_snapshot(43, r"C:\Second\VRChat.exe", time.time()),)
+        await service._poll_once(service.generation)
+        assert service.room_state() == (None, True)
+        snapshots.items = ()
+        await service._poll_once(service.generation)
+        assert service.room_state() == (None, False)
+        service.set_capture_target(vrchat)
+        assert service.room_state() == (None, True)
+        service.set_capture_target(discord)
+        assert service.room_state() == (None, False)
+        snapshots.items = (_snapshot(44, "", time.time()),)
+        await service._poll_once(service.generation)
+        assert service.room_state() == (None, True)
+    finally:
+        await service.close()
+
+
+async def test_off_never_checks_log_ownership_and_enable_replays_current_room(tmp_path):
+    service, _, _, path, events = _room_service(tmp_path)
+    service.set_room_observer(None)
+    checks = []
+
+    def check_owner(pid, _stream):
+        checks.append(pid)
+        return True
+
+    service.log_owner = check_owner
+    _append(path, *_private_block(_INSTANCE))
+    try:
+        await service._poll_once(service.generation)
+        assert service.snapshot().participant_count == 2
+        assert not checks
+        assert service.room_state() == (None, True)
+        service.set_room_observer(lambda room, required: events.append((room, required)))
+        await service._poll_once(service.generation)
+        assert checks and service.room_state()[0].own_id == _USER_A
+        service.set_room_observer(None)
+        checks.clear()
+        _append(path, _leave("Synthetic Peer", _USER_B))
+        await service._poll_once(service.generation)
+        assert not checks and service.snapshot().participant_count == 1
+        assert service.room_state() == (None, True)
+    finally:
+        await service.close()
+
+
+async def test_running_observer_tracks_quiet_owned_log_and_recovers_from_ambiguity(tmp_path):
+    created = time.time() - 7200
+    active = tmp_path / _log_name(created + 1800)
+    newer_closed = tmp_path / _log_name(created + 3600)
+    room = _INSTANCE + f"~hidden({_USER_A})"
+    _append(active, *_private_block(room))
+    _append(newer_closed, *_private_block(_INSTANCE))
+    quiet_since = time.time() - 3600
+    os.utime(active, (quiet_since, quiet_since))
+    held = {active}
+    watcher = PinnedWatcherFactory()
+    snapshots = CountingSnapshots()
+    snapshots.items = (_snapshot(42, r"C:\Synthetic\VRChat.exe", created),)
+    service = _pinned_service(snapshots, watcher, tmp_path)
+    service.log_owner = lambda pid, stream: pid == 42 and Path(stream.name) in held
+    updates = asyncio.Queue()
+    service.set_room_observer(lambda room, required: updates.put_nowait((room, required)))
+    current = (RoomObservation(room, frozenset({_USER_A, _USER_B}), _USER_A, True), True)
+
+    async def next_update():
+        return await asyncio.wait_for(updates.get(), 2)
+
+    try:
+        assert await next_update() == (None, True)
+        await service.start()
+        assert await next_update() == current
+        held.add(newer_closed)
+        assert await next_update() == (None, True)
+        held.remove(newer_closed)
+        assert await next_update() == current
+        held.clear()
+        assert await next_update() == (None, True)
+        held.add(active)
+        assert await next_update() == current
+        watcher.terminals[-1]("identity_unavailable", None)
+        assert await next_update() == (None, True)
+        assert await next_update() == current
+        service.stop_ingress()
+        assert await next_update() == (None, True)
+        assert service.room_state() == (None, True)
     finally:
         await service.close()

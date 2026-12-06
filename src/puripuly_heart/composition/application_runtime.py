@@ -251,6 +251,7 @@ from puripuly_heart.core.installation_auth import InstallationAuth
 from puripuly_heart.core.lifecycle import (
     SHUTDOWN_PHASE_FREEZE_INGRESS,
     SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL,
+    SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
 )
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimePort,
@@ -2416,6 +2417,7 @@ def compose_application_runtime(
         osc_state_publisher=lambda: require_vrc_mic_sync().publish_delta(),
         runtime_control_authority=runtime_control_authority,
         runtime_control_activity=runtime_control_activity,
+        peer_sharing_provider=lambda: pipeline_launcher.peer_sharing,
         photo_status_provider=photo_status,
         output_status_provider=lambda: {
             "overlay": {
@@ -2472,12 +2474,31 @@ def compose_application_runtime(
     application.attach_agent_chat(agent_chat)
 
     def on_settings_committed(snapshot: AppSettingsVNext) -> None:
+        if (sharing := pipeline_launcher.peer_sharing) is not None:
+            sharing.set_capture_target(snapshot.intent.desktop_audio.capture_target)
         photo_owner.notify_policy_changed()
         control._publish_committed(snapshot)
 
     settings.observe_commits(on_settings_committed)
+
+    def freeze_peer_sharing() -> None:
+        if (sharing := pipeline_launcher.peer_sharing) is not None:
+            sharing.freeze()
+
     application.register_application_shutdown_callbacks(
         (
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_FREEZE_INGRESS,
+                owner_name="PeerSharingRuntime",
+                callback_name="freeze",
+                callback=freeze_peer_sharing,
+            ),
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
+                owner_name="PeerSharingRuntime",
+                callback_name="close",
+                callback=pipeline_launcher.close_peer_sharing,
+            ),
             application_shutdown_callback(
                 phase=SHUTDOWN_PHASE_FREEZE_INGRESS,
                 owner_name="PhotoApplicationOwner",

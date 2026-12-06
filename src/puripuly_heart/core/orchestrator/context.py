@@ -89,15 +89,24 @@ class ContextResolver:
         return tuple(combined[start:] if start else combined)
 
     @staticmethod
-    def render(entries: tuple[ContextEntry, ...], target_language: str) -> str:
-        return "\n".join(_format_context_line(entry, target_language) for entry in entries)
+    def render(
+        entries: tuple[ContextEntry, ...], target_language: str, *, shared_speakers: bool = False
+    ) -> str:
+        return "\n".join(
+            _format_context_line(entry, target_language, shared_speakers) for entry in entries
+        )
 
 
 def _escape_context_text(text: str) -> str:
     return _CONTEXT_JSON_ENCODER.encode(text).translate(_CONTEXT_ESCAPES)
 
 
-def _format_context_line(entry: ContextEntry, target_language: str) -> str:
-    source = f"- [{entry.channel}] {_escape_context_text(entry.text)}"
+def _format_context_line(entry: ContextEntry, target_language: str, shared_speakers: bool) -> str:
+    label: str = entry.channel
+    if shared_speakers and label == "peer":
+        prefix, space, ordinal = entry.origin.partition(" ")
+        if prefix == "peer" and space and ordinal.isdecimal():
+            label = entry.origin
+    source = f"- [{label}] {_escape_context_text(entry.text)}"
     target = entry.translation_for(target_language)
     return source if target is None else f"{source} => {_escape_context_text(target)}"

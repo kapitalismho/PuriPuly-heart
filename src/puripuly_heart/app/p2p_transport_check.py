@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import socket
-import stat
 import subprocess
 import sys
 import time
@@ -12,8 +10,16 @@ from collections.abc import Callable
 from contextlib import suppress
 from typing import IO, cast
 
+from puripuly_heart.app.p2p_transport_process import (
+    bundled_command as _bundled_command,
+)
+from puripuly_heart.app.p2p_transport_process import (
+    child_environment as _child_environment,
+)
+from puripuly_heart.app.p2p_transport_process import (
+    network_snapshot as _network_snapshot,
+)
 from puripuly_heart.app.p2p_transport_stdio import DiagnosticStdio, JsonLines, encode
-from puripuly_heart.runtime_layout import current_runtime_layout
 
 _TICK = 0.05
 _STARTUP_SECONDS = 22.0
@@ -39,35 +45,6 @@ _HELPER_ERRORS = {
     "stdin_failed",
     "internal_error",
 }
-
-
-def _bundled_command() -> tuple[str, ...]:
-    layout = current_runtime_layout()
-    node = layout.native("p2p", "node.exe")
-    helper = layout.native("p2p", "helper.cjs")
-    for path in (node, helper):
-        if not stat.S_ISREG(path.stat().st_mode):
-            raise FileNotFoundError(path)
-    return str(node), str(helper)
-
-
-def _child_environment() -> dict[str, str]:
-    return {
-        key: value for key, value in os.environ.items() if key.upper() in {"SYSTEMROOT", "WINDIR"}
-    }
-
-
-def _network_snapshot() -> frozenset[tuple[str, str]]:
-    from psutil import net_if_addrs, net_if_stats
-
-    interfaces = net_if_stats()
-    return frozenset(
-        (name, entry.address)
-        for name, entries in net_if_addrs().items()
-        if name in interfaces and interfaces[name].isup
-        for entry in entries
-        if entry.family in {socket.AF_INET, socket.AF_INET6}
-    )
 
 
 def _generation(value: object) -> int | None:

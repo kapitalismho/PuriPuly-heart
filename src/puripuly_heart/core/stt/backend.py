@@ -360,6 +360,9 @@ class STTRecognitionUnitTerminal:
     unit: STTRecognitionUnit
     outcome: Literal["final", "empty", "failed", "cancelled"]
     failure_reason: str | None = None
+    on_self_admission: Callable[[STTRecognitionUnit], None] | None = field(
+        default=None, compare=False, repr=False
+    )
 
 
 STTProviderTurnEvent = (

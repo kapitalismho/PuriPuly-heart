@@ -34,6 +34,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     ProviderRuntimeBuildRequest,
 )
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.core.peer_sharing.sender import SelfSourceCapture, SelfSourceSender
 from puripuly_heart.core.self_capture import (
     SelfCaptureAdmissionPort,
     SelfCaptureAdmissionStatus,
@@ -56,7 +57,7 @@ from puripuly_heart.core.stt.backend import (
     STTProviderTurnTerminal,
 )
 from puripuly_heart.core.stt.diagnostics import recognition_cause
-from puripuly_heart.core.vad.gating import SpeechEnd, SpeechStart
+from puripuly_heart.core.vad.gating import SpeechEnd, SpeechStart, VadGating
 from puripuly_heart.domain.recognition import RecognitionStreamIdentity
 
 logger = logging.getLogger(__name__)
@@ -171,6 +172,9 @@ class _GenerationGuardedVadSink:
     async def handle_stream_input(self, event: CaptureStreamInput) -> None:
         if not self.owner.is_current_generation(self.capture_generation.value):
             return
+        source_capture = self.owner.source_capture
+        if source_capture is not None:
+            source_capture.observe_input(event)
         qwen_discontinuity = (
             self.ledger.settings.provider_id == "qwen_audio"
             and event.boundary_reason == "source_discontinuity"
@@ -198,6 +202,8 @@ class _GenerationGuardedVadSink:
             ledger=self.ledger,
             settings=self.ledger.settings,
             activation_generation=self.capture_generation.value,
+            self_source=source_capture,
+            at_self_turn_boundary=self.ledger.current_open_segment_id is None,
             retention=AudioRetentionBinding(
                 budget=self.retention_budget,
                 dispatcher_owner=object(),
@@ -272,8 +278,12 @@ class _GenerationGuardedVadSink:
             event,
             now_monotonic_s=asyncio.get_running_loop().time(),
         )
+        source_capture = self.owner.source_capture
+        if source_capture is not None:
+            source_capture.observe_vad(event)
         owned = replace(
             observed,
+            self_source=source_capture,
             retention=AudioRetentionBinding(
                 budget=self.retention_budget,
                 dispatcher_owner=object(),
@@ -578,6 +588,7 @@ class SelfCaptureSessionOwner:
         self._run_audio_loop = run_audio_loop
         self._vad_sink = vad_sink
         self._state_changed = state_changed
+        self._source_sender: SelfSourceSender | None = None
         self._diagnostic_sink = diagnostic_sink
         self._audio_gate_reset = audio_gate_reset
         self._state = SelfCaptureSessionState.STOPPED
@@ -616,6 +627,37 @@ class SelfCaptureSessionOwner:
         self._closed = False
         self._state_lock = asyncio.Lock()
         self._activation_lock = asyncio.Lock()
+
+    @property
+    def source_capture(self) -> SelfSourceCapture | None:
+        return self._source_sender.capture if self._source_sender else None
+
+    def bind_source_sender(self, sender: SelfSourceSender | None) -> None:
+        if self._source_sender is sender:
+            return
+        if self._source_sender is not None:
+            self._source_sender.set_capture(None)
+        self._source_sender = sender
+        self._sync_source_capture()
+        if sender is None and isinstance(self._vad, VadGating):
+            self._vad.sharing_segments = None
+
+    def _sync_source_capture(self) -> None:
+        sender = self._source_sender
+        if sender is None:
+            return
+        if isinstance(self._vad, VadGating):
+            self._vad.sharing_segments = sender.sharing_segments
+        if (
+            self._config is not None
+            and self.is_current_generation(self._generation)
+            and self._provider_status is SelfCaptureProviderStatus.READY
+            and self._loop_task is not None
+            and not self._loop_task.done()
+        ):
+            sender.set_capture(self._generation, self._config.provider_id)
+        else:
+            sender.set_capture(None)
 
     @property
     def snapshot(self) -> SelfCaptureSessionSnapshot:
@@ -734,6 +776,8 @@ class SelfCaptureSessionOwner:
 
     def note_input_terminal(self, terminal: STTProviderInputTerminal) -> None:
         segment = terminal.identity.segment
+        if self.source_capture is not None:
+            self.source_capture.discard_piece(segment.segment_id)
         for ledger in reversed(self._segment_ledgers):
             snapshot = ledger.segment_snapshot(segment.segment_id)
             if snapshot is None or snapshot.identity != segment:
@@ -760,6 +804,8 @@ class SelfCaptureSessionOwner:
 
     def note_recognition_terminal(self, terminal: STTProviderTurnTerminal) -> None:
         segment_id = terminal.identity.segment.segment_id
+        if self.source_capture is not None:
+            self.source_capture.segment_terminal(terminal)
         for ledger in reversed(self._segment_ledgers):
             if not ledger.contains_segment(segment_id):
                 continue
@@ -806,6 +852,8 @@ class SelfCaptureSessionOwner:
             or self._state is not SelfCaptureSessionState.RUNNING
         ):
             return
+        if self._source_sender is not None:
+            self._source_sender.set_capture(None)
         generation = self._generation
         failure_reason = (
             SelfCaptureFailureReason.PROVIDER_FAILED
@@ -1999,6 +2047,7 @@ class SelfCaptureSessionOwner:
         return generation != self._generation or self._closed
 
     def _notify_state_changed(self) -> None:
+        self._sync_source_capture()
         if self._state_changed is not None:
             try:
                 self._state_changed(self.snapshot)

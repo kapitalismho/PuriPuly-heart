@@ -23,6 +23,8 @@ from puripuly_heart.core.audio.smart_turn import SmartTurnInferenceOwner
 from puripuly_heart.core.audio.source import AudioSource
 from puripuly_heart.core.audio.streaming_resampler import CaptureMappedStreamingResampler
 from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
+from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
+from puripuly_heart.core.peer_sharing.recovery import PeerRecoveryAudio
 from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart, VadGating
 from puripuly_heart.core.vad.sink import VadEventSink
 
@@ -191,6 +193,9 @@ async def run_audio_vad_loop(
     stream_context_scope: tuple[object, ...] | None = None
     stream_context_floor = 0
     peer_diagnostics = channel_label.lower() == "peer"
+    sharing: PeerRecoveryAudio | None = getattr(sink, "sharing_audio", None)
+    sharing_boundary = sharing.boundary if sharing is not None else 0
+    leading_quiet_chunks = 0
     window_samples = 0
     window_square_sum = 0.0
     window_max_probability: float | None = None
@@ -345,6 +350,7 @@ async def run_audio_vad_loop(
 
     async def _process_buffered_chunks() -> None:
         nonlocal gate_stream_blocked
+        nonlocal leading_quiet_chunks
         nonlocal stream_context_scope, stream_context_floor
         nonlocal buffer
         nonlocal window_samples, window_square_sum, window_max_probability
@@ -352,6 +358,8 @@ async def run_audio_vad_loop(
         nonlocal window_discarded, window_max_discarded_chunks, window_committed
         nonlocal window_rollovers, window_generation, last_discarded_count, window_settings
         while buffer.size >= chunk_samples:
+            if sharing is not None and sharing_boundary != sharing.boundary:
+                return
             chunk = buffer[:chunk_samples]
             buffer = buffer[chunk_samples:]
             chunk_capture = _capture_prefix(capture_buffer, chunk_samples)
@@ -392,6 +400,21 @@ async def run_audio_vad_loop(
                 if delivery_controller is not None
                 else contextlib.nullcontext()
             ):
+                if sharing is not None and sharing_boundary != sharing.boundary:
+                    return
+                if sharing is not None and sharing.skip_leading_speech:
+                    probability = vad.engine.speech_probability(
+                        chunk, sample_rate_hz=target_sample_rate_hz
+                    )
+                    if probability >= vad.continuation_threshold:
+                        leading_quiet_chunks = 0
+                    else:
+                        leading_quiet_chunks += 1
+                        if leading_quiet_chunks >= max(1, vad.hangover_chunks):
+                            sharing.skip_leading_speech = False
+                            leading_quiet_chunks = 0
+                            vad.reset()
+                    continue
                 process_owned = getattr(vad, "process_owned_chunk", None)
                 events = (
                     process_owned(chunk, chunk_capture)
@@ -444,6 +467,8 @@ async def run_audio_vad_loop(
                         speech_observed=speech_observed,
                         observed_at_monotonic_s=monotonic_clock(),
                     )
+                if sharing is not None and sharing_boundary != sharing.boundary:
+                    return
                 handle_stream_input = getattr(sink, "handle_stream_input", None)
                 if callable(handle_stream_input):
                     if not permitted:
@@ -474,6 +499,8 @@ async def run_audio_vad_loop(
                             )
                         )
                 for event in events:
+                    if sharing is not None and sharing_boundary != sharing.boundary:
+                        return
                     await _dispatch(event)
             if (
                 peer_diagnostics
@@ -548,6 +575,62 @@ async def run_audio_vad_loop(
             source_end_monotonic_s=observed_at,
         )
 
+    async def _feed(pcm: np.ndarray, mapping: AudioCaptureSpan) -> None:
+        nonlocal buffer
+        buffer = np.concatenate([buffer, pcm.reshape(-1)]) if buffer.size else pcm.reshape(-1)
+        capture_buffer.append(mapping)
+        await _process_buffered_chunks()
+
+    async def _replay() -> None:
+        assert sharing is not None
+        while not sharing.direct and sharing_boundary == sharing.boundary:
+            replay = sharing.pop()
+            if replay is None:
+                break
+            await _feed(*replay)
+
+    in_frame = False
+    replay_scope: LifecycleScope | None = None
+    replay_task: asyncio.Task[None] | None = None
+
+    def wake_capture() -> None:
+        nonlocal replay_task, replay_scope
+        if not in_frame and (replay_task is None or replay_task.done()):
+            if replay_scope is None:
+                replay_scope = LifecycleScope("PeerAudioRecovery")
+            replay_task = start_lifecycle_task(replay_scope, _replay(), name="resume")
+
+    async def _route_audio(pcm: np.ndarray, mapping: AudioCaptureSpan) -> None:
+        nonlocal sharing_boundary, buffer, stream_context_scope, leading_quiet_chunks
+        if sharing is not None:
+            if sharing_boundary != sharing.boundary:
+                sharing_boundary = sharing.boundary
+                leading_quiet_chunks = 0
+                buffer = buffer[:0]
+                capture_buffer.clear()
+                stream_context_scope = None
+                sealed = vad.seal_active(reason="source_eof")
+                if sealed is not None and (
+                    segment_ledger is None or segment_ledger.contains_segment(sealed.utterance_id)
+                ):
+                    await _dispatch(sealed)
+                if delivery_controller is not None:
+                    delivery_controller.invalidate_context()
+            if sharing.direct:
+                sharing.retain(pcm, mapping)
+                return
+            if sharing.recovering:
+                await _replay()
+                if sharing.direct or sharing_boundary != sharing.boundary:
+                    return
+                selected = sharing.after_cut(pcm, mapping)
+                if selected is None:
+                    return
+                pcm, mapping = selected
+        await _feed(pcm, mapping)
+
+    if sharing is not None:
+        sharing.on_fallback = wake_capture
     try:
         async for frame in _frames_with_progress(
             source,
@@ -556,6 +639,10 @@ async def run_audio_vad_loop(
             monotonic_clock=monotonic_clock,
             no_frame_timeout_s=no_frame_timeout_s,
         ):
+            in_frame = True
+            if replay_task is not None:
+                await replay_task
+                replay_task = None
             capture = frame.capture
             if capture is None and frame.samples.size:
                 capture = _source_capture(frame)
@@ -591,6 +678,8 @@ async def run_audio_vad_loop(
             )
             discarded = (*frame.discarded_capture_before, *normalizer_discarded)
             if discontinuity is not None or epoch_changed:
+                if sharing is not None and sharing.direct:
+                    sharing.discard_frames()
                 await _handle_discontinuity(discarded)
             elif discarded and segment_ledger is not None:
                 segment_ledger.claim_open_content_for_failure(discarded)
@@ -598,9 +687,13 @@ async def run_audio_vad_loop(
             if normalized.size:
                 if normalized_capture is None:
                     raise RuntimeError("normalized audio has no capture mapping")
-                buffer = np.concatenate([buffer, normalized.reshape(-1)])
-                capture_buffer.append(normalized_capture)
-                await _process_buffered_chunks()
+                await _route_audio(normalized, normalized_capture)
+            if sharing is not None and not sharing.direct and sharing.recovering:
+                await _replay()
+            in_frame = False
+        in_frame = True
+        if replay_task is not None:
+            await replay_task
         terminal_reason = _terminal_reason(source)
         if normalizer is None:
             return
@@ -615,8 +708,7 @@ async def run_audio_vad_loop(
         if tail.size:
             if tail_capture is None:
                 raise RuntimeError("resampler tail has no capture mapping")
-            buffer = np.concatenate([buffer, tail.reshape(-1)])
-            capture_buffer.append(tail_capture)
+            await _route_audio(tail, tail_capture)
         await _process_buffered_chunks()
 
         if buffer.size and not (
@@ -661,6 +753,10 @@ async def run_audio_vad_loop(
         _flush_peer_window("cancel")
         raise
     finally:
+        if sharing is not None:
+            sharing.on_fallback = None
+        if replay_scope is not None:
+            await replay_scope.close()
         _flush_peer_window("exit")
         if delivery_controller is not None:
             primary_exception = sys.exception()

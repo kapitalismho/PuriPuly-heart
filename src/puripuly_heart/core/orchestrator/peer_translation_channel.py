@@ -53,6 +53,7 @@ from puripuly_heart.core.orchestrator.translation_turn import (
     TranslationTurnProcessResult,
     TranslationTurnRequest,
 )
+from puripuly_heart.core.peer_sharing.contracts import SourceUnit
 from puripuly_heart.core.speaker_identity import PeerSpeakerIdentityAllocator
 from puripuly_heart.core.stt.backend import (
     STTFinalSpeakerRevision,
@@ -76,6 +77,7 @@ from puripuly_heart.domain.events import (
 )
 from puripuly_heart.domain.models import (
     ChannelId,
+    FinalSpeakerRun,
     Transcript,
     Translation,
 )
@@ -107,6 +109,8 @@ class PeerTranslationChannelOwner:
     _turn_order_offsets: OrderedDict[tuple[int, str], int] = field(default_factory=OrderedDict)
     _retired_local_vad_ids: OrderedDict[UUID, None] = field(default_factory=OrderedDict)
     _accepting_events: bool = field(init=False, default=True)
+    _obsolete_room_generation: int = field(init=False, default=-1)
+    mixed_audio_blocked: Callable[[], bool] | None = None
     cloud_captions: PeerCaptionOwner = field(init=False)
     _cloud_final_scopes: dict[
         UUID,
@@ -399,6 +403,52 @@ class PeerTranslationChannelOwner:
     async def handle_stream_input(self, owned: OwnedStreamInput) -> None:
         self._require_ingress()
         await self.local_asr_runtime.handle_stream_input("peer", owned)
+
+    def cutoff_sharing_room(self, retired_generation: int | None) -> None:
+        if retired_generation is not None:
+            self._obsolete_room_generation = max(self._obsolete_room_generation, retired_generation)
+        self.cloud_captions.cutoff_room()
+        self.runtime.clear_context()
+
+    def _room_retired(self, generation: int | None) -> bool:
+        return generation is not None and generation <= self._obsolete_room_generation
+
+    async def handle_shared_original(
+        self,
+        unit: SourceUnit,
+        *,
+        identity: UUID,
+        speaker: str,
+        room: str,
+        scope: tuple[object, ...],
+        generation: int,
+    ) -> None:
+        order = self._allocate_publication_order(generation)
+        if not self.output_projection.output_runtime.peer_publication_is_authorized(
+            generation, order
+        ):
+            return
+        self._unit_publication_order_by_generation = {generation: order}
+        # A parked recognizer can keep the same provider epoch. Its next fresh
+        # segment must start after any originals admitted during that pause.
+        self._turn_order_offsets.clear()
+        transcript = Transcript(
+            identity,
+            unit.text,
+            True,
+            self.clock.now(),
+            "peer",
+            final_speaker_runs=(
+                FinalSpeakerRun(
+                    unit.text, speaker, room, source="peer_sharing", attribution_state="identified"
+                ),
+            ),
+            publication_generation=generation,
+            source_order=order,
+        )
+        await self.cloud_captions.shared_final(
+            transcript, unit=unit, scope=scope, config=self.translation_runtime_config_snapshot()
+        )
 
     def _allocate_publication_order(
         self,
@@ -723,6 +773,10 @@ class PeerTranslationChannelOwner:
         if isinstance(event, STTPartialEvent):
             if event.channel != "peer":
                 raise ValueError("Peer translation owner received a non-Peer partial event")
+            if self._room_retired(event.transcript.publication_generation) or (
+                self.mixed_audio_blocked is not None and self.mixed_audio_blocked()
+            ):
+                return
             provider_id = self._current_provider_id()
             if self._cloud_captions_accept(provider_id):
                 await self.cloud_captions.partial(
@@ -737,6 +791,12 @@ class PeerTranslationChannelOwner:
             if event.channel != "peer":
                 raise ValueError("Peer translation owner received a non-Peer final event")
             metadata = self._cloud_final_scopes.pop(event.transcript.utterance_id, None)
+            if self._room_retired(event.transcript.publication_generation) or (
+                metadata is None
+                and self.mixed_audio_blocked is not None
+                and self.mixed_audio_blocked()
+            ):
+                return
             if metadata is None:
                 provider_id = self._current_provider_id()
                 metadata = (
@@ -757,6 +817,8 @@ class PeerTranslationChannelOwner:
                 )
                 return
             await self.cloud_captions.retire(event.transcript.utterance_id)
+            if self._room_retired(event.transcript.publication_generation):
+                return
             configuration = self.translation_runtime_config_snapshot().value
             self.diagnostics.emit(
                 RuntimeDiagnostic(
@@ -845,6 +907,8 @@ class PeerTranslationChannelOwner:
     async def on_child_created(self, child: TranslationTurnChild) -> None:
         if child.channel != "peer":
             raise ValueError("Peer translation owner received a non-Peer child")
+        if self._room_retired(child.transcript.publication_generation):
+            raise asyncio.CancelledError
         self._register_peer_logical_turn(
             parent_utterance_id=child.parent_utterance_id,
             peer_turn_id=child.utterance_id,
@@ -882,8 +946,15 @@ class PeerTranslationChannelOwner:
         if child.channel != "peer":
             raise ValueError("Peer translation owner received a non-Peer child")
         runtime = self.runtime
+
+        def cancelled() -> bool:
+            return (
+                self._room_retired(child.transcript.publication_generation)
+                or cancellation_requested()
+            )
+
         config_snapshot = child.config_snapshot
-        if cancellation_requested():
+        if cancelled():
             raise asyncio.CancelledError
         target_language = (
             self._target_language_for(runtime, config_snapshot.value)
@@ -923,16 +994,16 @@ class PeerTranslationChannelOwner:
         else:
             result = await self.translation_requests.process(
                 request,
-                cancellation_requested=cancellation_requested,
+                cancellation_requested=cancelled,
                 prepared=prepared,
             )
-        if cancellation_requested():
+        if cancelled():
             raise asyncio.CancelledError
         if result.output is not None:
             await self.output_projection.project_peer_overlay(
                 self._prepared_output_submission(result.output),
                 early=True,
-                cancellation_requested=cancellation_requested,
+                cancellation_requested=cancelled,
             )
         return result
 
@@ -976,6 +1047,8 @@ class PeerTranslationChannelOwner:
     ) -> None:
         if any(child.channel != "peer" for child in children):
             raise ValueError("Peer translation owner received a non-Peer parent")
+        if any(self._room_retired(child.transcript.publication_generation) for child in children):
+            raise asyncio.CancelledError
         for child in children:
             self._speaker_identities.observe(
                 child.transcript,
@@ -1031,8 +1104,9 @@ class PeerTranslationChannelOwner:
         prepared = self._prepared_requests.pop(child.utterance_id, None)
         runtime = self.runtime
         runtime.translation_tasks.pop(child.utterance_id, None)
+        retired = self._room_retired(child.transcript.publication_generation)
         output_submitted = self.translation_turns.child_output_was_submitted(child.utterance_id)
-        if not output_submitted:
+        if not output_submitted and not retired:
             self.output_projection.record_child_terminal_conversation(
                 child,
                 outcome,
@@ -1046,6 +1120,7 @@ class PeerTranslationChannelOwner:
                 "cancelled",
             }
             and not output_submitted
+            and not retired
             and not self.output_projection.peer_overlay_was_projected(
                 child.parent_utterance_id, child.sequence
             )
@@ -1216,6 +1291,8 @@ class PeerTranslationChannelOwner:
             submission
         )
         try:
+            if self._room_retired(submission.publication_generation):
+                return TranslationResultProjectionReceipt(True)
             if translation is not None:
                 runtime.get_or_create_bundle(utterance_id).with_translation(translation)
             receipt = await self.output_projection.project_translation_result(

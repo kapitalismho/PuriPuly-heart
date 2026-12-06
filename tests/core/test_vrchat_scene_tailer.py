@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -12,6 +14,7 @@ from puripuly_heart.core.vrchat_scene_tailer import (
     VrchatSceneLogTailer,
     VrchatSceneLogTruncated,
     log_start_time,
+    process_holds_log,
     select_vrchat_log,
 )
 
@@ -356,3 +359,32 @@ def test_scan_distinguishes_missing_directory_from_failed_observation(tmp_path, 
     with pytest.raises(PermissionError) as caught:
         VrchatSceneLogTailer(tmp_path, str).scan_candidates(create_time=1788767641.0)
     assert caught.value is original
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows log handle ownership")
+def test_log_ownership_ends_when_writer_closes_its_handle(tmp_path):
+    path = tmp_path / "synthetic.txt"
+    path.touch()
+    writer = (
+        "import os, sys; f=open(sys.argv[1], 'ab'); print(os.getpid(), flush=True); "
+        "input(); f.close(); print('closed', flush=True); input()"
+    )
+    with (
+        subprocess.Popen(
+            [sys.executable, "-I", "-c", writer, str(path)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as child,
+        path.open("rb") as reader,
+    ):
+        try:
+            writer_pid = int(child.stdout.readline())
+            assert process_holds_log(writer_pid, reader)
+            child.stdin.write("\n")
+            child.stdin.flush()
+            assert child.stdout.readline().strip() == "closed"
+            assert not process_holds_log(writer_pid, reader)
+        finally:
+            child.stdin.write("\n")
+            child.stdin.flush()

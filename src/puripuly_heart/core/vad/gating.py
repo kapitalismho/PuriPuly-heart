@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import uuid
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
@@ -67,6 +68,7 @@ class VadGating:
     start_debounce_chunks: int
     start_commit_chunks: int
     external_delivery_boundaries: bool
+    sharing_segments: Callable[[], bool] | None
     _ring: RingBufferF32
     _in_speech: bool
     _utterance_id: UUID | None
@@ -136,6 +138,7 @@ class VadGating:
         self.start_debounce_chunks = start_debounce_chunks
         self.start_commit_chunks = start_commit_chunks
         self.external_delivery_boundaries = external_delivery_boundaries
+        self.sharing_segments = None
 
         chunk_ms = (self.chunk_samples / self.sample_rate_hz) * 1000.0
         self.hangover_chunks = int(math.ceil(hangover_ms / chunk_ms)) if hangover_ms > 0 else 0
@@ -346,13 +349,23 @@ class VadGating:
         if self.external_delivery_boundaries:
             self._append_ring(chunk, capture)
             return events
-        elif self._silence_run >= self.hangover_chunks:
-
+        reason: SpeechBoundaryReason = "silence"
+        if self.sharing_segments is not None and self.sharing_segments():
+            long_piece = self._speech_sample_count > 4 * self.sample_rate_hz
+            if long_piece:
+                reason = "decay"
+            threshold_ms = 192 if long_piece else 500
+            seal = (
+                self._silence_run * self.chunk_samples * 1000 >= threshold_ms * self.sample_rate_hz
+            )
+        else:
+            seal = self._silence_run >= self.hangover_chunks
+        if seal:
             events.append(
                 SpeechEnd(
                     self._utterance_id,
                     trailing_silence_ms=trailing_silence_ms,
-                    reason="silence",
+                    reason=reason,
                 )
             )  # type: ignore[arg-type]
             self._reset_active_segment()

@@ -8,8 +8,9 @@ import time
 from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
+from weakref import ReferenceType, ref
 
 import numpy as np
 
@@ -61,6 +62,9 @@ from puripuly_heart.core.stt.scoped_normalizer import (
 )
 from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart
 from puripuly_heart.domain.recognition import RecognitionStreamIdentity
+
+if TYPE_CHECKING:
+    from puripuly_heart.core.peer_sharing.sender import SelfSourceCapture
 
 logger = logging.getLogger(__name__)
 
@@ -305,6 +309,9 @@ class ScopedRecognitionEngine:
         }
     )
     _session: STTScopedTurnSession | None = field(init=False, default=None, repr=False)
+    _source_ref: ReferenceType[SelfSourceCapture] | None = field(
+        init=False, default=None, repr=False
+    )
     _session_consumer: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
     _session_opened_at_s: float | None = field(init=False, default=None, repr=False)
     _session_scope: tuple[object, ...] | None = field(init=False, default=None, repr=False)
@@ -517,6 +524,8 @@ class ScopedRecognitionEngine:
                 or (owned.is_current is not None and not owned.is_current())
             ):
                 return
+            if self.channel == "self" and self._session is not None:
+                self._observe_existing_session(owned.self_source, owned.settings)
             if owned.event.boundary_reason not in (None, "source_eof"):
                 await self.abort(reason=owned.event.boundary_reason)
                 return
@@ -542,7 +551,13 @@ class ScopedRecognitionEngine:
                     recovery.pending = False
                     watchdogs = self.watchdog_resolver(owned.settings)
                     try:
-                        await self._ensure_session(owned.settings, watchdogs, authority_generation)
+                        await self._ensure_session(
+                            owned.settings,
+                            watchdogs,
+                            authority_generation,
+                            source=owned.self_source,
+                            at_boundary=owned.at_self_turn_boundary,
+                        )
                     except asyncio.CancelledError:
                         await self.abort(reason="cancelled")
                         raise
@@ -716,6 +731,8 @@ class ScopedRecognitionEngine:
             max(span.normalized_end_sample or 0 for span in ranges),
         )
         try:
+            if (source := self._self_source()) is not None:
+                source.provider_audio(ranges, count)
             written = await self._run_stream_write(
                 session,
                 session.send_stream_audio(float32_to_pcm16le_bytes(samples), source_ranges=ranges),
@@ -1208,7 +1225,9 @@ class ScopedRecognitionEngine:
             self._retire_current_session(watchdogs)
         open_failure: BaseException | None = None
         try:
-            await self._ensure_session(settings, watchdogs, authority_generation)
+            await self._ensure_session(
+                settings, watchdogs, authority_generation, source=owned.self_source
+            )
         except Exception as exc:
             if authority_generation != self._authority_generation:
                 return
@@ -1561,6 +1580,8 @@ class ScopedRecognitionEngine:
                         turn.admitted_rolling_frontier, span.normalized_end_sample
                     )
         try:
+            if (source := self._self_source()) is not None:
+                source.provider_audio(source_ranges, sample_count)
             operation = session.send_turn_audio(
                 turn.identity,
                 pcm,
@@ -1642,11 +1663,29 @@ class ScopedRecognitionEngine:
             self._turn_resolved.set()
         await self._drain_completed_turns()
 
+    def _self_source(self) -> SelfSourceCapture | None:
+        return self._source_ref() if self._source_ref is not None else None
+
+    def _observe_existing_session(
+        self, source: SelfSourceCapture | None, settings: AudioSegmentSettingsSnapshot
+    ) -> None:
+        if source is None or source is self._self_source() or self._provider_epoch_id is None:
+            return
+        self._source_ref = ref(source)
+        source.session_opened(
+            self._provider_epoch_id,
+            self._recognizer_id(self._session) or settings.provider_id,
+            None,
+        )
+
     async def _ensure_session(
         self,
         settings: AudioSegmentSettingsSnapshot,
         watchdogs: STTRecognitionWatchdogs,
         authority_generation: int,
+        *,
+        source: SelfSourceCapture | None = None,
+        at_boundary: bool = True,
     ) -> None:
         scope = self._settings_scope(settings)
         if (
@@ -1667,6 +1706,8 @@ class ScopedRecognitionEngine:
                 self._retire_current_session(watchdogs)
             elif self._session_scope == scope:
                 if not self._session_near_ceiling():
+                    if self.channel == "self":
+                        self._observe_existing_session(source, settings)
                     return
                 self._retire_current_session(
                     reason="provider_session_lifetime_exceeded", resume_stream=True
@@ -1696,6 +1737,7 @@ class ScopedRecognitionEngine:
             if self._closed or authority_generation != self._authority_generation:
                 return
             epoch_id = uuid4().hex
+            source_scope = source.scope if source is not None and at_boundary else None
             task = asyncio.create_task(
                 self.session_factory(settings, epoch_id),
                 name=f"scoped-stt-open:{epoch_id}",
@@ -1782,6 +1824,13 @@ class ScopedRecognitionEngine:
                         self._consume_session_events(session, epoch_id),
                         name=f"scoped-stt-events:{epoch_id}",
                     )
+                    if self.channel == "self" and source is not None:
+                        self._source_ref = ref(source)
+                        source.session_opened(
+                            epoch_id,
+                            self._recognizer_id(session) or settings.provider_id,
+                            source_scope,
+                        )
                     self._schedule_lifetime_check()
                     return
             if last_error is not None:
@@ -2045,6 +2094,14 @@ class ScopedRecognitionEngine:
             stats.seal_reason = seal_reason
         return suffix
 
+    def _unit_terminal(self, event: STTRecognitionUnit) -> STTRecognitionUnitTerminal:
+        source = self._self_source()
+        return STTRecognitionUnitTerminal(
+            event,
+            "final" if event.text else "empty",
+            on_self_admission=source.event_terminal if source is not None else None,
+        )
+
     async def _consume_session_events(
         self,
         session: STTScopedTurnSession,
@@ -2095,9 +2152,7 @@ class ScopedRecognitionEngine:
                     self._episode_failures = 0
                     self._recovery_backoff_pending = False
                     self._episode_cause = None
-                    await self._emit(
-                        STTRecognitionUnitTerminal(event, "final" if event.text else "empty")
-                    )
+                    await self._emit(self._unit_terminal(event))
                     continue
                 if isinstance(event, STTProviderEpochEnded):
                     if event.provider_epoch_id != epoch_id:
@@ -3065,6 +3120,9 @@ class ScopedRecognitionEngine:
                 pending_turn.watchdogs if pending_turn is not None else STTRecognitionWatchdogs()
             )
         epoch_id = self._provider_epoch_id
+        if (source := self._self_source()) is not None:
+            source.session_retired(epoch_id)
+        self._source_ref = None
         recovery = self._stream_recovery
         if (
             resume_stream

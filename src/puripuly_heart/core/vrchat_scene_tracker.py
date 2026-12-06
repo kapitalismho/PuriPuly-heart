@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from puripuly_heart.core.peer_sharing.contracts import RoomObservation
 from puripuly_heart.core.vrchat_scene import SceneStatus, VrchatSceneSnapshot
 from puripuly_heart.core.vrchat_scene_events import (
     DEGRADED_SNAPSHOT,
@@ -11,8 +12,10 @@ from puripuly_heart.core.vrchat_scene_events import (
     InstanceTransition,
     LeftRoom,
     LocalPlayerInitialized,
+    LoginChecked,
     PlayerJoined,
     PlayerLeft,
+    UntrustedRoom,
     VrchatSceneEvent,
     ready_snapshot,
 )
@@ -136,4 +139,88 @@ class VrchatScenePresenceTracker:
         return UNAVAILABLE_SNAPSHOT
 
 
-__all__ = ["VrchatScenePresenceTracker"]
+@dataclass(slots=True, repr=False)
+class VrchatRoomTracker:
+    _location: InstanceTransition | None = None
+    _awaiting_enter: bool = False
+    _members: set[str] = field(default_factory=set)
+    _first_id_by_name: dict[bytes, str | None] = field(default_factory=dict)
+    _local_name: bytes | None = None
+    _login_id: str | None = None
+    _login_conflict: bool = False
+
+    def on_event(self, event: VrchatSceneEvent) -> None:
+        if isinstance(event, LoginChecked):
+            if event.user_id is None or (
+                self._login_id is not None and event.user_id != self._login_id
+            ):
+                self._login_conflict = True
+            self._login_id = event.user_id
+            return
+        if isinstance(event, InstanceTransition):
+            if event.entering and self._awaiting_enter:
+                self._awaiting_enter = False
+                return
+            self._clear()
+            if event.instance is not None:
+                self._location = event
+                self._awaiting_enter = True
+            return
+        if self._location is None:
+            return
+        self._awaiting_enter = False
+        if isinstance(event, (IdlessPresence, UntrustedRoom, LeftRoom)):
+            self._clear()
+        elif isinstance(event, PlayerJoined):
+            if event.name_key is None:
+                self._clear()
+                return
+            self._members.add(event.user_id)
+            if self._local_name is not None and event.name_key != self._local_name:
+                return
+            previous = self._first_id_by_name.setdefault(event.name_key, event.user_id)
+            if previous != event.user_id:
+                self._first_id_by_name[event.name_key] = None
+        elif isinstance(event, PlayerLeft):
+            if (
+                event.user_id not in self._members
+                or event.user_id == self._login_id
+                or (
+                    self._local_name is not None
+                    and event.user_id == self._first_id_by_name.get(self._local_name)
+                )
+            ):
+                self._clear()
+                return
+            self._members.remove(event.user_id)
+        elif isinstance(event, LocalPlayerInitialized):
+            if event.name_key is None or (
+                self._local_name is not None and self._local_name != event.name_key
+            ):
+                self._clear()
+                return
+            if self._local_name is None:
+                self._local_name = event.name_key
+                names = self._first_id_by_name
+                self._first_id_by_name = (
+                    {event.name_key: names[event.name_key]} if event.name_key in names else {}
+                )
+
+    def observation(self) -> RoomObservation | None:
+        location = self._location
+        if location is None or location.instance is None or self._login_conflict:
+            return None
+        own = self._first_id_by_name.get(self._local_name) if self._local_name is not None else None
+        if own not in self._members or (self._login_id is not None and own != self._login_id):
+            own = None
+        return RoomObservation(location.instance, frozenset(self._members), own, location.eligible)
+
+    def _clear(self) -> None:
+        self._awaiting_enter = False
+        self._location = None
+        self._members.clear()
+        self._first_id_by_name.clear()
+        self._local_name = None
+
+
+__all__ = ["VrchatRoomTracker", "VrchatScenePresenceTracker"]

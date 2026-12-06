@@ -528,3 +528,200 @@ test('a survivor finds later listen-only replacements without a network-change s
   survivor.command({ op: 'stop' })
   assert.equal(await survivor.done, 0)
 })
+
+test('four application helpers address Noise streams by handshake, not topic or peer-supplied ID', { timeout: 7_000 }, async (t) => {
+  const network = await require('hyperdht/testnet')(2)
+  t.after(() => network.destroy())
+  const shared = randomBytes(32)
+  const peers = []
+  const observer = network.createNode({ firewalled: false })
+  for (let i = 0; i < 4; i++) {
+    const dht = network.createNode({ firewalled: false })
+    const peer = parent(t, (hooks) => createTransport(hooks, dht), { application: true })
+    peers.push(peer)
+    peer.command({ op: 'init', seed: randomBytes(32).toString('hex') })
+    await peer.observed('listening')
+    await topic(peer, shared.toString('hex'))
+    let visible = false
+    for (let attempt = 0; attempt < 30 && !visible; attempt++) {
+      for await (const result of observer.lookup(shared)) {
+        if (result.peers.some((p) => p.publicKey.toString('hex') === peer.rows[0].key)) visible = true
+      }
+      if (!visible) await wait(10)
+    }
+    assert(visible)
+  }
+  await Promise.all(peers.map((p) => p.observed('connected', undefined, 3)))
+  const linkTo = (from, to) => from.rows.find((r) => r.event === 'connected' && r.key === to.rows[0].key)
+  const handshakes = new Set()
+  for (let i = 0; i < peers.length; i++) {
+    for (let j = i + 1; j < peers.length; j++) {
+      const a = linkTo(peers[i], peers[j])
+      const b = linkTo(peers[j], peers[i])
+      assert(a && b)
+      assert.match(a.handshake, /^[0-9a-f]{128}$/)
+      assert.equal(a.handshake, b.handshake)
+      handshakes.add(a.handshake)
+    }
+  }
+  assert.equal(handshakes.size, 6)
+  const [sender, first, second, isolated] = peers
+  const one = linkTo(sender, first)
+  const two = linkTo(sender, second)
+  const send = (link, text) => sender.command({ op: 'send', link, body: Buffer.from(text).toString('base64') })
+  const received = (peer) => peer.rows.filter((r) => r.event === 'frame').map((r) => [r.link, Buffer.from(r.body, 'base64').toString()])
+  send(one.link, 'only first')
+  send(two.link, 'only second')
+  send(one.link, 'after first')
+  await Promise.all([first.observed('frame', undefined, 2), second.observed('frame'), sender.observed('sent', undefined, 3)])
+  assert.deepEqual(received(first), [[linkTo(first, sender).link, 'only first'], [linkTo(first, sender).link, 'after first']])
+  assert.deepEqual(received(second), [[linkTo(second, sender).link, 'only second']])
+  assert.deepEqual(received(isolated), [])
+  await topic(sender, null)
+  const withdrawal = Buffer.from('withdraw').toString('base64')
+  sender.command({ op: 'control', link: one.link, body: withdrawal })
+  assert((await first.observed('frame', undefined, 3)).body === withdrawal)
+  await topic(sender, randomBytes(32).toString('hex'))
+  send(one.link, 'reproved on existing link')
+  await first.observed('frame', undefined, 4)
+  assert.equal(received(first).at(-1)[0], linkTo(first, sender).link)
+  sender.command({ op: 'drop', link: one.link })
+  await first.observed('disconnected')
+  send(one.link, 'never redirect a retired link')
+  send(two.link, 'still second')
+  await second.observed('frame', undefined, 2)
+  assert.equal(received(second).at(-1)[1], 'still second')
+  assert.equal(received(first).length, 4)
+  assert.deepEqual(received(isolated), [])
+  for (const peer of peers) peer.command({ op: 'stop' })
+  assert.deepEqual(await Promise.all(peers.map((p) => p.done)), [0, 0, 0, 0])
+})
+
+test('application stdio carries the full opaque frame and restart preserves only the key', { timeout: 6_000 }, async (t) => {
+  const { spawn } = require('node:child_process')
+  const { createInterface } = require('node:readline')
+  const network = await require('hyperdht/testnet')(2)
+  t.after(() => network.destroy())
+  const dht = network.createNode({ firewalled: false })
+  const a = parent(t, (hooks) => createTransport(hooks, dht), { application: true, recoveryDelayMs: 30 })
+  const shared = randomBytes(32).toString('hex')
+  a.command({ op: 'init', seed: randomBytes(32).toString('hex') })
+  await a.observed('listening')
+  await topic(a, shared)
+  const seed = randomBytes(32).toString('hex')
+  const wrapper = `
+    const DHT = require('hyperdht')
+    const { runHelper, createTransport } = require('./helper.cjs')
+    const node = new DHT({ bootstrap: JSON.parse(process.argv[1]), firewalled: false, host: '127.0.0.1' })
+    runHelper(process.stdin, process.stdout, hooks => createTransport(hooks, node), { application: true })
+      .done.then(code => process.exit(code))
+  `
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(systemroot|windir)$/i.test(k)))
+  let oldKey, oldHash
+  for (let run = 1; run <= 2; run++) {
+    const b = spawn(process.execPath, ['--no-global-search-paths', '-e', wrapper, JSON.stringify(network.bootstrap)],
+      { cwd: __dirname, env, stdio: ['pipe', 'pipe', 'ignore'] })
+    const exit = once(b, 'exit')
+    t.after(async () => { if (b.exitCode === null && b.signalCode === null) b.kill(); await exit })
+    const lines = createInterface({ input: b.stdout })[Symbol.asyncIterator]()
+    const next = async () => {
+      const line = await lines.next()
+      assert(!line.done)
+      return JSON.parse(line.value)
+    }
+    const command = (row) => b.stdin.write(JSON.stringify(row) + '\n')
+    command({ op: 'init', seed })
+    const identity = await next()
+    assert.equal(identity.event, 'identity')
+    if (oldKey) assert(identity.key === oldKey)
+    oldKey = identity.key
+    assert.equal((await next()).event, 'bootstrapped')
+    assert.equal((await next()).event, 'listening')
+    command({ op: 'topic', topic: shared })
+    const remote = await next()
+    const here = await a.observed('connected', undefined, run)
+    assert(remote.event === 'connected' && remote.key === a.rows[0].key && here.key === identity.key)
+    assert(remote.handshake === here.handshake && remote.handshake !== oldHash)
+    oldHash = remote.handshake
+    const body = randomBytes(32 * 1024).toString('base64')
+    a.command({ op: 'send', link: here.link, body })
+    const full = await next()
+    assert(full.event === 'frame' && full.body === body && full.link === remote.link)
+    command({ op: 'send', link: remote.link, body })
+    assert((await a.observed('frame', undefined, run)).body === body)
+    assert.equal((await next()).event, 'sent')
+    command({ op: 'stop' })
+    assert.deepEqual(await exit, [0, null])
+    await a.observed('disconnected', undefined, run)
+  }
+})
+
+test('simultaneous announces discover an initially invisible pair without losing healthy links', { timeout: 6_000 }, async (t) => {
+  const network = await require('hyperdht/testnet')(2)
+  t.after(() => network.destroy())
+  let revealPair = false
+  const keys = []
+  const lookups = [0, 0, 0]
+  const hosts = []
+  for (let i = 0; i < 3; i++) {
+    const dht = network.createNode({ firewalled: false })
+    const announce = dht.announce.bind(dht)
+    dht.announce = (...args) => {
+      const attempt = ++lookups[i]
+      const query = announce(...args)
+      const replies = query[Symbol.asyncIterator].bind(query)
+      query[Symbol.asyncIterator] = async function * () {
+        for await (const reply of replies()) {
+          if (i < 2 && (attempt === 1 || !revealPair)) {
+            yield { ...reply, peers: reply.peers.filter(p => p.publicKey.toString('hex') !== keys[1 - i]) }
+          } else {
+            yield reply
+          }
+        }
+      }
+      return query
+    }
+    const host = parent(t, (hooks) => createTransport(hooks, dht), { application: true, recoveryDelayMs: 180 })
+    hosts.push(host)
+    host.command({ op: 'init', seed: randomBytes(32).toString('hex') })
+  }
+  await Promise.all(hosts.map(host => host.observed('listening')))
+  keys.push(...hosts.map(host => host.rows[0].key))
+  const shared = randomBytes(32).toString('hex')
+  for (const host of hosts) host.command({ op: 'topic', topic: shared })
+  const connected = (host) => host.rows.filter(r => r.event === 'connected')
+  await Promise.all(hosts.map((host, i) => host.observed('connected', undefined, i === 2 ? 2 : 1)))
+  assert(connected(hosts[0])[0].key === keys[2] && connected(hosts[1])[0].key === keys[2])
+  revealPair = true
+  await Promise.all(hosts.map(host => host.observed('connected', undefined, 2)))
+  assert(lookups[0] > 1 || lookups[1] > 1)
+  const missing = connected(hosts[0]).find(r => r.key === keys[1])
+  const healthy = connected(hosts[0]).find(r => r.key === keys[2])
+  const body = Buffer.from('after discovery').toString('base64')
+  for (const link of [missing.link, healthy.link]) hosts[0].command({ op: 'send', link, body })
+  assert((await hosts[1].observed('frame')).body === body)
+  assert((await hosts[2].observed('frame')).body === body)
+  assert(hosts.every(host => !host.rows.some(r => r.event === 'disconnected')))
+  for (const host of hosts) host.command({ op: 'stop' })
+  assert.deepEqual(await Promise.all(hosts.map(host => host.done)), [0, 0, 0])
+})
+
+test('initial application refreshes exhaust their budget and leave cancels the replacement topic burst', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const host = controlled(t, { publicKey: randomBytes(32) }, { application: true, recoveryDelayMs: 10 })
+  host.command({ op: 'init', seed: randomBytes(32).toString('hex') })
+  await topic(host)
+  const count = () => host.actions.filter(([action]) => action === 'refresh').length
+  for (let i = 0; i < 10; i++) {
+    t.mock.timers.tick(10)
+    await turn()
+  }
+  const completed = count()
+  assert(completed > 0 && completed <= 3)
+  await topic(host, next)
+  await topic(host, null)
+  t.mock.timers.tick(100)
+  await turn()
+  assert.equal(count(), completed)
+  assert.deepEqual(host.actions.at(-1), ['leave'])
+})

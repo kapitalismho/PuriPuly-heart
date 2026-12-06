@@ -22,10 +22,11 @@ from puripuly_heart.app.ports.translation_runtime_configuration import (
 )
 from puripuly_heart.app.services.managed_gemma_translation import ManagedGemmaTranslationOwner
 from puripuly_heart.app.services.peer_application import PeerApplicationOwner
+from puripuly_heart.app.services.peer_sharing import PeerSharingRuntime
 from puripuly_heart.config.paths import default_http_extensions_dir
 from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.runtime_resolution import RuntimeResolutionInput
-from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, CaptureTargetIntent
 from puripuly_heart.config.translation_values import MANAGED_GEMMA_MODELS, TranslationModel
 from puripuly_heart.core.audio.gate import VrcMicAudioGate
 from puripuly_heart.core.chatgpt.session import ChatGptAccessTokenPort
@@ -129,6 +130,7 @@ class RuntimePipelineResolvedInputs:
     llm_extras: LlmFactoryResolvedExtras
     self_capture_session: SelfCaptureSessionConfig
     prepare_self_provider: bool
+    capture_target: CaptureTargetIntent
 
 
 def runtime_pipeline_inputs_from_vnext(
@@ -171,6 +173,7 @@ def runtime_pipeline_inputs_from_vnext(
         llm_extras=llm_extras,
         self_capture_session=self_capture_session,
         prepare_self_provider=prepare_self_provider,
+        capture_target=settings.intent.desktop_audio.capture_target,
     )
 
 
@@ -205,6 +208,7 @@ class RuntimePipelineResourceOwner:
     vrchat_scene_owned: bool = True
     self_capture: SelfCaptureSessionOwner | None = None
     peer_capture: PeerCaptureSessionOwner | None = None
+    peer_sharing: PeerSharingRuntime | None = None
     self_ingress_open: bool = False
     peer_ingress_open: bool = False
     start_callbacks: RuntimePipelineStartCallbacks = field(init=False)
@@ -253,6 +257,7 @@ class RuntimePipelineResourceOwner:
                     self.vrchat_scene,
                     self.self_capture,
                     self.peer_capture,
+                    self.peer_sharing,
                 )
             )
             or self.self_ingress_open
@@ -437,10 +442,16 @@ class RuntimePipelineResourceOwner:
         if self.sender is owner:
             self.sender = None
 
+    async def close_peer_sharing(self) -> None:
+        if self.peer_sharing is not None:
+            await self.peer_sharing.close()
+            self.peer_sharing = None
+
     async def close(self) -> None:
         failures: list[BaseException] = []
         callbacks = self.close_callbacks
         for callback in (
+            self.close_peer_sharing,
             callbacks.close_self_capture,
             callbacks.close_peer_capture,
             callbacks.close_vrchat_scene,
@@ -485,6 +496,7 @@ class RuntimePipelineComponents:
     translation_output_projection: TranslationOutputProjectionOwner
     translation_requests: TranslationRequestOwner
     vrchat_scene: VrchatSceneService
+    peer_sharing: PeerSharingRuntime
     self_translation_channel: SelfTranslationChannelOwner
     peer_translation_channel: PeerTranslationChannelOwner
     channel_reset: RuntimePipelineChannelResetRouter
@@ -642,6 +654,19 @@ class RuntimePipelineLauncher:
         repr=False,
     )
 
+    sharing_resources: RuntimePipelineResourceOwner | None = field(
+        init=False, default=None, repr=False
+    )
+
+    @property
+    def peer_sharing(self) -> PeerSharingRuntime | None:
+        return self.sharing_resources.peer_sharing if self.sharing_resources is not None else None
+
+    async def close_peer_sharing(self) -> None:
+        if self.sharing_resources is not None:
+            await self.sharing_resources.close_peer_sharing()
+            self.sharing_resources = None
+
     async def retry_failed_cleanup(self) -> None:
         resources = self.failed_resources
         if resources is None:
@@ -659,6 +684,7 @@ class RuntimePipelineLauncher:
 
     async def close(self) -> None:
         await self.retry_failed_cleanup()
+        await self.close_peer_sharing()
         scene = self.vrchat_scene
         if scene is not None:
             self.vrchat_scene = None
@@ -674,6 +700,7 @@ class RuntimePipelineLauncher:
         receiver_active: bool,
     ) -> RuntimePipelineComponents:
         await self.retry_failed_cleanup()
+        await self.close_peer_sharing()
         resources = RuntimePipelineResourceOwner()
         scene = self.vrchat_scene
         if scene is None:
@@ -714,6 +741,7 @@ class RuntimePipelineLauncher:
             await peer.replace_runtime(pipeline.peer_capture)
             peer.last_intent_enabled = inputs.peer_translation_enabled
             await self.configure_vrc_mic(enabled=inputs.osc.vrc_mic_intercept)
+            self.sharing_resources = resources
             return pipeline
         except BaseException as exc:
             try:
@@ -1066,6 +1094,10 @@ async def _compose_runtime_pipeline(
         activated=output_runtime.activate_peer_generation,
         retired=output_runtime.retire_peer_generation,
     )
+    sharing = PeerSharingRuntime(
+        scene, self_capture, peer_capture, peer_translation_channel, inputs.capture_target
+    )
+    resources.peer_sharing = sharing
     return RuntimePipelineComponents(
         sender=sender,
         osc=osc,
@@ -1086,6 +1118,7 @@ async def _compose_runtime_pipeline(
         translation_output_projection=translation_output_projection,
         translation_requests=translation_requests,
         vrchat_scene=scene,
+        peer_sharing=sharing,
         self_translation_channel=self_translation_channel,
         peer_translation_channel=peer_translation_channel,
         channel_reset=channel_reset,

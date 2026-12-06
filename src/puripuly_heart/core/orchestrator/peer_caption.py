@@ -38,6 +38,7 @@ from puripuly_heart.core.overlay.sink import (
     PeerCaptionRevision,
     PeerPreviewLifetime,
 )
+from puripuly_heart.core.peer_sharing.contracts import SourceUnit
 from puripuly_heart.core.speaker_identity import (
     PeerSpeakerIdentityAllocator,
     native_peer_attribution,
@@ -96,6 +97,7 @@ def join_action(
     expected_lines: float,
     provider_id: str,
     sealed: AudioSegmentSnapshot | None,
+    decay: bool = False,
 ) -> Literal["merge", "continuation", "independent"]:
     language = language.lower().split("-", 1)[0]
     reply_text = incoming.lower().strip(" \t\n.!?。？！,，、:;\"'“”‘’")
@@ -127,6 +129,7 @@ def join_action(
     r1 = (
         (
             previous.endswith(("—", "–", "-", "…", "...", ",", "，", "、", ":", ";"))
+            or decay
             or (provider_id != "gemini_transcribe" and acoustic)
         )
         and not previous.endswith(("?", "!", "？", "！"))
@@ -186,6 +189,7 @@ class _Caption:
     context: tuple[ContextEntry, ...] | None = None
     last_final_at: float | None = None
     sealed: AudioSegmentSnapshot | None = None
+    decay: bool = False
     superseded: tuple[UUID, ...] = ()
     speaker_assignment: SpeakerAssignment | None = None
     native_speakers: bool = False
@@ -245,6 +249,7 @@ class PeerCaptionOwner:
     _segments: dict[UUID, _Segment] = field(default_factory=dict)
     _preview_deadlines: dict[UUID, tuple[tuple[object, ...], float]] = field(default_factory=dict)
     _last: _Caption | None = None
+    _shared_last: dict[tuple[object, ...], _Caption] = field(default_factory=dict)
     _tail: asyncio.Event | None = None
     _completed: OrderedDict[UUID, None] = field(default_factory=OrderedDict)
     _scribe_commits: OrderedDict[UUID, _ScribeCommit] = field(default_factory=OrderedDict)
@@ -266,6 +271,21 @@ class PeerCaptionOwner:
         task.add_done_callback(self._tasks.discard)
         return task
 
+    def sharing_boundary(self) -> None:
+        self._shared_last.clear()
+        self._last = None
+
+    def cutoff_room(self) -> None:
+        self._epoch += 1
+        self.sharing_boundary()
+        for utterance_id in tuple(self._segments):
+            self.abandon(utterance_id)
+        for task in self._tasks:
+            task.cancel()
+        self._tail = None
+        self._scribe_commits.clear()
+        self._scribe_families.clear()
+
     async def reset(self) -> None:
         self._epoch += 1
         for segment in self._segments.values():
@@ -280,6 +300,7 @@ class PeerCaptionOwner:
         self._segments.clear()
         self._preview_deadlines.clear()
         self._last = None
+        self._shared_last.clear()
         self._tail = None
         self._completed.clear()
         self._scribe_commits.clear()
@@ -345,6 +366,13 @@ class PeerCaptionOwner:
         self, caption: _Caption, previous: _Caption, config: TranslationRuntimeConfigSnapshot
     ) -> tuple[ContextEntry, ...] | None:
         context = self._snapshot_context(caption, config)
+        if previous.provider_id == "peer_sharing":
+            entry = next(
+                (item for item in context if item.utterance_id == previous.utterance_id), None
+            )
+            if entry is None:
+                return None
+            context = (*tuple(item for item in context if item is not entry), entry)
         index = next(
             (i for i in range(len(context) - 1, -1, -1) if context[i].channel == "peer"), -1
         )
@@ -401,6 +429,7 @@ class PeerCaptionOwner:
             self.requests.target_language_for("peer", config.value),
             caption.last_final_at,
             channel="peer",
+            origin=self._shared_speaker(caption) or "peer",
             utterance_id=caption.utterance_id,
             revision=caption.revision,
             generation=caption.generation,
@@ -410,6 +439,15 @@ class PeerCaptionOwner:
         limit = config.value.integrated_context_max_entries
         if limit > 0:
             del self.runtime.translation_history[:-limit]
+
+    @staticmethod
+    def _shared_speaker(caption: _Caption) -> str | None:
+        assignment = caption.speaker_assignment
+        if assignment is not None and assignment.attribution.source == "peer_sharing":
+            key = assignment.attribution.key
+            if key is not None:
+                return key.local_speaker_id
+        return None
 
     def _prepare(
         self,
@@ -434,6 +472,10 @@ class PeerCaptionOwner:
             )
         except _UnmappedDetectedLanguage:
             return None
+        speaker = self._shared_speaker(caption)
+        if speaker is not None and config.value.integrated_context_enabled:
+            history = f"{prepared.context}\n" if prepared.context else ""
+            prepared = replace(prepared, context=f"{history}Current speaker: {speaker}")
         return replace(prepared, provider_generation=self.requests.provider_generation)
 
     async def set_preview_deadline(
@@ -697,6 +739,29 @@ class PeerCaptionOwner:
     def is_completed(self, utterance_id: UUID) -> bool:
         return utterance_id in self._completed
 
+    async def shared_final(
+        self,
+        transcript: Transcript,
+        *,
+        unit: SourceUnit,
+        scope: tuple[object, ...],
+        config: TranslationRuntimeConfigSnapshot,
+    ) -> None:
+        assignment = self.speaker_identities.observe(transcript, child_sequence=0)
+        self.speaker_identities.retire(transcript.utterance_id)
+        await self._final_fragment(
+            transcript,
+            assignment,
+            provider_id="peer_sharing",
+            scope=scope,
+            config=config,
+            sealed=None,
+            native_speakers=False,
+            scribe_commit=None,
+            scribe_family=None,
+            shared_unit=unit,
+        )
+
     async def final(
         self,
         transcript: Transcript,
@@ -808,6 +873,7 @@ class PeerCaptionOwner:
         native_speakers: bool,
         scribe_commit: _ScribeCommit | None,
         scribe_family: _ScribeFamily | None,
+        shared_unit: SourceUnit | None = None,
     ) -> _Caption:
         segment = self._segments.pop(transcript.utterance_id, None)
         if segment is not None:
@@ -844,7 +910,7 @@ class PeerCaptionOwner:
         caption.source_language = next(iter(languages)) if len(languages) == 1 else None
         source = transcript.text
         kind: PeerRequestKind = "final"
-        previous = self._last
+        previous = self._last if shared_unit is None else self._shared_last.get(scope)
         if previous is not None and previous.scope == scope and previous.provider_id == provider_id:
             previous_language = previous.source_language or self.requests.source_language_for(
                 "peer", config.value
@@ -856,6 +922,8 @@ class PeerCaptionOwner:
                 if segment is None or previous.last_final_at is None
                 else segment.first_partial_at - previous.last_final_at
             )
+            if shared_unit is not None:
+                gap = None if shared_unit.estimated else shared_unit.gap_s
             previous_key = self._resolved_continuity(previous)
             native_compatible = not (previous.native_speakers or native_speakers) or (
                 previous.native_speakers
@@ -899,6 +967,7 @@ class PeerCaptionOwner:
                     ),
                     provider_id=provider_id,
                     sealed=previous.sealed,
+                    decay=previous.decay,
                 )
                 if native_compatible and scribe_compatible and len(merged) <= self.max_source_chars
                 else "independent"
@@ -976,7 +1045,7 @@ class PeerCaptionOwner:
                         source_text_range=None,
                         source_text_revision=None,
                     )
-                if not native_speakers:
+                if not native_speakers and shared_unit is None:
                     self._tail = caption.admitted
             elif action == "continuation":
                 context = self._continuation_context(caption, previous, config)
@@ -997,7 +1066,11 @@ class PeerCaptionOwner:
         if caption.scribe_family is not None:
             caption.required_lineage_members = ()
             self._cancel_scribe_translation(caption)
-        self._last = caption
+        if shared_unit is None:
+            self._last = caption
+        else:
+            caption.decay = shared_unit.seal == "decay" and not shared_unit.estimated
+            self._shared_last[scope] = caption
         self.runtime.invalidate_context_translation(caption.utterance_id)
         prepared = self._prepare(caption, source, kind, config)
         self.runtime.translation_history[:] = [
@@ -1043,27 +1116,31 @@ class PeerCaptionOwner:
         if admission_epoch != self._epoch:
             self._slots.release()
             return caption
-        self._start(
-            self._execute(
-                caption,
-                source,
-                kind,
-                revision,
-                config,
-                prepared,
-                superseded=superseded,
-                assignment=request_assignment,
-                detected_language=request_language,
-                admitted=request_admission,
-                predecessor=request_predecessor,
-                peer_preview_lifetime=(
-                    caption.preview_lifetime
-                    if caption.provider_id == provider_id and caption.scope == scope
-                    else None
-                ),
+        request = self._execute(
+            caption,
+            source,
+            kind,
+            revision,
+            config,
+            prepared,
+            superseded=superseded,
+            assignment=request_assignment,
+            detected_language=request_language,
+            admitted=request_admission,
+            predecessor=request_predecessor,
+            peer_preview_lifetime=(
+                caption.preview_lifetime
+                if caption.provider_id == provider_id and caption.scope == scope
+                else None
             ),
-            f"peer:{kind}:{caption.utterance_id}:{revision}",
         )
+        if shared_unit is not None:
+            await request
+            await self.output.output_runtime.wait_for_peer_caption_output(
+                caption.generation, caption.source_order, caption.utterance_id
+            )
+        else:
+            self._start(request, f"peer:{kind}:{caption.utterance_id}:{revision}")
         return caption
 
     async def speaker_evidence(
@@ -1607,6 +1684,12 @@ class PeerCaptionOwner:
         def is_current() -> bool:
             return (
                 epoch == self._epoch
+                and (
+                    caption.provider_id != "peer_sharing"
+                    or self.output.output_runtime.peer_publication_is_authorized(
+                        caption.generation, caption.source_order
+                    )
+                )
                 and (not scribe_plan or caption.revision == revision)
                 and (segment is None or self._preview_is_current(segment))
             )

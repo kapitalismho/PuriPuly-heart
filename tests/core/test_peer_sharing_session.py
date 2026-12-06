@@ -1,0 +1,540 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from collections import deque
+from itertools import combinations
+
+import pytest
+
+from puripuly_heart.core.peer_sharing.contracts import RoomObservation, SourceUnit
+from puripuly_heart.core.peer_sharing.session import (
+    Original,
+    Outbound,
+    Route,
+    SharingSession,
+    Topic,
+    WireRevoked,
+)
+
+
+def key(name):
+    return hashlib.sha256(name.encode()).hexdigest()
+
+
+def member(name):
+    return f"usr_{name}"
+
+
+def observation(own, names, instance="wrld_x:1~friends(usr_z)", eligible=True):
+    return RoomObservation(instance, frozenset(map(member, names)), member(own), eligible)
+
+
+def unit(uid="u1", text="  同じ。", *, gemini=False):
+    return SourceUnit(
+        uid, text, None if gemini else 0.43, None if gemini else "silence", 0.4, gemini
+    )
+
+
+class Network:
+    def __init__(self, names):
+        self.now = 0.0
+        self.wall = 10_000.0
+        self.clients = {
+            name: SharingSession(clock=lambda: self.now, wall_clock=lambda: self.wall)
+            for name in names
+        }
+        self.names = {key(name): name for name in names}
+        self.inbox = deque()
+        self.wire = []
+        self.originals = []
+        self.revoked = []
+        self.links = 0
+        for name, client in self.clients.items():
+            client.set_local_key(key(name))
+
+    def enqueue(self, name, events):
+        for event in events:
+            if isinstance(event, Outbound):
+                dest = self.names[event.peer]
+                self.inbox.append((name, dest, event.frame))
+                self.wire.append((name, dest, event))
+            if isinstance(event, Original):
+                self.originals.append((name, event.value))
+            if isinstance(event, WireRevoked):
+                self.revoked.append((name, event.peer))
+
+    def flush(self):
+        for _ in range(2048):
+            if not self.inbox:
+                return
+            source, dest, frame = self.inbox.popleft()
+            self.enqueue(dest, self.clients[dest].receive(key(source), frame))
+        pytest.fail("control exchange did not converge")
+
+    def apply(self, name, events):
+        self.enqueue(name, events)
+        self.flush()
+
+    def connect(self, a, b):
+        self.links += 1
+        binding = hashlib.sha512(str(self.links).encode()).hexdigest()
+        self.enqueue(a, self.clients[a].connected(key(b), binding))
+        self.enqueue(b, self.clients[b].connected(key(a), binding))
+        self.flush()
+
+    def disconnect(self, a, b):
+        self.enqueue(a, self.clients[a].disconnected(key(b)))
+        self.enqueue(b, self.clients[b].disconnected(key(a)))
+        self.flush()
+
+    def auto(self, names, *, instance="wrld_x:1~friends(usr_z)", missing=()):
+        for name, client in self.clients.items():
+            self.enqueue(name, client.observe_room(observation(name, names, instance)))
+            self.enqueue(name, client.enable_auto())
+            self.enqueue(name, client.set_ready(True))
+        for a, b in combinations(self.clients, 2):
+            if (a, b) not in missing:
+                self.connect(a, b)
+        self.step(4)
+
+    def step(self, n=1, *, paused=()):
+        for _ in range(n):
+            self.now += 0.5
+            self.wall += 0.5
+            for name, client in self.clients.items():
+                if name not in paused:
+                    self.enqueue(name, client.tick())
+            self.flush()
+
+    def say(self, name, source):
+        client = self.clients[name]
+        self.apply(name, client.publish(client.scope, source))
+
+
+@pytest.mark.parametrize(
+    ("names", "kind"),
+    [
+        ("ab", "hidden(usr_z)"),
+        ("abc", "friends(usr_z)"),
+        ("abcd", "private(usr_z)~canRequestInvite"),
+        ("ab", "private(usr_z)"),
+    ],
+)
+def test_eligible_groups_deliver_exact_units_without_generation_churn(names, kind):
+    lab = Network(names)
+    lab.auto(names, instance=f"wrld_w:9~{kind}")
+    assert len({c.topic for c in lab.clients.values()}) == 1
+    assert all(c.direct and c.can_publish for c in lab.clients.values())
+    generations = {n: c.generation for n, c in lab.clients.items()}
+    lab.wire.clear()
+    lab.step(4)
+    assert {n: c.generation for n, c in lab.clients.items()} == generations
+    assert all(e.frame.keys() == {"type", "generation"} and not e.sensitive for _, _, e in lab.wire)
+    source = unit(gemini=True)
+    for name in names:
+        lab.say(name, source)
+        lab.say(name, source)
+    for name, client in lab.clients.items():
+        arrivals = [o for dest, o in lab.originals if dest == name]
+        assert sorted(o.sender for o in arrivals) == sorted(member(n) for n in names if n != name)
+        assert all(
+            (o.session, o.generation, o.unit) == (client.session, client.generation, source)
+            for o in arrivals
+        )
+    lab.say("a", unit("u2", source.text, gemini=True))
+    assert [o.unit.unit_id for n, o in lab.originals if n == "b" and o.sender == member("a")] == [
+        "u1",
+        "u2",
+    ]
+    assert all(e.sensitive for _, _, e in lab.wire if e.frame["type"] == "original")
+
+
+def test_receive_routes_are_independent_of_sender_route_and_preserve_healthy_links():
+    lab = Network("abcd")
+    lab.auto("abcd", missing=(("a", "b"),))
+    assert [c.direct for c in lab.clients.values()] == [False, False, True, True]
+    assert all(c.can_publish for c in lab.clients.values())
+    lab.say("a", unit())
+    assert [n for n, _ in lab.originals] == ["c", "d"]
+    lab.connect("a", "b")
+    lab.step(4)
+    assert all(c.direct for c in lab.clients.values())
+    lab.disconnect("c", "d")
+    assert [c.direct for c in lab.clients.values()] == [True, True, False, False]
+    lab.say("d", unit("u2"))
+    assert [n for n, o in lab.originals if o.unit.unit_id == "u2"] == ["a", "b"]
+
+
+def test_heartbeat_expiration_checks_on_admission_and_outbound_then_recovers():
+    lab = Network("ab")
+    lab.auto("ab")
+    a, b = lab.clients.values()
+    lab.say("a", unit("old"))
+    original = next(e.frame for _, _, e in lab.wire if e.frame["type"] == "original")
+    old_generation = b.generation
+    lab.now += 1.01
+    assert not a.can_publish
+    assert not any(
+        isinstance(e, Outbound) and e.frame["type"] == "original"
+        for e in a.publish(a.scope, unit("lost"))
+    )
+    events = b.receive(key("a"), {**original, "id": "late"})
+    assert any(isinstance(e, Route) and not e.direct for e in events)
+    assert not any(isinstance(e, Original) for e in events)
+    lab.apply("b", events)
+    lab.step(6)
+    assert b.direct and b.generation > old_generation
+    assert not any(isinstance(e, Original) for e in b.receive(key("a"), original))
+    lab.say("a", unit("new"))
+    assert [o.unit.unit_id for _, o in lab.originals] == ["old", "new"]
+
+
+@pytest.mark.parametrize(
+    "change", ["fifth", "unresolved", "mismatch", "public", "group", "unknown"]
+)
+def test_unusable_room_observation_revokes_without_waiting_for_tick(change):
+    lab = Network("ab")
+    lab.auto("ab")
+    a, b = lab.clients.values()
+    scope = a.scope
+    current = observation("a", "ab")
+    rooms = {
+        "fifth": observation("a", "abcde"),
+        "unresolved": RoomObservation(current.instance, current.members, None, True),
+        "mismatch": observation("x", "ab"),
+        "public": observation("a", "ab", "wrld_x:2", False),
+        "group": observation("a", "ab", "wrld_x:2~group(grp_x)", False),
+        "unknown": None,
+    }
+    lab.apply("a", a.observe_room(rooms[change]))
+    assert not (a.can_publish or a.direct or b.can_publish or b.direct)
+    assert a.scope is None and a.topic is None
+    assert not a.publish(scope, unit())
+    lab.apply("a", a.observe_room(current))
+    lab.apply("a", a.set_ready(True))
+    lab.step(4)
+    assert a.direct and b.direct and a.scope != scope
+    assert not a.publish(scope, unit())
+
+
+def test_roster_lag_changes_topic_and_scope_without_activating_on_a_subset():
+    lab = Network("ab")
+    lab.auto("ab")
+    a, b = lab.clients.values()
+    old_session, old_scope, old_topic = a.session, a.scope, a.topic
+    lab.apply("a", a.observe_room(observation("a", "abc")))
+    lab.apply("a", a.set_ready(True))
+    assert a.topic != old_topic and a.session == old_session and a.scope != old_scope
+    assert not a.direct and not b.direct and not a.can_publish and not b.can_publish
+    lab.apply("b", b.observe_room(observation("b", "abc")))
+    lab.apply("b", b.set_ready(True))
+    lab.step(4)
+    assert a.topic == b.topic and not a.direct and not b.direct
+    for n, c in lab.clients.items():
+        lab.apply(n, c.observe_room(observation(n, "ab")))
+        lab.apply(n, c.set_ready(True))
+    assert a.topic == old_topic and a.scope != old_scope and a.session == old_session
+    lab.step()
+    assert not a.direct
+    lab.step(4)
+    assert a.direct and b.direct
+
+
+def test_proof_is_bound_to_actual_stream_sender_identity_and_consecutive_scope():
+    lab = Network("ab")
+    lab.auto("ab")
+    a, b = lab.clients.values()
+    hello = next(
+        e.frame for n, _, e in reversed(lab.wire) if n == "a" and e.frame["type"] == "hello"
+    )
+    original_scope, receive_room = a.scope, a.session
+    lab.disconnect("a", "b")
+    lab.connect("a", "b")
+    lab.step(3)
+    assert b.direct
+    for altered in (hello, {**hello, "member": "usr_c"}, {**hello, "v": 2}):
+        lab.apply("b", b.receive(key("a"), altered))
+        assert not b.direct and not b.can_publish
+    for instance in ("wrld_y:1~friends(usr_z)", "wrld_x:1~friends(usr_z)"):
+        lab.apply("a", a.observe_room(observation("a", "ab", instance)))
+    assert a.scope != original_scope and a.session != receive_room
+    lab.apply("a", a.set_ready(True))
+    lab.step(4)
+    assert a.direct and b.direct
+    assert not a.publish(original_scope, unit())
+
+
+def test_two_authenticated_keys_claiming_one_vr_id_cannot_receive_originals():
+    lab = Network("abx")
+    a, b, x = lab.clients.values()
+    for n, c in lab.clients.items():
+        c.observe_room(observation("b" if n == "x" else n, "ab"))
+        c.enable_auto()
+        c.set_ready(True)
+    lab.connect("a", "b")
+    lab.step(4)
+    assert a.direct and a.can_publish
+    lab.connect("a", "x")
+    lab.step(4)
+    assert not a.direct and not a.can_publish and not b.direct and not x.direct
+    lab.say("a", unit())
+    assert not lab.originals
+    lab.disconnect("a", "x")
+    lab.step(4)
+    assert a.direct and a.can_publish and b.direct
+
+
+def test_remote_readiness_and_retries_do_not_publish_past_fallback_or_stop():
+    lab = Network("ab")
+    lab.auto("ab")
+    a, b = lab.clients.values()
+    old_scope, old_room = a.scope, a.session
+    lab.say("a", unit())
+    original = next(e.frame for _, _, e in lab.wire if e.frame["type"] == "original")
+    lab.apply("b", b.receive(key("a"), original))
+    assert len(lab.originals) == 1
+    lab.apply("a", a.set_ready(False))
+    assert not a.can_publish and not b.direct
+    lab.step(4)
+    assert a.direct and not b.direct and b.can_publish and not a.can_publish
+    assert [peer for n, peer in lab.revoked if n == "a"] == [key("b")]
+    lab.say("b", unit("ready"))
+    assert [(n, o.unit.unit_id) for n, o in lab.originals] == [("b", "u1"), ("a", "ready")]
+    lab.apply("a", a.set_ready(True))
+    lab.step(4)
+    assert a.can_publish and b.direct
+    lab.apply("b", b.receive(key("a"), {**original, "generation": b.generation}))
+    assert len(lab.originals) == 2
+    lab.apply("a", a.stop())
+    assert a.session == old_room and not b.direct and not b.can_publish
+    assert not a.publish(old_scope, unit("late"))
+    lab.apply("a", a.enable_auto())
+    lab.apply("a", a.set_ready(True))
+    lab.step(4)
+    assert a.direct and b.direct and a.scope != old_scope
+    lab.say("a", unit("next"))
+    assert lab.originals[0][1].run == lab.originals[-1][1].run
+
+
+def register_manual(lab, names="ab"):
+    for client in lab.clients.values():
+        client.observe_room(None, vrchat_required=False)
+    group, events = lab.clients["a"].create_manual(ttl_s=60)
+    lab.enqueue("a", events)
+    for n in names[1:]:
+        lab.enqueue(n, lab.clients[n].join_manual(group))
+    for a, b in combinations(names, 2):
+        lab.connect(a, b)
+    return group
+
+
+def confirm(lab, names):
+    for n in names:
+        c = lab.clients[n]
+        lab.apply(n, c.confirm_manual(c.manual_snapshot))
+        lab.apply(n, c.set_ready(True))
+    lab.step(4)
+
+
+def test_manual_secret_discovers_keys_without_prior_exchange_and_never_shrinks_on_loss():
+    lab = Network("abc")
+    group = register_manual(lab)
+    a, b, c = lab.clients.values()
+    assert a.topic == b.topic and set(a.manual_members) == {key("b")}
+    assert not a.direct and not b.direct
+    confirm(lab, "ab")
+    assert a.direct and b.direct
+    previous = a.manual_snapshot
+    lab.say("a", unit())
+    assert lab.originals[0][1].sender == key("a")
+    lab.disconnect("a", "b")
+    assert a.manual_snapshot == previous and not a.direct
+    lab.connect("a", "b")
+    lab.step(4)
+    assert a.direct and b.direct
+    lab.apply("c", c.join_manual(group))
+    lab.connect("a", "c")
+    lab.connect("b", "c")
+    assert not a.direct and not b.direct
+    assert a.manual_snapshot.members == frozenset(map(key, "abc"))
+    lab.apply("a", a.confirm_manual(previous))
+    assert a.scope is None
+    confirm(lab, "abc")
+    assert all(client.direct for client in lab.clients.values())
+    lab.say("c", unit("manual"))
+    assert {n for n, o in lab.originals if o.unit.unit_id == "manual"} == {"a", "b"}
+    old_session = a.session
+    lab.apply("a", a.stop())
+    assert not a.direct and not b.direct and a.scope is None and a.session == old_session
+    _, events = a.create_manual()
+    lab.apply("a", events)
+    assert not b.direct and not a.direct and not a.manual_members and a.session != old_session
+    lab.apply("a", a.join_manual(group))
+    assert a.topic is None
+
+
+def test_manual_fifth_member_revokes_confirmation_and_expiry_needs_no_timer_tick():
+    lab = Network("abcde")
+    group = register_manual(lab, "abcd")
+    confirm(lab, "abcd")
+    a = lab.clients["a"]
+    assert a.direct
+    lab.apply("e", lab.clients["e"].join_manual(group))
+    lab.connect("a", "e")
+    assert not a.can_publish and not a.direct and a.scope is None
+    lab.apply("a", a.confirm_manual(a.manual_snapshot))
+    lab.apply("a", a.set_ready(True))
+    assert a.scope is None
+    b = lab.clients["b"]
+    old_scope = b.scope
+    lab.wall = group.expires_at
+    assert not b.can_publish
+    expires = b.publish(old_scope, unit())
+    assert not b.direct and b.topic is None
+    assert any(isinstance(e, Topic) and e.topic is None for e in expires)
+    lab.wall -= 5
+    lab.apply("b", b.join_manual(group))
+    assert b.topic is None
+
+
+def test_manual_in_vrchat_requires_observed_instance_and_verified_vr_id_not_only_keys():
+    lab = Network("ab")
+    a, b = lab.clients.values()
+    group, _ = a.create_manual()
+    b.join_manual(group)
+    assert a.topic is None and b.topic is None
+    lab.connect("a", "b")
+    for n, client in lab.clients.items():
+        lab.apply(n, client.observe_room(observation(n, "ab"), vrchat_required=False))
+    confirm(lab, "ab")
+    assert a.direct and b.direct
+    lab.say("a", unit())
+    assert lab.originals[0][1].sender == member("a")
+    lab.apply("a", a.observe_room(observation("a", "abc"), vrchat_required=False))
+    lab.apply("a", a.confirm_manual(a.manual_snapshot))
+    assert a.scope is None and not a.direct and not b.direct
+    lab.apply("a", a.observe_room(observation("a", "ab", "wrld_x:9", False), vrchat_required=False))
+    assert a.topic is None
+    lab.apply("a", a.observe_room(None))
+    assert a.topic is None and a.scope is None
+
+
+def test_established_former_neighbor_cannot_read_next_room_identity_or_reflect_proof():
+    lab = Network("abc")
+    lab.auto("ab", missing=(("a", "c"), ("b", "c")))
+    a, b, c = lab.clients.values()
+    assert a.direct and b.direct
+    lab.wire.clear()
+    instance = "wrld_next:3~private(usr_owner)"
+    members = ("new_a", "new_c")
+    lab.apply("a", a.observe_room(observation("new_a", members, instance)))
+    lab.apply("a", a.set_ready(True))
+    reflected = next(
+        e.frame for n, d, e in lab.wire if (n, d, e.frame["type"]) == ("a", "b", "proof")
+    )
+    lab.apply("a", a.receive(key("b"), reflected))
+    assert not a.can_publish and not b.direct
+    lab.apply("c", c.observe_room(observation("new_c", members, instance)))
+    lab.apply("c", c.set_ready(True))
+    lab.connect("a", "c")
+    lab.step(4)
+    assert a.direct and c.direct
+    lab.say("a", unit("private", "new-room speech"))
+    assert [(n, o.sender) for n, o in lab.originals] == [("c", "usr_new_a")]
+    former = [e.frame for n, d, e in lab.wire if (n, d) == ("a", "b")]
+    assert {f["type"] for f in former} <= {"withdraw", "challenge", "proof"}
+    assert not any(
+        s in json.dumps(former) for s in (instance, "usr_new_a", "usr_new_c", "new-room speech")
+    )
+
+
+@pytest.mark.parametrize("bad", [{"v": 2}, {"member": "usr_outsider"}, {"mac": "0" * 64}])
+def test_invalid_current_hello_revokes_proven_authority(bad):
+    lab = Network("ab")
+    lab.auto("ab")
+    a = lab.clients["a"]
+    hello = next(e.frame for n, _, e in lab.wire if n == "b" and e.frame["type"] == "hello")
+    lab.apply("a", a.receive(key("b"), {**hello, **bad}))
+    assert not a.direct and not a.can_publish
+    assert ("a", key("b")) in lab.revoked
+    lab.say("a", unit())
+    assert lab.originals == []
+
+
+def test_returning_to_same_topic_rejects_previous_stream_proof_and_current_gen_forgery():
+    lab = Network("ab")
+    lab.auto("ab")
+    b = lab.clients["b"]
+    lab.say("a", unit())
+    replay = [e.frame for n, d, e in lab.wire if (n, d) == ("a", "b")]
+    old_session, old_topic = b.session, b.topic
+    b.observe_room(observation("b", "ab", "wrld_elsewhere:8~friends(usr_z)"))
+    b.observe_room(observation("b", "ab"))
+    assert b.topic == old_topic and b.session != old_session
+    b.set_ready(True)
+    lab.now += 1.2
+    for packet in replay:
+        if packet["type"] not in ("challenge", "proof", "hello", "state", "heartbeat", "original"):
+            continue
+        forged = {**packet, "generation": b.generation} if "generation" in packet else packet
+        assert not any(isinstance(e, Original) for e in b.receive(key("a"), forged))
+    assert not b.direct and not b.can_publish
+
+
+def test_unrelated_manual_secret_never_registers_even_on_existing_authenticated_link():
+    lab = Network("ab")
+    a, b = lab.clients.values()
+    for c in (a, b):
+        c.observe_room(None, vrchat_required=False)
+    group, _ = a.create_manual()
+    b.create_manual()
+    lab.connect("a", "b")
+    assert a.topic != b.topic
+    assert a.manual_members == b.manual_members == {}
+    lab.apply("b", b.join_manual(group))
+    assert set(a.manual_members) == {key("b")}
+    assert set(b.manual_members) == {key("a")}
+    confirm(lab, "ab")
+    assert a.direct and b.direct
+
+
+@pytest.mark.parametrize("oversize", ["encoded", "characters"])
+def test_size_boundary_is_wire_bytes_and_oversize_final_falls_back_until_cutoff(oversize):
+    lab = Network("ab")
+    lab.auto("ab")
+    a, b = lab.clients.values()
+    lab.say("a", unit("u1", "x"))
+    base = next(e.frame for _, _, e in lab.wire if e.frame["type"] == "original")
+    size = len(json.dumps(base, ensure_ascii=False, separators=(",", ":")).encode())
+    available = 32 * 1024 - size + 1
+    exact = "한" * (available // 3) + "x" * (available % 3)
+    lab.say("a", unit("u2", exact))
+    assert lab.originals[-1][1].unit.text == exact and a.ready
+    lab.say("a", unit("u3", exact + "x" if oversize == "encoded" else "x" * (32 * 1024 + 1)))
+    lab.apply("a", a.set_ready(True))
+    lab.step(3)
+    assert [o.unit.unit_id for _, o in lab.originals] == ["u1", "u2"]
+    assert not a.ready and not a.can_publish and not b.direct
+    lab.say("b", unit("reverse"))
+    assert lab.originals[-1][1].unit.unit_id == "reverse" and a.direct
+    lab.apply("a", a.stop())
+    lab.apply("a", a.enable_auto())
+    lab.apply("a", a.set_ready(True))
+    lab.step(4)
+    lab.say("a", unit("fresh"))
+    assert lab.originals[-1][1].unit.unit_id == "fresh" and b.direct
+
+
+def test_malformed_current_unit_drops_direct_without_disrupting_route_for_stale_unit():
+    lab = Network("ab")
+    lab.auto("ab")
+    b = lab.clients["b"]
+    lab.say("a", unit())
+    frame = next(e.frame for _, _, e in lab.wire if e.frame["type"] == "original")
+    bad = {**frame, "id": "bad", "delay": -1}
+    lab.apply("b", b.receive(key("a"), {**bad, "generation": b.generation - 1}))
+    assert b.direct
+    lab.apply("b", b.receive(key("a"), bad))
+    assert not b.direct and not lab.clients["a"].can_publish
+    assert [o.unit.unit_id for _, o in lab.originals] == ["u1"]

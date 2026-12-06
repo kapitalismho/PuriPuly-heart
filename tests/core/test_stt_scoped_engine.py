@@ -4284,6 +4284,7 @@ async def test_queued_capture_discontinuity_retires_stream_after_successor_arriv
     )
     runtime = SimpleNamespace(
         segment_ledger=ledger,
+        source_capture=None,
         _current_stream_capture_epoch=None,
         is_current_generation=lambda generation: generation == 3,
     )
@@ -5931,6 +5932,7 @@ async def test_capture_dispatch_accounts_for_context_and_releases_it(
     ledger = PeerAudioSegmentLedger(activation_generation=3, settings=settings("gemini_transcribe"))
     runtime = SimpleNamespace(
         segment_ledger=ledger,
+        source_capture=None,
         _current_stream_capture_epoch=None,
         is_current_generation=lambda generation: generation == 3,
     )
@@ -6033,6 +6035,7 @@ async def test_successful_resume_context_does_not_admit_newly_stale_onset(
     engine.bind_event_sink(emitted.append)
     runtime = SimpleNamespace(
         segment_ledger=ledger,
+        source_capture=None,
         _current_stream_capture_epoch=None,
         is_current_generation=lambda generation: generation == 3,
     )
