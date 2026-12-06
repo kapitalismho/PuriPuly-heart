@@ -5,11 +5,13 @@ import base64
 import json
 import os
 import subprocess
+import tempfile
 import time
 from collections import deque
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from puripuly_heart.app.p2p_transport_process import (
     bundled_command,
@@ -33,6 +35,7 @@ _REBIND_DELAY = 1.0
 _STABLE_LISTEN = 15.0
 _CLOCK_GAP = 3.0
 _NETWORK_SAMPLE = 2.0
+_GRANT_FLAGS = os.O_RDWR | os.O_CREAT | os.O_EXCL | (os.O_TEMPORARY if os.name == "nt" else 0)
 
 
 def _bundled_command() -> tuple[str, ...]:
@@ -48,13 +51,21 @@ def _hex(value: object, width: int) -> bytes:
     return key
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
+class _Grant:
+    number: int
+    handle: int
+
+
+@dataclass(slots=True, repr=False)
 class _Link:
     id: int
     wire: int
     key: bytes
     pending: deque[tuple[float, bool]] = field(default_factory=deque)
     closing: float | None = None
+    grant: _Grant | None = None
+    retained: bool = False
 
 
 class P2PTransport:
@@ -80,6 +91,8 @@ class P2PTransport:
         self._stop = asyncio.Event()
         self._last_tick = 0.0, 0.0
         self._links: dict[int, _Link] = {}
+        self._next_grant = 1
+        self._grant_dir: Path | None = None
         self._active: dict[int, _Link] = {}
         self._next_id = 1
         self._failure: str | None = None
@@ -111,12 +124,34 @@ class P2PTransport:
             self._task = None
 
     def cutoff(self, link: int | None = None) -> None:
-        for peer in self._links.values():
-            if (link is None or peer.id == link) and any(
-                sensitive for _, sensitive in peer.pending
-            ):
-                self._abort("cutoff")
+        for peer in tuple(self._links.values()):
+            if link is not None and peer.id != link:
+                continue
+            if not self._revoke_grant(peer):
                 return
+            if any(sensitive for _, sensitive in peer.pending):
+                if link is None:
+                    self._abort("cutoff")
+                    return
+                self._drop(peer)
+
+    def _revoke_grant(self, peer: _Link) -> bool:
+        if peer.grant is not None:
+            assert self._grant_dir is not None
+            grant, peer.grant = peer.grant, None
+            try:
+                os.close(grant.handle)
+                (self._grant_dir / str(grant.number)).unlink(missing_ok=True)
+            except OSError:
+                self._abort("grant_failed")
+                return False
+        return True
+
+    def set_retained(self, link: int, retained: bool) -> None:
+        peer = self._active.get(link)
+        if peer is not None and peer.retained != retained:
+            peer.retained = retained
+            self._command({"op": "retain", "link": peer.wire, "current": retained})
 
     def set_topic(self, topic: bytes | None) -> None:
         if topic is not None and (not isinstance(topic, bytes) or len(topic) != 32):
@@ -125,6 +160,8 @@ class P2PTransport:
             return
         self._topic = topic
         self.cutoff()
+        for peer in self._active.values():
+            peer.retained = False
         if self._identified and self._usable():
             self._publish_topic()
 
@@ -168,16 +205,34 @@ class P2PTransport:
         ):
             self._drop(peer)
             return False
+        command: dict[str, object] = {
+            "link": peer.wire,
+            "body": base64.b64encode(frame).decode("ascii"),
+        }
+        if sensitive:
+            if peer.grant is None:
+                assert self._grant_dir is not None
+                grant = self._next_grant
+                self._next_grant += 1
+                try:
+                    handle = os.open(
+                        self._grant_dir / str(grant),
+                        _GRANT_FLAGS,
+                        0o600,
+                    )
+                except OSError:
+                    self._drop(peer)
+                    return False
+                peer.grant = _Grant(grant, handle)
+            command.update(op="send", grant=peer.grant.number)
+        else:
+            command["op"] = "control"
         peer.pending.append((time.monotonic(), sensitive))
-        return self._command(
-            {
-                "op": "send" if sensitive else "control",
-                "link": peer.wire,
-                "body": base64.b64encode(frame).decode("ascii"),
-            }
-        )
+        return self._command(command)
 
     def _drop(self, peer: _Link) -> None:
+        if not self._revoke_grant(peer):
+            return
         if self._active.pop(peer.id, None) is None:
             return
         peer.closing = time.monotonic()
@@ -187,7 +242,9 @@ class P2PTransport:
     def _disconnect_all(self) -> None:
         active = self._active
         self._active = {}
-        self._links.clear()
+        links, self._links = self._links, {}
+        for peer in links.values():
+            self._revoke_grant(peer)
         for link in active:
             self._on_disconnect(link)
 
@@ -252,6 +309,8 @@ class P2PTransport:
             if peer.closing is None and self._topic is not None:
                 self._on_frame(peer.id, frame)
         elif event == "disconnected":
+            if not self._revoke_grant(peer):
+                return
             del self._links[wire]
             if self._active.pop(peer.id, None) is not None:
                 self._on_disconnect(peer.id)
@@ -314,7 +373,8 @@ class P2PTransport:
         assert proc.stdout is not None
         reader = start_lifecycle_task(self._scope, self._read(proc.stdout), name="read")
         try:
-            self._command({"op": "init", "seed": self._seed.hex()})
+            assert self._grant_dir is not None
+            self._command({"op": "init", "seed": self._seed.hex(), "grants": str(self._grant_dir)})
             while self._usable():
                 now = time.monotonic()
                 changed = self._clock_gap()
@@ -355,20 +415,32 @@ class P2PTransport:
         try:
             while not self._stop.is_set():
                 try:
-                    proc = await asyncio.create_subprocess_exec(
-                        *_bundled_command(),
-                        stdin=subprocess.PIPE,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL,
-                        env=child_environment(),
-                        limit=_MAX_LINE,
-                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-                    )
+                    directory = tempfile.TemporaryDirectory(prefix="puri-writer-")
                 except OSError:
                     return
-                await self._run_child(proc)
+                self._grant_dir = Path(directory.name)
+                try:
+                    try:
+                        proc = await asyncio.create_subprocess_exec(
+                            *_bundled_command(),
+                            stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL,
+                            env=child_environment(),
+                            limit=_MAX_LINE,
+                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                        )
+                    except OSError:
+                        return
+                    await self._run_child(proc)
+                finally:
+                    self._grant_dir = None
+                    try:
+                        directory.cleanup()
+                    except OSError:
+                        self._failure = "cleanup_unconfirmed"
                 self._started.set()
-                if self._stop.is_set() or self._failure == "denied":
+                if self._stop.is_set() or self._failure in {"denied", "cleanup_unconfirmed"}:
                     return
                 if (
                     self._listening is not None

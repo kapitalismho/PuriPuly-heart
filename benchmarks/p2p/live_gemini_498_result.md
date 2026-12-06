@@ -1,4 +1,6 @@
-# #498 option C: live Gemini Self, one room cutoff
+# #498 option C: historical idle-retirement baseline
+
+For the later next-utterance implementation, see the [live handoff result](live_gemini_498_handoff_result.md). The timings below describe the earlier implementation only.
 
 One owner-approved Windows run reached **the real Gemini Transcribe service**. All five nonempty native events reached ordinary Self and its translated OSC output. The controlled listener received the two events before the cutoff and the two from the fresh session, with the exact native IDs and text. It did not receive the event from the old session after the cutoff. **Cutoff to fresh sender readiness was 65.191 s** in this run; this is not a recovery-time guarantee.
 

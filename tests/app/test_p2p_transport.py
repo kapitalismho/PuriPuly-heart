@@ -25,6 +25,7 @@ def connected(link):
 
 start = json.loads(sys.stdin.readline())
 assert start['op'] == 'init'
+grants = Path(start['grants'])
 assert not set(os.environ).difference({'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'windir', 'LC_CTYPE'})
 emit('identity', key=hashlib.sha256(bytes.fromhex(start['seed'])).hexdigest())
 emit('bootstrapped')
@@ -42,21 +43,27 @@ for line in sys.stdin:
             if mode == 'two':
                 emit('connected', link=2, key='a2'*32, handshake=os.urandom(64).hex())
     if op == 'drop':
-        emit('disconnected', link=link)
-        link += 1
-        connected(link)
-    if op in ('send', 'control') and row['link'] == link:
+        dropped = row['link']
+        emit('disconnected', link=dropped)
+        if mode != 'two':
+            link += 1
+            connected(link)
+    if op in ('send', 'control') and (row['link'] == link or mode == 'two'):
+        wire = row['link']
         if row['body'] == payload('hold'):
-            emit('frame', link=link, body=payload('handoff pending'))
+            emit('frame', link=wire, body=payload('handoff pending'))
             if mode in ('content', 'two'):
                 while not (root/'release').exists():
                     time.sleep(.005)
-                (root/'stale-delivery').touch()
+                if (grants/str(row['grant'])).exists():
+                    (root/'stale-delivery').touch()
             continue
         if row['body'] == payload('crash'):
             sys.exit(81)
-        emit('sent', link=link)
-        emit('frame', link=link, body=row['body'])
+        if op == 'send' and not (grants/str(row['grant'])).exists():
+            continue
+        emit('sent', link=wire)
+        emit('frame', link=wire, body=row['body'])
 """
 
 
@@ -106,17 +113,22 @@ async def test_cutoff_cancels_unflushed_handoff_before_releasing_old_helper(
             owner.cutoff(other)
             assert not lost
             owner.cutoff(old)
-            assert lost == [old, other]
+            assert lost == [old]
+            assert not owner.send(old, b"late")
+            (tmp_path / "release").touch()
+            assert owner.send(other, b"fresh")
+            assert await frames.get() == (other, b"fresh")
+            assert lost == [old] and len(keys) == 1
         else:
             owner.set_topic(b"b" * 32)
             assert lost == [old]
-        assert not owner.send(old, b"late")
-        (tmp_path / "release").touch()
-        fresh, same_remote, new_handshake = await connected.get()
-        assert old != fresh and old_handshake != new_handshake and same_remote == remote
-        assert len(keys) == 2 and keys[0] == keys[1]
-        assert owner.send(fresh, b"fresh")
-        assert await frames.get() == (fresh, b"fresh")
+            assert not owner.send(old, b"late")
+            (tmp_path / "release").touch()
+            fresh, same_remote, new_handshake = await connected.get()
+            assert old != fresh and old_handshake != new_handshake and same_remote == remote
+            assert len(keys) == 2 and keys[0] == keys[1]
+            assert owner.send(fresh, b"fresh")
+            assert await frames.get() == (fresh, b"fresh")
     assert not (tmp_path / "stale-delivery").exists()
 
 

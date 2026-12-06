@@ -1849,8 +1849,18 @@ class OutputRuntime:
                         reason="cancelled_local",
                     )
                     continue
-                if not destination_batch.active and not isinstance(
-                    self.overlay_sink, PeerCaptionAdmissionPort
+                # A later mixed turn may have reserved this destination while
+                # an already-admitted direct original was still in MT. Do not
+                # wait for that unproduced parent; this writer still serializes
+                # actual writes and checks the batch disposition below.
+                direct_caption = (
+                    event.speaker_assignment is not None
+                    and event.speaker_assignment.attribution.source == "peer_sharing"
+                )
+                if (
+                    not destination_batch.active
+                    and not direct_caption
+                    and not isinstance(self.overlay_sink, PeerCaptionAdmissionPort)
                 ):
                     try:
                         await self._await_peer_delivery(batch, destination_batch.ready.wait())

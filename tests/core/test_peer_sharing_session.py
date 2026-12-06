@@ -60,6 +60,7 @@ class Network:
                 self.inbox.append((name, dest, event.frame))
                 self.wire.append((name, dest, event))
             if isinstance(event, Original):
+                self.clients[name].original_admitted(event.value)
                 self.originals.append((name, event.value))
             if isinstance(event, WireRevoked):
                 self.revoked.append((name, event.peer))
@@ -69,8 +70,11 @@ class Network:
             if not self.inbox:
                 return
             source, dest, frame = self.inbox.popleft()
-            self.enqueue(dest, self.clients[dest].receive(key(source), frame))
+            self.deliver(source, dest, frame)
         pytest.fail("control exchange did not converge")
+
+    def deliver(self, source, dest, frame):
+        self.enqueue(dest, self.clients[dest].receive(key(source), frame))
 
     def apply(self, name, events):
         self.enqueue(name, events)
@@ -538,3 +542,25 @@ def test_malformed_current_unit_drops_direct_without_disrupting_route_for_stale_
     lab.apply("b", b.receive(key("a"), bad))
     assert not b.direct and not lab.clients["a"].can_publish
     assert [o.unit.unit_id for _, o in lab.originals] == ["u1"]
+
+
+def test_current_manual_enrollment_retains_link_without_confirming_or_forgetting_members():
+    lab = Network("abc")
+    group = register_manual(lab)
+    a, b, c = lab.clients.values()
+    lab.connect("a", "c")
+    assert a.retains_link(key("b")) and not a.retains_link(key("c")) and not a.direct
+    lab.apply("b", b.stop())
+    assert not a.retains_link(key("b")) and key("b") in a.manual_members
+    lab.apply("c", c.join_manual(group))
+    assert a.retains_link(key("c")) and not a.direct
+
+
+def test_current_verified_room_claim_retains_link_through_idle_but_not_room_move():
+    lab = Network("ab")
+    lab.auto("ab")
+    a, b = lab.clients.values()
+    lab.apply("b", b.set_ready(False))
+    assert a.retains_link(key("b")) and not a.direct
+    lab.apply("b", b.observe_room(observation("b", "bc")))
+    assert not a.retains_link(key("b"))

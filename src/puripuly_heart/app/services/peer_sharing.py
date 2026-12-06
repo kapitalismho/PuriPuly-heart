@@ -69,6 +69,7 @@ class _SharingRun:
         except ValueError, RecursionError:
             return
         if isinstance(message, dict):
+            self._sync_receive_capacity()
             self.apply(self.session.receive(peer, message))
 
     def room(self, room: RoomObservation | None, vrchat_required: bool) -> None:
@@ -82,6 +83,10 @@ class _SharingRun:
 
     def _publish(self, scope: str, unit: SourceUnit) -> None:
         self.apply(self.session.publish(scope, unit))
+
+    def _sync_receive_capacity(self) -> None:
+        if events := self.session.set_receive_capacity(self.receiver.has_capacity):
+            self.apply(events)
 
     def apply(self, events: list[SessionEvent]) -> None:
         self._events.extend(events)
@@ -107,7 +112,9 @@ class _SharingRun:
                     case Route(session=session, generation=generation, direct=direct):
                         self.receiver.set_scope(session, generation, direct)
                     case Original(value=original):
-                        self.receiver.admit(original)
+                        if self.receiver.admit(original):
+                            self.session.original_admitted(original)
+                        self._sync_receive_capacity()
                     case Outbound(peer=peer, frame=frame):
                         link = self._links.get(peer)
                         if link is not None:
@@ -117,12 +124,15 @@ class _SharingRun:
                             self.transport.send(
                                 link, data.encode("utf-8"), sensitive=event.sensitive
                             )
+            for key, link in tuple(self._links.items()):
+                self.transport.set_retained(link, self.session.retains_link(key))
             self.sender.set_dispatch_active(self.session.can_publish)
         finally:
             self._dispatching = False
 
     async def tick(self) -> None:
         while True:
+            self._sync_receive_capacity()
             self.apply(self.session.tick())
             await asyncio.sleep(0.1)
 
@@ -144,7 +154,6 @@ class PeerSharingRuntime:
         self._receiver: PeerOriginalReceiver | None = None
         self._run: _SharingRun | None = None
         self._session: SharingSession | None = None
-        self._stopping = False
         self._lock = asyncio.Lock()
         self._frozen = False
 
@@ -191,18 +200,12 @@ class PeerSharingRuntime:
             await self._dispose(run)
             raise
 
-    def _cut_off_pending_stop(self) -> None:
-        if self._stopping and self._receiver is not None:
-            self._receiver.set_scope(None, 0, False)
-
     async def start_auto(self) -> None:
-        self._cut_off_pending_stop()
         async with self._lock:
             run = await self._activate()
             run.apply(run.session.enable_auto())
 
     async def create_manual(self, *, ttl_s: float = 3600) -> ManualGroup:
-        self._cut_off_pending_stop()
         async with self._lock:
             run = await self._activate()
             invitation, events = run.session.create_manual(ttl_s=ttl_s)
@@ -210,7 +213,6 @@ class PeerSharingRuntime:
             return invitation
 
     async def join_manual(self, group: ManualGroup) -> None:
-        self._cut_off_pending_stop()
         async with self._lock:
             run = await self._activate()
             run.apply(run.session.join_manual(group))
@@ -228,7 +230,6 @@ class PeerSharingRuntime:
             self._receiver.cancel_direct()
 
     async def _dispose(self, run: _SharingRun) -> None:
-        self._stopping = True
         run.apply(run.session.stop())
         if run.bound:
             run.bound = False
@@ -239,6 +240,8 @@ class PeerSharingRuntime:
             try:
                 await run.transport.stop()
                 if not self._frozen:
+                    # Keep observing the room while admitted work drains. A queued start
+                    # is not a room change; the observer can still report a real one.
                     await run.receiver.drain_direct()
             finally:
                 if run.watching:
@@ -246,7 +249,6 @@ class PeerSharingRuntime:
                     self._scene.set_room_observer(None)
                 run.session.observe_room(None)
                 self._run = None
-                self._stopping = False
 
     async def stop(self) -> None:
         async with self._lock:

@@ -105,13 +105,17 @@ async def test_room_cutoff_rejects_late_mixed_and_direct_then_admits_fresh():
         assert "must not" not in backend.calls[-1].context
 
 
-async def test_decay_and_shape_joins_are_per_sender_but_estimated_units_never_join():
+async def test_only_adjacent_same_sender_and_run_can_join_on_a_known_gap():
     async with route() as (receiver, _, harness, backend, _events, _clock):
         for message in (
             original("a", "1", "Finished.", seal="decay"),
             original("b", "2", "Another", seal="silence"),
             original("a", "3", "Next.", gap=0.2, seal="silence"),
             original("b", "4", "piece", gap=0.8, seal="silence"),
+            original("b", "4b", "more", gap=0.8, seal="silence"),
+            original("a", "a1", "Ended.", seal="decay"),
+            original("a", "a2", "Next.", gap=0.2, seal="decay"),
+            replace(original("a", "a3", "Fresh.", gap=0.2, seal="silence"), run="new"),
             original("b", "5", "fragment"),
             original("b", "6", "fragment"),
         ):
@@ -121,16 +125,67 @@ async def test_decay_and_shape_joins_are_per_sender_but_estimated_units_never_jo
         assert [r.text for r in backend.calls] == [
             "Finished.",
             "Another",
-            "Finished. Next.",
-            "Another piece",
+            "Next.",
+            "piece",
+            "piece more",
+            "Ended.",
+            "Ended. Next.",
+            "Fresh.",
             "fragment",
             "fragment",
         ]
+        ids = [r.utterance_id for r in backend.calls]
+        assert ids[0] != ids[2] and ids[1] != ids[3]
+        assert ids[3] == ids[4] and ids[5] == ids[6]
+        assert ids[6] != ids[7] and ids[8] != ids[9]
         assert [entry.text for entry in harness.peer_runtime.translation_history] == [
-            "Finished. Next.",
-            "Another piece",
+            "Ended. Next.",
+            "Fresh.",
             "fragment",
             "fragment",
+        ]
+
+
+async def test_saturated_receiver_falls_back_drains_once_and_renews_only_on_a_fresh_route():
+    async with route() as (receiver, _, harness, backend, events, _clock):
+        backend.block = True
+        limit = harness.peer_owner.cloud_captions.max_requests
+        units = [original("a", str(i), f"Direct {i}.") for i in range(3 * limit)]
+        assert [u for u in units if receiver.admit(u)] == units[:limit]
+        assert not receiver.has_capacity and not receiver.direct
+        receiver.set_scope("room", 2, True)
+        assert not receiver.direct
+        await turn_loop()
+        assert [r.text for r in backend.calls] == [u.unit.text for u in units[:limit]]
+        mixed = transcript("Mixed during drain.", limit + 1, final=True)
+        mixed_work = asyncio.create_task(
+            harness.peer_owner.handle_stt_event(STTFinalEvent(mixed.utterance_id, mixed))
+        )
+        await turn_loop()
+        assert backend.calls[-1].text == mixed.text
+        for future in backend.completions[: limit - 1]:
+            future.set_result(None)
+            await turn_loop()
+        assert not receiver.has_capacity
+        backend.completions[limit - 1].set_result(None)
+        await asyncio.wait_for(receiver.drain_direct(), 1)
+        assert [e.source_text for e in events if e.type == "translation_final"] == [
+            u.unit.text for u in units[:limit]
+        ]
+        assert receiver.has_capacity and not receiver.direct
+        receiver.set_scope("room", 3, True)
+        assert not receiver.admit(units[limit])
+        assert not receiver.admit(replace(units[0], generation=3))
+        backend.block = False
+        assert receiver.admit(replace(units[limit], generation=3))
+        backend.completions[-1].set_result(None)
+        await mixed_work
+        await receiver.drain_direct()
+        await idle(harness)
+        assert [r.text for r in backend.calls] == [
+            *(u.unit.text for u in units[:limit]),
+            mixed.text,
+            units[limit].unit.text,
         ]
 
 
@@ -171,7 +226,10 @@ class WordVad:
         pass
 
 
-async def test_estimated_fallback_counts_boundary_words_at_actual_peer_recognition_handoff():
+@pytest.mark.parametrize("saturated", [False, True], ids=["network-loss", "capacity"])
+async def test_estimated_fallback_counts_boundary_words_at_actual_peer_recognition_handoff(
+    saturated,
+):
     source = WordSource()
     words = []
 
@@ -187,14 +245,24 @@ async def test_estimated_fallback_counts_boundary_words_at_actual_peer_recogniti
         ),
         run_audio_loop=run_audio_vad_loop,
         sink=RecognizerIngress(),
-    ) as (receiver, _, _harness, _backend, _events, clock):
+    ) as (receiver, _, harness, backend, _events, clock):
+        if saturated:
+            harness.peer_owner.cloud_captions.max_requests = 1
+            backend.block = True
         for code in range(1, 7):
             await source.word(code)
         assert not words
         clock.advance(0.5)
         message = original("a", "last", "one two three")
         assert receiver.admit(replace(message, unit=replace(message.unit, end_delay_s=0.5)))
-        receiver.set_scope("room", 2, False)
+        if saturated:
+            assert not receiver.has_capacity and not receiver.direct
+            rejected = original("b", "overflow", "new words")
+            # This later estimate would erase the buffered suffix if rejection
+            # accidentally advanced the recovery cut before checking capacity.
+            assert not receiver.admit(replace(rejected, unit=replace(rejected.unit, end_delay_s=0)))
+        else:
+            receiver.set_scope("room", 2, False)
         await turn_loop()
         assert words == [5, 6]
         await source.word(7)
@@ -205,6 +273,9 @@ async def test_estimated_fallback_counts_boundary_words_at_actual_peer_recogniti
             1,
             0,
         )
+        if saturated:
+            backend.completions[0].set_result(None)
+            await receiver.drain_direct()
 
 
 async def test_seven_second_buffer_does_not_recognize_a_turn_already_in_progress_at_its_start():

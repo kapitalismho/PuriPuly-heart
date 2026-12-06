@@ -36,7 +36,29 @@ class Socket extends EventEmitter {
   }
 }
 
+function grantWriter(t) {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const grants = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'puri-write-check-'))
+  t.after(() => fs.rmSync(grants, { recursive: true, force: true }))
+  let next = 1
+  return {
+    issue() {
+      const grant = next++
+      fs.writeFileSync(path.join(grants, String(grant)), '')
+      return grant
+    },
+    revoke(grant) { fs.unlinkSync(path.join(grants, String(grant))) },
+    row(row) {
+      if (row.op === 'init') return { ...row, grants }
+      if (row.op === 'send' && row.grant === undefined) return { ...row, grant: this.issue() }
+      return row
+    }
+  }
+}
+
 function parent(t, factory, options) {
+  const writer = options?.application ? grantWriter(t) : null
   const rows = []
   const changed = new EventEmitter()
   const input = new PassThrough()
@@ -61,7 +83,8 @@ function parent(t, factory, options) {
     ...helper,
     input,
     rows,
-    command(row) { input.write(JSON.stringify(row) + '\n') },
+    writer,
+    command(row) { input.write(JSON.stringify(writer ? writer.row(row) : row) + '\n') },
     async observed(event, generation, count = 1) {
       let index = 0
       const signal = AbortSignal.timeout(3_000)
@@ -534,10 +557,17 @@ test('four application helpers address Noise streams by handshake, not topic or 
   t.after(() => network.destroy())
   const shared = randomBytes(32)
   const peers = []
+  const senderSockets = new Map()
   const observer = network.createNode({ firewalled: false })
   for (let i = 0; i < 4; i++) {
     const dht = network.createNode({ firewalled: false })
-    const peer = parent(t, (hooks) => createTransport(hooks, dht), { application: true })
+    const peer = parent(t, (hooks) => createTransport({
+      ...hooks,
+      onConnection(socket, info) {
+        if (i === 0) senderSockets.set(socket.remotePublicKey.toString('hex'), socket)
+        hooks.onConnection(socket, info)
+      }
+    }, dht), { application: true })
     peers.push(peer)
     peer.command({ op: 'init', seed: randomBytes(32).toString('hex') })
     await peer.observed('listening')
@@ -593,6 +623,20 @@ test('four application helpers address Noise streams by handshake, not topic or 
   assert.equal(received(second).at(-1)[1], 'still second')
   assert.equal(received(first).length, 4)
   assert.deepEqual(received(isolated), [])
+  const held = senderSockets.get(isolated.rows[0].key)
+  held.cork()
+  const grant = sender.writer.issue()
+  sender.command({ op: 'send', link: linkTo(sender, isolated).link, body: Buffer.from('revoked').toString('base64'), grant })
+  await turn()
+  assert(held._writableState.buffered > 0)
+  sender.writer.revoke(grant)
+  held.uncork()
+  await isolated.observed('disconnected')
+  assert.deepEqual(received(isolated), [])
+  send(two.link, 'same healthy stream after revocation')
+  assert.equal((await second.observed('frame', undefined, 3)).link, linkTo(second, sender).link)
+  assert.equal(received(second).at(-1)[1], 'same healthy stream after revocation')
+  assert(!second.rows.some(r => r.event === 'disconnected'))
   for (const peer of peers) peer.command({ op: 'stop' })
   assert.deepEqual(await Promise.all(peers.map((p) => p.done)), [0, 0, 0, 0])
 })
@@ -629,7 +673,8 @@ test('application stdio carries the full opaque frame and restart preserves only
       assert(!line.done)
       return JSON.parse(line.value)
     }
-    const command = (row) => b.stdin.write(JSON.stringify(row) + '\n')
+    const writer = grantWriter(t)
+    const command = (row) => b.stdin.write(JSON.stringify(writer.row(row)) + '\n')
     command({ op: 'init', seed })
     const identity = await next()
     assert.equal(identity.event, 'identity')
@@ -724,4 +769,50 @@ test('initial application refreshes exhaust their budget and leave cancels the r
   await turn()
   assert.equal(count(), completed)
   assert.deepEqual(host.actions.at(-1), ['leave'])
+})
+
+test('former topics cannot crowd out a new room or evict its continuing proved link', { timeout: 8_000 }, async t => {
+  const network = await require('hyperdht/testnet')(2)
+  t.after(() => network.destroy())
+  const Hyperswarm = require('hyperswarm')
+  const hub = parent(t, hooks => createTransport(hooks, network.createNode({ firewalled: false })),
+    { application: true, reproofMs: 200, recoveryDelayMs: 80 })
+  hub.command({ op: 'init', seed: randomBytes(32).toString('hex') })
+  await hub.observed('listening')
+  async function newcomer(key) {
+    const swarm = new Hyperswarm({ dht: network.createNode({ firewalled: false }) })
+    t.after(() => swarm.destroy())
+    swarm.on('connection', socket => {
+      socket.on('error', () => {})
+      socket.on('data', data => socket.write(data))
+    })
+    await swarm.join(key, { server: true, client: false }).flushed()
+    return swarm.keyPair.publicKey.toString('hex')
+  }
+  let total = 0
+  let keeper, last
+  for (const count of [3, 3, 2, 1]) {
+    const key = randomBytes(32)
+    const fresh = []
+    for (let i = 0; i < count; i++) fresh.push(await newcomer(key))
+    await topic(hub, key.toString('hex'))
+    if (keeper) hub.command({ op: 'retain', link: keeper.link, current: true })
+    total += count
+    await hub.observed('connected', undefined, total)
+    const arrivals = fresh.map(key => hub.rows.find(r => r.event === 'connected' && r.key === key))
+    assert(arrivals.every(Boolean))
+    for (const row of arrivals) hub.command({ op: 'retain', link: row.link, current: true })
+    if (total === 6) keeper = arrivals[0]
+    last = arrivals.at(-1)
+  }
+  assert(hub.rows.some(r => r.event === 'disconnected'))
+  assert(!hub.rows.some(r => r.event === 'disconnected' && r.link === keeper.link))
+  for (const [i, row] of [keeper, last].entries()) {
+    const body = randomBytes(32).toString('base64')
+    hub.command({ op: 'send', link: row.link, body })
+    const received = await hub.observed('frame', undefined, i + 1)
+    assert(received.link === row.link && received.body === body)
+  }
+  hub.command({ op: 'stop' })
+  assert.equal(await hub.done, 0)
 })

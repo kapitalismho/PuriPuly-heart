@@ -58,6 +58,7 @@ class Microphone:
     def __init__(self):
         self.speaking = False
         self.speech_frames = 0
+        self.frame_starts: dict[int, float] | None = None
         self.closed = False
 
     async def frames(self):
@@ -78,11 +79,28 @@ class Microphone:
             )
             if self.speaking:
                 self.speech_frames += 1
-            yield AudioFrameF32(speech if self.speaking else silent, 16000, capture=span)
+            samples = speech if self.speaking else silent
+            if self.frame_starts is not None:
+                tag = len(self.frame_starts) + 1
+                assert tag < 4096
+                self.frame_starts[tag] = span.source_start_monotonic_s
+                value = (8192 if self.speaking else 0) + tag
+                samples = np.full(512, value / 32767, dtype=np.float32)
+            yield AudioFrameF32(samples, 16000, capture=span)
             index += 1
 
     async def close(self):
         self.closed = True
+
+
+def submitted_callbacks(live):
+    """Decode source callback tags from all submitted PCM, including quiet preroll."""
+    tags = set()
+    for item in live.sent:
+        if "audio" in item:
+            samples = np.frombuffer(item["audio"]["data"], dtype="<i2")
+            tags.update((np.unique(samples) & 8191).tolist())
+    return tags
 
 
 class Energy:
@@ -96,6 +114,7 @@ class Energy:
 class Sdk:
     def __init__(self, monkeypatch):
         self.streams = defaultdict(list)
+        self.max_open = defaultdict(int)
         create = asr.create_stt_backend_from_resolved_config
 
         def bind_sdk(config, **kwargs):
@@ -104,7 +123,10 @@ class Sdk:
 
             def connect(*, model, config):
                 live = _Live()
-                self.streams[backend.api_key, channel].append(live)
+                key = backend.api_key, channel
+                streams = self.streams[key]
+                streams.append(live)
+                self.max_open[key] = max(self.max_open[key], sum(not s.closed for s in streams))
                 return _LiveContext(live)
 
             channel = config.channel
@@ -226,7 +248,7 @@ class Participant:
             return (
                 sum(
                     "audio" in item
-                    and np.max(np.frombuffer(item["audio"]["data"], dtype="<i2")) > 1024
+                    and np.max(np.frombuffer(item["audio"]["data"], dtype="<i2")) > 4096
                     for item in fresh
                 )
                 >= 4

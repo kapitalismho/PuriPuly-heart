@@ -25,13 +25,21 @@ class PeerOriginalReceiver:
         self._speakers: dict[str, str] = {}
         self._seen: set[UUID] = set()
         self._work: set[asyncio.Task[None]] = set()
+        self._pending = 0
+        self._saturated = False
         self._lifecycle = LifecycleScope("PeerOriginalReceiver")
         channel.mixed_audio_blocked = lambda: self.direct
 
     @property
+    def has_capacity(self) -> bool:
+        """Receive intent may be renewed after a saturated batch has drained."""
+        return not self._saturated
+
+    @property
     def direct(self) -> bool:
         return (
-            self._capture.sharing_audio.direct
+            self.has_capacity
+            and self._capture.sharing_audio.direct
             and self._capture.sharing_generation is not None
             and self._channel.accepting_events
         )
@@ -41,7 +49,7 @@ class PeerOriginalReceiver:
             raise RuntimeError("Peer original receiver is closed")
         if self._frozen:
             return
-        direct = direct and session is not None
+        direct = direct and session is not None and self.has_capacity
         if (session, generation, direct) == (self._session, self._generation, self._requested):
             return
         if session != self._session:
@@ -74,6 +82,10 @@ class PeerOriginalReceiver:
         )
         if identity in self._seen:
             return False
+        # Reserve before advancing the audio cut, caption order or context:
+        # the eager MT task can enter application code before it is registered.
+        self._pending += 1
+        self._saturated = self._pending >= self._channel.cloud_captions.max_requests
         self._seen.add(identity)
         speaker = self._speakers.get(original.sender)
         if speaker is None:
@@ -98,8 +110,16 @@ class PeerOriginalReceiver:
             eager_start=True,
         )
         self._work.add(task)
-        task.add_done_callback(self._work.discard)
+        task.add_done_callback(self._settled)
+        if self._saturated:
+            self.set_scope(self._session, self._generation, False)
         return True
+
+    def _settled(self, task: asyncio.Task[None]) -> None:
+        self._work.discard(task)
+        self._pending -= 1
+        if not self._pending:
+            self._saturated = False
 
     async def drain_direct(self) -> None:
         tasks = tuple(self._work)

@@ -154,6 +154,7 @@ class SharingSession:
         self._confirmed = False
         self._auth: _Authority | None = None
         self._ready = False
+        self._receive_capacity = True
         self._publication_failed = False
         self._settled_at = 0.0
         self._links: dict[str, _Link] = {}
@@ -266,8 +267,11 @@ class SharingSession:
         self._authorized.clear()
         self._settled_at = now + _SETTLE_S
         events.append(Cutoff(self.scope))
-        if old_auth:
-            events.extend(Outbound(peer, {"type": "withdraw"}) for peer in self._links)
+        left = old_topic is not None and old_topic != self.topic
+        if old_auth or left:
+            events.extend(
+                Outbound(peer, {"type": "withdraw", "left": left}) for peer in self._links
+            )
         if old_topic != self.topic:
             events.append(Topic(self.topic))
         for peer, link in self._links.items():
@@ -413,6 +417,7 @@ class SharingSession:
                 _wire.proof(group.secret, link.binding, "register", group.session, peer, run),
             )
         ):
+            link.enrolled = False
             link.reject(events, peer)
             return
         if not link.enrolled:
@@ -551,11 +556,33 @@ class SharingSession:
         self._refresh(events, now)
         return events
 
+    def retains_link(self, peer: str) -> bool:
+        link = self._links.get(peer)
+        return (
+            link is not None
+            and self.topic is not None
+            and not self._expired(self._clock())
+            and (
+                link.claim is not None
+                or (self._manual is not None and link.enrolled and peer in self._members)
+            )
+        )
+
     def set_ready(self, ready: bool) -> list[SessionEvent]:
         events: list[SessionEvent] = []
         now = self._clock()
         self._expire(events, now)
         self._ready = self.scope is not None and ready and not self._publication_failed
+        self._refresh(events, now)
+        return events
+
+    def set_receive_capacity(self, available: bool) -> list[SessionEvent]:
+        if self._receive_capacity == available:
+            return []
+        self._receive_capacity = available
+        events: list[SessionEvent] = []
+        now = self._clock()
+        self._expire(events, now)
         self._refresh(events, now)
         return events
 
@@ -582,6 +609,7 @@ class SharingSession:
         settled = bool(auth and now >= self._settled_at and auth.own_id not in ids)
         wants = bool(
             settled
+            and self._receive_capacity
             and auth
             and len(states) == len(auth.members) - 1
             and set(ids) == auth.members - {auth.own_id}
@@ -646,6 +674,8 @@ class SharingSession:
         gen = frame.get("generation")
         if kind == "withdraw":
             link.forget_proof()
+            if frame.get("left") is True:
+                link.enrolled = False
         elif kind in ("hello", "register", "challenge", "proof"):
             if type(frame.get("v")) is not int or frame["v"] != _wire.VERSION:
                 link.reject(events, peer)
@@ -680,11 +710,14 @@ class SharingSession:
                 else:
                     identity = (claim.member, claim.run, unit.unit_id)
                     if identity not in self._seen:
-                        self._seen.add(identity)
                         value = ReceivedOriginal(self.session, claim.member, claim.run, gen, unit)
                         events.append(Original(value))
         self._refresh(events, now)
         return events
+
+    def original_admitted(self, original: ReceivedOriginal) -> None:
+        if original.session == self.session:
+            self._seen.add((original.sender, original.run, original.unit.unit_id))
 
     def tick(self) -> list[SessionEvent]:
         events: list[SessionEvent] = []

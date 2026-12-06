@@ -1,5 +1,7 @@
 'use strict'
 
+const { existsSync } = require('node:fs')
+const { isAbsolute, join } = require('node:path')
 const { TextDecoder } = require('node:util')
 
 const MAX_LINE_BYTES = 128
@@ -8,6 +10,8 @@ const MAX_BODY_CHARS = 4 * Math.ceil(MAX_FRAME_BYTES / 3)
 const MAX_COMMANDS_PER_SECOND = 256
 const MAX_PEER_FRAMES_PER_SECOND = 64
 const MAX_CANDIDATES = 8
+const REPROOF_MS = 2_000
+const NEW_GROUP_SLOTS = 3
 const INITIAL_REFRESHES = 3
 const FIRST_REFRESH_MS = 1_000
 const RECOVERY_DELAY_MS = 4_000
@@ -157,9 +161,12 @@ function createTransport({ onConnection, onLookup, onFailure, seed, maxLinks = 1
 
 function runHelper(input, output, makeTransport = createTransport, {
   startupMs = STARTUP_MS, leaveMs = LEAVE_MS, stopMs = STOP_MS,
-  recoveryDelayMs = RECOVERY_DELAY_MS, application = false
+  recoveryDelayMs = RECOVERY_DELAY_MS, reproofMs = REPROOF_MS, application = false
 } = {}) {
   let transport
+  const grants = new WeakMap()
+  let grantDir
+  let reclaimTimer
   const peers = new Map()
   const maxLinks = application ? MAX_CANDIDATES : 1
   let nextLink = 1
@@ -230,6 +237,7 @@ function runHelper(input, output, makeTransport = createTransport, {
     stopping = true
     clearTimeout(startupTimer)
     clearTimeout(topicTimer)
+    clearTimeout(reclaimTimer)
     cancelRecovery()
     input.pause()
     for (const peer of peers.values()) closePeer(peer)
@@ -287,6 +295,28 @@ function runHelper(input, output, makeTransport = createTransport, {
     peer.socket.destroy()
   }
 
+  function reclaimSpace() {
+    clearTimeout(reclaimTimer)
+    if (!application || stopping || desiredTopic === null || peers.size < maxLinks) return
+    const now = performance.now()
+    let reserved = 0
+    let earliest = Infinity
+    for (const peer of peers.values()) {
+      if (peer.closing) {
+        reserved++
+      } else if (!peer.retained) {
+        if (peer.expires > now) earliest = Math.min(earliest, peer.expires)
+        else {
+          peer.info?.reconnect(false)
+          closePeer(peer)
+          reserved++
+        }
+      }
+      if (reserved === NEW_GROUP_SLOTS) return
+    }
+    if (earliest < Infinity) reclaimTimer = setTimeout(reclaimSpace, Math.ceil(earliest - now))
+  }
+
   function hasOpenKey(key) {
     for (const other of peers.values()) {
       if (other.open && other.socket.remotePublicKey.equals(key)) return true
@@ -294,14 +324,17 @@ function runHelper(input, output, makeTransport = createTransport, {
     return false
   }
 
-  function onConnection(socket) {
+  function onConnection(socket, info) {
     if (stopping || joinedTopic === null || joinedTopic !== desiredTopic || peers.size >= maxLinks) {
       socket.on('error', () => {})
       socket.destroy()
       return
     }
 
-    const peer = { socket, link: nextLink++, open: false, closing: false, blocked: false }
+    const peer = {
+      socket, info, link: nextLink++, open: false, closing: false, blocked: false,
+      retained: false, expires: performance.now() + reproofMs
+    }
     const allowFrame = rateLimit(MAX_PEER_FRAMES_PER_SECOND)
     const frames = application ? null : lineReader((row) => {
       if (!allowFrame() || !record(row, 2) || row.event !== 'heartbeat' ||
@@ -314,6 +347,7 @@ function runHelper(input, output, makeTransport = createTransport, {
     }, () => closePeer(peer))
 
     peers.set(peer.link, peer)
+    reclaimSpace()
     socket.on('error', () => closePeer(peer))
     socket.on('drain', () => { peer.blocked = false })
     socket.on('end', () => closePeer(peer))
@@ -338,6 +372,19 @@ function runHelper(input, output, makeTransport = createTransport, {
           hasOpenKey(socket.remotePublicKey))) {
         closePeer(peer)
         return
+      }
+      if (application) {
+        const writeNoise = socket._write
+        socket._write = function (body, done) {
+          if (body.length) {
+            const grant = grants.get(body)
+            grants.delete(body)
+            if (peer.closing || (grant !== 0 && (!grant || !existsSync(join(grantDir, String(grant)))))) {
+              return done(new Error('Write revoked'))
+            }
+          }
+          writeNoise.call(this, body, done)
+        }
       }
       peer.open = true
       if (recovery && !recovery.minimum && openPeers() >= recovery.target) cancelRecovery()
@@ -367,10 +414,11 @@ function runHelper(input, output, makeTransport = createTransport, {
     peer.blocked = !peer.socket.write(JSON.stringify({ event: 'heartbeat', generation }) + '\n')
   }
 
-  async function deliver(peer, body, control) {
+  async function deliver(peer, body, grant) {
     if (!peer?.open || peer.closing) return
-    if ((!control && desiredTopic === null) || peer.blocked) return closePeer(peer)
+    if ((grant !== 0 && desiredTopic === null) || peer.blocked) return closePeer(peer)
     try {
+      grants.set(body, grant)
       peer.blocked = !peer.socket.write(body)
       if (!await peer.socket.flush()) return closePeer(peer)
       if (!stopping && !peer.closing) emit({ event: 'sent', link: peer.link })
@@ -386,28 +434,48 @@ function runHelper(input, output, makeTransport = createTransport, {
         stop()
         return false
       }
-      if (application && !transport && record(row, 2) && row.op === 'init' &&
+      if (application && !transport && record(row, 3) && row.op === 'init' &&
+          typeof row.grants === 'string' && isAbsolute(row.grants) &&
           typeof row.seed === 'string' && row.seed.length === 64 && /^[a-f0-9]{64}$/.test(row.seed)) {
+        grantDir = row.grants
         void start(Buffer.from(row.seed, 'hex'))
         return !stopping
       }
       if (record(row, 2) && row.op === 'topic' &&
           ((application && row.topic === null) ||
            (typeof row.topic === 'string' && row.topic.length === 64 && /^[a-f0-9]{64}$/.test(row.topic)))) {
+        if (application && row.topic !== desiredTopic) {
+          for (const peer of peers.values()) {
+            peer.retained = false
+            peer.expires = performance.now() + reproofMs
+          }
+        }
         desiredTopic = row.topic
         void applyTopic()
+        reclaimSpace()
         return !stopping
+      }
+      if (application && record(row, 3) && row.op === 'retain' && validGeneration(row.link) &&
+          typeof row.current === 'boolean') {
+        const peer = peers.get(row.link)
+        if (peer && peer.retained !== row.current) {
+          peer.retained = row.current
+          peer.expires = performance.now() + reproofMs
+          reclaimSpace()
+        }
+        return true
       }
       if (application && record(row, 2) && row.op === 'drop' && validGeneration(row.link)) {
         const peer = peers.get(row.link)
         if (peer) closePeer(peer)
         return true
       }
-      if (application && record(row, 3) && (row.op === 'send' || row.op === 'control') && validGeneration(row.link) &&
+      if (application && ((record(row, 4) && row.op === 'send' && validGeneration(row.grant)) ||
+          (record(row, 3) && row.op === 'control')) && validGeneration(row.link) &&
           typeof row.body === 'string' && row.body.length > 0 && row.body.length <= MAX_BODY_CHARS) {
         const body = Buffer.from(row.body, 'base64')
         if (body.length > 0 && body.length <= MAX_FRAME_BYTES && body.toString('base64') === row.body) {
-          void deliver(peers.get(row.link), body, row.op === 'control')
+          void deliver(peers.get(row.link), body, row.op === 'control' ? 0 : row.grant)
           return !stopping
         }
       }

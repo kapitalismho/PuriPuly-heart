@@ -15,7 +15,7 @@ import pytest
 
 from puripuly_heart.app import p2p_transport
 from tests.integration.p2p_desktop import desktop_caption_destination
-from tests.integration.p2p_fixture import Sdk, emit, participant, until
+from tests.integration.p2p_fixture import Sdk, emit, participant, submitted_callbacks, until
 from tests.providers.test_gemini_transcribe_reuse import _go_away, _interim
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -157,6 +157,7 @@ async def test_private_dht_cutover_late_chat_and_clean_successor(tmp_path, monke
             await owned.enter_async_context(participant(n, tmp_path / n, isolated, monkeypatch))
             for n in ("A", "B")
         ]
+        a.mic.frame_starts = {}
         capture_window = await owned.enter_async_context(
             desktop_caption_destination(b.presenter, tmp_path)
         )
@@ -254,8 +255,9 @@ async def test_private_dht_cutover_late_chat_and_clean_successor(tmp_path, monke
         assert len(echoed_ids) == len(set(echoed_ids)) == 2
         for index, cause in enumerate(("room", "membership", "sharing stop"), 2):
             await a.start_piece()
-            await asyncio.sleep(0.18)
-            await a.seal(first)
+            prior_connections = len(isolated.streams["A", "self"])
+            if cause != "membership":
+                await a.seal(first)
             late = f"Old {cause}."
             new = f"Fresh {cause}."
             obsolete = "Obsolete room."
@@ -263,7 +265,7 @@ async def test_private_dht_cutover_late_chat_and_clean_successor(tmp_path, monke
                 old_mt = b.mt.gates[obsolete] = asyncio.Event()
                 emit(first, obsolete)
                 await until(lambda: obsolete in b.mt.requests, "old room selected MT in flight")
-            onset = time.monotonic()
+            scope_stimulus = time.monotonic()
             if cause == "room":
                 a.room(index)
                 b.room(index)
@@ -276,8 +278,8 @@ async def test_private_dht_cutover_late_chat_and_clean_successor(tmp_path, monke
             observed_cutoff = time.monotonic()
             if cause == "room":
                 old_mt.set()
-            emit(first, late)
             if cause == "membership":
+                scope_stimulus = time.monotonic()
                 for side in (a, b):
                     side.append(f"OnPlayerLeft C (usr_{UUID(int=67)})")
                 await until(
@@ -288,13 +290,13 @@ async def test_private_dht_cutover_late_chat_and_clean_successor(tmp_path, monke
                     ),
                     "both rosters restored",
                 )
+                assert await a.start_piece() is first
+                assert not a.sharing.ready and not b.sharing.direct
+                await a.seal(first)
             elif cause == "sharing stop":
+                scope_stimulus = time.monotonic()
                 await a.sharing.start_auto()
-            await until(
-                lambda: any(late in msg for msg in a.chat.messages), "late Self chat at OSC", 8
-            )
             assert not a.sharing.ready and not b.sharing.direct
-            assert late not in b.mt.requests
             fallback = await b.start_piece(channel="peer")
             mixed = f"Mixed {cause}."
             emit(fallback, mixed)
@@ -303,10 +305,7 @@ async def test_private_dht_cutover_late_chat_and_clean_successor(tmp_path, monke
                 lambda: b.captions(mixed),
                 "mixed Peer recognition reaches listener while direct unavailable",
             )
-            await asyncio.sleep(1.7)
             if cause != "sharing stop":
-                other.push(_go_away(time_left="0s"))
-                await until(lambda: other.closed, "listener previous Self session retired")
                 other = await b.start_piece(previous=other)
             else:
                 other = await b.start_piece()
@@ -322,17 +321,39 @@ async def test_private_dht_cutover_late_chat_and_clean_successor(tmp_path, monke
                 lambda: a.captions(reverse),
                 "one-way direct delivery while other receiver stays on Peer",
             )
-            first.push(_go_away(time_left="0s"))
-            await until(lambda: first.closed, "previous Gemini session naturally retired")
-            first = await a.start_piece(previous=first)
-            await until(lambda: a.sharing.ready, "fresh sender authorized")
-            sender_ready = time.monotonic() - observed_cutoff
+            assert len(isolated.streams["A", "self"]) == prior_connections
+            old = first
+            speech_onset = time.monotonic()
+            async with asyncio.TaskGroup() as rearming:
+                next_piece = rearming.create_task(a.start_piece(previous=old))
+                await until(lambda: a.sharing.ready, "fresh sender authorized")
+                ready_at = time.monotonic()
+            first = next_piece.result()
+            sender_ready = ready_at - observed_cutoff
             await until(lambda: b.sharing.direct, "listener accepts successor", 15)
             direct_ready = time.monotonic() - observed_cutoff
+            assert not old.closed, "fresh audio and direct route must not require old provider end"
+            assert len(isolated.streams["A", "self"]) == prior_connections + 1
             emit(first, new)
             await a.seal(first)
             await b.seal(other)
             await until(lambda: b.captions(new), "successor reached destination", 5)
+            await until(
+                lambda: any(new in msg for msg in a.chat.messages), "fresh Self chat at OSC"
+            )
+            assert not old.closed
+            emit(old, late)
+            await until(
+                lambda: any(late in msg for msg in a.chat.messages), "delayed old Self chat at OSC"
+            )
+            previous_pcm, fresh_pcm = submitted_callbacks(old), submitted_callbacks(first)
+            assert previous_pcm and fresh_pcm
+            assert max(previous_pcm) < min(fresh_pcm), "audio (including preroll) recognized twice"
+            assert (
+                a.mic.frame_starts[min(fresh_pcm)] >= scope_stimulus
+            ), "fresh session received old-room PCM"
+            assert len([row for row in wires if row[-1]["text"] == new]) == 1
+            assert isolated.max_open["A", "self"] == 2
             assert b.mt.requests.count(new) == 1
             assert not any(late == row[-1]["text"] for row in wires)
             assert late not in b.mt.requests
@@ -343,7 +364,10 @@ async def test_private_dht_cutover_late_chat_and_clean_successor(tmp_path, monke
                     entry.text for entry in b.pipeline.peer_runtime.translation_history
                 ]
             print(
-                f"{cause}: observation lag {observed_cutoff-onset:.2f}s, cutoff to observed sender-ready {sender_ready:.2f}s, listener-direct {direct_ready:.2f}s"
+                f"{cause}: cutoff to observed sender-ready {sender_ready:.2f}s, listener-direct "
+                f"{direct_ready:.2f}s; speech stimulus to observed sender-ready "
+                f"{ready_at - speech_onset:.2f}s; last old / first fresh PCM callback "
+                f"{max(previous_pcm)} / {min(fresh_pcm)}"
             )
         assert "not an original" not in b.mt.requests
         assert "not an original" not in a.mt.requests
@@ -475,3 +499,89 @@ async def test_all_members_receive_independent_originals(
             assert sorted(entry.text for entry in history) == expected
             assert len({entry.utterance_id for entry in history}) == len(expected)
             assert len(received_styles[i]) == len(expected)
+
+
+@pytest.mark.parametrize(
+    "transition",
+    [
+        "stop",
+        "restart",
+        "queued_create",
+        "queued_invalid_join",
+        "invalid_join",
+        "observed_move",
+        "new_manual_group",
+    ],
+)
+async def test_held_original_follows_observed_room_not_start_request(
+    transition, tmp_path, monkeypatch, isolated
+):
+    from puripuly_heart.core.peer_sharing.session import ManualGroup
+
+    text = "Held at the listener."
+    displayed = set()
+
+    class Display:
+        async def replace_snapshot(self, snapshot, **kwargs):
+            displayed.update(
+                block.id
+                for block in snapshot.blocks
+                if block.channel == "peer" and block.primary_text == f"Read: {text}"
+            )
+
+    async with AsyncExitStack() as owned:
+        await owned.enter_async_context(private_dht(tmp_path, monkeypatch))
+        a, b = [
+            await owned.enter_async_context(participant(n, tmp_path / n, isolated, monkeypatch))
+            for n in ("A", "B")
+        ]
+        b.presenter.attach_bridge(Display())
+        owned.callback(b.presenter.detach_bridge)
+        await asyncio.gather(a.sharing.start_auto(), b.sharing.start_auto())
+        await until(lambda: a.scene.room_state()[0] and b.scene.room_state()[0], "initial room")
+        await asyncio.sleep(1.7)
+        sender, listener = await asyncio.gather(a.start_piece(), b.start_piece())
+        await until(lambda: a.sharing.direct and b.sharing.direct, "both verified routes", 12)
+        gate = b.mt.gates[text] = asyncio.Event()
+        emit(sender, text)
+        await until(lambda: text in b.mt.requests, "authentic original at listener MT")
+
+        async with asyncio.TaskGroup() as tasks:
+            try:
+                if transition == "new_manual_group":
+                    await b.sharing.create_manual()
+                    assert b.sharing.manual_snapshot is not None
+                elif transition == "invalid_join":
+                    await b.sharing.join_manual(ManualGroup(b"", "", 0))
+                    assert b.sharing.manual_snapshot is None
+                stop = tasks.create_task(b.sharing.stop())
+                await until(
+                    lambda: not b.sharing.direct and not b.sharing.ready, "stop revoked sharing"
+                )
+                if transition in {"restart", "observed_move"}:
+                    tasks.create_task(b.sharing.start_auto())
+                elif transition == "queued_create":
+                    tasks.create_task(b.sharing.create_manual())
+                elif transition == "queued_invalid_join":
+                    tasks.create_task(b.sharing.join_manual(ManualGroup(b"", "", 0)))
+                if transition == "observed_move":
+                    b.room(2)
+
+                if transition in {"observed_move", "new_manual_group"}:
+                    # Only the room cutoff can finish the stop before the MT response.
+                    await asyncio.wait_for(asyncio.shield(stop), 5)
+                else:
+                    late = "Local only during stop."
+                    emit(listener, late)
+                    await b.seal(listener)
+                    await until(
+                        lambda: any(late in msg for msg in b.chat.messages), "ordinary Self chat"
+                    )
+                    assert late not in a.mt.requests
+                    assert not stop.done(), "same-room delivery must still be draining"
+            finally:
+                gate.set()
+        assert b.mt.requests.count(text) == 1
+        assert len(displayed) == (0 if transition in {"observed_move", "new_manual_group"} else 1)
+        if transition == "queued_create":
+            assert b.sharing.manual_snapshot is not None

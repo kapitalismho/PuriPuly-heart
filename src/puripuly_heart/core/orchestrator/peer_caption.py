@@ -249,7 +249,6 @@ class PeerCaptionOwner:
     _segments: dict[UUID, _Segment] = field(default_factory=dict)
     _preview_deadlines: dict[UUID, tuple[tuple[object, ...], float]] = field(default_factory=dict)
     _last: _Caption | None = None
-    _shared_last: dict[tuple[object, ...], _Caption] = field(default_factory=dict)
     _tail: asyncio.Event | None = None
     _completed: OrderedDict[UUID, None] = field(default_factory=OrderedDict)
     _scribe_commits: OrderedDict[UUID, _ScribeCommit] = field(default_factory=OrderedDict)
@@ -272,7 +271,6 @@ class PeerCaptionOwner:
         return task
 
     def sharing_boundary(self) -> None:
-        self._shared_last.clear()
         self._last = None
 
     def cutoff_room(self) -> None:
@@ -300,7 +298,6 @@ class PeerCaptionOwner:
         self._segments.clear()
         self._preview_deadlines.clear()
         self._last = None
-        self._shared_last.clear()
         self._tail = None
         self._completed.clear()
         self._scribe_commits.clear()
@@ -366,13 +363,6 @@ class PeerCaptionOwner:
         self, caption: _Caption, previous: _Caption, config: TranslationRuntimeConfigSnapshot
     ) -> tuple[ContextEntry, ...] | None:
         context = self._snapshot_context(caption, config)
-        if previous.provider_id == "peer_sharing":
-            entry = next(
-                (item for item in context if item.utterance_id == previous.utterance_id), None
-            )
-            if entry is None:
-                return None
-            context = (*tuple(item for item in context if item is not entry), entry)
         index = next(
             (i for i in range(len(context) - 1, -1, -1) if context[i].channel == "peer"), -1
         )
@@ -910,7 +900,7 @@ class PeerCaptionOwner:
         caption.source_language = next(iter(languages)) if len(languages) == 1 else None
         source = transcript.text
         kind: PeerRequestKind = "final"
-        previous = self._last if shared_unit is None else self._shared_last.get(scope)
+        previous = self._last
         if previous is not None and previous.scope == scope and previous.provider_id == provider_id:
             previous_language = previous.source_language or self.requests.source_language_for(
                 "peer", config.value
@@ -1045,7 +1035,7 @@ class PeerCaptionOwner:
                         source_text_range=None,
                         source_text_revision=None,
                     )
-                if not native_speakers and shared_unit is None:
+                if not native_speakers:
                     self._tail = caption.admitted
             elif action == "continuation":
                 context = self._continuation_context(caption, previous, config)
@@ -1066,11 +1056,9 @@ class PeerCaptionOwner:
         if caption.scribe_family is not None:
             caption.required_lineage_members = ()
             self._cancel_scribe_translation(caption)
-        if shared_unit is None:
-            self._last = caption
-        else:
+        self._last = caption
+        if shared_unit is not None:
             caption.decay = shared_unit.seal == "decay" and not shared_unit.estimated
-            self._shared_last[scope] = caption
         self.runtime.invalidate_context_translation(caption.utterance_id)
         prepared = self._prepare(caption, source, kind, config)
         self.runtime.translation_history[:] = [
