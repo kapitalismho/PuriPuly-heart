@@ -217,6 +217,7 @@ class TranslationChannelOwnerCallbacks:
                 return
             if (
                 channel == "self"
+                and not event.self_read_only
                 and event.outcome in ("final", "empty")
                 and stream not in self._self_obsolete_streams
             ):

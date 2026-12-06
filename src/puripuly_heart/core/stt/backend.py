@@ -363,6 +363,7 @@ class STTRecognitionUnitTerminal:
     on_self_admission: Callable[[STTRecognitionUnit], None] | None = field(
         default=None, compare=False, repr=False
     )
+    self_read_only: bool = False
 
 
 STTProviderTurnEvent = (
