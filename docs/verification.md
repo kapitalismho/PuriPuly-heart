@@ -48,6 +48,8 @@ Choose the entrypoint by the suspected loss. [Audio tests](cli.md#peer-capture-a
 
 For a recognition comparison, replay the same recording at the same pace and compare ordered words and first usable text, not just the number of final events. The [ASR benchmark](../benchmarks/asr/README.md) defines what its decode and replay timings include.
 
+**SELF pause timing:** New settings use 400 ms hangover; loading an older profile changes the previous 500 ms default to 400 ms while retaining other saved values and Peer settings. Check the saved value after reload. With 32 ms VAD frames, SELF waits for 416 ms of continuous non-speech; speech resuming before that boundary should keep the segment open. The separate 400 ms translation grace is unchanged. Use the same speech replay to check retained words and first usable output; more recognition segments alone do not establish a regression.
+
 If a registered or explicit GGUF produces no benchmark result, check `initialization_error` in `*-meta.json`. When activation and cleanup both fail, this field records the activation error; no decode was timed. Final shutdown retries the worker close. If it still fails, the command reports the close error and the metadata has no successful cleanup record.
 
 **GigaAM v4 on Windows CPU:** Try a fresh profile and one with `local_gigaam` saved and only v3 installed. Neither should show v4 as ready. Install v4, restart on the same settings, and inspect the selected model in the picker. With the matching staged worker, follow known Russian and English utterances through Self and Peer to a formatted final, translation and output. CPU Auto should use GigaAM for Russian and Granite for English. The configured source language is not a detected-language result.

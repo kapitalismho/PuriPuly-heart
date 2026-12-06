@@ -119,6 +119,45 @@ def test_concurrency_upgrade_preserves_custom_values_and_runs_once(
     assert tuple(tmp_path.glob("settings.json.pre-v*.bak")) == backups
 
 
+@pytest.mark.parametrize(
+    ("version", "saved_hangover", "expected"),
+    [
+        (59, 500, 400),
+        (60, 500, 400),
+        (60, None, 400),
+        (60, 0, 0),
+        (60, 600, 600),
+        (60, 700, 700),
+        (61, 500, 500),
+    ],
+)
+def test_self_hangover_upgrade_preserves_custom_values_and_runs_once(
+    tmp_path: Path, version: int, saved_hangover: int | None, expected: int
+) -> None:
+    raw = _serialization().to_dict(AppSettingsVNext())
+    raw["settings_version"] = version
+    if saved_hangover is None:
+        raw["intent"]["stt"].pop("low_latency_vad_hangover_ms")
+    else:
+        raw["intent"]["stt"]["low_latency_vad_hangover_ms"] = saved_hangover
+    peer = raw["intent"]["desktop_audio"].copy()
+    path = tmp_path / "settings.json"
+    original = _write_json_bytes(path, raw)
+
+    result = _compat().load_vnext_settings(path)
+
+    assert result.ok
+    assert result.settings.intent.stt.low_latency_vad_hangover_ms == expected
+    persisted = json.loads(path.read_text(encoding="utf-8"))
+    assert persisted["intent"]["stt"]["low_latency_vad_hangover_ms"] == expected
+    assert persisted["intent"]["desktop_audio"] == peer
+    if version < 61:
+        assert result.backup_path.read_bytes() == original
+    reopened = _compat().load_vnext_settings(path)
+    assert reopened.ok and not reopened.migrated
+    assert reopened.settings.intent.stt.low_latency_vad_hangover_ms == expected
+
+
 def test_main_input_first_launch_flag_survives_reload_and_defaults_off(
     tmp_path: Path,
 ) -> None:

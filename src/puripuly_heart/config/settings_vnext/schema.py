@@ -22,13 +22,14 @@ from puripuly_heart.config.provider_values import (
 )
 from puripuly_heart.config.resolved import normalize_legacy_vad_onset_threshold
 from puripuly_heart.config.service_endpoints import DEFAULT_OPENROUTER_BROKER_BASE_URL
+from puripuly_heart.config.vad_defaults import DEFAULT_LOW_LATENCY_VAD_HANGOVER_MS
 from puripuly_heart.core.language import SUPPORTED_LANGUAGES
 from puripuly_heart.core.translation_policy import (
     FIXED_TRANSLATION_POLICY,
     TranslationRuntimePolicy,
 )
 
-VNEXT_SETTINGS_SCHEMA_VERSION: Final = 60
+VNEXT_SETTINGS_SCHEMA_VERSION: Final = 61
 OSC_DEFAULT_HOST: Final = "127.0.0.1"
 OSC_DEFAULT_SEND_PORT: Final = 9000
 OSC_DEFAULT_RECEIVE_PORT: Final = 9001
@@ -408,7 +409,7 @@ class STTIntent:
     drain_timeout_s: float = 2.0
     vad_speech_threshold: float = 0.3
     low_latency_mode: bool = True
-    low_latency_vad_hangover_ms: int = 500
+    low_latency_vad_hangover_ms: int = DEFAULT_LOW_LATENCY_VAD_HANGOVER_MS
     low_latency_merge_gap_ms: int = 600
     low_latency_spec_retry_max: int = 10
     custom_vocabulary_enabled: bool = True
