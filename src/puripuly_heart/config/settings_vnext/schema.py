@@ -14,12 +14,15 @@ from puripuly_heart.config.audio_host_api import WINDOWS_WASAPI_COMPATIBILITY_HO
 from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.config.prompts import normalize_system_prompt_override
 from puripuly_heart.config.provider_values import (
+    CUSTOM_STT_REALTIME_LEGACY,
+    CUSTOM_STT_REALTIME_PROFILES,
     ELEVENLABS_SCRIBE_STT_MODEL,
     normalize_cloud_free_tier_providers,
     normalize_stt_provider,
 )
 from puripuly_heart.config.resolved import normalize_legacy_vad_onset_threshold
 from puripuly_heart.config.service_endpoints import DEFAULT_OPENROUTER_BROKER_BASE_URL
+from puripuly_heart.core.language import SUPPORTED_LANGUAGES
 from puripuly_heart.core.translation_policy import (
     FIXED_TRANSLATION_POLICY,
     TranslationRuntimePolicy,
@@ -392,6 +395,11 @@ class CustomSTTIntent:
     endpoint: str = ""
     model: str = ""
     extra: dict[str, object] = field(default_factory=dict)
+    realtime_profile: str = CUSTOM_STT_REALTIME_LEGACY
+
+    def __post_init__(self) -> None:
+        if self.realtime_profile not in CUSTOM_STT_REALTIME_PROFILES:
+            raise ValueError("Unsupported Custom Realtime profile")
 
 
 @dataclass(frozen=True, slots=True)
@@ -445,6 +453,7 @@ class LanguageIntent:
     source_language: str = "ko"
     target_language: str = "en"
     secondary_target_language: str = ""
+    secondary_source_language: str = ""
     peer_source_language: str = "en"
     peer_target_language: str = "ko"
     peer_source_mode: str = "manual"
@@ -465,8 +474,19 @@ class LanguageIntent:
         )
         if secondary_target_language == target_language:
             secondary_target_language = ""
+        secondary_source_language = (
+            self.secondary_source_language.strip()
+            if isinstance(self.secondary_source_language, str)
+            else ""
+        )
+        if (
+            secondary_source_language == self.source_language
+            or secondary_source_language not in SUPPORTED_LANGUAGES
+        ):
+            secondary_source_language = ""
         object.__setattr__(self, "target_language", target_language)
         object.__setattr__(self, "secondary_target_language", secondary_target_language)
+        object.__setattr__(self, "secondary_source_language", secondary_source_language)
         mode = self.peer_source_mode if isinstance(self.peer_source_mode, str) else "manual"
         mode = mode.strip()
         object.__setattr__(
@@ -496,6 +516,16 @@ class LanguageIntent:
     @property
     def effective_peer_target(self) -> str:
         return self.peer_target_language or self.target_language
+
+    @property
+    def self_source_languages(self) -> tuple[str, ...]:
+        return tuple(
+            dict.fromkeys(
+                language
+                for language in (self.source_language, self.secondary_source_language)
+                if language
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)

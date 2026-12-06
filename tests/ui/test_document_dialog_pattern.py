@@ -76,7 +76,7 @@ def _open_eula(monkeypatch: pytest.MonkeyPatch) -> tuple[FakePage, list[str]]:
 
 
 def _modal_content(page: FakePage):
-    return page.dialog.content
+    return page.dialog.content.content
 
 
 def _content_column(page: FakePage):

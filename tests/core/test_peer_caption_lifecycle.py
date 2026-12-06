@@ -7,6 +7,9 @@ from uuid import uuid4
 
 import pytest
 
+from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
+    replace_translation_runtime_enabled,
+)
 from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.config.prompts import get_default_prompt
 from puripuly_heart.core.audio.ownership import AudioSegmentTerminalReceipt
@@ -43,6 +46,7 @@ from tests.core.runtime.test_local_asr_provider_runtime import (
     _resolved_config,
     _wait_until,
 )
+from tests.core.test_peer_caption_fragments import own_speech
 from tests.core.test_peer_overlay_policy import Surface, Timeline, caption
 from tests.helpers.fakes import RecordingOscQueue
 from tests.helpers.translation_owners import compose_translation_test_harness, owned_peer_speech_end
@@ -896,7 +900,8 @@ async def test_preview_coalesces_one_running_one_latest_and_reset_fences_work():
 
 
 @pytest.mark.asyncio
-async def test_owned_provider_ingress_through_output_contract():
+@pytest.mark.parametrize("terminal_is_current", [True, False], ids=["current", "retired"])
+async def test_owned_provider_ingress_through_output_contract(terminal_is_current):
     harness, backend, events, clock = setup()
     try:
         await harness.start()
@@ -917,18 +922,146 @@ async def test_owned_provider_ingress_through_output_contract():
         await harness.peer_owner.handle_provider_turn_terminal(
             receipt,
             STTProviderTurnTerminal(
-                identity, "final", "Authoritative corrected speech.", text_authority="authoritative"
+                identity,
+                "final",
+                "Authoritative corrected speech.",
+                text_authority="authoritative",
+                is_current=lambda: terminal_is_current,
             ),
         )
         await idle(harness)
         assert events[-1].type == "translation_final"
         assert events[0].utterance_id == events[-1].utterance_id
-        assert [entry.text for entry in harness.peer_runtime.translation_history] == [
-            "Authoritative corrected speech."
-        ]
+        expected_finals = ["Authoritative corrected speech."] if terminal_is_current else []
+        assert events[-1].source_text == (expected_finals[0] if expected_finals else "")
+        assert [entry.text for entry in harness.peer_runtime.translation_history] == expected_finals
+        assert [request.text for request in backend.calls] == [item.text, *expected_finals]
         assert harness.osc.messages == []
     finally:
         await harness.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("neighbor_channel", ["peer", "self"])
+async def test_disabled_translation_replaces_visible_cloud_draft_with_source_only_final(
+    neighbor_channel,
+):
+    timeline, surface = Timeline(), Surface()
+    presenter = OverlayPresenter(
+        calibration=OverlayCalibration(),
+        clock=timeline.clock,
+        sleep=timeline.sleep,
+        bridge=surface,
+    )
+    harness, backend, _, clock = setup(overlay_sink=presenter, clock=timeline.clock)
+    draft, refresh, confirmed = "Provisional wording!", "Unconfirmed wording grows", "Confirmed!"
+    item = transcript(draft, 1)
+    owned = owned_peer_speech_end(item.utterance_id, speech_end_at=9)
+    identity = STTProviderTurnIdentity(
+        owned.segment.identity, "epoch", "turn", ("qwen_audio",), recognizer_id="qwen_audio"
+    )
+    neighbor = (
+        caption(1, uuid4(), "이웃", source="Independent confirmed neighbor")
+        if neighbor_channel == "peer"
+        else own_speech()
+    )
+    draft_id = f"peer:{item.utterance_id}"
+    neighbor_id = f"{neighbor_channel}:{neighbor.utterance_id}"
+    entered, cancelled, release = (asyncio.Event() for _ in range(3))
+
+    async def translate(request):
+        backend.calls.append(request)
+        if request.text == refresh:
+            entered.set()
+            while not release.is_set():
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    cancelled.set()
+            text = "늦은 결과"
+        else:
+            text = "초안"
+        return Translation(utterance_id=request.utterance_id, text=text)
+
+    backend.translate = translate
+    owner = harness.peer_owner
+    try:
+        await harness.start()
+        initial = STTProviderTurnUpdate(identity, 1, "provisional", "replace", draft, observed_at=0)
+        await owner.handle_provider_update(initial)
+        await timeline.advance(5)
+        await owner.cloud_captions.check_previews()
+        await idle(harness)
+        [preview] = surface.snapshots[-1].blocks
+        assert (preview.id, preview.primary_text, preview.secondary_text) == (
+            draft_id,
+            "초안",
+            draft,
+        )
+
+        await owner.handle_provider_update(replace(initial, sequence=2, text=refresh))
+        await timeline.advance(4)
+        await presenter.emit(neighbor)
+        await owner.cloud_captions.check_previews()
+        await asyncio.wait_for(entered.wait(), 1)
+
+        enabled = {block.id: block for block in surface.snapshots[-1].blocks}
+        assert enabled.keys() == {draft_id, neighbor_id}
+        replace_translation_runtime_enabled(harness.configuration, False)
+        await presenter.update_translation_enabled(False)
+        disabled = {block.id: block for block in surface.snapshots[-1].blocks}
+        assert disabled[draft_id].primary_text == draft
+
+        checkpoint = len(surface.snapshots)
+        receipt = AudioSegmentTerminalReceipt(owned.segment.identity, "final", owned.segment, 9.0)
+        await asyncio.wait_for(
+            owner.handle_provider_turn_terminal(
+                receipt,
+                STTProviderTurnTerminal(
+                    identity, "final", confirmed, text_authority="authoritative"
+                ),
+            ),
+            1,
+        )
+        await asyncio.wait_for(cancelled.wait(), 1)
+        await harness.output_runtime.wait_for_peer_output_idle()
+        blocks = {block.id: block for block in surface.snapshots[-1].blocks}
+        assert draft_id not in blocks
+        [source_only] = [block for block in blocks.values() if block.primary_text == confirmed]
+        assert not source_only.secondary_enabled
+        assert source_only.id != draft_id
+        assert blocks == {neighbor_id: disabled[neighbor_id], source_only.id: source_only}
+
+        replace_translation_runtime_enabled(harness.configuration, True)
+        await presenter.update_translation_enabled(True)
+        release.set()
+        await asyncio.wait_for(idle(harness), 1)
+        assert {
+            block.id: block.primary_text
+            or (block.secondary_text if block.secondary_enabled else "")
+            for block in surface.snapshots[-1].blocks
+        } == {
+            neighbor_id: enabled[neighbor_id].primary_text,
+            source_only.id: confirmed,
+        }
+        assert all(
+            block.id != draft_id and block.primary_text != "늦은 결과"
+            for snapshot in surface.snapshots[checkpoint:]
+            for block in snapshot.blocks
+        )
+        finals = []
+        while not harness.ui_events.empty():
+            event = harness.ui_events.get_nowait()
+            if event.channel == "peer" and event.type is UIEventType.TRANSCRIPT_FINAL:
+                finals.append((f"peer:{event.utterance_id}", event.payload.text))
+            assert event.channel != "peer" or event.type is not UIEventType.TRANSLATION_DONE
+        assert finals == [(source_only.id, confirmed)]
+        assert [request.text for request in backend.calls] == [draft, refresh]
+        assert not harness.osc.messages
+    finally:
+        release.set()
+        await harness.stop()
+        await presenter.close()
 
 
 def test_preview_boundary_selection_and_reply_gap_stops():

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import sys
 
 from benchmarks.chatbot import __main__ as cli
 from benchmarks.chatbot import runner
+from benchmarks.chatbot.scenarios import SELECTIONS
 
 
 async def test_completed_controlled_dialogues_do_not_bypass_run_calibration(
@@ -72,3 +74,25 @@ async def test_completed_controlled_dialogues_do_not_bypass_run_calibration(
     assert {json.loads(line)["id"] for line in journal} == {
         f"recognition-capture-off/run-{number}/attempt-1" for number in range(1, 4)
     }
+
+
+def test_smoke_selection_and_explicit_case_share_one_uncalibrated_report(monkeypatch, tmp_path):
+    report_path = tmp_path / "report.json"
+    samples_path = tmp_path / "samples.json"
+    case = "recognition-capture-off"
+
+    def invoke(*arguments):
+        monkeypatch.setattr(sys, "argv", ["chatbot", *map(str, arguments)])
+        return cli.main()
+
+    selection = ["--selection", "safety", "--case", case, "--case", case]
+    assert invoke("smoke", *selection, "--output", report_path) == 0
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    expected = {*SELECTIONS["safety"], case}
+    assert sorted(row["id"] for row in report["cases"]) == sorted(expected)
+    assert report["saved_runs"] == report["planned_runs"] == len(expected)
+    assert report["controlled_smoke"] is True
+    assert report["live_pass"] is False
+
+    assert invoke("calibration-export", "--report", report_path, "--output", samples_path) == 2
+    assert not samples_path.exists()

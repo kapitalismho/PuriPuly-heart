@@ -116,11 +116,11 @@ def staged_dependencies(tmp_path: Path, selected_test_files: dict[str, bytes]) -
         sherpa[f"Scripts/{library}"] = b"retained import library"
         sherpa[f"sherpa_onnx/lib/{library}"] = b"retained import library"
     sherpa["Scripts/unrelated.dll"] = b"not selected"
-    _wheel(root, "sherpa_onnx_core", "1.13.8", "py3-none-win_amd64", sherpa)
+    _wheel(root, "sherpa_onnx_core", "2.0.3", "py3-none-win_amd64", sherpa)
     _wheel(
         root,
         "onnxruntime",
-        "1.28.0",
+        "1.32.0",
         "cp314-cp314-win_amd64",
         {
             **{
@@ -132,7 +132,7 @@ def staged_dependencies(tmp_path: Path, selected_test_files: dict[str, bytes]) -
         },
     )
     _write(root, "unrelated/tests/test_keep.py", b"VALUE = 42\n")
-    _write(root, "sherpa_onnx-1.13.8.dist-info/licenses/LICENSE", b"wrapper license")
+    _write(root, "sherpa_onnx-2.0.3.dist-info/licenses/LICENSE", b"wrapper license")
     return tmp_path
 
 
@@ -187,7 +187,7 @@ def test_pruning_removes_only_qualified_files_and_rewrites_owned_records(
         for wheel in (
             "numpy-2.5.1.dist-info",
             "scipy-1.18.0.dist-info",
-            "sherpa_onnx_core-1.13.8.dist-info",
+            "sherpa_onnx_core-2.0.3.dist-info",
         )
     }
 
@@ -220,8 +220,8 @@ def test_pruning_removes_only_qualified_files_and_rewrites_owned_records(
     assert {row["name"]: row["version"] for row in evidence["source_wheels"]} == {
         "numpy": "2.5.1",
         "scipy": "1.18.0",
-        "sherpa-onnx-core": "1.13.8",
-        "onnxruntime": "1.28.0",
+        "sherpa-onnx-core": "2.0.3",
+        "onnxruntime": "1.32.0",
     }
     for wheel in evidence["source_wheels"]:
         for row in wheel["source_metadata"].values():
@@ -289,12 +289,12 @@ def test_pruning_preflight_preserves_every_input_on_rejection(
         (site / "sherpa_onnx/lib/onnxruntime.dll").mkdir()
     elif failure == "duplicate":
         rows = list(
-            csv.reader((site / "sherpa_onnx_core-1.13.8.dist-info/RECORD").read_text().splitlines())
+            csv.reader((site / "sherpa_onnx_core-2.0.3.dist-info/RECORD").read_text().splitlines())
         )
         _wheel(
             site,
             "sherpa_onnx_core",
-            "1.13.8",
+            "2.0.3",
             "py3-none-win_amd64",
             {
                 row[0]: (

@@ -1,11 +1,11 @@
 # CPU ASR benchmarks
 
-Resident-model comparisons and paced replay on frozen English/Japanese conversation inputs. Running this harness does not change application settings or production routing.
+Use this benchmark to separate two questions: **how well a resident CPU recognizer decodes known audio**, and **what happens when the same kind of speech arrives at conversation pace**. Both use frozen inputs; neither includes translation or the time until a caption becomes visible.
 
 ## Workspace
 
-- [models.json](models.json) selects models and execution settings. Registered models reuse the application's catalog, integrity checks, and decoding owners.
-- [inputs/](inputs/) holds source pins, references, and audio manifests. Local `data/`, `models/`, `results/`, and generated preparation evidence are ignored. Do not commit weights, audio, or generated results.
+- [models.json](models.json) selects candidates and execution settings. A registered model uses the application's catalog, integrity checks, and decoder; a new implementation can enter through an [adapter](adapters.py).
+- [inputs/](inputs/) pins audio and independent references. The local `data/`, `models/`, and `results/` directories hold the materialized corpus, weights, and evidence rather than tracked benchmark definitions.
 
 ## Prepare data
 
@@ -29,23 +29,14 @@ uv run --locked python benchmarks/asr/run.py --mode replay --model granite --lan
 uv run --locked python benchmarks/asr/score.py
 ```
 
-Substitute a model/language supported by the catalog, such as `sherpa-ja`/`ja`. Downloads use the local `models/` directory; inference can reuse installed models through `--app-model-root`. Run candidates serially: CPU-only, resident, batch one, with two requested inference threads.
+Choose `smoke` to establish that the worker and model can decode, `primary` for preloaded PCM, or `replay` to include pacing through the Self endpoint and queue. `download` fills the local model directory; `--app-model-root` can reuse installed models. Use a model/language pair from the catalog (for example `sherpa-ja`/`ja`).
 
 ## Interpret and extend
 
-[score.py](score.py) regenerates `results/summary.json` from saved results without inference.
+Compare candidates serially on the same audio, references, and thread settings. The standard profile is CPU, resident model, batch one, two requested inference threads. [score.py](score.py) regenerates `results/summary.json` without running inference. Empty or failed speech still counts toward pooled WER (English) or CER (Japanese); comparing only successful clips would favor a model that dropped hard cases.
 
-- Compare candidates on the same frozen audio and independent references. English uses pooled WER; Japanese uses pooled CER. Empty and failed speech count toward accuracy.
-- Primary timings cover preloaded PCM-to-text. Replay covers the paced Self endpoint/queue path. Neither measures end-to-end latency.
-- AMI IHM (AMI Consortium, Carletta et al., 2005) is CC-BY-4.0. IngCrowd Inc. / 株式会社イングクラウド is CC-BY-NC-4.0 (noncommercial).
-- IBM lists AMI among training sources; exact overlap is unknown. IngCrowd is unsplit.
-
-Add models through [models.json](models.json) or a thin [adapter](adapters.py). Other languages need frozen manifests and audio via `--inputs` and `--data-root`. Reuse the common scoring contract.
+The English AMI IHM data (AMI Consortium, Carletta et al., 2005) is CC-BY-4.0; IBM lists AMI among its training sources, with unknown exact overlap. Japanese IngCrowd data (IngCrowd Inc. / 株式会社イングクラウド) is unsplit and CC-BY-NC-4.0 (noncommercial). Adding a language requires frozen manifests and audio (`--inputs`, `--data-root`), not just a different model name.
 
 ## Retired native-Soniox experiment
 
-The #373 capture/replay runner, speaker-policy scorer, and MT-inspection commands are retired from the maintained tree. They are separate from the CPU preparation, resident inference, paced replay, and scoring commands above; no replacement generic harness was introduced.
-
-- [Frozen #373 report](https://github.com/kapitalismho/PuriPuly-heart/blob/d27e1bc555c4925a2f3d3cbe4a00ec1b7a101055/benchmarks/asr/issue373-results.md), [labels](https://github.com/kapitalismho/PuriPuly-heart/blob/d27e1bc555c4925a2f3d3cbe4a00ec1b7a101055/benchmarks/asr/issue373-references.json), and [historical source tree](https://github.com/kapitalismho/PuriPuly-heart/tree/d27e1bc555c4925a2f3d3cbe4a00ec1b7a101055/benchmarks/asr) retain the original results and commands. Those commands describe the pinned historical checkout, not the current layout.
-- [#441](https://github.com/kapitalismho/PuriPuly-heart/issues/441) owns the separate investigation and result record. Its [later completion](https://github.com/kapitalismho/PuriPuly-heart/issues/441#issuecomment-7022332540) records integration through PR #466 at `46a43f9cabdc64073b039624f10bfa623fd4d3c3`. The cleanup preserved its historical source, audio, and saved outputs; retirement did not rerun or itself close that experiment.
-- The [cleanup and preservation record](../../docs/workspace-cleanup.md) identifies source pins, local-only evidence limits, retained workspace categories, and verification.
+The [frozen #373 report](https://github.com/kapitalismho/PuriPuly-heart/blob/d27e1bc555c4925a2f3d3cbe4a00ec1b7a101055/benchmarks/asr/issue373-results.md) and [labels](https://github.com/kapitalismho/PuriPuly-heart/blob/d27e1bc555c4925a2f3d3cbe4a00ec1b7a101055/benchmarks/asr/issue373-references.json) describe the retired native-Soniox speaker experiment, not commands in this CPU benchmark. The [preservation record](../../docs/workspace-cleanup.md) distinguishes its archived inputs from the separate [#441 investigation](https://github.com/kapitalismho/PuriPuly-heart/issues/441).

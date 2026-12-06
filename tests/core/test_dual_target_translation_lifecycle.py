@@ -317,6 +317,101 @@ async def test_end_to_end_secondary_first_publishes_progressive_parent_snapshots
 
 
 @pytest.mark.asyncio
+async def test_auto_self_speech_translates_whole_utterance_once_for_each_target() -> None:
+    provider = ConcurrentRecordingProvider()
+    provider.release.set()
+    harness = compose_translation_test_harness(
+        llm=provider,
+        osc=RecordingOsc(),
+        source_language="ko",
+        self_source_mode="auto",
+        target_language="en",
+        self_target_languages=("en", "ja"),
+        low_latency_mode=False,
+    )
+    utterance_id = uuid4()
+    text = "Hello. How are you?"
+    try:
+        await harness.dispatch_stt_event(
+            STTFinalEvent(
+                utterance_id,
+                Transcript(
+                    utterance_id,
+                    text,
+                    True,
+                    final_language_runs=(
+                        FinalLanguageRun("Hello. ", "en"),
+                        FinalLanguageRun("How are you?", "en"),
+                    ),
+                ),
+            )
+        )
+        await asyncio.wait_for(harness.translation_turns.wait_for_idle(), timeout=1)
+
+        calls = []
+        while not provider.started.empty():
+            call = provider.started.get_nowait()
+            calls.append((call["text"], call["source_language"], call["target_language"]))
+        assert sorted(calls) == [(text, "en", "en"), (text, "en", "ja")]
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.asyncio
+async def test_auto_low_latency_merge_translates_whole_utterance_with_unspecified_source() -> None:
+    provider = ConcurrentRecordingProvider()
+    osc = RecordingOsc()
+    harness = compose_translation_test_harness(
+        stt=None,
+        llm=provider,
+        osc=osc,
+        source_language="ko",
+        self_source_mode="auto",
+        target_language="en",
+        self_target_languages=("en", "ja"),
+        low_latency_mode=True,
+        low_latency_finalize_wait_ms=0,
+        chatbox_include_source=False,
+    )
+    first_id, second_id = uuid4(), uuid4()
+    try:
+        await harness.start()
+        for utterance_id, text in ((first_id, "  Hello. "), (second_id, " Goodbye ")):
+            await harness.dispatch_stt_event(
+                STTFinalEvent(
+                    utterance_id,
+                    Transcript(
+                        utterance_id,
+                        text,
+                        True,
+                        final_language_runs=(FinalLanguageRun(text, "en"),),
+                    ),
+                )
+            )
+        await harness.self_owner.handle_vad_event(SpeechEnd(first_id))
+        await harness.self_owner.handle_vad_event(SpeechEnd(second_id))
+        provider.release.set()
+        await asyncio.wait_for(harness.translation_turns.wait_for_idle(), timeout=1)
+        await until(lambda: bool(osc.messages))
+
+        text = "Hello. Goodbye"
+        calls = []
+        while not provider.started.empty():
+            call = provider.started.get_nowait()
+            if call["text"] == text:
+                calls.append((call["source_language"], call["target_language"]))
+        assert sorted(calls) == [("auto", "en"), ("auto", "ja")]
+        assert osc.messages[-1].text == "translated-en\ntranslated-ja"
+        (entry,) = harness.self_runtime.translation_history
+        assert (entry.text, entry.source_language) == (text, "auto")
+        assert entry.translation_for("en") == "translated-en"
+        assert entry.translation_for("ja") == "translated-ja"
+    finally:
+        provider.release.set()
+        await harness.stop()
+
+
+@pytest.mark.asyncio
 async def test_low_latency_primary_failure_keeps_secondary_in_chatbox_not_overlay() -> None:
     provider = TargetControlledProvider(failed_targets={"zh-CN"})
     osc = RecordingOsc()

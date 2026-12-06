@@ -92,7 +92,7 @@ from .wiring_provider_runtime import (
 )
 from .wiring_stt_factory import (
     build_self_capture_session_config_from_vnext,
-    build_self_stt_provider_request_from_vnext,
+    build_self_stt_provider_request_from_config,
 )
 from .wiring_translation_backend import create_translation_backend
 from .wiring_translation_runtime_configuration import (
@@ -139,10 +139,24 @@ def runtime_pipeline_inputs_from_vnext(
     translation = settings.intent.translation
     osc = settings.intent.osc
     stt_provider = settings.intent.stt.provider
+    osc_inputs = RuntimePipelineOscInputs(
+        host=osc.host,
+        port=osc.port,
+        chatbox_address=osc.chatbox_address,
+        chatbox_send=osc.chatbox_send,
+        chatbox_clear=osc.chatbox_clear,
+        chatbox_max_chars=osc.chatbox_max_chars,
+        vrc_mic_intercept=osc.vrc_mic_intercept,
+        activation_notice_enabled=osc.activation_notice_enabled,
+    )
+    translation_runtime = project_translation_runtime_settings_from_vnext(settings)
+    llm_runtime_input = runtime_resolution_input_from_vnext(settings)
+    llm_extras = llm_factory_extras_from_vnext(settings)
+    self_capture_session = build_self_capture_session_config_from_vnext(settings)
     prepare_self_provider = stt_provider != STTProviderName.LOCAL_QWEN_GPU.value
     if prepare_self_provider:
         try:
-            build_self_stt_provider_request_from_vnext(settings)
+            build_self_stt_provider_request_from_config(self_capture_session)
         except Exception:
             prepare_self_provider = False
     return RuntimePipelineResolvedInputs(
@@ -151,20 +165,11 @@ def runtime_pipeline_inputs_from_vnext(
         concurrency_limit=translation.concurrency_limit,
         stt_provider=stt_provider,
         peer_translation_enabled=peer_translation_enabled,
-        osc=RuntimePipelineOscInputs(
-            host=osc.host,
-            port=osc.port,
-            chatbox_address=osc.chatbox_address,
-            chatbox_send=osc.chatbox_send,
-            chatbox_clear=osc.chatbox_clear,
-            chatbox_max_chars=osc.chatbox_max_chars,
-            vrc_mic_intercept=osc.vrc_mic_intercept,
-            activation_notice_enabled=osc.activation_notice_enabled,
-        ),
-        translation_runtime=project_translation_runtime_settings_from_vnext(settings),
-        llm_runtime_input=runtime_resolution_input_from_vnext(settings),
-        llm_extras=llm_factory_extras_from_vnext(settings),
-        self_capture_session=build_self_capture_session_config_from_vnext(settings),
+        osc=osc_inputs,
+        translation_runtime=translation_runtime,
+        llm_runtime_input=llm_runtime_input,
+        llm_extras=llm_extras,
+        self_capture_session=self_capture_session,
         prepare_self_provider=prepare_self_provider,
     )
 

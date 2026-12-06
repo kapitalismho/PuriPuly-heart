@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   signCanonicalIssueRequest,
   signNonCanonicalIssueRequest,
-} from './test-support/ed25519';
+} from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import {
   createPendingReleaseSession,

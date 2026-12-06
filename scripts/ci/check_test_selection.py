@@ -162,7 +162,8 @@ def _target_files(root: Path, target: str, sources: dict[str, ast.Module | None]
         raise SelectionError(f"Unsupported test target: {target}")
     actual = root / filename
     if actual.is_dir() and not nodes:
-        matches = {name for name in sources if PurePosixPath(name).is_relative_to(path)}
+        prefix = path.as_posix() + "/"
+        matches = {name for name in sources if name.startswith(prefix)}
     elif actual.is_file() and filename in sources:
         matches = {filename}
     else:

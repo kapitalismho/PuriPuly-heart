@@ -173,9 +173,8 @@ async fn real_gpu_outline_preserves_logical_exterior_ink_radius() {
         mask_ms: 0.0,
         erase_ms: 0.0,
     };
-    let font = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../src/puripuly_heart/data/fonts/NotoSansCJK-Medium.ttc");
-    let mut typesetter = PhotoTypesetter::with_font_path(&font).unwrap();
+    let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/puripuly_heart/data/fonts");
+    let mut typesetter = PhotoTypesetter::with_font_dir(&fonts).unwrap();
     let text = typesetter.typeset(&working, &prepared, "한글H").unwrap();
     let logical = text.style.outline.as_ref().unwrap().width;
     assert!(logical >= 6.0);
@@ -361,11 +360,14 @@ async fn pending_render_uses_a_spare_target_and_keeps_completed_draw_authority()
     compositor.hold_completion = true;
     let pending = PhotoTexture::new(compositor.texture.as_ref().unwrap().clone()).pointer();
     assert_ne!(pending, original.pointer());
+    compositor.release_settled_spare(1);
     assert_eq!(PhotoTexture::new(compositor.spare_target.as_ref().unwrap().1.clone()).pointer(), original.pointer());
     assert!(compositor.first_drawn_block_in([0.0, 0.0, 1.0, 1.0]).is_none());
     assert!(compositor.completed_texture().is_none());
     compositor.hold_completion = false;
     compositor.wait_for_completion().await.unwrap();
+    compositor.release_settled_spare(1);
+    assert!(compositor.spare_target.is_some());
     compositor.render(now + Duration::from_millis(1), false).unwrap();
     assert_eq!(PhotoTexture::new(compositor.texture.as_ref().unwrap().clone()).pointer(), pending);
     assert_eq!(PhotoTexture::new(compositor.spare_target.as_ref().unwrap().1.clone()).pointer(), original.pointer());
@@ -373,9 +375,15 @@ async fn pending_render_uses_a_spare_target_and_keeps_completed_draw_authority()
     compositor.mark_presented(&compositor.completed_texture().unwrap());
     assert_eq!(compositor.completed_texture().unwrap().pointer(), pending);
     assert_eq!(compositor.first_drawn_block_in([0.0, 0.0, 1.0, 1.0]), Some(1));
+    compositor.release_settled_spare(2);
     compositor.render(now + BLOCK_FADE, false).unwrap();
     assert_eq!(PhotoTexture::new(compositor.texture.as_ref().unwrap().clone()).pointer(), original.pointer());
     compositor.wait_for_completion().await.unwrap();
+    compositor.mark_presented(&compositor.completed_texture().unwrap());
+    compositor.release_settled_spare(1);
+    assert!(compositor.spare_target.is_none());
+    assert_eq!(compositor.completed_texture().unwrap().pointer(), original.pointer());
+    assert_eq!(compositor.first_drawn_block_in([0.0, 0.0, 1.0, 1.0]), Some(1));
 }
 
 #[tokio::test]

@@ -53,7 +53,6 @@ def test_language_modal_builds_list_and_handles_hover_callbacks() -> None:
     )
 
     lang_list = modal._build_language_list(current="ko")
-    assert isinstance(lang_list, ft.ListView)
     assert len(lang_list.controls) == 2
 
     # Non-selected chip hover: color toggles and update is called.

@@ -4,6 +4,7 @@ import webbrowser
 from dataclasses import dataclass
 
 import flet as ft
+from puri_scroll import PuriScrollView
 
 from puripuly_heart import __version__
 from puripuly_heart.runtime_layout import current_runtime_layout
@@ -148,11 +149,11 @@ SPECIAL_THANKS_ENTRIES: tuple[SpecialThanksEntry, ...] = (
 )
 
 
-class AboutView(ft.Column):
+class AboutView(PuriScrollView):
     """About page with version, credits, inspired by, special thanks, and licenses."""
 
     def __init__(self):
-        super().__init__(expand=True, scroll=ft.ScrollMode.AUTO, spacing=16)
+        super().__init__(content=ft.Column(spacing=16), expand=True, scroll=ft.ScrollMode.AUTO)
         self._motion = motion.MotionScope()
         self._hovered_cards: set[SharedCardWrapper] = set()
         self._hovered_card_labels: set[ft.Text] = set()
@@ -174,11 +175,11 @@ class AboutView(ft.Column):
                 licenses_card=self._build_licenses_card(),
             )
         )
-        self.controls = list(regions.controls)
+        self.content.controls = list(regions.controls)
 
     def _build_app_name_card(self) -> ft.Control:
         """Build the app name card."""
-        return self._wrap_card(
+        card = self._wrap_card(
             ft.Container(
                 content=ft.Text(
                     t("app.title"),
@@ -187,8 +188,11 @@ class AboutView(ft.Column):
                     color=COLOR_PRIMARY,
                 ),
                 alignment=_CENTER_ALIGNMENT,
-            )
+            ),
+            interactive=True,
         )
+        card.on_hover = lambda event, target=card: self._on_card_lift_hover(target, event)
+        return card
 
     def _build_version_card(self) -> ft.Control:
         """Build the clickable version card that opens the git repository."""

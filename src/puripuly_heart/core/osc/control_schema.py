@@ -48,6 +48,7 @@ INTEGER_CONTROLS: Final[Mapping[str, str]] = MappingProxyType(
         "PuriPuly_SelfASR": "stt.provider",
         "PuriPuly_PeerASR": "peer_stt.provider",
         "PuriPuly_Translator": "translation.selection",
+        "PuriPuly_SelfSrcLang2": "languages.secondary_source_language",
     }
 )
 
@@ -200,6 +201,7 @@ OSC_INTEGER_REGISTRIES: Final[Mapping[str, Mapping[int, str]]] = MappingProxyTyp
         "PuriPuly_SelfASR": ASR_IDS,
         "PuriPuly_PeerASR": ASR_IDS,
         "PuriPuly_Translator": TRANSLATION_MODEL_IDS,
+        "PuriPuly_SelfSrcLang2": SECONDARY_LANGUAGE_IDS,
     }
 )
 

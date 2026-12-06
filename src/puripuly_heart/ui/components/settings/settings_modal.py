@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 import flet as ft
+from puri_scroll import PuriListView
 
 from puripuly_heart.app.ports.ui_models import OptionItem
 from puripuly_heart.ui import motion
@@ -73,8 +74,8 @@ class SettingsModal:
         self._multi_select = multi_select
         self._on_selection_change = on_selection_change
         self._dialog: ft.AlertDialog | None = None
-        self._option_list: ft.ListView | ft.Row | None = None
-        self._section_lists: list[tuple[ft.ListView, list[str]]] | None = None
+        self._option_list: PuriListView | ft.Row | None = None
+        self._section_lists: list[tuple[PuriListView, list[str]]] | None = None
         self._current: str = ""
         self._selected: set[str] = set()
         self._loading_section: str = ""
@@ -184,9 +185,9 @@ class SettingsModal:
             return self._build_two_column_list(current, sections)
         return self._build_single_column_list(current)
 
-    def _build_single_column_list(self, current: str) -> ft.ListView:
+    def _build_single_column_list(self, current: str) -> PuriListView:
         items = self._build_option_items(current)
-        self._option_list = ft.ListView(
+        self._option_list = PuriListView(
             controls=items,
             expand=True,
             spacing=12,
@@ -199,7 +200,7 @@ class SettingsModal:
         columns: list[ft.Control] = []
         self._section_lists = []
         for assigned_sections in self._partition_sections(sections, 2):
-            list_view = ft.ListView(
+            list_view = PuriListView(
                 controls=self._build_column_items(current, assigned_sections),
                 expand=True,
                 spacing=12,

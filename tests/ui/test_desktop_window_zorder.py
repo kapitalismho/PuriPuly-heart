@@ -377,16 +377,21 @@ async def test_windows_zorder_port_close_discards_process_binding() -> None:
     assert api.window_queries == []
 
 
+async def _unexpected_confirmation_sleep(_delay: float) -> None:
+    pytest.fail("a matching observation must not wait for another poll")
+
+
 @pytest.mark.asyncio
-async def test_windows_zorder_port_confirms_flet_owned_hidden_bounds_without_mutation() -> None:
+async def test_windows_zorder_port_confirms_first_owned_hidden_and_visible_bounds() -> None:
     api = FakeWin32WindowApi(
-        titles={101: "PuriPuly Overlay"},
+        windows=(101, 202),
+        titles={101: "PuriPuly Overlay", 202: "Other"},
         visible=False,
-        bounds=(320, 720, 1344, 320),
+        bounds=(322, 718, 1344, 320),
     )
     port = desktop_window_zorder.WindowsWindowZOrderPort(
         api=api,
-        bounds_retain_s=0.0,
+        sleep=_unexpected_confirmation_sleep,
     )
     port.bind_process(4321)
 
@@ -404,36 +409,53 @@ async def test_windows_zorder_port_confirms_flet_owned_hidden_bounds_without_mut
         hwnd=101,
         title_confirmed=True,
         bounds_confirmed=True,
-        observed_bounds=(320, 720, 1344, 320),
+        observed_bounds=(322, 718, 1344, 320),
         hwnd_owner_pid=4321,
     )
+
+    api.visible = True
+    fired: list[bool] = []
+    visibility = await port.confirm_window_visible(
+        "PuriPuly Overlay",
+        x=320,
+        y=720,
+        width=1344,
+        height=320,
+        on_first_visible=lambda: fired.append(api.visible),
+    )
+
+    assert visibility.confirmed is True
+    assert visibility.hwnd == result.hwnd
+    assert visibility.hwnd_owner_pid == 4321
+    assert visibility.title_confirmed is True
+    assert visibility.visible_confirmed is True
+    assert visibility.bounds_confirmed is True
+    assert api.all_window_queries == [4321]
+    assert fired == [True]
     assert api.placement_calls == []
     assert api.show_calls == []
 
 
 @pytest.mark.asyncio
-async def test_windows_zorder_port_waits_for_flet_owned_bounds_to_settle() -> None:
-    class AnimatedBoundsApi(FakeWin32WindowApi):
-        def __init__(self) -> None:
-            super().__init__(
-                titles={101: "PuriPuly Overlay"},
-                bounds=(0, 0, 1344, 320),
-            )
-            self.observed_bounds = [
-                (120, 240, 900, 500),
-                (320, 720, 1344, 320),
-            ]
+@pytest.mark.parametrize(
+    ("elapsed_s", "expected_reason"),
+    [(0.25, "confirmed"), (0.75, "bounds_not_retained")],
+)
+async def test_windows_zorder_port_waits_for_first_matching_bounds_within_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+    elapsed_s: float,
+    expected_reason: str,
+) -> None:
+    api = FakeWin32WindowApi(titles={101: "PuriPuly Overlay"}, bounds=(120, 240, 900, 500))
+    clock = 0.0
 
-        def window_bounds(self, hwnd: int) -> tuple[int, int, int, int] | None:
-            if self.observed_bounds:
-                return self.observed_bounds.pop(0)
-            return super().window_bounds(hwnd)
+    async def apply_bounds_after_poll(_delay: float) -> None:
+        nonlocal clock
+        clock += elapsed_s
+        api.bounds = (320, 720, 1344, 320)
 
-    api = AnimatedBoundsApi()
-    port = desktop_window_zorder.WindowsWindowZOrderPort(
-        api=api,
-        bounds_retain_s=0.0,
-    )
+    monkeypatch.setattr(asyncio.get_running_loop(), "time", lambda: clock)
+    port = desktop_window_zorder.WindowsWindowZOrderPort(api=api, sleep=apply_bounds_after_poll)
     port.bind_process(4321)
 
     result = await port.confirm_window_bounds(
@@ -444,7 +466,9 @@ async def test_windows_zorder_port_waits_for_flet_owned_bounds_to_settle() -> No
         height=320,
     )
 
-    assert result.confirmed is True
+    assert result.confirmed is (expected_reason == "confirmed")
+    assert result.reason == expected_reason
+    assert result.observed_bounds == (320, 720, 1344, 320)
     assert api.placement_calls == []
 
 
@@ -456,7 +480,6 @@ async def test_windows_zorder_port_uses_flet_native_scale_for_final_bounds() -> 
     )
     port = desktop_window_zorder.WindowsWindowZOrderPort(
         api=api,
-        bounds_retain_s=0.0,
     )
     port.bind_process(4321)
 
@@ -498,85 +521,158 @@ async def test_windows_zorder_port_bounds_confirmation_has_a_bounded_deadline() 
 
 
 @pytest.mark.asyncio
-async def test_windows_zorder_port_confirms_flet_owned_visible_window_by_title() -> None:
-    api = FakeWin32WindowApi(titles={101: "PuriPuly Overlay"}, visible=True)
-    port = desktop_window_zorder.WindowsWindowZOrderPort(
-        api=api,
-        visibility_retain_s=0.0,
-    )
-    port.bind_process(4321)
-
-    result = await port.confirm_window_visible("PuriPuly Overlay", x=0, y=0, width=800, height=600)
-
-    assert result.confirmed is True
-    assert result.reason == "confirmed"
-    assert result.hwnd == 101
-    assert result.title_confirmed is True
-    assert result.visible_confirmed is True
-    assert result.bounds_confirmed is True
-    assert api.show_calls == []
-
-
-@pytest.mark.asyncio
 async def test_windows_zorder_port_waits_for_flet_visibility_without_revealing() -> None:
-    class DelayedVisibilityApi(FakeWin32WindowApi):
-        def __init__(self) -> None:
-            super().__init__(titles={101: "PuriPuly Overlay"}, visible=False)
-            self.observed_visibility = [False, False, True]
+    api = FakeWin32WindowApi(titles={101: "PuriPuly Overlay"}, visible=False)
+    polls = 0
 
-        def is_window_visible(self, hwnd: int) -> bool:
-            if self.observed_visibility:
-                self.visible = self.observed_visibility.pop(0)
-            return self.visible
+    async def reveal_after_two_polls(_delay: float) -> None:
+        nonlocal polls
+        polls += 1
+        api.visible = polls >= 2
 
-    api = DelayedVisibilityApi()
     port = desktop_window_zorder.WindowsWindowZOrderPort(
         api=api,
-        visibility_retain_s=0.0,
-        poll_interval_s=0.001,
+        sleep=reveal_after_two_polls,
     )
     port.bind_process(4321)
+    bounds = await port.confirm_window_bounds("PuriPuly Overlay", x=0, y=0, width=800, height=600)
+    assert bounds.confirmed is True
 
     result = await port.confirm_window_visible("PuriPuly Overlay", x=0, y=0, width=800, height=600)
 
     assert result.confirmed is True
+    assert polls == 2
     assert api.show_calls == []
 
 
 @pytest.mark.asyncio
-async def test_windows_zorder_port_requires_visibility_to_be_retained() -> None:
-    api = FakeWin32WindowApi(titles={101: "PuriPuly Overlay"}, visible=False)
+@pytest.mark.parametrize("visible_after_deadline", [False, True])
+async def test_windows_zorder_port_requires_actual_visibility_within_shared_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+    visible_after_deadline: bool,
+) -> None:
+    api = FakeWin32WindowApi(
+        titles={101: "PuriPuly Overlay"},
+        visible=False,
+        bounds=(10, 0, 800, 600),
+    )
+    clock = asyncio.get_running_loop().time()
+    sleeps: list[float] = []
+    first_visible: list[bool] = []
+
+    async def advance_clock(delay: float) -> None:
+        nonlocal clock
+        sleeps.append(delay)
+        clock += delay
+        api.bounds = (0, 0, 800, 600)
+        if len(sleeps) == 2 and visible_after_deadline:
+            clock += 0.25
+            api.visible = True
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "time", lambda: clock)
     port = desktop_window_zorder.WindowsWindowZOrderPort(
         api=api,
-        visibility_timeout_s=0.05,
-        visibility_retain_s=0.02,
-        poll_interval_s=0.001,
+        startup_confirmation_timeout_s=0.5,
+        poll_interval_s=0.25,
+        sleep=advance_clock,
     )
     port.bind_process(4321)
+    bounds = await port.confirm_window_bounds("PuriPuly Overlay", x=0, y=0, width=800, height=600)
+    assert bounds.confirmed is True
 
-    result = await port.confirm_window_visible("PuriPuly Overlay", x=0, y=0, width=800, height=600)
+    result = await port.confirm_window_visible(
+        "PuriPuly Overlay",
+        x=0,
+        y=0,
+        width=800,
+        height=600,
+        on_first_visible=lambda: first_visible.append(True),
+    )
 
     assert result.confirmed is False
     assert result.reason == "visible_bounds_not_retained"
     assert result.hwnd == 101
     assert result.hwnd_owner_pid == 4321
+    assert result.visible_confirmed is visible_after_deadline
+    assert result.bounds_confirmed is True
+    assert first_visible == []
+    assert sleeps == [0.25, 0.25]
+    assert api.all_window_queries == [4321]
     assert api.show_calls == []
 
 
 @pytest.mark.asyncio
-async def test_windows_zorder_port_rejects_visible_window_that_moved_after_show() -> None:
-    api = FakeWin32WindowApi(
-        titles={101: "PuriPuly Overlay"},
-        visible=True,
-        bounds=(0, 0, 800, 600),
-    )
+@pytest.mark.parametrize("delay_at", ["reveal", "title_read"])
+async def test_windows_zorder_port_rejects_overdue_first_visible_observation(
+    monkeypatch: pytest.MonkeyPatch,
+    delay_at: str,
+) -> None:
+    title = "PuriPuly Overlay"
+    api = FakeWin32WindowApi(titles={101: title})
+    clock = 0.0
+    monkeypatch.setattr(asyncio.get_running_loop(), "time", lambda: clock)
     port = desktop_window_zorder.WindowsWindowZOrderPort(
         api=api,
-        visibility_timeout_s=0.02,
-        visibility_retain_s=0.0,
-        poll_interval_s=0.001,
+        startup_confirmation_timeout_s=0.5,
+        sleep=_unexpected_confirmation_sleep,
     )
     port.bind_process(4321)
+    bounds = await port.confirm_window_bounds(title, x=0, y=0, width=800, height=600)
+    assert bounds.confirmed is True
+
+    if delay_at == "reveal":
+        clock += 0.75
+    else:
+        read_title = api.window_title
+
+        def slow_title_read(hwnd: int) -> str:
+            nonlocal clock
+            clock += 0.75
+            return read_title(hwnd)
+
+        monkeypatch.setattr(api, "window_title", slow_title_read)
+    api.visible = True
+    first_visible: list[bool] = []
+
+    result = await port.confirm_window_visible(
+        title,
+        x=0,
+        y=0,
+        width=800,
+        height=600,
+        on_first_visible=lambda: first_visible.append(True),
+    )
+
+    assert result.confirmed is False
+    assert result.reason == "visible_bounds_not_retained"
+    assert result.hwnd == bounds.hwnd
+    assert first_visible == []
+
+
+@pytest.mark.asyncio
+async def test_windows_zorder_port_rejects_visible_window_that_moved_after_show(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = FakeWin32WindowApi(
+        titles={101: "PuriPuly Overlay"},
+        visible=False,
+        bounds=(320, 720, 800, 600),
+    )
+    clock = 0.0
+    monkeypatch.setattr(asyncio.get_running_loop(), "time", lambda: clock)
+    port = desktop_window_zorder.WindowsWindowZOrderPort(
+        api=api,
+        startup_confirmation_timeout_s=0.5,
+        sleep=_unexpected_confirmation_sleep,
+    )
+    port.bind_process(4321)
+    bounds = await port.confirm_window_bounds(
+        "PuriPuly Overlay", x=320, y=720, width=800, height=600
+    )
+    assert bounds.confirmed is True
+    api.visible = True
+    api.bounds = (0, 0, 800, 600)
+    clock = 0.5
 
     result = await port.confirm_window_visible(
         "PuriPuly Overlay", x=320, y=720, width=800, height=600
@@ -603,12 +699,12 @@ async def test_windows_zorder_port_visibility_confirmation_requires_bound_proces
 
 
 @pytest.mark.asyncio
-async def test_windows_zorder_port_visibility_confirmation_reports_enumeration_failure() -> None:
+async def test_windows_zorder_port_bounds_confirmation_reports_enumeration_failure() -> None:
     api = FakeWin32WindowApi(titles={101: "PuriPuly Overlay"}, enum_error=5)
-    port = desktop_window_zorder.WindowsWindowZOrderPort(api=api, visibility_timeout_s=0.02)
+    port = desktop_window_zorder.WindowsWindowZOrderPort(api=api)
     port.bind_process(4321)
 
-    result = await port.confirm_window_visible("PuriPuly Overlay", x=0, y=0, width=800, height=600)
+    result = await port.confirm_window_bounds("PuriPuly Overlay", x=0, y=0, width=800, height=600)
 
     assert result.confirmed is False
     assert result.reason == "enum_windows_failed"
@@ -621,17 +717,18 @@ async def test_windows_zorder_port_visibility_falls_back_to_single_window_withou
 ):
     api = FakeWin32WindowApi(titles={101: "Flet"}, visible=True)
     port = desktop_window_zorder.WindowsWindowZOrderPort(
-        api=api,
-        visibility_timeout_s=0.02,
-        visibility_retain_s=0.0,
-        poll_interval_s=0.001,
+        api=api, sleep=_unexpected_confirmation_sleep
     )
     port.bind_process(4321)
+    bounds = await port.confirm_window_bounds("PuriPuly Overlay", x=0, y=0, width=800, height=600)
+    assert bounds.confirmed is True
+    assert bounds.title_confirmed is False
 
     result = await port.confirm_window_visible("PuriPuly Overlay", x=0, y=0, width=800, height=600)
 
     assert result.confirmed is True
     assert result.title_confirmed is False
+    assert result.hwnd == bounds.hwnd
     assert api.show_calls == []
 
 
@@ -741,69 +838,72 @@ def test_win32_startup_adapter_is_read_only_for_geometry_and_visibility() -> Non
     assert "SetWindowPos" in referenced, "SetWindowPos must remain the single mutating Win32 call"
 
 
-class _FlipVisibleApi(FakeWin32WindowApi):
-    def __init__(self, *, flip_after: int = 2, **kwargs: object) -> None:
-        super().__init__(**kwargs)  # type: ignore[arg-type]
-        self.flip_after = flip_after
-        self.visible_calls = 0
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "reason", "observed_pid"),
+    [
+        ("rebind", "binding_changed", 4321),
+        ("foreign_owner", "window_changed", 9999),
+        ("replacement", "window_changed", None),
+    ],
+)
+async def test_confirm_visible_rejects_a_retired_hidden_observation(
+    change: str, reason: str, observed_pid: int | None
+) -> None:
+    title = "PuriPuly Overlay"
+    api = FakeWin32WindowApi(titles={101: title})
+    port = desktop_window_zorder.WindowsWindowZOrderPort(
+        api=api, sleep=_unexpected_confirmation_sleep
+    )
+    port.bind_process(4321)
+    bounds = await port.confirm_window_bounds(title, x=0, y=0, width=800, height=600)
+    assert bounds.confirmed is True
 
-    def is_window_visible(self, hwnd: int) -> bool:
-        self.visible_calls += 1
-        return self.visible_calls > self.flip_after
+    if change == "rebind":
+        port.bind_process(4321)
+    elif change == "foreign_owner":
+        api.pid = 9999
+    else:
+        api.windows = (202,)
+        api.titles = {202: title}
+    api.visible = True
+    fired: list[bool] = []
+    result = await port.confirm_window_visible(
+        title, x=0, y=0, width=800, height=600, on_first_visible=lambda: fired.append(True)
+    )
+
+    assert result.confirmed is False
+    assert result.reason == reason
+    assert result.hwnd == bounds.hwnd
+    assert result.hwnd_owner_pid == observed_pid
+    assert api.all_window_queries == [4321]
+    assert fired == []
 
 
 @pytest.mark.asyncio
-async def test_confirm_visible_fires_first_sample_before_retention() -> None:
-    api = _FlipVisibleApi(titles={101: "PuriPuly Overlay"}, visible=False, flip_after=2)
+async def test_confirm_visible_stale_binding_never_fires_callback() -> None:
+    api = FakeWin32WindowApi(titles={101: "PuriPuly Overlay"}, visible=False)
+
+    async def rebind_on_poll(_delay: float) -> None:
+        port.bind_process(9999)
+        api.visible = True
+
     port = desktop_window_zorder.WindowsWindowZOrderPort(
         api=api,
-        timeout_s=2.0,
-        poll_interval_s=0.005,
-        bounds_retain_s=0.0,
-        visibility_timeout_s=2.0,
-        visibility_retain_s=0.2,
-        sleep=asyncio.sleep,
+        sleep=rebind_on_poll,
     )
     port.bind_process(4321)
-    fired: list[float] = []
-    loop = asyncio.get_running_loop()
+    bounds = await port.confirm_window_bounds("PuriPuly Overlay", x=0, y=0, width=800, height=600)
+    assert bounds.confirmed is True
+    fired: list[None] = []
     result = await port.confirm_window_visible(
         "PuriPuly Overlay",
         x=0,
         y=0,
         width=800,
         height=600,
-        on_first_visible=lambda: fired.append(loop.time()),
+        on_first_visible=lambda: fired.append(None),
     )
-    assert result.confirmed is True
-    assert len(fired) == 1
-    assert loop.time() - fired[0] >= 0.1
-
-
-@pytest.mark.asyncio
-async def test_confirm_visible_stale_binding_never_fires_callback() -> None:
-    api = FakeWin32WindowApi(titles={101: "PuriPuly Overlay"}, visible=False)
-    port = desktop_window_zorder.WindowsWindowZOrderPort(
-        api=api,
-        visibility_timeout_s=1.0,
-        poll_interval_s=0.005,
-        sleep=asyncio.sleep,
-    )
-    port.bind_process(4321)
-    fired: list[None] = []
-    task = asyncio.create_task(
-        port.confirm_window_visible(
-            "PuriPuly Overlay",
-            x=0,
-            y=0,
-            width=800,
-            height=600,
-            on_first_visible=lambda: fired.append(None),
-        )
-    )
-    await asyncio.sleep(0.05)
-    port.bind_process(9999)
-    result = await asyncio.wait_for(task, timeout=2.0)
     assert result.confirmed is False
     assert result.reason == "binding_changed"
     assert fired == []

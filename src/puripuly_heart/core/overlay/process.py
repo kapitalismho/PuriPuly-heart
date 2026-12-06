@@ -1441,6 +1441,8 @@ class OverlayProcessManager:
                 event.get("observed_runtime_visible"),
                 event.get("primary_failure_reason"),
                 event.get("cleanup_failure_reason"),
+                event.get("steamvr_scene_app"),
+                event.get("steamvr_version"),
             )
             if status_projection != self._last_owner_status_projection:
                 self._last_owner_status_projection = status_projection
@@ -1450,15 +1452,22 @@ class OverlayProcessManager:
                         if event.get("classification") in {"terminal_failed", "pose_unavailable"}
                         else logging.INFO
                     ),
-                    "[OverlayProcess] Presentation: overlay_instance_id=%s "
-                    "runtime_generation=1 classification=%s revision=%s "
-                    "primary_failure_reason=%s cleanup_failure_reason=%s "
-                    "physical_hmd_visibility=not_observable",
+                    "[Overlay] runtime_state overlay_instance_id=%s "
+                    "presentation_classification=%s applied_revision=%s "
+                    "primary_failure_reason=%s cleanup_failure_reason=%s steamvr_scene_app=%s "
+                    "steamvr_version=%s",
                     self.overlay_instance_id,
                     event.get("classification"),
-                    event.get("latest_applied_revision"),
-                    event.get("primary_failure_reason"),
-                    event.get("cleanup_failure_reason"),
+                    *(
+                        "none" if event.get(key) is None else event.get(key)
+                        for key in (
+                            "latest_applied_revision",
+                            "primary_failure_reason",
+                            "cleanup_failure_reason",
+                        )
+                    ),
+                    event.get("steamvr_scene_app") or "unknown",
+                    event.get("steamvr_version") or "unknown",
                 )
             current_covered = event.get("current_covered_handoff") is True
             observed_requested_hide = (

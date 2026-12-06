@@ -273,7 +273,6 @@ class AudioTestDialog:
         self._dialog: ft.AlertDialog | None = None
         self._is_open = False
         self._close_notified = False
-        self._render_task: object | None = None
         self._start_failed = False
 
     @property
@@ -301,10 +300,17 @@ class AudioTestDialog:
             panel.dirty = True
             panel.render()
         self._close_notified = False
-        self._dialog = self._build_dialog()
+        dialog = self._build_dialog()
+        self._dialog = dialog
         self._is_open = True
-        show_modal(self._page, self._dialog)
-        self._render_task = self._run_task(self._render_loop)
+        show_modal(self._page, dialog)
+
+        async def render_while_open() -> None:
+            while self._is_open and self._dialog is dialog:
+                self.refresh()
+                await asyncio.sleep(RENDER_INTERVAL_S)
+
+        self._run_task(render_while_open)
 
     def close(self, *, notify: bool = False) -> None:
         dialog = self._dialog
@@ -354,11 +360,6 @@ class AudioTestDialog:
             panel.apply_snapshot({"state": "failed"})
         if self._content is not None:
             update_control_if_mounted(self._content)
-
-    async def _render_loop(self) -> None:
-        while self._is_open:
-            self.refresh()
-            await asyncio.sleep(RENDER_INTERVAL_S)
 
     def _build_dialog(self) -> ft.AlertDialog:
         columns = ft.Row(

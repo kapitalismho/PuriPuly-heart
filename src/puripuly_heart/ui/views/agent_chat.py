@@ -10,6 +10,7 @@ from math import inf
 from typing import Protocol
 
 import flet as ft
+from puri_scroll import PuriScrollView
 
 from puripuly_heart.app.ports.agent_chat import AgentChatPort, AgentChatSnapshot
 from puripuly_heart.core.conversation_history import ConversationHistory
@@ -177,7 +178,9 @@ def _scroll_direction(delta: float) -> ft.ScrollDirection:
 class _ScrollMemory:
     """Keeps a list at its end while the reader is there, otherwise at the last read offset."""
 
-    def __init__(self, listing: ft.ListView, run: Callable[[Callable[[], object]], object]) -> None:
+    def __init__(
+        self, listing: PuriScrollView, run: Callable[[Callable[[], object]], object]
+    ) -> None:
         self.listing = listing
         self.offset = 0.0
         self.extent = 0.0
@@ -379,70 +382,6 @@ class _ScrollMemory:
                 self._axis_sync_revision = None
 
 
-class _ChatFollow:
-    def __init__(self, listing: ft.Column, run: Callable[[Callable[[], object]], object]) -> None:
-        self._listing = listing
-        self._run = run
-        self._motion = motion.MotionScope()
-        self._following = True
-        self._extent: float | None = None
-        self._repair: int | None = None
-
-    def reset(self) -> None:
-        self._stop()
-        self._following = True
-        self._extent = None
-
-    def _stop(self) -> None:
-        self._following = False
-        self._repair = None
-        self._motion.reset(update=False)
-
-    def observe(self, event: ft.OnScrollEvent) -> None:
-        if event.event_type == ft.ScrollType.USER:
-            if event.direction == ft.ScrollDirection.FORWARD:
-                self._stop()
-            return
-        if event.event_type != ft.ScrollType.UPDATE or not event.scroll_delta:
-            return
-        previous_extent = self._extent
-        self._extent = event.max_scroll_extent
-        remaining = self._extent - event.pixels
-        if event.scroll_delta < -0.5:
-            if remaining <= 0.5 and self._following and self._repair is None:
-                self._repair = CHAT_FOLLOW.duration
-            elif remaining > 0.5 and (previous_extent is None or self._extent >= previous_extent):
-                self._stop()
-        elif event.scroll_delta > 0 and remaining <= SCROLL_END_SLACK:
-            self._following = True
-            if self._repair:
-                self._repair = None
-                self._motion.reset(update=False)
-
-    def changed(self, page: object, *, shrank: bool = False) -> None:
-        if not self._following:
-            return
-        if shrank:
-            self._motion.reset(update=False)
-            self._repair = 0
-        if self._repair is not None and not self._motion.pending("repair"):
-            self._motion.later(page, SCROLL_RESTORE_DELAY_S, self._dispatch, key="repair")
-
-    def _dispatch(self) -> None:
-        duration = self._repair
-        if duration is not None:
-            self._repair = CHAT_FOLLOW.duration
-            self._run(partial(self._scroll, self._motion.epoch, duration))
-
-    async def _scroll(self, epoch: int, duration: int) -> None:
-        if epoch != self._motion.epoch:
-            return
-        try:
-            await self._listing.scroll_to(offset=-1, duration=duration, curve=SCROLL_CURVE)
-        except AssertionError, RuntimeError, TimeoutError:
-            return
-
-
 @dataclass(slots=True)
 class _AssistantRow:
     control: ft.Container
@@ -523,22 +462,22 @@ class AgentChatView(ft.Row):
         )
         self._messages = ft.Column(
             spacing=18 - USER_RISE,
-            scroll=ft.ScrollMode.AUTO,
-            auto_scroll=True,
-            auto_scroll_animation=CHAT_FOLLOW,
-            on_scroll=self._chat_scrolled,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-            expand=True,
         )
-        self._chat_follow = _ChatFollow(self._messages, self._run)
+        self._chat_viewport = PuriScrollView(
+            content=self._messages,
+            expand=True,
+            scroll=ft.ScrollMode.AUTO,
+            follow_to_end=True,
+            auto_scroll_animation=CHAT_FOLLOW,
+        )
         self._history_content = ft.Column(
             spacing=14 - HISTORY_RISE, tight=True, on_size_change=self._history_resized
         )
-        self._history_list = ft.ListView(
-            [self._history_content],
+        self._history_list = PuriScrollView(
+            content=self._history_content,
             expand=True,
-            build_controls_on_demand=False,
-            padding=0,
+            scroll=ft.ScrollMode.AUTO,
             scroll_interval=-1,
             on_scroll=self._history_scrolled,
             on_size_change=self._history_viewport_resized,
@@ -578,7 +517,7 @@ class AgentChatView(ft.Row):
             content=ft.Column(
                 [
                     ft.Container(
-                        content=ft.SelectionArea(content=self._messages, expand=True),
+                        content=ft.SelectionArea(content=self._chat_viewport, expand=True),
                         padding=ft.Padding(24, 24, 24, 24 - USER_RISE),
                         expand=True,
                     ),
@@ -614,7 +553,6 @@ class AgentChatView(ft.Row):
         self._mounted = False
         self._chat_motion.reset(update=False)
         self._chat_pending.clear()
-        self._chat_follow.reset()
         self._retire_history_work(update=False)
         self._stop_observing_history()
         if self._unsubscribe is not None:
@@ -701,7 +639,6 @@ class AgentChatView(ft.Row):
         assistant_rows = {}
         controls = []
         pending = deque()
-        shrank = False
         for item in items:
             if item.kind == "assistant":
                 row = old_rows.pop(item.key, None)
@@ -716,9 +653,7 @@ class AgentChatView(ft.Row):
                     )
                     row = _AssistantRow(control)
                 row.control.opacity = 0.35 if item.archived else 1.0
-                visible = len(row.bubbles)
                 self._sync_assistant(row, item.lines)
-                shrank |= len(row.bubbles) < visible
                 if immediate or item.archived:
                     while len(row.bubbles) < len(row.lines):
                         self._reveal_sentence(row)
@@ -741,7 +676,6 @@ class AgentChatView(ft.Row):
                 static_rows[item] = control
                 controls.append(control)
         for row in old_rows.values():
-            shrank |= bool(row.bubbles)
             for bubble in row.bubbles:
                 motion.cancel(bubble, update=False)
         for control in self._chat_rows.values():
@@ -752,13 +686,6 @@ class AgentChatView(ft.Row):
         self._messages.controls = controls
         if pending:
             self._drain_chat(self._chat_revision, update=False)
-        if page is not None:
-            self._chat_follow.changed(page, shrank=shrank)
-
-    def _chat_scrolled(self, event: ft.OnScrollEvent) -> None:
-        ft.context.disable_auto_update()
-        if self._mounted:
-            self._chat_follow.observe(event)
 
     def _drain_chat(self, revision: int, *, update: bool = True) -> None:
         if not self._mounted or revision != self._chat_revision:
@@ -775,7 +702,6 @@ class AgentChatView(ft.Row):
                 self._chat_pending.popleft()
             if update:
                 update_control_if_mounted(row.control.content)
-                self._chat_follow.changed(page)
         if self._chat_pending:
             self._chat_motion.later(
                 page,

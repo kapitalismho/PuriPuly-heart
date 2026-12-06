@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import os
 import time
+import weakref
 from unittest.mock import AsyncMock
 
 import pytest
@@ -457,6 +459,14 @@ async def test_disabled_owner_never_observes_captures_and_resume_skips_disabled_
         await owner.wait_policy_applied()
         assert watcher.starts == 2
         assert owner.lifecycle.snapshot["photo"] is None
+        watcher.emit(captured(tmp_path, "resumed.png"))
+        await eventually(lambda: owner.lifecycle.snapshot["photo"] is not None)
+        resumed = owner.lifecycle.snapshot["photo"]
+        assert resumed["path"].endswith("resumed.png")
+        assert owner.lifecycle.pull(resumed["photo_id"], "authorized-after-resume")
+        await eventually(lambda: owner.lifecycle.snapshot["photo"]["phase"] == "completed")
+        assert owner.lifecycle.snapshot["photo"]["blocks"][0]["translation"] == "translated"
+        assert owner.lifecycle.request_starts == 1
     finally:
         await owner.close()
 
@@ -527,20 +537,33 @@ async def test_idle_and_lifecycle_output_do_not_repeat_policy_or_request_work(tm
 
 
 async def test_watcher_failure_waits_for_explicit_policy_recovery(tmp_path):
-    watcher = Watcher()
+    class WatchError(OSError):
+        pass
+
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    source = Notifications()
+    watcher = PhotoCaptureWatcher(photos, tmp_path / "logs", notification_source=source)
     owner, _, observations = make_owner(tmp_path, watcher)
     try:
         await owner.start()
-        watcher.emit(OSError("watch failed"))
-        await eventually(lambda: not watcher.active)
-        assert watcher.starts == 1
+        failure = WatchError("watch failed")
+        failed = weakref.ref(failure)
+        source.fail(failure)
+        del failure
+        await eventually(lambda: not source.started)
+        assert source.starts == 1
+        gc.collect()
+        assert failed() is None
         assert observations == [
             ("capture_unavailable", {"failure_code": "photo_capture_unavailable"})
         ]
         owner.notify_policy_changed()
         await owner.wait_policy_applied()
-        assert watcher.active and watcher.starts == 2
-        watcher.emit(captured(tmp_path))
+        assert source.started and source.starts == 2
+        fresh = photos / "fresh.png"
+        fresh.write_bytes(b"fresh")
+        source.emit(fresh, created=(fresh,))
         await eventually(lambda: owner.supervisor.start.await_count == 1)
     finally:
         await owner.close()

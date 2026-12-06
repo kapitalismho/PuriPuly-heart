@@ -332,14 +332,6 @@ def test_card_hover_and_press_leave_the_switched_child_untouched():
     assert (switched.content, switched.key, switched.scale, switched.opacity) == before
 
 
-def test_chat_uses_native_pin_to_end_animation():
-    view, _ = view_for(Owner(snapshot()))
-    assert view._messages.auto_scroll is True
-    assert view._messages.auto_scroll_animation == ft.Animation(
-        240, ft.AnimationCurve.EASE_OUT_CUBIC
-    )
-
-
 def test_chat_transcript_is_one_continuous_selection():
     messages = (
         AgentMessage("user", "마이크가 안 돼"),
@@ -496,65 +488,6 @@ def test_replaced_and_cancelled_responses_cannot_reveal_stale_sentences(timed_ch
     assert view._messages.controls[-1] is user_bubble
     assert texts(first_row) == ["Repeated."]
     assert texts(replacement_row) == ["Repeated."]
-
-
-@pytest.mark.parametrize("wheel_away", [False, True], ids=["pinned", "wheel-away"])
-def test_chat_cancel_corrects_shorter_transcript_without_losing_follow(
-    timed_chat, monkeypatch, wheel_away
-):
-    make, advance = timed_chat
-    calls = []
-
-    async def scroll_to(_column, *, offset, duration, curve):
-        calls.append((offset, duration, curve))
-
-    monkeypatch.setattr(ft.Column, "scroll_to", scroll_to)
-    prompt = AgentMessage("user", "Prompt")
-    owner = Owner(snapshot(messages=(prompt,)))
-    view, _, _ = make(owner, run_tasks=True)
-
-    def native(kind, pixels, extent, *, delta=None, direction=None):
-        def dispatch():
-            ft.context.reset_auto_update()
-            view._messages.on_scroll(
-                SimpleNamespace(
-                    event_type=kind,
-                    pixels=pixels,
-                    max_scroll_extent=extent,
-                    scroll_delta=delta,
-                    direction=direction,
-                )
-            )
-
-        Context().run(dispatch)
-
-    live = AgentPresentation(1, 1, ("Tall reply\n" * 40,))
-    owner.publish(replace(owner.snapshot, presentation=live))
-    native(ft.ScrollType.UPDATE, 720, 900, delta=620)
-    advance(51)
-    assert calls == []
-    owner.publish(replace(owner.snapshot, presentation=None))
-    if wheel_away:
-        native(ft.ScrollType.USER, 720, 900, direction=ft.ScrollDirection.FORWARD)
-    advance(51)
-    advance(0)
-    expected = [] if wheel_away else [(-1, 0, ft.AnimationCurve.EASE_OUT_CUBIC)]
-    assert calls == expected
-
-    native(ft.ScrollType.UPDATE, 420, 420, delta=-300)
-    multiline = AgentMessage("user", "More context\n" * 40)
-    owner.publish(snapshot(messages=(prompt, multiline)))
-    advance(51)
-    advance(0)
-    if not wheel_away:
-        expected.append((-1, 240, ft.AnimationCurve.EASE_OUT_CUBIC))
-    assert calls == expected
-
-    if not wheel_away:
-        native(ft.ScrollType.UPDATE, 800, 800, delta=380)
-        owner.publish(replace(owner.snapshot, presentation=AgentPresentation(2, 1, ("Next.",))))
-        advance(51)
-        assert calls == expected
 
 
 def test_spaced_arrival_is_immediate_and_new_submission_retires_previous_queue(timed_chat):
@@ -975,7 +908,7 @@ def test_history_keeps_reopen_restore_when_translation_arrives_before_native_jum
     async def scroll_to(_listing, *, offset, duration, curve):
         calls.append((offset, duration))
 
-    monkeypatch.setattr(ft.ListView, "scroll_to", scroll_to)
+    monkeypatch.setattr(agent_chat.PuriScrollView, "scroll_to", scroll_to)
     view, _, _ = make(Owner(snapshot()), conversation_history=history, run_tasks=True)
     view._open_history()
     view._history_list.on_size_change(SimpleNamespace(height=200))
@@ -1009,7 +942,7 @@ async def test_history_follow_does_not_unpin_or_page_until_real_input(monkeypatc
     async def scroll_to(_listing, *, offset, duration, curve):
         calls.append((offset, duration, curve))
 
-    monkeypatch.setattr(ft.ListView, "scroll_to", scroll_to)
+    monkeypatch.setattr(agent_chat.PuriScrollView, "scroll_to", scroll_to)
     view, tasks = view_for(Owner(snapshot()), conversation_history=history)
     view._open_history()
     await asyncio.gather(*tasks)
@@ -1375,7 +1308,7 @@ async def test_small_history_stays_paged_when_live_turns_arrive_while_reading(
         if listing.reverse and offset == 0:
             await axis_applied.wait()
 
-    monkeypatch.setattr(ft.ListView, "scroll_to", scroll_to)
+    monkeypatch.setattr(agent_chat.PuriScrollView, "scroll_to", scroll_to)
 
     def add(i, *, correction=None, revision=1):
         history.append_conversation_record(
@@ -1464,7 +1397,7 @@ async def test_history_keeps_older_position_after_paging_and_newer_growth(monkey
         pixels = extent + offset + 1 if offset < 0 else offset
         offsets.append(pixels)
 
-    monkeypatch.setattr(ft.ListView, "scroll_to", scroll_to)
+    monkeypatch.setattr(agent_chat.PuriScrollView, "scroll_to", scroll_to)
 
     def add(i, translation=None):
         history.append_conversation_record(
@@ -1495,7 +1428,6 @@ async def test_history_keeps_older_position_after_paging_and_newer_growth(monkey
     view._history_list.on_size_change(SimpleNamespace(height=viewport))
     layout(300)
     await asyncio.gather(*tasks)
-    assert view._history_list.controls == [view._history_content]
     assert view._history_list.reverse
     assert offsets == [0]
     assert visible_rows() == [f"turn {i}" for i in (6, 7, 8)]
@@ -1555,7 +1487,7 @@ async def test_history_keeps_surviving_reader_position_when_older_rows_are_prune
     async def scroll_to(_listing, *, offset, duration, curve):
         offsets.append(offset)
 
-    monkeypatch.setattr(ft.ListView, "scroll_to", scroll_to)
+    monkeypatch.setattr(agent_chat.PuriScrollView, "scroll_to", scroll_to)
 
     def add(i):
         history.append_conversation_record(

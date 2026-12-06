@@ -4,7 +4,7 @@ import app from '../src/index';
 import {
   createDeviceKeyPair,
   signCanonicalStatusRequest,
-} from './test-support/ed25519';
+} from './test-support/installation-proof';
 import { insertSubjectHook, stableIpHookValue } from './test-support/abuse-controls';
 import { activatePendingReleaseSession } from './test-support/openrouter-issue';
 import { createTestBrokerEnv } from './test-support/sqlite-d1';

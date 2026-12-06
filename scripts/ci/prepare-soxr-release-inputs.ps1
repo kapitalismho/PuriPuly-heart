@@ -10,14 +10,11 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
-$PinnedSoxrSpecifier = "soxr==1.1.0"
-$SoxrVersion = "1.1.0"
+$SoxrVersion = "1.2.0"
+$PinnedSoxrSpecifier = "soxr==$SoxrVersion"
 $LibsoxrVersion = "0.1.3"
-$SoxrSdistUrl = "https://files.pythonhosted.org/packages/ed/11/27cebce4a108f77afea7c80545115536b45e3f11ebfb914f638fdd9ba847/soxr-1.1.0.tar.gz"
 $LibsoxrSourceUrl = "https://sourceforge.net/projects/soxr/files/soxr-0.1.3-Source.tar.xz/download"
-$ZeroconfVersion = "0.150.0"
-$ZeroconfSdistUrl = "https://files.pythonhosted.org/packages/09/ea/34bb185645ecaa18d34e5883bffea71aa9bffbbb994634884e8b2f3ad0c4/zeroconf-0.150.0.tar.gz"
-$SoxrBuildPatchName = "python-soxr-1.1.0-release-input.patch"
+$LibsoxrSourceSha256 = "b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889"
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     $ReleaseInputsRoot = Join-Path $PWD "build/soxr-release-inputs"
 } else {
@@ -159,13 +156,33 @@ if ($pyproject -notmatch [regex]::Escape($PinnedSoxrSpecifier)) {
     throw "pyproject.toml no longer pins $PinnedSoxrSpecifier"
 }
 
-$uvLock = Get-Content -Path (Join-Path $PWD "uv.lock") -Raw -Encoding utf8
-if ($uvLock -notmatch '(?ms)\[\[package\]\]\s+name = "soxr"\s+version = "1\.1\.0"') {
-    throw "uv.lock no longer pins soxr 1.1.0"
+$readLockedSources = @'
+import json
+import sys
+import tomllib
+from pathlib import Path
+
+lock = tomllib.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+print(json.dumps({
+    p["name"]: {"version": p["version"], **p["sdist"]}
+    for p in lock["package"] if p["name"] in {"soxr", "zeroconf"}
+}))
+'@
+$lockedSourcesJson = & $pythonCommand -I -c $readLockedSources (Join-Path $PWD "uv.lock")
+if ($LASTEXITCODE -ne 0) {
+    throw "Could not read the locked soxr and zeroconf source distributions"
 }
-if ($uvLock -notmatch '(?ms)\[\[package\]\]\s+name = "zeroconf"\s+version = "0\.150\.0"') {
-    throw "uv.lock no longer pins zeroconf 0.150.0"
+$lockedSources = $lockedSourcesJson | ConvertFrom-Json -AsHashtable
+$soxrSource = $lockedSources["soxr"]
+if ($null -eq $soxrSource -or $soxrSource.version -cne $SoxrVersion) {
+    throw "uv.lock no longer pins soxr $SoxrVersion"
 }
+$SoxrSdistUrl = $soxrSource.url
+$SoxrSdistSha256 = $soxrSource.hash -creplace '^sha256:', ''
+$zeroconfSource = $lockedSources["zeroconf"]
+$ZeroconfVersion = $zeroconfSource.version
+$ZeroconfSdistUrl = $zeroconfSource.url
+$ZeroconfSdistSha256 = $zeroconfSource.hash -creplace '^sha256:', ''
 
 
 $downloadsDir = Join-Path $ReleaseInputsRoot "downloads"
@@ -200,8 +217,16 @@ $zeroconfSdistPath = Join-Path $downloadsDir "zeroconf-$ZeroconfVersion.tar.gz"
 
 Write-Host "Downloading python-soxr source distribution..."
 Invoke-WebRequest -Uri $SoxrSdistUrl -OutFile $soxrSdistPath
+$actualSoxrSdistSha256 = (Get-FileHash -LiteralPath $soxrSdistPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actualSoxrSdistSha256 -cne $SoxrSdistSha256) {
+    throw "Locked soxr source SHA-256 mismatch: expected $SoxrSdistSha256, got $actualSoxrSdistSha256"
+}
 Write-Host "Downloading python-zeroconf source distribution..."
 Invoke-WebRequest -Uri $ZeroconfSdistUrl -OutFile $zeroconfSdistPath
+$actualZeroconfSdistSha256 = (Get-FileHash -LiteralPath $zeroconfSdistPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actualZeroconfSdistSha256 -cne $ZeroconfSdistSha256) {
+    throw "Locked zeroconf source SHA-256 mismatch: expected $ZeroconfSdistSha256, got $actualZeroconfSdistSha256"
+}
 
 
 Write-Host "Extracting python-soxr source distribution..."
@@ -212,40 +237,19 @@ $soxrSourceRoot = Get-ChildItem -Path $soxrExtractRoot -Directory | Select-Objec
 if ($null -eq $soxrSourceRoot) {
     throw "Could not locate extracted python-soxr source directory in $soxrExtractRoot"
 }
-$soxrCMakeListsPath = Join-Path $soxrSourceRoot.FullName "CMakeLists.txt"
-$soxrCMakeLists = Get-Content -Path $soxrCMakeListsPath -Raw -Encoding utf8
-if ($soxrCMakeLists -notmatch [regex]::Escape("nanobind_add_stub(soxr_ext_stub")) {
-    throw "python-soxr CMakeLists.txt no longer contains nanobind_add_stub(soxr_ext_stub)"
-}
-if ($soxrCMakeLists -notmatch [regex]::Escape("if (NOT CMAKE_CROSSCOMPILING)")) {
-    throw "python-soxr CMakeLists.txt no longer contains if (NOT CMAKE_CROSSCOMPILING)"
-}
-$soxrCMakeLists = $soxrCMakeLists -replace [regex]::Escape("if (NOT CMAKE_CROSSCOMPILING)"), "if (FALSE) # release-input wheel build disables stub generation"
-Set-Content -Path $soxrCMakeListsPath -Value $soxrCMakeLists -Encoding utf8
-$soxrBuildPatch = @"
---- a/CMakeLists.txt
-+++ b/CMakeLists.txt
-@@ -65,7 +65,7 @@ nanobind_add_module(soxr_ext STABLE_ABI FREE_THREADED NB_STATIC
-     `${CSOXR_VER_C}
- )
- 
--if (NOT CMAKE_CROSSCOMPILING)
-+if (FALSE) # release-input wheel build disables stub generation
-     # nanobind's stub generation requires importing the module, so skip it when cross-compiling
-     nanobind_add_stub(soxr_ext_stub
-         MODULE soxr_ext
-"@
-$soxrBuildPatchPath = Join-Path $sourceBundleStageDir $SoxrBuildPatchName
-[System.IO.File]::WriteAllText($soxrBuildPatchPath, "$soxrBuildPatch`n", [System.Text.UTF8Encoding]::new($false))
-
 
 Write-Host "Downloading libsoxr source archive..."
 Invoke-External -FilePath $curlCommand -ArgumentList @(
-    "-L",
+    "--fail",
+    "--location",
     $LibsoxrSourceUrl,
     "-o",
     $libsoxrSourcePath
 )
+$actualLibsoxrSourceSha256 = (Get-FileHash -LiteralPath $libsoxrSourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actualLibsoxrSourceSha256 -cne $LibsoxrSourceSha256) {
+    throw "libsoxr source SHA-256 mismatch: expected $LibsoxrSourceSha256, got $actualLibsoxrSourceSha256"
+}
 
 Write-Host "Extracting libsoxr source archive..."
 Invoke-External -FilePath $pythonCommand -TimeoutSeconds 60 -ArgumentList @(
@@ -257,20 +261,22 @@ if ($null -eq $libsoxrSourceRoot) {
 }
 
 Write-Host "Building shared libsoxr runtime..."
-Invoke-External -FilePath $cmakeCommand -ArgumentList @(
-    "-S",
-    $libsoxrSourceRoot.FullName,
-    "-B",
-    $libsoxrBuildDir,
+$libsoxrCmakeArguments = @(
     "-DBUILD_SHARED_LIBS=ON",
     "-DBUILD_TESTS=OFF",
     "-DBUILD_EXAMPLES=OFF",
     "-DWITH_OPENMP=OFF",
     "-DWITH_LSR_BINDINGS=OFF",
     "-DCMAKE_BUILD_TYPE=Release",
-    "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
-    "-DCMAKE_INSTALL_PREFIX=$libsoxrInstallDir"
+    "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
 )
+Invoke-External -FilePath $cmakeCommand -ArgumentList (@(
+    "-S",
+    $libsoxrSourceRoot.FullName,
+    "-B",
+    $libsoxrBuildDir,
+    "-DCMAKE_INSTALL_PREFIX=$libsoxrInstallDir"
+) + $libsoxrCmakeArguments)
 
 Invoke-External -FilePath $cmakeCommand -ArgumentList @(
     "--build",
@@ -286,7 +292,6 @@ Invoke-External -FilePath $cmakeCommand -ArgumentList @(
 )
 
 $libsoxrBuiltDllPath = Join-Path $libsoxrInstallDir "bin\soxr.dll"
-$libsoxrBinDir = Join-Path $libsoxrInstallDir "bin"
 $libsoxrImportLibPath = Join-Path $libsoxrInstallDir "lib\soxr.lib"
 $libsoxrHeaderPath = Join-Path $libsoxrInstallDir "include\soxr.h"
 if (-not (Test-Path $libsoxrBuiltDllPath)) {
@@ -298,8 +303,6 @@ if (-not (Test-Path $libsoxrImportLibPath)) {
 if (-not (Test-Path $libsoxrHeaderPath)) {
     throw "Installed libsoxr header not found: $libsoxrHeaderPath"
 }
-
-$env:PATH = "$libsoxrBinDir;$env:PATH"
 
 Write-Host "Bootstrapping pip into the prepared project environment..."
 Invoke-External -FilePath $pythonCommand -ArgumentList @(
@@ -321,76 +324,26 @@ if (-not (Test-Path $nanobindConfigPath)) {
 }
 
 Write-Host "Building custom system-linked python-soxr source wheel using the prepared project environment (no build isolation)..."
-$wheelBuildSoxrDllPath = Join-Path $projectEnvironmentScripts "soxr.dll"
-$wheelBuildSoxrDllBackupPath = Join-Path $ReleaseInputsRoot "wheel-build-python-soxr.dll.backup"
-$hadExistingWheelBuildSoxrDll = Test-Path $wheelBuildSoxrDllPath
-$wheelBuildError = $null
-$wheelBuildCleanupActionError = $null
-try {
-    if ($hadExistingWheelBuildSoxrDll) {
-        Move-Item -Path $wheelBuildSoxrDllPath -Destination $wheelBuildSoxrDllBackupPath -Force
-    }
-
-    Copy-Item -Path $libsoxrBuiltDllPath -Destination $wheelBuildSoxrDllPath -Force
-
-    Invoke-External -FilePath $pythonCommand -TimeoutSeconds 600 -ArgumentList @(
-        "-u",
-        "-m",
-        "pip",
-        "wheel",
-        "--verbose",
-        "--no-build-isolation",
-        "--no-deps",
-        "--wheel-dir",
-        $wheelOutputDir,
-        "--config-settings=build.verbose=true",
-        "--config-settings=cmake.define.USE_SYSTEM_LIBSOXR=ON",
-        "--config-settings=cmake.define.CMAKE_PREFIX_PATH=$libsoxrInstallDir",
-        "--config-settings=cmake.define.nanobind_DIR=$nanobindCmakeDir",
-        "--config-settings=cmake.define.SOXR_LIBRARY=$libsoxrImportLibPath",
-        "--config-settings=cmake.define.SOXR_INCLUDE_DIR=$(Join-Path $libsoxrInstallDir 'include')",
-        $soxrSourceRoot.FullName
-    )
-}
-catch {
-    $wheelBuildError = $_
-}
-finally {
-    try {
-        Remove-Item -Path $wheelBuildSoxrDllPath -Force -ErrorAction SilentlyContinue
-        if ($hadExistingWheelBuildSoxrDll -and (Test-Path $wheelBuildSoxrDllBackupPath)) {
-            Move-Item -Path $wheelBuildSoxrDllBackupPath -Destination $wheelBuildSoxrDllPath -Force
-        }
-    }
-    catch {
-        $wheelBuildCleanupActionError = $_
-    }
-}
-
-$wheelBuildCleanupIssues = @()
-if ($null -ne $wheelBuildCleanupActionError) {
-    $wheelBuildCleanupIssues += "Wheel-build soxr.dll cleanup action failed: $($wheelBuildCleanupActionError.Exception.Message)"
-}
-if ($hadExistingWheelBuildSoxrDll) {
-    if (-not (Test-Path $wheelBuildSoxrDllPath)) {
-        $wheelBuildCleanupIssues += "Preexisting wheel-build soxr.dll was not restored: $wheelBuildSoxrDllPath"
-    }
-    if (Test-Path $wheelBuildSoxrDllBackupPath) {
-        $wheelBuildCleanupIssues += "Temporary wheel-build soxr.dll backup was not removed after restore: $wheelBuildSoxrDllBackupPath"
-    }
-}
-elseif (Test-Path $wheelBuildSoxrDllPath) {
-    $wheelBuildCleanupIssues += "Temporary wheel-build soxr.dll staging was not removed: $wheelBuildSoxrDllPath"
-}
-if ($wheelBuildCleanupIssues.Count -gt 0) {
-    if ($null -ne $wheelBuildError) {
-        $wheelBuildCleanupIssues += "Original wheel build failure: $($wheelBuildError.Exception.Message)"
-    }
-    throw ($wheelBuildCleanupIssues -join [Environment]::NewLine)
-}
-if ($null -ne $wheelBuildError) {
-    $PSCmdlet.ThrowTerminatingError($wheelBuildError)
-}
+$soxrWheelArguments = @(
+    "--no-build-isolation",
+    "--no-deps",
+    "--config-settings=cmake.define.USE_SYSTEM_LIBSOXR=ON",
+    "--config-settings=cmake.define.PYSOXR_STUB_GEN=OFF"
+)
+Invoke-External -FilePath $pythonCommand -TimeoutSeconds 600 -ArgumentList (@(
+    "-u",
+    "-m",
+    "pip",
+    "wheel",
+    "--verbose",
+    "--wheel-dir",
+    $wheelOutputDir,
+    "--config-settings=build.verbose=true",
+    "--config-settings=cmake.define.CMAKE_PREFIX_PATH=$libsoxrInstallDir",
+    "--config-settings=cmake.define.nanobind_DIR=$nanobindCmakeDir",
+    "--config-settings=cmake.define.SOXR_LIBRARY=$libsoxrImportLibPath",
+    "--config-settings=cmake.define.SOXR_INCLUDE_DIR=$(Split-Path -Parent $libsoxrHeaderPath)"
+) + $soxrWheelArguments + @($soxrSourceRoot.FullName))
 
 $wheelPath = Get-ChildItem -Path $wheelOutputDir -Filter "soxr-$SoxrVersion-*.whl" | Select-Object -First 1
 if ($null -eq $wheelPath) {
@@ -450,45 +403,31 @@ $sourceBundleManifest = [ordered]@{
         cmake = $cmakeVersion
         pip = $pipVersion
         backends = $buildBackendVersions
-        python_soxr_patch = [ordered]@{
-            filename = $SoxrBuildPatchName
-            apply_from = "soxr-1.1.0 source root"
-            command = "git apply python-soxr-1.1.0-release-input.patch"
-        }
-        libsoxr_cmake_arguments = @(
-            "-DBUILD_SHARED_LIBS=ON",
-            "-DBUILD_TESTS=OFF",
-            "-DBUILD_EXAMPLES=OFF",
-            "-DWITH_OPENMP=OFF",
-            "-DWITH_LSR_BINDINGS=OFF",
-            "-DCMAKE_BUILD_TYPE=Release",
-            "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-        )
-        python_soxr_wheel_arguments = @(
-            "--no-build-isolation",
-            "--no-deps",
-            "--config-settings=cmake.define.USE_SYSTEM_LIBSOXR=ON"
-        )
+        libsoxr_cmake_arguments = $libsoxrCmakeArguments
+        python_soxr_wheel_arguments = $soxrWheelArguments
     }
     sources = @(
         [ordered]@{
             name = "python-soxr"
             filename = [System.IO.Path]::GetFileName($soxrSdistPath)
             url = $SoxrSdistUrl
+            sha256 = $SoxrSdistSha256
             license = "LGPL-2.1-or-later"
-            modifications = @($SoxrBuildPatchName)
+            modifications = @()
         },
         [ordered]@{
             name = "libsoxr"
             filename = [System.IO.Path]::GetFileName($libsoxrSourcePath)
             url = $LibsoxrSourceUrl
             license = "LGPL-2.1-or-later"
+            sha256 = $LibsoxrSourceSha256
             modifications = @()
         },
         [ordered]@{
             name = "python-zeroconf"
             filename = [System.IO.Path]::GetFileName($zeroconfSdistPath)
             url = $ZeroconfSdistUrl
+            sha256 = $ZeroconfSdistSha256
             license = "LGPL-2.1-or-later"
             modifications = @()
         }

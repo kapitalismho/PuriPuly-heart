@@ -146,9 +146,13 @@ class CaptureMappedStreamingResampler:
         return () if pending is None else (pending,)
 
     def _append_capture(self, capture: AudioCaptureSpan) -> None:
+        pending = self._pending_capture
+        if pending is None and capture.normalized_sample_rate_hz == self.output_sample_rate_hz:
+            self._pending_capture = capture
+            return
+
         start = self._capture_start(capture)
         end = self._capture_end(capture)
-        pending = self._pending_capture
         if pending is None:
             if end > start:
                 self._pending_capture = replace(

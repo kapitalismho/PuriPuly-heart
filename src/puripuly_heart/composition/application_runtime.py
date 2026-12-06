@@ -183,6 +183,7 @@ from puripuly_heart.app.wiring.wiring_composition import (
     create_vrchat_osc_presence_probe_owner,
     create_windows_desktop_work_area,
 )
+from puripuly_heart.app.wiring.wiring_installation_broker import agent_broker_url
 from puripuly_heart.app.wiring.wiring_local_asr_application import (
     LocalASRApplicationRuntime,
     compose_local_asr_application,
@@ -235,7 +236,10 @@ from puripuly_heart.config.provider_values import (
     STTProviderName,
 )
 from puripuly_heart.config.resolved import OVERLAY_TARGET_STEAMVR
-from puripuly_heart.config.runtime_resolution import stt_supports_peer_auto_detection
+from puripuly_heart.config.runtime_resolution import (
+    stt_secondary_source_language_codes,
+    stt_supports_auto_language_detection,
+)
 from puripuly_heart.config.service_endpoints import DEFAULT_PHOTO_RELAY_ENDPOINT
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationModel
@@ -243,6 +247,7 @@ from puripuly_heart.core.chatgpt.session import ChatGptSession
 from puripuly_heart.core.clipboard.watcher import create_clipboard_watcher
 from puripuly_heart.core.clock import SystemClock
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry
+from puripuly_heart.core.installation_auth import InstallationAuth
 from puripuly_heart.core.lifecycle import (
     SHUTDOWN_PHASE_FREEZE_INGRESS,
     SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL,
@@ -401,6 +406,7 @@ def _copy_provider_prompt_apply_fields(
                 target.intent.stt,
                 provider=source.intent.stt.provider,
                 cloud_free_tier_providers=list(source.intent.stt.cloud_free_tier_providers),
+                custom=copy.deepcopy(source.intent.stt.custom),
                 elevenlabs_scribe=replace(
                     target.intent.stt.elevenlabs_scribe,
                     enable_speaker_diarization=(
@@ -949,7 +955,6 @@ def compose_application_runtime(
     def on_provisioning_state(
         snapshot: LocalASRProvisioningSnapshot,
     ) -> None:
-        presentation.set_settings_local_cpu_auto_available(snapshot.cpu_auto_available)
         require_gpu().observe_provisioning(snapshot)
         require_local_asr().adapters.notice.sync()
 
@@ -1339,6 +1344,7 @@ def compose_application_runtime(
         languages = canonical.intent.languages
         presentation.set_dashboard_languages(
             source_language=languages.source_language,
+            secondary_source_language=languages.secondary_source_language,
             target_language=languages.target_language,
             secondary_target_language=languages.secondary_target_language,
             peer_source_language=languages.peer_source_language,
@@ -1346,8 +1352,12 @@ def compose_application_runtime(
             peer_source_mode=languages.peer_source_mode,
             recent_source_languages=languages.recent_source_languages,
             recent_target_languages=languages.recent_target_languages,
+            self_secondary_source_language_codes=stt_secondary_source_language_codes(
+                canonical.intent.stt.provider,
+                rolling_members=canonical.intent.stt.cloud_free_tier_providers,
+            ),
             peer_auto_detect_available=(
-                stt_supports_peer_auto_detection(
+                stt_supports_auto_language_detection(
                     canonical.intent.peer_stt.provider,
                     rolling_members=canonical.intent.stt.cloud_free_tier_providers,
                 )
@@ -1461,7 +1471,7 @@ def compose_application_runtime(
                 ),
             )
         if (
-            not stt_supports_peer_auto_detection(
+            not stt_supports_auto_language_detection(
                 merged.intent.peer_stt.provider,
                 rolling_members=merged.intent.stt.cloud_free_tier_providers,
             )
@@ -1836,7 +1846,10 @@ def compose_application_runtime(
         ),
     )
 
-    relay_token_owner = compose_relay_token_owner(settings=settings, config_path=config_path)
+    installation_auth = InstallationAuth()
+    relay_token_owner = compose_relay_token_owner(
+        settings=settings, config_path=config_path, installation_auth=installation_auth
+    )
     photo_source = current_runtime_layout().host_kind == "source"
     relay_override = os.environ.get("PURIPULY_AGENT_RELAY_URL")
     photo_provider = PhotoProviderAdapter(
@@ -1844,10 +1857,7 @@ def compose_application_runtime(
         secret_store=create_settings_secret_store,
         token_owner=relay_token_owner,
         installation_id=relay_token_owner.installation_id,
-        broker_base_url=lambda: (
-            os.environ.get("PURIPULY_AGENT_BROKER_URL")
-            or settings.require_canonical().intent.translation.openrouter_broker_base_url
-        ),
+        broker_base_url=lambda: agent_broker_url(settings.require_canonical()),
         relay_endpoint=(
             DEFAULT_PHOTO_RELAY_ENDPOINT
             if relay_override is None
@@ -2042,6 +2052,7 @@ def compose_application_runtime(
     managed_account = compose_managed_account(
         config_path=config_path,
         settings=settings,
+        installation_auth=installation_auth,
         provider_settings=require_provider_settings(),
         provider_runtime=provider_runtime.runtime,
         verifier=require_provider_verifier(),

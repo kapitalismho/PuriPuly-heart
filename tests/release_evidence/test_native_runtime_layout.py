@@ -140,14 +140,23 @@ def test_native_child_consumes_production_bundle_resources_without_installed_wri
         dirs_exist_ok=True,
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "data"),
     )
+    font_filenames = (
+        "NotoSansCJK-Medium.ttc",
+        "NotoSans-Medium.ttf",
+        "NotoSansArabic-Medium.ttf",
+        "NotoSansDevanagari-Medium.ttf",
+        "NotoSansThai-Medium.ttf",
+    )
     resource_paths = (
         "data/vad/silero_vad.onnx",
-        "data/fonts/NotoSansCJK-Medium.ttc",
+        *(f"data/fonts/{name}" for name in font_filenames),
         "data/THIRD_PARTY_NOTICES.txt",
         "data/licenses/PYTHON-3.14.10-LICENSE.txt",
-        "data/models/granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu.manifest.json",
-        "data/models/gigaam-v3-e2e-ctc-q8-0-transcribe-cpu.manifest.json",
         "data/diagnostics/eung.wav",
+    )
+    model_manifest_paths = (
+        "data/models/granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu.manifest.json",
+        "data/models/gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.manifest.json",
     )
     prompt_paths = (
         "data/prompts/translation_prompt.md",
@@ -159,7 +168,7 @@ def test_native_child_consumes_production_bundle_resources_without_installed_wri
         "data/prompts/prompt-rules/target-language/japanese.md",
         "data/prompts/prompt-rules/target-language/chinese.md",
     )
-    for relative in resource_paths:
+    for relative in (*resource_paths, *model_manifest_paths):
         destination = package / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(SOURCE_ROOT / relative, destination)
@@ -185,6 +194,7 @@ def test_native_child_consumes_production_bundle_resources_without_installed_wri
         f"sys.path[:0] = {[str(archive_path), str(app_root), str(tmp_path / 'site-packages')]!r}\n"
         f"os.environ['PURIPULY_HEART_NATIVE_RESOURCE_ROOT'] = {str(app_root)!r}\n"
         f"os.environ['PURIPULY_HEART_NATIVE_RUNTIME_ROOT'] = {str(tmp_path)!r}\n"
+        f"font_filenames = {font_filenames!r}\n"
         f"prompt_paths = {prompt_paths!r}\n"
         "from _puripuly_native_runtime import install\n"
         f"install({str(tmp_path)!r})\n"
@@ -200,15 +210,18 @@ from puripuly_heart.ui import fonts, i18n
 
 layout = runtime_layout.current_runtime_layout()
 model = bundled.bundled_silero_vad_onnx_path()
-font = fonts.fonts_dir() / "NotoSansCJK-Medium.ttc"
+font_dir = fonts.fonts_dir()
 resources = [
     model,
-    font,
+    *(font_dir / name for name in font_filenames),
     layout.package_resource("data", "THIRD_PARTY_NOTICES.txt"),
     layout.package_resource("data", "licenses", "PYTHON-3.14.10-LICENSE.txt"),
     layout.package_resource("data", "diagnostics", "eung.wav"),
 ]
-manifest = local_stt_assets.load_local_stt_asset_manifest()
+manifests = [
+    local_stt_assets.load_local_stt_asset_manifest(model_id)
+    for model_id in (local_stt_assets.GRANITE_MODEL_ID, local_stt_assets.GIGAAM_MODEL_ID)
+]
 with wave.open(str(resources[-1]), "rb") as speech:
     speech_format = [speech.getnchannels(), speech.getsampwidth(), speech.getframerate(), speech.getnframes()]
 resources.extend(layout.package_resource(path) for path in prompt_paths)
@@ -225,7 +238,7 @@ print(json.dumps({
     ],
     "prompt": prompt,
     "font_url": fonts.font_asset_path(fonts.FONT_FAMILY_NOTO_SANS_CJK_JP),
-    "manifest_id": manifest.model_id,
+    "manifest_ids": [manifest.model_id for manifest in manifests],
     "locales": i18n.available_locales(),
     "title": i18n.t("app.title"),
     "speech_format": speech_format,
@@ -258,7 +271,7 @@ print(json.dumps({
             "path": str(app_root / "puripuly_heart" / relative),
             "sha256": hashlib.sha256((SOURCE_ROOT / relative).read_bytes()).hexdigest(),
         }
-        for relative in (*resource_paths[:4], resource_paths[-1], *prompt_paths)
+        for relative in (*resource_paths, *prompt_paths)
     ]
     assert result["prompt"] == render_translation_prompt_template(
         get_translation_prompt_template(), source_name="Korean", target_name="English"
@@ -267,10 +280,10 @@ print(json.dumps({
     assert "## Examples" not in result["prompt"]
     assert result["speech_format"] == [1, 2, 22050, 26336]
     assert result["font_url"] == "/fonts/NotoSansCJK-Medium.ttc"
-    assert (
-        result["manifest_id"]
-        == json.loads((SOURCE_ROOT / resource_paths[4]).read_text(encoding="utf-8"))["model_id"]
-    )
+    assert result["manifest_ids"] == [
+        json.loads((SOURCE_ROOT / relative).read_text(encoding="utf-8"))["model_id"]
+        for relative in model_manifest_paths
+    ]
     assert sorted(result["locales"]) == sorted(
         path.stem for path in (SOURCE_ROOT / "data/i18n").glob("*.json")
     )

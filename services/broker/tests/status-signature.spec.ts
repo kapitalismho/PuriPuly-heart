@@ -4,7 +4,7 @@ import {
   createDeviceKeyPair,
   signCanonicalStatusRequest,
   signNonCanonicalStatusRequest,
-} from './test-support/ed25519';
+} from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import { createTestBrokerEnv } from './test-support/sqlite-d1';
 import { getTrialStatus, issueChallenge } from './test-support/trial-api';
@@ -88,7 +88,7 @@ describe('GET /v1/trial/status signing contract', () => {
     );
   });
 
-  it('requires X-Puripuly-Signature to transport a base64url Ed25519 signature', async () => {
+  it('requires X-Puripuly-Signature to transport a supported base64url signature', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-04-08T06:00:00Z'));
 
@@ -115,7 +115,7 @@ describe('GET /v1/trial/status signing contract', () => {
       normalizedErrorEnvelope({
         code: 'invalid_request',
         class: 'terminal',
-        message: 'X-Puripuly-Signature must be a base64url-encoded Ed25519 signature',
+        message: 'X-Puripuly-Signature must be a supported base64url installation signature',
       }),
     );
   });

@@ -72,8 +72,8 @@ SCIENTIFIC_TEST_ROOTS = {
 _QUALIFIED_WHEELS = {
     "numpy": ("2.5.1", "cp314-cp314-win_amd64"),
     "scipy": ("1.18.0", "cp314-cp314-win_amd64"),
-    "sherpa_onnx_core": ("1.13.8", "py3-none-win_amd64"),
-    "onnxruntime": ("1.28.0", "cp314-cp314-win_amd64"),
+    "sherpa_onnx_core": ("2.0.3", "py3-none-win_amd64"),
+    "onnxruntime": ("1.32.0", "cp314-cp314-win_amd64"),
 }
 _NATIVE_SUFFIXES = {".dll", ".pyd", ".so", ".dylib", ".lib", ".a"}
 

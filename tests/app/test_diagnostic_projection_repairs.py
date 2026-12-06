@@ -175,12 +175,12 @@ async def test_output_and_capture_diagnostics_survive_all_chatbot_read_views():
             raw = await records.query(name, {})
             projected = await project_query(name, raw, records, str)
             views.append(model_receipt({"result": projected})["result"])
-        output_read = await chat._execute_call(
-            call("output", "read_app", "output"), {"topic": "output"}, chat._generation
-        )
-        overview = await chat._execute_call(
-            call("overview", "read_app", "overview"), {"topic": "overview"}, chat._generation
-        )
+        frame = call("output", "read_app", "output")
+        prepared = chat._prepare_call(frame, chat._arguments(frame))
+        output_read = await chat._execute_call(frame, prepared, chat._generation)
+        frame = call("overview", "read_app", "overview")
+        prepared = chat._prepare_call(frame, chat._arguments(frame))
+        overview = await chat._execute_call(frame, prepared, chat._generation)
         assert output_read["status"] == overview["status"] == "observed"
         assert "core" in overview["context"]["unchanged"]
         snapshot = await collect_agent_context(records, activity=AgentActivity())

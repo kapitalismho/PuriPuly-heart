@@ -426,6 +426,7 @@ def test_repair_uses_required_models_when_snapshot_has_no_unavailable_identity()
     ("integrities", "model_id"),
     (
         ({"granite": "missing"}, GRANITE_MODEL_ID),
+        ({"gigaam": "missing"}, GIGAAM_MODEL_ID),
         ({"gigaam": "invalid"}, GIGAAM_MODEL_ID),
     ),
 )

@@ -334,6 +334,14 @@ EXTERNAL_MODULE_LAYERS = {
     "keyring": ADAPTERS,
 }
 
+CORE_FORBIDDEN_IMPORT_ROOTS = (
+    f"{PACKAGE_NAME}.ui",
+    f"{PACKAGE_NAME}.composition",
+    f"{PACKAGE_NAME}.app.wiring",
+    "flet",
+)
+
+
 DEPENDENCY_TRANSITIONAL_DEBT = {
     (
         "puripuly_heart.core.discord.oauth_callback_page",
@@ -598,7 +606,7 @@ def _dependency_violations() -> frozenset[ImportViolation]:
                 )
                 and any(
                     imported_module == root or imported_module.startswith(f"{root}.")
-                    for root in (f"{PACKAGE_NAME}.ui", f"{PACKAGE_NAME}.composition")
+                    for root in CORE_FORBIDDEN_IMPORT_ROOTS
                 )
                 and (importer_module, imported_module) not in DEPENDENCY_TRANSITIONAL_DEBT
             ):
@@ -1122,6 +1130,7 @@ def dependency_source_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> P
         "core/seed.py",
         "domain/events.py",
         "app/ports/output.py",
+        "app/wiring/wiring_runtime_pipeline.py",
         "ui/i18n.py",
         "ui/i18n_extra.py",
         "ui/i18n/child.py",
@@ -1228,6 +1237,16 @@ def test_whole_core_accepts_contracts_ports_and_non_import_strings(
             "composition.application_runtime",
         ),
         ("core/__init__.py", "from .. import ui as presentation\n", "ui"),
+        (
+            "core/unclassified/consumer.py",
+            "from ...app import wiring\n",
+            "app.wiring",
+        ),
+        (
+            "core/unclassified/consumer.py",
+            "from puripuly_heart.app.wiring import wiring_runtime_pipeline\n",
+            "app.wiring.wiring_runtime_pipeline",
+        ),
     ),
 )
 def test_whole_core_rejects_unclassified_ui_and_composition_imports(
@@ -1249,6 +1268,18 @@ def test_whole_core_rejects_unclassified_ui_and_composition_imports(
     assert violation.importer == f"src/{PACKAGE_NAME}/{relative_path}"
     assert violation.imported == f"{PACKAGE_NAME}.{target}"
     assert "ports" in violation.reason
+
+
+@pytest.mark.parametrize("target", ("flet", "flet.controls"))
+def test_whole_core_rejects_toolkit_imports_without_a_layer(
+    dependency_source_tree: Path, target: str
+) -> None:
+    path = dependency_source_tree / "core" / "unclassified.py"
+    path.write_text(f"import {target} as toolkit\n", encoding="utf-8")
+
+    assert {(item.rule_id, item.imported) for item in _dependency_violations()} == {
+        ("whole-core-avoids-ui-and-composition", target)
+    }
 
 
 @pytest.mark.parametrize(

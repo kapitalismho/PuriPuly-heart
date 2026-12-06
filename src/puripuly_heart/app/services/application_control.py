@@ -27,6 +27,7 @@ from puripuly_heart.app.ports.settings_view import (
     CustomSttEndpointEdit,
     CustomSttExtraEdit,
     CustomSttModelEdit,
+    CustomSttRealtimeProfileEdit,
     CustomVocabularySettingsIntent,
     DesktopAudioOutputSettingsIntent,
     DesktopOverlayBackgroundAlphaIntent,
@@ -83,6 +84,7 @@ from puripuly_heart.app.services.translation_probe import (
     translation_probe_direction,
 )
 from puripuly_heart.config.provider_values import (
+    CUSTOM_STT_REALTIME_PROFILES,
     QwenRegion,
     STTProviderName,
     normalize_stt_provider,
@@ -191,6 +193,18 @@ QUERIES = {
     "diagnostics.history",
     "diagnostics.health",
 }
+_EVENT_TOPICS = (
+    "operation",
+    "settings",
+    "auth",
+    "capture",
+    "transcript",
+    "translation",
+    "session_state_changed",
+    "error",
+    "logs",
+    "gap",
+)
 MODEL_BACKENDS = ("cpu", "gpu")
 COMMAND_ARGUMENTS = {
     "app.stop": {},
@@ -302,6 +316,7 @@ PROVIDER_EDITS = {
     "stt.custom.endpoint": CustomSttEndpointEdit,
     "stt.custom.model": CustomSttModelEdit,
     "stt.custom.extra_json": CustomSttExtraEdit,
+    "stt.custom.realtime_profile": CustomSttRealtimeProfileEdit,
     "stt.elevenlabs_scribe.enable_speaker_diarization": ScribeSpeakerDiarizationEdit,
     "stt.soniox.enable_speaker_diarization": SonioxSpeakerDiarizationEdit,
     "prompts.system_prompt_override": SystemPromptEdit,
@@ -478,7 +493,9 @@ def _accounts_status(application: object, retain: Callable[..., dict]) -> dict:
                 signed_in=snapshot.signed_in if type(snapshot.signed_in) is bool else None,
                 in_progress=snapshot.in_progress if type(snapshot.in_progress) is bool else None,
                 sign_in_required=(
-                    required() if callable(required) and type(snapshot.signed_in) is bool else None
+                    required(snapshot=snapshot)
+                    if callable(required) and type(snapshot.signed_in) is bool
+                    else None
                 ),
             )
             if isinstance(getattr(snapshot, "diagnostics", None), ErrorDiagnostics):
@@ -760,9 +777,15 @@ class ApplicationControlOwner:
     _runtime_toggle_changed: asyncio.Event = field(default_factory=asyncio.Event)
     _preempting_runtime_stops: set[asyncio.Task] = field(default_factory=set)
 
-    def lock_owned_by_current_task(self) -> bool:
+    def _lock_owned_by_current_task(self) -> bool:
         task = asyncio.current_task()
         return self._lock_owner is task or task in self._preempting_runtime_stops
+
+    async def run_ordered_ui_mutation[T](self, apply: Callable[[], Awaitable[T]]) -> T:
+        if self._lock_owned_by_current_task():
+            return await apply()
+        async with self._resource_lock, self._lock:
+            return await apply()
 
     def admit_runtime_toggle(self, resource: str, enabled: bool) -> _RuntimeToggleIntent:
         self._runtime_toggle_sequence += 1
@@ -785,7 +808,7 @@ class ApplicationControlOwner:
 
     @asynccontextmanager
     async def runtime_toggle_lock(self, intent: _RuntimeToggleIntent):
-        if self.lock_owned_by_current_task():
+        if self._lock_owned_by_current_task():
             yield
             return
         task = asyncio.current_task()
@@ -960,15 +983,13 @@ class ApplicationControlOwner:
 
         async with self._resource_lock:
             async with self._lock:
-                current = self.application.compatibility_settings()
-                if current is None:
+                previous = self.application.compatibility_settings()
+                if previous is None:
                     raise RuntimeError("settings not loaded")
                 if not is_current():
-                    return False, current, current
-                previous = copy.deepcopy(current)
-                updated = mutator(copy.deepcopy(current))
+                    return False, previous, previous
+                updated = mutator(copy.deepcopy(previous))
                 result = await self.application._settings.apply_settings(updated)
-                self._current_revision()
                 return result, previous, updated
 
     def capabilities(self) -> dict:
@@ -1006,18 +1027,7 @@ class ApplicationControlOwner:
             },
             "settings_fields": sorted(SETTINGS_FIELDS),
             "secret_keys": list(_secret_keys(self.application)),
-            "topics": [
-                "operation",
-                "settings",
-                "auth",
-                "capture",
-                "transcript",
-                "translation",
-                "session_state_changed",
-                "error",
-                "logs",
-                "gap",
-            ],
+            "topics": list(_EVENT_TOPICS),
         }
 
     def _snapshot_json(self, value: object) -> object:
@@ -1106,6 +1116,7 @@ class ApplicationControlOwner:
 
         settings = getattr(canonical, "intent", None)
         language_codes = [code for code, _name in get_all_language_options()]
+        primary_source = getattr(getattr(settings, "languages", None), "source_language", "")
         audio = await asyncio.to_thread(enumerate_audio_devices, canonical)
         host_api_values = ["", *audio["host_apis"]]
         if WINDOWS_WASAPI_HOST_API in audio["host_apis"]:
@@ -1218,6 +1229,10 @@ class ApplicationControlOwner:
             "locale": list(self.locale_choices),
             "languages": {
                 "codes": language_codes,
+                "secondary_source_codes": [
+                    code for code in language_codes if code != primary_source
+                ],
+                "secondary_source_unset": "",
                 "secondary_target_unset": "",
                 "peer_source_modes": ["manual", "auto"],
             },
@@ -1225,6 +1240,7 @@ class ApplicationControlOwner:
             "stt.provider": [item.value for item in STTProviderName],
             "peer_stt.provider": [item.value for item in STTProviderName],
             "stt.cloud_free_tier_providers": [item.value for item in CLOUD_FREE_TIER_STT_PROVIDERS],
+            "stt.custom.realtime_profile": list(CUSTOM_STT_REALTIME_PROFILES),
             "translation.model": [item.value for item in TranslationModel],
             "translation.connection": {
                 model.value: [
@@ -1306,6 +1322,11 @@ class ApplicationControlOwner:
                     "required": [],
                     "properties": {
                         "source": {"type": "string", "choices": "/choices/languages/codes"},
+                        "secondary_source": {
+                            "type": "string",
+                            "choices": "/choices/languages/codes",
+                            "empty_allowed": True,
+                        },
                         "target": {"type": "string", "choices": "/choices/languages/codes"},
                         "secondary_target": {
                             "type": "string",
@@ -3384,7 +3405,7 @@ class ApplicationControlOwner:
             materialize_language_selection,
             materialize_prompt_apply_intent,
             materialize_provider_apply_intent,
-            settings_view_surface_snapshots,
+            translation_selection_snapshot,
         )
 
         updated = canonical
@@ -3426,7 +3447,7 @@ class ApplicationControlOwner:
                 "translation.connection_history",
                 "translation.previous_llm_model",
             }:
-                selection = settings_view_surface_snapshots(updated)[0].translation
+                selection = translation_selection_snapshot(updated)
                 model = TranslationModel(value) if key == "translation.model" else selection.model
                 if key == "translation.connection":
                     connection = TranslationConnection(value)
@@ -3501,20 +3522,14 @@ class ApplicationControlOwner:
                     ),
                 )
             elif key == "languages":
-                if not isinstance(value, dict) or value.keys() - {
-                    "source",
-                    "target",
-                    "secondary_target",
-                    "peer_source",
-                    "peer_target",
-                    "peer_source_mode",
-                }:
-                    raise InvalidArgumentsError("languages requires known language choices")
                 languages = updated.intent.languages
                 updated = materialize_language_selection(
                     updated,
                     LanguageSelectionChange(
                         source_code=value.get("source", languages.source_language),
+                        secondary_source_code=value.get(
+                            "secondary_source", languages.secondary_source_language
+                        ),
                         target_code=value.get("target", languages.target_language),
                         secondary_target_code=value.get(
                             "secondary_target", languages.secondary_target_language
@@ -3621,8 +3636,9 @@ class ApplicationControlOwner:
     ) -> AsyncIterator[dict]:
         if channel not in (None, "self", "peer"):
             raise InvalidArgumentsError("unsupported channel")
-        if set(topics) - set(self.capabilities()["topics"]):
-            raise InvalidArgumentsError("unsupported event topic")
+        for topic in topics:
+            if topic not in _EVENT_TOPICS:
+                raise InvalidArgumentsError("unsupported event topic")
         return self.events.subscribe(
             topics=topics,
             channel=channel,
@@ -3831,7 +3847,7 @@ def _chatgpt_status(application: object, retain: Callable[..., dict]) -> dict:
     return {
         "signed_in": snapshot.signed_in,
         "in_progress": snapshot.in_progress,
-        "sign_in_required": required() if callable(required) else None,
+        "sign_in_required": required(snapshot=snapshot) if callable(required) else None,
         "diagnostics": evidence,
         "diagnostic_id": evidence["diagnostic_id"] if evidence is not None else None,
     }
@@ -3946,6 +3962,8 @@ def _validate_settings_field(
     elif name == "stt.cloud_free_tier_providers":
         allowed = {item.value for item in CLOUD_FREE_TIER_STT_PROVIDERS}
         valid = bool(value) and len(value) == len(set(value)) and set(value) <= allowed
+    elif name == "stt.custom.realtime_profile":
+        valid = value in CUSTOM_STT_REALTIME_PROFILES
     elif name == "translation.model":
         valid = value in {item.value for item in TranslationModel}
     elif name == "translation.connection":
@@ -3983,6 +4001,7 @@ def _validate_settings_field(
     elif name == "languages":
         language_fields = {
             "source",
+            "secondary_source",
             "target",
             "secondary_target",
             "peer_source",
@@ -3992,11 +4011,19 @@ def _validate_settings_field(
         valid = bool(value) and not value.keys() - language_fields
         if valid:
             for field, code in value.items():
+                if type(code) is not str:
+                    valid = False
+                    break
                 if field == "peer_source_mode":
                     if code not in {"manual", "auto"}:
                         valid = False
                         break
-                elif field in {"secondary_target", "peer_source", "peer_target"}:
+                elif field in {
+                    "secondary_source",
+                    "secondary_target",
+                    "peer_source",
+                    "peer_target",
+                }:
                     if code != "" and code not in language_codes:
                         valid = False
                         break

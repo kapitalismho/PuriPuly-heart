@@ -30,3 +30,4 @@ class LanguageSelectionChange:
     recent_source_codes: tuple[str, ...]
     recent_target_codes: tuple[str, ...]
     secondary_target_code: str = ""
+    secondary_source_code: str = ""

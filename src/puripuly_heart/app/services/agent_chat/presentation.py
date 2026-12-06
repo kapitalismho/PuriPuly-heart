@@ -4,7 +4,9 @@ import re
 
 from puripuly_heart.app.ports.agent_chat import AgentPresentation
 
-_CLOSERS = "\"'”’»)]}*_"
+_TERMINATORS = ".!?。！？"
+_BOUNDARY_RUN = _TERMINATORS + "\"'”’»)]}*_"
+_BOUNDARY_CHAR = re.compile(f"[{re.escape(_BOUNDARY_RUN)}]")
 _ABBREVIATIONS = frozenset({"mr", "mrs", "ms", "dr", "prof", "e.g", "i.e", "etc", "vs"})
 
 
@@ -26,11 +28,11 @@ def completed_sentences(text: str, *, final: bool = False) -> tuple[str, ...]:
                 code = 0
             index = end
             continue
-        if code or char not in ".!?。！？":
+        if code or char not in _TERMINATORS:
             index += 1
             continue
         end = index + 1
-        while end < len(text) and text[end] in ".!?。！？" + _CLOSERS:
+        while end < len(text) and text[end] in _BOUNDARY_RUN:
             end += 1
         following = text[end : end + 1]
         if following and not following.isspace() and ord(following) < 0x3000:
@@ -70,7 +72,10 @@ class AgentPresentationBuffer:
         self.snapshot = AgentPresentation(generation, response_index, ())
 
     def append(self, text: str) -> bool:
+        start = len(self._text) if type(self._text) is type(text) is str else 0
         self._text += text
+        if start and not _BOUNDARY_CHAR.search(self._text, start - 1):
+            return False
         sentences = completed_sentences(self._text)
         if sentences == self.snapshot.sentences:
             return False

@@ -35,6 +35,10 @@ class FakeApplication:
         self.calls.append(("languages", tuple(kwargs.values())))
         return None
 
+    async def set_secondary_source_language(self, language: str) -> object:
+        self.calls.append(("secondary_source_language", language))
+        return None
+
     async def set_secondary_target_language(self, language: str) -> object:
         self.calls.append(("secondary_language", language))
         return None
@@ -119,6 +123,7 @@ async def test_router_routes_the_complete_public_control_matrix() -> None:
         ("PuriPuly_MuteSync", True),
         ("PuriPuly_ChatboxSource", True),
         ("PuriPuly_SelfSrcLang", 16),
+        ("PuriPuly_SelfSrcLang2", 7),
         ("PuriPuly_SelfDstLang", 7),
         ("PuriPuly_SelfDstLang2", 16),
         ("PuriPuly_PeerSrcLang", 7),
@@ -141,6 +146,7 @@ async def test_router_routes_the_complete_public_control_matrix() -> None:
         "mute_sync",
         "chatbox_source",
         "languages",
+        "secondary_source_language",
         "languages",
         "secondary_language",
         "languages",
@@ -149,8 +155,9 @@ async def test_router_routes_the_complete_public_control_matrix() -> None:
         "peer_asr",
         "model",
     ]
-    assert application.calls[-8:] == [
+    assert application.calls[-9:] == [
         ("languages", ("ja", "en", "en", "ko")),
+        ("secondary_source_language", "en"),
         ("languages", ("ja", "en", "en", "ko")),
         ("secondary_language", "ja"),
         ("languages", ("ja", "en", "en", "ko")),

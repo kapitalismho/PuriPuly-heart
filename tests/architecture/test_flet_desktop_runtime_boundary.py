@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import ast
+import asyncio
+import hashlib
+import json
 import sys
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
@@ -123,3 +127,102 @@ async def test_opening_the_hidden_view_on_an_unsupported_runtime_fails_fast(
 
     with pytest.raises(UnsupportedFletDesktopRuntimeError):
         await open_hidden_view("http://127.0.0.1:0", None, True)
+
+
+@pytest.fixture
+def development_client(tmp_path, monkeypatch):
+    monkeypatch.delenv("FLET_VIEW_PATH", raising=False)
+    root = tmp_path / "source"
+    client = root / "build" / "flet-dev" / "windows"
+    (client / "data").mkdir(parents=True)
+    exe = b"development launcher"
+    app = b"compiled application with extension"
+    (client / "flet.exe").write_bytes(exe)
+    (client / "data" / "app.so").write_bytes(app)
+    wheel_hash = hashlib.sha256(b"locked extension wheel").hexdigest()
+    flet_version = version("flet")
+    scroll_version = version("puri-scroll")
+    (root / "uv.lock").write_text(
+        f'[[package]]\nname = "flet"\nversion = "{flet_version}"\n'
+        f'[[package]]\nname = "puri-scroll"\nversion = "{scroll_version}"\n'
+        f'wheels = [{{hash = "sha256:{wheel_hash}"}}]\n',
+        encoding="utf-8",
+    )
+    (client / "puripuly-flet-client.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "flet": flet_version,
+                "puri_scroll": scroll_version,
+                "wheel_sha256": wheel_hash,
+                "exe_sha256": hashlib.sha256(exe).hexdigest(),
+                "app_sha256": hashlib.sha256(app).hexdigest(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    return root, client
+
+
+@pytest.mark.parametrize("explicit", [False, True], ids=["default", "explicit"])
+async def test_source_launch_uses_matching_client_instead_of_workspace_stock(
+    tmp_path, monkeypatch, development_client, explicit
+):
+    from puripuly_heart.ui.flet_desktop_runtime import open_hidden_view
+
+    root, client = development_client
+    if explicit:
+        client = client.rename(tmp_path / "explicit")
+        monkeypatch.setenv("FLET_VIEW_PATH", str(client))
+    unrelated = tmp_path / "unrelated"
+    stock = unrelated / "build" / "windows"
+    stock.mkdir(parents=True)
+    (stock / "flet.exe").write_bytes(b"stock launcher")
+    monkeypatch.chdir(unrelated)
+    endpoint = "tcp://localhost:12345"
+    assets = str(root / "assets")
+    process = object()
+
+    async def spawn(executable, url, pid_file, assets_dir, *, env, **kwargs):
+        assert Path(executable) == client / "flet.exe"
+        assert url == endpoint
+        assert assets_dir == assets
+        assert env["FLET_HIDE_WINDOW_ON_START"] == "true"
+        assert not Path(pid_file).exists()
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    result, pid_file = await open_hidden_view(endpoint, assets, True, dev_source_root=root)
+    assert result is process
+    assert pid_file
+
+
+@pytest.mark.parametrize("mismatch", ["stock_override", "locked_wheel", "exe", "dart"])
+async def test_source_launch_rejects_missing_or_stale_client_before_spawn(
+    mismatch, tmp_path, monkeypatch, development_client
+):
+    from puripuly_heart.ui.flet_desktop_runtime import (
+        UnsupportedFletDesktopRuntimeError,
+        open_hidden_view,
+    )
+
+    root, client = development_client
+    if mismatch == "stock_override":
+        stock = tmp_path / "stock"
+        stock.mkdir()
+        (stock / "flet.exe").write_bytes(b"stock launcher")
+        monkeypatch.setenv("FLET_VIEW_PATH", str(stock))
+    elif mismatch == "locked_wheel":
+        lock = root / "uv.lock"
+        current = lock.read_text(encoding="utf-8")
+        lock.write_text(current.split("sha256:")[0] + f'sha256:{"0" * 64}"}}]\n', encoding="utf-8")
+    else:
+        target = client / ("flet.exe" if mismatch == "exe" else "data/app.so")
+        target.write_bytes(b"incompatible replacement")
+
+    async def spawn(*args, **kwargs):
+        pytest.fail("an incompatible viewer must not be started")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    with pytest.raises(UnsupportedFletDesktopRuntimeError, match="build-flet-dev-client.ps1"):
+        await open_hidden_view("tcp://localhost:12345", None, True, dev_source_root=root)

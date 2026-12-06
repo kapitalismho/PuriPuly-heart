@@ -23,6 +23,7 @@ def _with_custom_stt(
     endpoint: str = "",
     model: str = "",
     extra: dict[str, object] | None = None,
+    realtime_profile: str = "legacy",
 ) -> AppSettingsVNext:
     current = AppSettingsVNext()
     return replace(
@@ -38,6 +39,7 @@ def _with_custom_stt(
                     endpoint=endpoint,
                     model=model,
                     extra={} if extra is None else extra,
+                    realtime_profile=realtime_profile,
                 ),
             ),
             peer_stt=replace(current.intent.peer_stt, provider=peer_provider),
@@ -75,6 +77,35 @@ def test_custom_offline_and_realtime_providers_persist() -> None:
     assert loaded.intent.peer_stt.provider == STTProviderName.CUSTOM_REALTIME.value
     assert loaded.intent.stt.custom.endpoint == "http://127.0.0.1:8000/v1"
     assert loaded.intent.stt.custom.model == "whisper-1"
+
+
+def test_saved_custom_profiles_preserve_existing_endpoint_and_drive_both_realtime_routes() -> None:
+    settings = _with_custom_stt(
+        provider="custom_realtime",
+        peer_provider="custom_realtime",
+        endpoint="http://127.0.0.1:8000/v1",
+        model="synthetic-model",
+        extra={"model": "legacy-url-model"},
+        realtime_profile="official",
+    )
+    saved = serialization.to_persisted_dict(settings)
+    official = serialization.from_dict(saved)
+    saved["intent"]["stt"]["custom"].pop("realtime_profile")
+    legacy = serialization.from_dict(saved)
+    assert official == settings
+    assert legacy.intent.stt.custom == replace(
+        official.intent.stt.custom, realtime_profile="legacy"
+    )
+    for signature in (
+        build_self_stt_provider_signature_from_vnext,
+        build_peer_stt_provider_signature_from_vnext,
+    ):
+        assert signature(legacy) != signature(official)
+        offline_legacy = _with_custom_stt(provider="custom_offline", peer_provider="custom_offline")
+        offline_official = _with_custom_stt(
+            provider="custom_offline", peer_provider="custom_offline", realtime_profile="official"
+        )
+        assert signature(offline_legacy) == signature(offline_official)
 
 
 def test_custom_stt_extra_round_trips() -> None:

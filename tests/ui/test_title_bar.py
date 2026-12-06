@@ -7,7 +7,12 @@ import pytest
 ft = pytest.importorskip("flet")
 
 from puripuly_heart.ui.components.title_bar import TitleBar
-from puripuly_heart.ui.theme import COLOR_ERROR, COLOR_NEUTRAL_DARK, COLOR_ON_ACCENT
+from puripuly_heart.ui.theme import (
+    COLOR_ERROR,
+    COLOR_NEUTRAL_DARK,
+    COLOR_ON_ACCENT,
+    COLOR_SECONDARY,
+)
 from tests.ui.test_motion import LoopPage, Mount
 
 
@@ -76,28 +81,47 @@ def test_theme_button_press_and_rapid_glyph_swap_never_rotate(
         bar = TitleBar(page, on_close=lambda: None, on_toggle_theme=toggle)
         button = bar.content.controls[1].controls[0]
         icon = button.icon
+        highlight, resting = icon.controls
         assert button.tooltip is None
         assert button.style.bgcolor == ft.Colors.TRANSPARENT
         assert button.style.overlay_color == ft.Colors.TRANSPARENT
+        assert resting.color == COLOR_SECONDARY
+        assert highlight.color == COLOR_NEUTRAL_DARK
+        assert resting.opacity == 1.0
+        assert highlight.opacity == 0.0
+        assert resting.animate_opacity == ft.Animation(150, ft.AnimationCurve.EASE_OUT)
+        assert highlight.animate_opacity == ft.Animation(150, ft.AnimationCurve.EASE_OUT)
         Mount(monkeypatch, button, page)
         Mount(monkeypatch, icon, page)
         assert icon.opacity == 1.0
 
+        button.on_hover(SimpleNamespace(control=button, data=True))
+        assert highlight.opacity == 1.0
+        assert resting.opacity == 0.0
+
         button.on_click(None)
         assert button.scale == 0.92
-        assert icon.icon == ft.Icons.LIGHT_MODE_OUTLINED
-        assert icon.offset.y * icon.size == pytest.approx(4.5)
+        assert resting.icon == ft.Icons.LIGHT_MODE_OUTLINED
+        assert highlight.icon == ft.Icons.LIGHT_MODE_OUTLINED
+        assert highlight.opacity == 1.0
+        assert resting.opacity == 0.0
+        assert icon.offset.y * icon.height == pytest.approx(4.5)
         assert icon.opacity == 0.0
         assert icon.rotate is None
 
         button.on_click(None)
         assert button.icon is icon
-        assert icon.icon == ft.Icons.DARK_MODE_OUTLINED
+        assert resting.icon == ft.Icons.DARK_MODE_OUTLINED
+        assert highlight.icon == ft.Icons.DARK_MODE_OUTLINED
         assert icon.rotate is None
         page.drain(0.12)
         assert button.scale == 1.0
         assert icon.offset == ft.Offset(0, 0)
         assert icon.opacity == 1.0
         assert icon.animate_opacity == ft.Animation(190, ft.AnimationCurve.EASE_OUT_CUBIC)
+
+        button.on_hover(SimpleNamespace(control=button, data=False))
+        assert highlight.opacity == 0.0
+        assert resting.opacity == 1.0
     finally:
         page.loop.close()

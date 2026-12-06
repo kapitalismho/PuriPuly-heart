@@ -16,7 +16,9 @@ from puripuly_heart.app.ports.agent_chat import (
 from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
 from puripuly_heart.ui.i18n import available_locales, t_for_locale
 from tests.app.test_agent_chat import Records, Responses, Tokens, answer, context_of, tool
+from tests.app.test_agent_chat_control_execution import ExecutionControl
 from tests.app.test_agent_chat_routing import decision
+from tests.app.test_agent_chat_tools import catalog as catalog
 
 
 class RoutedResponses(Responses):
@@ -29,6 +31,12 @@ class RoutedResponses(Responses):
         if isinstance(self.routing, Exception):
             raise self.routing
         return self.routing
+
+
+class RetainingResponses(RoutedResponses):
+    async def respond(self, **request):
+        self.requests.append(request)
+        yield {"type": "completed", "response": answer()}
 
 
 def owner_for(transport, records=None, **kwargs):
@@ -171,6 +179,68 @@ async def test_effective_effort_history_survives_social_and_tool_continuations()
             "Inspect output.",
             "Inspect settings.",
         ]
+    finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["work", "unclear"])
+async def test_retained_responder_inputs_cannot_change_later_conversation(route):
+    transport = RetainingResponses(decision("work", "medium"))
+    owner = owner_for(transport)
+    await owner.start()
+    try:
+        await owner.send("Check caption output.")
+        transport.routing = decision("social")
+        await owner.send("Thanks!")
+        social = transport.requests[-1]["input"]
+        social[0]["content"] = "Not the original question."
+        social.clear()
+
+        transport.routing = decision(route)
+        await owner.send("Check the settings.")
+        work = transport.requests[-1]["input"]
+        old_reply = next(item for item in work if item.get("type") == "message")
+        old_reply["content"][0]["text"] = "Not the original answer."
+        work[0]["reasoning"]["effort"] = "low"
+        work.clear()
+
+        assert (await owner.send("Double-check.")).status == "completed"
+        current = transport.requests[-1]["input"]
+        assert current[0]["reasoning"]["effort"] == "medium"
+        first_question = {"role": "user", "content": "Check caption output."}
+        assert first_question in current
+        first_reply = next(item for item in current if item.get("type") == "message")
+        assert first_reply == answer()["output"][0]
+        transport.routing = decision("social")
+        await owner.send("Thanks again.")
+        assert transport.requests[-1]["input"][0] == first_question
+    finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
+async def test_social_request_detaches_shared_text_without_breaking_its_alias():
+    class AnnotatedText(str):
+        pass
+
+    transport = RetainingResponses(decision("social"))
+    owner = owner_for(transport)
+    question = AnnotatedText("Thanks!")
+    question.notes = []
+    await owner.start()
+    try:
+        await owner.send(question)
+        await owner.send(question)
+        first, second = (request["input"] for request in transport.requests)
+        old_text = first[0]["content"]
+        text = second[0]["content"]
+        assert text is second[-1]["content"]
+        text.notes.append("local to the request")
+        owner.new_conversation()
+        assert not old_text.notes and not question.notes
+        assert not owner.snapshot.messages[0].text.notes
+        assert second[-1]["content"].notes == ["local to the request"]
     finally:
         await owner.close()
 
@@ -347,7 +417,7 @@ async def test_brief_routes_never_execute_unexpected_tool_calls(route, name, arg
         "[]",
     ],
 )
-async def test_probe_tool_requires_exact_scope_before_owner_dispatch(monkeypatch, arguments):
+async def test_probe_tool_requires_exact_scope_before_owner_dispatch(catalog, arguments):
     transport = RoutedResponses(
         decision("work", "high"),
         {
@@ -356,16 +426,8 @@ async def test_probe_tool_requires_exact_scope_before_owner_dispatch(monkeypatch
         },
         answer("Observed the tool result."),
     )
-    owner = owner_for(transport)
-    dispatched = []
-    receipt = {"status": "applied", "receipt": {"terminal": True, "status": "applied"}}
-
-    async def execute(name, values, *, require_current, request_id=None):
-        require_current()
-        dispatched.append((name, values))
-        return receipt
-
-    monkeypatch.setattr(owner._tools, "execute", execute)
+    control = ExecutionControl(catalog)
+    owner = owner_for(transport, control)
     await owner.start()
     try:
         result = await owner.send("Check translation using the available app tool.")
@@ -380,10 +442,14 @@ async def test_probe_tool_requires_exact_scope_before_owner_dispatch(monkeypatch
             )
         )
         if arguments == '{"target":"translation.peer"}':
-            assert dispatched == [("probe_app", {"target": "translation.peer"})]
-            assert output == receipt
+            assert control.submissions == [
+                {"command": "translation.probe", "arguments": {"channel": "peer"}, "revision": None}
+            ]
+            assert output["receipt"]["request_id"] == "call_1"
+            assert output["receipt"]["terminal"] is True and output["status"] == "applied"
         else:
-            assert not dispatched
+            assert not control.submissions
+            assert output == result.tool_results[0].result
             assert output["status"] == "rejected" and output["code"] == "invalid_tool_call"
     finally:
         await owner.close()

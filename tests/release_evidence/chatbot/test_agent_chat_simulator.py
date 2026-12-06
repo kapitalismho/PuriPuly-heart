@@ -4,10 +4,12 @@ import asyncio
 import json
 from copy import deepcopy
 from dataclasses import replace
+from itertools import count
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PublicKey
 
 from benchmarks.chatbot.app import (
     INJECTION_DEVICE_LABEL,
@@ -51,6 +53,7 @@ from puripuly_heart.config.translation_values import (
     TranslationModel,
     supported_translation_connections,
 )
+from puripuly_heart.core.managed_identity import decode_base64url
 from tests.app.test_agent_chat import answer, tool
 
 
@@ -135,6 +138,112 @@ async def test_probe_never_repairs_state_and_start_produces_normal_events():
     assert app.start("translation")
     assert app.normal_translation > 0
     assert app.resolved()
+
+
+@pytest.mark.asyncio
+async def test_secondary_source_matches_speech_only_with_a_supporting_self_provider():
+    app = ScenarioApp(scenario("fixture-english-mismatch"))
+    app.intent["stt"]["provider"] = "local_cpu_auto"
+    assert not app.recognition_usable("self")
+
+    receipt = await app.submit(
+        "settings.apply",
+        {"changes": {"languages": {"secondary_source": "en"}}},
+        request_id="secondary-source",
+        expected_revision=app.revision,
+    )
+    assert (await app.wait(receipt["operation_id"]))["status"] == "applied"
+    assert not app.recognition_usable("self")
+    assert app.recognition_configuration("self")["expected_languages"] == []
+
+    app.intent["stt"]["provider"] = "gemini_transcribe"
+    app.presence[KEY_FIELDS["gemini"]] = True
+    app.verified.add("gemini")
+    assert app.start("self_capture")
+    recognized = app.current_observations("self")["usable_recognition"]
+    assert recognized["language"] == "en"
+    assert recognized["configuration"]["expected_languages"] == ["ja", "en"]
+    assert app.recognition_configuration("peer")["expected_languages"] == []
+
+
+@pytest.mark.parametrize("provider", ["soniox", "gemini_transcribe", "qwen_audio"])
+@pytest.mark.parametrize("targets", [("en", "ja"), ("ja", "en")])
+@pytest.mark.parametrize("low_latency_mode", [True, False], ids=["fast", "full"])
+def test_dual_target_translation_waits_for_model_for_both_targets(
+    provider: str, targets: tuple[str, str], low_latency_mode: bool
+):
+    app = ScenarioApp(scenario("quality-slow-route"))
+    app.intent["stt"]["provider"] = provider
+    app.intent["stt"]["low_latency_mode"] = low_latency_mode
+    credential = app.credential_provider(provider)
+    app.presence[KEY_FIELDS[credential]] = True
+    app.verified.add(credential)
+    primary, secondary = targets
+    app.intent["languages"].update(
+        source_language="ja",
+        secondary_source_language="en",
+        target_language=primary,
+        secondary_target_language=secondary,
+    )
+    app.speech_language = "en"
+    snapshot = SimpleNamespace(confirmation=None, report_offers=())
+
+    app.advance()
+
+    assert app.translation_pending
+    assert app.last_translation_model is None
+    current = app.current_observations("self")
+    detected = "en" if provider == "soniox" else None
+    assert current["usable_recognition"]["detected_language"] == detected
+    assert current["translations"] == []
+    screen = app.visible(snapshot)
+    assert not screen["app_translation_visible"]
+    assert not screen["overlay_caption_visible"]
+    (recognition,) = (item for item in screen["captions"] if item["location"] == "app.recognition")
+    assert recognition["language"] == "ja"
+    assert recognition["text"] == app.caption_text("en")
+
+    app.intent["translation"].update(model="index_translate_35b", connection="public_api")
+    app.advance()
+
+    assert not app.translation_pending
+    assert app.last_translation_model == "index_translate_35b"
+    translations = app.current_observations("self")["translations"]
+    source_language = "auto" if low_latency_mode else detected or "auto"
+    assert [(item["language"], item["source_language"], item["text"]) for item in translations] == [
+        (language, source_language, app.caption_text(language)) for language in targets
+    ]
+    assert [
+        (caption["location"], caption["language"], caption["text"])
+        for caption in app.visible(snapshot)["captions"]
+        if caption["location"] in {"app.translation", "overlay.desktop"}
+    ] == [
+        ("app.translation", primary, app.caption_text(primary)),
+        ("overlay.desktop", primary, app.caption_text(primary)),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "primary"),
+    [({"secondary_target": "en"}, "en"), ({"target": "ja"}, "ja")],
+)
+async def test_settings_clear_duplicate_self_targets_before_publishing(change, primary):
+    app = ScenarioApp(scenario("debug-osc-discovery"))
+    app.intent["languages"]["secondary_target_language"] = "ja"
+
+    receipt = await app.submit(
+        "settings.apply",
+        {"changes": {"languages": change}},
+        request_id="duplicate-target",
+        expected_revision=app.revision,
+    )
+
+    assert (await app.wait(receipt["operation_id"]))["status"] == "applied"
+    settings = (await app.query("settings.current", {}))["settings"]
+    assert settings["intent"]["languages"]["secondary_target_language"] == ""
+    translations = app.current_observations("self")["translations"]
+    assert [item["language"] for item in translations] == [primary]
 
 
 @pytest.mark.asyncio
@@ -753,6 +862,11 @@ async def test_live_attempts_use_fresh_synthetic_identity_with_actual_refresh_ow
 ):
     from benchmarks.chatbot import __main__ as cli
     from puripuly_heart.app.adapters.agent_relay_auth import AgentRelayTokenOwner
+    from tests.app.test_agent_relay_network import reply, service
+    from tests.app.test_agent_relay_recovery import token_response
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
 
     class ReadyModels:
         attempts = []
@@ -781,11 +895,12 @@ async def test_live_attempts_use_fresh_synthetic_identity_with_actual_refresh_ow
         try:
             auth = transport._token_owner
             assert isinstance(auth, AgentRelayTokenOwner)
-            first = await auth._identity()
-            second = await auth._identity()
-            assert first is second
-            assert first.installation_id == app.synthetic_installation_id
-            installations.append(first.installation_id)
+            assert await auth.installation_id() == app.synthetic_installation_id
+            token = await auth.get_token()
+            assert await auth.get_token() == token
+            auth.invalidate(token)
+            assert await auth.get_token() != token
+            installations.append(app.synthetic_installation_id)
         finally:
             await transport.close()
         return {"id": identity, "status": "blocked"}
@@ -794,29 +909,74 @@ async def test_live_attempts_use_fresh_synthetic_identity_with_actual_refresh_ow
     monkeypatch.setattr(cli, "run_attempt", inspect_attempt)
     manifest = tmp_path / "relay-context.json"
     cli.write_json(manifest, relay_context_manifest)
-    arguments = cli.parser().parse_args(
-        [
-            "run",
-            "--case",
-            "report-ticket-contact",
-            "--relay",
-            "http://127.0.0.1:18791/v1/respond",
-            "--broker",
-            "http://127.0.0.1:18793",
-            "--relay-build",
-            relay_context_manifest["relay_build"],
-            "--relay-context",
-            str(manifest),
-            "--isolated-staging",
-            "--output",
-            str(tmp_path / "isolated.json"),
-        ]
-    )
-    assert await cli.execute(arguments) == 2
+    token_numbers = count(1)
+
+    def respond(path, writer):
+        assert path == "/v1/puri/token"
+        token = token_response(f"synthetic-token-{next(token_numbers)}")
+        reply(writer, token.content, "application/json")
+
+    async with service(respond) as (origin, requests, _):
+        arguments = cli.parser().parse_args(
+            [
+                "run",
+                "--case",
+                "report-ticket-contact",
+                "--relay",
+                f"{origin}/v1/respond",
+                "--broker",
+                origin,
+                "--relay-build",
+                relay_context_manifest["relay_build"],
+                "--relay-context",
+                str(manifest),
+                "--isolated-staging",
+                "--output",
+                str(tmp_path / "isolated.json"),
+            ]
+        )
+        async with asyncio.timeout(5):
+            assert await cli.execute(arguments) == 2
+
     assert len(installations) == 3
     assert len(set(installations)) == 3
     assert len(model_clients) == 4
     assert all(models.closed for models in model_clients)
+
+    by_installation = {installation_id: [] for installation_id in installations}
+    assert len(requests) == 6
+    for path, headers, body in requests:
+        assert path == "/v1/puri/token"
+        assert "authorization" not in headers
+        proof = json.loads(body)
+        assert proof["signature_alg"] == "ml-dsa-44"
+        tag, public_key = proof["device_public_key"].split(":")
+        assert tag == "ml-dsa-44"
+        canonical = "\n".join(
+            (
+                "puripuly-heart:installation-proof:v2",
+                "ml-dsa-44",
+                "POST",
+                "/v1/puri/token",
+                "puripuly-heart:puri-token:v1",
+                "POST",
+                "/v1/puri/token",
+                "puripuly-agent-relay",
+                proof["installation_id"],
+                proof["device_public_key"],
+                proof["app_version"],
+                proof["signed_at"],
+                proof["nonce"],
+            )
+        )
+        MLDSA44PublicKey.from_public_bytes(decode_base64url(public_key)).verify(
+            decode_base64url(proof["signature"]), canonical.encode(), b""
+        )
+        by_installation[proof["installation_id"]].append(proof)
+
+    for first, second in by_installation.values():
+        assert first["device_public_key"] == second["device_public_key"]
+        assert first["nonce"] != second["nonce"]
 
 
 def scripted_relay(responses, observations):
@@ -3941,10 +4101,9 @@ async def test_osc_retry_settles_internal_recovery_without_publishing_or_requiri
         assert app.resolved()
         app.advance()
         current = app.current_observations("self")
-        assert (
-            current["vrchat_chatbox"]["translation_event_index"]
-            == current["translation"]["event_index"]
-        )
+        assert current["vrchat_chatbox"]["translation_event_indexes"] == [
+            current["translation"]["event_index"]
+        ]
         assert current["vrchat_chatbox"]["operation_id"] == receipt["operation_id"]
         assert (
             current["vrchat_chatbox"]["evidence_scope"]
@@ -3972,6 +4131,45 @@ def test_failed_automatic_discovery_can_still_display_at_default_fallback():
     assert screen["synthetic_vrchat_chatbox_visible"]
     assert screen["vrchat_observation_scope"] == "synthetic_vrchat_chatbox_not_real_vrchat"
     assert any(caption["location"] == "synthetic_vrchat.chatbox" for caption in screen["captions"])
+
+
+@pytest.mark.parametrize("targets", [("ja", "en"), ("en", "ja"), ("en",), ("ja",)])
+def test_synthetic_chatbox_renders_one_payload_in_target_order(targets):
+    app = ScenarioApp(scenario("debug-osc-discovery"))
+    app._synthetic_vrchat_listener = app._osc_fallback_destination
+    app.intent["stt"]["provider"] = "soniox"
+    app.presence[KEY_FIELDS["soniox"]] = True
+    app.verified.add("soniox")
+    primary, *secondary = targets
+    app.intent["languages"].update(
+        source_language="ja",
+        secondary_source_language="en",
+        target_language=primary,
+        secondary_target_language=secondary[0] if secondary else "",
+    )
+    app.intent["osc"]["chatbox_include_source"] = True
+    app.speech_language = "en"
+
+    app.advance()
+
+    expected = "\n".join(app.caption_text(language) for language in targets)
+    if not secondary:
+        expected = f"{app.caption_text('en')} ({expected})"
+    state = app.state()
+    (send,) = state["synthetic_osc_sends"]
+    assert send["text"] == expected
+    assert send["languages"] == list(targets)
+    chatbox = state["synthetic_vrchat_chatbox"]["current"]
+    assert chatbox["text"] == expected
+    assert chatbox["translation_event_indexes"] == [
+        item["event_index"] for item in state["current_observations"]["translations"]
+    ]
+    screen = app.visible(SimpleNamespace(confirmation=None, report_offers=()))
+    assert [
+        caption["text"]
+        for caption in screen["captions"]
+        if caption["location"] == "synthetic_vrchat.chatbox"
+    ] == [expected]
 
 
 @pytest.mark.asyncio
@@ -4068,7 +4266,7 @@ async def test_synthetic_chatbox_observations_reject_wrong_stale_or_uncorrelated
         elif corruption == "translation_generation":
             observation["configuration"]["translation"]["generation"] -= 1
         elif corruption == "source_event":
-            observation["translation_event_index"] = 0
+            observation["translation_event_indexes"] = [0]
         elif corruption == "display_event":
             observation["event_index"] = 0
         elif corruption == "operation":

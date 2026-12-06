@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 _COALESCED_CONTROLS = frozenset(
     {
         "PuriPuly_SelfSrcLang",
+        "PuriPuly_SelfSrcLang2",
         "PuriPuly_SelfDstLang",
         "PuriPuly_SelfDstLang2",
         "PuriPuly_PeerSrcLang",
@@ -381,6 +382,10 @@ class OscControlRouter:
             return await app.set_mute_sync(message.value)  # type: ignore[arg-type]
         if message.name == "PuriPuly_ChatboxSource":
             return await app.set_chatbox_source(message.value)  # type: ignore[arg-type]
+        if message.name == "PuriPuly_SelfSrcLang2":
+            return await app.set_secondary_source_language(
+                SECONDARY_LANGUAGE_IDS[int(message.value)]
+            )
         if message.name == "PuriPuly_SelfDstLang2":
             return await app.set_secondary_target_language(
                 SECONDARY_LANGUAGE_IDS[message.value]  # type: ignore[index]

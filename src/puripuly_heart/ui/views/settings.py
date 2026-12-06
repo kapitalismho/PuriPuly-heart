@@ -36,6 +36,7 @@ from puripuly_heart.app.ports.settings_view import (
     CustomSttEndpointEdit,
     CustomSttExtraEdit,
     CustomSttModelEdit,
+    CustomSttRealtimeProfileEdit,
     CustomVocabularySettingsIntent,
     DesktopAudioOutputSettingsIntent,
     DesktopOverlayBackgroundAlphaIntent,
@@ -105,6 +106,7 @@ from puripuly_heart.config.overlay_calibration import (
 from puripuly_heart.config.prompts import load_prompt_for_provider
 from puripuly_heart.config.provider_values import (
     CLOUD_FREE_TIER_STT_PROVIDERS,
+    CUSTOM_STT_REALTIME_PROFILES,
     LOCAL_LLM_RESERVED_EXTRA_BODY_KEYS,
     LOCAL_LLM_SENSITIVE_EXTRA_BODY_KEYS,
     MAX_CUSTOM_VOCAB_TERMS,
@@ -133,6 +135,7 @@ from puripuly_heart.config.translation_values import (
     TranslationConnection,
     TranslationModel,
     default_translation_connection,
+    provider_llm_for_translation,
     supported_translation_connections,
 )
 from puripuly_heart.core.diagnostics import exception_diagnostics
@@ -229,6 +232,7 @@ _DRAFT_PROVIDER_FIELDS: dict[type, str] = {
     CustomSttEndpointEdit: "custom_stt_endpoint",
     CustomSttModelEdit: "custom_stt_model",
     CustomSttExtraEdit: "custom_stt_extra_json",
+    CustomSttRealtimeProfileEdit: "custom_stt_realtime_profile",
     TranslationSelectionEdit: "translation",
 }
 _DRAFT_TRANSLATION_FIELDS: dict[type, str] = {
@@ -272,7 +276,6 @@ _DESKTOP_OVERLAY_REOPEN_FAILURE_REASONS = frozenset(
         "window_visibility_unstable",
     }
 )
-_CUSTOM_VOCAB_DELIMITER_RE = re.compile(r"\s+")
 _STT_UI_PROVIDERS = (
     STTProviderName.DEEPGRAM,
     STTProviderName.LOCAL_CPU_AUTO,
@@ -580,13 +583,9 @@ class SettingsView(ft.Column):
         self._overlay_peer_contract: OverlayPeerConsumerContract | None = None
         self._gpu_devices: tuple[GpuDeviceOption, ...] = ()
         self._llm_gpu_devices: tuple[GpuDeviceOption, ...] = ()
-        self._local_cpu_auto_available = False
 
         # Build UI components
         self._build_ui()
-
-    def set_local_cpu_auto_available(self, available: bool) -> None:
-        self._local_cpu_auto_available = bool(available)
 
     def self_stt_control(self) -> ft.Control:
         return self._self_stt_card
@@ -2415,6 +2414,11 @@ class SettingsView(ft.Column):
             weight=ft.FontWeight.BOLD,
             color=COLOR_SECONDARY,
         )
+        self._custom_stt_profile_btn = _make_text_button(
+            t("settings.custom_stt.realtime_profile"),
+            on_click=self._on_custom_stt_profile_click,
+            visible=False,
+        )
         self._custom_stt_endpoint = ft.TextField(
             label=t("settings.custom_stt.endpoint"),
             value="",
@@ -2484,6 +2488,7 @@ class SettingsView(ft.Column):
                 [
                     self._custom_stt_connection_title,
                     ft.Container(height=4),
+                    self._custom_stt_profile_btn,
                     self._custom_stt_endpoint,
                     self._custom_stt_model,
                     self._custom_stt_extra,
@@ -3538,15 +3543,6 @@ class SettingsView(ft.Column):
             ]
         )
 
-    def _normalize_custom_vocabulary_submitted_terms(self, raw_terms: list[str]) -> list[str]:
-        terms: list[str] = []
-        for raw_term in raw_terms:
-            for part in _CUSTOM_VOCAB_DELIMITER_RE.split(str(raw_term)):
-                normalized = part.strip()
-                if normalized:
-                    terms.append(normalized)
-        return terms
-
     @property
     def managed_trial_usage_state(self) -> dict[str, object]:
         return {
@@ -3719,16 +3715,10 @@ class SettingsView(ft.Column):
         )
 
     def _stt_option_item(self, provider: STTProviderName) -> OptionItem:
-        auto_unavailable = (
-            provider == STTProviderName.LOCAL_CPU_AUTO and not self._local_cpu_auto_available
-        )
-        description = t(f"provider.{provider.value}.description", default="")
-        if auto_unavailable:
-            description = f"{description} {t('local_stt.cpu_auto_install_hint')}".strip()
         return OptionItem(
             value=provider.value,
             label=provider_label(provider.value).replace("\n", " "),
-            description=description,
+            description=t(f"provider.{provider.value}.description", default=""),
         )
 
     def _classified_stt_option_item(self, provider: STTProviderName) -> OptionItem:
@@ -4281,6 +4271,7 @@ class SettingsView(ft.Column):
         if control in {
             "PuriPuly_PeerAuto",
             "PuriPuly_SelfSrcLang",
+            "PuriPuly_SelfSrcLang2",
             "PuriPuly_SelfDstLang",
             "PuriPuly_SelfDstLang2",
             "PuriPuly_PeerSrcLang",
@@ -5183,19 +5174,14 @@ class SettingsView(ft.Column):
             openrouter_source = OpenRouterCredentialSource.NONE
             openrouter_alias = None
         elif model == TranslationModel.GPT_6_LUNA:
-            if connection == TranslationConnection.OFFICIAL_BYOK:
-                llm_provider = LLMProviderName.OPENAI
-                openrouter_source = OpenRouterCredentialSource.NONE
-                openrouter_alias = None
-            elif connection == TranslationConnection.CHATGPT:
-                llm_provider = LLMProviderName.CHATGPT
-                openrouter_source = OpenRouterCredentialSource.NONE
-                openrouter_alias = None
-            else:
-                llm_provider = LLMProviderName.OPENROUTER
+            llm_provider = LLMProviderName(provider_llm_for_translation(model, connection))
+            if llm_provider == LLMProviderName.OPENROUTER:
                 openrouter_model = OpenRouterLLMModel.GPT_6_LUNA
                 openrouter_source = OpenRouterCredentialSource.BYOK
                 openrouter_alias = OpenRouterSelectionAlias.GPT_6_LUNA_BYOK
+            else:
+                openrouter_source = OpenRouterCredentialSource.NONE
+                openrouter_alias = None
         elif model == TranslationModel.GEMMA4_26B_31B:
             llm_provider = LLMProviderName.OPENROUTER
             openrouter_model = (
@@ -5214,11 +5200,7 @@ class SettingsView(ft.Column):
                 else OpenRouterSelectionAlias.GEMMA4_26B_31B_BYOK
             )
         elif model == TranslationModel.DEEPSEEK_V4_FLASH_41:
-            llm_provider = (
-                LLMProviderName.DEEPSEEK
-                if connection == TranslationConnection.OFFICIAL_BYOK
-                else LLMProviderName.OPENROUTER
-            )
+            llm_provider = LLMProviderName(provider_llm_for_translation(model, connection))
             if llm_provider == LLMProviderName.OPENROUTER:
                 openrouter_model = OpenRouterLLMModel.DEEPSEEK_V4_FLASH_41
                 openrouter_source = (
@@ -5790,6 +5772,12 @@ class SettingsView(ft.Column):
         current = settings or self._build_settings_with_provider_draft()
         if current is None:
             return
+        self._custom_stt_profile_btn.visible = any(
+            display_stt_provider(provider, custom_mode=current.custom_stt_mode)
+            is STTProviderName.CUSTOM_REALTIME
+            for provider in (current.stt_provider, self._effective_peer_stt_provider(current))
+        )
+        self._sync_custom_stt_profile_label(current.custom_stt_realtime_profile)
         self._custom_stt_endpoint.value = current.custom_stt_endpoint
         self._custom_stt_endpoint.error = None
         self._custom_stt_model.value = current.custom_stt_model
@@ -5797,6 +5785,40 @@ class SettingsView(ft.Column):
         self._clear_custom_stt_extra_error()
         if is_control_mounted(self):
             _update_control_if_mounted(self._custom_stt_connection_card)
+
+    def _sync_custom_stt_profile_label(self, profile: str) -> None:
+        title = t("settings.custom_stt.realtime_profile")
+        label = t(f"settings.custom_stt.realtime_profile.{profile}")
+        _set_text_button_label(self._custom_stt_profile_btn, f"{title}: {label}")
+
+    def _on_custom_stt_profile_click(self, _e) -> None:
+        if not is_control_mounted(self):
+            return
+        current = self._build_settings_with_provider_draft()
+        if current is None:
+            return
+        title = "settings.custom_stt.realtime_profile"
+        SettingsModal(
+            self.page,
+            t(title),
+            [
+                OptionItem(value=profile, label=t(f"{title}.{profile}"))
+                for profile in CUSTOM_STT_REALTIME_PROFILES
+            ],
+            self._on_custom_stt_profile_selected,
+            show_description=False,
+        ).open(current.custom_stt_realtime_profile)
+
+    def _on_custom_stt_profile_selected(self, profile: str) -> None:
+        current = self._build_settings_with_provider_draft()
+        if current is None or current.custom_stt_realtime_profile == profile:
+            return
+        draft = self._ensure_provider_settings_draft()
+        self._provider_draft = replace(draft, custom_stt_realtime_profile=profile)
+        self._record_provider_edit(CustomSttRealtimeProfileEdit(profile))
+        self.has_provider_changes = True
+        self._sync_custom_stt_profile_label(profile)
+        _update_control_if_mounted(self._custom_stt_profile_btn)
 
     def _on_custom_stt_field_change(self, e) -> None:
         _ = e
@@ -7295,15 +7317,8 @@ class SettingsView(ft.Column):
             )
         )
 
-    def _on_custom_vocabulary_add_terms(self, raw_terms: list[str]) -> None:
+    def _on_custom_vocabulary_add_terms(self, submitted_terms: list[str]) -> None:
         if self._prompt_snapshot is None:
-            return
-
-        raw_values = [str(term) for term in raw_terms]
-        if any(value != "" for value in raw_values):
-            self._custom_vocab_tag_editor.clear_input()
-        submitted_terms = self._normalize_custom_vocabulary_submitted_terms(raw_values)
-        if not submitted_terms:
             return
 
         current_terms = list(self._prompt_snapshot.custom_vocabulary_terms)

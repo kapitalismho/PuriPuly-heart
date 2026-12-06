@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PrivateKey
 
 from puripuly_heart.app.adapters.agent_relay_auth import AgentRelayTokenOwner
 from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTransport
@@ -32,19 +32,23 @@ def token_response(token: str = "synthetic-token") -> httpx.Response:
 def token_owner(
     handler, *, clock=lambda: 0.0, base_url="https://broker.example", allow_loopback_http=False
 ) -> AgentRelayTokenOwner:
-    key = Ed25519PrivateKey.generate()
+    key = MLDSA44PrivateKey.generate()
     bundle = ManagedIdentityBundle(
         "01961ad7-a7c1-7000-8000-0123456789ab",
-        encode_base64url(key.public_key().public_bytes_raw()),
+        "ml-dsa-44:" + encode_base64url(key.public_key().public_bytes_raw()),
         key,
     )
 
-    async def identity():
+    async def identity(_origin, _rotate):
         return bundle
+
+    async def installation_id():
+        return bundle.installation_id
 
     owner = AgentRelayTokenOwner(
         base_url if callable(base_url) else lambda: base_url,
         identity,
+        installation_id,
         app_version="synthetic",
         allow_loopback_http=allow_loopback_http,
         clock=clock,

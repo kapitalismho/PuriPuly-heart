@@ -35,6 +35,7 @@ fn photo() -> Photo {
         expected_file_id: ["1".into(), "2".into()],
         shutter_unix_ms: 1,
         attempt_id: 0,
+        target_language: None,
         phase: PhotoPhase::Offer,
         offer_open: true,
         visible: false,
@@ -899,11 +900,8 @@ async fn actual_native_pipeline() {
     );
     assert_eq!(metadata["original_uploads"], 1);
     assert!(metadata["composition_gpu_ms"].is_number());
-    assert!(metadata["font"]["family"]
-        .as_str()
-        .unwrap()
-        .contains("Noto Sans CJK"));
-    assert_eq!(metadata["font"]["source"], "BundledNotoCjkMedium");
+    assert_eq!(metadata["font"]["family"], "Noto Sans");
+    assert_eq!(metadata["font"]["source"], "BundledNotoMedium");
     assert!(metadata["font"]["hangul_ink_ratio"].as_f64().unwrap() > 0.0);
     current.phase = PhotoPhase::Completed;
     current.visible = true;
@@ -986,6 +984,29 @@ async fn actual_native_pipeline() {
         wait_export(&exports, "reopen").await.1["original_uploads"],
         1
     );
+    current.blocks.push(PhotoBlock {
+        block_id: 4,
+        bbox: [25.0, 35.0, 200.0, 80.0],
+        source: "Fresh source".into(),
+        translation: "Fresh result".into(),
+    });
+    send(
+        &mut socket,
+        json!({"type":"photo_snapshot","revision":15,"photo":current}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await["revision"], 15);
+    image_stage(&mut stage_receiver, "composed", Some(1)).await;
+    send(
+        &mut socket,
+        json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"retry-complete"}),
+    )
+    .await;
+    let (_, fresh_metadata) = wait_export(&exports, "retry-complete").await;
+    let fresh_blocks = fresh_metadata["blocks"].as_array().unwrap();
+    assert_eq!(fresh_blocks.len(), 1);
+    assert_eq!(fresh_blocks[0]["block_id"], 4);
+    assert_eq!(fresh_blocks[0]["kept"], false);
     send(&mut socket, json!({"type":"shutdown"})).await;
     assert_eq!(
         receive(&mut socket).await["type"],

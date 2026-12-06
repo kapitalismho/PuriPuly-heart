@@ -5,8 +5,8 @@ import os
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from time import monotonic
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -15,7 +15,6 @@ from puripuly_heart.app.adapters._agent_relay_http import (
     agent_client,
     close_agent_client,
     error_envelope,
-    is_loopback_http,
     post_stream,
     read_json,
     response_details,
@@ -26,6 +25,17 @@ from puripuly_heart.app.ports.agent_chat import (
     AgentServiceError,
     AgentTransportError,
 )
+from puripuly_heart.core.external_network import NetworkConfigurationError
+from puripuly_heart.core.first_party_http import broker_rate_limit_ms
+from puripuly_heart.core.installation_auth import (
+    InstallationRotationBusy,
+    InstallationRotationRejected,
+    InstallationRotationUnavailable,
+    RotationRequest,
+    installation_signed_at,
+    managed_broker_base_url,
+    request_installation_rotation,
+)
 from puripuly_heart.core.lifecycle import LifecycleScope
 from puripuly_heart.core.managed_identity import ManagedIdentityBundle, encode_base64url
 
@@ -34,7 +44,8 @@ class AgentRelayTokenOwner:
     def __init__(
         self,
         broker_base_url: Callable[[], str],
-        identity: Callable[[], Awaitable[ManagedIdentityBundle]],
+        identity: Callable[[str, RotationRequest], Awaitable[ManagedIdentityBundle]],
+        local_installation_id: Callable[[], Awaitable[str]],
         *,
         app_version: str,
         allow_loopback_http: bool = False,
@@ -43,6 +54,7 @@ class AgentRelayTokenOwner:
         self._broker_base_url = broker_base_url
         self._allow_loopback_http = allow_loopback_http
         self._identity = identity
+        self._local_installation_id = local_installation_id
         self._app_version = app_version
         self._clock = clock
         self._scope = LifecycleScope("agent-relay-auth")
@@ -54,25 +66,13 @@ class AgentRelayTokenOwner:
         self._refresh_task: asyncio.Task[str | AgentTransportError] | None = None
         self._client: httpx.AsyncClient | None = None
 
-    def _broker_endpoint(self) -> str:
-        base_url = self._broker_base_url()
-        parsed = urlsplit(base_url)
-        if (
-            not parsed.hostname
-            or not (
-                parsed.scheme == "https" or (self._allow_loopback_http and is_loopback_http(parsed))
-            )
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.path not in ("", "/")
-            or parsed.query
-            or parsed.fragment
-        ):
-            raise ValueError("Agent token broker requires HTTPS or explicit source loopback HTTP")
-        return base_url.rstrip("/") + "/v1/puri/token"
+    def _broker_origin(self) -> str:
+        return managed_broker_base_url(
+            self._broker_base_url(), allow_loopback_http=self._allow_loopback_http
+        )
 
     async def installation_id(self) -> str:
-        return (await self._identity()).installation_id
+        return await self._local_installation_id()
 
     async def get_token(self) -> str:
         if self._closed:
@@ -103,18 +103,21 @@ class AgentRelayTokenOwner:
     async def _refresh(self) -> str | AgentTransportError:
         self._token = None
         try:
-            endpoint = self._broker_endpoint()
-            bundle = await self._identity()
+            origin = self._broker_origin()
+            endpoint = origin + "/v1/puri/token"
             if self._client is None:
                 self._client = agent_client(
                     "broker_token", timeout=20, allow_loopback_http=self._allow_loopback_http
                 )
+            bundle = await self._identity(
+                origin, partial(request_installation_rotation, self._client, origin=origin)
+            )
+            if bundle.signature_alg != "ml-dsa-44":
+                return AgentServiceError("service_authentication_failed")
             for attempt in range(2):
                 request = bundle.sign_puri_token_request(
                     app_version=self._app_version,
-                    signed_at=datetime.now(UTC)
-                    .isoformat(timespec="milliseconds")
-                    .replace("+00:00", "Z"),
+                    signed_at=installation_signed_at(),
                     nonce=encode_base64url(os.urandom(32)),
                 )
                 requested_at = self._clock()
@@ -178,6 +181,33 @@ class AgentRelayTokenOwner:
             return token
         except AgentTransportError as error:
             return error
+        except InstallationRotationBusy:
+            return AgentServiceError(
+                "service_authentication_unavailable",
+                evidence=AgentFailureEvidence(
+                    "auth",
+                    {
+                        "agent_endpoint": "broker_token",
+                        "agent_failure": "installation_rotation_busy",
+                    },
+                ),
+            )
+        except InstallationRotationRejected as error:
+            diagnostics = error.failure_diagnostics
+            code = diagnostics.code or "invalid_response"
+            fields = {**diagnostics.fields, "agent_endpoint": "broker_token"}
+            if diagnostics.category != "rate_limit":
+                fields["agent_failure"] = code
+            evidence = AgentFailureEvidence(
+                diagnostics.category, fields, diagnostics.status_code, diagnostics.retry_after_ms
+            )
+            if diagnostics.category == "rate_limit":
+                return self._remember_rate_limit(evidence)
+            return AgentTransportError(code, evidence=evidence)
+        except InstallationRotationUnavailable:
+            return AgentServiceError("service_authentication_unavailable")
+        except (NetworkConfigurationError, httpx.HTTPError) as exc:
+            return AgentConnectionError(exc, "broker_token")
         except Exception:
             return AgentServiceError("service_authentication_failed")
 
@@ -214,10 +244,8 @@ class AgentRelayTokenOwner:
             evidence = error.evidence
         else:
             evidence = None
-        delay = self._retry_delay(response, error_body)
-        self._retry_at = self._clock() + delay
-        retry_after_ms = int(delay * 1000)
-        self._rate_limit = (
+        retry_after_ms = broker_rate_limit_ms(response, error_body)
+        return self._remember_rate_limit(
             replace(evidence, category="rate_limit", retry_after_ms=retry_after_ms)
             if evidence is not None
             else response_details(
@@ -228,26 +256,12 @@ class AgentRelayTokenOwner:
                 retry_after_ms=retry_after_ms,
             )
         )
-        return AgentServiceError("service_rate_limited", evidence=self._rate_limit)
 
-    @staticmethod
-    def _retry_delay(response: httpx.Response, error: dict) -> float:
-        milliseconds = (
-            error.get("retry_after_ms")
-            if error.get("code") == "rate_limited" and error.get("class") == "retryable"
-            else None
-        )
-        if type(milliseconds) in (int, float) and 0 < milliseconds <= 86_400_000:
-            return max(1.0, milliseconds / 1000)
-        header = response.headers.get("retry-after", "")
-        if (
-            len(header) <= 5
-            and header.isascii()
-            and header.isdecimal()
-            and 0 < int(header) <= 86_400
-        ):
-            return float(header)
-        return 30.0
+    def _remember_rate_limit(self, evidence: AgentFailureEvidence) -> AgentServiceError:
+        assert evidence.retry_after_ms is not None
+        self._retry_at = self._clock() + evidence.retry_after_ms / 1000
+        self._rate_limit = evidence
+        return AgentServiceError("service_rate_limited", evidence=evidence)
 
     async def close(self) -> None:
         self._closed = True

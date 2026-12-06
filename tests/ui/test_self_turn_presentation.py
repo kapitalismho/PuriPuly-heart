@@ -12,13 +12,15 @@ import pytest
 
 from puripuly_heart.core.conversation_history import ConversationHistory, ConversationHistoryModel
 from puripuly_heart.core.runtime_logging import RuntimeLoggingSinks, SessionRuntimeLoggingService
+from puripuly_heart.core.vad.gating import SpeechEnd
 from puripuly_heart.domain.events import (
     SelfTurnPresentation,
     SelfTurnTargetPresentation,
+    STTFinalEvent,
     UIEvent,
     UIEventType,
 )
-from puripuly_heart.domain.models import Transcript, Translation
+from puripuly_heart.domain.models import FinalLanguageRun, Transcript, Translation
 from puripuly_heart.ui.event_projection import EventProjectionService
 from puripuly_heart.ui.i18n import get_locale, set_locale
 from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
@@ -1000,13 +1002,87 @@ async def test_current_manual_result_replaces_speech_after_source_delivery_timeo
 
 
 @pytest.mark.asyncio
-async def test_source_only_speech_and_manual_history_keep_source_language(presentation):
+async def test_mixed_speech_history_contains_one_full_utterance(presentation):
     async with OwnerPresentation(
         presentation.dashboard, presentation.logs, presentation.runtime
     ) as owner:
         configuration = owner.harness.configuration
-        configuration.replace(replace(configuration.snapshot().value, translation_enabled=False))
-        await owner.source("source only")
+        configuration.replace(replace(configuration.snapshot().value, self_source_mode="auto"))
+        source_id = uuid4()
+        text = "Hello. 안녕"
+        translated = f"en:{text}"
+        await owner.harness.self_owner.handle_stt_event(
+            STTFinalEvent(
+                source_id,
+                Transcript(
+                    source_id,
+                    text,
+                    True,
+                    final_language_runs=(
+                        FinalLanguageRun("Hello. ", "en"),
+                        FinalLanguageRun("안녕", "ko"),
+                    ),
+                ),
+            )
+        )
+        await eventually(
+            lambda: any(
+                record.translated_text == translated
+                for record in presentation.logs.conversation_records
+            )
+        )
+        owner.delivery_gate.clear()
+        await owner.close_source(source_id)
+        await owner.idle()
+
+        (accepted,) = presentation.logs.conversation_records
+        assert (accepted.source_text, accepted.translated_text) == (text, translated)
+        assert accepted.accepted
+        assert accepted.source_language == "fr"
+
+        owner.delivery_gate.set()
+        await eventually(
+            lambda: any(snapshot.status == "complete" for snapshot in owner.snapshots.values())
+        )
+        (final,) = presentation.logs.conversation_records
+        assert (final.source_text, final.translated_text, final.turn_status) == (
+            text,
+            translated,
+            "complete",
+        )
+        assert [(call["text"], call["target_language"]) for call in owner.provider.calls] == [
+            (text, "en")
+        ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source_mode", "detected_language"),
+    [("manual", None), ("auto", "en"), ("auto", None)],
+)
+async def test_source_only_speech_and_manual_history_keep_source_language(
+    presentation, source_mode, detected_language
+):
+    async with OwnerPresentation(
+        presentation.dashboard, presentation.logs, presentation.runtime
+    ) as owner:
+        configuration = owner.harness.configuration
+        configuration.replace(
+            replace(
+                configuration.snapshot().value,
+                translation_enabled=False,
+                source_language="ko",
+                self_source_mode=source_mode,
+            )
+        )
+        source_id = uuid4()
+        runs = (FinalLanguageRun("source only", detected_language),) if detected_language else ()
+        await owner.harness.self_owner.handle_stt_event(
+            STTFinalEvent(
+                source_id, Transcript(source_id, "source only", True, final_language_runs=runs)
+            )
+        )
+        await owner.harness.self_owner.handle_vad_event(SpeechEnd(source_id))
         await owner.idle()
         await eventually(
             lambda: len(presentation.logs.conversation_records) == 1
@@ -1015,18 +1091,19 @@ async def test_source_only_speech_and_manual_history_keep_source_language(presen
         managed = presentation.logs.conversation_records[0]
         assert (managed.source, managed.source_language, managed.source_text) == (
             "Mic",
-            "fr",
+            "ko",
             "source only",
         )
         assert managed.translated_text is None
-        await owner.harness.self_owner.submit_text("manual original", source="You")
+        assert presentation.dashboard._self_turn_snapshot.source_language == "ko"
+        await owner.harness.self_owner.submit_text("안녕하세요", source="You")
         await owner.idle()
         await eventually(lambda: len(presentation.logs.conversation_records) == 2)
         manual = presentation.logs.conversation_records[1]
         assert (manual.source, manual.source_language, manual.source_text) == (
             "You",
-            "fr",
-            "manual original",
+            "ko",
+            "안녕하세요",
         )
         assert manual.translated_text is None
         assert not owner.provider.calls

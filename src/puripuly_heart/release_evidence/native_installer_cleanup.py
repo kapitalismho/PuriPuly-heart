@@ -12,6 +12,7 @@ LEGACY_SCHEMA = "puripuly-heart/legacy-pyinstaller-ownership/v1"
 NATIVE_SCHEMA = "puripuly-heart/native-artifact-manifest/v1"
 PLAN_SCHEMA = "puripuly-heart/native-installer-cleanup/v2"
 PRUNING_SCHEMA = "puripuly-heart/native-packaging-pruning/v1"
+RETIRED_PYTHON_SCHEMA = "puripuly-heart/retired-native-python-files/v1"
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}\Z")
 _RESERVED = re.compile(
     r"(?:CON|CONIN\$|CONOUT\$|CLOCK\$|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?: *\.| *$)",
@@ -170,32 +171,39 @@ def _packaging_obsolete_files(
 
 
 def cleanup_plan(
-    legacy_bytes: bytes, native_bytes: bytes, packaging_pruning_bytes: bytes | None = None
+    legacy_bytes: bytes,
+    native_bytes: bytes,
+    packaging_pruning_bytes: bytes | None = None,
+    *,
+    retired_python_bytes: bytes | None = None,
 ) -> dict[str, Any]:
     legacy = json.loads(legacy_bytes)
     native = json.loads(native_bytes)
     old = read_inventory(legacy, LEGACY_SCHEMA)
     new = read_inventory(native, NATIVE_SCHEMA)
-    alternatives: dict[str, OwnedFile] = {}
+    alternatives: dict[str, list[tuple[int, str]]] = {}
+
+    def add_identity(row: OwnedFile) -> None:
+        first = old.setdefault(row.key, row)
+        identity = (row.bytes, row.sha256)
+        if (first.bytes, first.sha256) != identity:
+            variants = alternatives.setdefault(row.key, [])
+            if identity not in variants:
+                variants.append(identity)
+
     if packaging_pruning_bytes is not None:
-        packaging = _packaging_obsolete_files(json.loads(packaging_pruning_bytes), new)
-        for key, row in packaging.items():
-            if key in old and (old[key].bytes, old[key].sha256) != (row.bytes, row.sha256):
-                alternatives[key] = row
-            elif key not in old:
-                old[key] = row
+        for row in _packaging_obsolete_files(json.loads(packaging_pruning_bytes), new).values():
+            add_identity(row)
+    if retired_python_bytes is not None:
+        for row in read_inventory(json.loads(retired_python_bytes), RETIRED_PYTHON_SCHEMA).values():
+            add_identity(row)
     prompt_prefix = "app/puripuly_heart/data/prompts/"
     for key, row in new.items():
         if not key.startswith(prompt_prefix):
             continue
-        prior = OwnedFile("app/prompts/" + row.path[len(prompt_prefix) :], row.bytes, row.sha256)
-        if prior.key in old and (old[prior.key].bytes, old[prior.key].sha256) != (
-            prior.bytes,
-            prior.sha256,
-        ):
-            alternatives[prior.key] = prior
-        elif prior.key not in old:
-            old[prior.key] = prior
+        add_identity(
+            OwnedFile("app/prompts/" + row.path[len(prompt_prefix) :], row.bytes, row.sha256)
+        )
     merged = {"schema": LEGACY_SCHEMA, "inventory": [row.as_dict() for row in old.values()]}
     owned = obsolete_owned_files(merged, native)
     preserved = [
@@ -210,10 +218,9 @@ def cleanup_plan(
     inventory = []
     for row in owned:
         item = row.as_dict()
-        if row.key in alternatives:
-            alternative = alternatives[row.key]
+        if identities := alternatives.get(row.key):
             item["alternative_identities"] = [
-                {"bytes": alternative.bytes, "sha256": alternative.sha256}
+                {"bytes": size, "sha256": digest} for size, digest in identities
             ]
         inventory.append(item)
     plan = {
@@ -226,6 +233,8 @@ def cleanup_plan(
     }
     if packaging_pruning_bytes is not None:
         plan["packaging_pruning_sha256"] = hashlib.sha256(packaging_pruning_bytes).hexdigest()
+    if retired_python_bytes is not None:
+        plan["retired_python_ownership_sha256"] = hashlib.sha256(retired_python_bytes).hexdigest()
     return plan
 
 
@@ -262,16 +271,20 @@ def generate_include(
     native_manifest: Path,
     output: Path,
     packaging_pruning: Path | None = None,
+    *,
+    retired_python: Path | None = None,
 ) -> dict[str, Any]:
     inputs = {legacy_manifest.resolve(), native_manifest.resolve()}
-    if packaging_pruning is not None:
-        inputs.add(packaging_pruning.resolve())
+    inputs.update(
+        path.resolve() for path in (packaging_pruning, retired_python) if path is not None
+    )
     if output.resolve() in inputs:
         raise ValueError("cleanup output must not overwrite an input manifest or evidence")
     plan = cleanup_plan(
         legacy_manifest.read_bytes(),
         native_manifest.read_bytes(),
         packaging_pruning.read_bytes() if packaging_pruning is not None else None,
+        retired_python_bytes=retired_python.read_bytes() if retired_python is not None else None,
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(render_include(plan), encoding="utf-8")
@@ -283,10 +296,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--legacy-manifest", required=True, type=Path)
     parser.add_argument("--native-manifest", required=True, type=Path)
     parser.add_argument("--packaging-pruning", type=Path)
+    parser.add_argument("--retired-python-ownership", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args(argv)
     plan = generate_include(
-        args.legacy_manifest, args.native_manifest, args.output, args.packaging_pruning
+        args.legacy_manifest,
+        args.native_manifest,
+        args.output,
+        args.packaging_pruning,
+        retired_python=args.retired_python_ownership,
     )
     print(
         json.dumps(

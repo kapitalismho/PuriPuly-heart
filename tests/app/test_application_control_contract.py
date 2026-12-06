@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import socket
+import sys
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -24,6 +25,7 @@ from puripuly_heart.app.services.managed.managed_auth import (
     ManagedAuthOwner,
     ManagedAuthState,
 )
+from puripuly_heart.app.services.overlay import overlay_application as overlay_app_module
 from puripuly_heart.app.services.overlay.overlay_application import OverlayApplicationOwner
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
@@ -63,18 +65,115 @@ from puripuly_heart.domain.models import Transcript, Translation
 from tests.app.test_overlay_process_manager import FakeOverlayManagedProcess
 
 
-def isolated_settings(path):
+def isolated_settings(path, *, osc=None):
     settings = AppSettingsVNext()
     settings = replace(
         settings,
         intent=replace(
             settings.intent,
             secrets=SecretsIntent(backend="encrypted_file", encrypted_file_path="secrets.json"),
-            osc=replace(settings.intent.osc, connection_mode="off"),
+            osc=osc if osc is not None else replace(settings.intent.osc, connection_mode="off"),
             telemetry=replace(settings.intent.telemetry, enabled=False),
         ),
     )
     path.write_text(json.dumps(to_dict(settings)), encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows control instance lease")
+@pytest.mark.asyncio
+async def test_failed_shared_control_publication_holds_settings_until_osc_receiver_retires(
+    tmp_path, monkeypatch
+):
+    from puripuly_heart.app.services.osc.control_runtime import OscControlIntegrationOwner
+    from puripuly_heart.cli.host import HostedApplication
+    from puripuly_heart.cli.transport import request
+    from puripuly_heart.config.settings_vnext.schema import OscIntent
+    from puripuly_heart.core.control_instance import InstanceAlreadyRunning, acquire, discover
+
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    settings = tmp_path / "settings.json"
+    with (
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sink,
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reservation,
+    ):
+        sink.bind(("127.0.0.1", 0))
+        reservation.bind(("127.0.0.1", 0))
+        send_port = sink.getsockname()[1]
+        receive_port = reservation.getsockname()[1]
+        address = ("127.0.0.1", receive_port)
+        isolated_settings(
+            settings,
+            osc=OscIntent(
+                connection_mode="manual",
+                port=send_port,
+                send_port=send_port,
+                receive_port=receive_port,
+            ),
+        )
+        reservation.close()
+
+        draining = asyncio.Event()
+        release_receiver = asyncio.Event()
+        close_osc = OscControlIntegrationOwner.close
+
+        async def hold_receiver(owner):
+            draining.set()
+            await release_receiver.wait()
+            await close_osc(owner)
+
+        monkeypatch.setattr(OscControlIntegrationOwner, "close", hold_receiver)
+        with acquire(settings) as lease:
+            host = HostedApplication(compose_headless_application(settings), lease)
+            publish = lease.publish
+            failure = OSError("synthetic error after writing the discovery record")
+            reported = []
+
+            def interrupted_publish(**endpoint):
+                publish(**endpoint)
+                raise failure
+
+            monkeypatch.setattr(lease, "publish", interrupted_publish)
+            start = asyncio.create_task(host.start(report_failure=reported.append))
+            try:
+                await asyncio.wait_for(draining.wait(), timeout=5)
+                assert reported == [failure]
+                assert discover(settings) is None
+                assert not start.done()
+                with pytest.raises(InstanceAlreadyRunning):
+                    with acquire(settings):
+                        pass
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as contender:
+                    with pytest.raises(OSError):
+                        contender.bind(address)
+                release_receiver.set()
+                with pytest.raises(OSError) as caught:
+                    await asyncio.wait_for(start, timeout=5)
+                assert caught.value is failure
+                with acquire(settings) as replacement_lease:
+                    replacement = HostedApplication(
+                        compose_headless_application(settings), replacement_lease
+                    )
+                    try:
+                        await replacement.start()
+                        endpoint = discover(settings)
+                        assert endpoint is not None
+                        assert endpoint.instance_id != host.instance_id
+                        status = await request(
+                            endpoint, "query", {"name": "app.status", "values": {}}
+                        )
+                        assert status["instance_id"] == replacement.instance_id
+                        osc = await request(endpoint, "query", {"name": "osc.status", "values": {}})
+                        assert osc["ports"] == [send_port, receive_port]
+                    finally:
+                        await replacement.close()
+            finally:
+                release_receiver.set()
+                await asyncio.gather(start, return_exceptions=True)
+                await host.close()
+
+        assert discover(settings) is None
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as contender:
+            contender.bind(address)
 
 
 class ObservedLock(asyncio.Lock):
@@ -648,6 +747,7 @@ async def test_cli_vr_compatibility_setting_replaces_running_steamvr_child(
                 child._exit_future.set_result(0)
                 return
 
+    monkeypatch.setattr(overlay_app_module, "sys", SimpleNamespace(platform="unavailable"))
     monkeypatch.setattr(DefaultOverlayProcessRunner, "prepare", prepare)
     monkeypatch.setattr(DefaultOverlayProcessRunner, "spawn", spawn)
     monkeypatch.setattr(OverlayBridge, "broadcast_shutdown", shutdown)
@@ -1023,6 +1123,53 @@ async def test_settings_routes_converge_provider_and_general_effects(
                 assert app.effective_osc_ports() == (None, None)
             assert control.settings.mutation_depth == 0
             assert control.settings.rollback_pending is False
+    finally:
+        await app.stop()
+
+
+@pytest.mark.asyncio
+async def test_settings_apply_and_read_secondary_source_language(tmp_path, monkeypatch):
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-gemini")
+    path = tmp_path / "settings.json"
+    isolated_settings(path)
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["intent"]["stt"]["provider"] = "gemini_transcribe"
+    settings["intent"]["languages"]["source_language"] = "ko"
+    settings["intent"]["languages"]["target_language"] = "en"
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    app = compose_headless_application(path)
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("secondary-source-control")
+        catalog = await control.query("settings.choices", {})
+        choices = catalog["choices"]["languages"]
+        assert choices["secondary_source_unset"] == ""
+        assert set(choices["secondary_source_codes"]) == set(choices["codes"]) - {"ko"}
+        pending = await control.submit(
+            "settings.apply",
+            {"changes": {"languages": {"secondary_source": "en"}}},
+            request_id="set-secondary-source",
+        )
+        assert (await control.wait(pending["operation_id"], timeout=5))["status"] == "applied"
+        current = await control.query("settings.current", {})
+        languages = current["settings"]["intent"]["languages"]
+        assert languages["secondary_source_language"] == "en"
+        assert languages["source_language"] == "ko"
+        assert languages["target_language"] == "en"
+        assert languages["peer_source_mode"] == "manual"
+        persisted = json.loads(path.read_text(encoding="utf-8"))
+        assert persisted["intent"]["languages"]["secondary_source_language"] == "en"
+
+        pending = await control.submit(
+            "settings.apply",
+            {"changes": {"languages": {"secondary_source": ""}}},
+            request_id="clear-secondary-source",
+        )
+        assert (await control.wait(pending["operation_id"], timeout=5))["status"] == "applied"
+        current = await control.query("settings.current", {})
+        assert current["settings"]["intent"]["languages"]["secondary_source_language"] == ""
     finally:
         await app.stop()
 

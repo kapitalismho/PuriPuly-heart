@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from puripuly_heart.app.ports.settings_view import LocaleSettingsIntent
+from puripuly_heart.app.services.application_control import InvalidArgumentsError
 from puripuly_heart.app.services.canonical_settings_persistence import (
     CanonicalSettingsPatchRepository,
 )
@@ -193,6 +194,25 @@ async def test_audio_target_control_preserves_failed_runtime_exception(tmp_path,
     finally:
         await harness.peer.owner.close()
         await harness.control.drain_operations()
+
+
+@pytest.mark.asyncio
+async def test_editing_advertised_topics_cannot_change_follow_admission(offline):
+    control = compose_headless_application(offline).control()
+    advertised = control.capabilities()["topics"]
+    advertised.remove("logs")
+    advertised.append("unlisted")
+
+    with pytest.raises(InvalidArgumentsError, match="unsupported event topic"):
+        control.subscribe(topics=["logs", "unlisted"])
+
+    control.events.publish({"topic": "logs", "level": "warning"})
+    stream = control.subscribe(topics=["logs"], after=0)
+    try:
+        event = await asyncio.wait_for(anext(stream), timeout=1)
+        assert (event["topic"], event["level"]) == ("logs", "warning")
+    finally:
+        await stream.aclose()
 
 
 @pytest.mark.asyncio
@@ -799,7 +819,7 @@ async def test_manual_output_wait_allows_safe_mutations_but_orders_provider_tran
         assert (await control.wait(stale["operation_id"], timeout=0.01))["terminal"] is False
         osc_change = asyncio.create_task(
             osc_runtime.router.dispatch_packet(
-                "/avatar/parameters/PuriPuly_SelfDstLang2",
+                "/avatar/parameters/PuriPuly_SelfSrcLang2",
                 SECONDARY_LANGUAGE_ID_BY_CODE["zh-CN"],
             )
         )
@@ -821,10 +841,62 @@ async def test_manual_output_wait_allows_safe_mutations_but_orders_provider_tran
         assert osc_result.applied is True
         assert osc_result.error is None
         assert (await control.query("settings.current", {}))["settings"]["intent"]["languages"][
-            "secondary_target_language"
+            "secondary_source_language"
         ] == "zh-CN"
     finally:
         release.set()
+        await app.stop()
+
+
+@pytest.mark.asyncio
+async def test_queued_ui_intent_rechecks_authority_after_cli_locale_apply(offline, monkeypatch):
+    app = compose_headless_application(offline)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    checked = asyncio.Event()
+    current = True
+    queued = None
+    settings_adapter = type(app._settings)
+    original = settings_adapter.apply_settings
+
+    async def gated_apply(settings, *args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await original(settings, *args, **kwargs)
+
+    def is_current():
+        checked.set()
+        return current
+
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("isolated-ui-admission")
+        monkeypatch.setattr(settings_adapter, "apply_settings", gated_apply)
+        locale = await control.submit(
+            "settings.apply", {"changes": {"locale": "ja"}}, request_id="gated-locale"
+        )
+        await asyncio.wait_for(entered.wait(), 5)
+        queued = asyncio.create_task(
+            app.apply_settings_intent(LocaleSettingsIntent("ko"), admission_current=is_current)
+        )
+        await asyncio.wait_for(checked.wait(), 5)
+        assert not queued.done()
+        current = False
+        release.set()
+        assert (await control.wait(locale["operation_id"], timeout=5))["status"] == "applied"
+        assert await asyncio.wait_for(queued, 5) is False
+        settings = (await control.query("settings.current", {}))["settings"]["intent"]
+        assert settings["ui"]["locale"] == "ja"
+
+        await asyncio.wait_for(app.apply_settings_intent(LocaleSettingsIntent("ko")), 5)
+        settings = (await control.query("settings.current", {}))["settings"]["intent"]
+        assert settings["ui"]["locale"] == "ko"
+    finally:
+        release.set()
+        if queued is not None:
+            queued.cancel()
+            await asyncio.gather(queued, return_exceptions=True)
         await app.stop()
 
 

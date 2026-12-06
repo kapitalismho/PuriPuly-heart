@@ -155,7 +155,7 @@ fn overlapping_tile_masks_threshold_after_interpolation_and_clip_fractional_boxe
         right: 15.25,
         bottom: 23.25,
     };
-    let mut core = GrayImage::new(roi.width, roi.height);
+    let mut foreground = GrayImage::new(roi.width, roi.height);
     let values: Vec<f32> = (0..MODEL_SIZE * MODEL_SIZE)
         .map(|index| if index % MODEL_SIZE < MODEL_SIZE / 2 { 0.2 } else { 0.4 })
         .collect();
@@ -165,11 +165,12 @@ fn overlapping_tile_masks_threshold_after_interpolation_and_clip_fractional_boxe
         width: 3,
         height: 4,
     };
-    merge_tile_mask(&mut core, roi, tile, bbox, &values);
+    merge_tile_mask(&mut foreground, roi, tile, &values);
     tile.x += 2;
-    merge_tile_mask(&mut core, roi, tile, bbox, &vec![0.3; MODEL_SIZE * MODEL_SIZE]);
+    merge_tile_mask(&mut foreground, roi, tile, &vec![0.3; MODEL_SIZE * MODEL_SIZE]);
     tile.x += 1;
-    merge_tile_mask(&mut core, roi, tile, bbox, &vec![0.31; MODEL_SIZE * MODEL_SIZE]);
+    merge_tile_mask(&mut foreground, roi, tile, &vec![0.31; MODEL_SIZE * MODEL_SIZE]);
+    let core = clipped_core(&foreground, roi, bbox);
     let expected = GrayImage::from_fn(roi.width, roi.height, |x, y| {
         Luma([if (2..=4).contains(&x) && (1..=2).contains(&y) { 255 } else { 0 }])
     });
@@ -992,10 +993,8 @@ fn recovery_follows_owned_lines_past_a_short_box_but_leaves_neighbor_lines() {
         let neighbor = (40..56).contains(&y) && (20..170).contains(&x) && glyph(x);
         Luma([if own_line || detached || neighbor { 255 } else { 0 }])
     });
-    let core = GrayImage::from_fn(roi.width, roi.height, |x, y| {
-        Luma([if inside(roi, bbox, x, y) { foreground.get_pixel(x, y)[0] } else { 0 }])
-    });
-    let recovered = recover_owned_lines(&foreground, &core, roi, bbox, 20.0, false);
+    let core = clipped_core(&foreground, roi, bbox);
+    let recovered = recover_owned_lines(&foreground, &core, 20.0, false);
     assert_ne!(recovered.get_pixel(150, 20)[0], 0, "glyph past the box on the same line");
     assert_ne!(recovered.get_pixel(185, 20)[0], 0, "detached glyph continuing the line");
     assert_eq!(recovered.get_pixel(30, 48)[0], 0, "line below belongs to another block");

@@ -84,6 +84,21 @@ TASK_CREATION_REVIEWS = (
         "PhotoApplicationOwner retains one drain task and waits for it to settle even if the close caller is cancelled",
     ),
     *_reviews(
+        "app/services/photo_application.py",
+        {"PhotoApplicationOwner._watch": 2},
+        "Each watch iteration retains one policy waiter and one lifecycle waiter, then cancels and joins both before the next iteration",
+    ),
+    *_reviews(
+        "core/photo/lifecycle.py",
+        {"PhotoLifecycle._run": 2},
+        "Each photo attempt retains the pull-gated preparation and provider preopen tasks; its finally cancels and shield-drains both before releasing the connection",
+    ),
+    *_reviews(
+        "core/photo/lifecycle.py",
+        {"PhotoLifecycle._close_connection": 1},
+        "Each close retains one connection-close task in wait_for_owned_future, which drains it even through repeated caller cancellation",
+    ),
+    *_reviews(
         "app/services/canonical_settings_persistence.py",
         {"SettingsOwner.persist_async": 1},
         "SettingsOwner locally shield-awaits the thread persistence task, including after cancellation, before releasing the call boundary",
@@ -522,8 +537,17 @@ TASK_CREATION_REVIEWS = (
     *_reviews(
         "providers/stt/soniox.py",
         {"_SonioxSession.start": 3},
-        "Soniox session owns send/receive/keepalive tasks under provider session close semantics",
-        classification="legacy_exception",
+        "The Soniox session retains its writer, reader and protocol liveness tasks; close cancels and joins all three before confirming release",
+    ),
+    *_reviews(
+        "providers/stt/soniox.py",
+        {"_SonioxSession._try_recover": 1},
+        "The Soniox session shares one bounded recovery task across transport faults; revocation cancels it and close joins it before releasing any late socket",
+    ),
+    *_reviews(
+        "providers/stt/soniox.py",
+        {"_SonioxSession._close_socket": 1},
+        "The Soniox session retains one shielded close task and the associated socket through caller cancellation; recovery cannot dial until close succeeds",
     ),
     *_reviews(
         "release_evidence/local_asr_production_composition.py",

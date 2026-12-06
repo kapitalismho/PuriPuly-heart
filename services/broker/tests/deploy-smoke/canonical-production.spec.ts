@@ -12,7 +12,7 @@ import {
   signCanonicalIssueRequest,
   signCanonicalStatusRequest,
   signCanonicalVerifyRequest,
-} from '../test-support/ed25519';
+} from '../test-support/installation-proof';
 
 const ISSUE_REASON = 'llm_start';
 const ISSUE_BUDGET_USD = 0.07;
@@ -26,7 +26,7 @@ const EMPTY_CONTENT_ALLOWED_POSITIVE_ROUTING_MODELS = new Set([
 ]);
 const BOOTSTRAP_PLACEHOLDER = '__BOOTSTRAP_REQUIRED__';
 const OPENROUTER_API_BASE_URL = new URL('https://openrouter.ai');
-const smokeRunEnabled = process.env.BROKER_DEPLOY_SMOKE_RUN === 'true';
+const smokeRunEnabled = shouldRunDeploySmoke(process.env.BROKER_DEPLOY_SMOKE_RUN);
 const smokeBaseUrl = process.env.BROKER_DEPLOY_SMOKE_BASE_URL;
 const smokeQqAuthHmacPsk = process.env.BROKER_DEPLOY_SMOKE_QQ_AUTH_HMAC_PSK;
 const smokeDisallowedModel = process.env.BROKER_DEPLOY_SMOKE_DISALLOWED_MODEL;

@@ -275,9 +275,6 @@ class HeadlessApplicationPresentation:
     def refresh_settings_loopback_capture_target(self, general: object) -> None:
         self._remember("general", general)
 
-    def set_settings_local_cpu_auto_available(self, available: bool) -> None:
-        self._remember("local_cpu_auto", available)
-
     def set_settings_managed_key_state(
         self,
         *,

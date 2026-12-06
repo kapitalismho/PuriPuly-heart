@@ -130,6 +130,7 @@ def get_app_theme(
     palette = WINDOWS_DARK_PALETTE if dark else _LIGHT
     return ft.Theme(
         color_scheme_seed=palette.primary if dark else None,
+        surfaces=ft.ThemeSurfaces.TONAL,
         color_scheme=_app_color_scheme(palette, dark=dark),
         font_family=chosen.font_family,
         text_theme=text_theme,

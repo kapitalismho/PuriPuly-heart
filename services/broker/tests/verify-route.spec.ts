@@ -6,7 +6,7 @@ import {
   createDeviceKeyPair,
   signCanonicalIssueRequest,
   signCanonicalVerifyRequest,
-} from './test-support/ed25519';
+} from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import { sha256Base64Url } from './test-support/hash';
 import { createTestBrokerEnv, insertEntitlement } from './test-support/sqlite-d1';
@@ -26,7 +26,7 @@ interface VerifyBoundsCase {
   message: string;
 }
 
-type DiscordBlockedIssueStatus = 'issuing' | 'cleanup_required';
+type DiscordBlockedIssueStatus = 'issuing' | 'delivery_pending' | 'cleanup_required';
 
 function createDeferred(): {
   promise: Promise<void>;
@@ -227,6 +227,7 @@ describe('POST /v1/trial/challenge/verify route contract', () => {
 
   it.each([
     { discordIssueStatus: 'issuing', managedCredentialRef: null },
+    { discordIssueStatus: 'delivery_pending', managedCredentialRef: 'hash_pending_discord_delivery_verify' },
     {
       discordIssueStatus: 'cleanup_required',
       managedCredentialRef: 'hash_orphaned_discord_cleanup_required_verify',

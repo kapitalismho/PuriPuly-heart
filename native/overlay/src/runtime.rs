@@ -23,6 +23,7 @@ use crate::manifest::{
 use crate::openvr::{
     perform_startup_preflight, OpenVrEventClass, OpenVrOverlay, OpenVrRuntimeEvent,
     OpenVrStartupPreflightError, OverlayFrameSubmitter, RuntimeStopReason, SpatialReanchorOutcome,
+    SteamVrSceneApp,
 };
 use crate::presentation::{
     HandoffMode, PresentationBackend, PresentationCause, PresentationCauseChannel,
@@ -30,8 +31,9 @@ use crate::presentation::{
     PresentationOutcome, PresentationStage, ReadinessCancellation, ReadinessOutcome,
 };
 use crate::renderer::{
-    CaptionBlock, CaptionBlockVariant, CaptionChannel, CaptionLayoutResult, CaptionPresentation,
-    CaptionRenderer, FontSource, RenderDiagnostics, RenderedFrame, SpeakerStyle,
+    has_drawable_caption_text, CaptionBlock, CaptionBlockVariant, CaptionChannel,
+    CaptionLayoutResult, CaptionPresentation, CaptionRenderer, FontSource, RenderDiagnostics,
+    RenderedFrame, SpeakerStyle,
 };
 use crate::retry_episode::{
     FreshRetryChannel, FreshRetryPolicy as NativeFreshRetryPolicy,
@@ -259,6 +261,8 @@ pub struct PresentationRuntime {
     first_texture_submitted: bool,
     overlay_visible: bool,
     runtime_visibility_observed: Option<bool>,
+    steamvr_scene_app: Option<SteamVrSceneApp>,
+    steamvr_version: Option<String>,
     visibility_request_pending: Option<bool>,
     last_submitted_had_self: bool,
     stopped: bool,
@@ -359,6 +363,8 @@ impl PresentationRuntime {
             first_texture_submitted: false,
             overlay_visible: false,
             runtime_visibility_observed: None,
+            steamvr_scene_app: None,
+            steamvr_version: None,
             visibility_request_pending: None,
             last_submitted_had_self: false,
             stopped: false,
@@ -486,15 +492,18 @@ impl PresentationRuntime {
         let latest_handoff_revision = self
             .last_presentation_correlation
             .map(|correlation| correlation.scene_generation);
+        let has_drawable_text = self.has_drawable_text();
         let projection = project_owner_status(OwnerStatusInput {
             overlay_instance_id: bridge.overlay_instance_id(),
             runtime_generation: bridge.runtime_generation(),
             health_challenge_id,
             latest_applied_revision: self.state.snapshot().revision,
             latest_handoff_revision,
-            desired_visible: self.desires_overlay_visible(),
+            desired_visible: self.desires_overlay_visible(|| has_drawable_text),
             observed_runtime_visible: self.runtime_visibility_observed,
-            has_drawable_text: self.has_drawable_text(),
+            steamvr_scene_app: self.steamvr_scene_app.map(SteamVrSceneApp::as_str),
+            steamvr_version: self.steamvr_version.as_deref(),
+            has_drawable_text,
             first_texture_submitted: self.first_texture_submitted,
             spatial_pose_unavailable: self.spatial_pose_unavailable,
             due_elapsed_ms,
@@ -1323,13 +1332,17 @@ impl PresentationRuntime {
     }
 
     fn has_drawable_text(&self) -> bool {
-        self.caption_blocks()
-            .iter()
-            .any(CaptionBlock::has_drawable_text)
+        self.state.scene().slots().iter().flatten().any(|slot| {
+            has_drawable_caption_text(
+                &slot.primary_text,
+                &slot.secondary_text,
+                slot.secondary_enabled,
+            )
+        })
     }
 
-    fn desires_overlay_visible(&self) -> bool {
-        self.first_texture_submitted && (self.has_drawable_text() || self.hide_deadline.is_some())
+    fn desires_overlay_visible(&self, has_drawable_text: impl FnOnce() -> bool) -> bool {
+        self.first_texture_submitted && (self.hide_deadline.is_some() || has_drawable_text())
     }
 
     fn note_observed_runtime_visible(&mut self, visible: bool) {
@@ -1704,8 +1717,11 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                 .blocks()
                 .iter()
                 .filter(|block| {
-                    !block.primary_text.trim().is_empty()
-                        || (block.secondary_enabled && !block.secondary_text.trim().is_empty())
+                    has_drawable_caption_text(
+                        &block.primary_text,
+                        &block.secondary_text,
+                        block.secondary_enabled,
+                    )
                 })
                 .fold((false, false), |(_, active), block| {
                     (
@@ -1878,6 +1894,16 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
     ) -> Result<(), RuntimeFailure> {
         self.runtime.diagnostic_dropped = logger.dropped_records();
         self.runtime.reliable_delivery_failures = logger.reliable_delivery_failures();
+        self.runtime.steamvr_scene_app = self
+            .openvr
+            .as_ref()
+            .and_then(|openvr| openvr.steamvr_scene_app());
+        if self.runtime.steamvr_version.is_none() {
+            self.runtime.steamvr_version = self
+                .openvr
+                .as_ref()
+                .and_then(|openvr| openvr.steamvr_version());
+        }
         let now = Instant::now();
         let due_elapsed_ms = self
             .readiness_no_progress_deadline
@@ -2447,7 +2473,9 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         if let Some(visible) = observed {
             self.runtime.note_observed_runtime_visible(visible);
         }
-        let desired_visible = self.runtime.desires_overlay_visible();
+        let desired_visible = self
+            .runtime
+            .desires_overlay_visible(|| self.runtime.has_drawable_text());
         if observed.is_some_and(|visible| visible == desired_visible)
             && self.runtime.visibility_request_pending.is_none()
             && !self.runtime.spatial_pose_retry_pending()

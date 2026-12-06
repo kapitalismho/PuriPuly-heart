@@ -94,6 +94,20 @@ class SettingsBackedOscControlApplication(OscControlApplicationPort):
             )
         )
 
+    async def set_secondary_source_language(self, language: str) -> object:
+        current = self.settings_provider()
+        if current is None:
+            raise RuntimeError("OSC control settings are unavailable")
+        normalized = "" if language == current.intent.languages.source_language else language
+        if current.intent.languages.secondary_source_language == normalized:
+            return True
+        return await self._apply_settings(
+            lambda settings: _with_languages(
+                settings,
+                secondary_source_language=language,
+            )
+        )
+
     async def set_secondary_target_language(self, language: str) -> object:
         current = self.settings_provider()
         if current is None:
@@ -336,6 +350,7 @@ def _settings_control_values_match(actual: object | None, expected: object) -> b
         return False
     fields = (
         ("intent.languages", "source_language"),
+        ("intent.languages", "secondary_source_language"),
         ("intent.languages", "target_language"),
         ("intent.languages", "secondary_target_language"),
         ("intent.languages", "peer_source_language"),

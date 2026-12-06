@@ -10,15 +10,15 @@ import httpx
 
 from puripuly_heart.app.ports.agent_chat import AgentFailureEvidence, AgentTransportError
 from puripuly_heart.core.external_network import ProxyPolicy, ProxyRoute
-from puripuly_heart.core.first_party_http import response_evidence, response_media_type
+from puripuly_heart.core.first_party_http import (
+    first_party_response_fields,
+    response_evidence,
+    response_media_type,
+)
 from puripuly_heart.core.http_client_logging import suppress_http_client_logs
 from puripuly_heart.core.messages import DiagnosticCategory, DiagnosticFieldValue
 from puripuly_heart.core.network_clients import external_async_client, first_party_user_agent
-from puripuly_heart.core.network_diagnostics import (
-    TRANSPORT_ENUM_FIELDS,
-    classify_transport_error,
-    safe_transport_fields,
-)
+from puripuly_heart.core.network_diagnostics import classify_transport_error, safe_transport_fields
 
 AgentEndpoint = Literal["broker_token", "relay_classify", "relay_response", "relay_support"]
 _HTTP_FAILURES = (httpx.HTTPError, httpx.InvalidURL, OSError)
@@ -135,13 +135,7 @@ def response_details(
     fields: dict[str, DiagnosticFieldValue] | None = None,
     retry_after_ms: int | None = None,
 ) -> AgentFailureEvidence:
-    connection = response.extensions.get("connection_diagnostics", {})
-    metadata: dict[str, DiagnosticFieldValue] = {
-        key: value
-        for key in ("transport", "tls_source", "tls_backend", "proxy_source")
-        if type(value := connection.get(key)) is str and value in TRANSPORT_ENUM_FIELDS[key]
-    }
-    metadata.update(response_evidence(response))
+    metadata: dict[str, DiagnosticFieldValue] = {**first_party_response_fields(response)}
     metadata.update(fields or {})
     metadata.update(agent_endpoint=endpoint, stage=stage, dispatch_certainty="response_received")
     status = response.status_code

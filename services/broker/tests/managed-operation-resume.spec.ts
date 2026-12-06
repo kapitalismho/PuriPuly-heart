@@ -19,7 +19,7 @@ import {
   createDeviceKeyPair,
   signCanonicalDiscordIssueRequest,
   type DeviceKeyPair,
-} from './test-support/ed25519';
+} from './test-support/installation-proof';
 import { postDiscordIssue, postDiscordStart } from './test-support/trial-api';
 import {
   createTestBrokerEnv,

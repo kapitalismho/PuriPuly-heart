@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import app from '../src/index';
-import { createDeviceKeyPair, signCanonicalVerifyRequest } from './test-support/ed25519';
+import { createDeviceKeyPair, signCanonicalVerifyRequest } from './test-support/installation-proof';
 import { applyBrokerMigrations } from './test-support/migrations';
 import { createTestBrokerEnv } from './test-support/sqlite-d1';
 import { postVerify } from './test-support/trial-api';

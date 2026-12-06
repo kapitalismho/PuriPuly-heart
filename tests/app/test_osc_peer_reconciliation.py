@@ -21,6 +21,7 @@ from puripuly_heart.app.wiring.wiring_audio_test import AudioTestCaptureControl
 from puripuly_heart.app.wiring.wiring_peer_application import compose_peer_application
 from puripuly_heart.config.settings_vnext.facade import save_vnext_settings
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.core.osc.control_schema import OSC_PARAMETER_DEFINITIONS
 from puripuly_heart.core.peer_capture import (
     PeerCaptureSessionState,
     PeerCaptureTargetIntent,
@@ -393,11 +394,11 @@ async def test_real_peer_failed_stop_keeps_cleanup_retry_across_full_local_send(
         assert source.close_calls == 1
         assert h.sender.messages == []
         h.integration._publish_full()
-        assert len(h.sender.messages) == 15
+        assert len(h.sender.messages) == len(OSC_PARAMETER_DEFINITIONS)
         assert (await h.dispatch(False)).applied
         assert source.close_calls == 2
         assert h.commands == [True, False, False]
-        assert len(h.sender.messages) == 15
+        assert len(h.sender.messages) == len(OSC_PARAMETER_DEFINITIONS)
         assert h.integration._pending_controls() == ()
         assert (await h.dispatch(False)).error == "echo_suppressed"
     finally:
@@ -419,12 +420,12 @@ async def test_real_translation_failed_teardown_retry_survives_local_full_send(m
             assert not h.receiver.handlers["control_packet_handler"](PREFIX + TRANS, ("bad",))
         else:
             h.integration._publish_full()
-        assert len(h.sender.messages) == 15
+        assert len(h.sender.messages) == len(OSC_PARAMETER_DEFINITIONS)
         assert h.integration._publisher.last_published[TRANS] is False
         h.failure = None
         assert (await h.dispatch(False)).applied
         assert h.teardowns == 2
-        assert len(h.sender.messages) == 15
+        assert len(h.sender.messages) == len(OSC_PARAMETER_DEFINITIONS)
         assert (await h.dispatch(False)).error == "echo_suppressed"
         assert h.integration._pending_controls() == ()
     finally:
@@ -443,12 +444,12 @@ async def test_failed_runtime_request_is_not_recovered_by_successful_local_send(
         h.reject = True
         assert (await h.dispatch(True, parameter)).error == "application_rejected"
         h.integration._publish_full()
-        assert len(h.sender.messages) == 15
+        assert len(h.sender.messages) == len(OSC_PARAMETER_DEFINITIONS)
         before = len(h.commands)
         h.reject = None
         assert (await h.dispatch(True, parameter)).applied
         assert len(h.commands) == before + 1
-        assert len(h.sender.messages) == 15
+        assert len(h.sender.messages) == len(OSC_PARAMETER_DEFINITIONS)
         assert (await h.dispatch(True, parameter)).error == "echo_suppressed"
     finally:
         await h.close()

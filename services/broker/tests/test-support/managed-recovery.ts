@@ -10,6 +10,7 @@ import {
   saveOperationIssuanceContext,
   startManagedOperationAttempt,
 } from '../../src/managed-operation';
+import { createDeviceKeyPair } from './installation-proof';
 import type { TestBrokerEnv } from './sqlite-d1';
 export interface Deferred {
   promise: Promise<void>;
@@ -110,9 +111,18 @@ export async function seedRecoverableOperation(env: TestBrokerEnv, source: 'disc
   const operationId = buildManagedOperationId();
   const resumeToken = buildManagedOperationResumeToken();
   const subjectRef = source === 'discord' ? `ph-discord-user-v1_${operationId.slice(-24)}` : `ph-qq-subject-v1_${operationId.slice(-24)}`;
+  let devicePublicKey: string | null = null;
+  if (source === 'discord') {
+    if (!installationId) throw new Error('Controlled Discord operation requires an existing installation');
+    ({ devicePublicKey } = await createDeviceKeyPair('ed25519'));
+    env.__db.prepare(
+      `INSERT INTO installations (installation_id, device_public_key, app_version, created_at, last_seen_at)
+       VALUES (?, ?, '1.0.0', ?, ?)`,
+    ).run(installationId, devicePublicKey, now.toISOString(), now.toISOString());
+  }
   const { operation } = await createManagedOperation(env.BROKER_DB, {
     operationId, resumeTokenHash: await hashManagedOperationResumeToken(resumeToken),
-    issueSource: source, subjectRef, installationId, devicePublicKey: source === 'discord' ? `device-${operationId}` : null, now,
+    issueSource: source, subjectRef, installationId, devicePublicKey, now,
   });
   if (source === 'discord') await saveOperationIssuanceContext(env.BROKER_DB, operationId, { hardwareHash: `hardware-${operationId}`, hardwareHashSaltVersion: 7, appVersion: '1.0.0' }, now);
   const started = await startManagedOperationAttempt(env.BROKER_DB, operation, now);

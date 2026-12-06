@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as openRouterUserId from '../src/openrouter-user-id';
-import { signCanonicalIssueRequest } from './test-support/ed25519';
+import { signCanonicalIssueRequest } from './test-support/installation-proof';
 import {
   createPendingReleaseSession,
   mockOpenRouterManagementApi,

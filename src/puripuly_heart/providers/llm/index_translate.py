@@ -54,9 +54,11 @@ def _parse_translation(data: object) -> str:
         ):
             raise IndexServiceUnavailableError("invalid_response")
         content = "\n".join(part["text"] for part in content)
-    if not isinstance(content, str) or not content.strip() or _THOUGHT_MARKER.search(content):
-        raise IndexServiceUnavailableError("invalid_response")
-    return content.strip()
+    if isinstance(content, str) and not _THOUGHT_MARKER.search(content):
+        translated = content.strip()
+        if translated:
+            return translated
+    raise IndexServiceUnavailableError("invalid_response")
 
 
 @dataclass(slots=True)

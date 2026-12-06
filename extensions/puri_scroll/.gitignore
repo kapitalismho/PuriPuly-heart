@@ -1,0 +1,6 @@
+!/src/flutter/puri_scroll/lib/
+!/wheels/
+/wheels/*
+!/wheels/puri_scroll-*-py3-none-any.whl
+.dart_tool/
+.flutter-plugins-dependencies

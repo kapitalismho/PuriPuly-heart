@@ -29,6 +29,7 @@
 | `PuriPuly_MuteSync` | VRChat mute synchronization | Bool | False |
 | `PuriPuly_ChatboxSource` | Include source text in Chatbox output | Bool | False |
 | `PuriPuly_SelfSrcLang` | Self source language | Int | 17 |
+| `PuriPuly_SelfSrcLang2` | Self second spoken language; 255 disables it | Int | 255 |
 | `PuriPuly_SelfDstLang` | Self primary target language | Int | 7 |
 | `PuriPuly_SelfDstLang2` | Self secondary target language; 255 disables it | Int | 255 |
 | `PuriPuly_PeerSrcLang` | Peer source language | Int | 7 |
@@ -74,7 +75,8 @@
 | 10 | Finnish | 22 | Norwegian | 34 | Chinese (Traditional) |
 | 11 | French | 23 | Polish | | |
 
-- Used by: `PuriPuly_SelfSrcLang`, `PuriPuly_SelfDstLang`, `PuriPuly_SelfDstLang2`, `PuriPuly_PeerSrcLang`, `PuriPuly_PeerDstLang`
+- Used by: `PuriPuly_SelfSrcLang`, `PuriPuly_SelfSrcLang2`, `PuriPuly_SelfDstLang`, `PuriPuly_SelfDstLang2`, `PuriPuly_PeerSrcLang`, `PuriPuly_PeerDstLang`
+- `PuriPuly_SelfSrcLang2`: It reads `255` when inactive. It takes effect only when both spoken languages are supported by the selected Self ASR: Soniox, Gemini Transcribe, Qwen Audio, or Auto Select (Cloud Free Tier) with Gemini and without Deepgram. Otherwise, the second language stays saved and is published again when it takes effect. To clear it, send `255` while active or send the primary source language ID even while inactive.
 - `PuriPuly_SelfDstLang2`: `255` means Off. Selecting the primary target also disables the secondary target.
 
 ### ASR IDs

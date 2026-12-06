@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 
 from puripuly_heart.app.services.overlay.overlay_calibration import OverlayCalibrationOwner
+from puripuly_heart.app.services.overlay.overlay_calibration_application import (
+    OverlayCalibrationApplicationOwner,
+)
 from puripuly_heart.config.overlay_calibration import OverlayCalibration
+from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 
 
 def _owner(
@@ -64,6 +69,49 @@ async def test_owner_commits_draft_then_schedules_persistence_and_runtime_emissi
 
     assert [value.distance for value in persisted] == [1.2]
     assert [value.distance for value in emitted] == [1.2]
+
+
+@pytest.mark.asyncio
+async def test_adjacent_applies_preserve_save_snapshots_and_emit_the_current_placement() -> None:
+    saved = []
+    presented = []
+    logs = []
+    error = RuntimeError("save failed")
+
+    async def save(settings):
+        calibration = settings.intent.overlay.calibration
+        saved.append(calibration.distance)
+        calibration.distance = 5.0
+        if len(saved) == 1:
+            raise error
+
+    async def present(calibration):
+        presented.append(calibration.distance)
+        calibration.distance = 6.0
+
+    application = OverlayCalibrationApplicationOwner(
+        settings=SimpleNamespace(canonical=AppSettingsVNext()),
+        settings_application_provider=lambda: SimpleNamespace(apply_overlay_osc_output=save),
+        overlay_provider=lambda: SimpleNamespace(
+            current_presenter=lambda: SimpleNamespace(update_calibration=present)
+        ),
+        log_diagnostic=lambda message, **kwargs: logs.append((message, kwargs)),
+        ingress_available=lambda: True,
+    )
+    application.set_field("distance", 1.2)
+    application.apply().distance = 4.0
+    application.set_field("distance", 1.3)
+    application.apply()
+    application.set_field("distance", 1.4)
+    application.cancel()
+    await application.wait_pending()
+
+    assert saved == [1.2, 1.3]
+    assert presented == [1.3, 1.3]
+    assert application.current.distance == 1.3
+    assert logs == [
+        ("[Overlay] Calibration task failed", {"level": logging.WARNING, "exception": error})
+    ]
 
 
 def test_owner_syncs_committed_value_without_clobbering_open_draft() -> None:

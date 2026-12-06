@@ -20,6 +20,7 @@ from puripuly_heart.app.services.settings.settings_application import (
 )
 from puripuly_heart.app.wiring import wiring_provider_runtime
 from puripuly_heart.app.wiring.wiring_secrets_factory import create_secret_store
+from puripuly_heart.cli import commands
 from puripuly_heart.cli import main as cli
 from puripuly_heart.cli.transport import ControlServer
 from puripuly_heart.composition import application_runtime
@@ -232,12 +233,12 @@ async def _cli_openrouter_login(path, app, control_addresses, monkeypatch, capsy
     try:
         with monkeypatch.context() as discovery:
             record = SimpleNamespace(instance_id=INSTANCE_ID, port=port, token=token)
-            discovery.setattr(cli, "_instance", lambda _path: record)
+            discovery.setattr(commands, "_instance", lambda _path: record)
             args = cli.build_parser().parse_args(
                 ["--config", str(path), "--timeout", "5", "auth", "login", "openrouter"]
             )
             capsys.readouterr()
-            code = await cli._run(args)
+            code = await commands._run(args)
             output = capsys.readouterr()
         _assert_private(output)
         result = json.loads(output.out)

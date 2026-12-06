@@ -26,6 +26,7 @@ from puripuly_heart.app.ports.broker_client import (
 from puripuly_heart.core import messages, network_clients
 from puripuly_heart.core.external_network import NetworkConfigurationError
 from puripuly_heart.core.first_party_http import response_evidence, response_media_type
+from puripuly_heart.core.installation_auth import request_installation_rotation
 from puripuly_heart.core.qq_auth_diagnostics import exception_fields, safe_fields
 
 from .managed_openrouter_release import (
@@ -76,6 +77,9 @@ class HttpManagedOpenRouterBrokerClient:
 
     def __post_init__(self) -> None:
         self.base_url = _normalize_base_url(self.base_url)
+
+    async def rotate_installation(self, request: dict[str, str]) -> Mapping[str, object]:
+        return await request_installation_rotation(await self._get_http_client(), request)
 
     async def challenge(
         self,

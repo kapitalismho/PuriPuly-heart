@@ -5,7 +5,7 @@ import {
   signCanonicalDiscordIssueRequest,
   type DeviceKeyPair,
   type SignedDiscordIssueRequestInput,
-} from './test-support/ed25519';
+} from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import { createTestBrokerEnv, type TestBrokerEnv } from './test-support/sqlite-d1';
 import { postDiscordIssue, postDiscordStart } from './test-support/trial-api';
@@ -277,7 +277,7 @@ async function signedIssueRequest(
   overrides: Partial<SignedDiscordIssueRequestInput> = {},
 ): Promise<
   SignedDiscordIssueRequestInput & {
-    signature_alg: 'ed25519';
+    signature_alg: 'ed25519' | 'ml-dsa-44';
     signature: string;
   }
 > {

@@ -30,6 +30,7 @@ export interface CreateManagedKeyDeliveryInput {
   issueSource: ManagedKeyDeliveryIssueSource;
   subjectRef?: string | null;
   installationId?: string | null;
+  devicePublicKey?: string;
   managedCredentialRef: string;
   createdAt: Date;
   expiresAt: Date;
@@ -74,14 +75,17 @@ export async function createManagedKeyDelivery(
           operation_id,
           attempt_index
         ) SELECT ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?
-          WHERE ? IS NULL OR EXISTS (
+          WHERE (? IS NULL OR EXISTS (
             SELECT 1 FROM managed_operations operation
             JOIN managed_operation_attempts attempt ON attempt.operation_id = operation.operation_id
              AND attempt.attempt_index = ?
             WHERE operation.operation_id = ? AND operation.current_attempt_index = attempt.attempt_index
              AND operation.state = 'CREATING' AND attempt.cleanup_token IS NULL
              AND attempt.outcome = 'created' AND attempt.managed_credential_ref = ?
-          )`,
+          ))
+          ${input.devicePublicKey ? `AND EXISTS (
+            SELECT 1 FROM installations WHERE installation_id = ? AND device_public_key = ?
+          )` : ''}`,
     )
     .bind(
       deliveryId,
@@ -98,6 +102,7 @@ export async function createManagedKeyDelivery(
       input.attemptIndex ?? null,
       input.operationId ?? null,
       input.managedCredentialRef,
+      ...(input.devicePublicKey ? [input.installationId ?? null, input.devicePublicKey] : []),
     )
     .run();
   if (Number(result.meta.changes ?? 0) !== 1) throw new Error('managed delivery attempt is no longer owned');

@@ -112,12 +112,13 @@ def test_stt_runtime_resolution_resolves_qwen_region_endpoint_and_custom_terms()
     assert config.custom_terms == {"ko-KR": ("Puripuly", "VRChat")}
 
 
-def test_peer_auto_source_mode_requires_provider_capability() -> None:
+@pytest.mark.parametrize("channel", ["self", "peer"])
+def test_auto_source_mode_requires_provider_capability(channel: str) -> None:
     runtime_resolution = _runtime_resolution_module()
 
     gpu = runtime_resolution.resolve_stt_config(
         runtime_resolution.STTRuntimeIntent(
-            channel="peer",
+            channel=channel,
             provider=runtime_resolution.STT_PROVIDER_LOCAL_QWEN_GPU,
             source_language="ja",
             source_mode="auto",
@@ -125,16 +126,8 @@ def test_peer_auto_source_mode_requires_provider_capability() -> None:
     )
     unsupported = runtime_resolution.resolve_stt_config(
         runtime_resolution.STTRuntimeIntent(
-            channel="peer",
+            channel=channel,
             provider=runtime_resolution.STT_PROVIDER_LOCAL_CPU_AUTO,
-            source_language="ja",
-            source_mode="auto",
-        )
-    )
-    self_gpu = runtime_resolution.resolve_stt_config(
-        runtime_resolution.STTRuntimeIntent(
-            channel="self",
-            provider=runtime_resolution.STT_PROVIDER_LOCAL_QWEN_GPU,
             source_language="ja",
             source_mode="auto",
         )
@@ -142,29 +135,21 @@ def test_peer_auto_source_mode_requires_provider_capability() -> None:
 
     assert gpu.source_mode == "auto"
     assert unsupported.source_mode == "manual"
-    assert self_gpu.source_mode == "manual"
 
 
-def test_qwen_audio_runtime_keeps_peer_auto_mode_but_not_self_auto_mode() -> None:
+@pytest.mark.parametrize("channel", ["self", "peer"])
+def test_qwen_audio_runtime_keeps_auto_source_mode(channel: str) -> None:
     runtime_resolution = _runtime_resolution_module()
 
     audio = runtime_resolution.resolve_stt_config(
         runtime_resolution.STTRuntimeIntent(
-            channel="peer",
-            provider=runtime_resolution.STT_PROVIDER_QWEN_AUDIO,
-            source_mode="auto",
-        )
-    )
-    self_audio = runtime_resolution.resolve_stt_config(
-        runtime_resolution.STTRuntimeIntent(
-            channel="self",
+            channel=channel,
             provider=runtime_resolution.STT_PROVIDER_QWEN_AUDIO,
             source_mode="auto",
         )
     )
 
     assert audio.source_mode == "auto"
-    assert self_audio.source_mode == "manual"
 
 
 def test_qwen_audio_auto_resolution_propagates_expected_language_hints() -> None:
@@ -237,50 +222,44 @@ def test_gemini_transcribe_auto_resolution_keeps_expected_language_codes() -> No
     assert manual.provider_options["auto_language"] is False
 
 
-def test_stt_supports_peer_auto_detection_includes_qwen_audio() -> None:
+def test_stt_supports_auto_language_detection_includes_qwen_audio() -> None:
     runtime_resolution = _runtime_resolution_module()
 
-    assert runtime_resolution.stt_supports_peer_auto_detection("soniox")
-    assert runtime_resolution.stt_supports_peer_auto_detection("local_qwen_gpu")
-    assert runtime_resolution.stt_supports_peer_auto_detection("qwen_audio")
-    assert not runtime_resolution.stt_supports_peer_auto_detection("deepgram")
-    assert runtime_resolution.stt_supports_peer_auto_detection("rolling_free")
-    assert runtime_resolution.stt_supports_peer_auto_detection(
+    assert runtime_resolution.stt_supports_auto_language_detection("soniox")
+    assert runtime_resolution.stt_supports_auto_language_detection("local_qwen_gpu")
+    assert runtime_resolution.stt_supports_auto_language_detection("qwen_audio")
+    assert not runtime_resolution.stt_supports_auto_language_detection("deepgram")
+    assert runtime_resolution.stt_supports_auto_language_detection("rolling_free")
+    assert runtime_resolution.stt_supports_auto_language_detection(
         "rolling_free", rolling_members=("gemini_transcribe", "deepgram")
     )
-    assert runtime_resolution.stt_supports_peer_auto_detection(
+    assert runtime_resolution.stt_supports_auto_language_detection(
         "rolling_free", rolling_members=("elevenlabs_scribe",)
     )
-    assert not runtime_resolution.stt_supports_peer_auto_detection(
+    assert not runtime_resolution.stt_supports_auto_language_detection(
         "rolling_free", rolling_members=("deepgram",)
     )
 
 
-def test_rolling_peer_auto_source_mode_requires_auto_capable_member() -> None:
+@pytest.mark.parametrize("channel", ["self", "peer"])
+def test_rolling_auto_source_mode_requires_auto_capable_member(channel: str) -> None:
     runtime_resolution = _runtime_resolution_module()
 
     auto = runtime_resolution.STTRuntimeIntent(
-        channel="peer",
+        channel=channel,
         provider=runtime_resolution.STT_PROVIDER_ROLLING_FREE,
         source_mode="auto",
         rolling_members=(runtime_resolution.STT_PROVIDER_GEMINI_TRANSCRIBE,),
     )
     deepgram_only = runtime_resolution.STTRuntimeIntent(
-        channel="peer",
+        channel=channel,
         provider=runtime_resolution.STT_PROVIDER_ROLLING_FREE,
         source_mode="auto",
         rolling_members=(runtime_resolution.STT_PROVIDER_DEEPGRAM,),
     )
-    self_channel = runtime_resolution.STTRuntimeIntent(
-        channel="self",
-        provider=runtime_resolution.STT_PROVIDER_ROLLING_FREE,
-        source_mode="auto",
-        rolling_members=(runtime_resolution.STT_PROVIDER_GEMINI_TRANSCRIBE,),
-    )
 
     assert auto.source_mode == "auto"
     assert deepgram_only.source_mode == "manual"
-    assert self_channel.source_mode == "manual"
 
 
 def test_default_peer_stt_runtime_intent_uses_desktop_peer_vad_defaults() -> None:

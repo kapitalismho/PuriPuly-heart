@@ -31,7 +31,10 @@ from puripuly_heart.core.managed_credential import (
     ManagedCredentialBinding,
     credential_binding_secret,
 )
-from puripuly_heart.core.managed_identity import ensure_managed_identity_bundle
+from puripuly_heart.core.managed_identity import (
+    ensure_managed_identity_bundle,
+    load_existing_managed_identity_bundle,
+)
 from puripuly_heart.core.openrouter.managed_openrouter_broker_client import (
     HttpManagedOpenRouterBrokerClient,
 )
@@ -71,6 +74,8 @@ def _canonical_settings(settings: ReleaseSettings) -> AppSettingsVNext:
 
 @dataclass
 class FakeManagedReleaseClient:
+    base_url = "https://broker.invalid"
+
     challenge_result: object | None = None
     verify_result: object | None = None
     issue_result: object | None = None
@@ -2081,7 +2086,7 @@ async def test_issue_non_trial_code_with_revoked_lifecycle_stops_with_contact_co
 
 
 @pytest.mark.asyncio
-async def test_issue_restarts_when_identity_bundle_regenerates_before_issue() -> None:
+async def test_retained_issue_does_not_regenerate_missing_existing_identity() -> None:
     settings = ReleaseSettings()
     settings.openrouter.selected_source = OpenRouterCredentialSource.MANAGED
     settings.managed_identity.installation_id = "018f1f56-9f2d-7abc-9def-1234567890ab"
@@ -2104,7 +2109,10 @@ async def test_issue_restarts_when_identity_bundle_regenerates_before_issue() ->
 
     result = await service.ensure_key_for_llm_start()
 
-    assert result.behavior == ManagedOpenRouterReleaseBehavior.RESTART
+    assert result.behavior == ManagedOpenRouterReleaseBehavior.STOP
+    assert result.diagnostics.code == "managed_identity_recovery_required"
+    assert settings.managed_identity.installation_id == "018f1f56-9f2d-7abc-9def-1234567890ab"
+    assert settings.managed_identity.release_token == "release-token-1"
     assert client.calls == []
 
 
@@ -2326,7 +2334,7 @@ async def test_prepare_for_translation_preserves_identity_on_binding_mismatch_se
     assert result.behavior == ManagedOpenRouterReleaseBehavior.STOP
     assert result.message_key == "discord_auth.error.action_required"
     assert settings.managed_identity.installation_id == first_bundle.installation_id
-    assert secrets.get("managed_device_public_key") == first_bundle.device_public_key
+    assert load_existing_managed_identity_bundle(service.managed_state, secrets) == first_bundle
     assert settings.managed_identity.release_token is None
     assert settings.managed_identity.release_token_expires_at is None
     assert secrets.get(OPENROUTER_MANAGED_API_KEY_SECRET) is None

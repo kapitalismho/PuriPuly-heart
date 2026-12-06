@@ -95,6 +95,23 @@ async def test_owner_preserves_qwen_success_and_failure_outcomes() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ("alibaba_beijing", "alibaba_singapore"))
+async def test_qwen_key_timeout_keeps_region_but_reports_qwen_provider(provider: str) -> None:
+    owner = ProviderCredentialVerificationOwner(verifier=RecordingVerifier(failure=TimeoutError()))
+    outcome = await owner.verify(
+        ProviderCredentialVerificationRequest(
+            provider=provider, api_key="secret", selected_model="qwen"
+        )
+    )
+
+    assert outcome.status == PROVIDER_CREDENTIAL_ERROR
+    assert outcome.provider == provider
+    assert outcome.diagnostics is not None
+    assert outcome.diagnostics.code == "provider.timeout"
+    assert outcome.diagnostics.fields["provider"] == "qwen"
+
+
+@pytest.mark.asyncio
 async def test_owner_rejects_empty_and_unknown_credentials_without_verifier_calls() -> None:
     verifier = RecordingVerifier()
     owner = ProviderCredentialVerificationOwner(verifier=verifier)

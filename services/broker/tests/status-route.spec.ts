@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createDeviceKeyPair, signCanonicalStatusRequest } from './test-support/ed25519';
+import { createDeviceKeyPair, signCanonicalStatusRequest } from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import { createTestBrokerEnv } from './test-support/sqlite-d1';
 import { getTrialStatus } from './test-support/trial-api';

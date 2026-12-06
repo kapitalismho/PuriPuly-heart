@@ -27,7 +27,7 @@ def model_asset_choices() -> tuple[ModelAssetChoice, ...]:
     choices = []
     for model_id, name, key in (
         (GRANITE_MODEL_ID, "Granite Speech 5.0 Multilingual Q8_0", "granite"),
-        (GIGAAM_MODEL_ID, "GigaAM-v3 e2e-CTC Q8_0", "gigaam"),
+        (GIGAAM_MODEL_ID, "GigaAM-v4 e2e-RNN-T Q8_0", "gigaam"),
         (FUN_ASR_NANO_MODEL_ID, "Fun-ASR-Nano-2512 Q8_0", "fun_asr_nano"),
         (FUN_ASR_MLT_NANO_MODEL_ID, "Fun-ASR-MLT-Nano-2512 Q8_0", "fun_asr_mlt_nano"),
         (PARAKEET_JAPANESE_MODEL_ID, "Parakeet TDT/CTC 0.6B Japanese INT8", "parakeet_ja"),

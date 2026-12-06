@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 from puripuly_heart.core.diagnostics import (
     deserialize_diagnostics,
+    is_steamvr_version,
     sanitize_diagnostic_fields,
     serialize_diagnostics,
 )
@@ -68,6 +69,7 @@ _CLASSIFICATIONS = frozenset(
         "healthy_idle",
     }
 )
+_STEAMVR_SCENE_APPS = frozenset({"absent", "present"})
 _STAGES = frozenset(
     {
         "logical_revision_accepted",
@@ -158,6 +160,8 @@ def project_child_owner_status(message: Mapping[str, object]) -> dict[str, objec
             "confirmed_hide",
             "desired_visible",
             "observed_runtime_visible",
+            "steamvr_scene_app",
+            "steamvr_version",
             "due_elapsed_ms",
             "in_flight_stage",
             "primary_failure_reason",
@@ -203,6 +207,14 @@ def project_child_owner_status(message: Mapping[str, object]) -> dict[str, objec
     stage = message.get("in_flight_stage")
     projected["in_flight_stage"] = stage if isinstance(stage, str) and stage in _STAGES else None
     rejected += int(stage is not None and (not isinstance(stage, str) or stage not in _STAGES))
+    scene_app = message.get("steamvr_scene_app")
+    known_scene_app = isinstance(scene_app, str) and scene_app in _STEAMVR_SCENE_APPS
+    projected["steamvr_scene_app"] = scene_app if known_scene_app else None
+    rejected += int(scene_app is not None and not known_scene_app)
+    steamvr_version = message.get("steamvr_version")
+    known_steamvr_version = is_steamvr_version(steamvr_version)
+    projected["steamvr_version"] = steamvr_version if known_steamvr_version else None
+    rejected += int(steamvr_version is not None and not known_steamvr_version)
     projected["rejected_records"] = (projected.get("rejected_records") or 0) + rejected
     return projected
 

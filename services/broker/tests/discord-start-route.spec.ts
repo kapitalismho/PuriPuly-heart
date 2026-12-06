@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import app from '../src/index';
-import { createDeviceKeyPair } from './test-support/ed25519';
+import { createDeviceKeyPair } from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import { createTestBrokerEnv } from './test-support/sqlite-d1';
 import { updateAbuseControls } from './test-support/abuse-controls';

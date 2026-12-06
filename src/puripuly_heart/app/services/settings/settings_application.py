@@ -21,6 +21,7 @@ from puripuly_heart.app.ports.settings_view import (
     CustomSttEndpointEdit,
     CustomSttExtraEdit,
     CustomSttModelEdit,
+    CustomSttRealtimeProfileEdit,
     CustomVocabularySettingsIntent,
     DesktopAudioOutputSettingsIntent,
     DesktopOverlayBackgroundAlphaIntent,
@@ -114,10 +115,12 @@ from puripuly_heart.config.resolved import (
     VAD_ONSET_MIN,
     is_valid_vad_onset_threshold,
 )
+from puripuly_heart.config.runtime_resolution import stt_secondary_source_language_codes
 from puripuly_heart.config.settings_vnext.schema import (
     AppSettingsVNext,
     DesktopFletOverlayPositionIntent,
     ProviderVerificationEntry,
+    TranslationIntent,
 )
 from puripuly_heart.config.translation_values import (
     TranslationConnection,
@@ -227,20 +230,36 @@ def _dedicated_api_host(regional: object) -> str:
     return str(getattr(regional, "api_host", ""))
 
 
-def settings_view_surface_snapshots(
-    settings: object,
-) -> tuple[
-    ProviderSettingsSnapshot,
-    GeneralSettingsSnapshot,
-    PromptSettingsSnapshot,
-    OverlaySettingsSnapshot,
-]:
+def _snapshot_settings(settings: object) -> AppSettingsVNext:
     if not isinstance(settings, AppSettingsVNext):
         raise TypeError("settings snapshots require AppSettingsVNext")
+    return settings
+
+
+def _translation_selection_snapshot(translation: TranslationIntent) -> TranslationSelectionSnapshot:
+    return TranslationSelectionSnapshot(
+        model=_translation_model(translation.model),
+        connection=_translation_connection(translation.connection),
+        connection_history=tuple(
+            (_translation_model(model), _translation_connection(connection))
+            for model, connection in translation.connection_history.items()
+        ),
+        http_extension_id=translation.http_extension_id,
+        previous_llm_model=_optional_translation_model(translation.previous_llm_model),
+        gpu_device_id=translation.gpu_device_id,
+    )
+
+
+def translation_selection_snapshot(settings: object) -> TranslationSelectionSnapshot:
+    return _translation_selection_snapshot(_snapshot_settings(settings).intent.translation)
+
+
+def provider_settings_snapshot(settings: object) -> ProviderSettingsSnapshot:
+    settings = _snapshot_settings(settings)
     intent = settings.intent
     translation = intent.translation
     verification = settings.state.provider_verification
-    provider = ProviderSettingsSnapshot(
+    return ProviderSettingsSnapshot(
         stt_provider=STTProviderName(intent.stt.provider),
         peer_stt_provider=STTProviderName(intent.peer_stt.provider),
         cloud_free_tier_providers=normalize_cloud_free_tier_providers(
@@ -253,17 +272,7 @@ def settings_view_surface_snapshots(
         llm_provider=LLMProviderName(
             provider_llm_for_translation(translation.model, translation.connection)
         ),
-        translation=TranslationSelectionSnapshot(
-            model=_translation_model(translation.model),
-            connection=_translation_connection(translation.connection),
-            connection_history=tuple(
-                (_translation_model(model), _translation_connection(connection))
-                for model, connection in translation.connection_history.items()
-            ),
-            http_extension_id=translation.http_extension_id,
-            previous_llm_model=_optional_translation_model(translation.previous_llm_model),
-            gpu_device_id=translation.gpu_device_id,
-        ),
+        translation=_translation_selection_snapshot(translation),
         stt_gpu_device_id=intent.stt.gpu_device_id,
         qwen_region=QwenRegion(intent.translation.qwen.region),
         local_llm_base_url=intent.local_llm.base_url,
@@ -275,6 +284,7 @@ def settings_view_surface_snapshots(
         ),
         custom_stt_mode=intent.stt.custom.mode,
         custom_stt_compatibility=intent.stt.custom.compatibility,
+        custom_stt_realtime_profile=intent.stt.custom.realtime_profile,
         custom_stt_endpoint=intent.stt.custom.endpoint,
         custom_stt_model=intent.stt.custom.model,
         custom_stt_extra_json=json.dumps(
@@ -308,7 +318,11 @@ def settings_view_surface_snapshots(
         qwen_api_host_beijing=_dedicated_api_host(translation.qwen.beijing),
         qwen_api_host_singapore=_dedicated_api_host(translation.qwen.singapore),
     )
-    general = GeneralSettingsSnapshot(
+
+
+def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
+    intent = _snapshot_settings(settings).intent
+    return GeneralSettingsSnapshot(
         locale=intent.ui.locale,
         effective_peer_source_language=intent.languages.effective_peer_source,
         input_host_api=intent.audio.input_host_api,
@@ -332,8 +346,13 @@ def settings_view_surface_snapshots(
         photo_route=intent.photo.route,
         photo_delete_translated=intent.photo.delete_translated,
     )
+
+
+def prompt_settings_snapshot(settings: object) -> PromptSettingsSnapshot:
+    settings = _snapshot_settings(settings)
+    intent = settings.intent
     source_language = intent.languages.source_language
-    prompt = PromptSettingsSnapshot(
+    return PromptSettingsSnapshot(
         active_provider_key=_active_prompt_key(settings),
         source_language=source_language,
         system_prompt=resolve_system_prompt(intent.prompts.system_prompt_override),
@@ -345,8 +364,12 @@ def settings_view_surface_snapshots(
             if language != source_language
         ),
     )
+
+
+def overlay_settings_snapshot(settings: object) -> OverlaySettingsSnapshot:
+    intent = _snapshot_settings(settings).intent
     calibration = intent.overlay.calibration
-    overlay = OverlaySettingsSnapshot(
+    return OverlaySettingsSnapshot(
         target=intent.overlay.target,
         show_translation=intent.overlay.show_translation,
         show_peer_original=intent.overlay.show_peer_original,
@@ -362,7 +385,22 @@ def settings_view_surface_snapshots(
             text_scale=calibration.text_scale,
         ),
     )
-    return provider, general, prompt, overlay
+
+
+def settings_view_surface_snapshots(
+    settings: object,
+) -> tuple[
+    ProviderSettingsSnapshot,
+    GeneralSettingsSnapshot,
+    PromptSettingsSnapshot,
+    OverlaySettingsSnapshot,
+]:
+    return (
+        provider_settings_snapshot(settings),
+        general_settings_snapshot(settings),
+        prompt_settings_snapshot(settings),
+        overlay_settings_snapshot(settings),
+    )
 
 
 def osc_control_presentation_state(
@@ -388,6 +426,14 @@ def osc_control_presentation_state(
         translation=canonical_state.translation,
         captions=canonical_state.captions,
         peer_source_mode=intent.languages.peer_source_mode,
+        self_secondary_source_language=intent.languages.secondary_source_language,
+        self_secondary_source_language_codes=tuple(
+            sorted(
+                stt_secondary_source_language_codes(
+                    intent.stt.provider, rolling_members=intent.stt.cloud_free_tier_providers
+                )
+            )
+        ),
         mute_sync=canonical_state.mute_sync,
         chatbox_source=canonical_state.chatbox_source,
         self_source_language=canonical_state.self_source_language,
@@ -859,6 +905,14 @@ def materialize_provider_apply_intent(
                     ),
                 ),
             )
+        elif isinstance(edit, CustomSttRealtimeProfileEdit):
+            updated = _with_intent(
+                updated,
+                stt=replace(
+                    updated.intent.stt,
+                    custom=replace(updated.intent.stt.custom, realtime_profile=edit.profile),
+                ),
+            )
         elif isinstance(edit, SystemPromptEdit):
             updated = _with_intent(
                 updated,
@@ -877,6 +931,7 @@ def language_selection_reloads_settings_view(
     languages = current.intent.languages
     return (
         change.source_code != languages.source_language
+        or change.secondary_source_code != languages.secondary_source_language
         or change.target_code != languages.target_language
         or change.secondary_target_code != languages.secondary_target_language
         or change.peer_source_code != languages.peer_source_language
@@ -898,6 +953,7 @@ def materialize_language_selection(
         languages=replace(
             current.intent.languages,
             source_language=change.source_code,
+            secondary_source_language=change.secondary_source_code,
             target_language=change.target_code,
             secondary_target_language=change.secondary_target_code,
             peer_source_mode=change.peer_source_mode,
@@ -942,8 +998,7 @@ class SettingsApplicationOwner:
             and current is not None
             and (
                 provider_requested
-                or settings_view_surface_snapshots(current)[0]
-                != settings_view_surface_snapshots(next_settings)[0]
+                or provider_settings_snapshot(current) != provider_settings_snapshot(next_settings)
                 or self.provider_runtime.llm_signature_builder(current)
                 != self.provider_runtime.llm_signature_builder(next_settings)
             )

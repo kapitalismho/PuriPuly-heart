@@ -11,12 +11,14 @@ from pathlib import Path
 from uuid import uuid4
 
 from puripuly_heart.core.lifecycle import LifecycleScope
-from puripuly_heart.core.owned_thread import run_owned_thread_call
+from puripuly_heart.core.owned_thread import run_owned_thread_call, wait_for_owned_future
 
 from .capture import PhotoCapture
 from .image import PhotoImageError, PreparedPhoto
 from .parsing import PhotoBlockParser, PhotoParseError, PhotoParseEvent
 from .protocol import (
+    GEMINI_PHOTO_FALLBACK_MODEL,
+    GEMINI_PHOTO_PRIMARY_MODEL,
     PhotoProviderConnection,
     PhotoProviderError,
     PhotoRequestSent,
@@ -40,11 +42,12 @@ class _Photo:
     is_current: Callable[[], bool] = field(default=lambda: True, repr=False)
     photo_id: str = field(default_factory=lambda: str(uuid4()))
     attempt_id: int = 0
+    target_language: str | None = None
     starts: int = 0
     phase: str = "offer"
     visible: bool = False
     failure_code: str | None = None
-    image: PreparedPhoto | None = None
+    preview: dict[str, str | int] | None = None
     preparations: dict[int, dict] = field(default_factory=dict)
     blocks: list[dict] = field(default_factory=list)
     excluded: dict[int, str] = field(default_factory=dict)
@@ -103,7 +106,6 @@ class PhotoLifecycle:
         value = None
         if photo is not None:
             capture = photo.capture
-            image = photo.image
             value = {
                 "photo_id": photo.photo_id,
                 "path": str(capture.path),
@@ -111,18 +113,11 @@ class PhotoLifecycle:
                 "file_size": capture.file_size,
                 "shutter_unix_ms": capture.shutter_unix_ns // 1_000_000,
                 "attempt_id": photo.attempt_id,
+                "target_language": photo.target_language,
                 "phase": photo.phase,
                 "offer_open": photo.phase == "offer" and self._age(photo) < 10,
                 "visible": photo.visible,
-                "image": (
-                    None
-                    if image is None
-                    else {
-                        "path": str(image.source_path),
-                        "width": image.source_width,
-                        "height": image.source_height,
-                    }
-                ),
+                "image": None if photo.preview is None else photo.preview.copy(),
                 "preparations": [dict(item) for item in photo.preparations.values()],
                 "blocks": [dict(item) for item in photo.blocks],
                 "excluded_blocks": list(photo.excluded),
@@ -318,14 +313,18 @@ class PhotoLifecycle:
                 self._exclude(photo, index, "photo_incomplete_block")
 
     def _accept_parsed(
-        self, photo: _Photo, parsed: PhotoParseEvent, google: bool, elapsed: float
+        self,
+        photo: _Photo,
+        image: PreparedPhoto,
+        parsed: PhotoParseEvent,
+        google: bool,
+        elapsed: float,
     ) -> None:
         if parsed.index in photo.excluded:
             return
         if parsed.kind == "bbox_ready":
-            assert photo.image is not None
             try:
-                mapped = photo.image.map_box(parsed.bbox, google=google)
+                mapped = image.map_box(parsed.bbox, google=google)
             except PhotoImageError as error:
                 self._exclude(photo, parsed.index, error.code)
                 return
@@ -363,53 +362,96 @@ class PhotoLifecycle:
         self._measure(photo, parsed.kind, duration_ms=elapsed, block_id=parsed.index)
         self._changed()
 
-    async def _connection(self, photo: _Photo, model: str | None) -> PhotoProviderConnection:
+    async def _route_for(self, photo: _Photo) -> PhotoRoute:
         route = await self._resolve_route()
         if not self._active(photo) or route is None or route.identity != photo.route.identity:
             raise PhotoProviderError("photo_route_changed", retryable=False)
-        return route.connect(model)
+        return route
 
-    async def _run(self, photo: _Photo) -> None:
-        connection: PhotoProviderConnection | None = None
-        try:
-            for setup in range(2):
-                try:
-                    connection = await self._connection(photo, None)
-                    await asyncio.wait_for(connection.preopen(), timeout=10)
-                    if not self._active(photo):
-                        return
-                    self._measure(photo, "connection", duration_ms=connection.connect_ms)
-                    break
-                except Exception as exc:
-                    if connection is not None:
-                        await connection.close()
-                        connection = None
-                    if setup or isinstance(exc, PhotoProviderError) and not exc.retryable:
-                        raise
-            if not photo.pull.is_set():
-                await asyncio.wait_for(photo.pull.wait(), timeout=max(0, 10 - self._age(photo)))
-            if not self._active(photo):
-                return
-            photo.directory = tempfile.TemporaryDirectory(
-                prefix="puripuly-photo-", dir=self._temporary_root
-            )
-            photo.image = await self._prepare(
-                photo.photo_id,
-                photo.attempt_id,
-                photo.capture.path,
-                Path(photo.directory.name),
-                expected_file_id=photo.capture.file_id,
-            )
-            if not self._active(photo):
-                return
+    async def _prepare_on_pull(self, photo: _Photo) -> PreparedPhoto:
+        if not photo.pull.is_set():
+            async with asyncio.timeout(max(0, 10 - self._age(photo))):
+                await photo.pull.wait()
+        if not self._active(photo):
+            raise PhotoProviderError("photo_route_changed", retryable=False)
+        photo.directory = tempfile.TemporaryDirectory(
+            prefix="puripuly-photo-", dir=self._temporary_root
+        )
+        image = await self._prepare(
+            photo.photo_id,
+            photo.attempt_id,
+            photo.capture.path,
+            Path(photo.directory.name),
+            expected_file_id=photo.capture.file_id,
+        )
+        if self._active(photo):
             self._measure(
                 photo,
                 "preparation",
-                duration_ms=photo.image.preparation_ms,
-                image_base64_bytes=len(photo.image.jpeg_base64),
+                duration_ms=image.preparation_ms,
+                image_base64_bytes=len(image.jpeg_base64),
             )
+        return image
+
+    async def _close_connection(self, photo: _Photo, connection: PhotoProviderConnection) -> bool:
+        try:
+            await wait_for_owned_future(asyncio.create_task(connection.close()))
+        except Exception:
+            self._measure(photo, "cleanup_failed", failure_code="photo_connection_close_failed")
+            return False
+        return True
+
+    async def _run(self, photo: _Photo) -> None:
+        connection: PhotoProviderConnection | None = None
+        preparation = asyncio.create_task(
+            self._prepare_on_pull(photo), name="photo-prepare-on-pull"
+        )
+
+        async def open_connection() -> None:
+            nonlocal connection
+            for setup in range(2):
+                try:
+                    route = await self._route_for(photo)
+                    if preparation.done():
+                        preparation.result()
+                    connection = route.connect(None)
+                    async with asyncio.timeout(10):
+                        await connection.preopen()
+                    if not self._active(photo):
+                        raise PhotoProviderError("photo_route_changed", retryable=False)
+                    self._measure(photo, "connection", duration_ms=connection.connect_ms)
+                    return
+                except Exception as exc:
+                    if setup or isinstance(exc, PhotoProviderError) and not exc.retryable:
+                        raise
+                    if preparation.done():
+                        preparation.result()
+                    if connection is not None:
+                        closing, connection = connection, None
+                        if not await self._close_connection(photo, closing):
+                            raise
+
+        setup_task = asyncio.create_task(open_connection(), name="photo-preopen")
+        tasks = (preparation, setup_task)
+        try:
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in tasks:
+                if task in done:
+                    task.result()
+            if pending:
+                await asyncio.wait(pending)
+            setup_task.result()
+            if not self._active(photo):
+                return
+            image = preparation.result()
+            photo.preview = {
+                "path": str(image.source_path),
+                "width": image.source_width,
+                "height": image.source_height,
+            }
             self._changed()
             target_language = self._target_language()
+            photo.target_language = target_language
             for execution in range(2):
                 assert connection is not None
                 parser = PhotoBlockParser(google=connection.google)
@@ -417,11 +459,9 @@ class PhotoLifecycle:
                 completed = False
                 first_text = True
                 try:
-                    route = await self._resolve_route()
-                    if route is None or route.identity != photo.route.identity:
-                        raise PhotoProviderError("photo_route_changed", retryable=False)
+                    await self._route_for(photo)
                     async with contextlib.aclosing(
-                        connection.stream(photo.image, target_language)
+                        connection.stream(image, target_language)
                     ) as stream:
                         async for event in stream:
                             if not self._active(photo):
@@ -442,7 +482,9 @@ class PhotoLifecycle:
                                     self._measure(photo, "ttft", duration_ms=elapsed)
                                     first_text = False
                                 for parsed in parser.feed(event.text):
-                                    self._accept_parsed(photo, parsed, connection.google, elapsed)
+                                    self._accept_parsed(
+                                        photo, image, parsed, connection.google, elapsed
+                                    )
                             elif isinstance(event, PhotoStreamCompleted):
                                 if sent is None or completed:
                                     raise PhotoProviderError("photo_send_contract", retryable=False)
@@ -509,10 +551,10 @@ class PhotoLifecycle:
                     ):
                         raise error from None
                     model = (
-                        "gemini-3.1-flash-lite"
+                        GEMINI_PHOTO_FALLBACK_MODEL
                         if error.quota
                         and connection.google
-                        and connection.model == "gemini-3.5-flash-lite"
+                        and connection.model == GEMINI_PHOTO_PRIMARY_MODEL
                         and not photo.blocks
                         else connection.model
                     )
@@ -530,7 +572,8 @@ class PhotoLifecycle:
                     photo.phase = "preparing"
                     self._draw_eligible = {(photo.photo_id, photo.attempt_id)}
                     self._changed()
-                    connection = await self._connection(photo, model)
+                    route = await self._route_for(photo)
+                    connection = route.connect(model)
                     await asyncio.wait_for(connection.preopen(), timeout=10)
                     self._measure(photo, "connection", duration_ms=connection.connect_ms)
         except asyncio.CancelledError:
@@ -557,13 +600,13 @@ class PhotoLifecycle:
                 self._measure(photo, "failed", failure_code=photo.failure_code)
                 self._changed()
         finally:
-            if connection is not None:
-                try:
-                    await connection.close()
-                except Exception:
-                    self._measure(
-                        photo, "cleanup_failed", failure_code="photo_connection_close_failed"
-                    )
+            for task in tasks:
+                task.cancel()
+            try:
+                await wait_for_owned_future(asyncio.gather(*tasks, return_exceptions=True))
+            finally:
+                if connection is not None:
+                    await self._close_connection(photo, connection)
 
     async def _release(self, photo: _Photo) -> Exception | None:
         if photo.directory is not None:

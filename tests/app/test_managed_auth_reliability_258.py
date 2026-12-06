@@ -70,6 +70,8 @@ def isolated_home(tmp_path, monkeypatch):
 
 
 class Broker:
+    base_url = "https://broker.invalid"
+
     def __init__(self, source, owner, store):
         self.source = source
         self.owner = owner
@@ -628,16 +630,19 @@ def test_retirement_prunes_known_extensions_without_changing_authority():
 
 @pytest.mark.asyncio
 async def test_cancelled_identity_work_settles_before_task_completion(isolated_home, monkeypatch):
+    from puripuly_heart.core import installation_auth
+    from puripuly_heart.core.managed_identity import load_existing_managed_identity_bundle
+
     owner, store, boundary, broker, release, adapter = component(isolated_home, "qq")
     entered, finish = threading.Event(), threading.Event()
-    real_ensure = factory.ensure_managed_identity_bundle
+    real_ensure = installation_auth.ensure_managed_identity_bundle
 
     def gated(state, secrets):
         entered.set()
         assert finish.wait(10)
         return real_ensure(state, secrets)
 
-    monkeypatch.setattr(factory, "ensure_managed_identity_bundle", gated)
+    monkeypatch.setattr(installation_auth, "ensure_managed_identity_bundle", gated)
     identity = factory.ManagedIdentityPreflightAdapter(release.managed_state, boundary)
     task = asyncio.create_task(identity.ensure_bundle())
     try:
@@ -652,7 +657,10 @@ async def test_cancelled_identity_work_settles_before_task_completion(isolated_h
             SettingsVNextCanonicalPersistenceAdapter().load_active(owner.path).canonical_settings
         )
         assert saved.state.managed_connection.installation_id
-        assert store.get("managed_device_private_key")
+        loaded = load_existing_managed_identity_bundle(release.managed_state, store)
+        assert loaded is not None
+        assert loaded.installation_id == saved.state.managed_connection.installation_id
+        assert loaded.signature_alg == "ml-dsa-44"
     finally:
         finish.set()
         await asyncio.gather(task, return_exceptions=True)
@@ -986,8 +994,7 @@ async def test_concrete_oauth_expiry_requires_fresh_authorization_without_same_c
     )
 
     owner, store, boundary, broker, release, adapter = component(isolated_home, "discord")
-    ensure_managed_identity_bundle(release.managed_state, store)
-    private_key = store.get("managed_device_private_key")
+    identity = ensure_managed_identity_bundle(release.managed_state, store)
     error = ManagedOpenRouterReleaseError(
         code="trial_unavailable",
         error_class="retryable",
@@ -1021,7 +1028,7 @@ async def test_concrete_oauth_expiry_requires_fresh_authorization_without_same_c
         assert (
             owner.require_canonical().state.managed_connection.pending_managed_operation_id is None
         )
-        assert store.get("managed_device_private_key") == private_key
+        assert ensure_managed_identity_bundle(release.managed_state, store) == identity
         assert store.get(managed_key_secret("discord")) is None
         assert store.get("unrelated") == "synthetic-unrelated"
         assert not broker.ack_observations
@@ -1230,7 +1237,6 @@ async def test_actual_http_legacy_delivery_contract_is_rejected_before_replaceme
     state.verified_hardware_hash = "synthetic-hash"
     state.verified_hardware_hash_salt_version = 1
     state.persist()
-    private_key = store.get("managed_device_private_key")
     old_binding = ManagedCredentialBinding.create(
         source="discord",
         installation_id=identity.installation_id,
@@ -1282,7 +1288,7 @@ async def test_actual_http_legacy_delivery_contract_is_rejected_before_replaceme
         assert current.verified_hardware_hash is None
         assert current.pending_managed_operation_id is None
         assert current.pending_delivery_ack_source is None
-        assert fresh.get("managed_device_private_key") == private_key
+        assert ensure_managed_identity_bundle(state, fresh) == identity
         assert fresh.get("unrelated") == "synthetic-unrelated"
         if ack_mode in {"missing", "false"}:
             assert result.behavior == ManagedOpenRouterReleaseBehavior.READY

@@ -293,6 +293,11 @@ class SettingsRuntimeEffectsAdapter:
             previous_target_language is not None
             and previous_target_language != next_settings.intent.languages.target_language
         )
+        secondary_source_language_changed = (
+            previous_settings is not None
+            and previous_settings.intent.languages.secondary_source_language
+            != next_settings.intent.languages.secondary_source_language
+        )
         effective_peer_source_changed = (
             previous_effective_peer_source is not None
             and previous_effective_peer_source
@@ -348,6 +353,7 @@ class SettingsRuntimeEffectsAdapter:
             previous_peer_activation_requested=previous_peer_activation_requested,
             source_language_changed=source_language_changed,
             target_language_changed=target_language_changed,
+            secondary_source_language_changed=secondary_source_language_changed,
             effective_peer_source_changed=effective_peer_source_changed,
             effective_peer_target_changed=effective_peer_target_changed,
             peer_source_language_changed=peer_source_language_changed,
@@ -525,11 +531,21 @@ class SettingsRuntimeEffectsAdapter:
                 integrated_context_enabled=peer_enabled,
             )
 
-        if config_change is not None and config_change.self_language_changed:
-            await self._clear_language_runtime_state(
-                "self",
-                strict_runtime_errors=strict_runtime_errors,
-            )
+        if config_change is not None:
+            if not config_change.changed_fields.isdisjoint(
+                {"source_language", "self_target_languages"}
+            ):
+                await self._clear_language_runtime_state(
+                    "self",
+                    strict_runtime_errors=strict_runtime_errors,
+                )
+            elif config_change.self_language_changed or (
+                transition.secondary_source_language_changed
+                and config_change.after.value.self_source_mode == "auto"
+            ):
+                owner = self._pipeline.self_translation_channel
+                if owner is not None:
+                    await owner.reset_provider_channel()
         if config_change is not None and config_change.peer_language_changed:
             await self._clear_language_runtime_state(
                 "peer",
@@ -659,6 +675,7 @@ class SettingsRuntimeEffectsAdapter:
         if reload_settings_view and (
             transition.source_language_changed
             or transition.target_language_changed
+            or transition.secondary_source_language_changed
             or transition.peer_source_language_changed
             or transition.peer_target_language_changed
             or transition.peer_source_mode_changed

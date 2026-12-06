@@ -447,7 +447,7 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 
 ## 开发
 
-需要 Windows x64、启用常规 GIL 的 CPython **3.14.10** 和 [uv](https://docs.astral.sh/uv/) **0.13.6**，与 CI 固定版本一致。同步环境前请先显式安装对应的 Python。请在仓库根目录运行以下命令。
+开发环境使用 Windows x64 和启用 GIL 的标准版 CPython **3.14.10**。请先安装 Python；[uv](https://docs.astral.sh/uv/) 的版本以 [PR CI 中的 `UV_VERSION`](../../.github/workflows/pr-ci.yml) 为准。以下命令均在仓库根目录运行。
 
 ### 安装
 
@@ -456,6 +456,8 @@ uv sync --locked --extra dev --python 3.14.10
 ```
 
 ### GUI
+
+首次从源码启动 GUI 时，请先[构建 Windows 开发客户端](../verification.md#shared-entrypoints-and-evidence)。标准 Flet 客户端不包含本应用的滚动控件。构建完成后，如果只修改了 Python 代码，使用下面的命令重新启动即可。
 
 ```powershell
 uv run python -m puripuly_heart.main run-gui

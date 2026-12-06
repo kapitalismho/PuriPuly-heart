@@ -69,6 +69,11 @@ _DEFINITIONS = {
     "stt.custom.endpoint": ("settings.custom_stt.endpoint", "private", "api"),
     "stt.custom.model": ("settings.custom_stt.model", "private", "api"),
     "stt.custom.extra_json": ("settings.custom_stt.extra", "private", "api"),
+    "stt.custom.realtime_profile": (
+        "settings.custom_stt.realtime_profile",
+        "realtime_profile",
+        "api",
+    ),
     "stt.elevenlabs_scribe.enable_speaker_diarization": (
         "settings.speaker_diarization",
         "boolean",
@@ -98,17 +103,20 @@ _DEFINITIONS = {
     "audio": ("settings.section.microphone_audio", "device", "general"),
     "translation": ("settings.section.translation", "provider", "api"),
 }
-for _name in (
+_LANGUAGE_CODE_FIELDS = (
     "source",
+    "secondary_source",
     "target",
     "secondary_target",
     "peer_source",
     "peer_target",
-    "peer_source_mode",
-):
+)
+_LANGUAGE_MODE_FIELDS = ("peer_source_mode",)
+_LANGUAGE_MODE_CHOICES = {f"{name}s": f"languages.{name}" for name in _LANGUAGE_MODE_FIELDS}
+for _name in (*_LANGUAGE_CODE_FIELDS, *_LANGUAGE_MODE_FIELDS):
     _DEFINITIONS[f"languages.{_name}"] = (
         f"settings.presentation.languages.{_name}",
-        "source_mode" if _name == "peer_source_mode" else "language",
+        "source_mode" if _name in _LANGUAGE_MODE_FIELDS else "language",
         "general",
     )
 
@@ -153,6 +161,7 @@ for _field in (
     "local_llm.model",
     "stt.custom.endpoint",
     "stt.custom.model",
+    "stt.custom.realtime_profile",
     "stt.provider",
     "peer_stt.provider",
     "stt.cloud_free_tier_providers",
@@ -164,9 +173,10 @@ for _field in (
     "translation.previous_llm_model",
 ):
     _CANONICAL_PATHS[_field] = _field
-for _name in ("source", "target", "secondary_target", "peer_source", "peer_target"):
+for _name in _LANGUAGE_CODE_FIELDS:
     _CANONICAL_PATHS[f"languages.{_name}"] = f"languages.{_name}_language"
-_CANONICAL_PATHS["languages.peer_source_mode"] = "languages.peer_source_mode"
+for _name in _LANGUAGE_MODE_FIELDS:
+    _CANONICAL_PATHS[f"languages.{_name}"] = f"languages.{_name}"
 _CANONICAL_PATHS["telemetry.enabled"] = "telemetry.enabled"
 
 
@@ -344,6 +354,7 @@ def setting_value_text(
         "size": "settings.overlay.desktop.size.option",
         "connection": "settings.translation_connection",
         "region": "region",
+        "realtime_profile": "settings.custom_stt.realtime_profile",
     }
     if kind in prefixes:
         return _translated(f"{prefixes[kind]}.{text}", text, localize)
@@ -366,17 +377,7 @@ def setting_value_text(
 
 def setting_catalog(catalog: dict, localize: Callable[[str], str]) -> dict:
     fields = list(catalog.get("fields", ()))
-    fields.extend(
-        f"languages.{name}"
-        for name in (
-            "source",
-            "target",
-            "secondary_target",
-            "peer_source",
-            "peer_target",
-            "peer_source_mode",
-        )
-    )
+    fields.extend(f"languages.{name}" for name in (*_LANGUAGE_CODE_FIELDS, *_LANGUAGE_MODE_FIELDS))
     choices = catalog.get("choices", {})
     result = {}
     for field in fields:
@@ -394,9 +395,10 @@ def setting_catalog(catalog: dict, localize: Callable[[str], str]) -> dict:
                 .get(name, {})
             )
             languages = choices.get("languages", {})
-            options = languages.get(
-                "peer_source_modes" if name == "peer_source_mode" else "codes", []
-            )
+            choice_key = f"{name}s" if name in _LANGUAGE_MODE_FIELDS else "codes"
+            if name == "secondary_source" and "secondary_source_codes" in languages:
+                choice_key = "secondary_source_codes"
+            options = languages.get(choice_key, [])
             if schema.get("empty_allowed"):
                 options = ["", *options]
         choice_field = (
@@ -409,9 +411,9 @@ def setting_catalog(catalog: dict, localize: Callable[[str], str]) -> dict:
                     name: choice_labels(
                         values,
                         (
-                            "languages.peer_source_mode"
-                            if name == "peer_source_modes"
-                            else "languages.source" if field == "languages" else label_field
+                            _LANGUAGE_MODE_CHOICES.get(name, "languages.source")
+                            if field == "languages"
+                            else label_field
                         ),
                     )
                     for name, values in items.items()

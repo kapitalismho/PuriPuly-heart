@@ -117,7 +117,6 @@ fn bbox_candidate_does_not_invent_source_geometry_and_missing_model_is_explicit_
         )
         .unwrap();
     assert!(candidate);
-    assert!(pipeline.processor.is_none());
     assert!(pipeline.prepared.is_empty());
     let source = input(
         2,
@@ -132,6 +131,109 @@ fn bbox_candidate_does_not_invent_source_geometry_and_missing_model_is_explicit_
         |_| panic!("missing model must not pretend erase is ready"),
     );
     assert_eq!(result, Err("mask_model_missing"));
+}
+
+#[test]
+fn primed_mask_error_is_reused_only_for_the_current_attempt() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let model = std::env::temp_dir().join(format!("puri-mask-{stamp}-{}.onnx", std::process::id()));
+    std::fs::File::create_new(&model).unwrap();
+    let pixels = Arc::new(image::RgbImage::new(128, 72));
+    let mut pipeline = ImagePipeline::new(PhotoImageConfig {
+        max_size: [128, 72],
+        model_path: Some(model.clone()),
+        runtime_path: Some(model.join("onnxruntime.dll")),
+        ..Default::default()
+    });
+    let bbox = json!([{"block_id":8,"bbox":[10,10,70,40],"source":null,"source_line_count":null}]);
+    let prime = pipeline.process(
+        &input(1, 1, json!([]), bbox),
+        Some(pixels.clone()),
+        || true,
+        |output| {
+            matches!(
+                output,
+                PhotoImageOutput::Original { .. } | PhotoImageOutput::Candidate { .. }
+            )
+        },
+    );
+    std::fs::remove_file(&model).unwrap();
+    prime.unwrap();
+
+    let translated = |revision, attempt| {
+        input(
+            revision,
+            attempt,
+            json!([{"block_id":8,"bbox":[10,10,70,40],"source":"SOURCE","translation":"Translated"}]),
+            json!([]),
+        )
+    };
+    let result = pipeline.process(&translated(2, 1), None, || true, |_| {
+        panic!("the failed mask must not produce a translated block")
+    });
+    assert_eq!(result, Err("mask_runtime_unavailable"));
+
+    let result = pipeline.process(&translated(3, 2), None, || true, |output| {
+        assert!(matches!(output, PhotoImageOutput::Original { .. }));
+        true
+    });
+    assert_eq!(result, Err("mask_model_missing"));
+
+    let mut replacement = translated(4, 1);
+    Arc::make_mut(replacement.photo.as_mut().unwrap()).photo_id = "replacement".into();
+    std::fs::File::create_new(&model).unwrap();
+    let result = pipeline.process(&replacement, Some(pixels), || true, |output| {
+        matches!(output, PhotoImageOutput::Original { .. })
+    });
+    std::fs::remove_file(&model).unwrap();
+    assert_eq!(result, Err("mask_runtime_unavailable"));
+}
+
+#[test]
+fn bbox_followed_by_keep_does_not_require_a_model() {
+    let pixels = Arc::new(image::RgbImage::new(128, 72));
+    let mut pipeline = ImagePipeline::new(PhotoImageConfig {
+        max_size: [128, 72],
+        model_path: Some("missing-selected-model.onnx".into()),
+        ..Default::default()
+    });
+    let block = kept(8);
+    let bbox = json!([{"block_id":8,"bbox":block["bbox"],"source":null,"source_line_count":null}]);
+    pipeline
+        .process(
+            &input(1, 1, json!([]), bbox.clone()),
+            Some(pixels),
+            || true,
+            |output| {
+                assert!(matches!(
+                    output,
+                    PhotoImageOutput::Original { .. } | PhotoImageOutput::Candidate { .. }
+                ));
+                true
+            },
+        )
+        .unwrap();
+    let mut complete = input(2, 1, json!([block]), bbox);
+    Arc::make_mut(complete.photo.as_mut().unwrap()).phase = PhotoPhase::Completed;
+    let mut kept = false;
+    pipeline
+        .process(&complete, None, || true, |output| {
+            assert!(matches!(
+                output,
+                PhotoImageOutput::Block {
+                    block_id: 8,
+                    region: None,
+                    ..
+                }
+            ));
+            kept = true;
+            true
+        })
+        .unwrap();
+    assert!(kept);
 }
 
 fn prepared_patch() -> PreparedRegion {

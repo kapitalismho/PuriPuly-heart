@@ -58,6 +58,34 @@ def test_projection_rebases_view_change_onto_current_settings() -> None:
     assert merged.intent.overlay.show_translation is False
 
 
+def test_rebase_uses_independently_refreshed_baseline_without_replaying_later_draft_edits():
+    displayed = _with_show_translation(AppSettingsVNext(), True)
+    owner = SettingsProjectionOwner(
+        presentation=SimpleNamespace(),
+        config_path=Path("settings.json"),
+        current_settings=lambda: displayed,
+    )
+    owner.remember_all(displayed)
+    draft = replace(
+        displayed,
+        intent=replace(
+            displayed.intent,
+            stt=replace(displayed.intent.stt, custom_terms={"ko": ["captured"]}),
+            overlay=replace(displayed.intent.overlay, show_translation=False),
+            prompts=replace(displayed.intent.prompts, system_prompt_override="edited prompt"),
+        ),
+    )
+    owner.remember_order23(draft)
+    change = owner.capture(draft)
+    draft.intent.stt.custom_terms["ko"].append("later")
+
+    merged = owner.merge_with_current(change)
+
+    assert merged.intent.stt.custom_terms == {"ko": ["captured"]}
+    assert merged.intent.overlay.show_translation is True
+    assert merged.intent.prompts.system_prompt_override == "edited prompt"
+
+
 def test_failed_render_preserves_previous_projection_baseline() -> None:
     displayed = _with_source_language(AppSettingsVNext(), "en")
     current = copy.deepcopy(displayed)

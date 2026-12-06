@@ -9,7 +9,10 @@ import pytest
 from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTransport
 from puripuly_heart.app.ports.agent_chat import AGENT_CHAT_PROTOCOL, AgentTransportError
 from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
-from puripuly_heart.app.services.agent_chat.presentation import completed_sentences
+from puripuly_heart.app.services.agent_chat.presentation import (
+    AgentPresentationBuffer,
+    completed_sentences,
+)
 from tests.app.test_agent_chat import Records, Responses, Tokens, answer, tool
 
 
@@ -191,6 +194,41 @@ def test_sentence_boundaries_preserve_structured_text(text, expected):
     assert "".join(completed_sentences(text, final=True)).replace(" ", "").replace(
         "\n", ""
     ) == text.replace(" ", "").replace("\n", "")
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [
+            ("Ready.", ("Ready.",)),
+            ("com", ()),
+            ("?!", ("Ready.com?!",)),
+            ("”", ("Ready.com?!”",)),
+            (" 다음", ("Ready.com?!”",)),
+            ("。", ("Ready.com?!”", "다음。")),
+        ],
+        [
+            ("Try https://example.org!", ()),
+            (")", ()),
+            (" ", ("Try https://example.org!)",)),
+            ("Price $3.", ("Try https://example.org!)",)),
+            (" ", ("Try https://example.org!)", "Price $3.")),
+        ],
+        [
+            ("Use `", ()),
+            ("`a.", ()),
+            ("`", ()),
+            ("`!", ("Use ``a.``!",)),
+        ],
+    ],
+)
+def test_live_sentences_can_change_at_delta_edges(steps):
+    buffer = AgentPresentationBuffer(1, 1)
+    previous = ()
+    for delta, expected in steps:
+        assert buffer.append(delta) == (expected != previous)
+        assert buffer.snapshot.sentences == expected
+        previous = expected
 
 
 @pytest.mark.asyncio

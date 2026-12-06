@@ -1,29 +1,26 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import contextlib
 import logging
 import os
 import sys
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
-from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
-from puripuly_heart.core.messages import ErrorDiagnostics
-from puripuly_heart.runtime_layout import current_runtime_layout
-
 if TYPE_CHECKING:
     from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+    from puripuly_heart.core.messages import ErrorDiagnostics
     from puripuly_heart.core.runtime_logging import RuntimeLoggingSinks
 
 logger = logging.getLogger(__name__)
 
 
 def _launcher_failure(operation: str, error: BaseException) -> ErrorDiagnostics:
+    from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
+
     diagnostics = exception_diagnostics(
         error,
         component="gui_launcher",
@@ -40,6 +37,10 @@ def _launcher_failure(operation: str, error: BaseException) -> ErrorDiagnostics:
 
 
 def _launcher_cleanup_failure(error: Exception, primary: BaseException | None) -> None:
+    from dataclasses import replace
+
+    from puripuly_heart.core.messages import ErrorDiagnostics
+
     diagnostics = _launcher_failure("gui_cleanup", error)
     if primary is not None:
         original = getattr(primary, "failure_diagnostics", None)
@@ -185,7 +186,7 @@ def run_hf_xet_runtime_check() -> int:
 
     import hf_xet
 
-    if version("huggingface-hub") != "2.3.0" or version("hf-xet") != "1.7.0":
+    if version("huggingface-hub") != "2.3.0" or version("hf-xet") != "1.7.1":
         raise RuntimeError("unexpected packaged Hugging Face runtime versions")
     if not Path(hf_xet.__file__).with_name("hf_xet.pyd").is_file():
         raise RuntimeError("packaged hf_xet native extension is missing")
@@ -275,10 +276,15 @@ def _run_gui_with_lease(
     debug_ui_preview: bool,
     runtime_logging_sinks: RuntimeLoggingSinks,
 ) -> int:
+    import asyncio
+
+    from puripuly_heart.runtime_layout import current_runtime_layout
+
     ft, vrchat_osc_presence_adapter, compose_ui_application, main_gui, assets_dir = (
         _load_gui_runtime()
     )
-    native_embedded = current_runtime_layout().host_kind == "native"
+    layout = current_runtime_layout()
+    native_embedded = layout.host_kind == "native"
     view_process_owner = None
     patch_hidden_view_launcher = None
     if not native_embedded:
@@ -318,7 +324,9 @@ def _run_gui_with_lease(
             )
         else:
             assert patch_hidden_view_launcher is not None
-            with patch_hidden_view_launcher(process_owner=view_process_owner):
+            with patch_hidden_view_launcher(
+                process_owner=view_process_owner, dev_source_root=layout.app_resource_root
+            ):
                 ft.run(
                     main=_target,
                     assets_dir=str(assets_dir()),
@@ -356,8 +364,11 @@ def _run_desktop_overlay_preview() -> int:
 def _load_settings_or_default(
     path: Path,
 ) -> AppSettingsVNext:
+    from dataclasses import replace
+
     from puripuly_heart.config.settings_vnext.defaults import new_settings_for_first_run
     from puripuly_heart.config.settings_vnext.facade import load_vnext_settings
+    from puripuly_heart.core.messages import ErrorDiagnostics
 
     if path.exists():
         result = load_vnext_settings(path)
@@ -470,6 +481,8 @@ def main(argv: list[str] | None = None) -> int:
             return _run_desktop_overlay_preview()
 
         if args.command == "run-headless":
+            import asyncio
+
             from puripuly_heart.cli.host import run_headless
 
             try:

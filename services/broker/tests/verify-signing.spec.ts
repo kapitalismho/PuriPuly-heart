@@ -1,21 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createDeviceKeyPair, signCanonicalVerifyRequest, signNonCanonicalVerifyRequest } from './test-support/ed25519';
+import { createDeviceKeyPair, signCanonicalVerifyRequest, signNonCanonicalVerifyRequest } from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import { createTestBrokerEnv } from './test-support/sqlite-d1';
-import { issueChallenge, postVerify } from './test-support/trial-api';
+import { issueChallenge, postVerify, seedBoundEd25519Installation } from './test-support/trial-api';
 
 describe('POST /v1/trial/challenge/verify signing contract', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('accepts a canonical Ed25519-signed request and returns a release token', async () => {
+  it.each(['ml-dsa-44', 'ed25519'] as const)('accepts a canonical %s proof and returns a release token', async (algorithm) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-04-08T06:00:00Z'));
 
     const env = createTestBrokerEnv();
-    const keyPair = await createDeviceKeyPair();
+    const keyPair = await createDeviceKeyPair(algorithm);
+    if (algorithm === 'ed25519') seedBoundEd25519Installation(env.__db, 'install-signed', keyPair.devicePublicKey);
     const challenge = await issueChallenge({
       env,
       installationId: 'install-signed',

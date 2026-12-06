@@ -221,6 +221,7 @@ class _Segment:
     pending: str | None = None
     closed: bool = False
     preview_frozen: bool = False
+    source_is_current: Callable[[], bool] | None = None
 
     @property
     def preview_deadline_at(self) -> float | None:
@@ -465,6 +466,7 @@ class PeerCaptionOwner:
         return (
             not segment.closed
             and not segment.preview_frozen
+            and (segment.source_is_current is None or segment.source_is_current())
             and (
                 segment.preview_deadline_at is None
                 or self.clock.now() < segment.preview_deadline_at
@@ -493,6 +495,7 @@ class PeerCaptionOwner:
         provider_id: str,
         scope: tuple[object, ...],
         config: TranslationRuntimeConfigSnapshot,
+        source_is_current: Callable[[], bool] | None = None,
     ) -> None:
         if not self.output.output_runtime.peer_publication_is_authorized(
             transcript.publication_generation, transcript.source_order
@@ -548,6 +551,7 @@ class PeerCaptionOwner:
                 started + 5.0,
                 transcript.text,
                 config,
+                source_is_current=source_is_current,
             )
             self._segments[transcript.utterance_id] = segment
             self._preview_deadlines.pop(transcript.utterance_id, None)
@@ -639,13 +643,6 @@ class PeerCaptionOwner:
         for task in (segment.timer, segment.preview_task):
             if task is not None:
                 task.cancel()
-
-    async def withdraw(self, utterance_id: UUID) -> None:
-        self._complete(utterance_id)
-        if utterance_id not in self._segments:
-            return
-        self.abandon(utterance_id)
-        await self.output.supersede_peer_caption_previews((utterance_id,))
 
     def _complete(self, utterance_id: UUID) -> None:
         self._preview_deadlines.pop(utterance_id, None)
@@ -1725,7 +1722,11 @@ class PeerCaptionOwner:
                 submission,
                 peer_preview_is_current=(
                     is_current
-                    if segment is not None and caption.provider_id == "gemini_transcribe"
+                    if segment is not None
+                    and (
+                        segment.source_is_current is not None
+                        or caption.provider_id == "gemini_transcribe"
+                    )
                     else None
                 ),
                 peer_preview_lifetime=peer_preview_lifetime,

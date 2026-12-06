@@ -29,8 +29,6 @@ function seedDiscordReservation(
   seeded: Awaited<ReturnType<typeof seedRecoverableOperation>>,
   input: { status: 'pending_release' | 'revoked'; issueStatus: string; credentialRef: string | null },
 ) {
-  env.__db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, created_at, last_seen_at) VALUES (?, ?, '1.0.0', ?, ?)`)
-    .run(seeded.installationId, seeded.operation.device_public_key, now.toISOString(), now.toISOString());
   env.__db.prepare(`INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at) VALUES (?, ?, 'issuing', ?, ?)`)
     .run(seeded.subjectRef, seeded.installationId, now.toISOString(), now.toISOString());
   env.__db.prepare(`INSERT INTO openrouter_entitlements (installation_id, status, budget_usd, managed_credential_ref, discord_user_ref, discord_issue_status, discord_issue_reserved_at) VALUES (?, ?, 0.07, ?, ?, ?, ?)`)

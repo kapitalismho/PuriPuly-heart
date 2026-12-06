@@ -149,6 +149,12 @@ def render_model_data(manifests: Sequence[LocalSTTAssetManifest] | None = None) 
         files=True,
     )
     function(
+        "AsrFileSha256",
+        "String",
+        [(key, _string(asset.sha256)) for key, _, asset in files],
+        files=True,
+    )
+    function(
         "AsrPrimaryUrl",
         "String",
         [(key, _string(_url(model, asset, "huggingface"))) for key, model, asset in files],

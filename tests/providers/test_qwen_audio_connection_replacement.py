@@ -274,12 +274,40 @@ class ReplacementHarness:
 
     async def seed_pair(self):
         segments = [self.segment(order) for order in (1, 2)]
-        for index, segment in enumerate(segments):
+        await self.start_pair(*segments)
+        for socket, text in zip(self.factory.sockets, ("A", "B"), strict=True):
+            await socket.finish(text)
+        await self.require_texts("A", "B")
+        return segments
+
+    async def start_pair(self, first, second):
+        for segment in (first, second):
             await self.start(segment)
             await self.seal(segment)
-            await self.factory.sockets[index].finish("AB"[index])
-            await self.require_texts(*"AB"[: index + 1])
-        return segments
+
+    async def finish_reused_turn(self, socket, segment, text):
+        previous_task_ids = set(socket.task_ids)
+        previous_pcm = socket.pcm
+        socket.auto_ready = False
+        writing = asyncio.create_task(self.start(segment))
+        try:
+            await wait_until(
+                lambda: writing.done() or len(socket.task_ids) > len(previous_task_ids)
+            )
+            assert not writing.done()
+            assert len(socket.task_ids) == len(previous_task_ids) + 1
+            task_id = socket.task_ids[-1]
+            assert task_id not in previous_task_ids
+            assert socket.pcm == previous_pcm
+            await socket.push(control(task_id, "task-started"))
+            await writing
+            await self.seal(segment)
+            assert socket.pcm == previous_pcm + segment.pcm
+            await socket.finish(text)
+        finally:
+            if not writing.done():
+                writing.cancel()
+            await asyncio.gather(writing, return_exceptions=True)
 
 
 @asynccontextmanager
@@ -296,6 +324,43 @@ async def replacement_harness(factory):
             socket.confirm_closed()
         await env.engine.close()
         await env.consumer.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("available_reuse", [False, True])
+async def test_idle_socket_pending_close_does_not_receive_a_new_task(available_reuse):
+    old, healthy = ControlledSocket(hold_close=True), ControlledSocket()
+    factory = ControlledFactory(old, healthy)
+    async with replacement_harness(factory) as env:
+        if available_reuse:
+            first, second = await env.seed_pair()
+            fresh = env.segment(3)
+        else:
+            first, fresh = env.segment(1), env.segment(2)
+            await env.start(first)
+            await env.seal(first)
+            await old.finish("A")
+            await env.require_texts("A")
+        await old.push(ConnectionClosedError(Close(1013, "controlled idle closure"), None))
+        await reached(old.close_entered)
+        await env.start(fresh)
+        assert len(old.task_ids) == 1 and old.pcm == first.pcm
+        assert factory.sockets == [old, healthy]
+        assert not old.closed
+        assert healthy.pcm == (second.pcm if available_reuse else b"") + fresh.pcm
+        await env.seal(fresh)
+        await healthy.finish("Fresh")
+        texts = ("A", "B", "Fresh") if available_reuse else ("A", "Fresh")
+        await env.require_texts(*texts)
+
+        following = env.segment(len(texts) + 1)
+        await env.finish_reused_turn(healthy, following, "Next")
+        await env.require_texts(*texts, "Next")
+        assert factory.sockets == [old, healthy] and factory.peak == 2
+        assert not old.closed and not healthy.close_entered.is_set()
+        assert len(old.task_ids) == 1 and old.pcm == first.pcm
+        old.confirm_closed()
+        await wait_until(lambda: factory.live == [healthy])
 
 
 @pytest.mark.asyncio
@@ -363,10 +428,7 @@ async def test_two_retirements_allow_four_physical_sockets_not_a_third_recogniti
         first, second = await env.seed_pair()
         await env.clock.advance_to(55)
         third, fourth, fifth = [env.segment(order) for order in (3, 4, 5)]
-        await env.start(third)
-        await env.seal(third)
-        await env.start(fourth)
-        await env.seal(fourth)
+        await env.start_pair(third, fourth)
         await reached(old_a.close_entered)
         await reached(old_b.close_entered)
         assert set(factory.live) == {old_a, old_b, current_a, current_b}
@@ -386,12 +448,13 @@ async def test_two_retirements_allow_four_physical_sockets_not_a_third_recogniti
             await current_a.finish("C")
             await pending
             await env.require_texts("A", "B", "C", "D")
+            reused = next(socket for socket in (current_a, current_b) if len(socket.task_ids) == 2)
             await env.seal(fifth)
-            await current_a.finish("E")
+            await reused.finish("E")
             await env.require_texts("A", "B", "C", "D", "E")
             assert old_a.pcm == first.pcm and old_b.pcm == second.pcm
-            assert current_a.pcm == third.pcm + fifth.pcm
-            assert current_b.pcm == fourth.pcm
+            assert current_a.pcm == third.pcm + (fifth.pcm if reused is current_a else b"")
+            assert current_b.pcm == fourth.pcm + (fifth.pcm if reused is current_b else b"")
             assert len(factory.sockets) == 4
             assert sum(len(socket.task_ids) for socket in factory.sockets) == 5
             old_a.confirm_closed()
@@ -437,7 +500,8 @@ async def test_active_and_draining_age_never_evicts_and_idle_begins_at_successfu
 
 
 @pytest.mark.asyncio
-async def test_next_same_slot_replacement_waits_for_prior_retirement_confirmation():
+@pytest.mark.parametrize("sibling_busy", [False, True])
+async def test_replacement_waits_for_prior_retirement_only_without_a_safe_sibling(sibling_busy):
     old_a = ControlledSocket(hold_close=True)
     old_b = ControlledSocket()
     current_a = ControlledSocket(hold_close=True)
@@ -447,38 +511,49 @@ async def test_next_same_slot_replacement_waits_for_prior_retirement_confirmatio
         first, second = await env.seed_pair()
         await env.clock.advance_to(55)
         third, fourth, fifth = [env.segment(order) for order in (3, 4, 5)]
-        for segment, socket, text in ((third, current_a, "C"), (fourth, current_b, "D")):
-            await env.start(segment)
-            await env.seal(segment)
-            await socket.finish(text)
-        await env.require_texts("A", "B", "C", "D")
+        await env.start_pair(third, fourth)
+        await current_a.finish("C")
+        if sibling_busy:
+            await env.require_texts("A", "B", "C")
+        else:
+            await current_b.finish("D")
+            await env.require_texts("A", "B", "C", "D")
         await reached(old_a.close_entered)
         await wait_until(lambda: old_b.closed)
         await env.clock.advance_to(110)
         writing = asyncio.create_task(env.start(fifth))
         try:
-            await checkpoint()
-            assert not writing.done()
-            assert newest.task_ids == [] and newest.pcm == b""
-            assert factory.live == [old_a, current_a, current_b]
-            assert not current_a.close_entered.is_set()
-            old_a.confirm_closed()
+            if sibling_busy:
+                await checkpoint()
+                assert not writing.done()
+                assert newest.task_ids == [] and newest.pcm == b""
+                assert factory.live == [old_a, current_a, current_b]
+                assert not current_a.close_entered.is_set()
+                old_a.confirm_closed()
+            replaced = current_a if sibling_busy else current_b
             await wait_until(lambda: bool(newest.task_ids))
             assert not writing.done() and newest.pcm == b""
-            assert not current_a.close_entered.is_set()
+            assert not replaced.close_entered.is_set()
             await newest.push(control(newest.task_ids[0], "task-started"))
             await writing
-            await reached(current_a.close_entered)
+            await reached(replaced.close_entered)
             await env.seal(fifth)
             await newest.finish("E")
+            if sibling_busy:
+                await current_b.finish("D")
             await env.require_texts("A", "B", "C", "D", "E")
             assert old_a.pcm == first.pcm and old_b.pcm == second.pcm
             assert current_a.pcm == third.pcm and current_b.pcm == fourth.pcm
             assert newest.pcm == fifth.pcm
             assert factory.peak <= 4
             assert sum(len(socket.task_ids) for socket in factory.sockets) == 5
-            current_a.confirm_closed()
-            await wait_until(lambda: factory.live == [current_b, newest])
+            if sibling_busy:
+                current_a.confirm_closed()
+            else:
+                assert not old_a.closed and not current_a.close_entered.is_set()
+                old_a.confirm_closed()
+            other = current_b if sibling_busy else current_a
+            await wait_until(lambda: factory.live == [other, newest])
         finally:
             if not writing.done():
                 writing.cancel()
@@ -635,6 +710,13 @@ async def test_actual_temporary_websocket_closure_retries_fresh_task_before_any_
         assert len(env.events) == 1 and env.events[0].outcome == "final"
         assert not env.terminal_failures
         assert sum(len(socket.task_ids) for socket in factory.sockets) == 2
+        following = env.segment(2)
+        await env.finish_reused_turn(recovered, following, "Next")
+        await env.require_texts("Recovered", "Next")
+        assert factory.sockets == [failed, recovered] and factory.attempts == 2
+        assert not recovered.close_entered.is_set()
+        assert failed.pcm == b"" and recovered.pcm == first.pcm + following.pcm
+        assert [event.outcome for event in env.events] == ["final", "final"]
 
 
 @pytest.mark.asyncio
@@ -733,12 +815,9 @@ async def test_each_slot_ages_from_its_own_successful_finish_not_other_slot_acti
     factory = ControlledFactory(old_a, old_b, fresh_a)
     async with replacement_harness(factory) as env:
         first, second = env.segment(1), env.segment(2)
-        await env.start(first)
-        await env.seal(first)
+        await env.start_pair(first, second)
         await old_a.finish("A")
         await env.require_texts("A")
-        await env.start(second)
-        await env.seal(second)
         await env.clock.advance_to(10)
         await old_b.finish("B")
         await env.require_texts("A", "B")
@@ -746,16 +825,18 @@ async def test_each_slot_ages_from_its_own_successful_finish_not_other_slot_acti
         third, fourth = env.segment(3), env.segment(4)
         await env.start(third)
         await env.seal(third)
-        await fresh_a.finish("C")
-        await env.require_texts("A", "B", "C")
+        assert factory.sockets == [old_a, old_b]
+        assert old_b.pcm == second.pcm + third.pcm
+        assert not old_a.close_entered.is_set()
         await env.start(fourth)
         await env.seal(fourth)
-        await old_b.finish("D")
+        await old_b.finish("C")
+        await fresh_a.finish("D")
         await env.require_texts("A", "B", "C", "D")
         await wait_until(lambda: old_a.closed)
         assert factory.live == [old_b, fresh_a]
-        assert old_a.pcm == first.pcm and fresh_a.pcm == third.pcm
-        assert old_b.pcm == second.pcm + fourth.pcm
+        assert old_a.pcm == first.pcm and fresh_a.pcm == fourth.pcm
+        assert old_b.pcm == second.pcm + third.pcm
         assert not old_b.close_entered.is_set()
         assert sum(len(socket.task_ids) for socket in factory.sockets) == 4
 
@@ -801,10 +882,9 @@ async def test_graceful_backend_stop_joins_both_retirements_after_completed_cons
         first, second = await env.seed_pair()
         await env.clock.advance_to(55)
         third, fourth = env.segment(3), env.segment(4)
-        for segment, socket, text in ((third, current_a, "C"), (fourth, current_b, "D")):
-            await env.start(segment)
-            await env.seal(segment)
-            await socket.finish(text)
+        await env.start_pair(third, fourth)
+        await current_a.finish("C")
+        await current_b.finish("D")
         await env.require_texts("A", "B", "C", "D")
         await reached(old_a.close_entered)
         await reached(old_b.close_entered)
@@ -856,6 +936,12 @@ async def test_failed_idle_replacement_readiness_retries_before_old_transport_re
             assert old.pcm == first.pcm and other.pcm == second.pcm
             assert fresh.pcm == third.pcm
             assert env.retry_delays == [0.001] and not env.terminal_failures
+            following = env.segment(4)
+            await env.finish_reused_turn(fresh, following, "D")
+            await env.require_texts("A", "B", "C", "D")
+            assert factory.sockets == [old, other, failed, fresh] and factory.attempts == 4
+            assert not old.closed and not fresh.close_entered.is_set()
+            assert failed.pcm == b"" and fresh.pcm == third.pcm + following.pcm
             old.confirm_closed()
             await wait_until(lambda: factory.live == [other, fresh])
         finally:

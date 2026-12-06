@@ -112,6 +112,7 @@ class STTProviderTurnUpdate:
     is_current: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
     observed_at: float | None = None
     first_nonempty_at: float | None = None
+    non_retracting_empty: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -397,6 +398,13 @@ class STTScopedTurnSession(Protocol):
     def turn_events(self) -> AsyncIterator[STTProviderTurnEvent]: ...
     async def stop(self) -> None: ...
     async def close(self) -> None: ...
+
+
+@runtime_checkable
+class STTWriteInterruptibleSession(Protocol):
+    def interrupt_pending_writes(self) -> None:
+        """Initiate physical interruption without joining writes; close still confirms release."""
+        ...
 
 
 @runtime_checkable

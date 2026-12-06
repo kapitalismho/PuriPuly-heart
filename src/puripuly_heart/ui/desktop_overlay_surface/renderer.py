@@ -99,6 +99,24 @@ def build_desktop_caption_plan(
 ) -> DesktopCaptionPlan:
     """Map the current overlay snapshot contract into a deterministic caption plan."""
 
+    plan = _build_unfitted_desktop_caption_plan(
+        snapshot,
+        window_width=window_width,
+        window_height=window_height,
+        visual_state=visual_state,
+        interaction_mode=interaction_mode,
+    )
+    return _caption_plan_with_fitted_fonts(plan)
+
+
+def _build_unfitted_desktop_caption_plan(
+    snapshot: OverlayPresentationSnapshot,
+    *,
+    window_width: int | float,
+    window_height: int | float,
+    visual_state: DesktopCaptionVisualState | None,
+    interaction_mode: str,
+) -> DesktopCaptionPlan:
     width = _positive_int_or_default(window_width, DESKTOP_FLET_DEFAULT_WIDTH)
     height = _positive_int_or_default(window_height, DESKTOP_FLET_DEFAULT_HEIGHT)
     visual = _validated_visual_state(visual_state)
@@ -138,7 +156,7 @@ def build_desktop_caption_plan(
     secondary_region_height = (
         secondary_font_size * _DESKTOP_CAPTION_LINE_HEIGHT * _DESKTOP_CAPTION_SECONDARY_MAX_LINES
     )
-    plan = DesktopCaptionPlan(
+    return DesktopCaptionPlan(
         slots=slots,
         lines=lines,
         size_preset=preset.id,
@@ -164,7 +182,6 @@ def build_desktop_caption_plan(
         speaker_divider_fill_height=primary_font_size * _DESKTOP_SPEAKER_DIVIDER_FILL_EM,
         speaker_divider_outline_width=primary_font_size * _DESKTOP_SPEAKER_DIVIDER_OUTLINE_EM,
     )
-    return _caption_plan_with_fitted_fonts(plan)
 
 
 def desktop_empty_lock_action_label(locale: str | None) -> str:

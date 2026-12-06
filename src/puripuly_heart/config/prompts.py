@@ -54,7 +54,6 @@ _PROMPT_CACHE: PromptAssemblyCache | None = None
 
 _ENGLISH_KEY = "english"
 _FALLBACK_EXAMPLES_KEY = "fallback"
-_TARGET_LANGUAGE_RULE_KEYS = {"english", "japanese", "korean"}
 _CHINESE_SIMPLIFIED_KEYS = {
     "chinese-simplified",
     "simplified-chinese",
@@ -240,11 +239,9 @@ def _resolve_language_pair_key(language_name: str) -> str:
 def _resolve_target_language_rules_key(target_name: str) -> str:
     """Resolve a target language display name to a target-rule filename key."""
     language_key = _resolve_language_pair_key(target_name)
-    if language_key in _TARGET_LANGUAGE_RULE_KEYS:
-        return language_key
-    if language_key in {"chinese", "chinese-simplified", "chinese-traditional"}:
+    if language_key in {"chinese-simplified", "chinese-traditional"}:
         return "chinese"
-    return ""
+    return language_key
 
 
 def _optional_markdown_section(heading: str, body: str) -> str:
@@ -307,9 +304,8 @@ def build_translation_prompt_variables(
     is_preview = input_channel == "peer" and peer_request_kind == "preview"
     is_continuation = input_channel == "peer" and peer_request_kind == "continuation"
     cache = _get_prompt_cache()
-    target_rules_key = _resolve_target_language_rules_key(target_name)
-    target_language_rules = (
-        cache.target_language_rules.get(target_rules_key, "") if target_rules_key else ""
+    target_language_rules = cache.target_language_rules.get(
+        _resolve_target_language_rules_key(target_name), ""
     )
     resolved_source_name = source_name if source_specified else UNSPECIFIED_SOURCE_TEXT_REF
     source_text_ref = f"the {source_name} text" if source_specified else UNSPECIFIED_SOURCE_TEXT_REF

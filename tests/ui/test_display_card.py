@@ -772,7 +772,7 @@ def test_launch_input_hint_reaches_the_dashboard_input(monkeypatch: pytest.Monke
     i18n_module.set_locale("ko")
 
     adapter.set_dashboard_launch_input_hint(first_launch=True)
-    assert field.hint_text == "메시지를 입력하세요"
+    assert field.hint_text == "여기를 눌러 직접 메시지를 입력할 수도 있어요"
 
     monkeypatch.setattr(
         display_card_module.random,

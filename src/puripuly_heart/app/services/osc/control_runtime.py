@@ -1083,6 +1083,8 @@ class OscControlIntegrationOwner:
         if self._mode == "off":
             return False
         self._expire_resync_if_needed()
+        if not self._resync_unsettled:
+            return self.router.handle_packet(address, *values)
         try:
             message = decode_control_message(address, *values)
         except OscControlCodecError:

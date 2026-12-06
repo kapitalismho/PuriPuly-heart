@@ -46,6 +46,55 @@ function withLegacyDatabase(run: (db: DatabaseSync) => void): void {
 }
 
 describe('broker migration behavior', () => {
+  it('adds installation rotation without changing existing binding, entitlement, or managed operation records', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      const previous = '0031_photo_managed_access.sql';
+      applyBrokerMigrations(db, { through: previous });
+      const id = 'prior-installation';
+      const old = 'A'.repeat(43);
+      const now = '2026-10-30T12:00:00.000Z';
+      db.prepare(`INSERT INTO installations (installation_id, device_public_key, app_version, puri_bound_at)
+        VALUES (?, ?, '1.2.3', ?)`).run(id, old, now);
+      db.prepare(`INSERT INTO openrouter_entitlements (installation_id, status, budget_usd, managed_credential_ref)
+        VALUES (?, 'active', 3, 'child-ref')`).run(id);
+      db.prepare(`INSERT INTO managed_operations (operation_id, issue_source, subject_ref, installation_id,
+        device_public_key, state, resume_token_hash, auth_expires_at, client_action)
+        VALUES ('ph-mop-v1_existing', 'discord', 'subject', ?, ?, 'ACTIVE', ?, ?, 'wait')`)
+        .run(id, old, `ph-mop-resume-v1_${'a'.repeat(64)}`, now);
+      db.prepare(`INSERT INTO managed_operation_attempts (operation_id, attempt_index, provider_key_name, outcome)
+        VALUES ('ph-mop-v1_existing', 1, 'provider-attempt', 'created')`).run();
+      insertManagedKeyDelivery(db, {
+        deliveryId: 'existing-delivery', status: 'acknowledged', acknowledgedAt: now,
+        ackTokenHash: `ph-delivery-ack-token-v1_${'b'.repeat(64)}`,
+      });
+      db.prepare(`UPDATE managed_key_deliveries SET operation_id = 'ph-mop-v1_existing', attempt_index = 1
+        WHERE delivery_id = 'existing-delivery'`).run();
+      const activeBinding = db.prepare('SELECT * FROM installations').all();
+      const entitlement = db.prepare('SELECT * FROM openrouter_entitlements').all();
+      const operation = db.prepare('SELECT * FROM managed_operations').all();
+      const attempt = db.prepare('SELECT * FROM managed_operation_attempts').all();
+      const delivery = db.prepare('SELECT * FROM managed_key_deliveries').all();
+
+      applyBrokerMigrations(db, { after: previous, through: '0032_installation_key_rotation.sql' });
+      expect(db.prepare('SELECT * FROM installations').all()).toEqual(activeBinding);
+      expect(db.prepare('SELECT * FROM openrouter_entitlements').all()).toEqual(
+        entitlement.map((row) => ({
+          ...row,
+          discord_legacy_quarantined_at: null,
+          discord_issue_session_hash: null,
+          no_ack_response_claim_id: null,
+        })),
+      );
+      expect(db.prepare('SELECT * FROM managed_operations').all()).toEqual(operation);
+      expect(db.prepare('SELECT * FROM managed_operation_attempts').all()).toEqual(attempt);
+      expect(db.prepare('SELECT * FROM managed_key_deliveries').all()).toEqual(delivery);
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
   it('seeds the expected broker_config rows and enforces supported keys with valid JSON', () => {
     withMigratedDatabase((db) => {
       const rows = db

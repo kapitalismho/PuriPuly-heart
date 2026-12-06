@@ -92,8 +92,8 @@ def test_request_preparation_guard_allows_port_delegation_but_detects_backend_by
     channel = orchestrator / "peer.py"
     channel.write_text(
         'description = "TranslationBackendRequest(text=source)"\n'
-        "async def process(requests, direct_request):\n"
-        "    return await requests.translate(direct_request)\n",
+        "async def process(requests, request):\n"
+        "    return await requests.process(request)\n",
         encoding="utf-8",
     )
     requests, prompts = _request_preparation_sites(tmp_path)

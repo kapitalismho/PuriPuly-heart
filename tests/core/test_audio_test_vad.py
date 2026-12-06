@@ -49,12 +49,25 @@ def test_device_rate_stereo_frames_are_normalized_into_vad_chunks() -> None:
     assert samples[-1].threshold == pytest.approx(0.5)
 
 
-def test_partial_chunks_carry_over_between_frames() -> None:
-    probe = AudioTestVadProbe(engine=LoudnessEngine(), settings=_settings())
-    half = AudioFrameF32(samples=np.zeros(256, dtype=np.float32), sample_rate_hz=16000)
+def test_fragmented_frames_reach_vad_in_order_as_each_chunk_completes() -> None:
+    expected = np.arange(2048, dtype=np.float32) / 2048
 
-    assert probe.process(half) == ()
-    assert len(probe.process(half)) == 1
+    class OrderedEngine(LoudnessEngine):
+        def speech_probability(self, samples: np.ndarray, *, sample_rate_hz: int) -> float:
+            start = sum(self.calls)
+            np.testing.assert_array_equal(samples, expected[start : start + 512])
+            return super().speech_probability(samples, sample_rate_hz=sample_rate_hz)
+
+    engine = OrderedEngine()
+    probe = AudioTestVadProbe(engine=engine, settings=_settings())
+    start = 0
+    for size in (31, 229, 1024, 0, 252, 511, 1):
+        end = start + size
+        packet = expected[start:end].copy()
+        observations = probe.process(AudioFrameF32(samples=packet, sample_rate_hz=16000))
+        assert len(observations) == end // 512 - start // 512
+        packet.fill(-1)
+        start = end
 
 
 def test_speech_follows_gating_debounce_and_hangover_not_raw_probability() -> None:

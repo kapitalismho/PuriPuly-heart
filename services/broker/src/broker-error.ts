@@ -28,7 +28,7 @@ export interface PublicErrorResponseOptions {
 
 export function errorResponse(
   c: Context<BrokerEnv>,
-  status: 400 | 401 | 404 | 409 | 410 | 413 | 429 | 500 | 503,
+  status: 400 | 401 | 404 | 409 | 410 | 413 | 426 | 429 | 500 | 503,
   options: PublicErrorResponseOptions,
 ): Response {
   return c.json(
@@ -44,6 +44,25 @@ export function errorResponse(
     },
     status,
   );
+}
+
+export function installationUpgradeRequired(c: Context<BrokerEnv>): Response {
+  return errorResponse(c, 426, {
+    code: 'invalid_request',
+    class: 'terminal',
+    subcode: 'installation_upgrade_required',
+    message: 'Upgrade PuriPuly Heart to enroll this installation',
+  });
+}
+
+export function discordLegacyCleanupRequired(c: Context<BrokerEnv>, entitlement: OpenRouterEntitlementRecord): Response {
+  return errorResponse(c, 409, {
+    code: 'trial_not_eligible',
+    class: 'terminal',
+    subcode: 'discord_legacy_cleanup_required',
+    message: 'Contact support to reconcile an earlier Discord managed-key request',
+    entitlement,
+  });
 }
 
 export function internalErrorResponse(c: Context<BrokerEnv>): Response {

@@ -81,7 +81,7 @@ begin
   TemporaryPath := ExpandConstant('{tmp}\photo-mask.download');
   if FileExists(TemporaryPath) and not DeleteFile(TemporaryPath) then exit;
   LocalSttCompletedDownloadBytes := 0;
-  if not DownloadLocalSttFile(Url, 'photo-mask.download', {#PhotoModelSize},
+  if not DownloadLocalSttFile(Url, 'photo-mask.download', '', {#PhotoModelSize},
     'MobileNetV4 Text Segmentation (ONNX)') then exit;
   Result := ValidateLocalSttAsset(ExpandConstant('{tmp}'), 'photo-mask.download', {#PhotoModelSize});
 end;

@@ -20,6 +20,7 @@ export class PhotoResponseOutput {
   private anonymous: string[] = [];
   private anonymousIdentity: Identity | undefined;
   private anonymousSeen = false;
+  private lastNumberedDelta: { sequence: number; key: Identity | undefined; hasContentIndex: boolean; text: string } | undefined;
 
   accept(event: Record<string, unknown>): string {
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
@@ -52,21 +53,43 @@ export class PhotoResponseOutput {
       return '';
     }
     if (event.type !== 'response.output_text.delta') return '';
-    if (typeof event.delta !== 'string') invalid();
-    if ('content_index' in event && event.content_index !== 0) invalid();
+    const { delta, sequence_number: sequence } = event;
+    if (typeof delta !== 'string') invalid();
+    const hasContentIndex = 'content_index' in event;
+    if (hasContentIndex && event.content_index !== 0) invalid();
     const key = 'output_index' in event || 'item_id' in event ? identity(event.output_index, event.item_id) : undefined;
-    if (!this.items.size) {
-      if (this.anonymousSeen && (key?.[0] !== this.anonymousIdentity?.[0] || key?.[1] !== this.anonymousIdentity?.[1])) invalid();
+    const item = key && this.items.get(key[0]);
+    if (this.items.size) {
+      if (!key || !item || item.id !== key[1] || item.kind !== 'message' || item.done) invalid();
+    } else if (this.anonymousSeen && (key?.[0] !== this.anonymousIdentity?.[0] || key?.[1] !== this.anonymousIdentity?.[1])) {
+      invalid();
+    }
+    if ('sequence_number' in event) {
+      if (typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence < 0) invalid();
+      const last = this.lastNumberedDelta;
+      if (!last) {
+        this.lastNumberedDelta = { sequence, key, hasContentIndex, text: delta };
+      } else {
+        if (sequence < last.sequence) invalid();
+        if (sequence === last.sequence) {
+          if (key?.[0] !== last.key?.[0] || key?.[1] !== last.key?.[1]
+            || hasContentIndex !== last.hasContentIndex || delta !== last.text) invalid();
+          return '';
+        }
+        last.sequence = sequence;
+        last.key = key;
+        last.hasContentIndex = hasContentIndex;
+        last.text = delta;
+      }
+    }
+    if (!item) {
       this.anonymousSeen = true;
       this.anonymousIdentity = key;
-      this.anonymous.push(event.delta);
+      this.anonymous.push(delta);
       return '';
     }
-    if (!key) invalid();
-    const item = this.items.get(key[0]);
-    if (!item || item.id !== key[1] || item.kind !== 'message' || item.done) invalid();
-    if (item.phase === 'final_answer') return event.delta;
-    if (item.phase === null) item.pending.push(event.delta);
+    if (item.phase === 'final_answer') return delta;
+    if (item.phase === null) item.pending.push(delta);
     return '';
   }
 

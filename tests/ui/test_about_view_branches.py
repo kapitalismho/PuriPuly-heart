@@ -58,8 +58,9 @@ def test_about_view_uses_shared_card_wrapper_defaults(monkeypatch: pytest.Monkey
 
     view = AboutView()
 
-    default_cards = [*_row_cards(view.controls[0]), *_row_cards(view.controls[1])]
-    full_width_cards = [view.controls[2], view.controls[3]]
+    controls = view.content.controls
+    default_cards = [*_row_cards(controls[0]), *_row_cards(controls[1])]
+    full_width_cards = [controls[2], controls[3]]
 
     assert len(default_cards) == 4
     assert all(isinstance(card, SharedCardWrapper) for card in default_cards)
@@ -81,7 +82,7 @@ def test_about_view_link_actions_handle_missing_page_gracefully(
 
     view = AboutView()
     click_handlers = []
-    for control in view.controls:
+    for control in view.content.controls:
         click_handlers.extend(_collect_click_handlers(control))
 
     for handler in click_handlers:
@@ -139,7 +140,9 @@ def test_about_view_special_thanks_names_render_from_i18n(
     view = AboutView()
 
     rendered_names = [
-        value for value in _collect_text_values(view.controls[2]) if value.startswith("localized:")
+        value
+        for value in _collect_text_values(view.content.controls[2])
+        if value.startswith("localized:")
     ]
     assert rendered_names == list(localized_names.values())
 
@@ -178,8 +181,8 @@ def test_about_view_version_developer_and_inspired_motion_and_reset(
     monkeypatch.setattr(AboutView, "update", lambda self: setattr(self, "_updated", True))
     view = AboutView()
 
-    _, version_card = _row_cards(view.controls[0])
-    developer_card, inspired_card = _row_cards(view.controls[1])
+    _, version_card = _row_cards(view.content.controls[0])
+    developer_card, inspired_card = _row_cards(view.content.controls[1])
     version_label = version_card.content.content.controls[1].content
     developer_row = developer_card.content.content.controls[1].content
     developer_avatar = developer_row.controls[0]
@@ -268,7 +271,7 @@ def _walk_controls(control) -> list:
 def _special_thanks_grid_rows(view: AboutView) -> list:
     return [
         control
-        for control in _walk_controls(view.controls[2])
+        for control in _walk_controls(view.content.controls[2])
         if isinstance(control, ft.Row) and control.spacing == 24
     ]
 
@@ -288,7 +291,7 @@ def test_about_view_special_thanks_lays_out_people_three_per_row_in_one_card(
 
     view = AboutView()
 
-    section = view.controls[2]
+    section = view.content.controls[2]
     rows = _special_thanks_grid_rows(view)
     people = _special_thanks_people(view)
 

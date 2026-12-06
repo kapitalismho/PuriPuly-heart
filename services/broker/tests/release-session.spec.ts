@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createDeviceKeyPair, signCanonicalVerifyRequest } from './test-support/ed25519';
+import { createDeviceKeyPair, signCanonicalVerifyRequest } from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import { sha256Base64Url } from './test-support/hash';
 import { createTestBrokerEnv, insertEntitlement } from './test-support/sqlite-d1';

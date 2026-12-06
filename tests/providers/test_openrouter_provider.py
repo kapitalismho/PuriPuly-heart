@@ -465,7 +465,7 @@ async def test_httpx_openrouter_client_deepseek_41_routing_is_strict(
 
     body = fake_client.last_request["json"]
     assert body["provider"] == {
-        "only": ["inference-net", "morph"],
+        "only": ["inference-net", "morph/fp8"],
         "allow_fallbacks": False,
     }
 
@@ -492,7 +492,7 @@ async def test_httpx_openrouter_client_deepseek_41_model_overrides_stale_route(
 
     body = fake_client.last_request["json"]
     assert body["provider"] == {
-        "only": ["inference-net", "morph"],
+        "only": ["inference-net", "morph/fp8"],
         "allow_fallbacks": False,
     }
 
@@ -533,7 +533,10 @@ async def test_resolved_deepseek_fallback_preserves_primary_provider_pool(
     )
     body = fake_client.last_request["json"]
     assert body["model"] == "deepseek/deepseek-v4.1-flash-1017"
-    assert body["provider"]["allow_fallbacks"] is False
+    assert body["provider"] == {
+        "only": ["inference-net", "morph/fp8"],
+        "allow_fallbacks": False,
+    }
 
 
 @pytest.mark.asyncio

@@ -17,8 +17,8 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.14.10"
-  UV_VERSION: "0.13.6"
-  INNOSETUP_VERSION: "7.1.0"
+  UV_VERSION: "0.13.12"
+  INNOSETUP_VERSION: "7.1.1"
   VULKAN_SDK_VERSION: "1.4.350.0"
   NATIVE_INPUT_ROOT: C:\d177\native-integration\release\inputs
   NATIVE_BUILD_ROOT: C:\d177\native-integration\release\build

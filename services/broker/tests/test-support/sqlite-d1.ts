@@ -154,9 +154,9 @@ export interface TestBrokerEnv extends Record<string, unknown> {
   __usageDb: DatabaseSync;
 }
 
-export function createTestBrokerEnv(options: SqliteD1Hooks & { throughMigration?: string } = {}): TestBrokerEnv {
+export function createTestBrokerEnv(options: SqliteD1Hooks & { throughMigration?: string; skipMigrations?: readonly string[] } = {}): TestBrokerEnv {
   const db = new DatabaseSync(':memory:');
-  applyBrokerMigrations(db, { through: options.throughMigration });
+  applyBrokerMigrations(db, { through: options.throughMigration, skip: options.skipMigrations });
   db.prepare('UPDATE broker_config SET value = ? WHERE key = ?').run(
     JSON.stringify({
       current: {

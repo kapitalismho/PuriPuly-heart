@@ -71,11 +71,16 @@ async def run():
                     block_count=len(photo.get("blocks", [])),
                 )
                 if photo.get("offer_open") and not pulled and generation == 1:
+                    (signals / "offered").touch()
+                    if (signals / "hold-pull").exists():
+                        await wait_file(signals / "release-pull")
                     pulled = True
                     await send("photo_pull", photo_id=photo["photo_id"], event_id="controlled")
             elif kind == "photo_prepare":
                 preparation = message
                 (signals / "preparing").touch()
+                if (signals / "gate-preparation").exists():
+                    await wait_file(signals / "release-preparation")
                 if not (signals / "hold-preparation").exists():
                     await prepared(send, preparation)
                     preparation = None
@@ -142,6 +147,10 @@ class ControlledProvider:
         self.sent = []
         self.responses = asyncio.Queue()
         self.closing = asyncio.Event()
+        self.connecting = asyncio.Event()
+        self.connect_cancelled = asyncio.Event()
+        self.allow_connect = asyncio.Event()
+        self.allow_connect.set()
         self.allow_close = asyncio.Event()
         self.allow_close.set()
         self.closed = 0
@@ -152,6 +161,12 @@ class ControlledProvider:
     async def connect(self, url, *, additional_headers, **kwargs):
         assert url == "wss://api.openai.com/v1/responses"
         assert additional_headers == {"Authorization": "Bearer synthetic-token"}
+        self.connecting.set()
+        try:
+            await self.allow_connect.wait()
+        except asyncio.CancelledError:
+            self.connect_cancelled.set()
+            await self.allow_connect.wait()
         return self
 
     async def send(self, payload):
@@ -234,6 +249,9 @@ async def photo(tmp_path, monkeypatch, request):
     finally:
         (tmp_path / "authenticate").touch()
         (tmp_path / "settle").touch()
+        (tmp_path / "release-pull").touch()
+        (tmp_path / "release-preparation").touch()
+        provider.allow_connect.set()
         provider.allow_close.set()
         renderer.spawn_release.set()
         allow_drain.set()
@@ -264,6 +282,98 @@ async def assert_settled(photo):
     assert not list(photo.owned.iterdir())
     with pytest.raises(OSError):
         await connect(photo.renderer.url, proxy=None)
+
+
+@pytest.mark.parametrize("first_ready", ["preparation", "connection"])
+async def test_authorized_preparation_overlaps_preopen_and_streams_first_block(photo, first_ready):
+    for signal in ("authenticate", "hold-pull", "gate-preparation"):
+        (photo.signals / signal).touch()
+    photo.provider.allow_connect.clear()
+    photo.offer()
+    await eventually(photo.provider.connecting.is_set)
+    await eventually((photo.signals / "offered").exists)
+    snapshot = photo.owner.lifecycle.snapshot["photo"]
+    assert snapshot["offer_open"] and snapshot["image"] is None
+    assert not (photo.signals / "preparing").exists()
+    assert not photo.provider.sent
+
+    (photo.signals / "release-pull").touch()
+    await eventually((photo.signals / "preparing").exists)
+    assert not photo.provider.sent
+
+    def release(stage):
+        if stage == "preparation":
+            (photo.signals / "release-preparation").touch()
+        else:
+            photo.provider.allow_connect.set()
+
+    release(first_ready)
+    await eventually(lambda: any(stage == first_ready for stage, _ in photo.observations))
+    assert not photo.provider.sent
+    release("connection" if first_ready == "preparation" else "preparation")
+    await eventually(lambda: len(photo.provider.sent) == 1)
+    photo.provider.responses.put_nowait(response_item())
+    photo.provider.responses.put_nowait(
+        response_delta(
+            '{"blocks":[{"bbox":[0,0,100,100],"source":"source","translation":"translated"}]}'
+        )
+    )
+    await eventually(
+        lambda: any(receipt["block_count"] == 1 for receipt in photo.owner.bridge.receipts)
+    )
+    snapshot = photo.owner.lifecycle.snapshot["photo"]
+    assert snapshot["phase"] == "requesting"
+    assert snapshot["blocks"][0]["translation"] == "translated"
+    assert snapshot["photo_id"] and snapshot["attempt_id"] == 1
+    assert not any(stage == "total" for stage, _ in photo.observations)
+    photo.provider.responses.put_nowait({"type": "response.completed"})
+    await eventually(lambda: photo.owner.lifecycle.snapshot["photo"]["phase"] == "completed")
+    assert len(photo.provider.sent) == 1
+    assert sum(stage == "preparation" for stage, _ in photo.observations) == 1
+    stages = [
+        stage
+        for stage, fields in photo.observations
+        if fields.get("photo_id") == snapshot["photo_id"]
+    ]
+    ready = (stages.index("preparation"), stages.index("connection"))
+    assert stages.index("accepted") < min(ready)
+    assert (
+        max(ready)
+        < stages.index("request_sent")
+        < stages.index("first_block")
+        < stages.index("total")
+    )
+    (photo.signals / "settle").touch()
+    assert (await photo.coordinator.shutdown()).state == "completed"
+    await assert_settled(photo)
+
+
+async def test_shutdown_drains_preparation_and_closes_late_preopen_without_an_upload(photo):
+    for signal in ("authenticate", "hold-preparation"):
+        (photo.signals / signal).touch()
+    photo.provider.allow_connect.clear()
+    photo.offer()
+    await eventually(photo.provider.connecting.is_set)
+    await eventually((photo.signals / "preparing").exists)
+    (directory,) = (
+        path
+        for path in photo.owned.glob("puripuly-photo-*")
+        if not path.name.startswith("puripuly-photo-child-")
+    )
+    shutdown = asyncio.create_task(photo.coordinator.shutdown())
+    await eventually((photo.signals / "shutdown-1").exists)
+    await eventually(photo.provider.connect_cancelled.is_set)
+    assert directory.is_dir() and not shutdown.done()
+    assert not photo.provider.sent
+    (photo.signals / "settle").touch()
+    await eventually(lambda: photo.renderer.children[0].returncode is not None)
+    assert directory.is_dir() and not shutdown.done()
+    photo.provider.allow_connect.set()
+    async with asyncio.timeout(3):
+        assert (await asyncio.shield(shutdown)).state == "completed"
+    assert photo.owner.supervisor.last_shutdown_acknowledged
+    assert not photo.provider.sent
+    await assert_settled(photo)
 
 
 @pytest.mark.parametrize("acknowledge", [True, False])

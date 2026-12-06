@@ -172,6 +172,7 @@ class TranslationRequestPort(Protocol):
         *,
         channel: ChannelId = "self",
         detected_language: str | None = None,
+        turn_kind: TranslationTurnKind | None = None,
         target_language: str | None = None,
         context_policy: TranslationContextPolicy = "integrated_preferred",
         config_snapshot: TranslationRuntimeConfigSnapshot | None = None,
@@ -200,8 +201,6 @@ class TranslationRequestPort(Protocol):
         configuration: TranslationRuntimeConfig,
     ) -> TerminalTranslationFailure | None: ...
 
-    async def translate(self, request: DirectTranslationRequest) -> Translation: ...
-
     async def process(
         self,
         request: TranslationProcessRequest,
@@ -227,18 +226,6 @@ class PreparedTranslationRequest:
     scene_snapshot: VrchatSceneSnapshot = field(default_factory=VrchatSceneSnapshot)
     provider_generation: int | None = None
     context_texts: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class DirectTranslationRequest:
-    utterance_id: UUID
-    text: str
-    channel: ChannelId = "self"
-    record_latency: bool = True
-    detected_language: str | None = None
-    target_language: str | None = None
-    config_snapshot: TranslationRuntimeConfigSnapshot | None = None
-    expected_provider_generation: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,7 +295,7 @@ class TranslationProcessRequest:
                 raise ValueError("invalid Peer publication identity")
 
 
-class StaleProviderCompletion(Exception):
+class _StaleProviderCompletion(Exception):
     pass
 
 
@@ -574,18 +561,23 @@ class TranslationRequestOwner:
         source_language: str,
         configuration: TranslationRuntimeConfig,
         exclude_utterance_ids: frozenset[UUID],
+        *,
+        turn_kind: TranslationTurnKind | None = None,
     ) -> tuple[ContextEntry, ...]:
         other_channel: ChannelId = "self" if channel == "peer" else "peer"
-        other_source_language = self.source_language_for(other_channel, configuration)
-        if configuration.peer_source_mode == "auto":
-            if channel == "peer":
-                source_language = "auto"
-            else:
-                other_source_language = "auto"
+        other_source_language = (
+            "auto"
+            if self._auto_source_for(other_channel, configuration)
+            else self.source_language_for(other_channel, configuration)
+        )
         return self.context_resolver.snapshot_integrated(
             runtime=self.runtime_for_channel(channel),
             other_runtime=self.runtime_for_channel(other_channel),
-            source_language=source_language,
+            source_language=(
+                "auto"
+                if self._auto_source_for(channel, configuration, turn_kind=turn_kind)
+                else source_language
+            ),
             other_source_language=other_source_language,
             configuration=configuration,
             exclude_utterance_ids=exclude_utterance_ids,
@@ -597,6 +589,7 @@ class TranslationRequestOwner:
         *,
         channel: ChannelId = "self",
         detected_language: str | None = None,
+        turn_kind: TranslationTurnKind | None = None,
         target_language: str | None = None,
         context_policy: TranslationContextPolicy = "integrated_preferred",
         config_snapshot: TranslationRuntimeConfigSnapshot | None = None,
@@ -611,6 +604,7 @@ class TranslationRequestOwner:
         request_source = self._request_source_language(
             channel,
             detected_language=detected_language,
+            turn_kind=turn_kind,
             configuration=configuration,
         )
         if request_source is None:
@@ -631,6 +625,7 @@ class TranslationRequestOwner:
                     if parent_utterance_id is not None
                     else frozenset()
                 ),
+                turn_kind=turn_kind,
             )
         return PreparedTranslationRequest(
             system_prompt=render_translation_system_prompt(
@@ -671,6 +666,7 @@ class TranslationRequestOwner:
                     request.text,
                     channel=request.channel,
                     detected_language=request.detected_language,
+                    turn_kind=request.turn_kind,
                     target_language=request.target_language,
                     context_policy=request.context_policy,
                     config_snapshot=request.config_snapshot,
@@ -737,73 +733,6 @@ class TranslationRequestOwner:
             )
         return result
 
-    async def translate(self, request: DirectTranslationRequest) -> Translation:
-        config_snapshot = request.config_snapshot or self.config_snapshot()
-        provider_request = self._capture_provider_request()
-        if provider_request is None:
-            raise RuntimeError("translation backend is not configured")
-        backend, generation = provider_request
-        if (
-            request.expected_provider_generation is not None
-            and generation != request.expected_provider_generation
-        ):
-            raise StaleProviderCompletion
-        prepared = self.prepare(
-            request.text,
-            channel=request.channel,
-            detected_language=request.detected_language,
-            target_language=request.target_language,
-            config_snapshot=config_snapshot,
-            parent_utterance_id=request.utterance_id,
-        )
-        if request.record_latency:
-            self._record_latency(request.channel, request.utterance_id, "llm_request_start")
-        with observe_request(
-            sink=self.diagnostics.runtime_logging,
-            utterance_id=request.utterance_id,
-            channel=request.channel,
-            kind=request.channel if request.record_latency else "speculative",
-            source_language=prepared.source_language,
-            target_language=prepared.target_language,
-            provider_generation=generation,
-            input_chars=len(request.text),
-            prompt_chars=len(prepared.system_prompt),
-            context_chars=len(prepared.context),
-            clock=self.clock.now,
-        ) as observation:
-            try:
-                try:
-                    raw_translation = await backend.translate(
-                        TranslationBackendRequest(
-                            utterance_id=request.utterance_id,
-                            text=request.text,
-                            system_prompt=prepared.system_prompt,
-                            source_language=prepared.source_language,
-                            target_language=prepared.target_language,
-                            context=prepared.context,
-                            scene_participant_count=_scene_participant_count(
-                                prepared.scene_snapshot
-                            ),
-                        )
-                    )
-                except Exception:
-                    self._raise_if_stale_provider_request(backend, generation)
-                    raise
-                self._raise_if_stale_provider_request(backend, generation)
-                if request.record_latency:
-                    self._record_latency(request.channel, request.utterance_id, "llm_done")
-                return self._normalize_translation(
-                    raw_translation,
-                    channel=request.channel,
-                    text=request.text,
-                    source_language=prepared.source_language,
-                    target_language=prepared.target_language,
-                )
-            except StaleProviderCompletion:
-                if observation is not None:
-                    observation.status = "stale"
-                raise
-
     async def process(
         self,
         request: TranslationProcessRequest,
@@ -845,6 +774,7 @@ class TranslationRequestOwner:
         request_source = self._request_source_language(
             request.channel,
             detected_language=request.detected_language,
+            turn_kind=request.turn_kind,
             configuration=configuration,
         )
         if request_source is None:
@@ -883,6 +813,7 @@ class TranslationRequestOwner:
                     request.text,
                     channel=request.channel,
                     detected_language=request.detected_language,
+                    turn_kind=request.turn_kind,
                     target_language=request.target_language,
                     context_policy=request.context_policy,
                     config_snapshot=request.config_snapshot,
@@ -896,16 +827,7 @@ class TranslationRequestOwner:
                 raise ValueError("prepared translation target mismatch")
             applied_mode = prepared.applied_context_mode
             context_texts = prepared.context_texts
-            self._record_latency(
-                request.channel,
-                request.utterance_id,
-                "llm_request_start",
-                parent_utterance_id=request.parent_utterance_id,
-                target_index=request.target_index,
-                turn_generation=request.turn_generation,
-                turn_order=request.turn_order,
-                target_language=request.target_language,
-            )
+            self._record_latency(request, "llm_request_start")
             with observe_request(
                 sink=self.diagnostics.runtime_logging,
                 utterance_id=request.utterance_id,
@@ -954,23 +876,14 @@ class TranslationRequestOwner:
                         source_language=source_language,
                         target_language=request.target_language,
                     )
-                except StaleProviderCompletion:
+                except _StaleProviderCompletion:
                     if observation is not None:
                         observation.status = "stale"
                     raise
-            self._record_latency(
-                request.channel,
-                request.utterance_id,
-                "llm_done",
-                parent_utterance_id=request.parent_utterance_id,
-                target_index=request.target_index,
-                turn_generation=request.turn_generation,
-                turn_order=request.turn_order,
-                target_language=request.target_language,
-            )
+            self._record_latency(request, "llm_done")
         except asyncio.CancelledError:
             raise
-        except StaleProviderCompletion:
+        except _StaleProviderCompletion:
             return self._result(
                 request,
                 "failed",
@@ -1087,7 +1000,7 @@ class TranslationRequestOwner:
             provider=provider,
             generation=generation,
         ):
-            raise StaleProviderCompletion
+            raise _StaleProviderCompletion
 
     def _request_source_language(
         self,
@@ -1095,17 +1008,34 @@ class TranslationRequestOwner:
         *,
         detected_language: str | None,
         configuration: TranslationRuntimeConfig,
+        turn_kind: TranslationTurnKind | None = None,
     ) -> tuple[str, str] | None:
-        normalized_detected = (detected_language or "").strip() or None
-        if normalized_detected is not None:
+        if channel == "self" and turn_kind == "manual":
+            source_language = self.source_language_for(channel, configuration)
+            return source_language, get_llm_language_name(source_language)
+        normalized_detected = (detected_language or "").strip()
+        auto_source = self._auto_source_for(channel, configuration, turn_kind=turn_kind)
+        if normalized_detected:
             detected = map_detected_language_for_llm(normalized_detected)
-            if detected is None:
+            if detected is not None:
+                return detected.code, detected.name
+            if channel == "peer" or not auto_source:
                 return None
-            return detected.code, detected.name
-        if channel == "peer" and configuration.peer_source_mode == "auto":
+        if auto_source:
             return "auto", UNSPECIFIED_SOURCE_TEXT_REF
         source_language = self.source_language_for(channel, configuration)
         return source_language, get_llm_language_name(source_language)
+
+    @staticmethod
+    def _auto_source_for(
+        channel: ChannelId,
+        configuration: TranslationRuntimeConfig,
+        *,
+        turn_kind: TranslationTurnKind | None = None,
+    ) -> bool:
+        if channel == "peer":
+            return configuration.peer_source_mode == "auto"
+        return turn_kind == "self" and configuration.self_source_mode == "auto"
 
     @staticmethod
     def _normalize_translation(
@@ -1150,26 +1080,19 @@ class TranslationRequestOwner:
 
     def _record_latency(
         self,
-        channel: ChannelId,
-        utterance_id: UUID,
+        request: TranslationProcessRequest,
         stage: str,
-        *,
-        parent_utterance_id: UUID | None = None,
-        target_index: int | None = None,
-        target_language: str | None = None,
-        turn_generation: int | None = None,
-        turn_order: int | None = None,
     ) -> None:
         self.diagnostics.record_latency_stage(
             LatencyStageDiagnostic(
-                channel=channel,
-                utterance_id=utterance_id,
+                channel=request.channel,
+                utterance_id=request.utterance_id,
                 stage=stage,
-                parent_utterance_id=parent_utterance_id,
-                target_index=target_index,
-                target_language=target_language,
-                turn_generation=turn_generation,
-                turn_order=turn_order,
+                parent_utterance_id=request.parent_utterance_id,
+                target_index=request.target_index,
+                target_language=request.target_language,
+                turn_generation=request.turn_generation,
+                turn_order=request.turn_order,
             )
         )
 
@@ -1274,9 +1197,7 @@ class TranslationRequestOwner:
 
 
 __all__ = [
-    "DirectTranslationRequest",
     "PreparedTranslationRequest",
-    "StaleProviderCompletion",
     "TranslationProcessRequest",
     "TranslationProviderGenerationPort",
     "TranslationRequestOwner",

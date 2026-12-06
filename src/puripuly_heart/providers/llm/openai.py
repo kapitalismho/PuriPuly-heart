@@ -14,6 +14,10 @@ from puripuly_heart.core.diagnostic_validation import OPENAI_FAILURE_ENUM_FIELDS
 from puripuly_heart.core.llm.latency import current_attempt
 from puripuly_heart.core.observability import ProviderObservationPort
 from puripuly_heart.domain.models import Translation
+from puripuly_heart.providers.llm.chat_completions import (
+    decode_chat_completion_text,
+    reasoning_token_count,
+)
 from puripuly_heart.providers.llm.error_details import LLMResponseError
 from puripuly_heart.providers.llm.messages import build_translation_user_message
 
@@ -80,52 +84,6 @@ def _build_system_prompt(
         source_language=source_language,
         target_language=target_language,
     )
-
-
-def _extract_message_content(content: object) -> str:
-    if isinstance(content, str):
-        result = content.strip()
-        if result:
-            return result
-        raise LLMResponseError("OpenAI response contained empty message content", provider="openai")
-
-    if isinstance(content, list):
-        parts: list[str] = []
-        for item in content:
-            if isinstance(item, dict):
-                text = item.get("text")
-                if isinstance(text, str) and text.strip():
-                    parts.append(text.strip())
-        if parts:
-            return "\n".join(parts)
-
-    raise LLMResponseError("OpenAI response did not contain message content", provider="openai")
-
-
-def _has_length_finish_reason(data: object) -> bool:
-    if not isinstance(data, dict):
-        return False
-    choices = data.get("choices")
-    if not isinstance(choices, list):
-        return False
-    return any(
-        isinstance(choice, dict) and choice.get("finish_reason") == "length" for choice in choices
-    )
-
-
-def _reasoning_token_count(data: dict[str, object]) -> int | None:
-    usage = data.get("usage")
-    if not isinstance(usage, dict):
-        return None
-    details = usage.get("completion_tokens_details")
-    token_count = (
-        details.get("reasoning_tokens")
-        if isinstance(details, dict)
-        else usage.get("reasoning_tokens")
-    )
-    if isinstance(token_count, int) and not isinstance(token_count, bool) and token_count >= 0:
-        return token_count
-    return None
 
 
 class OpenAIClient(Protocol):
@@ -343,25 +301,13 @@ class HttpxOpenAIClient:
             )
         if observation is not None:
             observation.record_openai_response(data)
-        self._last_reasoning_tokens = _reasoning_token_count(data)
-        choices = data.get("choices")
-        if not isinstance(choices, list) or not choices:
-            raise LLMResponseError("OpenAI response did not contain choices", provider="openai")
-        if _has_length_finish_reason(data):
-            raise LLMResponseError(
-                "OpenAI response was truncated by max_completion_tokens limit", provider="openai"
-            )
-        first_choice = choices[0]
-        if not isinstance(first_choice, dict):
-            raise LLMResponseError(
-                "OpenAI response did not contain a valid choice", provider="openai"
-            )
-        message = first_choice.get("message")
-        if not isinstance(message, dict):
-            raise LLMResponseError(
-                "OpenAI response did not contain message content", provider="openai"
-            )
-        return _extract_message_content(message.get("content"))
+        self._last_reasoning_tokens = reasoning_token_count(data)
+        return decode_chat_completion_text(
+            data,
+            provider="openai",
+            label="OpenAI",
+            length_limit="max_completion_tokens",
+        )
 
     async def close(self) -> None:
         async with self._client_lock:

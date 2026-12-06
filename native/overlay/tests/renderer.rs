@@ -4,7 +4,7 @@ use puripuly_heart_overlay::renderer::LineRole;
 #[cfg(windows)]
 use puripuly_heart_overlay::WindowsBundledFontCollection;
 use puripuly_heart_overlay::{
-    bundled_font_path_from_exe_dir, AdapterIdentity, BundledFaceId, CaptionBlock,
+    bundled_font_dir_candidates, AdapterIdentity, BundledFaceId, CaptionBlock,
     CaptionBlockVariant, CaptionChannel, CaptionDebugOverlay, CaptionLayoutPolicy,
     CaptionPresentation, CaptionRenderer, FontFallbackReason, FontLanguageBucket,
     FontResolver, FontSource, FontWeight, OverlayPresentationBlock,
@@ -390,7 +390,7 @@ fn renderer_font_resolver_selects_bundled_faces_and_locales_by_bucket() {
         let style = resolver.resolve(Some(language), text);
 
         assert_eq!(style.bucket, bucket);
-        assert_eq!(style.source, FontSource::BundledNotoCjkMedium);
+        assert_eq!(style.source, FontSource::BundledNotoMedium);
         assert_eq!(style.bundled_face, Some(face));
         assert_eq!(style.family_name, family);
         assert_eq!(style.weight, FontWeight::Medium);
@@ -497,8 +497,8 @@ fn renderer_general_font_resolver_preserves_explicit_locale_and_defaults_en_us()
     let invalid = resolver.resolve(Some("not a tag!"), "hello");
 
     assert_eq!(explicit.bucket, FontLanguageBucket::General);
-    assert_eq!(explicit.source, FontSource::SystemFont);
-    assert_eq!(explicit.bundled_face, None);
+    assert_eq!(explicit.source, FontSource::BundledNotoMedium);
+    assert_eq!(explicit.bundled_face, Some(BundledFaceId::NotoSansMedium));
     assert_eq!(explicit.family_name, "Noto Sans");
     assert_eq!(explicit.locale, "fr-CA");
     assert_eq!(
@@ -519,37 +519,35 @@ fn renderer_general_font_resolver_preserves_explicit_locale_and_defaults_en_us()
 }
 
 #[test]
-fn renderer_runtime_bundled_font_path_uses_packaged_app_data_fonts_directory() {
+fn renderer_bundled_font_dir_prefers_installed_app_root_then_staged_root() {
+    let fonts = |root: PathBuf| root.join("puripuly_heart").join("data").join("fonts");
     assert_eq!(
-        bundled_font_path_from_exe_dir(Path::new("C:/PuriPulyHeart")),
-        PathBuf::from("C:/PuriPulyHeart")
-            .join("puripuly_heart")
-            .join("data")
-            .join("fonts")
-            .join("NotoSansCJK-Medium.ttc")
+        bundled_font_dir_candidates(Path::new("C:/PuriPulyHeart")),
+        [
+            fonts(PathBuf::from("C:/PuriPulyHeart").join("app")),
+            fonts(PathBuf::from("C:/PuriPulyHeart")),
+        ]
     );
 }
 
 #[cfg(windows)]
 #[test]
-fn windows_graphics_loads_committed_ttc_as_bundled_collection() {
-    let font_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+fn windows_graphics_loads_committed_fonts_as_bundled_collection() {
+    let font_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
         .join("src")
         .join("puripuly_heart")
         .join("data")
-        .join("fonts")
-        .join("NotoSansCJK-Medium.ttc");
-
-    assert!(font_path.exists(), "expected source TTC at {font_path:?}");
-    let expected_path = font_path
+        .join("fonts");
+    let expected_dir = font_dir
         .canonicalize()
-        .expect("source TTC path should canonicalize");
-    let collection = WindowsBundledFontCollection::load_from_path(&font_path)
-        .expect("source NotoSansCJK-Medium.ttc should load as a DirectWrite font collection");
+        .expect("source font directory should canonicalize");
+    let collection =
+        WindowsBundledFontCollection::load_from_dir(&font_dir, FontLanguageBucket::CjkKo)
+            .expect("committed Noto fonts should load as a DirectWrite font collection");
 
-    assert_eq!(collection.path(), expected_path.as_path());
+    assert_eq!(collection.dir(), expected_dir.as_path());
 }
 
 #[test]

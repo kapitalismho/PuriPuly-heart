@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -13,6 +14,7 @@ from puripuly_heart.core.local_asr.local_stt_runtime_installer import LocalSTTRu
 from tests.core.runtime.test_local_asr_provisioning import (
     MutableProvisioningBackend,
     _all_states,
+    _installed,
     _owner,
     _state,
 )
@@ -24,15 +26,31 @@ async def test_delete_removes_the_install_and_republishes_integrity(tmp_path) ->
     owner = _owner(backend, model_root=tmp_path)
     install = tmp_path / load_local_stt_asset_manifest(FUN_ASR_NANO_MODEL_ID).install_dirname
     install.mkdir()
-    (install / "model.onnx").write_bytes(b"weights")
+    manifest = load_local_stt_asset_manifest(FUN_ASR_NANO_MODEL_ID)
+    weights = install / manifest.files[0].relative_path
+    weights.write_bytes(b"weights")
+    (install / manifest.installed_manifest_filename).write_text(
+        json.dumps(_installed(FUN_ASR_NANO_MODEL_ID).to_dict()), encoding="utf-8"
+    )
+    notes = tmp_path / f"{manifest.install_dirname}.deleting-user-notes"
+    notes.mkdir()
+    (notes / "letter.txt").write_bytes(b"unrelated")
     try:
         await owner.inspect_cpu((FUN_ASR_NANO_MODEL_ID,))
         assert owner.snapshot.state_for(FUN_ASR_NANO_MODEL_ID).integrity == "ready"
+        (install / "recording.wav").write_bytes(b"private")
+        with pytest.raises(LocalSTTRuntimeInstallError) as blocked:
+            await owner.delete_model(FUN_ASR_NANO_MODEL_ID)
+        assert blocked.value.failure_code == "install_failed"
+        assert (install / "recording.wav").read_bytes() == b"private"
+        assert weights.read_bytes() == b"weights"
+        (install / "recording.wav").unlink()
         backend.states[FUN_ASR_NANO_MODEL_ID] = _state("missing", FUN_ASR_NANO_MODEL_ID)
 
         snapshot = await owner.delete_model(FUN_ASR_NANO_MODEL_ID)
 
         assert not install.exists()
+        assert (notes / "letter.txt").read_bytes() == b"unrelated"
         assert snapshot.state_for(FUN_ASR_NANO_MODEL_ID).integrity == "missing"
     finally:
         await owner.close()

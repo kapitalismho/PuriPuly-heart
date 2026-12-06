@@ -29,6 +29,8 @@ from puripuly_heart.core.messages import (
 from puripuly_heart.core.photo.image import PreparedPhoto
 from puripuly_heart.core.photo.prompt import render_photo_prompt
 from puripuly_heart.core.photo.protocol import (
+    GEMINI_PHOTO_FALLBACK_MODEL,
+    GEMINI_PHOTO_PRIMARY_MODEL,
     PhotoProviderConnection,
     PhotoProviderError,
     PhotoRequestSent,
@@ -480,7 +482,7 @@ class GooglePhotoConnection(_PhotoConnection):
         self,
         api_key: str,
         *,
-        model: str = "gemini-3.5-flash-lite",
+        model: str = GEMINI_PHOTO_PRIMARY_MODEL,
         base_url: str = "https://generativelanguage.googleapis.com/v1beta/models",
         timeout: float = 240.0,
         http_factory: Callable[[], httpx.AsyncClient] | None = None,
@@ -900,10 +902,8 @@ def make_photo_connection(
 ) -> PhotoProviderConnection:
     if route == "luna" and chatgpt_session is not None and model in (None, "gpt-6-luna"):
         return LunaPhotoConnection(chatgpt_session)
-    if (
-        route == "google"
-        and gemini_api_key
-        and model in (None, "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
-    ):
-        return GooglePhotoConnection(gemini_api_key, model=model or "gemini-3.5-flash-lite")
+    if route == "google" and gemini_api_key:
+        model = GEMINI_PHOTO_PRIMARY_MODEL if model is None else model
+        if model == GEMINI_PHOTO_PRIMARY_MODEL or model == GEMINI_PHOTO_FALLBACK_MODEL:
+            return GooglePhotoConnection(gemini_api_key, model=model)
     raise PhotoProviderError("photo_request_rejected", retryable=False)

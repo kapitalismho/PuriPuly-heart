@@ -6,6 +6,7 @@ from typing import Any, cast
 import pytest
 
 from puripuly_heart.app.ports.ui_models import OverlayPeerPresentationState
+from puripuly_heart.app.services.overlay import overlay_application as overlay_app_module
 from puripuly_heart.app.services.overlay.overlay_application import (
     OverlayApplicationOwner,
     OverlayApplicationState,
@@ -313,21 +314,37 @@ async def test_terminal_repeat_after_replacement_failure() -> None:
     assert last["terminal_reason"] == "window_visibility_unstable"
 
 
-async def test_recovery_never_reprobes_steamvr_and_preserves_fallback() -> None:
+async def test_recovery_never_reprobes_steamvr_and_preserves_fallback(monkeypatch) -> None:
     harness = Harness()
-    harness.install_transition_stub()
+    harness.configured_target = "steamvr"
+    harness.owner.output_provider = object
     harness.owner.fallback_owner.activate("steamvr_not_running")
     harness.owner.publish_fallback(True)
     manager_a = RecoveryManager(evidence=_evidence(), instance_id="overlay-A")
-    harness.attach_failed_manager(manager_a, "overlay-A")
+    runtime_a = harness.attach_failed_manager(manager_a, "overlay-A")
 
-    await harness.owner.handle_start_failure("window_reveal_lost")
+    async def unexpected_probe() -> bool:
+        pytest.fail("SteamVR availability was checked again during desktop recovery")
 
-    assert harness.owner.state == "recovering"
-    await harness.await_recovery_replacement()
-    assert harness.owner.snapshot.fallback_active is True
-    assert harness.owner.fallback_owner.task is None
-    assert harness.owner.effective_target_for_start() == "desktop"
+    async def start_replacement(
+        self: OverlayApplicationOwner, runtime: OverlayRuntimeHandle
+    ) -> None:
+        assert runtime is not runtime_a and runtime_a.transfer_reap_complete()
+        assert self.active_target == "desktop"
+        self.mark_connected()
+
+    monkeypatch.setattr(overlay_app_module, "_steamvr_is_absent", unexpected_probe)
+    monkeypatch.setattr(OverlayApplicationOwner, "run_start", start_replacement)
+
+    try:
+        await harness.owner.handle_start_failure("window_reveal_lost")
+        outcome = await asyncio.wait_for(harness.owner.wait_start_outcome(), 2)
+        assert outcome["lifecycle"] == "connected"
+        assert outcome["configured_target"] == "steamvr"
+        assert outcome["fallback_active"] is True
+        assert harness.owner.effective_target_for_start() == "desktop"
+    finally:
+        await harness.owner.close()
 
 
 @pytest.mark.parametrize(
