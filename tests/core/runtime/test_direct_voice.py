@@ -198,7 +198,7 @@ async def test_gate_drains_paced_audio_but_can_receive_after_three_seconds(clock
         for count in range(1, 31):
             await clock.advance(gate + count / 10 + 0.010 - clock.now)
             assert len(session.issued) == 1 + count
-            await clock.advance(0.012)
+            await clock.advance(0.060)
             hold.set()
             await clock.advance()
             hold.clear()
@@ -250,6 +250,11 @@ async def test_slow_target_and_late_timer_do_not_burst_silence_or_hold_sibling(c
         await clock.advance(0.020)
         assert en.audio == [captured] + [zero] * 4
         assert ja.audio == [captured] + [zero] * 7
+
+        await clock.advance(0.185)
+        await clock.advance(0.020)
+        assert en.audio == [captured] + [zero] * 5
+        assert ja.audio == [captured] + [zero] * 8
     finally:
         await h.channel.close()
 
@@ -316,10 +321,12 @@ async def test_mute_preserves_only_an_already_issued_write(clock):
         assert session.issued == [issued] and not session.audio
         h.channel.feed(unsent, speech=True)
         h.channel.gate_closed()
+        await clock.advance(0.350)
         h.writes["en"].set()
         await clock.advance()
-        assert session.audio == [issued]
-        await clock.advance(0.101)
+        await clock.advance(0.085)
+        assert session.audio == session.issued == [issued]
+        await clock.advance(0.020)
         assert session.issued == [issued, bytes(3200)]
 
         h.channel.feed(fresh, speech=True)

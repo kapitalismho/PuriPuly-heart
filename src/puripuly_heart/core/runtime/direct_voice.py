@@ -364,7 +364,7 @@ class DirectVoiceChannel:
                         await lane.wake.wait()
                         continue
                     now = loop.time()
-                    if lane.next_tail_at - now < _TAIL_FRAME_S / 2:
+                    if lane.next_tail_at <= now:
                         lane.next_tail_at = now + _TAIL_FRAME_S
                     try:
                         async with asyncio.timeout_at(lane.next_tail_at):
@@ -374,6 +374,9 @@ class DirectVoiceChannel:
                         if lane.wake.is_set() or not lane.tail_frames:
                             continue
                         lane.tail_frames -= 1
+                        issued_at = loop.time()
+                        if issued_at - lane.next_tail_at >= _TAIL_FRAME_S / 2:
+                            lane.next_tail_at = issued_at
                         lane.next_tail_at += _TAIL_FRAME_S
                         pcm, speech = _SILENCE, False
                 async with asyncio.timeout(_WRITE_TIMEOUT_S):
