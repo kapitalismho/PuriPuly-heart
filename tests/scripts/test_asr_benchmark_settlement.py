@@ -23,6 +23,9 @@ async def test_explicit_model_failure_remains_in_metadata_and_ends_sampling(
         closes = 0
 
         async def activate(self, **kwargs):
+            pending = json.loads((tmp_path / "en-bad-primary-meta.json").read_text())
+            assert pending["rows"] == 1 and pending["completed_rows"] == 0
+            assert pending["cleanup_status"] == "pending" and "utc_finished" not in pending
             raise primary
 
         async def close(self):
@@ -90,7 +93,7 @@ async def test_explicit_model_failure_remains_in_metadata_and_ends_sampling(
             data_root=tmp_path,
             output=tmp_path,
             worker=tmp_path / "worker",
-            mode="smoke",
+            mode="primary",
             config=config,
             limit=1,
             device="auto",
@@ -102,10 +105,12 @@ async def test_explicit_model_failure_remains_in_metadata_and_ends_sampling(
             await execute(args, configs)
         assert caught.value is expected
         assert primary.cleanup_diagnostics[0].cause_id == primary.failure_diagnostics.diagnostic_id
-        meta = json.loads((tmp_path / "en-bad-smoke-meta.json").read_text())
+        meta = json.loads((tmp_path / "en-bad-primary-meta.json").read_text())
         assert meta["initialization_error"] == "ASRWorkerRequestError: model_invalid"
         assert ("cleanup" in meta) == worker.is_closed == (not persistent)
-        failed = json.loads((tmp_path / "en-bad-smoke.jsonl").read_text())
+        assert meta["cleanup_status"] == ("failed" if persistent else "ok")
+        assert meta["utc_finished"]
+        failed = json.loads((tmp_path / "en-bad-primary.jsonl").read_text())
         assert (failed["status"], failed["reference"], failed["text"]) == (
             "initialization_failed",
             "no",

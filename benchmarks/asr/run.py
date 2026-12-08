@@ -106,6 +106,8 @@ def verify_models(config, args):
 
 async def measured_decode(adapter, pcm, row, sampler, timeout):
     before = sampler.sample()
+    generation = adapter.observed.activation_generation
+    resident = adapter.resident
     start = time.perf_counter()
     result = {
         **row,
@@ -125,6 +127,17 @@ async def measured_decode(adapter, pcm, row, sampler, timeout):
         result.update(status="failed", error=f"{type(error).__name__}: {error}")
     result["elapsed_ms"] = (time.perf_counter() - start) * 1000
     result["cpu_seconds"] = sampler.sample() - before
+    current_generation = adapter.observed.activation_generation
+    reactivated = current_generation != generation
+    result["activation_generation_before"] = generation or None
+    result["activation_generation_after"] = current_generation or None
+    if reactivated:
+        result["reload_activation"] = adapter.observed.activation
+    result["residency"] = (
+        "reloaded"
+        if reactivated or (not resident and adapter.resident)
+        else "resident" if resident else "unknown"
+    )
     if result.get("native_error", {}).get("native_reason") == "output_truncated":
         result["status"] = "truncated"
     return result
@@ -209,6 +222,7 @@ async def execute(args, configs):
         ),
         "rows": len(rows),
         "completed_rows": 0,
+        "cleanup_status": "pending",
     }
     source_paths = [
         "benchmarks/asr/run.py",
@@ -257,6 +271,8 @@ async def execute(args, configs):
         config, args.language, args.app_model_root, args.model_root, args.worker, args.device
     )
     metadata["settings"]["language_hint"] = getattr(adapter.backend, "language_hint", None)
+    metadata_path = args.output / f"{tag}-meta.json"
+    save(metadata_path, metadata)
     sampler = (
         ResourceSampler(worker_pid=lambda: adapter.runtime.worker_pid) if gpu else ResourceSampler()
     )
@@ -356,21 +372,26 @@ async def execute(args, configs):
                 summary["replay_manifest_sha256"] = metadata["replay_manifest_sha256"]
                 save(args.output / f"{cell}-{variant}-replay-summary.json", summary)
                 print(f"{cell} replay {variant}: {summary['counts']}", flush=True)
+    except BaseException as error:
+        metadata["run_error"] = f"{type(error).__name__}: {error}"
+        raise
     finally:
         metadata["resources_before_close"] = sampler.snapshot(reset_phase=True)
         try:
             await adapter.close()
         except Exception as error:
+            metadata["cleanup_status"] = "failed"
             metadata["cleanup_error"] = f"{type(error).__name__}: {error}"
             raise
         else:
+            metadata["cleanup_status"] = "ok"
             metadata["cleanup"] = (
                 "Owned backend closed. No settings/secrets/discovery/translation/TTS/network inference initialized."
             )
         finally:
             metadata["resources"] = sampler.close()
             metadata["utc_finished"] = datetime.datetime.now(datetime.UTC).isoformat()
-            save(args.output / f"{tag}-meta.json", metadata)
+            save(metadata_path, metadata)
 
 
 def main():

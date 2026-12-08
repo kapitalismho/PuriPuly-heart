@@ -70,6 +70,24 @@ def accuracy(reference_text, hypothesis_text, language):
     return len(reference), distance(reference, hypothesis)
 
 
+def classify_timings(rows, meta):
+    warmups = meta.get("first_and_warmups", [])
+    uninterrupted = (
+        meta.get("settings", {}).get("resident") is True
+        and {r["phase"] for r in warmups} >= {"first", "warmup"}
+        and all(r["status"] == "ok" for r in warmups)
+    )
+    for row in rows:
+        if row["status"] != "ok":
+            uninterrupted = False
+        elif "residency" not in row:
+            row["_timing_basis"] = "legacy_uninterrupted" if uninterrupted else "unknown"
+        elif row["residency"] in ("resident", "reloaded", "unknown"):
+            row["_timing_basis"] = row["residency"]
+        else:
+            raise ValueError(f"Unknown residency evidence: {row['residency']!r}")
+
+
 def aggregate(rows, score):
     speech = [r for r in rows if r["variant"] != "control"]
     reference_units = edits = raw_edits = raw_missing = 0
@@ -85,6 +103,7 @@ def aggregate(rows, score):
         else:
             raw_edits += score(row["reference"], row["raw_text"])[1]
     successful = [r for r in rows if r["status"] == "ok"]
+    warm = [r for r in successful if r["_timing_basis"] in ("resident", "legacy_uninterrupted")]
     controls = [r for r in rows if r["variant"] == "control"]
     raw_controls = [r["raw_text"] for r in controls if r.get("raw_text") is not None]
     return {
@@ -110,15 +129,16 @@ def aggregate(rows, score):
         "reference_units": reference_units,
         "pooled_error_rate": edits / reference_units if reference_units else None,
         "failure_scoring": "All non-ok speech (including truncation, timeouts and initialization failures) is scored as an empty hypothesis; successful empty app outputs also retain all reference units.",
-        "pcm_to_text_ms": percentiles([r.get("elapsed_ms") for r in successful]),
-        "rtf": percentiles([r["elapsed_ms"] / (1000 * r["duration_s"]) for r in successful]),
+        "successful_timing_basis": dict(Counter(r["_timing_basis"] for r in successful)),
+        "pcm_to_text_ms": percentiles([r["elapsed_ms"] for r in warm]),
+        "rtf": percentiles([r["elapsed_ms"] / (1000 * r["duration_s"]) for r in warm]),
         "native_decode_ms": percentiles(
-            [r["native"]["decode_seconds"] * 1000 for r in successful if r.get("native")]
+            [r["native"]["decode_seconds"] * 1000 for r in warm if r.get("native")]
         ),
         "outside_native_decode_ms": percentiles(
             [
                 r["elapsed_ms"] - r["native"]["decode_seconds"] * 1000
-                for r in successful
+                for r in warm
                 if r.get("native")
             ]
         ),
@@ -128,19 +148,37 @@ def aggregate(rows, score):
 
 def summarize(results: Path):
     cells = {}
+    for sidecar in results.glob("*-primary-meta.json"):
+        if not sidecar.with_name(sidecar.name.removesuffix("-meta.json") + ".jsonl").is_file():
+            raise ValueError(f"Incomplete primary results: missing rows for {sidecar.name}")
     for path in sorted(results.glob("*-primary.jsonl")):
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
         meta_path = path.with_name(path.stem + "-meta.json")
         meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
-        if any(meta.get(key, len(rows)) != len(rows) for key in ("rows", "completed_rows")):
-            raise ValueError(f"Incomplete primary results: {path.name}, received {len(rows)} rows")
-        if not rows:
-            continue
+        expected = meta.get("rows")
+        completed = (
+            meta.get("completed_rows")
+            if "cleanup_status" in meta
+            else meta.get("completed_rows", expected)
+        )
+        if (
+            not meta.get("utc_finished")
+            or ("cleanup_status" in meta and meta["cleanup_status"] not in ("ok", "failed"))
+            or type(expected) is not int
+            or type(completed) is not int
+            or not expected == completed == len(rows)
+            or not rows
+        ):
+            raise ValueError(
+                f"Incomplete primary results: {path.name} needs a finished sidecar matching "
+                f"all {len(rows)} saved rows"
+            )
         language = rows[0]["language"]
         if any(r["language"] != language for r in rows) or len({r["id"] for r in rows}) != len(
             rows
         ):
             raise ValueError(f"Mixed languages or duplicate primary ids: {path.name}")
+        classify_timings(rows, meta)
         score = cache(partial(accuracy, language=language))
         parents = {r["noise_pair_id"] for r in rows if r["variant"] in ("noise15", "noise5")}
         groups = {
@@ -164,32 +202,35 @@ def summarize(results: Path):
             "overall": aggregate(rows, score),
             "groups": groups,
             "duration_groups": durations,
-        }
-        if meta:
-            cells[path.stem.removesuffix("-primary")]["run"] = {
+            "run": {
                 "metadata_file": meta_path.name,
+                "collection_complete": True,
+                "cleanup_status": (
+                    "failed"
+                    if meta.get("cleanup_error")
+                    else meta.get("cleanup_status", "ok" if meta.get("cleanup") else "unknown")
+                ),
+                "cleanup_error": meta.get("cleanup_error"),
+                "run_error": meta.get("run_error"),
+                "initialization_error": meta.get("initialization_error"),
                 "checkout": meta["host"]["checkout"],
                 "initialize_ms": meta.get("initialize_ms"),
                 "first_and_warmups": [
-                    {
-                        "phase": row["phase"],
-                        "id": row["id"],
-                        "status": row["status"],
-                        "elapsed_ms": row["elapsed_ms"],
-                    }
+                    {key: row[key] for key in ("phase", "id", "status", "elapsed_ms")}
                     for row in meta.get("first_and_warmups", [])
                 ],
                 "model_bytes": sum(row["bytes"] for row in meta["verified_artifacts"]),
                 "ram_available_bytes_before_load": meta["host"]["ram_available_bytes"],
                 "resources": meta.get("resources_before_close"),
-            }
+            },
+        }
     replays = {
         p.stem.removesuffix("-replay-summary"): json.loads(p.read_text(encoding="utf-8"))
         for p in sorted(results.glob("*-replay-summary.json"))
     }
     return {
         "normalization": "NFKC + casefold; retain Unicode L/N/M. EN punctuation becomes word separators (WER); KO/JA/ZH punctuation and whitespace are removed (Unicode character CER). No numeral, script, spelling or semantic-equivalence rewrite. Primary uses app-returned text; raw rates require a raw observation for every successful speech row.",
-        "percentiles": "Linear interpolation at (n-1)*q; successful measured warm calls only for speed, all speech for accuracy.",
+        "percentiles": "Linear interpolation at (n-1)*q. Successful resident calls only for speed; reloaded/unknown excluded. Legacy uninterrupted is inferred, not observed: recorded resident mode and successful first/warmups, with no preceding failure. All speech counts for accuracy, independent of timing eligibility or later cleanup failure.",
         "cells": cells,
         "replays": replays,
     }

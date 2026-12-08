@@ -114,6 +114,19 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
             return adapter.runtime.pending_count + int(adapter.runtime._active_work is not None)
         return coord.pending_jobs
 
+    def observe_dispatch(channel):
+        nonlocal max_pending
+        depth = pending()
+        max_pending = max(max_pending, depth)
+        timeline.append(
+            {
+                "observation": "worker_dispatch",
+                "channel": channel,
+                "wall_s": time.perf_counter() - origin,
+                "pending": depth,
+            }
+        )
+
     async def receive(session):
         async for event in session.turn_events():
             if isinstance(event, STTProviderTurnTerminal):
@@ -234,6 +247,9 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
         if not adapter.gpu:
             coord = observe_cpu_queue(sessions["self"], adapter.observed, segments)
         origin = time.perf_counter()
+        if adapter.gpu:
+            adapter.observed.on_dispatch = observe_dispatch
+            stack.callback(setattr, adapter.observed, "on_dispatch", None)
         tasks = [asyncio.create_task(receive(session)) for session in sessions.values()]
         tasks.append(asyncio.create_task(consume()))
         try:
@@ -259,7 +275,7 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
                             "buffered_audio_ms": coord.buffered_audio_ms if coord else None,
                         }
                     )
-                if counts["failed"] >= 3 or depth > 12:
+                if counts["failed"] >= 3 or (not adapter.gpu and depth > 12):
                     stopped = "three failures" if counts["failed"] >= 3 else "pending backlog >12"
                     break
             if not retired:
@@ -268,6 +284,7 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
                     await process([final_event], admitted_end)
             ingress_end = time.perf_counter() - origin
             pending_at_ingress_end = pending()
+            sealed_awaiting_terminal = len(segments) - len(active) - terminal_count
             drain_deadline = time.perf_counter() + 45
             while (
                 terminal_count < len(segments) - len(active)
@@ -317,7 +334,12 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
         "counts_by_channel": {
             c: dict(Counter(r["status"] for r in rows if r["channel"] == c)) for c in channels
         },
-        "max_pending_including_active": max_pending,
+        (
+            "sampled_peak_pending_including_active_lower_bound"
+            if adapter.gpu
+            else "max_pending_including_active"
+        ): max_pending,
+        "sealed_awaiting_terminal_at_ingress_end": sealed_awaiting_terminal,
         "pending_at_ingress_end": pending_at_ingress_end,
         "pending_after_drain": pending_after_drain,
         "recovery_after_ingress_s": total_wall - ingress_end,
@@ -344,7 +366,9 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
             "1x PCM -> frozen Silero Self endpoint -> scoped app sessions -> terminal event -> experiment consumer. "
             "Shared GPU queue has 12s speech-end TTL and eight pending slots per channel; CPU FIFO pending TTL 12s. "
             "GPU queue_wait_ms measures enqueue to dequeue for decode_timing events; decode_ms is native for GPU, "
-            "app decode for CPU. Per-event failures/expiry retained. Bypasses capture-owner ingress/retention. "
+            "app decode for CPU. GPU depth snapshots sample ingress and worker dispatch, not every enqueue; "
+            "the sampled peak is a lower bound. A sealed turn can still be awaiting submission at ingress end. "
+            "Per-event failures/expiry retained. Bypasses capture-owner ingress/retention. "
             "Not GUI, translation, network or displayed-caption timing."
         ),
         "contention": (

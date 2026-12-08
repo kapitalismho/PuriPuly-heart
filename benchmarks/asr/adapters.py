@@ -93,9 +93,12 @@ class ObservedClient:
     async def activate(self, **kwargs):
         result = await self.client.activate(**kwargs)
         self.owner.activation = asdict(result)
+        self.owner.activation_generation += 1
         return result
 
     async def transcribe(self, **kwargs):
+        if self.owner.on_dispatch is not None:
+            self.owner.on_dispatch(kwargs["channel"])
         self.owner.last_native = None
         result = await self.client.transcribe(**kwargs)
         self.owner.last_native = result
@@ -106,6 +109,8 @@ class ObservedFactory:
     def __init__(self, worker: Path):
         self.factory = DefaultASRWorkerProcessFactory(executable_path=worker)
         self.activation = None
+        self.activation_generation = 0
+        self.on_dispatch = None
         self.last_native = None
 
     def __getattr__(self, name):
@@ -188,6 +193,12 @@ class ModelAdapter:
             await self.backend.prepare()
         else:
             await self.backend._ensure_recognizer()
+
+    @property
+    def resident(self):
+        if self.gpu:
+            return self.runtime.activation is not None
+        return self.backend.is_loaded and not self.backend._failed_recognizer
 
     async def session(self, channel, epoch):
         backend = self.gpu_backends[channel] if self.gpu else self.backend
