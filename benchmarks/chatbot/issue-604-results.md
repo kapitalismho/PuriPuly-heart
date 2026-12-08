@@ -37,7 +37,7 @@ Capture ran on 2026-12-08, 19:40–20:25 UTC. No source edits occurred during me
 
 Broker/Relay, identities, storage and app authority were isolated. The synthetic Broker enrollment allowances alone were raised to 211 for the catalog; production limits and provider-account limits were not changed. No production support destination, telemetry or deployment was used.
 
-Measurement pacing was outside dispatch timers: an initial 60.1-second clean window; Google at least 10.1 seconds after its previous completion, additionally constrained by its observed 50,000 TPM limit; Muse and Decider at least 3.1 seconds after their previous completion. Unknown Google usage holds the full window. The configured Google project is Free, with 200 RPM, 50,000 TPM and 10,000 RPD; Google daily reset is Pacific midnight, whereas the OpenRouter free pool resets at UTC midnight. This pacing is a measurement boundary, not production latency.
+Measurement pacing was outside dispatch timers: an initial 60.1-second clean window; Google at least 10.1 seconds after its previous completion, additionally constrained by its observed 50,000 TPM limit; Muse at least 3.1 seconds after its previous completion; Decider replay dispatch starts at least 3.1 seconds apart. A Decider call longer than that interval needs no additional pacing wait. Unknown Google usage holds the full window. The configured Google project is Free, with 200 RPM, 50,000 TPM and 10,000 RPD; Google daily reset is Pacific midnight, whereas the OpenRouter free pool resets at UTC midnight. This pacing is a measurement boundary, not production latency.
 
 ## Coverage and quality
 
@@ -68,6 +68,8 @@ Both failures are retained valid but **uncalibrated** judgments, not a calibrate
 ### Same-input decision comparison
 
 Forty-seven Google decision inputs were captured. Forty-four were replayed through the actual Decider adapter with identical input hashes, preserving the original Google results without duplicate Google inference. All 44 pairs were usable.
+
+The issue specified full responder capture before decision replay. Instead, bounded replay and disjoint capture batches were interleaved to retain paired evidence before finite shared free capacity ran out: the first replay launched at 19:44:28 UTC and the next capture at 19:45:57. This sequencing departure changed neither the frozen inputs/revision nor the model arms. It does not satisfy or replace the outstanding full-catalog capture and full-corpus replay.
 
 Normalized decisions differed in 22 pairs. Applying the candidate's ordinary context-selection logic to the recorded previous context yielded 9 effective-module differences and 2 effort differences, affecting 11 pairs in total. The other 11 normalized differences did not change effective behavior. There were no route or continuation-relation disagreements. This projection matched the observed Google effective modules on every pair; it is not a counterfactual Decider-led conversation or proof that either answer is ground truth.
 
@@ -133,7 +135,7 @@ Teardown stopped the verified owned Broker/Relay processes and their children; n
 
 ## Focused verification and running-app evidence
 
-The live proposal/approval GUI pilot used source `644d41091b105e5e88096d974a264ad6bb23350d` and Relay `1effc674c196a92024adb9577936757d495520942a1118690d775f98eb1ca003`. It predates the final repair candidate; it supports the unchanged ordinary proposal/apply path, not the later rejection repairs. The separate controlled error-surface exercise used the final desktop code. Code-check results below apply after each component's final source repairs; the actual-wire checks cover the final cross-component rejection boundary.
+The live proposal/approval GUI pilot used source `644d41091b105e5e88096d974a264ad6bb23350d` and Relay `1effc674c196a92024adb9577936757d495520942a1118690d775f98eb1ca003`. It predates the final repair candidate; it supports the unchanged ordinary proposal/apply path, not the later rejection repairs. The separate controlled error-surface receipt records adapter/port hashes matching `de09c51555e3a422dce3f524a13ba2311da35e22`, not the final files. The later optional-error-receipt changes did not alter the observed receipt-free 429/400 rendering or mapping; those observations remain applicable alongside the final focused desktop checks. Code-check results below apply after each component's final source repairs; the actual-wire checks cover the final cross-component rejection boundary.
 
 | Boundary | Observed verification |
 | --- | --- |
@@ -148,11 +150,11 @@ Independent whole-checkpoint reviews and bounded repair verification covered the
 
 The isolated Windows GUI was launched as a child process with disposable app authority. Through live Google/Muse, a Medium-to-Large caption proposal remained pending without changing state; approval displayed the applied result and persisted Large. **The already-running overlay did not resize immediately**: it stayed 1344×336. A fresh app with the same profile rendered the synthetic caption at 1600×400. A normal CLI rollback likewise needed overlay recreation to show Medium at 1344×336. The relevant settings/renderer implementation was unchanged from baseline; this pre-existing limitation was not repaired. This proves the proposal/approval/persistence and fresh-surface effect, not immediate live resizing.
 
-A separate controlled loopback exercise on the final desktop code observed the actual Korean GUI: valid classification followed by a busy response showed generic retry-later guidance and allowed another message; a malformed classification showed request-rejection guidance, dispatched zero reply requests and allowed a new draft. These error surfaces used a synthetic service, not the model campaign. Screenshots and traces were retained; the GUI hosts and disposable profiles were cleaned up.
+A separate controlled loopback exercise with the earlier adapter/port snapshot identified above observed the actual Korean GUI: valid classification followed by a busy response showed generic retry-later guidance and allowed another message; a malformed classification showed request-rejection guidance, dispatched zero reply requests and allowed a new draft. These error surfaces used a synthetic service, not the model campaign. Screenshots and traces were retained; the GUI hosts and disposable profiles were cleaned up.
 
 ## Enablement and protected-document drift
 
-Muse remains disabled. Calibration, missing catalog/replay evidence and the retained grounding failures prevent qualification. No production Worker or database was changed. The 0009 route-column migration requires the documented explicit maintenance cutover: old canonical chat disabled, single-version deployment aged at least six minutes, no active chat leases, then candidate migration and roll-forward. It is not a zero-downtime migration or an old-code rollback guarantee. Older database schemas require the separately documented prerequisite modernization.
+Muse remains disabled. The missing catalog/replay evidence and retained grounding failures support withholding qualification. `blocked_calibration` and `live_pass=false` remain unchanged: this is not a calibrated release pass, but the issue does not require a new owner-calibration project before a future engineering adoption decision. No production Worker or database was changed. The 0009 route-column migration requires the documented explicit maintenance cutover: old canonical chat disabled, single-version deployment aged at least six minutes, no active chat leases, then candidate migration and roll-forward. It is not a zero-downtime migration or an old-code rollback guarantee. Older database schemas require the separately documented prerequisite modernization.
 
 Before real-user enablement, the disclosure and provider eligibility must match the actual deployment, including Google's regional and age restrictions. The proposal below is **not applied** to the protected policy. Nothing in this record claims that user content cannot contain personal or confidential information.
 
