@@ -402,7 +402,7 @@ def main():
     parser.add_argument(
         "--mode", choices=("download", "smoke", "primary", "replay"), default="primary"
     )
-    parser.add_argument("--data-root", type=Path, default=BENCHMARK / "data")
+    parser.add_argument("--data-root", type=Path, default=BENCHMARK / "data" / "issue603-r2")
     parser.add_argument("--model-root", type=Path, default=BENCHMARK / "models")
     parser.add_argument("--app-model-root", type=Path, default=BENCHMARK / "models")
     parser.add_argument(
