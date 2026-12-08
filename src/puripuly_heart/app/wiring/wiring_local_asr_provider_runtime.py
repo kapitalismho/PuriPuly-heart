@@ -65,7 +65,7 @@ from puripuly_heart.providers.stt.qwen_audio import QwenAudioStreamingSTTBackend
 from puripuly_heart.providers.stt.soniox import SONIOX_MAX_SESSION_AGE_S
 
 from .wiring_stt_factory import (
-    RollingSTTCredentials,
+    STTCredentials,
     create_stt_backend_from_resolved_config,
     prepare_local_stt_backend_dependencies,
 )
@@ -137,7 +137,7 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
     event_ingress_observer: Callable[..., object] | None = None
     asr_process_factory: ASRWorkerProcessFactoryPort | None = None
     cpu_model_root: Path | None = None
-    rolling_credentials: RollingSTTCredentials = field(default_factory=RollingSTTCredentials)
+    stt_credentials: STTCredentials = field(default_factory=STTCredentials)
 
     async def create(
         self,
@@ -168,7 +168,7 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
             secrets=self.secrets,
             gpu_runtime=cast(SharedGpuASRRuntime, gpu_runtime),
             gpu_model_path=gpu_model_path,
-            rolling_credentials=self.rolling_credentials,
+            stt_credentials=self.stt_credentials,
             gpu_device_id=request.gpu_device_id,
             asr_process_factory=self.asr_process_factory,
             cpu_model_root=self.cpu_model_root,

@@ -1151,14 +1151,14 @@ async def test_retained_rolling_handshake_uses_credential_committed_after_handof
             store.set("deepgram_api_key", replacement)
         else:
             store.delete("deepgram_api_key")
-        factory.rolling_credentials.rebind("deepgram_api_key", replacement)
+        factory.stt_credentials.rebind("deepgram_api_key", replacement)
         release.set()
         await asyncio.wait_for(pending, 1)
         await owner.handle_owned_vad_event("self", end)
         assert attempts == ([replacement] if replacement else [])
 
         store.set("deepgram_api_key", "restored")
-        factory.rolling_credentials.rebind("deepgram_api_key", "restored")
+        factory.stt_credentials.rebind("deepgram_api_key", "restored")
         start, end = _retention_owned_events(current.probe_settings, content_samples=1600)
         await owner.handle_owned_vad_event("self", start)
         await owner.handle_owned_vad_event("self", end)
