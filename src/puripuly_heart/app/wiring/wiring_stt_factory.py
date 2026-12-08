@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
@@ -918,14 +918,26 @@ def _resolved_soniox_language_hints(config: ResolvedSTTConfig) -> list[str]:
     return []
 
 
+_DEEPGRAM_SECRET_KEY = "deepgram_api_key"
+_DEEPGRAM_SECRET_ENV = "DEEPGRAM_API_KEY"
+
+
 def _deepgram_api_key_for_resolved_credential(
     credential: ResolvedCredentialRequirement,
     *,
     secrets: SecretStore,
+    stt_credentials: STTCredentials | None,
 ) -> str:
     if credential.reference not in (CREDENTIAL_REF_DEEPGRAM_STT, None):
         raise ValueError("Unsupported Deepgram resolved credential reference")
-    return require_secret(secrets, key="deepgram_api_key", env_var="DEEPGRAM_API_KEY")
+    stored = (
+        secrets.get(_DEEPGRAM_SECRET_KEY)
+        if stt_credentials is None
+        else stt_credentials.stored_deepgram(secrets)
+    )
+    if value := stored or os.getenv(_DEEPGRAM_SECRET_ENV):
+        return value
+    raise ValueError(f"Missing secret `{_DEEPGRAM_SECRET_KEY}` (or env var {_DEEPGRAM_SECRET_ENV})")
 
 
 def _soniox_api_key_for_resolved_credential(
@@ -967,25 +979,53 @@ def _qwen_audio_endpoint_for_resolved_config(config: ResolvedSTTConfig) -> str:
 _ROLLING_SECRET_ENV = {
     "elevenlabs_scribe_api_key": "ELEVENLABS_API_KEY",
     "gemini_api_key": "GEMINI_API_KEY",
-    "deepgram_api_key": "DEEPGRAM_API_KEY",
+    _DEEPGRAM_SECRET_KEY: _DEEPGRAM_SECRET_ENV,
 }
 
 
-class RollingSTTCredentials:
+@dataclass(frozen=True, slots=True)
+class _DeepgramSecretView:
+    pending_snapshot: str | None = field(default=None, repr=False)
+
+
+class STTCredentials:
     def __init__(self) -> None:
         self._members: dict[str, RollingMemberCredential] = {}
+        self._deepgram_view = _DeepgramSecretView()
+
+    def stored_deepgram(self, secrets: SecretStore) -> str | None:
+        while True:
+            view = self._deepgram_view
+            if view.pending_snapshot is not None:
+                return view.pending_snapshot
+            stored = secrets.get(_DEEPGRAM_SECRET_KEY)
+            if view is self._deepgram_view:
+                return stored
 
     def bind(self, secret_key: str, secrets: SecretStore) -> RollingMemberCredential:
         if secret_key not in self._members:
-            self.initialize_secret(secret_key, secrets.get(secret_key))
+            self._initialize_rolling_secret(secret_key, secrets.get(secret_key))
         return self._members[secret_key]
 
-    def initialize_secret(self, secret_key: str, value: str | None) -> None:
+    def begin_secret_change(self, secret_key: str, value: str | None) -> None:
+        self._initialize_rolling_secret(secret_key, value)
+        if secret_key == _DEEPGRAM_SECRET_KEY:
+            self._deepgram_view = _DeepgramSecretView(value or "")
+
+    def _initialize_rolling_secret(self, secret_key: str, value: str | None) -> None:
         if secret_key in _ROLLING_SECRET_ENV and secret_key not in self._members:
             self._members[secret_key] = RollingMemberCredential()
-            self.rebind(secret_key, value or "")
+            self._update_rolling_secret(secret_key, value or "")
 
     def rebind(self, secret_key: str, value: str) -> None:
+        self._update_rolling_secret(secret_key, value)
+        self.finish_secret_change(secret_key)
+
+    def finish_secret_change(self, secret_key: str) -> None:
+        if secret_key == _DEEPGRAM_SECRET_KEY and self._deepgram_view.pending_snapshot is not None:
+            self._deepgram_view = _DeepgramSecretView()
+
+    def _update_rolling_secret(self, secret_key: str, value: str) -> None:
         credential = self._members.get(secret_key)
         if credential is not None:
             credential.update(value or os.getenv(_ROLLING_SECRET_ENV[secret_key], ""))
@@ -1012,7 +1052,7 @@ def _create_rolling_stt_backend(
     config: ResolvedSTTConfig,
     *,
     secrets: SecretStore,
-    credentials: RollingSTTCredentials,
+    credentials: STTCredentials,
 ) -> STTBackend:
     from puripuly_heart.core.language import get_deepgram_language
     from puripuly_heart.providers.stt.elevenlabs_scribe import scribe_language_code
@@ -1107,7 +1147,7 @@ def _create_rolling_stt_backend(
         definitions.append(
             _prepared_rolling_definition(
                 name=STTProviderName.DEEPGRAM,
-                credential=credentials.bind("deepgram_api_key", secrets),
+                credential=credentials.bind(_DEEPGRAM_SECRET_KEY, secrets),
                 build=build_deepgram,
             )
         )
@@ -1137,7 +1177,7 @@ def create_stt_backend_from_resolved_config(
     basic_log_sink: Callable[[str, int], None] | None = None,
     asr_process_factory: ASRWorkerProcessFactoryPort | None = None,
     cpu_model_root: Path | None = None,
-    rolling_credentials: RollingSTTCredentials | None = None,
+    stt_credentials: STTCredentials | None = None,
 ) -> STTBackend:
     stream_label = config.channel
     keyterms = _resolved_stt_keyterms(config)
@@ -1190,7 +1230,7 @@ def create_stt_backend_from_resolved_config(
 
     if config.provider == STT_PROVIDER_ROLLING_FREE:
         return _create_rolling_stt_backend(
-            config, secrets=secrets, credentials=rolling_credentials or RollingSTTCredentials()
+            config, secrets=secrets, credentials=stt_credentials or STTCredentials()
         )
 
     if config.provider == STT_PROVIDER_DEEPGRAM:
@@ -1198,7 +1238,10 @@ def create_stt_backend_from_resolved_config(
         from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
 
         resolve_key = partial(
-            _deepgram_api_key_for_resolved_credential, config.credential, secrets=secrets
+            _deepgram_api_key_for_resolved_credential,
+            config.credential,
+            secrets=secrets,
+            stt_credentials=stt_credentials,
         )
         resolve_key()
         return DeepgramRealtimeSTTBackend(

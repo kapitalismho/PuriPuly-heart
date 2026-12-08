@@ -2326,7 +2326,7 @@ def test_rolling_backend_skips_prepare_for_members_without_keys() -> None:
 
 async def test_rolling_backend_rebinds_only_the_changed_member(monkeypatch) -> None:
     from puripuly_heart.app.wiring import wiring_local_asr_provider_runtime as wiring
-    from puripuly_heart.app.wiring.wiring_stt_factory import RollingSTTCredentials
+    from puripuly_heart.app.wiring.wiring_stt_factory import STTCredentials
     from puripuly_heart.core.clock import FakeClock
     from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
     from puripuly_heart.core.stt.rolling import RollingSTTBackend
@@ -2340,8 +2340,8 @@ async def test_rolling_backend_rebinds_only_the_changed_member(monkeypatch) -> N
         cloud_free_tier_providers=["gemini_transcribe", "deepgram"],
     )
 
-    credentials = RollingSTTCredentials()
-    backend = create_stt_backend(settings, secrets=secrets, rolling_credentials=credentials)
+    credentials = STTCredentials()
+    backend = create_stt_backend(settings, secrets=secrets, stt_credentials=credentials)
     assert isinstance(backend, RollingSTTBackend)
     monkeypatch.setattr(
         wiring, "create_stt_backend_from_resolved_config", lambda *args, **kwargs: backend

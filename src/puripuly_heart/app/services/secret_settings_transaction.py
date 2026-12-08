@@ -127,9 +127,11 @@ class DashboardNeedsKeySnapshotPublisher(Protocol):
 
 
 class SecretBindingObserver(Protocol):
-    def initialize_secret(self, secret_key: str, value: str | None) -> None: ...
+    def begin_secret_change(self, secret_key: str, value: str | None) -> None: ...
 
     def rebind(self, secret_key: str, value: str) -> None: ...
+
+    def finish_secret_change(self, secret_key: str) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,84 +142,58 @@ class SecretSettingsTransaction:
     provider_verifier: ProviderVerifierPort | None = None
     secret_binding: SecretBindingObserver | None = None
 
-    async def _snapshot_before_write(self, key: str) -> SecretSnapshot:
-        snapshot = await self.secret_store.snapshot_secret(key)
-        if self.secret_binding is not None:
-            self.secret_binding.initialize_secret(key, snapshot.value)
-        return snapshot
-
     async def set_provider_secret(self, request: SecretSetRequest) -> TransactionResult:
-        try:
-            snapshot = await self._snapshot_before_write(request.secret_key)
-        except Exception as exc:
-            return _secret_write_failed_result(
-                secret_key=request.secret_key,
-                action="set",
-                operation="snapshot_secret",
-                exception=exc,
-            )
-
-        try:
-            write_result = await self.secret_store.set_secret(
-                request.secret_key,
-                request.secret_value,
-            )
-        except Exception as exc:
-            return _secret_write_failed_result(
-                secret_key=request.secret_key,
-                action="set",
-                operation="set_secret",
-                exception=exc,
-            )
-
-        if not write_result.succeeded:
-            return _secret_write_failed_result(
-                secret_key=request.secret_key,
-                action="set",
-                operation="set_secret",
-                diagnostics=write_result.diagnostics,
-            )
-
-        return await self._commit_settings_or_restore_secret(
-            request=request,
-            snapshot=snapshot,
-            action="set",
-        )
+        return await self._change_provider_secret(request)
 
     async def clear_provider_secret(self, request: SecretClearRequest) -> TransactionResult:
+        return await self._change_provider_secret(request)
+
+    async def _change_provider_secret(
+        self, request: SecretSetRequest | SecretClearRequest
+    ) -> TransactionResult:
+        key = request.secret_key
+        setting = isinstance(request, SecretSetRequest)
+        action = "set" if setting else "clear"
         try:
-            snapshot = await self._snapshot_before_write(request.secret_key)
+            snapshot = await self.secret_store.snapshot_secret(key)
+            if self.secret_binding is not None:
+                self.secret_binding.begin_secret_change(key, snapshot.value)
         except Exception as exc:
             return _secret_write_failed_result(
-                secret_key=request.secret_key,
-                action="clear",
+                secret_key=key,
+                action=action,
                 operation="snapshot_secret",
                 exception=exc,
             )
-
         try:
-            write_result = await self.secret_store.clear_secret(request.secret_key)
-        except Exception as exc:
-            return _secret_write_failed_result(
-                secret_key=request.secret_key,
-                action="clear",
-                operation="clear_secret",
-                exception=exc,
+            operation = "set_secret" if setting else "clear_secret"
+            try:
+                if setting:
+                    write_result = await self.secret_store.set_secret(key, request.secret_value)
+                else:
+                    write_result = await self.secret_store.clear_secret(key)
+            except Exception as exc:
+                return _secret_write_failed_result(
+                    secret_key=key,
+                    action=action,
+                    operation=operation,
+                    exception=exc,
+                )
+            if not write_result.succeeded:
+                return _secret_write_failed_result(
+                    secret_key=key,
+                    action=action,
+                    operation=operation,
+                    diagnostics=write_result.diagnostics,
+                )
+            return await self._commit_settings_or_restore_secret(
+                request=request,
+                snapshot=snapshot,
+                action=action,
             )
-
-        if not write_result.succeeded:
-            return _secret_write_failed_result(
-                secret_key=request.secret_key,
-                action="clear",
-                operation="clear_secret",
-                diagnostics=write_result.diagnostics,
-            )
-
-        return await self._commit_settings_or_restore_secret(
-            request=request,
-            snapshot=snapshot,
-            action="clear",
-        )
+        finally:
+            if self.secret_binding is not None:
+                self.secret_binding.finish_secret_change(key)
 
     async def verify_provider_secret(
         self,
