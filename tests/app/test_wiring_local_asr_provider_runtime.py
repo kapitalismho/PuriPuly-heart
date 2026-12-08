@@ -14,7 +14,7 @@ import puripuly_heart.app.wiring.wiring_local_asr_provider_runtime as runtime_wi
 from puripuly_heart.app.adapters.self_capture.self_capture_provider import (
     SelfCaptureProviderAdapter,
 )
-from puripuly_heart.app.ports.asr_worker import ASRWorkerRequestError
+from puripuly_heart.app.ports.asr_worker import ASRWorkerActivation, ASRWorkerRequestError
 from puripuly_heart.app.wiring.wiring_local_asr_provider_runtime import (
     LocalASRProviderRuntimeFactory,
     SharedSTTProviderFactory,
@@ -1054,6 +1054,7 @@ async def test_gpu_backend_resolves_default_path_without_blocking_or_starting_ca
 
         async def activate_channel(self, *_args, **_kwargs):
             self.activation_calls += 1
+            return ASRWorkerActivation(DEVICE, model_load_seconds=0.1, warmup_seconds=0.2)
 
         async def deactivate_channel(self, *_args, **_kwargs):
             self.deactivation_calls += 1

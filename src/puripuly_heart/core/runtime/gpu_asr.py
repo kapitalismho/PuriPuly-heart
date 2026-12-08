@@ -254,6 +254,10 @@ class SharedGpuASRRuntime:
         return snapshot
 
     @property
+    def activation(self) -> ASRWorkerActivation | None:
+        return self._activation
+
+    @property
     def configured_device_id(self) -> str | None:
         return self._config.device_id if self._config is not None else None
 

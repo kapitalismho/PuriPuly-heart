@@ -5,7 +5,7 @@ function(puripuly_patch_funasr_language)
     file(READ "${source}" original)
     string(REPLACE "\r\n" "\n" original "${original}")
     string(SHA256 source_hash "${original}")
-    if(NOT source_hash STREQUAL "1aaa49925767d8b9e5dec2a6527ffba7f6bd7eb7fe69c2b19f35287f343fed3c")
+    if(NOT source_hash STREQUAL "31e3c4afb93125e698a7cf9b77f323122c25d66f1539cc274a90ca6d3806c6ef")
         message(FATAL_ERROR "FunASR source changed: review the language-name patch against the pinned transcribe.cpp source")
     endif()
 

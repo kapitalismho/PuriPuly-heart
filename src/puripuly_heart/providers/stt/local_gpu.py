@@ -10,6 +10,7 @@ import numpy as np
 
 from puripuly_heart.core.audio.format import AudioCaptureSpan, pcm16le_bytes_to_float32
 from puripuly_heart.core.audio.ownership import SegmentTerminalOutcome
+from puripuly_heart.core.local_asr.local_stt_assets import LOCAL_QWEN_GPU_MODEL_ID
 from puripuly_heart.core.runtime.gpu_asr import (
     GpuASRChannel,
     GpuASRDecodeDropped,
@@ -55,6 +56,7 @@ class LocalGpuSTTBackend(STTBackend):
     request_id: str | None = None
     _closed: bool = field(init=False, default=False, repr=False)
     _active: bool = field(init=False, default=False, repr=False)
+    _suppress_qwen_hallucinations: bool = field(init=False, default=False, repr=False)
     _lock: asyncio.Lock = field(init=False, repr=False)
     _closing: bool = field(init=False, default=False, repr=False)
     _quarantined_session: _LocalGpuSTTSession | None = field(init=False, default=None, repr=False)
@@ -83,7 +85,7 @@ class LocalGpuSTTBackend(STTBackend):
             operation_id = operation_id if operation_id is not None else self.operation_id
             request_id = request_id if request_id is not None else self.request_id
             self.operation_id = self.request_id = None
-        await self.runtime.activate_channel(
+        activation = await self.runtime.activate_channel(
             self.channel,
             owner=self._resource_owner,
             model_path=self.model_path,
@@ -95,6 +97,11 @@ class LocalGpuSTTBackend(STTBackend):
         async with self._lock:
             if self._closed or self._closing:
                 raise asyncio.CancelledError
+            self._suppress_qwen_hallucinations = (
+                activation.model_arch == "qwen3_asr"
+                if activation.model_arch is not None
+                else self.model_id == LOCAL_QWEN_GPU_MODEL_ID
+            )
             self._active = True
 
     async def open_session(
@@ -422,7 +429,9 @@ class _LocalGpuSTTSession(STTBackendSession):
                 )
             )
         if scoped_identity is not None:
-            if text and is_known_local_qwen_hallucination(text):
+            if self.backend._suppress_qwen_hallucinations and is_known_local_qwen_hallucination(
+                text
+            ):
                 self._terminalize_scoped(scoped_identity, outcome="suppressed")
             else:
                 self._terminalize_scoped(

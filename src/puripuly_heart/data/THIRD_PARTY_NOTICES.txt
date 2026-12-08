@@ -191,9 +191,9 @@ Windows releases contain the pinned llama.cpp server runtime required for manage
 ----
 
 transcribe.cpp CPU and Vulkan ASR runtime
-Source: https://github.com/handy-computer/transcribe.cpp/tree/009bcf1ce218f8fd5be88ee255ce456bce246610
-The Rust bindings report version 0.5.2. The worker uses the post-release
-source revision above with PuriPuly's Fun-ASR language overlay, not tag v0.5.2.
+Source: https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+The Rust bindings and native runtime use tag v0.6.0 at the pinned source
+revision above with PuriPuly's Fun-ASR language overlay.
 License: MIT
 
 The authenticated native ASR worker bundles matching transcribe.cpp and ggml

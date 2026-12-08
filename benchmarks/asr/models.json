@@ -22,6 +22,68 @@
       "adapter": "app",
       "model_id": "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu"
     },
+    "qwen-q6-k": {
+      "adapter": "gpu",
+      "model_id": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+      "languages": ["en", "ko", "ja", "zh"]
+    },
+    "cohere-q8-0": {
+      "adapter": "gpu",
+      "model_id": "cohere-transcribe-2.0-q8-0",
+      "languages": ["en", "ko", "ja", "zh"],
+      "repository": "handy-computer/cohere-transcribe-2.0-gguf",
+      "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+      "license": "Apache-2.0",
+      "files": [{
+        "root": "model",
+        "path": "cohere-transcribe-2.0-Q8_0.gguf",
+        "bytes": 2352361856,
+        "sha256": "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca"
+      }]
+    },
+    "cohere-q6-k": {
+      "adapter": "gpu",
+      "model_id": "cohere-transcribe-2.0-q6-k",
+      "languages": ["en", "ko", "ja", "zh"],
+      "repository": "handy-computer/cohere-transcribe-2.0-gguf",
+      "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+      "license": "Apache-2.0",
+      "files": [{
+        "root": "model",
+        "path": "cohere-transcribe-2.0-Q6_K.gguf",
+        "bytes": 1838045568,
+        "sha256": "917dce43b6fa76512bb33d1beb80b67e626e578b0fb7791639bf3de2ffb08f09"
+      }]
+    },
+    "cohere-q5-k-m": {
+      "adapter": "gpu",
+      "model_id": "cohere-transcribe-2.0-q5-k-m",
+      "languages": ["en", "ko", "ja", "zh"],
+      "repository": "handy-computer/cohere-transcribe-2.0-gguf",
+      "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+      "license": "Apache-2.0",
+      "files": [{
+        "root": "model",
+        "path": "cohere-transcribe-2.0-Q5_K_M.gguf",
+        "bytes": 1660023168,
+        "sha256": "dc4636fdfaee6f073eedc9f596277571b0d8ae978d5cb350aea1b68f9b1d6c72"
+      }]
+    },
+    "cohere-nano-q8-0": {
+      "adapter": "gguf",
+      "model_id": "cohere-transcribe-2.0-nano-q8-0",
+      "language_hint": "explicit",
+      "languages": ["en", "ko", "ja", "zh"],
+      "repository": "handy-computer/cohere-transcribe-2.0-nano-gguf",
+      "revision": "e964315c3683c5c767418452ccce0819f455ac11",
+      "license": "Apache-2.0",
+      "files": [{
+        "root": "model",
+        "path": "cohere-transcribe-2.0-nano-Q8_0.gguf",
+        "bytes": 527797280,
+        "sha256": "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"
+      }]
+    },
     "fourier-2b": {
       "adapter": "gguf",
       "languages": [

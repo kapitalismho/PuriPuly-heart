@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import importlib.metadata
 import io
@@ -9,10 +10,12 @@ import math
 import platform
 import re
 import sys
+import tarfile
 import unicodedata
 import wave
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -61,7 +64,18 @@ def fetch(record: dict, data_root: Path, offline: bool) -> dict:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".part")
     with temporary.open("wb") as output:
-        if record.get("range_request"):
+        if prefix := record.get("prefix_bytes"):
+            with requests.get(
+                record["url"], headers={"Range": f"bytes=0-{prefix - 1}"}, stream=True, timeout=120
+            ) as response:
+                response.raise_for_status()
+                if response.status_code != 206 or not re.fullmatch(
+                    rf"bytes 0-{prefix - 1}/\d+", response.headers.get("Content-Range", "")
+                ):
+                    raise ValueError(f"Requested source prefix not served: {record['url']}")
+                for chunk in response.iter_content(1024 * 1024):
+                    output.write(chunk)
+        elif record.get("range_request"):
             start, total = 0, None
             while total is None or start < total:
                 end = start + 1024 * 1024 - 1
@@ -368,15 +382,22 @@ def materialize_english(data_root: Path) -> None:
             raise ValueError(f"Frozen parquet rows not found: {shard}")
 
 
-def render(language: str, data_root: Path) -> None:
-    selection = load_jsonl(INPUTS / f"selection-{language}.jsonl")
-    if len(selection) != 120 or sum(row["noise_pair_selected"] for row in selection) != 30:
-        raise ValueError("Frozen selection must contain 120 originals and 30 noise parents")
+def render(language: str, data_root: Path, selection=None, replay=None) -> None:
+    manifest_dir = INPUTS if selection is None else data_root / "inputs"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    if selection is None:
+        selection = load_jsonl(INPUTS / f"selection-{language}.jsonl")
+    expected_clean = 120 if language in ("en", "ja") else 30
+    if (
+        len(selection) != expected_clean
+        or sum(row["noise_pair_selected"] for row in selection) != 30
+    ):
+        raise ValueError("Incorrect frozen originals or noise parents")
     rows = []
     historical_ja = json.loads((INPUTS / "sources.json").read_text(encoding="utf-8")).get(
         "historical_ja_float_hashes", {}
     )
-    manifest = INPUTS / f"{language}.jsonl"
+    manifest = manifest_dir / f"{language}.jsonl"
     for selected in selection:
         audio = source_audio(selected, data_root)
         if language == "en" and selected["activity"].get("mask_empty"):
@@ -458,8 +479,9 @@ def render(language: str, data_root: Path) -> None:
     manifest.write_text(
         "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8"
     )
-    replay_path = INPUTS / f"replay-{language}.json"
-    replay = json.loads(replay_path.read_text(encoding="utf-8"))
+    replay_path = manifest_dir / f"replay-{language}.json"
+    if replay is None:
+        replay = json.loads(replay_path.read_text(encoding="utf-8"))
     source = replay["source"]
     clean = None
     for path in source["source_paths"]:
@@ -606,16 +628,19 @@ def check_reference(row: dict, language: str, data_root: Path, replay: bool = Fa
     )
 
 
-def check(language: str, data_root: Path) -> dict:
+def check(language: str, data_root: Path, selected=None, expected_replay=None) -> dict:
     rows = load_jsonl(INPUTS / f"{language}.jsonl")
     counts = Counter(row["variant"] for row in rows)
+    clean_count = 120 if selected is None else len(selected)
     if (
-        counts != {"clean": 120, "noise15": 30, "noise5": 30, "control": 5}
-        or len({row["id"] for row in rows}) != 185
+        counts != {"clean": clean_count, "noise15": 30, "noise5": 30, "control": 5}
+        or len({row["id"] for row in rows}) != clean_count + 65
     ):
         raise ValueError(f"Incorrect frozen manifest counts/IDs: {counts}")
     originals = {row["id"]: row for row in rows if row["variant"] == "clean"}
-    selection = {row["id"]: row for row in load_jsonl(INPUTS / f"selection-{language}.jsonl")}
+    if selected is None:
+        selected = load_jsonl(INPUTS / f"selection-{language}.jsonl")
+    selection = {row["id"]: row for row in selected}
     expected_parents = {row["id"] for row in selection.values() if row["noise_pair_selected"]}
     if set(originals) != set(selection) or len(expected_parents) != 30:
         raise ValueError("Clean IDs or noise parents differ from frozen selection")
@@ -638,6 +663,16 @@ def check(language: str, data_root: Path) -> dict:
                 pcm16(source), pcm16(audio)
             ):
                 raise ValueError(f"Original crop/reference differs: {row['id']}")
+            if expected_replay is not None and any(
+                row[field] != selection[row["id"]][field]
+                for field in (
+                    "source_annotation_id",
+                    "source_start_s",
+                    "source_end_s",
+                    "speaker_id",
+                )
+            ):
+                raise ValueError(f"TextGrid interval identity differs: {row['id']}")
         elif row["variant"].startswith("noise"):
             parent = originals[row["noise_pair_id"]]
             if row["reference"] != parent["reference"]:
@@ -671,7 +706,7 @@ def check(language: str, data_root: Path) -> dict:
             if not np.array_equal(pcm16(expected), pcm16(audio)):
                 raise ValueError(f"Original control recipe differs: {row['id']}")
     clean_rows = list(originals.values())
-    indices = (0, 1, 40, 80) if language == "en" else (0, 1, 108, 109)
+    indices = (0, 1, 40, 80) if language == "en" else (0, 1, 108, 109) if language == "ja" else ()
     for index in indices:
         row = clean_rows[index]
         spot = check_reference(row, language, data_root)
@@ -686,6 +721,10 @@ def check(language: str, data_root: Path) -> dict:
         )
         checks.append(spot)
     replay = json.loads((INPUTS / f"replay-{language}.json").read_text(encoding="utf-8"))
+    if expected_replay is not None and any(
+        expected_replay[field] != replay[field] for field in ("source", "turns", "noise_seed")
+    ):
+        raise ValueError(f"Replay differs from original TextGrid intervals: {language}")
     replay_audio = {}
     for variant, name in replay["paths"].items():
         path = data_root / name
@@ -714,15 +753,25 @@ def check(language: str, data_root: Path) -> dict:
             <= turn["offset_s"] + turn["duration_s"] + 1 / RATE
         ):
             raise ValueError(f"Replay source timing differs: {turn['id']}")
-    replay_checks = [
-        check_reference(turn, language, data_root, replay=True) for turn in replay["turns"][:2]
-    ]
+    replay_checks = (
+        [check_reference(turn, language, data_root, replay=True) for turn in replay["turns"][:2]]
+        if expected_replay is None
+        else []
+    )
     mask, _ = activity(native)
     return dict(
         variant_counts=dict(counts),
-        all_185_sha256_headers_durations_checked=True,
-        all_120_clean_crop_samples_and_references_match_frozen_selection=True,
         clean_duration_s=sum(row["duration_s"] for row in clean_rows),
+        **(
+            {
+                "all_185_sha256_headers_durations_checked": True,
+                "all_120_clean_crop_samples_and_references_match_frozen_selection": True,
+            }
+            if expected_replay is None
+            else {}
+        ),
+        verified_wav_count=len(rows),
+        clean_crop_and_reference_matches=len(originals),
         clean_length_buckets=dict(
             Counter(row.get("length_bucket", row["group"]) for row in clean_rows)
         ),
@@ -748,12 +797,205 @@ def check(language: str, data_root: Path) -> dict:
     )
 
 
+def textgrid_intervals(path):
+    data = path.read_bytes()
+    text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+    tiers = {}
+    for tier in re.finditer(r"\bitem \[\d+\]:(.*?)(?=\n\s*item \[\d+\]:|\Z)", text, re.S):
+        name = re.search(r'name = "([^"]*)"', tier[1])[1]
+        tiers[name] = {
+            int(m[1]): (float(m[2]), float(m[3]), m[4].replace('""', '"'))
+            for m in re.finditer(
+                r'intervals \[(\d+)\]:\s*xmin = ([\d.eE+-]+)\s*xmax = ([\d.eE+-]+)\s*text = "((?:[^"]|"")*)"',
+                tier[1],
+            )
+        }
+    return tiers
+
+
+def materialize_recordings(language, spec, data_root):
+    import soundfile as sf
+    from scipy.signal import resample_poly
+
+    folder = data_root / spec["corpus_dir"]
+    if language == "ko":
+        with (
+            tarfile.open(folder / "label.tgz") as archive,
+            zipfile.ZipFile(io.BytesIO(archive.extractfile("label-TextGrid.zip").read())) as grids,
+            gzip.open(folder / "sound-prefix.tgz") as prefix,
+        ):
+            for name, record in spec["recordings"].items():
+                offset, length = record["deflate_offset_and_bytes"]
+                prefix.seek(offset)
+                flac = zlib.decompress(prefix.read(length), -15)
+                grid = grids.read(f"{name}.TextGrid")
+                for extension, value, sha in (
+                    ("flac", flac, record["flac_sha256"]),
+                    ("TextGrid", grid, record["annotation_sha256"]),
+                ):
+                    if hashlib.sha256(value).hexdigest() != sha:
+                        raise ValueError(f"Seoul archive member differs: {name}.{extension}")
+                    (folder / f"{name}.{extension}").write_bytes(value)
+    for name in spec["recordings"]:
+        with sf.SoundFile(folder / f"{name}.flac") as source:
+            wav = folder / f"{name}.wav"
+            if language == "ko":
+                if (source.samplerate, source.channels) != (22050, 1):
+                    raise ValueError("Expected original Seoul 22050 Hz mono")
+                write_audio(wav, resample_poly(source.read(dtype="float32"), 320, 441))
+            else:
+                if (source.samplerate, source.channels) != (RATE, 8):
+                    raise ValueError("Expected original AISHELL-4 16 kHz, eight channels")
+                with wave.open(str(wav), "wb") as output:
+                    output.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+                    for block in source.blocks(blocksize=65536, dtype="int16"):
+                        output.writeframesraw(block[:, 0].astype("<i2", copy=False).tobytes())
+
+
+def corpus_definitions(language, spec, data_root):
+    selection, turns = [], []
+    window = spec["replay"]
+    left, right = window["start_s"], window["start_s"] + window["duration_s"]
+    for name, record in spec["recordings"].items():
+        source_path = f"{spec['corpus_dir']}/{name}.wav"
+        grid = data_root / spec["corpus_dir"] / f"{name}.TextGrid"
+        if language == "ko" and digest(grid) != record["annotation_sha256"]:
+            raise ValueError(f"Seoul reference file differs: {name}")
+        tiers = textgrid_intervals(grid)
+        for tier, ids in record["intervals"].items():
+            intervals = tiers[tier]
+            for label in ids:
+                ends = list(map(int, label.split("-")))
+                span = [intervals[i] for i in range(ends[0], ends[-1] + 1)]
+                start, end = span[0][0], span[-1][1]
+                reference = " ".join(
+                    text.replace("<sil>", "") if language == "zh" else text
+                    for _, _, text in span
+                    if text not in ("<SIL>", "<VOCNOISE>")
+                ).strip()
+                if not reference or re.search("[<>&]", reference):
+                    raise ValueError(f"No eligible lexical reference: {name}/{tier}/{label}")
+                duration = (round(end * RATE) - round(start * RATE)) / RATE
+                selection.append(
+                    dict(
+                        id=f"{language}-{name}-{tier}-{label}",
+                        language=language,
+                        input_path=source_path,
+                        input_start_s=start,
+                        input_end_s=end,
+                        reference=reference,
+                        source=spec["source"],
+                        source_revision=spec["revision"],
+                        split=spec["split"],
+                        source_recording_id=name,
+                        conversation_id=name,
+                        source_annotation_id=f"{name}:{tier}:{label}",
+                        source_tier=tier,
+                        speaker_id=name[:6] if language == "ko" else tier,
+                        source_channel=0,
+                        source_start_s=start,
+                        source_end_s=end,
+                        duration_s=duration,
+                        speech_end_s=duration,
+                        speech_end_method="Original annotation end, not acoustic ground truth.",
+                        group=(
+                            "brief" if duration <= 2 else "ordinary" if duration <= 5 else "longer"
+                        ),
+                        noise_pair_selected=True,
+                        runtime_subset=True,
+                    )
+                )
+            if name != window["recording"]:
+                continue
+            for i, (start, end, text) in intervals.items():
+                if not text or end <= left or start >= right:
+                    continue
+                if language == "ko" and text in ("<SIL>", "<NOISE>", "<VOCNOISE>", "<LAUGH>"):
+                    continue
+                clipped = start < left or end > right
+                reference = text.replace("<sil>", "").strip() if language == "zh" else text
+                available = bool(reference) and not clipped and not re.search("[<>&]", reference)
+                turns.append(
+                    dict(
+                        id=f"{language}-{name}-{tier}-{i}",
+                        offset_s=max(left, start) - left,
+                        duration_s=min(right, end) - max(left, start),
+                        speech_end_s=min(right, end) - left,
+                        speech_end_method="Original human annotation end; window-clipped ends are timing only.",
+                        source_start_s=start,
+                        source_end_s=end,
+                        source_annotation_id=f"{name}:{tier}:{i}",
+                        speaker_id=(
+                            ("interviewer" if text == "<IVER>" else name[:6])
+                            if language == "ko"
+                            else tier
+                        ),
+                        reference_available=bool(available),
+                        reference=reference if available else "",
+                    )
+                )
+    replay = dict(
+        language=language,
+        duration_s=window["duration_s"],
+        turns=sorted(turns, key=lambda t: (t["offset_s"], t["id"])),
+        paths={v: f"{language}/replay-{v}.wav" for v in ("clean", "noise15")},
+        noise_seed=int(key(f"replay-{language}")[:16], 16),
+        source=dict(
+            source_paths=[f"{spec['corpus_dir']}/{window['recording']}.wav"],
+            window_start_s=left,
+            window_end_s=right,
+            license=spec["license"],
+            source=spec["source"],
+            source_revision=spec["revision"],
+            policy="Continuous channel 0; no silence removal, concatenation or pacing change.",
+        ),
+    )
+    return selection, replay
+
+
+def prepare_textgrid(args):
+    language = args.language
+    spec_path = INPUTS / f"sources-{language}.json"
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    acquired = [
+        fetch(file, args.data_root, args.offline or args.check_only) for file in spec["files"]
+    ]
+    if args.acquire_only:
+        return
+    if not args.check_only:
+        materialize_recordings(language, spec, args.data_root)
+    selected, replay = corpus_definitions(language, spec, args.data_root)
+    if not args.check_only:
+        render(language, args.data_root, selected, replay)
+    outcome = check(language, args.data_root, selected, replay)
+    record = dict(
+        issue=603,
+        language=language,
+        sources=acquired,
+        results=outcome,
+        preparation_code_sha256=digest(Path(__file__)),
+        inference_performed=False,
+        dependencies={p: importlib.metadata.version(p) for p in ("numpy", "scipy", "soundfile")},
+        frozen_input_hashes={
+            p.name: digest(p)
+            for p in (spec_path, INPUTS / f"{language}.jsonl", INPUTS / f"replay-{language}.json")
+        },
+    )
+    save_json(args.data_root / f"preparation-{language}.json", record)
+    print(json.dumps(dict(prepared=language, counts=outcome["variant_counts"])))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Prepare reconstructed AMI IHM test EN and exact recovered IngCrowd JA inputs for #353; no ASR or application startup."
+        description="Prepare and verify frozen conversational ASR inputs; no ASR or application startup."
     )
     parser.add_argument("--data-root", type=Path, default=BENCHMARK / "data")
-    parser.add_argument("--language", choices=("en", "ja", "all"), default="all")
+    parser.add_argument(
+        "--language",
+        choices=("en", "ja", "ko", "zh", "all"),
+        default="all",
+        help="'all' retains the historical EN/JA preparation; select KO or ZH explicitly.",
+    )
     parser.add_argument(
         "--offline",
         action="store_true",
@@ -768,6 +1010,9 @@ def main() -> None:
         "--acquire-only", action="store_true", help="Acquire and hash sources without rendering."
     )
     args = parser.parse_args()
+    if args.language in ("ko", "zh"):
+        prepare_textgrid(args)
+        return
     languages = ("en", "ja") if args.language == "all" else (args.language,)
     sources = json.loads((INPUTS / "sources.json").read_text(encoding="utf-8"))
     record = json.loads(EVIDENCE.read_text(encoding="utf-8")) if EVIDENCE.exists() else {}

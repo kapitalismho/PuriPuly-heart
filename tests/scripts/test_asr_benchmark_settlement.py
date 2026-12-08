@@ -1,6 +1,7 @@
 import json
 import runpy
 import sys
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -67,7 +68,19 @@ async def test_explicit_model_failure_remains_in_metadata_and_ends_sampling(
         }
         config = tmp_path / "models.json"
         config.write_text(json.dumps(configs))
-        (tmp_path / "en.jsonl").write_text("")
+        utterance = tmp_path / "turn.wav"
+        with wave.open(str(utterance), "wb") as stream:
+            stream.setparams((1, 2, 16000, 0, "NONE", ""))
+            stream.writeframes(b"\0\0" * 512)
+        reference = {
+            "id": "failed-speech",
+            "language": "en",
+            "variant": "clean",
+            "reference": "no",
+            "path": utterance.name,
+            "sha256": resources.sha256(utterance),
+        }
+        (tmp_path / "en.jsonl").write_text(json.dumps(reference))
         args = SimpleNamespace(
             model="bad",
             language="en",
@@ -80,6 +93,9 @@ async def test_explicit_model_failure_remains_in_metadata_and_ends_sampling(
             mode="smoke",
             config=config,
             limit=1,
+            device="auto",
+            timeout=2,
+            replay_channels="self",
         )
         expected = secondary if persistent else primary
         with pytest.raises(type(expected)) as caught:
@@ -89,7 +105,13 @@ async def test_explicit_model_failure_remains_in_metadata_and_ends_sampling(
         meta = json.loads((tmp_path / "en-bad-smoke-meta.json").read_text())
         assert meta["initialization_error"] == "ASRWorkerRequestError: model_invalid"
         assert ("cleanup" in meta) == worker.is_closed == (not persistent)
-        assert not (tmp_path / "en-bad-smoke.jsonl").exists()
+        failed = json.loads((tmp_path / "en-bad-smoke.jsonl").read_text())
+        assert (failed["status"], failed["reference"], failed["text"]) == (
+            "initialization_failed",
+            "no",
+            "",
+        )
+        assert meta["rows"] == meta["completed_rows"] == 1
         assert not sampler.thread.is_alive()
     finally:
         if sampler.thread.is_alive():
