@@ -44,7 +44,6 @@ from puripuly_heart.config.settings_vnext.schema import (
     STTIntent,
 )
 from puripuly_heart.config.settings_vnext.serialization import to_dict
-from puripuly_heart.core import network_clients
 from puripuly_heart.core.audio.format import AudioFrameF32
 from puripuly_heart.core.audio.source import (
     MicrophoneTestRouteObservation,
@@ -1831,6 +1830,8 @@ async def test_declared_extension_secret_roundtrip_is_private_and_revision_safe(
 async def test_composed_rolling_probe_uses_saved_credential_edits(
     tmp_path, monkeypatch, memory_osc_transports
 ):
+    from puripuly_heart.core import network_clients
+
     passphrase = "isolated-test-passphrase"
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", passphrase)
     monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
