@@ -3386,6 +3386,40 @@ async def test_desktop_overlay_empty_pass_through_keeps_window_drag_area_content
         await window.close()
 
 
+@pytest.mark.parametrize("mode", ["off", "slide", "scroll"])
+async def test_locked_clear_replaces_the_frame_then_exposes_fresh_content_and_empty_edit_panel(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    if mode == "off":
+        monkeypatch.delenv("PURIPULY_CAPTION_MOTION", raising=False)
+    else:
+        monkeypatch.setenv("PURIPULY_CAPTION_MOTION", mode)
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    try:
+        await window.start(_scheduled_snapshot(1, "old"))
+        await window.dispatch_runtime_control(
+            {"command": "set_interaction_mode", "mode": "pass_through"}
+        )
+        model = window._retained_caption_surface
+        assert model is not None
+        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=2))
+        assert model.root.bgcolor not in (None, ft.Colors.TRANSPARENT)
+        assert model.root.foreground_decoration.blend_mode == ft.BlendMode.CLEAR
+        assert not model.caption_surface.visible
+        await window.dispatch_snapshot(_scheduled_snapshot(3, "fresh"))
+        assert model.root.foreground_decoration is None
+        assert model.root.bgcolor == ft.Colors.TRANSPARENT
+        assert _page_text_values(app.page) == {"fresh"}
+        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=4))
+        await window.dispatch_runtime_control({"command": "set_interaction_mode", "mode": "edit"})
+        assert model.root.foreground_decoration is None
+        assert model.caption_surface.visible and model.empty_lock_action.visible
+        assert not app.page.window.ignore_mouse_events
+    finally:
+        await window.close()
+
+
 @pytest.mark.asyncio
 async def test_desktop_overlay_empty_moving_state_renders_text_only_lock_action() -> None:
     app = FakeFletApp()
@@ -6857,27 +6891,83 @@ async def test_basic_scroll_survivors_retarget_from_the_current_column_without_r
             await window.close()
 
 
-async def test_basic_scroll_coalescing_recovers_without_replaying_hidden_positions(
+@pytest.mark.parametrize(
+    ("clear_revision", "pair_revision", "disposition"),
+    [(0, 2, "stale"), (1, 2, "stale"), (2, 3, "superseded")],
+    ids=["older-clear-ignored", "duplicate-clear-ignored", "newer-clear-retires-anchor"],
+)
+async def test_basic_scroll_coalesces_only_newer_history_after_hydration(
+    monkeypatch: pytest.MonkeyPatch, clear_revision: int, pair_revision: int, disposition: str
+) -> None:
+    monkeypatch.setenv("PURIPULY_CAPTION_MOTION", "scroll")
+    first = _scheduled_snapshot(1, "visible")
+    second = replace(
+        first.blocks[0], id="second", occupant_key="peer:B", appearance_seq=2, primary_text="next"
+    )
+    pair = replace(first, revision=pair_revision, blocks=[*first.blocks, second])
+    token = "scroll-hydration-test"
+    bridge = OverlayBridge(
+        session_token=token, initial_snapshot=first, desktop_runtime_controls_enabled=True
+    )
+    height = 336
+    bridge.set_initial_desktop_runtime_controls(
+        [{"command": "apply_window_bounds", "x": 20, "y": 40, "width": 1344, "height": height}]
+    )
+    await bridge.start()
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    port = RecordingRendererDiagnosticPort()
+    renderer = desktop_overlay.DesktopOverlayRenderer(
+        _manifest(bridge_url=bridge.url, session_token=token),
+        window=window,
+        diagnostic_port=port,
+        lifecycle_sink=RecordingLifecycleSink(),
+        parent_monitor=FakeParentMonitor(),
+    )
+    try:
+        await renderer.enqueue_snapshot(OverlayPresentationSnapshot(revision=clear_revision))
+        await renderer.enqueue_snapshot(pair)
+        task = asyncio.create_task(renderer.run())
+        await _next_bridge_event(bridge, expected_type="overlay_ready")
+        async with asyncio.timeout(1):
+            while not any(r["event_type"] == "render_commit" for r in port.records):
+                await asyncio.sleep(0)
+        assert [
+            (r["renderer_revision"], r["actual_disposition"])
+            for r in port.records
+            if r["event_type"] == "receipt"
+        ] == [(clear_revision, disposition), (pair_revision, "committed")]
+        assert [
+            r["renderer_revision"] for r in port.records if r["event_type"] == "render_commit"
+        ] == [pair_revision]
+        model = window._retained_caption_surface
+        assert [t.value for t in model.primary_texts] == ["visible", "next"]
+        column = model.caption_stack.controls[1].content.controls[0]
+        pitch = model.slot_containers[0].height + model.slot_column.spacing
+        distance = pitch if disposition == "stale" else 0
+        assert column.top == distance
+        assert column.offset.y * height == pytest.approx(-distance)
+        await bridge.broadcast_shutdown()
+        assert await asyncio.wait_for(task, timeout=1.0) == 0
+    finally:
+        await renderer.shutdown()
+        await bridge.stop()
+
+
+async def test_basic_scroll_resets_calibration_and_resize_without_replaying(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("PURIPULY_CAPTION_MOTION", "scroll")
     app = FakeFletApp()
     window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
-    renderer = desktop_overlay.DesktopOverlayRenderer(
-        _manifest(), window=window, parent_monitor=FakeParentMonitor()
-    )
     first = _scheduled_snapshot(1, "visible")
-    own = first.blocks[0]
-    peer = replace(own, id="peer", channel="peer", occupant_key="peer:B", appearance_seq=2)
-    pair = replace(first, revision=2, blocks=[own, peer])
+    second = replace(first.blocks[0], id="second", occupant_key="peer:B", appearance_seq=2)
+    pair = replace(first, revision=2, blocks=[*first.blocks, second])
     try:
-        await window.start(first)
+        await window.start(pair)
         model = window._retained_caption_surface
         viewport = model.caption_stack.controls[1].content
         column = viewport.controls[0]
-        renderer._ui_queue.put_nowait(("snapshot", pair))
-        await renderer._dispatch_pending_snapshot_batch(OverlayPresentationSnapshot(revision=1))
-        assert column.top == column.offset.y == 0
         await window.dispatch_snapshot(replace(first, revision=3))
         assert column.top < 0
         await window.dispatch_snapshot(

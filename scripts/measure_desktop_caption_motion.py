@@ -502,21 +502,15 @@ async def play(root, args, bridge, parent, view, initial):
         await asyncio.sleep(delay)
         sample(mark, label)
 
-    async def send(label, blocks):
+    async def send(label, snapshot, delay=None):
         nonlocal current
-        current = OverlayPresentationSnapshot(
-            revision=current.revision + 1,
-            blocks=blocks,
-            speaker_divider=(
-                args.sequence == "main-text"
-                or (len(blocks) == 2 and all(b.channel == "peer" for b in blocks))
-            ),
-        )
+        current = replace(snapshot, revision=current.revision + 1)
         begin = now_ns()
         receipt = await bridge.replace_snapshot(current)
         events.append(
             {
                 "label": label,
+                "scheduled_delay_s": delay,
                 "start_ns": begin,
                 "admission_end_ns": now_ns(),
                 "snapshot": current.to_dict(),
@@ -527,11 +521,14 @@ async def play(root, args, bridge, parent, view, initial):
     if args.sequence == "basic-scroll":
         from desktop_caption_scroll_trial import fixture
 
-        plan = list(fixture())
+        plan = await fixture()
     else:
-        plan = list(scene(1 if args.run == "visual" else 7))
+        plan = [
+            (delay, label, OverlayPresentationSnapshot(blocks=blocks, speaker_divider=True))
+            for delay, label, blocks in scene(1 if args.run == "visual" else 7)
+        ]
     previous = None
-    for index, (delay, label, blocks) in enumerate(plan):
+    for index, (delay, label, snapshot) in enumerate(plan):
         if label == "fresh_after_idle":
             sample("idle_start", label)
         await asyncio.sleep(delay)
@@ -546,13 +543,13 @@ async def play(root, args, bridge, parent, view, initial):
             if args.run == "timing":
                 sample("effect_start", label)
                 samplings.append(asyncio.create_task(after_delay(cutoff, "effect_end", label)))
-        await send(label, blocks)
+        await send(label, snapshot, delay)
         previous = label
     await asyncio.sleep(0.55)
     await asyncio.gather(*samplings)
     sample("settled", previous)
     if args.run == "timing":
-        await send("terminal_clear", [])
+        await send("terminal_clear", initial)
         await asyncio.sleep(0.35)
     save_json(root / "input.json", events)
     save_json(root / "visual-controls.json", controls)
@@ -593,7 +590,7 @@ async def run(args):
         },
     )
     ct.windll.user32.SetProcessDpiAwarenessContext(ct.c_void_p(-4))
-    initial = OverlayPresentationSnapshot(revision=1, speaker_divider=True)
+    initial = OverlayPresentationSnapshot(revision=1, speaker_divider=args.sequence == "main-text")
     main = root / "main"
     async with renderer(main, args, initial) as (bridge, parent, view, _):
         await asyncio.sleep(0.65)
@@ -602,7 +599,12 @@ async def run(args):
         child = root / "recover-current"
         async with renderer(child, args, current) as (bridge, _, _, _):
             await asyncio.sleep(0.25)
-            cleared = replace(current, revision=current.revision + 1, blocks=[])
+            cleared = replace(
+                current,
+                revision=current.revision + 1,
+                blocks=[],
+                speaker_divider=initial.speaker_divider,
+            )
             clear_ns = now_ns()
             await bridge.replace_snapshot(cleared)
             await asyncio.sleep(0.35)

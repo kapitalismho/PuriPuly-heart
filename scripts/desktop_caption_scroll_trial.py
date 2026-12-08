@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from uuid import UUID
 
-from puripuly_heart.core.overlay.protocol import OverlayPresentationBlock
+from puripuly_heart.config.overlay_calibration import OverlayCalibration
+from puripuly_heart.core.clock import FakeClock
+from puripuly_heart.core.overlay.presenter import OverlayPresenter
+from puripuly_heart.core.overlay.protocol import (
+    OverlayPresentationBlock,
+    OverlayPresentationSnapshot,
+)
+from puripuly_heart.core.overlay.sink import OverlayEventAdapter
+from puripuly_heart.core.speaker_identity import PeerSpeakerIdentityAllocator
+from puripuly_heart.domain.models import FinalSpeakerRun, Transcript
 
 
-def fixture():
+def _replay():
     def card(seq, label, main, secondary="", *, style=None, lang="ko", secondary_lang="ja"):
         return OverlayPresentationBlock(
             id=label,
@@ -46,7 +56,18 @@ def fixture():
         lang="zh",
         secondary_lang="ko",
     )
-    tail = card(6, "P3b", "저녁 하늘의 색을 기억해요", style="blue")
+    head = replace(head, logical_turn_key="peer:P3")
+    tail = replace(
+        card(
+            6,
+            "P3b",
+            "天边的云被晚霞染成金色。",
+            style=head.speaker_style,
+            lang="zh",
+            secondary_lang="ko",
+        ),
+        logical_turn_key=head.logical_turn_key,
+    )
     yield 0.0, "first_self", [s1]
     yield 0.8, "self_translation", [s1t]
     yield 1.1, "peer_joins", [s1t, p1]
@@ -74,7 +95,65 @@ def fixture():
     yield 0.35, "scroll_before_retarget", [p1, s2]
     yield 0.08, "retarget_same_direction", [s2, p2]
     yield 0.40, "before_replacement", [p2, head]
-    yield 0.07, "coalesced_no_survivors", [s1t, p1]
+    yield 0.07, "disjoint_replacement_during_motion", [s1t, p1]
     yield 0.35, "before_clear", [p1, s2]
     yield 0.07, "clear_active", []
     yield 0.40, "fresh_after_clear", [tail]
+
+
+async def fixture():
+    cases = [
+        (delay, label, OverlayPresentationSnapshot(blocks=blocks))
+        for delay, label, blocks in _replay()
+    ]
+    allocator = PeerSpeakerIdentityAllocator()
+    clock = FakeClock()
+    adapter = OverlayEventAdapter(clock=clock)
+    presenter = OverlayPresenter(calibration=OverlayCalibration(), clock=clock)
+    overflow_cases = {
+        "E": ("overflow_lone", "East"),
+        "F": ("overflow_pair", "Follow the surviving middle speaker"),
+        "G": ("overflow_rotation", "Gate"),
+    }
+    try:
+        for order, speaker in enumerate("ABCDEFG", 1):
+            clock.advance(3.1)
+            source = f"화자 {speaker}"
+            turn = Transcript(
+                utterance_id=UUID(int=order),
+                channel="peer",
+                text=source,
+                is_final=True,
+                publication_generation=1,
+                source_order=order,
+                final_speaker_runs=(
+                    FinalSpeakerRun(
+                        source,
+                        speaker,
+                        "basic-scroll",
+                        source="soniox",
+                        attribution_state="identified",
+                    ),
+                ),
+            )
+            assignment = allocator.observe(turn, child_sequence=0)
+            if speaker not in overflow_cases:
+                continue
+            label, translation = overflow_cases[speaker]
+            await presenter.emit(
+                adapter.translation_final(
+                    utterance_id=turn.utterance_id,
+                    channel="peer",
+                    text=translation,
+                    source_text=source,
+                    target_language="en",
+                    source_language="ko",
+                    applied_context_mode="integrated",
+                    update_id=label,
+                    speaker_assignment=assignment,
+                )
+            )
+            cases.append((0.45, label, presenter.snapshot()))
+    finally:
+        await presenter.close()
+    return cases

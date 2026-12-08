@@ -1541,6 +1541,15 @@ def _apply_retained_desktop_caption_plan(
         model.drag_content_host.width = plan.window_width
         model.drag_content_host.height = plan.window_height
         model.drag_content_host.visible = True
+        if not plan.surface_visible and model.root.foreground_decoration is None:
+            model.root.bgcolor = ft.Colors.BLACK
+            model.root.foreground_decoration = ft.BoxDecoration(
+                bgcolor=ft.Colors.TRANSPARENT,
+                blend_mode=ft.BlendMode.CLEAR,
+            )
+        elif plan.surface_visible and model.root.foreground_decoration is not None:
+            model.root.bgcolor = ft.Colors.TRANSPARENT
+            model.root.foreground_decoration = None
     model.caption_surface.width = plan.window_width
     model.caption_surface.height = plan.window_height
     model.caption_surface.border_radius = plan.border_radius

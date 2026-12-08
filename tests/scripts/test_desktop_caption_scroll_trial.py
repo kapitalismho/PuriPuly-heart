@@ -1,16 +1,15 @@
 import pytest
 
-from puripuly_heart.core.overlay.protocol import OverlayPresentationSnapshot
 from puripuly_heart.ui.desktop_overlay_surface.renderer import build_desktop_caption_plan
 from scripts.desktop_caption_scroll_trial import fixture
 from scripts.measure_desktop_caption_motion import MOTION, child_env
 
 
-def test_corrected_replay_and_interruptions_reach_the_intended_survivor_displacements():
+async def test_corrected_replay_and_interruptions_reach_the_intended_survivor_displacements():
     previous = {}
     movements = {}
-    for delay, label, blocks in fixture():
-        plan = build_desktop_caption_plan(OverlayPresentationSnapshot(blocks=blocks))
+    for delay, label, snapshot in await fixture():
+        plan = build_desktop_caption_plan(snapshot)
         positions = {s.occupant_key: plan.slot_top(i) for i, s in enumerate(plan.slots)}
         movements[label] = {
             k: positions[k] - previous[k] for k in previous.keys() & positions.keys()
@@ -30,7 +29,24 @@ def test_corrected_replay_and_interruptions_reach_the_intended_survivor_displace
     assert movements["expire_lower_peer_down"] == {"P1": 173}
     assert movements["reverse_to_bottom"] == {"P1": 173}
     assert movements["retarget_same_direction"] == {"S2": -173}
-    assert movements["coalesced_no_survivors"] == movements["clear_active"] == {}
+    assert movements["disjoint_replacement_during_motion"] == movements["clear_active"] == {}
+
+
+async def test_fragment_replay_has_no_divider_but_distinct_overflow_speakers_scroll_with_it():
+    cases = {label: snapshot for _, label, snapshot in await fixture()}
+    assert {k for k, s in cases.items() if s.speaker_divider} == {
+        "overflow_pair",
+        "overflow_rotation",
+    }
+    head, tail = cases["fragment_tail"].blocks
+    assert head.logical_turn_key == tail.logical_turn_key == "peer:P3"
+    assert head.speaker_style == tail.speaker_style == "gold"
+    a, survivor = cases["overflow_pair"].blocks
+    upper, fresh = cases["overflow_rotation"].blocks
+    assert a.id == cases["overflow_lone"].blocks[0].id
+    assert survivor.id == upper.id
+    assert len({a.id, survivor.id, fresh.id}) == 3
+    assert {b.speaker_style for b in (a, survivor, upper, fresh)} == {"gray"}
 
 
 @pytest.mark.parametrize("mode", ["off", "slide", "scroll"])
