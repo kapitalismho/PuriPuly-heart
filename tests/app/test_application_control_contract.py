@@ -5,6 +5,7 @@ import json
 import logging
 import socket
 import sys
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -30,14 +31,20 @@ from puripuly_heart.app.services.overlay.overlay_application import OverlayAppli
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
 )
-from puripuly_heart.app.wiring import wiring_audio_test
+from puripuly_heart.app.wiring import wiring_audio_test, wiring_runtime_pipeline
 from puripuly_heart.composition import application_runtime
 from puripuly_heart.composition.headless_application import (
     HeadlessApplicationPresentation,
     compose_headless_application,
 )
-from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, SecretsIntent
+from puripuly_heart.config.settings_vnext.schema import (
+    AppSettingsVNext,
+    PhotoIntent,
+    SecretsIntent,
+    STTIntent,
+)
 from puripuly_heart.config.settings_vnext.serialization import to_dict
+from puripuly_heart.core import network_clients
 from puripuly_heart.core.audio.format import AudioFrameF32
 from puripuly_heart.core.audio.source import (
     MicrophoneTestRouteObservation,
@@ -55,6 +62,8 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureTargetResolution,
     PeerCaptureTargetStatus,
 )
+from puripuly_heart.core.storage.secrets import EncryptedFileSecretStore
+from puripuly_heart.core.vrchat_scene_service import VrchatSceneService
 from puripuly_heart.domain.events import (
     SelfTurnPresentation,
     SelfTurnTargetPresentation,
@@ -63,9 +72,11 @@ from puripuly_heart.domain.events import (
 )
 from puripuly_heart.domain.models import Transcript, Translation
 from tests.app.test_overlay_process_manager import FakeOverlayManagedProcess
+from tests.helpers.scoped_provider_sessions import _deepgram_result
+from tests.providers.test_deepgram_reuse import _InstalledSdkWire
 
 
-def isolated_settings(path, *, osc=None, stt=None):
+def isolated_settings(path, *, osc=None, stt=None, photo=None):
     settings = AppSettingsVNext()
     settings = replace(
         settings,
@@ -74,6 +85,7 @@ def isolated_settings(path, *, osc=None, stt=None):
             secrets=SecretsIntent(backend="encrypted_file", encrypted_file_path="secrets.json"),
             osc=osc if osc is not None else replace(settings.intent.osc, connection_mode="off"),
             stt=stt if stt is not None else settings.intent.stt,
+            photo=photo if photo is not None else settings.intent.photo,
             telemetry=replace(settings.intent.telemetry, enabled=False),
         ),
     )
@@ -1812,6 +1824,107 @@ async def test_declared_extension_secret_roundtrip_is_private_and_revision_safe(
         deleted = await control.wait(removed["operation_id"])
         assert deleted["status"] == "applied" and deleted["terminal"] is True
         assert (await control.query("secrets.presence", {}))["presence"][key] is False
+    finally:
+        await app.stop()
+
+
+async def test_composed_rolling_probe_uses_saved_credential_edits(
+    tmp_path, monkeypatch, memory_osc_transports
+):
+    passphrase = "isolated-test-passphrase"
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", passphrase)
+    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
+    path = tmp_path / "settings.json"
+    isolated_settings(
+        path,
+        stt=STTIntent(provider="rolling_free", cloud_free_tier_providers=["deepgram"]),
+        photo=PhotoIntent(enabled=False),
+    )
+    key = "deepgram_api_key"
+    credentials = {
+        "initial": "synthetic-original-key",
+        "replaced": "synthetic-replacement-key",
+        "restored": "synthetic-restored-key",
+    }
+    vault = EncryptedFileSecretStore(tmp_path / "secrets.json", passphrase=passphrase)
+    vault.set(key, credentials["initial"])
+    labels = {f"Token {value}": phase for phase, value in credentials.items()}
+    connections = []
+    final = _deepgram_result("synthetic recognition", from_finalize=True).model_dump_json()
+
+    class RecognitionWire(_InstalledSdkWire):
+        transport = SimpleNamespace(abort=lambda: None)
+
+        async def send(self, payload):
+            if isinstance(payload, str) and json.loads(payload)["type"] == "Finalize":
+                self.messages.put_nowait(final)
+
+    @asynccontextmanager
+    async def connect(_url, *, additional_headers, **_options):
+        connections.append(labels.get(additional_headers.get("Authorization"), "unexpected"))
+        wire = RecognitionWire()
+        try:
+            yield wire
+        finally:
+            await wire.close()
+
+    monkeypatch.setattr(network_clients, "external_websocket_connect", connect)
+    monkeypatch.setattr(
+        wiring_runtime_pipeline,
+        "_default_vrchat_scene_service",
+        lambda: VrchatSceneService(
+            snapshots=SimpleNamespace(snapshots=lambda: ()),
+            log_directory=tmp_path / "empty-scene",
+        ),
+    )
+    app = compose_headless_application(path)
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("rolling-credential-control")
+
+        async def run(command, arguments, *, request_id):
+            admitted = await control.submit(command, arguments, request_id=request_id)
+            receipt = await control.wait(admitted["operation_id"], timeout=5)
+            assert receipt["terminal"] is True
+            return receipt
+
+        async def self_channel():
+            return (await control.query("capture.channels", {}))["channels"]["self"]
+
+        prepared = await self_channel()
+        assert prepared["runtime_provider"] == "rolling_free"
+        generation = prepared["provider"]["generation"]
+        assert not prepared["effective_active"] and not connections
+
+        observed = {}
+        for phase in ("initial", "replaced", "deleted", "restored"):
+            before = len(connections)
+            if phase != "initial":
+                value = credentials.get(phase)
+                args = {"name": key}
+                if value is not None:
+                    args["value"] = value
+                command = "secrets.delete" if value is None else "secrets.set"
+                edit = await run(command, args, request_id=phase)
+                assert edit["status"] == "applied"
+                if vault.get(key) != value:
+                    pytest.fail(f"{phase}: applied secret edit did not match the saved value")
+                assert len(connections) == before, f"{phase}: edit opened a connection"
+
+            probe = await run("recognition.probe", {"channel": "self"}, request_id=f"probe-{phase}")
+            assert probe["configured_provider"] == "rolling_free"
+            assert probe["captured_generation"] == probe["current_generation"] == generation
+            observed[phase] = (connections[before:], probe["status"], probe["exercised_provider"])
+
+        assert observed == {
+            "initial": (["initial"], "applied", "deepgram"),
+            "replaced": (["replaced"], "applied", "deepgram"),
+            "deleted": ([], "failed", None),
+            "restored": (["restored"], "applied", "deepgram"),
+        }
+        channel = await self_channel()
+        assert not channel["desired_active"] and not channel["effective_active"]
     finally:
         await app.stop()
 
