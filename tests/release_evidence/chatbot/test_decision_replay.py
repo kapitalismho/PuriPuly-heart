@@ -414,17 +414,49 @@ async def test_pacing_preserves_over_reservation_receipt_and_stops(manifest, clo
         await gate.before_speak("follow up", [])
 
 
+@pytest.fixture
+def muse_failure_wire():
+    def make(reason, selected, cost):
+        receipt = {
+            "requested_model": MUSE,
+            "model": MUSE,
+            "selected_model": selected,
+            "reason": reason,
+            "usage": {"cost": cost},
+        }
+        payload = {
+            "type": "error",
+            "error": {"code": "service_shutdown", "provider_receipt": receipt},
+        }
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=f"data: {json.dumps(payload)}\n\n",
+        )
+
+    return make
+
+
 @pytest.mark.parametrize(
-    ("charge", "selected", "expected", "fail_first_google"),
+    ("charge", "selected", "expected", "provider_outcome"),
     [
-        (0.01, "meta/muse-ember-1.1-20261208:free", "free_cost_conflict", False),
-        (0, "meta/muse-ember-1.2:free", "unexpected_model", False),
-        (None, None, None, False),
-        (None, None, None, True),
+        (0.01, "meta/muse-ember-1.1-20261208:free", "free_cost_conflict", "completed"),
+        (0.01, "meta/muse-ember-1.1-20261208:free", "free_cost_conflict", "failed"),
+        (0, DECIDER, "unexpected_model", "failed"),
+        (None, None, None, "completed"),
+        (None, None, None, "google_502"),
     ],
 )
 async def test_muse_continuation_evidence_and_qualification(
-    manifest, clock, monkeypatch, tmp_path, charge, selected, expected, fail_first_google
+    manifest,
+    clock,
+    monkeypatch,
+    tmp_path,
+    charge,
+    selected,
+    expected,
+    provider_outcome,
+    muse_failure_wire,
 ):
     case = select_scenarios(["recognition-capture-off"])[0]
     monkeypatch.setattr(runner, "monotonic", clock.monotonic)
@@ -440,7 +472,7 @@ async def test_muse_continuation_evidence_and_qualification(
 
         async def classify(self, **kwargs):
             google_starts.append(clock.now)
-            if fail_first_google and len(google_starts) == 1:
+            if provider_outcome == "google_502" and len(google_starts) == 1:
                 clock.now += 0.75
                 with monkeypatch.context() as patch:
                     patch.setattr(
@@ -464,6 +496,15 @@ async def test_muse_continuation_evidence_and_qualification(
         async def respond(self, **kwargs):
             self.responses += 1
             clock.now += 0.25
+            if provider_outcome == "failed" and self.responses == 2:
+                wire = muse_failure_wire(expected, selected, charge)
+                with monkeypatch.context() as patch:
+                    patch.setattr(
+                        self.base._client, "_transport", httpx.MockTransport(lambda _: wire)
+                    )
+                    async for event in self.base.respond(**kwargs):
+                        yield event
+                return
             async for event in self.base.respond(**kwargs):
                 if event["type"] == "completed":
                     event["response"].update(
@@ -526,13 +567,22 @@ async def test_muse_continuation_evidence_and_qualification(
             report["summary"]["saved_runs"] == 1
             and report["summary"]["case_statuses"]["incomplete"] == 1
         )
-        assert calls[1]["response"]["selected_model"] == selected
+        if provider_outcome == "failed":
+            assert calls[1]["status"] == "failed" and calls[1]["code"] == "service_shutdown"
+            assert "response" not in calls[1]
+            receipt = calls[1]["provider_receipt"]
+        else:
+            assert calls[1]["status"] == "completed"
+            receipt = calls[1]["response"]
+        assert receipt.get("selected_model") == selected
+        journal = output.with_suffix(".attempts.jsonl").read_text(encoding="utf-8").splitlines()
+        assert [json.loads(entry)["M_invocations"][1] for entry in journal] == [calls[1]]
         assert "judgment" not in result and len(calls) == 2
         assert result["cost"]["known_puri_usd"] == charge
     else:
         assert report["summary"]["saved_runs"] == 3 and not report["live_pass"]
         assert result["judgment"]["status"] == "valid" and result["cost"]["unknown_puri_calls"] > 0
-    if fail_first_google:
+    if provider_outcome == "google_502":
         failed = result["D_invocations"][0]
         assert failed["status"] == "failed" and failed["http_status"] == 502
         assert failed["elapsed_seconds"] == pytest.approx(0.75) and "response" not in failed
@@ -587,6 +637,65 @@ async def test_replay_retains_conflicts_without_counting_exact_free_pairs(
     else:
         assert summary["attempted_pairs"] == 3 and summary["paired_decisions"] == 1
         assert summary["decider"]["unknown_cost_usd_calls"] == 3
+
+
+async def assert_failed_replay_wire(report, tmp_path, wire, receipt, exclusion):
+    transport = AgentRelayTransport(
+        "http://127.0.0.1:1/v1/respond", StaticToken("synthetic"), allow_loopback_http=True
+    )
+    transport._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: wire), trust_env=False
+    )
+    output = tmp_path / "rejected.jsonl"
+    summary = await replay_decisions(
+        report,
+        build=report["relay_build"],
+        cases=None,
+        output=output,
+        transport_factory=lambda: transport,
+    )
+    header, pair, end = map(json.loads, output.read_text(encoding="utf-8").splitlines())
+    decider = pair["decider"]
+    assert (
+        header["planned_calls"] == 3
+        and summary["attempted_pairs"] == 1
+        and summary["paired_decisions"] == 0
+    )
+    assert decider["transport_status"] == "failed" and decider["code"] == "service_shutdown"
+    assert decider["provider_receipt"] == receipt and decider["returned_model"] == receipt.get(
+        "model"
+    )
+    assert (
+        decider["answers"] is None and decider["decision"] is None and pair["differences"] is None
+    )
+    assert decider["status"] == summary["stopped_reason"] == exclusion
+    cost = receipt.get("usage", {}).get("cost")
+    assert decider["cost_usd"] == cost and summary["decider"]["known_cost_usd"] == (
+        0 if cost is None else cost
+    )
+    assert summary["decider"]["unknown_cost_usd_calls"] == int(cost is None)
+    assert end["summary"] == summary
+
+
+@pytest.mark.parametrize(
+    ("fields", "exclusion"),
+    [
+        ({"model": MUSE, "reason": "unexpected_model"}, "unexpected_model"),
+        ({"reason": "unexpected_model"}, "unexpected_model"),
+        (
+            {"reason": "free_cost_conflict", "usage": {"input_tokens": 7, "cost": 0.014}},
+            "free_cost_conflict",
+        ),
+    ],
+)
+async def test_failed_replay_wire_is_preserved_not_a_model_reply(
+    report, clock, tmp_path, fields, exclusion
+):
+    receipt = {"requested_model": DECIDER, **fields}
+    wire = httpx.Response(
+        503, json={"error": {"code": "service_shutdown", "provider_receipt": receipt}}
+    )
+    await assert_failed_replay_wire(report, tmp_path, wire, receipt, exclusion)
 
 
 async def test_muse_waits_for_previous_stream_to_finish_and_then_spaces_dispatch(manifest, clock):

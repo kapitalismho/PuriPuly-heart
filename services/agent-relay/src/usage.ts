@@ -1,4 +1,4 @@
-import { google, isDecider, terra, Model, ProviderEnv, openRouter, servedModel } from './providers';
+import { decider, google, isDecider, muse, terra, Model, ProviderEnv, openRouter, servedModel } from './providers';
 import { requestDeadlineMs, requestLeaseMs } from './lifetime';
 import { isRecord } from './type-guards';
 
@@ -150,8 +150,12 @@ export function freeUnavailable(a: Accounting, model: Model, now = Date.now()) {
 
 export function available(a: Accounting, model: Model) {
   const now = Date.now();
-  return (a.cooldowns.get(model) ?? 0) <= now && (!openRouter(model) || (a.cooldowns.get('openrouter-account') ?? 0) <= now)
-    && (!model.endsWith(':free') || !freeUnavailable(a, model, now));
+  const cooled = (scope: string) => (a.cooldowns.get(scope) ?? 0) > now;
+  if (cooled(model)) return false;
+  if (!openRouter(model)) return true;
+  if (cooled('openrouter-account')) return false;
+  if (model.endsWith(':free')) return !cooled(`budget:${model}`) && !freeUnavailable(a, model, now);
+  return !cooled('openrouter-paid') && !cooled(`budget:${decider}`) && !cooled(`budget:${muse}`);
 }
 
 export async function coolDown(a: Accounting, scope: string, until: number) {

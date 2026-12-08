@@ -2,7 +2,7 @@ import { createServicePage } from '../../service-page';
 import { authenticate, hasTokenSecret } from './auth';
 import { contractFor, supportedProtocols } from './contracts';
 import { classify, respond } from './dispatch';
-import { ProviderFailure, providerPolicy } from './providers';
+import { ProviderFailure, providerPolicy, ProviderReceipt } from './providers';
 import { PhotoEnv, receivePhoto, receivePhotoAllowance } from './photo';
 import { ClassifyRequest, isClassifyRequest, isRespondRequest, maxClassifyBytes, maxRespondBytes, readRequestJson, RespondRequest } from './requests';
 import { receiveSupport, SupportEnv } from './support';
@@ -28,9 +28,9 @@ function photoAllowance(env: Env): number {
 }
 const supported = supportedProtocols.join(', ');
 
-function error(status: number, code: string, message: string): Response {
+function error(status: number, code: string, message: string, provider_receipt?: ProviderReceipt): Response {
   const busy = code === 'service_busy';
-  return Response.json({ error: { code, message, ...(busy ? { retry_after_ms: 1000 } : {}) } }, {
+  return Response.json({ error: { code, message, provider_receipt, ...(busy ? { retry_after_ms: 1000 } : {}) } }, {
     status,
     headers: { 'cache-control': 'no-store', ...(busy ? { 'retry-after': '1' } : {}) },
   });
@@ -41,10 +41,10 @@ function providerError(err: unknown, responseRequest = false) {
     return error(503, 'service_shutdown', 'Usage accounting is unavailable. Try again later.');
   }
   if (err.code === 'provider_configuration_error') {
-    return error(503, err.wireCode, 'The configured model service rejected its credentials, request or response contract.');
+    return error(503, err.wireCode, 'The configured model service rejected its credentials, request or response contract.', err.receipt);
   }
   if (responseRequest && err.code === 'upstream_unavailable') {
-    return error(429, 'service_busy', 'The assistant model is temporarily unavailable. Try again later.');
+    return error(503, 'service_shutdown', 'The assistant model is temporarily unavailable. Try again later.');
   }
   return error(502, err.code, 'The assistant model could not complete this request. Try again later.');
 }
@@ -85,13 +85,13 @@ export default {
       if (caught instanceof Error && caught.message === 'request_too_large') {
         return error(413, 'request_too_large', 'The agent request exceeds the supported byte limit.');
       }
-      return error(400, 'invalid_request', 'Send a valid agent response request.');
+      return error(400, classification ? 'unsupported_agent_protocol' : 'invalid_request', 'Send a valid agent request.');
     }
     if (!isRecord(body) || !contractFor(body.agent_protocol) || body.turn_id === undefined) {
       return error(400, 'unsupported_agent_protocol', `Update the app to use a supported agent protocol (${supported}).`);
     }
     if (!(classification ? isClassifyRequest(body) : isRespondRequest(body))) {
-      return error(400, 'invalid_request', `Use a supported agent_protocol (${supported}) and its classification or response fields only.`);
+      return error(400, classification ? 'unsupported_agent_protocol' : 'invalid_request', `Use a supported agent_protocol (${supported}) and its classification or response fields only.`);
     }
     let policy;
     try { policy = providerPolicy(env); } catch (err) { return providerError(err); }

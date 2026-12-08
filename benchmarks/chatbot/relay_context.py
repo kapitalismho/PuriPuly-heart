@@ -68,12 +68,24 @@ def reported_cost(usage: object) -> float | None:
     return cost if type(cost) in (float, int) and math.isfinite(cost) and cost >= 0 else None
 
 
-def candidate_exclusion(response: dict, requested: str) -> str | None:
-    model = response.get("model")
-    if not isinstance(model, str) or response.get("requested_model", model) != requested:
+def call_receipt(call: dict) -> dict:
+    return call.get("provider_receipt") or call.get("response") or {}
+
+
+def candidate_exclusion(call: dict, requested: str) -> str | None:
+    receipt = call_receipt(call)
+    failed = call["status"] != "completed"
+    if failed and not receipt:
+        return None
+    model = receipt.get("model")
+    if (
+        (not failed and not isinstance(model, str))
+        or receipt.get("requested_model", requested if failed else model) != requested
+        or receipt.get("reason") == "unexpected_model"
+    ):
         return "unexpected_model"
     family = requested.removesuffix(":free")
-    for identifier in (model, response.get("selected_model")):
+    for identifier in (model, receipt.get("selected_model")):
         if identifier is None or identifier == requested:
             continue
         if (
@@ -83,8 +95,10 @@ def candidate_exclusion(response: dict, requested: str) -> str | None:
         ):
             continue
         return "unexpected_model"
-    cost = reported_cost(response.get("usage"))
-    if requested in (MUSE, DECIDER) and cost is not None and cost > 0:
+    cost = reported_cost(receipt.get("usage"))
+    if requested in (MUSE, DECIDER) and (
+        receipt.get("reason") == "free_cost_conflict" or (cost is not None and cost > 0)
+    ):
         return "free_cost_conflict"
     return None
 

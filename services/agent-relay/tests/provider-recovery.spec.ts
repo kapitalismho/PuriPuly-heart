@@ -126,7 +126,7 @@ it.each([
     const env = { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'qualified' };
     const response = await relay.fetch(request(1, false), env);
     if (promote) expect(await relayEvents(response)).toMatchObject([{ type: 'completed', response: { model: museBase } }]);
-    else expect(await response.json()).toMatchObject({ error: { code: status === 404 ? 'service_shutdown' : 'service_busy' } });
+    else expect(await response.json()).toMatchObject({ error: { code: 'service_shutdown' } });
     expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual(promote ? [muse, museBase] : [muse]);
     fetch.mockReset().mockResolvedValueOnce(Response.json(decisionResult()));
     expect((await relay.fetch(request(2, true), env)).status).toBe(200);
@@ -154,9 +154,9 @@ it('does not substitute paid or Terra in benchmark-only mode; defaults to unavai
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => providerError(429, 'Rate limit exceeded: free-models-per-day.'));
   try {
     const env = { ...testEnv(), OPENROUTER_MUSE_MODEL: museBase, AGENT_USAGE_DB: db };
-    expect((await relay.fetch(request(1, false), { ...env, AGENT_MUSE_MODE: 'benchmark-only' })).status).toBe(429);
+    expect((await relay.fetch(request(1, false), { ...env, AGENT_MUSE_MODE: 'benchmark-only' })).status).toBe(503);
     sqlite.prepare('INSERT INTO terra_daily VALUES (?,?)').run(new Date().toISOString().slice(0, 10), terraDailyTokens);
-    expect((await relay.fetch(request(2, false), env)).status).toBe(429);
+    expect((await relay.fetch(request(2, false), env)).status).toBe(503);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(JSON.parse(fetch.mock.calls[0][1]?.body as string).model).toBe(muse);
     expect(sqlite.prepare('SELECT SUM(attempts) AS count FROM provider_usage_daily').get()).toEqual({ count: 1 });
@@ -195,7 +195,7 @@ it.each([
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(providerError(503, 'Unavailable'))
     .mockResolvedValueOnce(Response.json({ error: { code: status, message, metadata } }, { status, headers }))
     .mockResolvedValueOnce(responseEvents({ ...completed, model: muse, openrouter_metadata: { endpoints: { available: [
-      { selected: true, provider: 'selected-provider', model: 'independent-endpoint-model' },
+      { selected: true, provider: 'Meta', model: 'meta/muse-ember-1.1-20261208:free' },
     ] } } }));
   try {
     const env = { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'qualified' };
@@ -203,7 +203,7 @@ it.each([
     sqlite.prepare('INSERT INTO terra_daily VALUES (?,?)').run(new Date().toISOString().slice(0, 10), terraDailyTokens);
     const output = await relayEvents(await relay.fetch(request(1, false), env));
     expect(output).toMatchObject([{ type: 'completed', response: { model: muse, requested_model: muse,
-      provider: 'selected-provider', selected_model: 'independent-endpoint-model' } }]);
+      provider: 'Meta', selected_model: 'meta/muse-ember-1.1-20261208:free' } }]);
     expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([google, decider, muse]);
   } finally { sqlite.close(); }
 });
@@ -218,20 +218,21 @@ it.each([
     .mockResolvedValueOnce(Response.json({ error: { code: 403, message: 'Not permitted', metadata: {
       limit_source, resets_at: reset.toISOString(),
     } } }, { status: 403 }))
-    .mockResolvedValueOnce(responseEvents({ ...completed, model: terra }));
+    .mockResolvedValueOnce(responseEvents({ ...completed, model: terra }))
+    .mockResolvedValueOnce(responseEvents({ ...completed, model: muse }));
   try {
     const env = { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'qualified' };
     const response = await relay.fetch(request(1, true), env);
     expect(response.status).toBe(status);
     expect(await response.json()).toMatchObject({ error: { code: status === 502 ? 'upstream_unavailable' : 'service_shutdown' } });
-    const health = sqlite.prepare("SELECT until_ms FROM provider_cooldowns WHERE scope='openrouter-account'").all();
+    const health = sqlite.prepare('SELECT until_ms FROM provider_cooldowns WHERE scope=?').all(`budget:${decider}`);
     expect(health).toEqual(status === 502 ? [{ until_ms: reset.getTime() }] : []);
     if (status === 502) {
       expect(await relayEvents(await relay.fetch(request(1, false), env))).toMatchObject([{ type: 'completed', response: { model: terra } }]);
       sqlite.prepare('UPDATE terra_daily SET tokens = ?').run(terraDailyTokens);
-      expect(await (await relay.fetch(request(2, false), env)).json()).toMatchObject({ error: { code: 'service_busy' } });
+      expect(await relayEvents(await relay.fetch(request(2, false), env))).toMatchObject([{ type: 'completed', response: { model: muse } }]);
     }
-    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual(status === 502 ? [google, decider, terra] : [google, decider]);
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual(status === 502 ? [google, decider, terra, muse] : [google, decider]);
   } finally { sqlite.close(); }
 });
 

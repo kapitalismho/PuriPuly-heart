@@ -711,7 +711,8 @@ async def test_notice_continuation_preserves_the_selected_work_effort(effort):
 
 
 @pytest.mark.asyncio
-async def test_response_capacity_failure_gives_service_guidance_and_allows_a_new_turn():
+@pytest.mark.parametrize("status, code", [(429, "service_busy"), (503, "service_shutdown")])
+async def test_response_capacity_failure_gives_service_guidance_and_allows_a_new_turn(status, code):
     seen = []
     responses = 0
     transport = AgentRelayTransport(
@@ -725,7 +726,7 @@ async def test_response_capacity_failure_gives_service_guidance_and_allows_a_new
             return httpx.Response(200, json=decision("work", "high"))
         responses += 1
         if responses == 1:
-            return httpx.Response(429, json={"error": {"code": "service_busy"}})
+            return httpx.Response(status, json={"error": {"code": code}})
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
@@ -738,7 +739,7 @@ async def test_response_capacity_failure_gives_service_guidance_and_allows_a_new
     try:
         failed = await owner.send("Inspect the app setup.")
         assert failed.status == "service_unavailable"
-        assert failed.text == t_for_locale("ko", "agent_chat.service_busy")
+        assert failed.text == t_for_locale("ko", f"agent_chat.{code}")
         assert not owner._allowance_exhausted
         assert seen == ["/v1/classify", "/v1/respond"]
         assert (await owner.send("Please try again.")).status == "completed"

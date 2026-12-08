@@ -57,6 +57,8 @@ from .runner import (
 )
 from .scenarios import SCENARIOS, SELECTIONS, select_scenarios
 
+REPETITIONS = (1, 2, 3)
+
 
 def load_json(path: str) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -103,6 +105,14 @@ def parser() -> argparse.ArgumentParser:
         "run", help=f"Default: all {len(SCENARIOS)} cases, exactly 3 logical runs each"
     )
     add_scenario_selection(run)
+    run.add_argument(
+        "--repetition",
+        action="append",
+        dest="repetitions",
+        type=int,
+        choices=REPETITIONS,
+        help="Run only these original logical repetitions per selected case; repeat for missing siblings (default: all three).",
+    )
     run.add_argument("--split", choices=["development", "heldout"])
     run.add_argument("--context-mode", choices=["selected", "full"], default="selected")
     run.add_argument("--relay", default=os.environ.get("PURIPULY_SIMULATOR_RELAY"))
@@ -308,7 +318,7 @@ def make_models(args, *, subscription_gate: SubscriptionConnectGate | None = Non
     )
 
 
-def blocked_cases(cases, missing: list[str]) -> list[dict]:
+def blocked_cases(cases, missing: list[str], repetitions) -> list[dict]:
     return [
         {
             "id": case.id,
@@ -325,7 +335,7 @@ def blocked_cases(cases, missing: list[str]) -> list[dict]:
                     "attempts": [],
                     "missing_prerequisites": missing,
                 }
-                for number in range(1, 4)
+                for number in repetitions
             ],
         }
         for case in cases
@@ -379,7 +389,8 @@ async def execute(args) -> int:
                 }
             apply_calibration(report, samples, result)
             all_cases = len(report["cases"]) == len(SCENARIOS) and all(
-                case["status"] == "passed" for case in report["cases"]
+                case["status"] == "passed" and len(case.get("runs", ())) == len(REPETITIONS)
+                for case in report["cases"]
             )
             report["live_pass"] = (
                 result["status"] == "passed" and all_cases and not report.get("controlled_smoke")
@@ -658,6 +669,7 @@ async def execute(args) -> int:
             1 if muse_run else DEFAULT_DIALOGUE_CONCURRENCY
         )
         cases = select_scenarios(args.cases, args.split, args.selection)
+        repetitions = sorted(set(args.repetitions or REPETITIONS))
         report = report_header(
             relay=args.relay,
             build=args.relay_build,
@@ -665,7 +677,12 @@ async def execute(args) -> int:
             context_mode=args.context_mode,
             relay_contexts=relay_contexts,
         )
-        report.update(planned_scenarios=len(cases), planned_runs=len(cases) * 3)
+        report.update(
+            planned_scenarios=len(cases),
+            planned_runs=len(cases) * len(repetitions),
+            selected_repetitions=repetitions,
+            status="incomplete",
+        )
         if muse_run:
             report["measurement"] = {
                 "source_revision": args.source_revision,
@@ -697,12 +714,18 @@ async def execute(args) -> int:
             "judgment": "separate bounded queue",
         }
         report["selection"] = (
-            "full" if len(cases) == len(SCENARIOS) else "targeted_not_full_release_evidence"
+            "full"
+            if len(cases) == len(SCENARIOS) and len(repetitions) == len(REPETITIONS)
+            else "targeted_not_full_release_evidence"
         )
         report["broker_origin"] = args.broker
         report["identity_policy"] = (
             "Fresh in-memory UUIDv7/ML-DSA-44 synthetic installation per attempt; actual AgentRelayTokenOwner signs and refreshes for the same identity within that attempt."
         )
+        journal_path = Path(args.output).with_suffix(".attempts.jsonl")
+        if journal_path.exists():
+            raise FileExistsError(f"Attempt journal already exists: {journal_path}")
+        write_json(args.output, report, exclusive=True)
         missing = []
         if not args.relay:
             missing.append(
@@ -717,7 +740,7 @@ async def execute(args) -> int:
                 "isolated broker origin for signed synthetic-installation tokens and refresh"
             )
         if missing:
-            report["cases"] = blocked_cases(cases, missing)
+            report["cases"] = blocked_cases(cases, missing, repetitions)
             report["status"] = "blocked"
             report["missing_prerequisites"] = missing
         else:
@@ -730,11 +753,9 @@ async def execute(args) -> int:
                 )
                 report["access_failure"] = getattr(error, "evidence", None)
             if missing:
-                report["cases"] = blocked_cases(cases, missing)
+                report["cases"] = blocked_cases(cases, missing, repetitions)
                 report["status"] = "blocked"
             else:
-                journal_path = Path(args.output).with_suffix(".attempts.jsonl")
-                journal_path.parent.mkdir(parents=True, exist_ok=True)
                 with journal_path.open("x", encoding="utf-8"):
                     pass
                 report["attempt_journal"] = str(journal_path)
@@ -754,7 +775,7 @@ async def execute(args) -> int:
 
                 jobs = []
                 for case in cases:
-                    for repetition in range(1, 4):
+                    for repetition in repetitions:
                         identity = f"{case.id}/run-{repetition}/attempt-1"
 
                         async def attempt(scoped_models, case=case, identity=identity):
@@ -783,7 +804,7 @@ async def execute(args) -> int:
                             "status": saved["status"],
                             "attempts": [saved],
                         }
-                        for repetition in range(1, 4)
+                        for repetition in repetitions
                         if (
                             saved := completed_attempts.get(f"{case.id}/run-{repetition}/attempt-1")
                         )
@@ -795,7 +816,7 @@ async def execute(args) -> int:
 
                     case_results[case.id] = (
                         await run_case(case, saved_attempt)
-                        if len(runs) == 3
+                        if len(runs) == len(REPETITIONS)
                         else {
                             "id": case.id,
                             "category": case.category,
@@ -839,6 +860,8 @@ async def execute(args) -> int:
                     if report["scenario_status"] == "passed"
                     else report["scenario_status"]
                 )
+                if len(repetitions) < len(REPETITIONS):
+                    report.update(status="incomplete", scenario_status="partial_case_coverage")
                 if pacing and pacing.stop_reason:
                     report.update(
                         status="blocked",

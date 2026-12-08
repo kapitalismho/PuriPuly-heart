@@ -41,9 +41,13 @@ export function endpoint(env: ProviderEnv, model: Model) {
   return { url, headers: { ...auth, 'content-type': 'application/json' } };
 }
 
+export type ProviderReceipt = {
+  reason: 'unexpected_model' | 'free_cost_conflict'; requested_model: Model; model?: string; selected_model?: string;
+  provider?: string; usage?: { input_tokens?: number; output_tokens?: number; cost?: number };
+};
 export class ProviderFailure extends Error {
   constructor(readonly code: 'upstream_unavailable' | 'upstream_invalid_response' | 'provider_configuration_error' | 'provider_refusal' | 'service_shutdown',
-    readonly scope?: string, readonly until?: number) { super(code); }
+    readonly scope?: string, readonly until?: number, readonly receipt?: ProviderReceipt) { super(code); }
   get wireCode() { return this.code === 'provider_configuration_error' ? 'service_shutdown' : this.code; }
 }
 export const configuration = () => new ProviderFailure('provider_configuration_error');
@@ -55,8 +59,8 @@ export const isDecider = (model: Model) => model === decider || model === decide
 export function servedModel(model: Model, value: unknown): value is string {
   if (model === value) return true;
   if (typeof value !== 'string') return false;
-  if (isDecider(model)) return /^perplexity\/pplx-decider-v1\.3-\d{8}(:free)?$/.test(value);
-  if (isMuse(model)) return /^meta\/muse-ember-1\.1-\d{8}(:free)?$/.test(value);
+  if (isDecider(model)) return /^perplexity\/pplx-decider-v1\.3(?:-\d{8})?(:free)?$/.test(value);
+  if (isMuse(model)) return /^meta\/muse-ember-1\.1(?:-\d{8})?(:free)?$/.test(value);
   return model === terra && /^gpt-5\.6-terra-\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
@@ -67,6 +71,28 @@ export function selectedEndpoint(metadata: unknown) {
     selected_model: isRecord(selected) && typeof selected.model === 'string' ? selected.model : undefined,
     provider: isRecord(selected) && typeof selected.provider === 'string' ? selected.provider : undefined,
   };
+}
+
+export function checkIdentity(model: Model, result: Record<string, unknown>, usage: unknown, failed: boolean,
+  metadata = result.openrouter_metadata) {
+  const selected = openRouter(model) ? selectedEndpoint(metadata) : undefined;
+  const mismatch = result.model != null && !servedModel(model, result.model)
+    || selected?.selected_model !== undefined && !servedModel(model, selected.selected_model);
+  const tokens = isRecord(usage) ? usage : {};
+  const cost = typeof tokens.cost === 'number' && Number.isFinite(tokens.cost) && tokens.cost >= 0 ? tokens.cost : undefined;
+  if (mismatch || failed && model.endsWith(':free') && cost !== undefined && cost > 0) {
+    const known = (id: unknown) => ([google, terra, muse, decider] as const).some((candidate) => servedModel(candidate, id)) ? id as string : undefined;
+    const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+    const input_tokens = count(tokens.input_tokens), output_tokens = count(tokens.output_tokens);
+    const provider = selected?.provider ?? result.provider;
+    throw new ProviderFailure('provider_configuration_error', undefined, undefined, {
+      reason: mismatch ? 'unexpected_model' : 'free_cost_conflict', requested_model: model,
+      model: known(result.model), selected_model: known(selected?.selected_model),
+      provider: model === google ? 'Google' : typeof provider === 'string' && ['OpenAI', 'Meta', 'Perplexity'].includes(provider) ? provider : undefined,
+      usage: input_tokens !== undefined || output_tokens !== undefined || cost !== undefined ? { input_tokens, output_tokens, cost } : undefined,
+    });
+  }
+  return selected;
 }
 
 const pacificHour = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' });
@@ -87,6 +113,7 @@ export function providerFailure(model: Model, status: number, body?: unknown, he
   const metadata = isRecord(detail.metadata) ? detail.metadata : {};
   const native = String(detail.code ?? '').toLowerCase();
   const type = openRouter(model) ? envelope.error_type ?? metadata.error_type : undefined;
+  if (status === 401) return configuration();
   if (typeof type === 'string') {
     switch (type) {
       case 'refusal': case 'content_policy_violation': return new ProviderFailure('provider_refusal');
@@ -94,7 +121,7 @@ export function providerFailure(model: Model, status: number, body?: unknown, he
       case 'payment_required': status = 402; break;
       case 'not_found': status = 404; break;
       case 'rate_limit_exceeded': status = 429; break;
-      case 'provider_overloaded': case 'provider_unavailable': case 'timeout': case 'server': case 'unmapped': status = 503; break;
+      case 'provider_overloaded': case 'provider_unavailable': case 'timeout': case 'server': status = 503; break;
       default: return configuration();
     }
   } else if (['safety', 'prohibited_content', 'blocklist', 'image_safety', 'content_blocked', 'content_filter',
@@ -111,7 +138,10 @@ export function providerFailure(model: Model, status: number, body?: unknown, he
       .includes(String(metadata.limit_source));
     if (status === 402 || budget) {
       const reset = typeof metadata.resets_at === 'string' ? Date.parse(metadata.resets_at) : NaN;
-      return outage('openrouter-account', reset > now ? reset : now + 60_000);
+      const paidLimit = budget || metadata.limit_source === 'openrouter_key_limit' || metadata.limit_source === 'openrouter_in_flight_budget'
+        || metadata.limit_source === 'openrouter_credits' && metadata.reason === 'weight_exceeds_budget';
+      const scope = !paidLimit ? 'openrouter-account' : model.endsWith(':free') ? `budget:${model}` : 'openrouter-paid';
+      return outage(scope, reset > now ? reset : now + 60_000);
     }
     if (status === 403 && Array.isArray(metadata.reasons)) return new ProviderFailure('provider_refusal');
     if (status === 404 && model.endsWith(':free') && (native === 'model_not_found' || message === `Model not found: ${model}`)) {

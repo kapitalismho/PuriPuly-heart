@@ -92,7 +92,7 @@ describe('upstream response streaming', () => {
     upstream.emit({ type: 'error', message: 'PRIVATE provider body' });
     expect(await relayEvents(response)).toEqual([
       { type: 'text_delta', text: 'Provisional.' },
-      { type: 'error', error: { code: 'upstream_unavailable' } },
+      { type: 'error', error: { code: 'service_shutdown' } },
     ]);
     expect(database.writes).toHaveLength(1);
     expect(database.releases).toHaveLength(1);

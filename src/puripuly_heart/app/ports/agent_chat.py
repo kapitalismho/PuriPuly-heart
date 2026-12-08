@@ -72,8 +72,10 @@ class AgentServiceError(AgentTransportError):
         ],
         *,
         evidence: AgentFailureEvidence | None = None,
+        provider_receipt: dict | None = None,
     ) -> None:
         super().__init__(code, evidence=evidence)
+        self.provider_receipt = provider_receipt
 
 
 class AgentTokenPort(Protocol):

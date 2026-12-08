@@ -179,7 +179,7 @@ describe('bounded relay service', () => {
       for (const invalid of [null, '', turn_id.slice(1), `${turn_id}0`, turn_id.toUpperCase(), 'g'.repeat(32), 32, [turn_id]]) {
         const response = await relay.fetch(request(path, { ...body, turn_id: invalid }), env);
         expect(response.status).toBe(400);
-        expect(await response.json()).toMatchObject({ error: { code: 'invalid_request' } });
+        expect(await response.json()).toMatchObject({ error: { code: path === '/v1/classify' ? 'unsupported_agent_protocol' : 'invalid_request' } });
       }
       expect(database.admission).not.toHaveBeenCalled();
       expect(database.writes).toEqual([]);
@@ -345,7 +345,7 @@ describe('bounded relay service', () => {
         seedTurns(sqlite, installationHash, '2026-10-30', 29);
         upstream.mockRejectedValueOnce(new Error('private synthetic content'));
         if (path === '/v1/classify') upstream.mockRejectedValueOnce(new Error('private synthetic content'));
-        expect((await relay.fetch(request(path, body), env)).status).toBe(path === '/v1/classify' ? 502 : 429);
+        expect((await relay.fetch(request(path, body), env)).status).toBe(path === '/v1/classify' ? 502 : 503);
         vi.advanceTimersByTime(5000);
         expect((await settled(request(), env)).status).toBe(200);
         upstream.mockResolvedValueOnce(responseEvents({ ...result(), usage: { ...result().usage, input_tokens: 1 } }));

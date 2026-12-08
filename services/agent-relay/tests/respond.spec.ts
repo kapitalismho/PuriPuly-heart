@@ -396,8 +396,8 @@ describe('authenticated agent relay', () => {
     expect(await rejected.text()).not.toContain('synthetic-test-key');
     fetch.mockRejectedValueOnce(new Error('private input synthetic-test-key'));
     const offline = await relay.fetch(request(), env);
-    expect(offline.status).toBe(429);
-    expect(await offline.json()).toEqual({ error: { code: 'service_busy', message: expect.not.stringContaining('synthetic-test-key'), retry_after_ms: 1000 } });
+    expect(offline.status).toBe(503);
+    expect(await offline.json()).toMatchObject({ error: { code: 'service_shutdown', message: expect.not.stringContaining('synthetic-test-key') } });
     fetch.mockResolvedValueOnce(new Response('private input synthetic-test-key'));
     expect((await relay.fetch(request(), env)).status).toBe(502);
     fetch.mockResolvedValueOnce(responseEvents({ output: [] }));

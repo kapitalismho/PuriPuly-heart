@@ -34,6 +34,7 @@ from .pacing import MeasurementStopped, MuseCampaignPacing
 from .relay_context import (
     GOOGLE,
     MUSE,
+    call_receipt,
     candidate_exclusion,
     digest,
     reported_cost,
@@ -85,11 +86,14 @@ USER_SCHEMA = {
 
 def _failure(error: BaseException) -> dict:
     evidence = getattr(error, "evidence", None)
-    return (
+    details = (
         {"error_category": evidence.category, "http_status": evidence.status_code}
         if getattr(evidence, "category", None) is not None
         else {}
     )
+    if (receipt := getattr(error, "provider_receipt", None)) is not None:
+        details["provider_receipt"] = receipt
+    return details
 
 
 class StaticToken:
@@ -132,9 +136,11 @@ class RecordingTransport:
         await self.transport.prepare()
 
     def _check_receipt(self, record: dict, target: str) -> None:
-        if self.pacing and (reason := candidate_exclusion(record["response"], target)):
+        if self.pacing and (reason := candidate_exclusion(record, target)):
             record["measurement_exclusion"] = reason
-            self.pacing.stop(reason)
+            if record["status"] == "completed":
+                self.pacing.stop(reason)
+            self.pacing.stop_reason = reason
 
     async def classify(self, **arguments) -> dict:
         started = monotonic()
@@ -175,6 +181,7 @@ class RecordingTransport:
                 code=self.last_error,
                 **_failure(error),
             )
+            self._check_receipt(record, GOOGLE)
             raise
         finally:
             record["elapsed_seconds"] = monotonic() - started
@@ -225,6 +232,7 @@ class RecordingTransport:
                     code=self.last_error,
                     **_failure(error),
                 )
+                self._check_receipt(record, MUSE)
                 raise
             finally:
                 record["elapsed_seconds"] = monotonic() - started
@@ -861,9 +869,7 @@ async def run_attempt(
             target_calls = (
                 call for call in transport.calls if call["method"] in {"classify", "respond"}
             )
-            costs = [
-                reported_cost((call.get("response") or {}).get("usage")) for call in target_calls
-            ]
+            costs = [reported_cost(call_receipt(call).get("usage")) for call in target_calls]
             known = sum(cost for cost in costs if cost is not None)
             unknown = costs.count(None)
             result["cost"].update(
@@ -992,12 +998,14 @@ def update_saved_counts(report: dict) -> None:
         report["saved_runs"] += 1
 
 
-def write_json(path: str | Path, value: dict) -> None:
+def write_json(path: str | Path, value: dict, *, exclusive: bool = False) -> None:
     if value.get("format") == "puri-agent-simulator-1" and "planned_scenarios" in value:
         update_saved_counts(value)
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with destination.open("x" if exclusive else "w", encoding="utf-8") as stream:
+        stream.write(json.dumps(value, ensure_ascii=False, indent=2))
+        stream.write("\n")
 
 
 class ControlledModels:

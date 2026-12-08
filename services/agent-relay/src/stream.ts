@@ -1,5 +1,5 @@
 import { PhotoResponseOutput } from './photo-output';
-import { configuration, isMuse, ProviderFailure, providerFailure, ResponseModel, selectedEndpoint, servedModel, unavailable } from './providers';
+import { checkIdentity, configuration, isMuse, ProviderFailure, providerFailure, ProviderReceipt, ResponseModel, unavailable } from './providers';
 import type { Attempt } from './usage';
 import { isRecord } from './type-guards';
 
@@ -67,6 +67,7 @@ export function responseStream(initial: StreamRound, options: StreamOptions): Re
       if (source.aborted) stop();
       pump = (async () => {
         let code = 'upstream_unavailable';
+        let receipt: ProviderReceipt | undefined;
         try {
           let round = initial;
           for (;;) {
@@ -80,6 +81,15 @@ export function responseStream(initial: StreamRound, options: StreamOptions): Re
               for await (const event of upstreamEvents(reader)) {
                 if (cancelled || round.signal.aborted) break;
                 if (!isRecord(event)) throw new ProviderFailure('upstream_invalid_response');
+                const snapshot = isRecord(event.response) ? event.response : undefined;
+                const failed = event.type === 'error' || event.type === 'response.failed';
+                const evidence = snapshot ?? event;
+                if (round.attempt && (snapshot || failed)) {
+                  if (evidence.usage !== undefined) round.attempt.usage = evidence.usage;
+                  if (evidence.model !== undefined) round.attempt.served = evidence.model;
+                }
+                const endpoint = round.model && (snapshot || failed || event.openrouter_metadata)
+                  ? checkIdentity(round.model, evidence, evidence.usage, failed, evidence.openrouter_metadata ?? event.openrouter_metadata) : undefined;
                 const selected = photoOutput?.accept(event);
                 if (selected) emit({ type: 'text_delta', text: selected });
                 if (round.model && (event.type === 'response.refusal.delta' || event.type === 'response.refusal.done'
@@ -91,21 +101,17 @@ export function responseStream(initial: StreamRound, options: StreamOptions): Re
                     round.clear?.();
                     emit({ type: 'text_delta', text: event.delta });
                   }
-                } else if (event.type === 'error' || event.type === 'response.failed') {
-                  result = event.response;
-                  if (round.attempt && isRecord(result)) { round.attempt.usage = result.usage; round.attempt.served = result.model; }
-                  const detail = isRecord(result) ? result : event;
-                  const providerCode = isRecord(detail.error) ? detail.error.code : detail.code;
-                  const status = typeof providerCode === 'number' ? providerCode
-                    : ['invalid_request_error', 'invalid_api_key', 'unsupported_parameter'].includes(String(providerCode)) ? 400 : 502;
-                  throw round.model ? providerFailure(round.model, status, detail) : unavailable();
+                } else if (failed) {
+                  result = snapshot;
+                  const native = isRecord(evidence.error) ? evidence.error.code : evidence.code;
+                  const status = typeof native === 'number' && native >= 400 && native <= 599 ? native
+                    : native === 'server_error' ? 500 : native === 'rate_limit_exceeded' ? 429 : 400;
+                  throw round.model ? providerFailure(round.model, status, evidence) : unavailable();
                 } else if (event.type === 'response.completed' || event.type === 'response.incomplete') {
                   result = event.response;
-                  if (round.attempt && isRecord(result)) { round.attempt.usage = result.usage; round.attempt.served = result.model; }
                   if (!isRecord(result) || result.object !== 'response' || !Array.isArray(result.output)) {
                     throw new ProviderFailure('upstream_invalid_response');
                   }
-                  if (round.model && result.model !== undefined && !servedModel(round.model, result.model)) throw configuration();
                   if (round.model && isMuse(round.model)) {
                     if (typeof result.model !== 'string') throw configuration();
                     result.requested_model = round.model;
@@ -113,10 +119,8 @@ export function responseStream(initial: StreamRound, options: StreamOptions): Re
                       throw new ProviderFailure('upstream_invalid_response');
                     }
                     result.output = result.output.filter((item) => isRecord(item) && (item.type === 'message' || item.type === 'function_call'));
-                    const metadata = result.openrouter_metadata ?? event.openrouter_metadata;
-                    const selected = selectedEndpoint(metadata);
-                    result.selected_model = selected.selected_model;
-                    if (selected.provider) result.provider = selected.provider;
+                    result.selected_model = endpoint?.selected_model;
+                    if (endpoint?.provider) result.provider = endpoint.provider;
                     result.relay_tools_enabled = options.allowTools;
                     delete result.openrouter_metadata;
                   }
@@ -139,12 +143,13 @@ export function responseStream(initial: StreamRound, options: StreamOptions): Re
               await reader.cancel().catch(() => {});
               reader.releaseLock();
             }
-            if (refusal && !(failure instanceof ProviderFailure && failure.code === 'service_shutdown')) throw new ProviderFailure('provider_refusal');
+            if (refusal && !(failure instanceof ProviderFailure && (failure.receipt || failure.code === 'service_shutdown'))) throw new ProviderFailure('provider_refusal');
             if (cancelled || !options.recover) throw failure instanceof ProviderFailure ? failure : unavailable();
             round = await options.recover(failure, visible);
           }
         } catch (err) {
           code = err instanceof ProviderFailure ? err.wireCode : 'service_shutdown';
+          if (err instanceof ProviderFailure) receipt = err.receipt;
         } finally {
           release();
           source.removeEventListener('abort', stop);
@@ -153,7 +158,7 @@ export function responseStream(initial: StreamRound, options: StreamOptions): Re
           } catch {
             code = 'service_shutdown';
           }
-          if (!cancelled && !completed) emit({ type: 'error', error: { code } });
+          if (!cancelled && !completed) emit({ type: 'error', error: { code, provider_receipt: receipt } });
           if (!downstreamCancelled) controller.close();
         }
       })();

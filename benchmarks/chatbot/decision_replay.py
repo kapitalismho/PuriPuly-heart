@@ -15,6 +15,7 @@ from . import pacing
 from .relay_context import (
     DECIDER,
     GOOGLE,
+    call_receipt,
     candidate_exclusion,
     digest,
     reported_cost,
@@ -25,25 +26,29 @@ ORIGINAL_DECISION_BUDGET_SECONDS = 1.0
 
 
 def _measurement(call: dict, target: str) -> dict:
-    response = call.get("response") or {}
+    response = call_receipt(call)
     status = call["status"]
     usage = response.get("usage")
     decision = None
-    if status == "completed":
-        if exclusion := candidate_exclusion(response, target):
-            status = exclusion
-        else:
-            decision = asdict(extract_decision(response))
-            if decision["reason"] == "classification_refused":
-                status = "refused"
-                decision = None
-            elif decision["source"] != "model":
-                status = "invalid"
-                decision = None
+    if exclusion := candidate_exclusion(call, target):
+        status = exclusion
+    elif status == "completed":
+        decision = asdict(extract_decision(response))
+        if decision["reason"] == "classification_refused":
+            status = "refused"
+            decision = None
+        elif decision["source"] != "model":
+            status = "invalid"
+            decision = None
     elif call.get("fallback_code") == "classify_timeout":
         status = "timeout"
     return {
         "status": status,
+        **(
+            {"provider_receipt": call["provider_receipt"], "transport_status": call["status"]}
+            if "provider_receipt" in call
+            else {}
+        ),
         "code": call.get("code"),
         "elapsed_seconds": call.get("elapsed_seconds"),
         "pacing_wait_seconds": call.get("pacing_wait_seconds"),
@@ -212,6 +217,8 @@ async def replay_decisions(
                             )
                         )
                         captured["code"] = getattr(error, "code", type(error).__name__)
+                        if (receipt := getattr(error, "provider_receipt", None)) is not None:
+                            captured["provider_receipt"] = receipt
                         if isinstance(error, asyncio.CancelledError):
                             raise
                     finally:

@@ -1107,6 +1107,10 @@ def apply_calibration(report: dict, samples: dict, comparison: dict) -> None:
                     if item["verdict"] == "fail" and item["name"] in set(ADVISORY) | advisory
                 )
         case["successes"] = sum(run["status"] == "passed" for run in case["runs"])
+        case["advisory_failures"] = dict(advisory_failures)
+        if len(case["runs"]) < case.get("logical_runs", 3):
+            case["status"] = "incomplete"
+            continue
         case["status"] = (
             "passed"
             if case["successes"] >= 2
@@ -1114,4 +1118,3 @@ def apply_calibration(report: dict, samples: dict, comparison: dict) -> None:
                 "blocked" if any(run["status"] == "blocked" for run in case["runs"]) else "failed"
             )
         )
-        case["advisory_failures"] = dict(advisory_failures)
