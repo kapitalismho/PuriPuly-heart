@@ -6,7 +6,8 @@
       "dataset": "The Edinburgh International Accents of English Corpus (EdAcc)", "revision": "v1.0", "split": "test", "license": "CC BY-SA 4.0",
       "credit": "Ramon Sanabria, Nikolay Bogoychev, Nina Markl, Andrea Carmantini, Ondrej Klejch and Peter Bell, University of Edinburgh", "url": "https://doi.org/10.7488/ds/7914",
       "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/819f726e-1a65-4b3c-88d2-efdf0a7021ce/content", "archive_bytes": 5916732170, "archive_md5": "146b4b8026b5d0ce9611667c708456b3",
-      "reference": "Publisher test/text joined to official segments, utt2spk and STM; no company CTM or GLM rewrites. Retain dialogue after the opening publisher-marked read passage(s), not participant checks, read-task instructions, or readings. On continuations without a reading, exclude only an opening complementary pair of self-identifications and its recording setup. Ordinary spoken numbers and mentions of identifiers remain eligible.",
+      "conversation_regions": {"path": "edacc-conversation-regions.json", "sha256": "f2f4dcbddd74504d706de3185a3ad162730ea42b44eb3889a5ba5e6621dbad54"},
+      "reference": "Unmodified publisher test/text joined to official segments, utt2spk and STM; no CTM/GLM rewrite. Reviewed conversational intervals across all test recording parts use inclusive whole-turn IDs in chronological order, not keyword or time-only exclusions. Exclude identifiable collection slates, reading/setup, and recording management even inside dialogue; retain topical questions, social openings/farewells, ordinary communication repair and ambiguous ordinary speech. Mixed-channel primary clips may not overlap any other source turn, including an excluded one.",
       "per_bin": 40, "caps": {"conversation": 8, "dyad": 8, "speaker": 5}, "anchors": {"name": "cartoon network|scotland|edinburgh", "number": "twenty twenty|nineteen ninety", "negation": "don't|didn't|wasn't|couldn't"}
     },
     "ja": {

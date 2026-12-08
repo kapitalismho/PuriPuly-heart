@@ -255,52 +255,48 @@ class Turn:
         }
 
 
-def edacc_preamble_ends(stm):
-    """Publisher read-task boundary, or a repeated paired identification on a continuation."""
-    ends = defaultdict(float)
-    for (recording, _, _, end), text in stm.items():
-        if text == "IGNORE_TIME_SEGMENT_IN_SCORING":
-            # In EdAcc v1 test these are the opening read passage(s). Recording/
-            # participant checks and read instructions precede or interrupt them.
-            ends[recording] = max(ends[recording], end)
-
-    # A continuation can repeat both speakers' IDs without another read passage.
-    # Require complementary self-identifications at the opening, not just a
-    # number, an ID mention in conversation, or a fixed number of seconds.
-    code = re.compile(r"\bc ((?:[a-z]+ ){1,4}?)(?:dash )?p (one|two)\b")
-    intro = re.compile(r"\b(?:my (?:id|participant (?:name|number))|mine is)\b")
-    ack = re.compile(r"(?:(?:ok(?:ay)?|yeah|right|hi|hello|uh|um)\s*)+")
-    groups = defaultdict(list)
-    for (recording, speaker, start, end), text in stm.items():
-        if recording not in ends:
-            groups[recording].append((start, end, speaker, text))
-    for recording, rows in groups.items():
-        first = None
-        for _, end, speaker, text in sorted(rows):
-            text = text.lower()
-            if ack.fullmatch(text):
-                if recording in ends:
-                    ends[recording] = end
-                continue
-            if recording in ends:
-                if re.search(r"\bpart of (?:the|this|our) recording\b", text):
-                    ends[recording] = end
-                    continue
-                break
-            match = code.search(text)
-            if not match or not intro.search(text):
-                break
-            number, side = match.groups()
-            if first is not None:
-                if first[0] == number and first[1] != side and first[2] != speaker:
-                    ends[recording] = end
-                else:
-                    break
-            first = number, side, speaker
-    return ends
+def edacc_phase_rows(td, recordings, inventory):
+    """Use reviewed whole-turn IDs, not a time crop or a lexical blacklist."""
+    segments = defaultdict(list)
+    for line in (td / "segments").read_text().splitlines():
+        uid, recording, start, end = line.split()
+        segments[recording].append((float(start), float(end), uid))
+    parts = {p["recording"]: p for p in inventory["parts"]}
+    if (
+        set(recordings) != parts.keys()
+        or parts.keys() != segments.keys()
+        or len(parts) != len(inventory["parts"])
+    ):
+        raise ValueError(
+            "EdAcc phase review must cover every publisher recording part exactly once"
+        )
+    for recording in recordings:
+        rows = sorted(segments[recording])
+        positions = {uid: i for i, (_, _, uid) in enumerate(rows)}
+        part = parts[recording]
+        retained = bytearray(len(rows))
+        previous = -1
+        for region in part["regions"]:
+            first, last = positions[region["first_id"]], positions[region["last_id"]]
+            if (
+                not previous < first <= last
+                or rows[first][0] != region["start_s"]
+                or max(rows[i][1] for i in range(first, last + 1)) != region["end_s"]
+            ):
+                raise ValueError(
+                    f"EdAcc phase boundary does not match source: {recording} {region}"
+                )
+            retained[first : last + 1] = b"\1" * (last + 1 - first)
+            previous = last
+        if len(rows) != part["source_turn_count"] or sum(retained) != part["region_turn_count"]:
+            raise ValueError(f"EdAcc phase turn counts do not match source: {recording}")
+        # Keep all rows for the shared isolation test: an excluded turn can
+        # overlap a retained one on the publisher's mixed channel.
+        for (start, end, uid), member in zip(rows, retained, strict=True):
+            yield uid, recording, start, end, member
 
 
-def english(root, cfg, offline, check_only=False):
+def english(root, cfg, offline, check_only=False, *, inputs):
     prefix = "edacc_v1.0/"
     metadata = ["conv.list", "segments", "text", "stm", "utt2spk"]
     td = root / prefix / "test"
@@ -318,6 +314,13 @@ def english(root, cfg, offline, check_only=False):
             unpack(archive, names, root)
 
     ensure(files)
+    binding = cfg["conversation_regions"]
+    raw = (inputs / binding["path"]).read_bytes()
+    if sha(raw) != binding["sha256"]:
+        raise ValueError("EdAcc conversation region inventory differs from its frozen SHA-256")
+    inventory = json.loads(raw)
+    if inventory["source_sha256"] != {n: sha((td / n).read_bytes()) for n in metadata}:
+        raise ValueError("EdAcc publisher annotations differ from the reviewed source")
     recordings = (td / "conv.list").read_text().splitlines()
     ensure([prefix + "data/" + r + ".wav" for r in recordings])
 
@@ -334,11 +337,8 @@ def english(root, cfg, offline, check_only=False):
             line.split(maxsplit=6) for line in (td / "stm").read_text(encoding="utf-8").splitlines()
         )
     }
-    preamble_ends = edacc_preamble_ends(stm)
     turns = []
-    for line in (td / "segments").read_text().splitlines():
-        uid, r, a, b = line.split()
-        a, b = float(a), float(b)
+    for uid, r, a, b, member in edacc_phase_rows(td, recordings, inventory):
         sp = speakers[uid]
         txt = stm[r, sp, a, b]
         conv = r.split("_P")[0]
@@ -347,7 +347,8 @@ def english(root, cfg, offline, check_only=False):
         audio = f"{prefix}data/{r}.wav"
         hz, frames = header(root / audio)
         good = (
-            preamble_ends[r] <= a < b <= frames / hz
+            member
+            and 0 <= a < b <= frames / hz
             and txt != "IGNORE_TIME_SEGMENT_IN_SCORING"
             and not re.search(r"[<>()\[\]]", txt + refs[uid])
         )
@@ -687,6 +688,7 @@ def replay_window(lang, groups, seed):
         len(selected) != {"en": 24, "ja": 12}[lang]
         or len({t.speaker for t in selected}) != 2
         or not all(t.start >= start and t.end <= start + 120 and t.ref for t in selected)
+        or (lang == "en" and any(not t.eligible for t in selected))
     ):
         raise ValueError(f"Publisher replay edge, speaker or reference changed: {lang}")
     return session, start, selected
@@ -748,7 +750,7 @@ def render(args, lang, cfg, seed):
     if not args.check_only:
         root.mkdir(parents=True, exist_ok=True)
     if lang == "en":
-        turns = english(root, cfg, args.offline, args.check_only)
+        turns = english(root, cfg, args.offline, args.check_only, inputs=args.inputs)
     elif lang == "ja":
         turns = japanese(root, cfg, args.offline)
     else:
@@ -1053,7 +1055,7 @@ def main():
     args = p.parse_args()
     args.offline = args.offline or args.check_only
     if args.report_dir is None:
-        reports = BENCHMARK / "results" / "issue603-r2" / "freeze-2"
+        reports = BENCHMARK / "results" / "issue603-r2" / "freeze-3"
         args.report_dir = reports / (
             "preparation-check-final" if args.check_only else "preparation"
         )

@@ -57,6 +57,47 @@ def test_korean_replay_retains_one_whole_source_channel_on_its_own_time():
     assert all(start <= t.start < t.end <= start + 120 for t in included)
 
 
+def edacc_regions(root, spans):
+    td = root / "edacc_v1.0/test"
+    counts = {}
+    for line in (td / "segments").read_text().splitlines():
+        uid, part, a, b = line.split()
+        counts.setdefault(part, []).append((float(a), float(b), uid))
+    parts = []
+    for r, ranges in spans.items():
+        rows = sorted(counts[r])
+        pos = {x[2]: i for i, x in enumerate(rows)}
+        regions = []
+        count = 0
+        for first, last in ranges:
+            members = rows[pos[first] : pos[last] + 1]
+            regions.append(
+                dict(
+                    first_id=first,
+                    last_id=last,
+                    start_s=members[0][0],
+                    end_s=max(x[1] for x in members),
+                )
+            )
+            count += len(members)
+        parts.append(
+            dict(recording=r, regions=regions, source_turn_count=len(rows), region_turn_count=count)
+        )
+    data = json.dumps(
+        {
+            "source_sha256": {
+                n: hashlib.sha256((td / n).read_bytes()).hexdigest()
+                for n in ("conv.list", "text", "segments", "utt2spk", "stm")
+            },
+            "parts": parts,
+        }
+    ).encode()
+    (root / "regions.json").write_bytes(data)
+    return {
+        "conversation_regions": {"path": "regions.json", "sha256": hashlib.sha256(data).hexdigest()}
+    }
+
+
 def test_edacc_overrunning_annotation_is_not_selected_or_silently_shortened(tmp_path):
     release = tmp_path / "edacc_v1.0"
     test = release / "test"
@@ -73,7 +114,8 @@ def test_edacc_overrunning_annotation_is_not_selected_or_silently_shortened(tmp_
         "stm": "C 1 C-A 0.00 0.75 <x> YES\nC 1 C-B 1.00 2.002 <x> FALLING OFF\n",
     }.items():
         (test / name).write_text(content)
-    turns = english(tmp_path, {}, offline=True)
+    cfg = edacc_regions(tmp_path, {"C": [("x", "y")]})
+    turns = english(tmp_path, cfg, offline=True, inputs=tmp_path)
     assert [t.uid for t in eligible(group_turns(turns), "other")] == ["x"]
     assert turns[1].end == 2.002
 
@@ -93,7 +135,9 @@ def test_application_roles_reserve_meaning_clip_without_duplicating_ordinary_rol
     assert [clip["id"] for clip in clips] == ["long", "medium", "short", "critical"]
 
 
-def test_read_task_preamble_and_repeated_slate_are_not_conversational_numbers(tmp_path):
+def test_edacc_review_keeps_social_islands_and_substantive_numbers_not_setup_or_boundary_crosstalk(
+    tmp_path,
+):
     stm = {
         ("part1", "A", 0, 3): "HI MY PARTICIPANT NUMBER IS C THREE P ONE",
         ("part1", "B", 4, 6): "HELLO AND MY NUMBER IS C THREE P TWO",
@@ -101,11 +145,14 @@ def test_read_task_preamble_and_repeated_slate_are_not_conversational_numbers(tm
         ("part1", "A", 10, 15): "IGNORE_TIME_SEGMENT_IN_SCORING",
         ("part1", "B", 16, 18): "SO C THREE P TWO WHEN DID YOU START SCHOOL",
         ("part1", "A", 19, 21): "IN TWENTY TWENTY",
-        ("part2", "A", 0, 1): "OKAY",
-        ("part2", "A", 2, 5): "MY PARTICIPANT NAME IS F C TWO FIVE P ONE",
-        ("part2", "B", 6, 9): "AND MINE IS F C TWO FIVE P TWO",
-        ("part2", "A", 10, 12): "THIS IS THE SECOND PART OF THE RECORDING",
-        ("part2", "B", 13, 15): "I TOOK FLIGHT TWENTY FIVE",
+        ("part2", "A", 0, 1): "HI HOW ARE YOU",
+        ("part2", "A", 2, 5): "WHICH MIC ARE YOU USING",
+        ("part2", "B", 4, 6): "I TOOK FLIGHT TWENTY FIVE",
+        ("part2", "A", 7, 9): "USE THIS TEMPLATE TO RECORD US",
+        ("part2", "B", 10, 12): "WHERE WOULD YOU GO ON HOLIDAY AND WHY",
+        ("part2", "A", 13, 15): "CAN YOU HEAR ME",
+        ("part2", "B", 16, 18): "WE HAVE THREE MINUTES LEFT TO RECORD",
+        ("part2", "A", 19, 21): "IT WAS NICE TALKING TO YOU",
         ("part3", "A", 0, 2): "MY FLIGHT NUMBER IS TWENTY FIVE",
         ("part3", "B", 3, 5): "MY ID WAS CHECKED AT THE GATE",
     }
@@ -126,14 +173,29 @@ def test_read_task_preamble_and_repeated_slate_are_not_conversational_numbers(tm
         files["stm"].append(f"{r} 1 {r}-{sp} {a} {b} <x> {text}")
     for name, lines in files.items():
         (test / name).write_text("\n".join(lines) + "\n")
-    turns = english(tmp_path, {}, offline=True)
+    cfg = edacc_regions(
+        tmp_path,
+        {
+            "part1": [("4", "5")],
+            "part2": [("6", "6"), ("8", "8"), ("10", "11"), ("13", "13")],
+            "part3": [("14", "15")],
+        },
+    )
+    turns = english(tmp_path, cfg, offline=True, inputs=tmp_path)
     assert [t.ref for t in eligible(group_turns(turns), "held-out")] == [
         "SO C THREE P TWO WHEN DID YOU START SCHOOL",
         "IN TWENTY TWENTY",
-        "I TOOK FLIGHT TWENTY FIVE",
+        "HI HOW ARE YOU",
+        "WHERE WOULD YOU GO ON HOLIDAY AND WHY",
+        "CAN YOU HEAR ME",
+        "IT WAS NICE TALKING TO YOU",
         "MY FLIGHT NUMBER IS TWENTY FIVE",
         "MY ID WAS CHECKED AT THE GATE",
     ]
+    # An ID match alone cannot transfer the review to changed publisher text.
+    (test / "text").write_text((test / "text").read_text().replace("TWENTY", "THIRTY"))
+    with pytest.raises(ValueError, match="reviewed source"):
+        english(tmp_path, cfg, offline=True, inputs=tmp_path)
 
 
 @pytest.mark.parametrize("exact", [True, False])
