@@ -16,6 +16,7 @@ from typing import Any, AsyncIterator, Callable, Sequence
 from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.diagnostics import emit_failure, sanitize_diagnostic_fields
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.speech_boundary import SpeechBoundaryReason
 from puripuly_heart.core.stt.backend import (
     LEGACY_STT_SESSION_PROJECTION,
@@ -102,7 +103,7 @@ def _sdk_failure(error: object, *, close: bool = False) -> BaseException:
 class DeepgramRealtimeSTTBackend(STTBackend):
     """Deepgram Realtime STT Backend using the official SDK."""
 
-    api_key: str
+    api_key: str | Callable[[], str] = field(repr=False)
     language: str  # Required: passed from wiring.py via get_deepgram_language()
     model: str = "nova-3"
     sample_rate_hz: int = 16000
@@ -111,6 +112,15 @@ class DeepgramRealtimeSTTBackend(STTBackend):
     stream_label: str | None = None
     drain_timeout_s: float = 1.5
 
+    async def resolve_api_key(self) -> str:
+        key = await run_owned_thread_call(self.api_key) if callable(self.api_key) else self.api_key
+        if not key:
+            raise ValueError("api_key must be non-empty")
+        return key
+
+    async def validate_configuration(self) -> None:
+        await self.resolve_api_key()
+
     async def open_session(
         self,
         *,
@@ -118,15 +128,13 @@ class DeepgramRealtimeSTTBackend(STTBackend):
     ) -> STTBackendSession:
         if self.sample_rate_hz not in (8000, 16000):
             raise ValueError("sample_rate_hz must be 8000 or 16000")
-        if not self.api_key:
-            raise ValueError("api_key must be non-empty")
         if self.connect_timeout_s <= 0:
             raise ValueError("connect_timeout_s must be > 0")
         if self.drain_timeout_s <= 0:
             raise ValueError("drain_timeout_s must be > 0")
 
         session = _DeepgramSDKSession(
-            api_key=self.api_key,
+            api_key=await self.resolve_api_key(),
             model=self.model,
             language=self.language,
             sample_rate_hz=self.sample_rate_hz,
@@ -172,7 +180,7 @@ class _AudioWrite:
 @dataclass(slots=True)
 class _DeepgramSDKSession(STTBackendSession):
 
-    api_key: str
+    api_key: str = field(repr=False)
     model: str
     language: str
     sample_rate_hz: int

@@ -20,6 +20,7 @@ from puripuly_heart.config.settings_vnext.schema import (
     new_anonymous_telemetry_identifier,
     with_translation_runtime_policy,
 )
+from puripuly_heart.config.vad_defaults import DEFAULT_LOW_LATENCY_VAD_HANGOVER_MS
 
 
 def is_vnext_shape_dict(data: Mapping[str, Any]) -> bool:
@@ -144,6 +145,10 @@ def _prepare_vnext_migration_dict(data: Mapping[str, Any]) -> dict[str, Any]:
             _migrate_canonical_local_qwen_provider(intent, "stt")
             _migrate_canonical_local_qwen_provider(intent, "peer_stt")
         _migrate_qwen_audio_provider(intent)
+        if _requires_version_migration(settings_version, 61):
+            stt = intent.get("stt")
+            if isinstance(stt, dict) and stt.get("low_latency_vad_hangover_ms") == 500:
+                stt["low_latency_vad_hangover_ms"] = DEFAULT_LOW_LATENCY_VAD_HANGOVER_MS
         if _requires_version_migration(settings_version, 56):
             stt = intent.get("stt")
             scribe = stt.get("elevenlabs_scribe") if isinstance(stt, dict) else None

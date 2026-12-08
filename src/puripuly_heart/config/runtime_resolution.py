@@ -48,6 +48,7 @@ from puripuly_heart.config.resolved import (
     is_valid_vad_onset_threshold,
     normalize_legacy_vad_onset_threshold,
 )
+from puripuly_heart.config.vad_defaults import DEFAULT_LOW_LATENCY_VAD_HANGOVER_MS
 from puripuly_heart.core.language import (
     SUPPORTED_LANGUAGES,
     gemini_transcribe_language_hint,
@@ -295,7 +296,7 @@ STT_DEFAULT_CHANNELS: Final = 1
 STT_DEFAULT_RING_BUFFER_MS: Final = 500
 STT_DEFAULT_DRAIN_TIMEOUT_S: Final = 2.0
 STT_DEFAULT_VAD_SPEECH_THRESHOLD: Final = 0.3
-STT_DEFAULT_VAD_HANGOVER_MS: Final = 500
+STT_DEFAULT_VAD_HANGOVER_MS: Final = DEFAULT_LOW_LATENCY_VAD_HANGOVER_MS
 STT_DEFAULT_VAD_PRE_ROLL_MS: Final = 500
 PEER_STT_DEFAULT_VAD_SPEECH_THRESHOLD: Final = 0.4
 PEER_STT_DEFAULT_VAD_HANGOVER_MS: Final = 500

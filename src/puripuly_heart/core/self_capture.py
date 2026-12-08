@@ -162,6 +162,8 @@ class SelfCaptureAdmissionPort(Protocol):
 class SelfCaptureProviderPort(Protocol):
     def is_ready(self, config: SelfCaptureSessionConfig) -> bool: ...
 
+    async def validate_configuration(self) -> None: ...
+
     async def replace(
         self,
         request: object,

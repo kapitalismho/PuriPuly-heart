@@ -284,7 +284,7 @@ def test_default_self_stt_runtime_intent_uses_low_latency_vad_defaults() -> None
 
     assert config.channel == resolved.RUNTIME_CHANNEL_SELF
     assert config.vad_speech_threshold == 0.3
-    assert config.vad_hangover_ms == 500
+    assert config.vad_hangover_ms == 400
     assert config.vad_pre_roll_ms == 500
 
 

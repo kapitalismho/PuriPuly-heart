@@ -706,10 +706,6 @@ class UiProviderRuntimeAdapter:
 
     async def persist_provider_secret_change(self, key: str, value: str) -> bool:
         succeeded = await self.provider_settings.change_secret(key, value)
-        if succeeded:
-            rebind = getattr(self.provider_application, "rebind_rolling_stt_secret", None)
-            if callable(rebind):
-                rebind(key, value)
         if succeeded and key in {"alibaba_api_key_beijing", "alibaba_api_key_singapore"}:
             await self.apply_providers(persist_settings=False)
         current = self.settings.canonical

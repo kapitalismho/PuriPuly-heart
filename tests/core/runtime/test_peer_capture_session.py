@@ -2309,6 +2309,9 @@ async def test_actual_capture_owners_isolate_cross_channel_setup_pressure(
         def is_ready(self, _config) -> bool:
             return self.ready
 
+        async def validate_configuration(self) -> None:
+            assert self.ready
+
         async def replace(self, *_args, **_kwargs):
             if blocked_channel == "self" and transition_kind == "initial":
                 setup_entered.set()

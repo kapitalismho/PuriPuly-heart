@@ -1256,6 +1256,17 @@ class SettingsApplicationOwner:
         committed_settings: AppSettingsVNext,
         reload_settings_view: bool = True,
     ) -> None:
+        device = committed_settings.intent.stt.gpu_device_id
+        if device != base_settings.intent.stt.gpu_device_id:
+            base_settings = replace(
+                base_settings,
+                intent=replace(
+                    base_settings.intent,
+                    stt=replace(base_settings.intent.stt, gpu_device_id=device),
+                ),
+            )
+            if base_settings == committed_settings:
+                return
         restored = await self.settings.commit_delta_async(committed_settings, base_settings)
         self.results.mark_settings_reverted()
         await self.apply_direct(
