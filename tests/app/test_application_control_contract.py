@@ -44,6 +44,7 @@ from puripuly_heart.config.settings_vnext.schema import (
     STTIntent,
 )
 from puripuly_heart.config.settings_vnext.serialization import to_dict
+from puripuly_heart.core.asr_worker import ASRWorkerDevice
 from puripuly_heart.core.audio.format import AudioFrameF32
 from puripuly_heart.core.audio.source import (
     MicrophoneTestRouteObservation,
@@ -2873,9 +2874,17 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
         await app.stop()
 
 
-@pytest.mark.parametrize("recovery", [None, "failed", "incomplete"])
+@pytest.mark.parametrize(
+    ("device_id", "recovery"),
+    [
+        pytest.param("auto", None, id="auto"),
+        pytest.param("vulkan-index-0", None, id="named"),
+        pytest.param("auto", "failed", id="failed"),
+        pytest.param("auto", "incomplete", id="incomplete"),
+    ],
+)
 async def test_gpu_only_apply_preserves_saved_preference_through_runtime_outcome(
-    tmp_path, monkeypatch, memory_osc_transports, recovery
+    tmp_path, monkeypatch, memory_osc_transports, device_id, recovery
 ):
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
     path = tmp_path / "settings.json"
@@ -2893,6 +2902,22 @@ async def test_gpu_only_apply_preserves_saved_preference_through_runtime_outcome
         await app.start()
         control = app.control()
         control.bind_instance("gpu-preference")
+        if device_id != "auto":
+            device = ASRWorkerDevice(
+                device_id=device_id,
+                registry_index=0,
+                name="Test GPU",
+                description="Test GPU",
+                device_type="discrete",
+                memory_total_bytes=8_000_000_000,
+                memory_free_bytes=4_000_000_000,
+            )
+            snapshot = control.pipeline.local_asr_runtime.snapshot
+            control.gpu().observe_runtime(
+                replace(snapshot, gpu=replace(snapshot.gpu, phase="idle", devices=(device,)))
+            )
+            choices = (await control.query("settings.choices", {}))["choices"]["stt.gpu_device_id"]
+            assert any(choice["value"] == device_id and choice["available"] for choice in choices)
         current = await control.query("settings.current", {})
         original_bytes = path.read_bytes()
         rejected = await control.submit(
@@ -2925,24 +2950,23 @@ async def test_gpu_only_apply_preserves_saved_preference_through_runtime_outcome
 
         submitted = await control.submit(
             "settings.apply",
-            {"changes": {"stt.gpu_device_id": "auto"}},
-            request_id="auto-gpu",
+            {"changes": {"stt.gpu_device_id": device_id}},
+            request_id="select-gpu",
             expected_revision=current["revision"],
         )
         receipt = await control.wait(submitted["operation_id"], timeout=5)
         expected = "applied" if recovery is None else "degraded"
         assert receipt["terminal"] and receipt["status"] == expected
         assert receipt["transaction"]["status"] == f"settings_commit_success_runtime_{expected}"
-        assert attempts == ([] if recovery is None else [("auto", ("self",))])
+        assert attempts == ([] if recovery is None else [(device_id, ("self",))])
         updated = await control.query("settings.current", {})
         assert updated["revision"] == receipt["revision"] == current["revision"] + 1
         expected_intent = deepcopy(current["settings"]["intent"])
-        expected_intent["stt"]["gpu_device_id"] = "auto"
+        expected_intent["stt"]["gpu_device_id"] = device_id
         assert updated["settings"]["intent"] == expected_intent
-        assert app._input_runtime.self_capture.settings_provider().config.gpu_device_id == "auto"
-        assert (
-            json.loads(path.read_text(encoding="utf-8"))["intent"]["stt"]["gpu_device_id"] == "auto"
-        )
+        assert app._input_runtime.self_capture.settings_provider().config.gpu_device_id == device_id
+        persisted = json.loads(path.read_text(encoding="utf-8"))["intent"]
+        assert persisted["stt"]["gpu_device_id"] == device_id
         channels = (await control.query("capture.channels", {}))["channels"]
         assert channels["self"]["desired_active"] is (recovery == "incomplete")
         assert not channels["self"]["effective_active"]
