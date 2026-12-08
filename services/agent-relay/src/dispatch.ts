@@ -1,6 +1,6 @@
 import { contracts } from './contracts';
 import { beforeAbort, Lifetime, requestLifetime } from './lifetime';
-import { checkIdentity, decider, deciderBase, endpoint, google, isMuse, Model, muse, museBase, Policy, ProviderEnv, ProviderFailure, providerFailure, ResponseModel, terra, unavailable } from './providers';
+import { checkReceipt, decider, deciderBase, endpoint, google, isMuse, Model, muse, museBase, Policy, ProviderEnv, ProviderFailure, providerFailure, ResponseModel, terra, unavailable } from './providers';
 import { ClassifyRequest, RespondRequest } from './requests';
 import { responseRequest } from './response-request';
 import { classifierQuestions, decisionUsage, normalizeDecision, refusedAnswers } from './scope';
@@ -42,7 +42,7 @@ async function post(env: ProviderEnv, model: Model, body: string, signal: AbortS
     if (isRecord(result)) {
       attempt.usage = model === google ? decisionUsage(model, result) : result.usage;
       attempt.served = result.model;
-      checkIdentity(model, result, attempt.usage, true);
+      checkReceipt(model, result, attempt.usage);
     }
     throw providerFailure(model, response.status, result, response.headers);
   }
@@ -50,6 +50,7 @@ async function post(env: ProviderEnv, model: Model, body: string, signal: AbortS
 }
 
 async function failure(a: Accounting, model: Model, err: unknown, cancelled: boolean) {
+  if (err instanceof ProviderFailure && err.receipt) throw err;
   if (cancelled) throw unavailable();
   const fault = err instanceof ProviderFailure ? err : providerFailure(model, 0);
   if (fault.code !== 'upstream_unavailable') throw fault;

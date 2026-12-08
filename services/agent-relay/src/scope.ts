@@ -1,6 +1,6 @@
 import type { Contract } from './contracts';
 import { classifierInstructions } from './instructions';
-import { checkIdentity, configuration, DecisionModel, google } from './providers';
+import { checkReceipt, configuration, DecisionModel, google } from './providers';
 import { isRecord } from './type-guards';
 
 type Questions = Record<string, { type: string; instructions: string; criteria: Record<string, string> }>;
@@ -32,7 +32,7 @@ export const refusedAnswers = [{ name: 'route', type: 'refusal' }];
 export function normalizeDecision(model: DecisionModel, questions: Questions, result: unknown) {
   if (!isRecord(result)) throw configuration();
   const usage = decisionUsage(model, result);
-  const selected = checkIdentity(model, result, usage, !isRecord(result.answers) || model !== google && result.model == null);
+  const selected = checkReceipt(model, result, usage);
   if (!isRecord(result.answers) || model !== google && typeof result.model !== 'string') throw configuration();
   const identity = { requested_model: model, model: result.model ?? model, model_source: result.model ? 'response' : 'request' };
   const source = result.answers;

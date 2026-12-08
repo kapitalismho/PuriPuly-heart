@@ -36,9 +36,13 @@ function error(status: number, code: string, message: string, provider_receipt?:
   });
 }
 
+function accountingFailure(receipt?: ProviderReceipt) {
+  return error(503, 'service_shutdown', 'Usage accounting is unavailable. Try again later.', receipt);
+}
+
 function providerError(err: unknown, responseRequest = false) {
   if (!(err instanceof ProviderFailure) || err.code === 'service_shutdown') {
-    return error(503, 'service_shutdown', 'Usage accounting is unavailable. Try again later.');
+    return accountingFailure();
   }
   if (err.code === 'provider_configuration_error') {
     return error(503, err.wireCode, 'The configured model service rejected its credentials, request or response contract.', err.receipt);
@@ -121,7 +125,7 @@ export default {
       await recorder.settle();
       return Response.json(result, { headers: { 'cache-control': 'no-store' } });
     } catch (err) {
-      try { await recorder.settle(); } catch (accountingError) { return providerError(accountingError); }
+      try { await recorder.settle(); } catch { return accountingFailure(err instanceof ProviderFailure ? err.receipt : undefined); }
       return providerError(err, !classification);
     }
   },

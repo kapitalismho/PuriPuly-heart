@@ -73,14 +73,13 @@ export function selectedEndpoint(metadata: unknown) {
   };
 }
 
-export function checkIdentity(model: Model, result: Record<string, unknown>, usage: unknown, failed: boolean,
-  metadata = result.openrouter_metadata) {
+export function checkReceipt(model: Model, result: Record<string, unknown>, usage: unknown, metadata = result.openrouter_metadata) {
   const selected = openRouter(model) ? selectedEndpoint(metadata) : undefined;
   const mismatch = result.model != null && !servedModel(model, result.model)
     || selected?.selected_model !== undefined && !servedModel(model, selected.selected_model);
   const tokens = isRecord(usage) ? usage : {};
   const cost = typeof tokens.cost === 'number' && Number.isFinite(tokens.cost) && tokens.cost >= 0 ? tokens.cost : undefined;
-  if (mismatch || failed && model.endsWith(':free') && cost !== undefined && cost > 0) {
+  if (mismatch || (model.endsWith(':free') && cost !== undefined && cost > 0)) {
     const known = (id: unknown) => ([google, terra, muse, decider] as const).some((candidate) => servedModel(candidate, id)) ? id as string : undefined;
     const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
     const input_tokens = count(tokens.input_tokens), output_tokens = count(tokens.output_tokens);

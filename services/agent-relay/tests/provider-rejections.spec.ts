@@ -4,11 +4,11 @@ import { decider, muse, museBase } from '../src/providers';
 import { terraDailyTokens } from '../src/usage';
 import { accountingDatabase, authHeaders, decisionResult, relayEvents, responseEvents, testEnv } from './fixtures';
 
-function request(decision: boolean, id = 1) {
+function request(decision: boolean, id = 1, allowTools = true) {
   const user = { role: 'user', content: 'Synthetic app question' };
   return new Request(`https://relay.test/v1/${decision ? 'classify' : 'respond'}`, { method: 'POST', headers: authHeaders(),
     body: JSON.stringify({ agent_protocol: 6, turn_id: id.toString(16).padStart(32, '0'), ...(decision ? { input: [user] }
-      : { route: 'work', effort: 'high', allow_tools: true, input: [{ type: 'configuration_update', reasoning: { effort: 'high' } }, user] }) }) });
+      : { route: 'work', effort: 'high', allow_tools: allowTools, input: [{ type: 'configuration_update', reasoning: { effort: 'high' } }, user] }) }) });
 }
 function sse(...events: object[]) {
   return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
@@ -114,4 +114,52 @@ it('uses installed-client terminal envelopes for a malformed classifier body and
     expect(await gated.json()).toMatchObject({ error: { code: 'service_shutdown' } });
     expect(fetch).not.toHaveBeenCalled();
   } finally { sqlite.close(); }
+});
+
+it.each(['malformed', 'settlement-failed', 'valid'] as const)('stops on charged Decider %s before classifying or substituting', async (kind) => {
+  const { sqlite, db } = accountingDatabase();
+  const usage = { input_tokens: 31, output_tokens: 7, cost: 0.002 };
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ model: decider, usage,
+    answers: kind === 'valid' ? decisionResult().answers : {}, output: 'CHARGED_DECIDER_OUTPUT_CANARY' }));
+  try {
+    if (kind === 'settlement-failed') {
+      sqlite.exec("CREATE TRIGGER stop_settlement BEFORE INSERT ON usage_daily BEGIN SELECT RAISE(ABORT, 'PRIVATE_SETTLEMENT_CANARY'); END;");
+    }
+    const response = await relay.fetch(request(true), { ...testEnv(), AGENT_DECISION_MODE: 'decider-only', AGENT_USAGE_DB: db });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: { code: 'service_shutdown',
+      message: expect.stringContaining(kind === 'settlement-failed' ? 'accounting' : 'model service'),
+      provider_receipt: { reason: 'free_cost_conflict', requested_model: decider, model: decider, usage } } });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(sqlite.prepare('SELECT attempts,cost_usd FROM provider_usage_daily').all()).toEqual(kind === 'settlement-failed'
+      ? [] : [{ attempts: 1, cost_usd: 0.002 }]);
+  } finally { sqlite.close(); }
+});
+
+it.each(['tool-disabled', 'early-usage'] as const)('stops on charged Muse %s before delivering text or accepting a tool', async (kind) => {
+  const { sqlite, db } = accountingDatabase();
+  const usage = { input_tokens: 13, output_tokens: 5, cost: 0.004 };
+  const events = kind === 'tool-disabled' ? [{ type: 'response.completed', response: {
+    ...completed, model: muse, usage, output: [{ type: 'function_call', name: 'read_app',
+      arguments: 'CHARGED_MUSE_ARGUMENTS_CANARY', call_id: 'CHARGED_MUSE_TOOL_CANARY' }],
+  } }] : [{ type: 'response.in_progress', response: { model: muse, usage } },
+    { type: 'response.output_text.delta', delta: 'CHARGED_MUSE_TEXT_CANARY' },
+    { type: 'response.failed', response: { model: muse, error: { code: 'server_error' } } }];
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sse(...events));
+  try {
+    const response = await relay.fetch(request(false, 1, false), { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'benchmark-only' });
+    expect(await relayEvents(response)).toEqual([{ type: 'error', error: { code: 'service_shutdown',
+      provider_receipt: { reason: 'free_cost_conflict', requested_model: muse, model: muse, usage } } }]);
+    expect(JSON.parse(fetch.mock.calls[0][1]?.body as string)).not.toHaveProperty('tools');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(sqlite.prepare('SELECT attempts,cost_usd FROM provider_usage_daily').all()).toEqual([{ attempts: 1, cost_usd: 0.004 }]);
+  } finally { sqlite.close(); }
+});
+
+it('accepts zero charged cost despite a positive upstream estimate on the free route', async () => {
+  const usage = { input_tokens: 24, output_tokens: 2, cost: 0, cost_details: { upstream_cost: 0.005 } };
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ model: decider, answers: decisionResult().answers, usage }));
+  const response = await relay.fetch(request(true), { ...testEnv(), AGENT_DECISION_MODE: 'decider-only' });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ answers: expect.arrayContaining([{ name: 'route', type: 'choice', choice: 'work' }]), usage });
 });

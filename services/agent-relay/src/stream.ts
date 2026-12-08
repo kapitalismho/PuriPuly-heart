@@ -1,5 +1,5 @@
 import { PhotoResponseOutput } from './photo-output';
-import { checkIdentity, configuration, isMuse, ProviderFailure, providerFailure, ProviderReceipt, ResponseModel, unavailable } from './providers';
+import { checkReceipt, configuration, isMuse, ProviderFailure, providerFailure, ProviderReceipt, ResponseModel, unavailable } from './providers';
 import type { Attempt } from './usage';
 import { isRecord } from './type-guards';
 
@@ -84,12 +84,13 @@ export function responseStream(initial: StreamRound, options: StreamOptions): Re
                 const snapshot = isRecord(event.response) ? event.response : undefined;
                 const failed = event.type === 'error' || event.type === 'response.failed';
                 const evidence = snapshot ?? event;
-                if (round.attempt && (snapshot || failed)) {
-                  if (evidence.usage !== undefined) round.attempt.usage = evidence.usage;
+                const usage = evidence.usage ?? event.usage;
+                if (round.attempt && (snapshot || failed || usage !== undefined)) {
+                  if (usage !== undefined) round.attempt.usage = usage;
                   if (evidence.model !== undefined) round.attempt.served = evidence.model;
                 }
-                const endpoint = round.model && (snapshot || failed || event.openrouter_metadata)
-                  ? checkIdentity(round.model, evidence, evidence.usage, failed, evidence.openrouter_metadata ?? event.openrouter_metadata) : undefined;
+                const endpoint = round.model && (snapshot || failed || usage !== undefined || event.openrouter_metadata)
+                  ? checkReceipt(round.model, evidence, usage, evidence.openrouter_metadata ?? event.openrouter_metadata) : undefined;
                 const selected = photoOutput?.accept(event);
                 if (selected) emit({ type: 'text_delta', text: selected });
                 if (round.model && (event.type === 'response.refusal.delta' || event.type === 'response.refusal.done'
