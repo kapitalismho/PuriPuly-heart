@@ -34,7 +34,7 @@ export function endpoint(env: ProviderEnv, model: Model) {
   const key = model === google ? env.GEMINI_DECISION_API_KEY : model === terra ? env.OPENAI_API_KEY : env.OPENROUTER_API_KEY;
   if (!key?.trim()) throw configuration();
   const auth: Record<string, string> = model === google ? { 'x-goog-api-key': key } : { authorization: `Bearer ${key}` };
-  if (isMuse(model)) auth['x-openrouter-metadata'] = 'enabled';
+  if (openRouter(model)) auth['x-openrouter-metadata'] = 'enabled';
   const url = model === google ? 'https://generativelanguage.googleapis.com/v1beta/decisions'
     : isDecider(model) ? 'https://openrouter.ai/api/alpha/decisions'
     : isMuse(model) ? 'https://openrouter.ai/api/v1/responses' : 'https://api.openai.com/v1/responses';
@@ -44,6 +44,7 @@ export function endpoint(env: ProviderEnv, model: Model) {
 export class ProviderFailure extends Error {
   constructor(readonly code: 'upstream_unavailable' | 'upstream_invalid_response' | 'provider_configuration_error' | 'provider_refusal' | 'service_shutdown',
     readonly scope?: string, readonly until?: number) { super(code); }
+  get wireCode() { return this.code === 'provider_configuration_error' ? 'service_shutdown' : this.code; }
 }
 export const configuration = () => new ProviderFailure('provider_configuration_error');
 export const unavailable = () => new ProviderFailure('upstream_unavailable');
@@ -59,6 +60,15 @@ export function servedModel(model: Model, value: unknown): value is string {
   return model === terra && /^gpt-5\.6-terra-\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
+export function selectedEndpoint(metadata: unknown) {
+  const endpoints = isRecord(metadata) && isRecord(metadata.endpoints) ? metadata.endpoints.available : undefined;
+  const selected = Array.isArray(endpoints) ? endpoints.find((item) => isRecord(item) && item.selected === true) : undefined;
+  return {
+    selected_model: isRecord(selected) && typeof selected.model === 'string' ? selected.model : undefined,
+    provider: isRecord(selected) && typeof selected.provider === 'string' ? selected.provider : undefined,
+  };
+}
+
 const pacificHour = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' });
 const dayMs = 86_400_000;
 function dailyReset(model: Model, now: number) {
@@ -72,34 +82,55 @@ function dailyReset(model: Model, now: number) {
 }
 
 export function providerFailure(model: Model, status: number, body?: unknown, headers?: Headers, now = Date.now()) {
-  const detail = isRecord(body) && isRecord(body.error) ? body.error : isRecord(body) ? body : {};
-  const code = String(detail.code ?? '').toLowerCase();
-  const info = `${code} ${String(detail.status ?? '')} ${String(detail.message ?? '')} ${JSON.stringify(detail.details ?? [])}`.toLowerCase();
-  if (['safety', 'prohibited_content', 'blocklist', 'image_safety', 'content_blocked', 'content_filter', 'moderation_blocked'].includes(code)
-    || (openRouter(model) && status === 403 && isRecord(detail.metadata) && Array.isArray(detail.metadata.reasons))) {
+  const envelope = isRecord(body) ? body : {};
+  const detail = isRecord(envelope.error) ? envelope.error : envelope;
+  const metadata = isRecord(detail.metadata) ? detail.metadata : {};
+  const native = String(detail.code ?? '').toLowerCase();
+  const type = openRouter(model) ? envelope.error_type ?? metadata.error_type : undefined;
+  if (typeof type === 'string') {
+    switch (type) {
+      case 'refusal': case 'content_policy_violation': return new ProviderFailure('provider_refusal');
+      case 'permission_denied': status = 403; break;
+      case 'payment_required': status = 402; break;
+      case 'not_found': status = 404; break;
+      case 'rate_limit_exceeded': status = 429; break;
+      case 'provider_overloaded': case 'provider_unavailable': case 'timeout': case 'server': case 'unmapped': status = 503; break;
+      default: return configuration();
+    }
+  } else if (['safety', 'prohibited_content', 'blocklist', 'image_safety', 'content_blocked', 'content_filter',
+    'moderation_blocked', 'misalignment_policy_violation', 'bio_policy'].includes(native)) {
     return new ProviderFailure('provider_refusal');
   }
   const retry = headers?.get('retry-after');
   const after = retry ? (/^\d+(?:\.\d+)?$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry)) : 0;
-  let until = Math.max(now + 5_000, Number.isFinite(after) ? after : 0);
-  let scope: string = model;
-  if (status === 404 && model.endsWith(':free') && (code === 'model_not_found'
-    || detail.message === `Model not found: ${model}`)) {
-    return new ProviderFailure('upstream_unavailable', `offering:${model}`, now + 60_000);
+  const retryAt = Number.isFinite(after) && after > now ? after : 0;
+  const outage = (scope: string, reset = now + 5_000) => new ProviderFailure('upstream_unavailable', scope, Math.max(reset, retryAt));
+  const message = typeof detail.message === 'string' ? detail.message : '';
+  if (openRouter(model)) {
+    const budget = status === 403 && ['openrouter_guardrail_budget', 'openrouter_workspace_budget', 'openrouter_key_limit']
+      .includes(String(metadata.limit_source));
+    if (status === 402 || budget) {
+      const reset = typeof metadata.resets_at === 'string' ? Date.parse(metadata.resets_at) : NaN;
+      return outage('openrouter-account', reset > now ? reset : now + 60_000);
+    }
+    if (status === 403 && Array.isArray(metadata.reasons)) return new ProviderFailure('provider_refusal');
+    if (status === 404 && model.endsWith(':free') && (native === 'model_not_found' || message === `Model not found: ${model}`)) {
+      return outage(`offering:${model}`, now + 60_000);
+    }
+    if (status === 429 && model.endsWith(':free') && !('provider_code' in metadata || 'provider_name' in metadata || 'raw' in metadata)) {
+      const reset = Number(headers?.get('x-ratelimit-reset'));
+      const limit = Number(headers?.get('x-ratelimit-limit'));
+      if (Number.isSafeInteger(reset) && reset > now && Number.isSafeInteger(limit) && limit > 0
+        && headers?.get('x-ratelimit-remaining') === '0') return outage('openrouter-free', reset);
+      if (/^(?:rate limit exceeded:\s*)?free-models-per-day\.?$/i.test(message)) return outage('openrouter-free', dailyReset(model, now));
+    }
+  } else {
+    const info = `${native} ${String(detail.status ?? '')} ${message} ${JSON.stringify(detail.details ?? [])}`.toLowerCase();
+    if (status === 429 && /per.day|daily|requestsperday|requests_per_day/.test(info)) return outage(model, dailyReset(model, now));
+    if (/billing[_ ](disabled|hard_limit_reached|not[_ ]enabled)|insufficient_quota|usage_limit_reached/.test(info)) {
+      return outage(model, now + 60_000);
+    }
   }
-  if (openRouter(model) && (status === 401 || status === 403 || status === 404)) return configuration();
-  if (openRouter(model) && (status === 402 || /insufficient_(credits|quota)|credit_limit|key_limit|budget_exceeded/.test(info))) {
-    scope = 'openrouter-account';
-    until = Math.max(until, now + 60_000);
-  } else if ((status === 429 || code === 'rate_limit_exceeded') && /per.day|daily|free.model.*day|requestsperday|requests_per_day/.test(info)) {
-    if (model.endsWith(':free') && /free/.test(info)) scope = 'openrouter-free';
-    until = Math.max(until === now + 5_000 ? 0 : until, dailyReset(model, now));
-  } else if ((model === google || model === terra) && /billing[_ ](disabled|hard_limit_reached|not[_ ]enabled)|insufficient_quota|usage_limit_reached/.test(info)) {
-    until = Math.max(until, now + 60_000);
-  } else if (status === 429 || code === 'rate_limit_exceeded') {
-    if (model.endsWith(':free') && /free[-_ ](pool|quota|allowance).*(exhausted|depleted)/.test(info)) scope = 'openrouter-free';
-  } else if (status === 408 || status >= 500 || status === 0) {
-    if (openRouter(model) && [502, 503, 504].includes(status) && !isRecord(detail.metadata)) scope = 'openrouter-account';
-  } else return configuration();
-  return new ProviderFailure('upstream_unavailable', scope, until);
+  if (status === 408 || status === 429 || (!type && native === 'rate_limit_exceeded') || status >= 500 || status === 0) return outage(model);
+  return configuration();
 }

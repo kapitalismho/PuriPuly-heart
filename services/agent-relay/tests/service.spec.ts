@@ -345,7 +345,7 @@ describe('bounded relay service', () => {
         seedTurns(sqlite, installationHash, '2026-10-30', 29);
         upstream.mockRejectedValueOnce(new Error('private synthetic content'));
         if (path === '/v1/classify') upstream.mockRejectedValueOnce(new Error('private synthetic content'));
-        expect((await relay.fetch(request(path, body), env)).status).toBe(502);
+        expect((await relay.fetch(request(path, body), env)).status).toBe(path === '/v1/classify' ? 502 : 429);
         vi.advanceTimersByTime(5000);
         expect((await settled(request(), env)).status).toBe(200);
         upstream.mockResolvedValueOnce(responseEvents({ ...result(), usage: { ...result().usage, input_tokens: 1 } }));
@@ -398,7 +398,7 @@ describe('bounded relay service', () => {
   it('rejects unapproved model families rather than dispatching a different version', async () => {
     const upstream = vi.spyOn(globalThis, 'fetch');
     expect(await (await relay.fetch(request(), { ...testEnv(), OPENROUTER_MUSE_MODEL: 'meta/another-model:free' })).json())
-      .toMatchObject({ error: { code: 'provider_configuration_error' } });
+      .toMatchObject({ error: { code: 'service_shutdown' } });
     expect(upstream).not.toHaveBeenCalled();
   });
 });

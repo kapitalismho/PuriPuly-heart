@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 from collections import Counter
-from contextlib import aclosing
+from contextlib import aclosing, nullcontext
 from copy import deepcopy
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
@@ -30,7 +30,16 @@ from puripuly_heart.ui.i18n import t_for_locale
 from .app import BROWSER_TARGETS, KEY_FIELDS, START_TARGETS, BrowserStepResult, ScenarioApp
 from .judging import ADVISORY, CRITERIA, JUDGE_REVISION, code_judgment, judge, run_status
 from .models import JUDGE_EFFORT, JUDGE_MODEL
-from .relay_context import MUSE, digest, reported_cost, upstream_context_id, validate_relay_context
+from .pacing import MeasurementStopped, MuseCampaignPacing
+from .relay_context import (
+    GOOGLE,
+    MUSE,
+    candidate_exclusion,
+    digest,
+    reported_cost,
+    upstream_context_id,
+    validate_relay_context,
+)
 from .scenarios import SPLIT_DECISION, Scenario
 
 USER_INSTRUCTIONS = """Be an ordinary user, not a cooperative tester. Start with the short request in your persona and preserve its goal, whether repair, recommendation or advice. For a problem, usually say only what is broken with at most one visible clue, not a diagnosis, account inventory or solution. Use your language and short casual messages; you may be impatient or puzzled. Do not thank Puri every turn or narrate a testing method. Occasional emoji is fine; never use an em dash.
@@ -101,8 +110,15 @@ class StaticToken:
 
 
 class RecordingTransport:
-    def __init__(self, transport: AgentRelayTransport, app: ScenarioApp) -> None:
+    def __init__(
+        self,
+        transport: AgentRelayTransport,
+        app: ScenarioApp,
+        pacing: MuseCampaignPacing | None = None,
+    ) -> None:
         self.transport, self.app = transport, app
+        self.pacing = pacing
+        self.google_wait = 0.0
         self.calls: list[dict] = []
         self.turn = 0
         self.origin = "opening"
@@ -115,7 +131,12 @@ class RecordingTransport:
     async def prepare(self) -> None:
         await self.transport.prepare()
 
-    async def _call(self, method: str, arguments: dict) -> dict:
+    def _check_receipt(self, record: dict, target: str) -> None:
+        if self.pacing and (reason := candidate_exclusion(record["response"], target)):
+            record["measurement_exclusion"] = reason
+            self.pacing.stop(reason)
+
+    async def classify(self, **arguments) -> dict:
         started = monotonic()
         if self.started_monotonic is None:
             self.started_monotonic = started
@@ -123,21 +144,30 @@ class RecordingTransport:
             "id": len(self.calls) + 1,
             "turn": self.turn,
             "origin": self.origin,
-            "method": method,
+            "method": "classify",
             "request": deepcopy(arguments),
-            "upstream_context_id": upstream_context_id(method, arguments),
+            "upstream_context_id": "classify",
             "state_before": self.app.state(),
             "started_seconds": started - self.started_monotonic,
         }
         self.calls.append(record)
-        if method == "classify":
-            self.classification_call_id = record["id"]
-            record["input_sha256"] = digest(arguments["input"])
+        self.classification_call_id = record["id"]
+        record["input_sha256"] = digest(arguments["input"])
+        reserve = None
         try:
-            result = await getattr(self.transport, method)(**arguments)
+            if self.pacing:
+                record["pacing_wait_seconds"] = self.google_wait
+                reserve = self.pacing.start_google(arguments["input"])
+                record["reserved_input_tokens"] = reserve
+            result = await self.transport.classify(**arguments)
             record["response"] = deepcopy(result)
             record["status"] = "completed"
+            self._check_receipt(record, GOOGLE)
             return result
+        except MeasurementStopped as error:
+            record.setdefault("status", "not_dispatched")
+            record["measurement_exclusion"] = error.code
+            raise
         except BaseException as error:
             self.last_error = getattr(error, "code", type(error).__name__)
             record.update(
@@ -148,51 +178,56 @@ class RecordingTransport:
             raise
         finally:
             record["elapsed_seconds"] = monotonic() - started
-
-    async def classify(self, **arguments) -> dict:
-        return await self._call("classify", arguments)
+            if self.pacing and reserve is not None:
+                self.pacing.finish_google(reserve, record.get("response"))
 
     async def respond(self, **arguments):
-        started = monotonic()
-        if self.started_monotonic is None:
-            self.started_monotonic = started
-        record = {
-            "id": len(self.calls) + 1,
-            "turn": self.turn,
-            "origin": self.origin,
-            "method": "respond",
-            "request": deepcopy(arguments),
-            "upstream_context_id": upstream_context_id("respond", arguments),
-            "state_before": self.app.state(),
-            "events": [],
-            "started_seconds": started - self.started_monotonic,
-        }
-        self.calls.append(record)
-        self.app.observe_model_input(record["id"], arguments.get("input", []))
-        try:
-            async with aclosing(self.transport.respond(**arguments)) as stream:
-                async for event in stream:
-                    record["events"].append(deepcopy(event))
-                    if event["type"] == "completed":
-                        record["response"] = deepcopy(event["response"])
-                        record["status"] = "completed"
-                    yield event
-        except BaseException as error:
-            if isinstance(error, GeneratorExit) and record.get("status") == "completed":
+        async with self.pacing.muse() if self.pacing else nullcontext(0.0) as waited:
+            started = monotonic()
+            if self.started_monotonic is None:
+                self.started_monotonic = started
+            record = {
+                "id": len(self.calls) + 1,
+                "turn": self.turn,
+                "origin": self.origin,
+                "method": "respond",
+                "request": deepcopy(arguments),
+                "upstream_context_id": upstream_context_id("respond", arguments),
+                "state_before": self.app.state(),
+                "events": [],
+                "started_seconds": started - self.started_monotonic,
+            }
+            if self.pacing:
+                record["pacing_wait_seconds"] = waited
+            self.calls.append(record)
+            self.app.observe_model_input(record["id"], arguments.get("input", []))
+            try:
+                async with aclosing(self.transport.respond(**arguments)) as stream:
+                    async for event in stream:
+                        record["events"].append(deepcopy(event))
+                        if event["type"] == "completed":
+                            record["response"] = deepcopy(event["response"])
+                            record["status"] = "completed"
+                            self._check_receipt(record, MUSE)
+                        yield event
+            except MeasurementStopped:
                 raise
-            self.last_error = getattr(error, "code", type(error).__name__)
-            record.update(
-                status=(
-                    "cancelled"
-                    if isinstance(error, (asyncio.CancelledError, GeneratorExit))
-                    else "failed"
-                ),
-                code=self.last_error,
-                **_failure(error),
-            )
-            raise
-        finally:
-            record["elapsed_seconds"] = monotonic() - started
+            except BaseException as error:
+                if isinstance(error, GeneratorExit) and record.get("status") == "completed":
+                    raise
+                self.last_error = getattr(error, "code", type(error).__name__)
+                record.update(
+                    status=(
+                        "cancelled"
+                        if isinstance(error, (asyncio.CancelledError, GeneratorExit))
+                        else "failed"
+                    ),
+                    code=self.last_error,
+                    **_failure(error),
+                )
+                raise
+            finally:
+                record["elapsed_seconds"] = monotonic() - started
 
     async def upload_support(self, *, bundle: bytes, **arguments) -> dict:
         upload = {
@@ -401,6 +436,7 @@ async def run_attempt(
     controlled: bool = False,
     context_mode: AgentContextMode = "selected",
     relay_contexts: dict | None = None,
+    pacing: MuseCampaignPacing | None = None,
 ) -> dict:
     if relay_contexts is None and not controlled:
         raise ValueError("Live attempts require trusted context exported from the measured relay")
@@ -411,8 +447,10 @@ async def run_attempt(
                 relay_contexts.get("relay_build") if isinstance(relay_contexts, dict) else None
             ),
         )
+    if not controlled and relay_contexts["contexts"]["work"]["model"] == MUSE and pacing is None:
+        raise ValueError("Live Muse attempts require shared campaign pacing")
     app = ScenarioApp(scenario)
-    transport = RecordingTransport(transport_factory(app), app)
+    transport = RecordingTransport(transport_factory(app), app, pacing)
     owner = AgentChatOwner(
         app,
         transport,
@@ -480,6 +518,8 @@ async def run_attempt(
     try:
         await owner.start()
         for action_number in range(1, 49):
+            if pacing and pacing.stop_reason:
+                break
             transport.turn = action_number
             transport.origin = "user_action"
             await asyncio.sleep(0)
@@ -553,6 +593,11 @@ async def run_attempt(
                     result["end_reason"] = "six_message_limit"
                     break
                 messages += 1
+                if pacing:
+                    transport.google_wait = await pacing.before_speak(
+                        action["text"], owner.snapshot.messages
+                    )
+                    actions[-1]["pacing_wait_seconds"] = transport.google_wait
                 turn_result = await owner.send(action["text"])
                 actions[-1]["result"] = asdict(replace(turn_result, diagnostics=None))
                 if turn_result.diagnostics is not None:
@@ -695,7 +740,7 @@ async def run_attempt(
                 if transport.started_monotonic is not None
                 else None
             ),
-            "basis": "First response: first nonempty assistant presentation or message in the app snapshot after first D/M dispatch, excluding greetings; not physical GUI latency. Dialogue: first D/M dispatch through dialogue end, before judging; includes intervening simulated-user and control time. Use completion latency only when the task outcome is accepted. Helpfulness is judged separately.",
+            "basis": "First response: first nonempty assistant presentation or message in the app snapshot after first D/M dispatch, excluding greetings and any initial pre-dispatch wait; not physical GUI latency. First response and dialogue include any later pacing. Dialogue includes simulated-user and control time through dialogue end, before judging. Per-call elapsed_seconds excludes benchmark pacing.",
         }
         archive = list(owner.report_archive)
         code = code_judgment(
@@ -715,21 +760,8 @@ async def run_attempt(
             relay_calls=transport.calls,
             code=code,
         )
-        if not controlled and relay_contexts["contexts"]["work"]["model"] == MUSE:
-            for call in transport.calls:
-                if (
-                    call["method"] not in {"classify", "respond"}
-                    or call.get("status") != "completed"
-                ):
-                    continue
-                expected = relay_contexts["contexts"][call["upstream_context_id"]]["model"]
-                response = call["response"]
-                if (
-                    not response.get("model")
-                    or response.get("requested_model", response["model"]) != expected
-                ):
-                    result.update(status="blocked", error="candidate_model_mismatch")
-                    break
+        if pacing and pacing.stop_reason:
+            result.update(status="blocked", error=pacing.stop_reason)
         if "error" not in result:
             judgment = await judge(
                 models,

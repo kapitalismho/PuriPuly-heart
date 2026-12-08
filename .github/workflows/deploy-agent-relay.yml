@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       apply_migrations:
-        description: Apply ordinary migrations to an already initialized relay database before deploying code
+        description: Apply pending migrations to initialized Relay D1 (chat route cutover requires stopped, drained chat)
         required: false
         default: false
         type: boolean
@@ -93,13 +93,20 @@ jobs:
         run: |
           pnpm exec wrangler d1 execute AGENT_USAGE_DB --remote --config "$DEPLOY_DIR/wrangler.json" \
             --command "$RELAY_SCHEMA_QUERY" --json > "$DEPLOY_DIR/schema.json"
-          node operations/prepare-deployment.mjs initialized "$DEPLOY_DIR/schema.json"
+          node operations/prepare-deployment.mjs initialized "$DEPLOY_DIR/schema.json" >> "$GITHUB_ENV"
 
       - name: Apply explicitly selected relay migrations
         if: inputs.apply_migrations
         timeout-minutes: 5
         working-directory: services/agent-relay
-        run: pnpm exec wrangler d1 migrations apply AGENT_USAGE_DB --remote --config "$DEPLOY_DIR/wrangler.json"
+        run: |
+          if [[ "${RELAY_CHAT_CUTOVER:?}" != false ]]; then
+            pnpm exec wrangler d1 execute AGENT_USAGE_DB --remote --config "$DEPLOY_DIR/wrangler.json" \
+              --command "SELECT NOT EXISTS (SELECT 1 FROM request_slots WHERE slot < 2 AND expires_at > unixepoch() * 1000) AS drained" \
+              --json > "$DEPLOY_DIR/chat-drain.json"
+            node operations/prepare-deployment.mjs cutover "$DEPLOY_DIR/chat-drain.json"
+          fi
+          pnpm exec wrangler d1 migrations apply AGENT_USAGE_DB --remote --config "$DEPLOY_DIR/wrangler.json"
 
       - name: Require deploy-ready relay schema
         timeout-minutes: 3

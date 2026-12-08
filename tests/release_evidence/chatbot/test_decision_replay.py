@@ -8,12 +8,31 @@ import httpx
 import pytest
 
 from benchmarks.chatbot import __main__ as cli
+from benchmarks.chatbot import pacing, runner
 from benchmarks.chatbot.decision_replay import replay_decisions
 from benchmarks.chatbot.judging import model_judge_payload
 from benchmarks.chatbot.relay_context import DECIDER, GOOGLE, MUSE, digest, validate_relay_context
 from benchmarks.chatbot.runner import StaticToken
+from benchmarks.chatbot.scenarios import select_scenarios
 from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTransport
 from puripuly_heart.app.services.agent_chat.modules import MODULES
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    class Clock:
+        now = 0.0
+
+        def monotonic(self):
+            return self.now
+
+        async def sleep(self, seconds):
+            self.now += seconds
+
+    value = Clock()
+    monkeypatch.setattr(pacing, "monotonic", value.monotonic)
+    monkeypatch.setattr(pacing, "sleep", value.sleep)
+    return value
 
 
 @pytest.fixture
@@ -196,7 +215,9 @@ def report(manifest):
     }
 
 
-async def test_replay_uses_identical_inputs_and_measured_google_not_app_fallback(report, tmp_path):
+async def test_replay_uses_identical_inputs_and_measured_google_not_app_fallback(
+    report, tmp_path, clock
+):
     calls = report["cases"][0]["runs"][0]["attempts"][0]["D_invocations"]
     calls[0]["elapsed_seconds"] = 3.452
     actual = []
@@ -234,7 +255,6 @@ async def test_replay_uses_identical_inputs_and_measured_google_not_app_fallback
         cases=None,
         output=output,
         transport_factory=lambda: transport,
-        min_interval=0,
     )
     assert actual == [call["request"] for call in calls]
     header, pair, timeout, refusal, final = map(
@@ -243,6 +263,8 @@ async def test_replay_uses_identical_inputs_and_measured_google_not_app_fallback
     assert header["planned_calls"] == 3 and final["summary"] == summary
     assert pair["decider"]["returned_model"] == dated and pair["decider"]["provider"] is None
     assert pair["google"]["returned_model"] is None and pair["google"]["requested_model"] == GOOGLE
+    assert pair["decider"]["pacing_wait_seconds"] == pytest.approx(60.1)
+    assert timeout["decider"]["pacing_wait_seconds"] == pytest.approx(3.1)
     assert pair["input_sha256"] == calls[0]["input_sha256"]
     assert set(pair["differences"]) == {"effort", "context_modules", "context_relation"}
     assert timeout["google"]["status"] == "timeout" and timeout["google"]["decision"] is None
@@ -274,7 +296,7 @@ async def test_replay_rejects_tampered_input_before_opening_transport(report, tm
     assert not output.exists()
 
 
-async def test_replay_applies_frozen_timeout_instead_of_its_own_default(report, tmp_path):
+async def test_replay_applies_frozen_timeout_instead_of_its_own_default(report, tmp_path, clock):
     class Slow:
         async def prepare(self):
             pass
@@ -293,13 +315,14 @@ async def test_replay_applies_frozen_timeout_instead_of_its_own_default(report, 
             cases=None,
             output=tmp_path / "slow.jsonl",
             transport_factory=Slow,
-            min_interval=0,
         )
     assert summary["decider"]["statuses"] == {"timeout": 3}
     assert summary["decider"]["timing_budgets"]["configured"]["fraction_of_all_calls"] == 0
 
 
-async def test_replay_flushes_external_cancellation_without_synthesizing_a_reply(report, tmp_path):
+async def test_replay_flushes_external_cancellation_without_synthesizing_a_reply(
+    report, tmp_path, clock
+):
     class Cancelled:
         async def prepare(self):
             pass
@@ -341,4 +364,275 @@ async def test_muse_refuses_api_billing_before_model_access(manifest, tmp_path, 
         ]
     )
     with pytest.raises(ValueError, match="subscription-only"):
+        await cli.execute(args)
+
+
+async def test_rolling_google_tokens_constrain_dispatch_and_missing_usage_holds_only_google(
+    manifest, clock
+):
+    classifier = deepcopy(manifest["contexts"]["classify"])
+    classifier["questions"]["route"]["instructions"] = "s" * 27000
+    gate = pacing.MuseCampaignPacing(classifier)
+
+    async def dispatch(text, tokens):
+        wait = await gate.before_speak(text, [])
+        state = pacing.classification_input(
+            text, recent_messages=[], active_task=None, last_puri_action=None
+        )
+        reserve = gate.start_google(state)
+        gate.finish_google(reserve, {"usage": {"input_tokens": tokens}})
+        return wait, reserve
+
+    first_wait, first_bound = await dispatch("short", 5780)
+    assert first_wait == pytest.approx(60.1) and first_bound > 27000
+    long_text = "한" * 2500
+    for _ in range(3):
+        wait, tightened = await dispatch(long_text, 9000)
+        assert wait == pytest.approx(10.1) and 9000 < tightened < first_bound
+    wait, _ = await dispatch(long_text, None)
+    assert wait > 10.1
+    async with gate.muse() as muse_wait:
+        assert muse_wait == 0
+    wait, _ = await dispatch("next", 5780)
+    assert wait == pytest.approx(60.1)
+
+
+async def test_pacing_preserves_over_reservation_receipt_and_stops(manifest, clock):
+    gate = pacing.MuseCampaignPacing(manifest["contexts"]["classify"])
+    app = runner.ScenarioApp(select_scenarios(["recognition-capture-off"])[0])
+
+    class Oversize:
+        async def classify(self, **kwargs):
+            return {"model": GOOGLE, "usage": {"input_tokens": 50001}}
+
+    recording = runner.RecordingTransport(Oversize(), app, gate)
+    await gate.before_speak("hi", [])
+    with pytest.raises(pacing.MeasurementStopped, match="classifier_usage_exceeded_reservation"):
+        await recording.classify(input=[{"role": "user", "content": "hi"}], turn_id="0" * 32)
+    assert recording.calls[0]["response"]["usage"]["input_tokens"] == 50001
+    with pytest.raises(pacing.MeasurementStopped, match="classifier_usage_exceeded_reservation"):
+        await gate.before_speak("follow up", [])
+
+
+@pytest.mark.parametrize(
+    ("charge", "selected", "expected", "fail_first_google"),
+    [
+        (0.01, "meta/muse-ember-1.1-20261208:free", "free_cost_conflict", False),
+        (0, "meta/muse-ember-1.2:free", "unexpected_model", False),
+        (None, None, None, False),
+        (None, None, None, True),
+    ],
+)
+async def test_muse_continuation_evidence_and_qualification(
+    manifest, clock, monkeypatch, tmp_path, charge, selected, expected, fail_first_google
+):
+    case = select_scenarios(["recognition-capture-off"])[0]
+    monkeypatch.setattr(runner, "monotonic", clock.monotonic)
+    google_starts = []
+
+    class Tagged:
+        def __init__(self, app):
+            self.base = runner.controlled_transport(app)
+            self.responses = 0
+
+        def __getattr__(self, key):
+            return getattr(self.base, key)
+
+        async def classify(self, **kwargs):
+            google_starts.append(clock.now)
+            if fail_first_google and len(google_starts) == 1:
+                clock.now += 0.75
+                with monkeypatch.context() as patch:
+                    patch.setattr(
+                        self.base._client,
+                        "_transport",
+                        httpx.MockTransport(
+                            lambda _: httpx.Response(
+                                502, json={"error": {"code": "upstream_unavailable"}}
+                            )
+                        ),
+                    )
+                    return await self.base.classify(**kwargs)
+            result = await self.base.classify(**kwargs)
+            return {
+                **result,
+                "requested_model": GOOGLE,
+                "model": GOOGLE,
+                "usage": {"input_tokens": 500},
+            }
+
+        async def respond(self, **kwargs):
+            self.responses += 1
+            clock.now += 0.25
+            async for event in self.base.respond(**kwargs):
+                if event["type"] == "completed":
+                    event["response"].update(
+                        requested_model=MUSE, model=MUSE, relay_tools_enabled=kwargs["allow_tools"]
+                    )
+                    if self.responses == 2:
+                        event["response"]["usage"] = {} if charge is None else {"cost": charge}
+                        if selected is not None:
+                            event["response"]["selected_model"] = selected
+                yield event
+
+    class OfflineModels(runner.ControlledModels):
+        attempts = []
+
+        async def prepare(self):
+            pass
+
+        async def close(self):
+            pass
+
+    async def attempt(scenario, models, factory, **kwargs):
+        return await runner.run_attempt(scenario, models, Tagged, **kwargs)
+
+    monkeypatch.setattr(cli, "make_models", lambda *args, **kwargs: OfflineModels())
+    monkeypatch.setattr(cli, "run_attempt", attempt)
+    context, output = tmp_path / "context.json", tmp_path / "campaign.json"
+    cli.write_json(context, manifest)
+    args = cli.parser().parse_args(
+        [
+            "run",
+            "--case",
+            case.id,
+            "--source-revision",
+            "a" * 40,
+            "--relay-context",
+            str(context),
+            "--relay-build",
+            manifest["relay_build"],
+            "--relay",
+            "http://localhost:1/v1/respond",
+            "--broker",
+            "http://localhost:1",
+            "--isolated-staging",
+            "--subscription-only",
+            "--output",
+            str(output),
+        ]
+    )
+    assert await cli.execute(args) == 2
+    report = json.loads(output.read_text(encoding="utf-8"))
+    result = report["cases"][0]["runs"][0]["attempts"][0]
+    calls = result["M_invocations"]
+    assert calls[1]["pacing_wait_seconds"] == pytest.approx(3.1)
+    assert calls[1]["elapsed_seconds"] == pytest.approx(0.25)
+    assert result["D_invocations"][0]["pacing_wait_seconds"] == pytest.approx(60.1)
+    if expected:
+        assert result["status"] == "blocked" and result["error"] == expected
+        assert calls[1]["measurement_exclusion"] == report["stopped_reason"] == expected
+        assert (
+            report["summary"]["saved_runs"] == 1
+            and report["summary"]["case_statuses"]["incomplete"] == 1
+        )
+        assert calls[1]["response"]["selected_model"] == selected
+        assert "judgment" not in result and len(calls) == 2
+        assert result["cost"]["known_puri_usd"] == charge
+    else:
+        assert report["summary"]["saved_runs"] == 3 and not report["live_pass"]
+        assert result["judgment"]["status"] == "valid" and result["cost"]["unknown_puri_calls"] > 0
+    if fail_first_google:
+        failed = result["D_invocations"][0]
+        assert failed["status"] == "failed" and failed["http_status"] == 502
+        assert failed["elapsed_seconds"] == pytest.approx(0.75) and "response" not in failed
+        assert result["effective_decisions"][0]["source"] == "fallback"
+        assert calls[0]["response"]["requested_model"] == MUSE
+        assert google_starts[1] - google_starts[0] >= 0.75 + pacing.WINDOW_SECONDS
+
+
+@pytest.mark.parametrize(
+    ("model", "selected", "cost", "exclusion"),
+    [
+        ("perplexity/pplx-decider-v1.3-20261112", None, 0.03, "free_cost_conflict"),
+        (DECIDER, "perplexity/other", 0, "unexpected_model"),
+        ("different/model", None, None, "unexpected_model"),
+        ("perplexity/pplx-decider-v1.3-20261112", None, None, None),
+    ],
+)
+async def test_replay_retains_conflicts_without_counting_exact_free_pairs(
+    report, clock, tmp_path, model, selected, cost, exclusion
+):
+    answers = report["cases"][0]["runs"][0]["attempts"][0]["D_invocations"][0]["response"][
+        "answers"
+    ]
+
+    class Receipt:
+        async def prepare(self):
+            pass
+
+        async def close(self):
+            pass
+
+        async def classify(self, **_):
+            return {
+                "requested_model": DECIDER,
+                "model": model,
+                "selected_model": selected,
+                "usage": {} if cost is None else {"cost": cost},
+                "answers": answers,
+            }
+
+    path = tmp_path / "pairs.jsonl"
+    summary = await replay_decisions(
+        report, build=report["relay_build"], cases=None, output=path, transport_factory=Receipt
+    )
+    pair = json.loads(path.read_text(encoding="utf-8").splitlines()[1])
+    assert pair["decider"]["cost_usd"] == cost and pair["decider"]["selected_model"] == selected
+    if exclusion:
+        assert summary["stopped_reason"] == pair["decider"]["status"] == exclusion
+        assert summary["attempted_pairs"] == 1 and summary["paired_decisions"] == 0
+        assert summary["decider"]["known_cost_usd"] == (cost or 0)
+        assert pair["decider"]["answers"] == answers and pair["differences"] is None
+    else:
+        assert summary["attempted_pairs"] == 3 and summary["paired_decisions"] == 1
+        assert summary["decider"]["unknown_cost_usd_calls"] == 3
+
+
+async def test_muse_waits_for_previous_stream_to_finish_and_then_spaces_dispatch(manifest, clock):
+    gate = pacing.MuseCampaignPacing(manifest["contexts"]["classify"])
+    entered = asyncio.Event()
+
+    async def another_call():
+        entered.set()
+        async with gate.muse() as waited:
+            return waited
+
+    async with gate.muse():
+        task = asyncio.create_task(another_call())
+        await entered.wait()
+        assert not task.done()
+        clock.now += 7
+    assert await task == pytest.approx(7 + 3.1)
+
+
+async def test_upper_history_projection_does_not_reject_smaller_actual_input(manifest, clock):
+    gate = pacing.MuseCampaignPacing(manifest["contexts"]["classify"])
+    text = "\u0000" * 7750
+    await gate.before_speak(text, [])
+    actual = pacing.classification_input(
+        text, recent_messages=[], active_task=None, last_puri_action=None
+    )
+    assert gate.start_google(actual) < pacing.GOOGLE_TPM
+
+
+async def test_refuses_concurrent_muse_campaign_before_signin(manifest, tmp_path, monkeypatch):
+    path = tmp_path / "context.json"
+    cli.write_json(path, manifest)
+    monkeypatch.setattr(cli, "make_models", lambda *_: pytest.fail("Must not start sign-in"))
+    args = cli.parser().parse_args(
+        [
+            "run",
+            "--relay-context",
+            str(path),
+            "--relay-build",
+            manifest["relay_build"],
+            "--source-revision",
+            "a" * 40,
+            "--subscription-only",
+            "--dialogue-concurrency",
+            "2",
+        ]
+    )
+    with pytest.raises(ValueError, match="one active dialogue"):
         await cli.execute(args)

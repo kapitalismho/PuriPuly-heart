@@ -36,12 +36,15 @@ function error(status: number, code: string, message: string): Response {
   });
 }
 
-function providerError(err: unknown) {
+function providerError(err: unknown, responseRequest = false) {
   if (!(err instanceof ProviderFailure) || err.code === 'service_shutdown') {
     return error(503, 'service_shutdown', 'Usage accounting is unavailable. Try again later.');
   }
   if (err.code === 'provider_configuration_error') {
-    return error(503, err.code, 'The configured model service rejected its credentials, request or response contract.');
+    return error(503, err.wireCode, 'The configured model service rejected its credentials, request or response contract.');
+  }
+  if (responseRequest && err.code === 'upstream_unavailable') {
+    return error(429, 'service_busy', 'The assistant model is temporarily unavailable. Try again later.');
   }
   return error(502, err.code, 'The assistant model could not complete this request. Try again later.');
 }
@@ -119,7 +122,7 @@ export default {
       return Response.json(result, { headers: { 'cache-control': 'no-store' } });
     } catch (err) {
       try { await recorder.settle(); } catch (accountingError) { return providerError(accountingError); }
-      return providerError(err);
+      return providerError(err, !classification);
     }
   },
 };

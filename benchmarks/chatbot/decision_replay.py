@@ -11,7 +11,15 @@ from time import monotonic
 from puripuly_heart.app.ports.agent_chat import AgentTransportError
 from puripuly_heart.app.services.agent_chat.routing import extract_decision
 
-from .relay_context import DECIDER, GOOGLE, digest, reported_cost, validate_relay_context
+from . import pacing
+from .relay_context import (
+    DECIDER,
+    GOOGLE,
+    candidate_exclusion,
+    digest,
+    reported_cost,
+    validate_relay_context,
+)
 
 ORIGINAL_DECISION_BUDGET_SECONDS = 1.0
 
@@ -22,28 +30,29 @@ def _measurement(call: dict, target: str) -> dict:
     usage = response.get("usage")
     decision = None
     if status == "completed":
-        if (
-            not response.get("model")
-            or response.get("requested_model", response["model"]) != target
-        ):
-            status = "unexpected_model"
+        if exclusion := candidate_exclusion(response, target):
+            status = exclusion
         else:
             decision = asdict(extract_decision(response))
             if decision["reason"] == "classification_refused":
                 status = "refused"
+                decision = None
             elif decision["source"] != "model":
                 status = "invalid"
+                decision = None
     elif call.get("fallback_code") == "classify_timeout":
         status = "timeout"
     return {
         "status": status,
         "code": call.get("code"),
         "elapsed_seconds": call.get("elapsed_seconds"),
+        "pacing_wait_seconds": call.get("pacing_wait_seconds"),
         "requested_model": response.get("requested_model", target),
         "returned_model": (
             None if response.get("model_source") == "request" else response.get("model")
         ),
         "model_source": response.get("model_source"),
+        "selected_model": response.get("selected_model"),
         "provider": response.get("provider"),
         "usage": usage,
         "cost_usd": reported_cost(usage),
@@ -105,7 +114,19 @@ def _tally(summary: dict, result: dict) -> None:
             summary["known_" + field] += value
 
 
-async def replay_decisions(report, *, build, cases, output, transport_factory, min_interval=3.1):
+async def replay_decisions(
+    report,
+    *,
+    build,
+    cases,
+    output,
+    transport_factory,
+    min_interval=pacing.OPENROUTER_INTERVAL_SECONDS,
+):
+    if not math.isfinite(min_interval) or min_interval < pacing.OPENROUTER_INTERVAL_SECONDS:
+        raise ValueError(
+            f"Replay pacing must be finite and at least {pacing.OPENROUTER_INTERVAL_SECONDS} seconds"
+        )
     attempts = _capture(report, build, cases)
     budget = report["measurement"].get("classifier_budget_seconds")
     if type(budget) not in (int, float) or not math.isfinite(budget) or budget <= 0:
@@ -120,6 +141,7 @@ async def replay_decisions(report, *, build, cases, output, transport_factory, m
         "planned_calls": n,
         "classifier_budget_seconds": budget,
         "min_interval_seconds": min_interval,
+        "clean_window_seconds": pacing.WINDOW_SECONDS,
         "basis": "Client classify dispatch to terminal reply or failure; excludes pacing and token preparation. Refusals count as terminal replies, not usable classifications. Independent candidates, not chain latency or responder quality.",
     }
     summary = {
@@ -145,7 +167,7 @@ async def replay_decisions(report, *, build, cases, output, transport_factory, m
             for side in ("google", "decider")
         },
     }
-    next_dispatch = 0.0
+    next_dispatch = pacing.monotonic() + pacing.WINDOW_SECONDS
     with Path(output).open("x", encoding="utf-8") as stream:
 
         def save(value):
@@ -170,10 +192,9 @@ async def replay_decisions(report, *, build, cases, output, transport_factory, m
                     captured = {}
                     try:
                         await transport.prepare()
-                        if (wait := next_dispatch - monotonic()) > 0:
-                            await asyncio.sleep(wait)
+                        captured["pacing_wait_seconds"] = await pacing.wait_until(next_dispatch)
                         started = monotonic()
-                        next_dispatch = started + min_interval
+                        next_dispatch = pacing.monotonic() + min_interval
                         try:
                             async with asyncio.timeout(budget):
                                 captured["response"] = await transport.classify(**call["request"])
@@ -219,12 +240,17 @@ async def replay_decisions(report, *, build, cases, output, transport_factory, m
                             summary["divergent_decisions"] += bool(row["differences"])
                             for side in ("google", "decider"):
                                 _tally(summary[side], row[side])
-                    if row["decider"]["status"] == "unexpected_model":
-                        raise ValueError("Replay did not receive the forced Decider route; stopped")
+                    if row["decider"]["status"] in {"unexpected_model", "free_cost_conflict"}:
+                        summary["stopped_reason"] = row["decider"]["status"]
+                        break
             finally:
                 await transport.close()
+            if "stopped_reason" in summary:
+                break
         for side in ("google", "decider"):
             for timing in summary[side]["timing_budgets"].values():
-                timing["fraction_of_all_calls"] = timing["completed_or_refused"] / n
+                timing["fraction_of_all_calls"] = (
+                    timing["completed_or_refused"] / summary["attempted_pairs"]
+                )
         save({"summary": summary})
     return summary

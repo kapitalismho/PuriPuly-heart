@@ -20,7 +20,9 @@ async def test_completed_controlled_dialogues_do_not_bypass_run_calibration(
         async def close(self):
             return None
 
-    async def controlled_attempt(case, models, factory, *, identity, context_mode, relay_contexts):
+    async def controlled_attempt(
+        case, models, factory, *, identity, context_mode, relay_contexts, pacing
+    ):
         return await runner.run_attempt(
             case,
             models,

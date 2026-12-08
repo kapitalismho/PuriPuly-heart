@@ -23,6 +23,30 @@ function sse(...events: object[]) {
 }
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
+it('retains a Google quota failure in the fixed arm, falls back in production, and forces exact-free Decider in replay', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    const { model } = JSON.parse(init?.body as string);
+    return model === google ? providerError(429, 'RequestsPerDay quota exceeded')
+      : Response.json({ ...decisionResult(), model });
+  });
+  for (const [mode, expected] of [
+    [{ AGENT_MUSE_MODE: 'benchmark-only' }, [google]],
+    [{ AGENT_MUSE_MODE: 'qualified' }, [google, decider]],
+    [{ AGENT_MUSE_MODE: 'benchmark-only', AGENT_DECISION_MODE: 'decider-only', OPENROUTER_DECIDER_MODEL: deciderBase }, [decider]],
+  ] as const) {
+    const { sqlite, db } = accountingDatabase();
+    try {
+      fetch.mockClear();
+      const res = await relay.fetch(request(1, true), { ...testEnv(), AGENT_USAGE_DB: db, ...mode });
+      const failed = expected.length === 1 && expected[0] === google;
+      expect(res.status).toBe(failed ? 502 : 200);
+      expect(await res.json()).toMatchObject(failed ? { error: { code: 'upstream_unavailable' } } : { requested_model: decider });
+      expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual(expected);
+      expect(sqlite.prepare('SELECT model FROM provider_usage_daily ORDER BY model').all()).toEqual(expected.map((model) => ({ model })));
+    } finally { sqlite.close(); }
+  }
+});
+
 it('preserves committed tool history and charges every attempt, not every admission, when a 200 stream fails before output', async () => {
   const { sqlite, db } = accountingDatabase();
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sse({ type: 'response.function_call_arguments.delta', delta: '{}' },
@@ -62,7 +86,9 @@ it('promotes only the exhausted free pool, retains a paid pin, and recovers new 
   const { sqlite, db } = accountingDatabase();
   const env = { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'qualified' };
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(providerError(503, 'Unavailable'))
-    .mockResolvedValueOnce(providerError(429, 'Rate limit exceeded: free-models-per-day.'))
+    .mockResolvedValueOnce(Response.json({ error: { code: 429, message: 'Rate limit exceeded', metadata: { error_type: 'rate_limit_exceeded' } } },
+      { status: 429, headers: { 'X-RateLimit-Limit': '1000', 'X-RateLimit-Remaining': '0',
+        'X-RateLimit-Reset': String(Date.parse('2026-11-12T00:00:00Z')) } }))
     .mockResolvedValueOnce(Response.json({ ...decisionResult(), model: 'perplexity/pplx-decider-v1.3-20261112', usage: { input_tokens: 7, output_tokens: 1, cost: 0.003 } }))
     .mockImplementation(async (_url, init) => {
       const model = JSON.parse(init?.body as string).model;
@@ -100,7 +126,7 @@ it.each([
     const env = { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'qualified' };
     const response = await relay.fetch(request(1, false), env);
     if (promote) expect(await relayEvents(response)).toMatchObject([{ type: 'completed', response: { model: museBase } }]);
-    else expect(await response.json()).toMatchObject({ error: { code: status === 404 ? 'provider_configuration_error' : 'upstream_unavailable' } });
+    else expect(await response.json()).toMatchObject({ error: { code: status === 404 ? 'service_shutdown' : 'service_busy' } });
     expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual(promote ? [muse, museBase] : [muse]);
     fetch.mockReset().mockResolvedValueOnce(Response.json(decisionResult()));
     expect((await relay.fetch(request(2, true), env)).status).toBe(200);
@@ -128,9 +154,9 @@ it('does not substitute paid or Terra in benchmark-only mode; defaults to unavai
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => providerError(429, 'Rate limit exceeded: free-models-per-day.'));
   try {
     const env = { ...testEnv(), OPENROUTER_MUSE_MODEL: museBase, AGENT_USAGE_DB: db };
-    expect((await relay.fetch(request(1, false), { ...env, AGENT_MUSE_MODE: 'benchmark-only' })).status).toBe(502);
+    expect((await relay.fetch(request(1, false), { ...env, AGENT_MUSE_MODE: 'benchmark-only' })).status).toBe(429);
     sqlite.prepare('INSERT INTO terra_daily VALUES (?,?)').run(new Date().toISOString().slice(0, 10), terraDailyTokens);
-    expect((await relay.fetch(request(2, false), env)).status).toBe(502);
+    expect((await relay.fetch(request(2, false), env)).status).toBe(429);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(JSON.parse(fetch.mock.calls[0][1]?.body as string).model).toBe(muse);
     expect(sqlite.prepare('SELECT SUM(attempts) AS count FROM provider_usage_daily').get()).toEqual({ count: 1 });
@@ -140,7 +166,7 @@ it('does not substitute paid or Terra in benchmark-only mode; defaults to unavai
 
 it('rejects upstream redirects rather than sending credentials to the redirected location', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.redirect('https://untrusted.invalid/decisions', 307));
-  expect(await (await relay.fetch(request(1, true), testEnv())).json()).toMatchObject({ error: { code: 'provider_configuration_error' } });
+  expect(await (await relay.fetch(request(1, true), testEnv())).json()).toMatchObject({ error: { code: 'service_shutdown' } });
   expect(fetch.mock.calls).toMatchObject([['https://generativelanguage.googleapis.com/v1beta/decisions', { redirect: 'manual' }]]);
 });
 
@@ -158,3 +184,82 @@ it('retains the paid Muse route chosen by server config after switching the conf
     expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([museBase, museBase, muse]);
   } finally { sqlite.close(); }
 });
+
+it.each([
+  [429, `Daily provider limit reached for ${decider}`, { provider_code: 'LIMIT_EXCEEDED', provider_name: 'Perplexity' }],
+  [429, `Daily provider limit reached for ${decider}`, undefined],
+  [502, 'The requested model is down', undefined],
+] as const)('keeps an ambiguous or upstream %s model failure out of shared health and paid routing (%s)', async (status, message, metadata) => {
+  const { sqlite, db } = accountingDatabase();
+  const headers = metadata ? { 'X-RateLimit-Limit': '100', 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': String(Date.now() + 60_000) } : undefined;
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(providerError(503, 'Unavailable'))
+    .mockResolvedValueOnce(Response.json({ error: { code: status, message, metadata } }, { status, headers }))
+    .mockResolvedValueOnce(responseEvents({ ...completed, model: muse, openrouter_metadata: { endpoints: { available: [
+      { selected: true, provider: 'selected-provider', model: 'independent-endpoint-model' },
+    ] } } }));
+  try {
+    const env = { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'qualified' };
+    expect((await relay.fetch(request(1, true), env)).status).toBe(502);
+    sqlite.prepare('INSERT INTO terra_daily VALUES (?,?)').run(new Date().toISOString().slice(0, 10), terraDailyTokens);
+    const output = await relayEvents(await relay.fetch(request(1, false), env));
+    expect(output).toMatchObject([{ type: 'completed', response: { model: muse, requested_model: muse,
+      provider: 'selected-provider', selected_model: 'independent-endpoint-model' } }]);
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([google, decider, muse]);
+  } finally { sqlite.close(); }
+});
+
+it.each([
+  ['openrouter_guardrail_budget', 502], ['openrouter_workspace_budget', 502], ['openrouter_key_limit', 502],
+  ['permission_denied', 503], ['privacy_policy', 503],
+] as const)('distinguishes OpenRouter 403 %s without a paid retry or suppressing Terra', async (limit_source, status) => {
+  const { sqlite, db } = accountingDatabase();
+  const reset = new Date(Date.now() + 60_000);
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(providerError(503, 'Unavailable'))
+    .mockResolvedValueOnce(Response.json({ error: { code: 403, message: 'Not permitted', metadata: {
+      limit_source, resets_at: reset.toISOString(),
+    } } }, { status: 403 }))
+    .mockResolvedValueOnce(responseEvents({ ...completed, model: terra }));
+  try {
+    const env = { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'qualified' };
+    const response = await relay.fetch(request(1, true), env);
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ error: { code: status === 502 ? 'upstream_unavailable' : 'service_shutdown' } });
+    const health = sqlite.prepare("SELECT until_ms FROM provider_cooldowns WHERE scope='openrouter-account'").all();
+    expect(health).toEqual(status === 502 ? [{ until_ms: reset.getTime() }] : []);
+    if (status === 502) {
+      expect(await relayEvents(await relay.fetch(request(1, false), env))).toMatchObject([{ type: 'completed', response: { model: terra } }]);
+      sqlite.prepare('UPDATE terra_daily SET tokens = ?').run(terraDailyTokens);
+      expect(await (await relay.fetch(request(2, false), env)).json()).toMatchObject({ error: { code: 'service_busy' } });
+    }
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual(status === 502 ? [google, decider, terra] : [google, decider]);
+  } finally { sqlite.close(); }
+});
+
+it.each([
+  { type: 'response.failed', response: { error: { code: 'misalignment_policy_violation' } } },
+  { type: 'response.failed', response: { error: { code: 'bio_policy' } } },
+  { type: 'response.refusal.delta', delta: 'I cannot do that.' },
+])('does not replay a rejected Terra request after $type', async (event) => {
+  const { sqlite, db } = accountingDatabase();
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sse(event));
+  try {
+    const response = await relay.fetch(request(1, false), { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'qualified' });
+    expect(await relayEvents(response)).toEqual([{ type: 'error', error: { code: 'provider_refusal' } }]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(sqlite.prepare('SELECT * FROM provider_cooldowns').all()).toEqual([]);
+  } finally { sqlite.close(); }
+});
+
+it.each([['authentication', 'service_shutdown'], ['content_policy_violation', 'provider_refusal']] as const)(
+  'honors canonical Responses %s over its lossy server_error wrapper', async (error_type, expected) => {
+    const { sqlite, db } = accountingDatabase();
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sse({
+      type: 'response.failed', response: { error_type, error: { code: 'server_error' } },
+    }));
+    try {
+      const response = await relay.fetch(request(1, false), { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'benchmark-only' });
+      expect(await relayEvents(response)).toEqual([{ type: 'error', error: { code: expected } }]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(sqlite.prepare('SELECT * FROM provider_cooldowns').all()).toEqual([]);
+    } finally { sqlite.close(); }
+  });

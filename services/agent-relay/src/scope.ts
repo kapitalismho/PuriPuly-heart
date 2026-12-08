@@ -1,6 +1,6 @@
 import type { Contract } from './contracts';
 import { classifierInstructions } from './instructions';
-import { configuration, DecisionModel, google, servedModel } from './providers';
+import { configuration, DecisionModel, google, selectedEndpoint, servedModel } from './providers';
 import { isRecord } from './type-guards';
 
 type Questions = Record<string, { type: string; instructions: string; criteria: Record<string, string> }>;
@@ -34,10 +34,11 @@ export function normalizeDecision(model: DecisionModel, questions: Questions, re
   if (!(model === google && result.model === undefined) && !servedModel(model, result.model)) throw configuration();
   const identity = { requested_model: model, model: result.model ?? model, model_source: result.model ? 'response' : 'request' };
   const source = result.answers;
-  const provider = model === google ? 'Google' : typeof result.provider === 'string' ? result.provider : undefined;
+  const selected = model === google ? undefined : selectedEndpoint(result.openrouter_metadata);
+  const provider = model === google ? 'Google' : selected?.provider ?? (typeof result.provider === 'string' ? result.provider : undefined);
   const usage = decisionUsage(model, result);
   if (Object.values(source).some((answer) => isRecord(answer) && answer.type === 'refusal')) {
-    return { ...identity, provider, usage, answers: refusedAnswers };
+    return { ...identity, selected_model: selected?.selected_model, provider, usage, answers: refusedAnswers };
   }
   if (Object.keys(source).length !== Object.keys(questions).length) throw configuration();
   const answers = Object.entries(questions).map(([name, question]) => {
@@ -47,5 +48,5 @@ export function normalizeDecision(model: DecisionModel, questions: Questions, re
     }
     return { name, type: 'choice', choice: answer.choice };
   });
-  return { ...identity, provider, usage, answers };
+  return { ...identity, selected_model: selected?.selected_model, provider, usage, answers };
 }

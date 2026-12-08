@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from copy import deepcopy
 from pathlib import Path, PurePosixPath
@@ -64,7 +65,28 @@ def digest(value: object) -> str:
 
 def reported_cost(usage: object) -> float | None:
     cost = usage.get("cost") if isinstance(usage, dict) else None
-    return cost if type(cost) in (float, int) and cost >= 0 else None
+    return cost if type(cost) in (float, int) and math.isfinite(cost) and cost >= 0 else None
+
+
+def candidate_exclusion(response: dict, requested: str) -> str | None:
+    model = response.get("model")
+    if not isinstance(model, str) or response.get("requested_model", model) != requested:
+        return "unexpected_model"
+    family = requested.removesuffix(":free")
+    for identifier in (model, response.get("selected_model")):
+        if identifier is None or identifier == requested:
+            continue
+        if (
+            requested in (MUSE, DECIDER)
+            and isinstance(identifier, str)
+            and re.fullmatch(re.escape(family) + r"(?:-[0-9]{8})?(?::free)?", identifier)
+        ):
+            continue
+        return "unexpected_model"
+    cost = reported_cost(response.get("usage"))
+    if requested in (MUSE, DECIDER) and cost is not None and cost > 0:
+        return "free_cost_conflict"
+    return None
 
 
 def _google_questions(questions: object) -> bool:

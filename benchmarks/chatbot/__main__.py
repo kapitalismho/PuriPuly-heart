@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import math
 import os
 from collections import Counter
 from copy import deepcopy
@@ -38,6 +37,13 @@ from .judging import (
     judge,
 )
 from .models import JUDGE_EFFORT, JUDGE_MODEL, USER_EFFORT, USER_MODEL, SubscriptionConnectGate
+from .pacing import (
+    GOOGLE_INTERVAL_SECONDS,
+    GOOGLE_TPM,
+    OPENROUTER_INTERVAL_SECONDS,
+    WINDOW_SECONDS,
+    MuseCampaignPacing,
+)
 from .relay_context import MUSE, digest, load_relay_context
 from .runner import (
     USER_INSTRUCTIONS,
@@ -139,8 +145,7 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--dialogue-concurrency",
         type=positive_int,
-        default=DEFAULT_DIALOGUE_CONCURRENCY,
-        help="Concurrent dialogues per model arm (default: %(default)s)",
+        help=f"Concurrent dialogues (Muse: one; otherwise default {DEFAULT_DIALOGUE_CONCURRENCY})",
     )
     run.add_argument(
         "--judge-concurrency",
@@ -176,7 +181,7 @@ def parser() -> argparse.ArgumentParser:
     replay.add_argument(
         "--min-interval-seconds",
         type=float,
-        default=3.1,
+        default=OPENROUTER_INTERVAL_SECONDS,
         help="Minimum start-to-start spacing outside measured classify latency (default: %(default)s)",
     )
     smoke = commands.add_parser(
@@ -337,8 +342,6 @@ def save_samples(path: str, report: dict) -> None:
 
 async def execute(args) -> int:
     if args.command == "decision-replay":
-        if not math.isfinite(args.min_interval_seconds) or args.min_interval_seconds < 0:
-            raise ValueError("Replay pacing must be finite and nonnegative")
         summary = await replay_decisions(
             load_json(args.report),
             build=args.relay_build,
@@ -348,7 +351,7 @@ async def execute(args) -> int:
             min_interval=args.min_interval_seconds,
         )
         print(json.dumps(summary))
-        return 0
+        return 2 if "stopped_reason" in summary else 0
     if args.command == "render-html":
         from .html_report import render_html
 
@@ -400,6 +403,8 @@ async def execute(args) -> int:
         raise ValueError(
             "Muse requires the --muse-benchmark export, --subscription-only and a pinned --source-revision"
         )
+    if muse_run and args.dialogue_concurrency not in (None, 1):
+        raise ValueError("The paced Muse campaign requires one active dialogue")
     if args.command == "smoke":
         if args.relay:
             if not args.token_url or not args.relay_build:
@@ -649,6 +654,9 @@ async def execute(args) -> int:
             write_json(args.output, samples)
             print(json.dumps({"status": samples["status"], "output": args.output}))
             return 0 if samples["status"] == "rejudged_same20" else 2
+        dialogue_limit = args.dialogue_concurrency or (
+            1 if muse_run else DEFAULT_DIALOGUE_CONCURRENCY
+        )
         cases = select_scenarios(args.cases, args.split, args.selection)
         report = report_header(
             relay=args.relay,
@@ -667,6 +675,12 @@ async def execute(args) -> int:
                 "relay_context_sha256": digest(relay_contexts),
                 "context_mode": args.context_mode,
                 "classifier_budget_seconds": DEFAULT_DECISION_TIMEOUT_SECONDS,
+                "pacing": {
+                    "clean_window_seconds": WINDOW_SECONDS,
+                    "google_completion_spacing_seconds": GOOGLE_INTERVAL_SECONDS,
+                    "google_input_tokens_per_minute": GOOGLE_TPM,
+                    "muse_completion_spacing_seconds": OPENROUTER_INTERVAL_SECONDS,
+                },
                 "user_model": USER_MODEL,
                 "user_effort": USER_EFFORT,
                 "user_prompt_sha256": digest(USER_INSTRUCTIONS),
@@ -677,7 +691,7 @@ async def execute(args) -> int:
         completed_attempts = {}
         case_results = {}
         report["execution_policy"] = {
-            "dialogue_concurrency": args.dialogue_concurrency,
+            "dialogue_concurrency": dialogue_limit,
             "judge_concurrency": args.judge_concurrency,
             "dialogue_order": "sequential within each independent conversation",
             "judgment": "separate bounded queue",
@@ -728,6 +742,9 @@ async def execute(args) -> int:
                 worker_args.sign_in = args.sign_in or args.reauthenticate
                 worker_args.reauthenticate = False
                 subscription_gate = SubscriptionConnectGate()
+                pacing = (
+                    MuseCampaignPacing(relay_contexts["contexts"]["classify"]) if muse_run else None
+                )
 
                 def factory(app):
                     transport, app.synthetic_installation_id = isolated_transport(
@@ -748,6 +765,7 @@ async def execute(args) -> int:
                                 identity=identity,
                                 context_mode=args.context_mode,
                                 relay_contexts=relay_contexts,
+                                pacing=pacing,
                             )
 
                         jobs.append(AttemptJob(identity, case.id, attempt))
@@ -799,10 +817,14 @@ async def execute(args) -> int:
 
                 scheduler = AttemptScheduler(
                     lambda job: make_models(worker_args, subscription_gate=subscription_gate),
-                    dialogue_concurrency=args.dialogue_concurrency,
+                    dialogue_concurrency=dialogue_limit,
                     judge_concurrency=args.judge_concurrency,
                 )
-                await scheduler.run(jobs, checkpoint=checkpoint)
+                await scheduler.run(
+                    jobs,
+                    checkpoint=checkpoint,
+                    stop_requested=(lambda: pacing.stop_reason is not None) if pacing else None,
+                )
                 report["scenario_status"] = (
                     "passed"
                     if all(case["status"] == "passed" for case in report["cases"])
@@ -817,6 +839,12 @@ async def execute(args) -> int:
                     if report["scenario_status"] == "passed"
                     else report["scenario_status"]
                 )
+                if pacing and pacing.stop_reason:
+                    report.update(
+                        status="blocked",
+                        scenario_status="stopped_measurement",
+                        stopped_reason=pacing.stop_reason,
+                    )
         report["access_attempts"] = models.attempts + [
             call
             for attempt in completed_attempts.values()
@@ -829,7 +857,7 @@ async def execute(args) -> int:
             "saved_runs": report["saved_runs"],
             "case_statuses": {
                 status: sum(case["status"] == status for case in report["cases"])
-                for status in ("passed", "failed", "blocked", "harness_error")
+                for status in ("passed", "failed", "blocked", "harness_error", "incomplete")
             },
             "cost_usd": None,
             "cost_basis": "Unknown until all role usage and valid rates are available; never treated as zero.",

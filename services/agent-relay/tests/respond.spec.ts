@@ -159,7 +159,7 @@ describe('authenticated agent relay', () => {
     expect((await relay.fetch(new Request('http://localhost/v1/respond'), env)).status).toBe(405);
     const missing = await relay.fetch(request(), { ...env, OPENAI_API_KEY: undefined, PHOTO_OPENAI_API_KEY: 'photo-only-key' });
     expect(missing.status).toBe(503);
-    expect(await missing.json()).toMatchObject({ error: { code: 'provider_configuration_error' } });
+    expect(await missing.json()).toMatchObject({ error: { code: 'service_shutdown' } });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -382,7 +382,7 @@ describe('authenticated agent relay', () => {
     const consoleError = vi.spyOn(console, 'error');
     const response = await relay.fetch(request(), env);
     expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ error: { code: 'provider_configuration_error' } });
+    expect(await response.json()).toMatchObject({ error: { code: 'service_shutdown' } });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(log).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();
@@ -396,8 +396,8 @@ describe('authenticated agent relay', () => {
     expect(await rejected.text()).not.toContain('synthetic-test-key');
     fetch.mockRejectedValueOnce(new Error('private input synthetic-test-key'));
     const offline = await relay.fetch(request(), env);
-    expect(offline.status).toBe(502);
-    expect(await offline.text()).not.toContain('synthetic-test-key');
+    expect(offline.status).toBe(429);
+    expect(await offline.json()).toEqual({ error: { code: 'service_busy', message: expect.not.stringContaining('synthetic-test-key'), retry_after_ms: 1000 } });
     fetch.mockResolvedValueOnce(new Response('private input synthetic-test-key'));
     expect((await relay.fetch(request(), env)).status).toBe(502);
     fetch.mockResolvedValueOnce(responseEvents({ output: [] }));

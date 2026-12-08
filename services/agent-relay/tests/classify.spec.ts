@@ -47,15 +47,17 @@ describe('entry classification relay', () => {
     const fetch = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(Response.json({ error: { status: 'RESOURCE_EXHAUSTED' },
         usage: { total_input_tokens: 12, total_output_tokens: 0 } }, { status: 429 }))
-      .mockResolvedValueOnce(Response.json({ model: served, provider: 'Perplexity', answers: decisionResult().answers,
+      .mockResolvedValueOnce(Response.json({ model: served, openrouter_metadata: { endpoints: { available: [
+        { selected: false, provider: 'unused', model: 'unused' }, { selected: true, provider: 'Perplexity', model: decider },
+      ] } }, answers: decisionResult().answers,
         usage: { input_tokens: 100, output_tokens: 2, cost: 0 } }));
     const { db, sqlite } = accountingDatabase();
     try {
       const res = await relay.fetch(request(), { ...env, OPENAI_API_KEY: undefined, AGENT_USAGE_DB: db });
-      expect(await res.json()).toMatchObject({ model: served, model_source: 'response', requested_model: decider, provider: 'Perplexity' });
+      expect(await res.json()).toMatchObject({ model: served, selected_model: decider, model_source: 'response', requested_model: decider, provider: 'Perplexity' });
       const [url, init] = fetch.mock.calls[1];
       expect(url).toBe('https://openrouter.ai/api/alpha/decisions');
-      expect(init?.headers).toEqual({ 'content-type': 'application/json', authorization: `Bearer ${env.OPENROUTER_API_KEY}` });
+      expect(init?.headers).toEqual({ 'content-type': 'application/json', authorization: `Bearer ${env.OPENROUTER_API_KEY}`, 'x-openrouter-metadata': 'enabled' });
       const sent = JSON.parse(init?.body as string);
       expect(sent.state).toBe(body.input[0].content);
       expect(sent).not.toHaveProperty('input');
@@ -103,7 +105,7 @@ describe('entry classification relay', () => {
       const configured = { ...env, AGENT_USAGE_DB: db };
       const rejected = await relay.fetch(request(), configured);
       expect(rejected.status).toBe(503);
-      expect(await rejected.json()).toMatchObject({ error: { code: 'provider_configuration_error' } });
+      expect(await rejected.json()).toMatchObject({ error: { code: 'service_shutdown' } });
       expect((await relay.fetch(request({ ...body, turn_id: 'a'.repeat(32) }), configured)).status).toBe(200);
       expect(fetch.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('https://generativelanguage.googleapis.com/v1beta/decisions'));
       expect(sqlite.prepare('SELECT * FROM provider_cooldowns').all()).toEqual([]);

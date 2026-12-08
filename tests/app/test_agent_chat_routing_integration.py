@@ -711,13 +711,50 @@ async def test_notice_continuation_preserves_the_selected_work_effort(effort):
 
 
 @pytest.mark.asyncio
+async def test_response_capacity_failure_gives_service_guidance_and_allows_a_new_turn():
+    seen = []
+    responses = 0
+    transport = AgentRelayTransport(
+        "http://127.0.0.1:8788/v1/respond", Tokens(), allow_loopback_http=True
+    )
+
+    def handle(request):
+        nonlocal responses
+        seen.append(request.url.path)
+        if request.url.path == "/v1/classify":
+            return httpx.Response(200, json=decision("work", "high"))
+        responses += 1
+        if responses == 1:
+            return httpx.Response(429, json={"error": {"code": "service_busy"}})
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content="data: " + json.dumps({"type": "completed", "response": answer()}) + "\n\n",
+        )
+
+    transport._client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    owner = owner_for(transport)
+    await owner.start()
+    try:
+        failed = await owner.send("Inspect the app setup.")
+        assert failed.status == "service_unavailable"
+        assert failed.text == t_for_locale("ko", "agent_chat.service_busy")
+        assert not owner._allowance_exhausted
+        assert seen == ["/v1/classify", "/v1/respond"]
+        assert (await owner.send("Please try again.")).status == "completed"
+        assert seen == ["/v1/classify", "/v1/respond", "/v1/classify", "/v1/respond"]
+    finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "code",
     [
         "service_authentication_failed",
         "service_allowance_exhausted",
         "service_shutdown",
-        "provider_configuration_error",
+        "request_rejected",
         "unsupported_protocol",
     ],
 )
@@ -730,10 +767,13 @@ async def test_service_terminal_transport_outcomes_never_fall_back_to_model(code
     def handle(request):
         seen.append(request)
         return httpx.Response(
-            400 if code == "unsupported_protocol" else 503,
+            400 if code in {"unsupported_protocol", "request_rejected"} else 503,
             json={
                 "error": {
-                    "code": "unsupported_agent_protocol" if code == "unsupported_protocol" else code
+                    "code": {
+                        "unsupported_protocol": "unsupported_agent_protocol",
+                        "request_rejected": "invalid_request",
+                    }.get(code, code)
                 }
             },
         )
@@ -744,8 +784,7 @@ async def test_service_terminal_transport_outcomes_never_fall_back_to_model(code
     try:
         result = await owner.send("synthetic request")
         assert result.status == "service_unavailable"
-        expected = "service_shutdown" if code == "provider_configuration_error" else code
-        assert result.text == t_for_locale("ko", f"agent_chat.{expected}")
+        assert result.text == t_for_locale("ko", f"agent_chat.{code}")
         assert [request.url.path for request in seen] == ["/v1/classify"]
         assert json.loads(seen[0].content)["agent_protocol"] == AGENT_CHAT_PROTOCOL
         assert seen[0].headers["authorization"] == "Bearer synthetic-installation-token"
@@ -760,7 +799,7 @@ async def test_service_terminal_transport_outcomes_never_fall_back_to_model(code
         "service_authentication_failed",
         "service_allowance_exhausted",
         "service_shutdown",
-        "provider_configuration_error",
+        "request_rejected",
         "unsupported_protocol",
     ],
 )
@@ -768,8 +807,7 @@ async def test_terminal_classification_retains_request_for_contextual_recovery(c
     seen = []
     original = "Make the overlay background more opaque."
     retry = "Please try that again."
-    expected = "service_shutdown" if code == "provider_configuration_error" else code
-    guidance = t_for_locale("ko", f"agent_chat.{expected}")
+    guidance = t_for_locale("ko", f"agent_chat.{code}")
     transport = AgentRelayTransport(
         "http://127.0.0.1:8788/v1/respond", Tokens(), allow_loopback_http=True
     )
@@ -778,12 +816,13 @@ async def test_terminal_classification_retains_request_for_contextual_recovery(c
         seen.append(request)
         if len(seen) == 1:
             return httpx.Response(
-                400 if code == "unsupported_protocol" else 503,
+                400 if code in {"unsupported_protocol", "request_rejected"} else 503,
                 json={
                     "error": {
-                        "code": (
-                            "unsupported_agent_protocol" if code == "unsupported_protocol" else code
-                        )
+                        "code": {
+                            "unsupported_protocol": "unsupported_agent_protocol",
+                            "request_rejected": "invalid_request",
+                        }.get(code, code)
                     }
                 },
             )

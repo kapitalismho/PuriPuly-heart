@@ -104,7 +104,7 @@ describe('shared installation admission', () => {
     ] as const) {
       const response = await relay.fetch(post(path, body), env);
       expect(response.status).toBe(503);
-      expect(await response.json()).toMatchObject({ error: { code: 'provider_configuration_error' } });
+      expect(await response.json()).toMatchObject({ error: { code: 'service_shutdown' } });
     }
     expect(sentModels(upstream)).toEqual([
       ['https://generativelanguage.googleapis.com/v1beta/decisions', 'gemini-decision-1'],

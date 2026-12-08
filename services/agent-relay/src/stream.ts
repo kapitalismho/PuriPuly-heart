@@ -1,5 +1,5 @@
 import { PhotoResponseOutput } from './photo-output';
-import { configuration, isMuse, ProviderFailure, providerFailure, ResponseModel, servedModel, unavailable } from './providers';
+import { configuration, isMuse, ProviderFailure, providerFailure, ResponseModel, selectedEndpoint, servedModel, unavailable } from './providers';
 import type { Attempt } from './usage';
 import { isRecord } from './type-guards';
 
@@ -75,12 +75,15 @@ export function responseStream(initial: StreamRound, options: StreamOptions): Re
             round.signal.addEventListener('abort', interrupt, { once: true });
             if (round.signal.aborted) interrupt();
             let failure: unknown;
+            let refusal = false;
             try {
               for await (const event of upstreamEvents(reader)) {
                 if (cancelled || round.signal.aborted) break;
                 if (!isRecord(event)) throw new ProviderFailure('upstream_invalid_response');
                 const selected = photoOutput?.accept(event);
                 if (selected) emit({ type: 'text_delta', text: selected });
+                if (round.model && (event.type === 'response.refusal.delta' || event.type === 'response.refusal.done'
+                  || event.type === 'response.content_part.added' && isRecord(event.part) && event.part.type === 'refusal')) refusal = true;
                 if (event.type === 'response.output_text.delta') {
                   if (typeof event.delta !== 'string') throw new ProviderFailure('upstream_invalid_response');
                   if (!photoOutput && event.delta) {
@@ -111,9 +114,9 @@ export function responseStream(initial: StreamRound, options: StreamOptions): Re
                     }
                     result.output = result.output.filter((item) => isRecord(item) && (item.type === 'message' || item.type === 'function_call'));
                     const metadata = result.openrouter_metadata ?? event.openrouter_metadata;
-                    const endpoints = isRecord(metadata) && isRecord(metadata.endpoints) ? metadata.endpoints.available : undefined;
-                    const selected = Array.isArray(endpoints) ? endpoints.find((item) => isRecord(item) && item.selected === true) : undefined;
-                    if (isRecord(selected) && typeof selected.provider === 'string') result.provider = selected.provider;
+                    const selected = selectedEndpoint(metadata);
+                    result.selected_model = selected.selected_model;
+                    if (selected.provider) result.provider = selected.provider;
                     result.relay_tools_enabled = options.allowTools;
                     delete result.openrouter_metadata;
                   }
@@ -136,11 +139,12 @@ export function responseStream(initial: StreamRound, options: StreamOptions): Re
               await reader.cancel().catch(() => {});
               reader.releaseLock();
             }
+            if (refusal && !(failure instanceof ProviderFailure && failure.code === 'service_shutdown')) throw new ProviderFailure('provider_refusal');
             if (cancelled || !options.recover) throw failure instanceof ProviderFailure ? failure : unavailable();
             round = await options.recover(failure, visible);
           }
         } catch (err) {
-          code = err instanceof ProviderFailure ? err.code : 'service_shutdown';
+          code = err instanceof ProviderFailure ? err.wireCode : 'service_shutdown';
         } finally {
           release();
           source.removeEventListener('abort', stop);

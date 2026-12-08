@@ -65,6 +65,7 @@ class AgentServiceError(AgentTransportError):
             "service_turn_exhausted",
             "service_busy",
             "request_too_large",
+            "request_rejected",
             "service_allowance_exhausted",
             "service_shutdown",
             "unsupported_protocol",

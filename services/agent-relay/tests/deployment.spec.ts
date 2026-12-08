@@ -145,13 +145,14 @@ describe('manual relay deployment preparation', () => {
 
   it.each<[string, string, string[]]>([
     ['false', 'false', []],
-    ['true', 'false', ['OPENAI_API_KEY']],
+    ['true', 'false', ['OPENAI_API_KEY', 'GEMINI_DECISION_API_KEY', 'OPENROUTER_API_KEY']],
     ['false', 'true', ['PHOTO_OPENAI_API_KEY']],
-    ['true', 'true', ['OPENAI_API_KEY', 'PHOTO_OPENAI_API_KEY']],
+    ['true', 'true', ['OPENAI_API_KEY', 'GEMINI_DECISION_API_KEY', 'OPENROUTER_API_KEY', 'PHOTO_OPENAI_API_KEY']],
   ])('requires only enabled service keys with chatbot=%s photo=%s without reading runtime secrets', async (agentEnabled, photoEnabled, keys) => {
     const path = await directory();
     const env = { ...base, AGENT_SERVICE_ENABLED: agentEnabled, PHOTO_SERVICE_ENABLED: photoEnabled };
-    for (const name of ['OPENAI_API_KEY', 'PHOTO_OPENAI_API_KEY', 'AGENT_RELAY_OPENAI_API_KEY_PRODUCTION', 'DISCORD_OPERATIONS_WEBHOOK_URL_PRODUCTION']) {
+    for (const name of ['OPENAI_API_KEY', 'GEMINI_DECISION_API_KEY', 'OPENROUTER_API_KEY', 'PHOTO_OPENAI_API_KEY',
+      'AGENT_RELAY_OPENAI_API_KEY_PRODUCTION', 'DISCORD_OPERATIONS_WEBHOOK_URL_PRODUCTION']) {
       Object.defineProperty(env, name, { get() { throw new Error('Deployment must not read runtime secrets.'); } });
     }
     await prepareDeployment({ env, directory: path });
@@ -251,7 +252,8 @@ describe('manual relay deployment preparation', () => {
         database.exec(await readFile(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
         rows.push({ kind: 'migration', name, table_name: '' });
       }
-      for (const table of ['usage_daily', 'support_daily', 'prompt_turns', 'request_slots', 'protocol_daily', 'photo_admissions', 'terra_daily']) {
+      for (const table of ['usage_daily', 'support_daily', 'prompt_turns', 'request_slots', 'protocol_daily', 'photo_admissions',
+        'terra_daily', 'provider_cooldowns', 'provider_usage_daily']) {
         for (const row of database.prepare('SELECT name FROM pragma_table_info(?)').all(table)) {
           rows.push({ kind: 'column', name: String(row.name), table_name: table });
         }
@@ -259,6 +261,9 @@ describe('manual relay deployment preparation', () => {
     } finally { database.close(); }
     const payload = (results: typeof rows) => [{ success: true, results }];
     await verifyDeploymentSchema({ payload: payload(rows) });
+    await expect(verifyDeploymentSchema({ payload: payload([...rows, {
+      kind: 'column', name: 'response_model', table_name: 'prompt_turns',
+    }]) })).rejects.toThrow('Legacy response_model must be absent');
     await expect(verifyDeploymentSchema({ payload: payload(rows.filter((row) =>
       row.table_name !== 'photo_admissions' || row.name !== 'requested_at')) })).rejects.toThrow('photo_admissions.requested_at');
     const initialized = rows.filter((row) => row.table_name === 'usage_daily' || row.name === '0001_usage_daily.sql');
