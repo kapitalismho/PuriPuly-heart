@@ -1,3 +1,7 @@
+use crate::basic_scroll::{Geometry, ScrollScene, SCALE};
+#[cfg(windows)]
+#[path = "scroll_atlas.rs"]
+mod scroll_atlas;
 use std::cell::{Cell, RefCell};
 #[cfg(windows)]
 use std::collections::HashMap;
@@ -65,7 +69,7 @@ use super::font_resolver::{
 };
 use super::font_resolver::{FontLanguageBucket, FontSource};
 #[cfg(windows)]
-use super::glyph_run::render_text_layout_to_command_list;
+use super::glyph_run::record_glyph_commands;
 #[cfg(windows)]
 use super::layout::DirectWriteLayoutEngine;
 use super::layout::{resolved_layout_has_drawable_text, CaptionLayoutPolicy};
@@ -198,6 +202,18 @@ impl CaptionRenderer {
         }
         Ok(renderer)
     }
+    #[cfg(windows)]
+    pub fn new_for_scroll_view(adapter: Option<&OpenVrOutputAdapter>) -> Result<Self, CaptionRenderError> {
+        let renderer = match adapter {
+            Some(adapter) => Self::new_for_openvr(adapter)?,
+            None => Self::new()?,
+        };
+        if let RenderBackend::Windows(backend) = &mut *renderer.backend.borrow_mut() {
+            backend.raster_scale = SCALE;
+        }
+        Ok(renderer)
+    }
+
 
     pub fn font_initialization_warning(&self) -> Option<String> {
         match &*self.backend.borrow() {
@@ -213,6 +229,32 @@ impl CaptionRenderer {
             }
             RenderBackend::Test(_) => None,
         }
+    }
+
+    pub fn render_scroll_frame(&self, blocks: Vec<super::types::CaptionBlock>, scene: &ScrollScene, geometry: Geometry) -> Result<RenderedFrame, CaptionRenderError> {
+        #[cfg(windows)]
+        if let RenderBackend::Windows(backend) = &*self.backend.borrow() {
+            let level = unsafe { backend._d3d_device.GetFeatureLevel() };
+            let limit = if level.0 >= D3D_FEATURE_LEVEL_11_0.0 { 16384 } else { 8192 };
+            geometry.check_atlas_extent(limit)?;
+        }
+        #[cfg(windows)]
+        let divider = {
+            let presentation = self.presentation.borrow();
+            self.policy.speaker_divider_band(&blocks, self.policy.default_surface_size().0, &presentation)
+        };
+        let rule = self.presentation.borrow().speaker_divider;
+        self.presentation.borrow_mut().speaker_divider = false;
+        let rendered = self.render_blocks(blocks);
+        self.presentation.borrow_mut().speaker_divider = rule;
+        let mut frame = rendered?;
+        #[cfg(windows)]
+        if let RenderBackend::Windows(backend) = &mut *self.backend.borrow_mut() {
+            backend.prepare_scroll_atlas(&mut frame, scene, geometry, divider)?;
+        }
+        frame.scroll_geometry = Some(geometry);
+        frame.scroll_row = scene.requested_row;
+        Ok(frame)
     }
 
     pub fn render_empty_frame(&self) -> Result<RenderedFrame, CaptionRenderError> {
@@ -355,7 +397,7 @@ impl CaptionRenderer {
     }
 
     #[cfg(windows)]
-    pub(crate) fn flush_submitted_frame(&self) {
+    pub fn flush_submitted_frame(&self) {
         if let RenderBackend::Windows(renderer) = &*self.backend.borrow() {
             unsafe {
                 renderer.d3d_context.Flush();
@@ -492,10 +534,23 @@ pub struct RenderedFrame {
     layout: CaptionLayoutResult,
     diagnostics: RenderDiagnostics,
     texture: TextureHandle,
+    scroll_geometry: Option<Geometry>,
+    scroll_row: f64,
+    #[cfg(windows)]
+    scroll_divider: Option<ID3D11Texture2D>,
     debug_overlay: Option<CaptionDebugOverlay>,
 }
 
 impl RenderedFrame {
+    pub fn scroll_view(&self) -> Option<(Geometry, f64)> {
+        self.scroll_geometry.map(|g| (g, self.scroll_row))
+    }
+
+    #[cfg(windows)]
+    pub fn divider_texture(&self) -> Option<&ID3D11Texture2D> {
+        self.scroll_divider.as_ref()
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }
@@ -688,6 +743,10 @@ impl TestCaptionRenderer {
             layout: public_layout,
             diagnostics,
             texture: TextureHandle::Test(TestTextureHandle::new()),
+            scroll_geometry: None,
+            scroll_row: 0.,
+            #[cfg(windows)]
+            scroll_divider: None,
             debug_overlay,
         })
     }
@@ -710,6 +769,9 @@ struct WindowsCaptionRenderer {
     texture: ID3D11Texture2D,
     surface_width_px: u32,
     surface_height_px: u32,
+    raster_scale: f32,
+    scroll_atlas: Option<scroll_atlas::Atlas>,
+    scroll_turns: Option<[scroll_atlas::TurnRaster; 2]>,
     caches: WindowsRendererCaches,
     previous_layout: Option<ResolvedFrameLayout>,
     previous_debug_overlay_visible: bool,
@@ -759,7 +821,7 @@ impl WindowsCaptionRenderer {
             DEFAULT_SURFACE_HEIGHT_PX,
         )?;
         let d2d_context = create_d2d_context(&device, &d2d_factory)?;
-        let target_bitmap = create_target_bitmap(&d2d_context, &texture)?;
+        let target_bitmap = create_target_bitmap(&d2d_context, &texture, false)?;
         unsafe {
             d2d_context.SetTarget(&target_bitmap);
             d2d_context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -811,6 +873,9 @@ impl WindowsCaptionRenderer {
             texture,
             surface_width_px: DEFAULT_SURFACE_WIDTH_PX,
             surface_height_px: DEFAULT_SURFACE_HEIGHT_PX,
+            raster_scale: 1.,
+            scroll_atlas: None,
+            scroll_turns: None,
             caches: WindowsRendererCaches::default(),
             previous_layout: None,
             previous_debug_overlay_visible: false,
@@ -1086,7 +1151,7 @@ impl WindowsCaptionRenderer {
             block.content_width_px,
             line.font_size_px * 1.15,
         )?;
-        render_text_layout_to_command_list(
+        record_glyph_commands(
             &self.d2d_context,
             &self.d2d_factory,
             &text_layout,
@@ -1097,6 +1162,7 @@ impl WindowsCaptionRenderer {
                 .abs()
                 .max(outline_offsets_px()[2].1.abs())
                 * 2.0,
+            (self.raster_scale != 1.).then_some(1. / 16.),
         )
     }
 
@@ -1236,7 +1302,7 @@ impl WindowsCaptionRenderer {
             self.cache_outline_brush.SetOpacity(0.85);
         }
 
-        let visual = render_text_layout_to_command_list(
+        let visual = record_glyph_commands(
             &self.d2d_context,
             &self.d2d_factory,
             &text_layout,
@@ -1247,6 +1313,7 @@ impl WindowsCaptionRenderer {
                 .abs()
                 .max(outline_offsets_px()[2].1.abs())
                 * 2.0,
+            (self.raster_scale != 1.).then_some(1. / 16.),
         );
         unsafe {
             self.cache_self_text_brush.SetOpacity(1.0);
@@ -1350,7 +1417,7 @@ impl WindowsCaptionRenderer {
             return Ok(());
         }
         let texture = create_target_texture(&self._d3d_device, width, height)?;
-        let target_bitmap = create_target_bitmap(&self.d2d_context, &texture)?;
+        let target_bitmap = create_target_bitmap(&self.d2d_context, &texture, false)?;
         unsafe {
             self.d2d_context.SetTarget(&target_bitmap);
         }
@@ -1359,6 +1426,20 @@ impl WindowsCaptionRenderer {
         self.surface_width_px = width;
         self.surface_height_px = height;
         self.previous_layout = None;
+        Ok(())
+    }
+
+    fn draw_turn(&self, policy: &CaptionLayoutPolicy, block: &ResolvedBlockLayout, prepared: &PreparedFrameVisuals, local_top: Option<f32>) -> Result<(), CaptionRenderError> {
+        if let Some(cached) = self.cacheable_block(block).then(|| prepared.blocks.get(&self.block_cache_key(block))).flatten() {
+            return self.draw_cached_command_list_with_state(cached, block.bounds.left_px, local_top.unwrap_or(block.bounds.top_px), block.opacity, block.render_height_scale);
+        }
+        let main_role = (block.main_offset_y_px != 0.).then(||block.main_line_role());
+        for (role,line) in block_lines(block).filter(|(_,line)|!line.text.trim().is_empty()) {
+            let visual = self.prepared_line_visual(prepared,block,line,role)?;
+            let y = local_top.map_or(line.origin_y, |top|top + stable_line_origin_y(block,line)*block.render_height_scale);
+            let offset = if Some(role)==main_role {block.main_offset_y_px} else {0.};
+            self.draw_cached_command_list_with_state(&visual, block.bounds.left_px+policy.strip_horizontal_padding_px() as f32, y+offset, block.opacity, block.render_height_scale)?;
+        }
         Ok(())
     }
 
@@ -1371,7 +1452,8 @@ impl WindowsCaptionRenderer {
         height: u32,
         debug_overlay: Option<CaptionDebugOverlay>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
-        self.ensure_surface_size(width, height)?;
+        let (pixel_width, pixel_height) = ((width as f32 * self.raster_scale).round() as u32, (height as f32 * self.raster_scale).round() as u32);
+        self.ensure_surface_size(pixel_width, pixel_height)?;
         self.frame_text_format_cache_hits = 0;
         self.frame_text_format_cache_misses = 0;
         let mut diagnostics = RenderDiagnostics::default();
@@ -1420,8 +1502,15 @@ impl WindowsCaptionRenderer {
                 .max(DEBUG_OVERLAY_DAMAGE_BOTTOM_PX.min(layout.surface_height_px as f32));
             diagnostics.debug_overlay_clear_count += 1;
         }
+        let sprites = if self.raster_scale != 1. {
+            self.prepare_scroll_turns(policy, &layout, &prepared, presentation.text_scale)?
+        } else { [None,None] };
+        let clip = D2D_RECT_F {left:0.,top:damage_band.top_px,right:width as f32,bottom:damage_band.bottom_px};
         unsafe {
             self.d2d_context.SetTarget(&self.target_bitmap);
+            if self.raster_scale != 1. {
+                self.d2d_context.SetDpi(96. * self.raster_scale, 96. * self.raster_scale);
+            }
             self.d2d_context.BeginDraw();
             self.d2d_context.PushAxisAlignedClip(
                 &D2D_RECT_F {
@@ -1443,55 +1532,25 @@ impl WindowsCaptionRenderer {
 
         unsafe {
             self.d2d_context.PushAxisAlignedClip(
-                &D2D_RECT_F {
-                    left: 0.0,
-                    top: damage_band.top_px,
-                    right: layout.surface_width_px as f32,
-                    bottom: damage_band.bottom_px,
-                },
+                &clip,
                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
             );
         }
         let render_result = (|| {
-            for block in &layout.visible_blocks {
+            for (i, block) in layout.visible_blocks.iter().enumerate() {
                 if !bounds_intersect_damage_band(block.rendered_visual_bounds(), damage_band) {
                     continue;
                 }
 
-                if let Some(cached_block) = self
-                    .cacheable_block(block)
-                    .then(|| prepared.blocks.get(&self.block_cache_key(block)))
-                    .flatten()
-                {
-                    self.draw_cached_command_list_with_state(
-                        cached_block,
-                        block.bounds.left_px,
-                        block.bounds.top_px,
-                        block.opacity,
-                        block.render_height_scale,
-                    )?;
-                    continue;
-                }
-
-                let main_role = (block.main_offset_y_px != 0.0).then(|| block.main_line_role());
-                for (role, line) in block_lines(block) {
-                    let trimmed = line.text.trim();
-                    if trimmed.is_empty() {
-                        continue;
+                if let Some(sprite) = sprites.get(i).and_then(Option::as_ref) {
+                    unsafe {
+                        self.d2d_context.SetDpi(96.,96.);
+                        let offset = Vector2 { X:0., Y:(block.bounds.top_px * SCALE).round() - 16. };
+                        self.d2d_context.DrawImage(sprite, Some(&offset), None, windows::Win32::Graphics::Direct2D::D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                        self.d2d_context.SetDpi(96.*SCALE,96.*SCALE);
                     }
-                    let line_visual = self.prepared_line_visual(&prepared, block, line, role)?;
-                    let main_offset = if Some(role) == main_role {
-                        block.main_offset_y_px
-                    } else {
-                        0.0
-                    };
-                    self.draw_cached_command_list_with_state(
-                        &line_visual,
-                        block.bounds.left_px + policy.strip_horizontal_padding_px() as f32,
-                        line.origin_y + main_offset,
-                        block.opacity,
-                        block.render_height_scale,
-                    )?;
+                } else {
+                    self.draw_turn(policy, block, &prepared, None)?;
                 }
             }
             if let Some(band) = layout
@@ -1507,12 +1566,15 @@ impl WindowsCaptionRenderer {
             self.record_cache_sizes(&mut diagnostics);
             let public_layout: CaptionLayoutResult = layout.clone().into();
             Ok(RenderedFrame {
-                width: public_layout.surface_width_px,
-                height: public_layout.surface_height_px,
+                width: pixel_width,
+                height: pixel_height,
                 fully_transparent: !layout_has_drawable_text,
                 layout: public_layout,
                 diagnostics,
                 texture: TextureHandle::D3D11(self.texture.clone()),
+                scroll_geometry: None,
+                scroll_row: 0.,
+                scroll_divider: None,
                 debug_overlay,
             })
         })()
@@ -1525,6 +1587,9 @@ impl WindowsCaptionRenderer {
                 .EndDraw(None, None)
                 .map_err(|error| CaptionRenderError::from_windows("draw", error))
         };
+        if self.raster_scale != 1. {
+            unsafe { self.d2d_context.SetDpi(96.0, 96.0) };
+        }
 
         match (render_result, end_draw_result) {
             (Err(error), _) => Err(error),
@@ -2108,6 +2173,7 @@ fn create_target_texture(
 fn create_target_bitmap(
     context: &ID2D1DeviceContext,
     texture: &ID3D11Texture2D,
+    sampleable: bool,
 ) -> Result<ID2D1Bitmap1, CaptionRenderError> {
     let dxgi_surface: IDXGISurface = texture
         .cast()
@@ -2119,7 +2185,7 @@ fn create_target_bitmap(
         },
         dpiX: 96.0,
         dpiY: 96.0,
-        bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        bitmapOptions: if sampleable { D2D1_BITMAP_OPTIONS_TARGET } else { D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW },
         colorContext: ManuallyDrop::new(None),
     };
     unsafe {

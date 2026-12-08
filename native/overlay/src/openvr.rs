@@ -1,3 +1,4 @@
+use crate::basic_scroll::Geometry;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -479,6 +480,10 @@ impl OpenVrRuntimeEvent {
 pub trait OverlayFrameSubmitter {
     fn submit_frame(&mut self, frame: &RenderedFrame) -> Result<(), OpenVrError>;
 
+    fn request_scroll_bounds(&mut self, _geometry: Geometry, _row: f64) -> Result<(), OpenVrError> {
+        Err(OpenVrError::Init("scroll bounds are unavailable".into()))
+    }
+
     fn display_refresh_rate_hz(&self) -> Option<f32> {
         None
     }
@@ -648,6 +653,31 @@ impl OpenVrOverlay {
     pub fn output_adapter(&self) -> OpenVrOutputAdapter {
         self.backend.output_adapter()
     }
+    #[cfg(windows)]
+    fn set_texture_bounds(&mut self, uv: [f32; 4]) -> Result<(), OpenVrError> {
+        let OpenVrBackend::Windows(overlay) = &mut self.backend;
+        overlay.card_presentation = None;
+        let set = overlay.overlay_api().SetOverlayTextureBounds
+            .ok_or_else(missing_overlay_method("SetOverlayTextureBounds"))?;
+        let mut bounds = openvr_sys::VRTextureBounds_t {
+            uMin: uv[0], vMin: uv[1], uMax: uv[2], vMax: uv[3],
+        };
+        map_overlay_error("texture_bounds", unsafe { set(overlay.overlay_handle, &mut bounds) })
+    }
+
+    #[cfg(windows)]
+    pub fn tracking_point(&self, uv: [f32; 2]) -> Result<[f32; 3], OpenVrError> {
+        let OpenVrBackend::Windows(overlay) = &self.backend;
+        let get = overlay.overlay_api().GetTransformForOverlayCoordinates
+            .ok_or_else(missing_overlay_method("GetTransformForOverlayCoordinates"))?;
+        let mut matrix = openvr_sys::HmdMatrix34_t { m: [[0.0; 4]; 3] };
+        map_overlay_error("overlay_coordinates", unsafe {
+            get(overlay.overlay_handle, openvr_sys::ETrackingUniverseOrigin_TrackingUniverseStanding,
+                openvr_sys::HmdVector2_t { v: uv }, &mut matrix)
+        })?;
+        Ok(matrix.m.map(|row| row[3]))
+    }
+
 
     pub fn set_tracked_presentation(
         &mut self,
@@ -755,6 +785,39 @@ impl OpenVrOverlay {
 }
 
 impl OverlayFrameSubmitter for OpenVrOverlay {
+    #[cfg(windows)]
+    fn request_scroll_bounds(&mut self, geometry: Geometry, row: f64) -> Result<(), OpenVrError> {
+        let uv = geometry.uv(row);
+        let OpenVrBackend::Windows(o) = &self.backend;
+        if o.scroll_uv != Some(uv) {
+            self.set_texture_bounds(uv)?;
+            let OpenVrBackend::Windows(o) = &mut self.backend;
+            o.scroll_uv = Some(uv);
+        }
+        let OpenVrBackend::Windows(o) = &self.backend;
+        if o.scroll_geometry == Some(geometry) { return Ok(()); }
+        let width = o.placement_policy.width_meters;
+        let expected = width * geometry.height as f32 / crate::basic_scroll::WIDTH as f32;
+        for pass in 0..2 {
+            let a = self.tracking_point([0.,0.])?;
+            let b = self.tracking_point([0.,1.])?;
+            let height = a.into_iter().zip(b).map(|(x,y)|(x-y).powi(2)).sum::<f32>().sqrt();
+            if (height - expected).abs() < 0.002 {
+                let OpenVrBackend::Windows(o) = &mut self.backend;
+                o.scroll_geometry = Some(geometry);
+                return Ok(());
+            }
+            if pass == 0 && height.is_finite() && height > 0. {
+                let OpenVrBackend::Windows(o) = &mut self.backend;
+                let aspect = o.scroll_aspect * height / expected;
+                let set = o.overlay_api().SetOverlayTexelAspect.ok_or_else(missing_overlay_method("SetOverlayTexelAspect"))?;
+                map_overlay_error("scroll_aspect", unsafe {set(o.overlay_handle,aspect)})?;
+                o.scroll_aspect = aspect;
+            }
+        }
+        Err(OpenVrError::Init("scroll viewport world height mismatch".into()))
+    }
+
     fn submit_frame(&mut self, frame: &RenderedFrame) -> Result<(), OpenVrError> {
         self.backend.submit_frame(frame)
     }
@@ -1362,6 +1425,12 @@ struct WindowsOpenVrOverlay {
     visible: bool,
     output_adapter: OpenVrOutputAdapter,
     _session: Rc<WindowsOpenVrSession>,
+    scroll_uv: Option<[f32;4]>,
+    scroll_geometry: Option<Geometry>,
+    scroll_aspect: f32,
+    divider: Option<Box<WindowsOpenVrOverlay>>,
+    divider_texture: Option<windows::Win32::Graphics::Direct3D11::ID3D11Texture2D>,
+    published_scroll_texture: Option<windows::Win32::Graphics::Direct3D11::ID3D11Texture2D>,
 }
 
 #[cfg(windows)]
@@ -1385,6 +1454,12 @@ impl WindowsOpenVrOverlay {
             system_api,
             compositor_api,
             overlay_handle,
+            scroll_uv: None,
+            scroll_geometry: None,
+            scroll_aspect: 1.,
+            divider: None,
+            divider_texture: None,
+            published_scroll_texture: None,
             placement_policy: OverlayPlacementPolicy::default(),
             applied_placement_policy: None,
             tracked_presentation: None,
@@ -1398,7 +1473,42 @@ impl WindowsOpenVrOverlay {
     }
 
     fn submit_frame(&mut self, frame: &RenderedFrame) -> Result<(), OpenVrError> {
-        submit_texture(self, frame)
+        if frame.scroll_view().is_some() {
+            if let Some(texture) = frame.divider_texture() {
+                if self.divider.is_none() {
+                    let rule = Self::in_session(self._session.clone(), &format!("scroll-rule.{}",self.overlay_handle))?;
+                    let set = self.overlay_api().SetOverlaySortOrder.ok_or_else(missing_overlay_method("SetOverlaySortOrder"))?;
+                    map_overlay_error("scroll_divider_order",unsafe {set(rule.overlay_handle,1)})?;
+                    self.divider = Some(Box::new(rule));
+                }
+                let policy = self.placement_policy.clone();
+                let parent = self.overlay_handle;
+                let rule = self.divider.as_mut().unwrap();
+                rule.placement_policy = policy;
+                rule.apply_placement()?;
+                if rule.placement_policy.is_spatial_locked() {
+                    let get = rule.overlay_api().GetOverlayTransformAbsolute.ok_or_else(missing_overlay_method("GetOverlayTransformAbsolute"))?;
+                    let set = rule.overlay_api().SetOverlayTransformAbsolute.ok_or_else(missing_overlay_method("SetOverlayTransformAbsolute"))?;
+                    let mut origin = openvr_sys::ETrackingUniverseOrigin_TrackingUniverseStanding;
+                    let mut matrix = openvr_sys::HmdMatrix34_t {m:[[0.;4];3]};
+                    map_overlay_error("scroll_parent_pose",unsafe {get(parent,&mut origin,&mut matrix)})?;
+                    map_overlay_error("scroll_divider_pose",unsafe {set(rule.overlay_handle,origin,&mut matrix)})?;
+                }
+                if self.divider_texture.as_ref() != Some(texture) {
+                    rule.set_overlay_texture(texture.as_raw())?;
+                    self.divider_texture = Some(texture.clone());
+                }
+                rule.set_overlay_visible(self.visible)?;
+            } else if let Some(rule) = &mut self.divider {
+                self.divider_texture = None;
+                rule.set_overlay_visible(false)?;
+            }
+        }
+        submit_texture(self, frame)?;
+        if frame.scroll_view().is_some() {
+            self.published_scroll_texture = frame.d3d11_texture().cloned();
+        }
+        Ok(())
     }
 
     fn configure_overlay(&mut self) -> Result<(), OpenVrError> {
@@ -1491,6 +1601,8 @@ impl WindowsOpenVrOverlay {
         if self.overlay_api.is_null() {
             return Ok(());
         }
+        let divider = self.divider.take().map_or(Ok(()), |mut r| r.release_resources());
+        self.divider_texture = None;
         let result = self
             .overlay_api()
             .DestroyOverlay
@@ -1502,7 +1614,8 @@ impl WindowsOpenVrOverlay {
         self.overlay_api = std::ptr::null_mut();
         self.system_api = std::ptr::null_mut();
         self.compositor_api = None;
-        result
+        self.published_scroll_texture = None;
+        result.and(divider)
     }
     fn poll_runtime_events(&mut self, max_events: usize) -> Vec<OpenVrRuntimeEvent> {
         let mut events = Vec::new();
@@ -1550,6 +1663,9 @@ impl WindowsOpenVrOverlay {
     }
 
     fn set_overlay_visible(&mut self, visible: bool) -> Result<(), OpenVrError> {
+        if let Some(rule) = &mut self.divider {
+            rule.set_overlay_visible(visible && self.divider_texture.is_some())?;
+        }
         let actual_visible = self.observed_overlay_visible();
         if actual_visible.unwrap_or(self.visible) == visible {
             self.visible = actual_visible.unwrap_or(visible);

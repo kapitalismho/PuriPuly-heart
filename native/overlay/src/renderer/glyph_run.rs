@@ -28,6 +28,7 @@ struct GeometryTextRenderer {
     fill_brush: ID2D1SolidColorBrush,
     outline_brush: ID2D1SolidColorBrush,
     outline_stroke_width_px: f32,
+    curve_flatness_dip: Option<f32>,
 }
 
 #[cfg(windows)]
@@ -101,6 +102,22 @@ impl IDWriteTextRenderer_Impl for GeometryTextRenderer_Impl {
             )?;
             sink.Close()?;
         }
+        let path = if let Some(flatness) = self.curve_flatness_dip {
+            let flattened = unsafe { self.d2d_factory.CreatePathGeometry()? };
+            let sink = unsafe { flattened.Open()? };
+            unsafe {
+                path.Simplify(
+                    windows::Win32::Graphics::Direct2D::D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES,
+                    None,
+                    flatness,
+                    &sink,
+                )?;
+                sink.Close()?;
+            }
+            flattened
+        } else {
+            path
+        };
 
         let transform = Matrix3x2 {
             M11: 1.0,
@@ -170,6 +187,27 @@ pub(crate) fn render_text_layout_to_command_list(
     outline_brush: &ID2D1SolidColorBrush,
     outline_stroke_width_px: f32,
 ) -> Result<ID2D1CommandList, CaptionRenderError> {
+    record_glyph_commands(
+        cache_context,
+        d2d_factory,
+        text_layout,
+        fill_brush,
+        outline_brush,
+        outline_stroke_width_px,
+        None,
+    )
+}
+
+#[cfg(windows)]
+pub(crate) fn record_glyph_commands(
+    cache_context: &ID2D1DeviceContext,
+    d2d_factory: &ID2D1Factory1,
+    text_layout: &IDWriteTextLayout,
+    fill_brush: &ID2D1SolidColorBrush,
+    outline_brush: &ID2D1SolidColorBrush,
+    outline_stroke_width_px: f32,
+    curve_flatness_dip: Option<f32>,
+) -> Result<ID2D1CommandList, CaptionRenderError> {
     let previous_target = unsafe { cache_context.GetTarget().ok() };
     let command_list = unsafe {
         cache_context
@@ -187,6 +225,7 @@ pub(crate) fn render_text_layout_to_command_list(
         fill_brush: fill_brush.clone(),
         outline_brush: outline_brush.clone(),
         outline_stroke_width_px,
+        curve_flatness_dip,
     };
     let text_renderer: IDWriteTextRenderer = renderer.into();
     let draw_result = unsafe {

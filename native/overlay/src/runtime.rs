@@ -12,6 +12,7 @@ use tokio::io::{self, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::{sleep_until, Instant};
 
+use crate::basic_scroll::{Geometry, ScrollScene};
 use crate::bridge::{BridgeClient, BridgeError, BridgeIncoming, OverlayBridgeEvent};
 use crate::frame_cycle::{FrameCycleResult as FrameCycleOutcome, FrameProgress};
 use crate::logging::OverlayLogger;
@@ -285,6 +286,8 @@ pub struct PresentationRuntime {
     diagnostic_dropped: u64,
     reliable_delivery_failures: u64,
     caption_slide: Option<CaptionSlide>,
+    scroll: Option<ScrollScene>,
+    scroll_cadence: Duration,
 }
 
 #[derive(Debug, Clone)]
@@ -395,6 +398,8 @@ impl PresentationRuntime {
             diagnostic_dropped: 0,
             reliable_delivery_failures: 0,
             caption_slide: None,
+            scroll: None,
+            scroll_cadence: Duration::ZERO,
         };
         if runtime.state.seed_snapshot(&snapshot) {
             runtime.redraw_requested = true;
@@ -440,6 +445,15 @@ impl PresentationRuntime {
 
         let previous_calibration = self.state.calibration().clone();
         let visual_changed = self.state.apply_snapshot(&snapshot);
+        if let Some(scroll) = &mut self.scroll {
+            if previous_calibration != snapshot.calibration {
+                scroll.cancel_motion();
+            } else {
+                scroll.retire_missing(|channel, key, appearance| self.state.scene().slots().iter().flatten().any(|b|
+                    (channel == Some(CaptionChannel::PeerChannel)) == (b.channel == "peer")
+                    && key == b.occupant_key && appearance == b.appearance_seq));
+            }
+        }
         if let Some(slide) = &mut self.caption_slide {
             slide.prune(&self.state);
         }
@@ -701,6 +715,7 @@ impl PresentationRuntime {
         self.redraw_requested = false;
         self.hide_deadline = None;
         self.caption_slide = None;
+        self.scroll = None;
         self.retained_frame = None;
         self.overlay_visible = false;
         self.first_texture_submitted = false;
@@ -808,6 +823,7 @@ impl PresentationRuntime {
         let scene_generation = self.state.snapshot().revision;
         let mut presentation_causes = std::mem::take(&mut self.pending_presentation_causes);
         let mut blocks = self.caption_blocks();
+        let scroll_geometry = self.scroll.as_ref().map(|_| Geometry::new(presentation.text_scale));
         let sampled_at = self.caption_slide.as_ref().map(|_| Instant::now());
         let allow_entrances = self.first_texture_submitted;
         let mut displaced = false;
@@ -917,6 +933,8 @@ impl PresentationRuntime {
         }
         let retained_before_cycle = self.retained_frame.take();
         let render_started = Instant::now();
+        let next_scroll = self.scroll.as_ref().zip(scroll_geometry).filter(|_| !cached_rehandoff)
+            .map(|(scene, g)|scene.prepare(&blocks,g,self.first_texture_submitted));
         let (frame, fresh_render) = if cached_rehandoff {
             (
                 retained_before_cycle
@@ -926,7 +944,9 @@ impl PresentationRuntime {
             )
         } else {
             drop(retained_before_cycle);
-            let render_result = if blocks.is_empty() {
+            let render_result = if let Some((scene, g)) = next_scroll.as_ref().zip(scroll_geometry) {
+                renderer.render_scroll_frame(blocks.clone(), scene, g)
+            } else if blocks.is_empty() {
                 renderer.render_empty_frame()
             } else {
                 renderer.render_blocks_with_debug_overlay(blocks.clone(), None)
@@ -1010,13 +1030,12 @@ impl PresentationRuntime {
             readiness_outcome,
             duration_us(readiness_started.elapsed()),
         );
+        if let Some(message) = pending_message.filter(|_| matches!(readiness_outcome, ReadinessOutcome::Ready | ReadinessOutcome::Cancelled | ReadinessOutcome::TimedOut)) {
+            self.retain_failed_presentation_causes(presentation_correlation);
+            return Ok(FrameCycleOutcome::Preempted(message));
+        }
         if readiness_outcome != ReadinessOutcome::Ready {
             self.retain_failed_presentation_causes(presentation_correlation);
-            if readiness_outcome == ReadinessOutcome::Cancelled && pending_message.is_some() {
-                return Ok(FrameCycleOutcome::Preempted(
-                    pending_message.expect("cancelled readiness has pending message"),
-                ));
-            }
             let failure = match readiness_outcome {
                 ReadinessOutcome::TimedOut => RuntimeFailure::ReadinessTimedOut,
                 ReadinessOutcome::Cancelled => RuntimeFailure::ReadinessCancelled,
@@ -1078,6 +1097,12 @@ impl PresentationRuntime {
         }
         #[cfg(windows)]
         renderer.flush_submitted_frame();
+        if let Some((mut scene, geometry)) = next_scroll.zip(scroll_geometry) {
+            openvr.request_scroll_bounds(geometry,scene.requested_row)
+                .map_err(|e|RuntimeFailure::OpenVr(e.native_failure().at("scroll_bounds")))?;
+            scene.published(Instant::now(), self.scroll_cadence);
+            self.scroll = Some(scene);
+        }
         if should_show_after_submit {
             self.presentation_diagnostics.configure_event_metadata(
                 "frame_submit_text_visible",
@@ -1854,12 +1879,18 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             .and_then(CaptionSlide::next_due)
     }
 
+    fn next_scroll_due(&self) -> Option<Instant> {
+        self.runtime.scroll.as_ref().filter(|_| !self.runtime.redraw_requested)
+            .and_then(|s| s.next_due)
+    }
+
     fn next_retry_wake(&self) -> Option<Instant> {
         [
             self.next_fresh_due(),
             self.readiness_retry_due,
             self.readiness_no_progress_deadline,
             self.next_caption_slide_due(),
+            self.next_scroll_due(),
             Some(self.next_status_due),
         ]
         .into_iter()
@@ -2044,6 +2075,9 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
 
     fn note_readiness_timeout(&mut self) -> Result<(), RuntimeFailure> {
         let now = Instant::now();
+        if let Some(scroll) = &mut self.runtime.scroll {
+            scroll.cancel_motion();
+        }
         self.readiness_timeouts_since_success =
             self.readiness_timeouts_since_success.saturating_add(1);
         let deadline = *self
@@ -2069,6 +2103,9 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         }
         match result {
             Ok(FrameCycleOutcome::NoWork) if self.runtime.spatial_pose_retry_pending() => {
+                if let Some(scroll) = &mut self.runtime.scroll {
+                    scroll.cancel_motion();
+                }
                 self.pose_wait_suspended = true;
                 self.complete_due_progress();
                 self.readiness_retry_due = Some(Instant::now() + self.retry_policy.cadence);
@@ -2576,6 +2613,13 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                                 }
                                 pending_message = outcome.pending_message();
                             }
+                        } else if self.next_scroll_due().is_some_and(|t|t<=now) {
+                            let scene = self.runtime.scroll.as_mut().expect("active scroll");
+                            if let Some(row) = scene.sample(now,self.runtime.scroll_cadence) {
+                                let geometry = scene.geometry.expect("published scroll viewport");
+                                self.openvr.as_mut().expect("active overlay").request_scroll_bounds(geometry,row)
+                                    .map_err(|e|RuntimeFailure::OpenVr(e.native_failure().at("scroll_bounds")))?;
+                            }
                         }
                         None
                     }
@@ -2844,7 +2888,7 @@ async fn run_with_manifest_and_profile(
             initialize_runtime_resources(&manifest, &logger).await
         })
         .await;
-        let ((renderer, openvr), mut bridge, snapshot) = match initialized {
+        let ((renderer, openvr, scroll_period), mut bridge, snapshot) = match initialized {
             Ok(initialized) => initialized,
             Err(error) => {
                 emit_startup_failure(&logger, &error).await;
@@ -2859,6 +2903,9 @@ async fn run_with_manifest_and_profile(
             quiet_tail_profile,
             handoff_experiment,
         );
+        if let Some(period) = scroll_period {
+            owner.runtime.use_basic_scroll(period);
+        }
         if caption_slide::enabled_from_env() {
             owner.runtime.caption_slide = Some(CaptionSlide::default());
         }
@@ -3014,42 +3061,61 @@ async fn initialize_and_connect_runtime<R>(
 async fn initialize_runtime_resources(
     manifest: &OverlayManifest,
     logger: &OverlayLogger,
-) -> Result<(CaptionRenderer, OpenVrOverlay), StartupError> {
+) -> Result<(CaptionRenderer, OpenVrOverlay, Option<Duration>), StartupError> {
     let openvr =
         OpenVrOverlay::new(&manifest.overlay_instance_id).map_err(startup_error_from_openvr)?;
-    let renderer = create_runtime_renderer(&openvr).map_err(startup_error_from_renderer)?;
+    let scroll = std::env::var_os("PURIPULY_CAPTION_MOTION").is_some_and(|v| v == "scroll");
+    let period = if scroll {
+        let hz = openvr.display_refresh_rate_hz().filter(|v|(20.0..=360.0).contains(v))
+            .ok_or_else(|| StartupError::Other("scroll needs a valid headset refresh rate".into()))?;
+        Some(Duration::from_secs_f64(1. / f64::from(hz)))
+    } else { None };
+    let renderer = create_runtime_renderer(&openvr,scroll).map_err(startup_error_from_renderer)?;
     if let Some(warning) = renderer.font_initialization_warning() {
         logger
             .warn(warning)
             .await
             .map_err(|error| StartupError::Other(error.to_string()))?;
     }
-    Ok((renderer, openvr))
+    Ok((renderer, openvr, period))
 }
 
 fn create_runtime_renderer(
     openvr: &OpenVrOverlay,
+    scroll: bool,
 ) -> Result<CaptionRenderer, crate::renderer::CaptionRenderError> {
     #[cfg(windows)]
     {
+        if scroll { return CaptionRenderer::new_for_scroll_view(Some(&openvr.output_adapter())); }
         CaptionRenderer::new_for_openvr(&openvr.output_adapter())
     }
 
     #[cfg(not(windows))]
     {
-        let _ = openvr;
+        let _ = (openvr,scroll);
         CaptionRenderer::new_for_test()
     }
 }
 
 impl PresentationRuntime {
+    fn use_basic_scroll(&mut self, period: Duration) {
+        self.state.use_basic_scroll();
+        self.last_logical_caption_identity = logical_caption_identity(&self.state);
+        self.scroll = Some(ScrollScene::default());
+        self.scroll_cadence = period;
+    }
+
     pub fn caption_blocks(&self) -> Vec<CaptionBlock> {
         self.state
             .scene()
             .slots()
             .iter()
             .flatten()
-            .map(caption_block_for_strip)
+            .map(|slot| {
+                let mut block = caption_block_for_strip(slot);
+                if self.scroll.is_some() { block.occupant_generation = slot.appearance_seq; }
+                block
+            })
             .collect()
     }
 }
@@ -4068,6 +4134,7 @@ mod tests {
 
     #[derive(Default)]
     struct MotionSubmitter {
+        requested: Vec<(crate::basic_scroll::Geometry, f64)>,
         fake: FakeOpenVr,
         caches: Vec<[u32; 6]>,
     }
@@ -4084,6 +4151,11 @@ mod tests {
                 d.block_cache_misses,
             ]);
             self.fake.submit_frame(frame)
+        }
+
+        fn request_scroll_bounds(&mut self,g:crate::basic_scroll::Geometry,row:f64)->Result<(),OpenVrError>{
+            self.requested.push((g,row));
+            Ok(())
         }
 
         fn set_overlay_visible(&mut self, visible: bool) -> Result<(), OpenVrError> {
@@ -4126,6 +4198,10 @@ mod tests {
             enabled: bool,
             initial: OverlayPresentationBlock,
         ) -> Self {
+            Self::configured(renderer,profile,enabled,initial,false).await
+        }
+
+        async fn configured(renderer:CaptionRenderer,profile:QuietTailProfile,enabled:bool,initial:OverlayPresentationBlock,scroll:bool)->Self {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let manifest = controlled_manifest(listener.local_addr().unwrap());
             let server = async {
@@ -4155,6 +4231,7 @@ mod tests {
                 profile,
             );
             owner.runtime.caption_slide = enabled.then(super::CaptionSlide::default);
+            if scroll {owner.runtime.use_basic_scroll(Duration::from_millis(11));}
             owner
                 .runtime
                 .submit_initial_frame_message_aware(
@@ -4359,6 +4436,7 @@ mod tests {
                     .as_ref()
                     .and_then(super::CaptionSlide::next_due)
                     .is_some()
+                || self.owner.next_scroll_due().is_some()
                 || self.owner.readiness_retry_due.is_some()
                 || self.owner.readiness_no_progress_deadline.is_some()
                 || self.owner.retry_episodes.schedules().next().is_some()
@@ -4417,10 +4495,86 @@ mod tests {
                 .await;
             assert!(self.owner.resources_released());
             assert!(self.owner.runtime.caption_slide.is_none());
+            assert!(self.owner.runtime.scroll.is_none());
             let _ = self.bridge.close().await;
             self.logger.shutdown().unwrap();
             result
         }
+    }
+
+    #[tokio::test]
+    async fn basic_scroll_owner_recovers_at_rest_then_accepts_fresh_motion() {
+        let a = slot_block("self:a","a",1,"self","resident");
+        let b = slot_block("peer:b","b",2,"peer","recovered");
+        let c = slot_block("self:c","c",3,"self","next");
+        let renderer = CaptionRenderer::new_for_test().unwrap();
+        renderer.set_test_readiness_terminal_outcome_on_call(2,crate::ReadinessOutcome::TimedOut);
+        let mut h = MotionHarness::configured(renderer,QuietTailProfile::default(),false,a.clone(),true).await;
+        h.collect("startup",1,Duration::ZERO);
+        let result = h.window("recovery",&[(0,json!({"revision":2,"blocks":[a,b.clone()]}))],300).await;
+        assert_eq!(result["submissions"],1);
+        assert!(result["stages"].as_array().unwrap().iter().any(|r|r["outcome"]=="timed_out"));
+        assert!(h.owner.openvr.as_ref().unwrap().requested.iter().all(|(_,row)|*row==0.));
+        let n=h.owner.openvr.as_ref().unwrap().requested.len();
+        assert_eq!(h.window("fresh",&[(0,json!({"revision":3,"blocks":[b,c]}))],350).await["submissions"],1);
+        assert!(h.owner.openvr.as_ref().unwrap().requested.len()>n+2);
+        h.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn basic_scroll_owner_schedules_bounds_only_and_preserves_retry_and_idle() {
+        for profile in [QuietTailProfile::default(),QuietTailProfile::P05] {
+            let a=slot_block("self:a","a",1,"self","steady survivor");
+            let b=slot_block("peer:b","b",2,"peer","arrived");
+            let mut h=MotionHarness::configured(CaptionRenderer::new_for_test().unwrap(),profile,false,a.clone(),true).await;
+            assert_eq!(h.collect("startup",1,Duration::ZERO)["submissions"],1);
+            let g=crate::basic_scroll::Geometry::new(1.);
+            assert_eq!(h.owner.runtime.caption_blocks()[0].slot_top_px * crate::basic_scroll::SCALE, g.anchor(1,0,false).1 as f32);
+            let changed=h.window("half",&[(0,json!({"revision":2,"blocks":[a,b],"native_fresh_render_generations":{"peer":1},"native_fresh_render_targets":{"peer":"peer:b"}}))],660).await;
+            let calls=&h.owner.openvr.as_ref().unwrap().requested;
+            assert!(calls.len()>3);
+            assert_eq!(calls.last().unwrap().1, f64::from(g.anchor(1,0,false).1-g.anchor(2,0,false).1));
+            let audit=h.owner.fresh_retry_audit_for_test();
+            let completed=audit.iter().filter(|(_,_,o,_,_)|*o=="completed").count();
+            if profile==QuietTailProfile::P05 {assert!((1..=NATIVE_FRESH_RETRY_MAX_COMPLETED as usize).contains(&completed));} else {assert_eq!(completed,0);}
+            assert_eq!(changed["motion_submissions"],0);
+            assert_eq!(changed["render_returns"],changed["submissions"]);
+            assert_eq!(changed["submissions"].as_u64(),Some(if profile == QuietTailProfile::P05 {completed as u64} else {1}));
+            let n=calls.len();
+            assert_eq!(h.window("rest",&[],85).await["submissions"],0);
+            assert_eq!(h.owner.openvr.as_ref().unwrap().requested.len(),n);
+            assert_eq!(h.owner.fresh_retry_audit_for_test(),audit);
+            h.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn basic_scroll_owner_never_publishes_a_preempted_arrangement() {
+        let a=slot_block("self:a","a",1,"self","held");
+        let b=slot_block("peer:b","b",2,"peer","cancel during readiness");
+        let renderer=CaptionRenderer::new_for_test().unwrap();
+        let started=Arc::new(tokio::sync::Notify::new());
+        renderer.set_test_readiness_pending_yields_on_call(2,usize::MAX);
+        renderer.set_test_readiness_started_notify_on_call(2,started.clone());
+        let mut h=MotionHarness::configured(renderer,QuietTailProfile::default(),false,a.clone(),true).await;
+        let drive=async {
+            send_motion_socket(&mut h.ws,json!({"type":"snapshot","payload":{"revision":2,"blocks":[a,b]}})).await;
+            started.notified().await;
+            send_motion_socket(&mut h.ws,json!({"type":"snapshot","payload":{"revision":3,"blocks":[]}})).await;
+            tokio::time::sleep(Duration::from_millis(70)).await;
+        };
+        tokio::select! {_=h.owner.run_owned_event_loop(&mut h.bridge,&h.logger)=>panic!("owner stopped"),_=drive=>{}}
+        let log=h.collect("canceled",2,Duration::ZERO);
+        let stages=log["stages"].as_array().unwrap();
+        assert!(stages.iter().any(|r|r["scene_generation"]==2 && r["outcome"]=="cancelled"));
+        assert!(!stages.iter().any(|r|r["scene_generation"]==2 && r["stage"]=="submission_returned"));
+        assert!(stages.iter().any(|r|r["scene_generation"]==3 && r["stage"]=="submission_returned"));
+        assert!(h.owner.runtime.caption_blocks().is_empty());
+        assert!(h.owner.next_scroll_due().is_none());
+        let fresh=h.window("fresh",&[(0,json!({"revision":4,"blocks":[slot_block("self:fresh","fresh",3,"self","after clear")]}))],100).await;
+        assert_eq!(fresh["submissions"],1);
+        assert_eq!(h.owner.runtime.caption_blocks()[0].primary_text,"after clear");
+        h.shutdown().await;
     }
 
     #[tokio::test]

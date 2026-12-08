@@ -173,6 +173,12 @@ impl ControlledOwner {
             applied_placement_policy: None,
             tracked_presentation: None,
             card_presentation: None,
+            scroll_uv: None,
+            scroll_geometry: None,
+            scroll_aspect: 1.,
+            divider: None,
+            divider_texture: None,
+            published_scroll_texture: None,
             visible: false,
             output_adapter: OpenVrOutputAdapter {
                 identity: AdapterIdentity::Unavailable,
@@ -384,4 +390,48 @@ fn placement_owner_keeps_explicit_reanchor_and_pose_recovery_independent() {
     fixture.owner.apply_calibration(&head).unwrap();
     assert_eq!(counts(), [3, 2, 3, 3, 2]);
     API.with_borrow(|api| assert_eq!(api.relative, Some(relative(&head))));
+}
+
+#[test]
+fn basic_scroll_bounds_keep_calibrated_width_and_height_in_both_directions() {
+    use super::{OpenVrBackend, OpenVrOverlay, OverlayFrameSubmitter};
+    use crate::basic_scroll::{Geometry, WIDTH};
+    thread_local! {
+        static CROP: RefCell<(Vec<[f32;4]>,f32)> = RefCell::new((Vec::new(),1.));
+    }
+    unsafe extern "C" fn bounds(_handle:u64,b:*mut openvr_sys::VRTextureBounds_t)->openvr_sys::EVROverlayError {
+        let b=unsafe { *b };
+        CROP.with_borrow_mut(|(calls,_)|calls.push([b.uMin,b.vMin,b.uMax,b.vMax]));
+        openvr_sys::EVROverlayError_VROverlayError_None
+    }
+    unsafe extern "C" fn aspect(_handle:u64,a:f32)->openvr_sys::EVROverlayError {
+        CROP.with_borrow_mut(|state|state.1=a);
+        openvr_sys::EVROverlayError_VROverlayError_None
+    }
+    unsafe extern "C" fn point(_handle:u64,_origin:openvr_sys::ETrackingUniverseOrigin,p:openvr_sys::HmdVector2_t,m:*mut openvr_sys::HmdMatrix34_t)->openvr_sys::EVROverlayError {
+        let width=DEFAULT_OVERLAY_WIDTH_METERS;
+        let height=CROP.with_borrow(|s|width*Geometry::new(1.).atlas_rows() as f32/(WIDTH as f32*s.1));
+        unsafe {(*m).m=[[1.,0.,0.,width*p.v[0]],[0.,1.,0.,height*p.v[1]],[0.,0.,1.,0.]];}
+        openvr_sys::EVROverlayError_VROverlayError_None
+    }
+    let g=Geometry::new(1.);
+    let mut api=ControlledOwner::new(3);
+    api._overlay.SetOverlayTextureBounds=Some(bounds);
+    api._overlay.SetOverlayTexelAspect=Some(aspect);
+    api._overlay.GetTransformForOverlayCoordinates=Some(point);
+    let mut overlay=ManuallyDrop::new(OpenVrOverlay {backend:OpenVrBackend::Windows(unsafe {ManuallyDrop::take(&mut api.owner)})});
+    for pos in [0.,1832.25,0.125,31.75,31.75] {
+        overlay.request_scroll_bounds(g,pos).unwrap();
+        let corner=overlay.tracking_point([1.,1.]).unwrap();
+        assert!((corner[0]-DEFAULT_OVERLAY_WIDTH_METERS).abs()<1e-6);
+        assert!((corner[1]-DEFAULT_OVERLAY_WIDTH_METERS*g.height as f32/WIDTH as f32).abs()<1e-6);
+    }
+    CROP.with_borrow(|(calls,aspect)|{
+        assert_eq!(calls.len(),4);
+        assert!((*aspect-g.atlas_rows() as f32/g.height as f32).abs()<1e-5);
+        for (uv,p) in calls.iter().zip([0.,1832.25,0.125,31.75]) {
+            assert_eq!(*uv,g.uv(p));
+            assert!(uv[1]>=0. && uv[3]<=1.);
+        }
+    });
 }

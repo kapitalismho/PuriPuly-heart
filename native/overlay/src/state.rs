@@ -297,6 +297,7 @@ impl OverlaySlot {
 pub struct OverlayScene {
     slots: [Option<OverlaySlot>; SLOT_COUNT],
     next_slot_entry_order: u64,
+    canonical_scroll: bool,
 }
 
 impl Default for OverlayScene {
@@ -304,6 +305,7 @@ impl Default for OverlayScene {
         Self {
             slots: Default::default(),
             next_slot_entry_order: 0,
+            canonical_scroll: false,
         }
     }
 }
@@ -320,6 +322,11 @@ impl OverlayScene {
     fn apply_snapshot(&mut self, blocks: &[OverlayPresentationBlock], text_scale: f32) -> bool {
         let previous = self.slots.clone();
         let mut sorted = blocks.to_vec();
+        if self.canonical_scroll {
+            sorted.retain(|b| crate::renderer::has_drawable_caption_text(
+                &b.primary_text, &b.secondary_text, b.secondary_enabled,
+            ));
+        }
         sorted.sort_by(|left, right| {
             left.appearance_seq
                 .cmp(&right.appearance_seq)
@@ -333,14 +340,15 @@ impl OverlayScene {
         let mut assigned = self.update_existing_slots(&sorted);
         self.clear_missing_slots(&sorted);
         self.fill_empty_slots(&sorted, &mut assigned);
-        if sorted.iter().any(|block| block.channel == "peer") {
+        if self.canonical_scroll || sorted.iter().any(|block| block.channel == "peer") {
             let mut ordered: [Option<OverlaySlot>; SLOT_COUNT] = Default::default();
             for (index, block) in sorted.iter().enumerate() {
                 if let Some(slot) = self.slots.iter_mut().find(|slot| {
                     slot.as_ref()
                         .is_some_and(|slot| slot.occupant_key == block.occupant_key)
                 }) {
-                    ordered[SLOT_COUNT - sorted.len() + index] = slot.take();
+                    let first = usize::from(sorted.len() == 1 && block.channel == "peer");
+                    ordered[first + index] = slot.take();
                 }
             }
             self.slots = ordered;
@@ -409,6 +417,16 @@ impl OverlayScene {
     }
 
     fn recompute_slot_anchors(&mut self, text_scale: f32) {
+        if self.canonical_scroll {
+            let geometry = crate::basic_scroll::Geometry::new(text_scale);
+            let count = self.slots.iter().flatten().count();
+            for (index, slot) in self.slots.iter_mut().flatten().enumerate() {
+                let (slot_index, row) = geometry.anchor(count, index, slot.channel == "peer");
+                slot.slot_index = slot_index;
+                slot.anchor_top_px = row as f32 / crate::basic_scroll::SCALE;
+            }
+            return;
+        }
         let slot_height_px =
             CaptionLayoutPolicy::default().stable_block_height_px(true, text_scale);
         for (slot_index, slot) in self.slots.iter_mut().enumerate() {
@@ -428,6 +446,14 @@ pub struct OverlayState {
 }
 
 impl OverlayState {
+    pub(crate) fn use_basic_scroll(&mut self) {
+        self.scene.canonical_scroll = true;
+        self.scene.apply_snapshot(
+            &self.snapshot.blocks,
+            self.snapshot.calibration.text_scale,
+        );
+    }
+
     pub fn seed_snapshot(&mut self, snapshot: &OverlayPresentationSnapshot) -> bool {
         let scene_changed = self
             .scene

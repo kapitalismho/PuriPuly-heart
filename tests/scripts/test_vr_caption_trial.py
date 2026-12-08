@@ -1,0 +1,445 @@
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import measure_vr_caption_motion as entry
+from scripts import vr_caption_trial as trial
+
+
+@pytest.fixture
+def native(tmp_path):
+    path = tmp_path / "synthetic_child.py"
+    path.write_text(
+        """import argparse, json, sys, time
+from pathlib import Path
+p = argparse.ArgumentParser()
+p.add_argument("behavior")
+p.add_argument("--case")
+p.add_argument("--variant")
+p.add_argument("--output", type=Path)
+p.add_argument("--live", action="store_true")
+a = p.parse_args()
+a.output.mkdir()
+def event(event, **fields):
+    print(json.dumps({"event": event, **identity, **fields}), flush=True)
+identity = {"case": a.case, "variant": a.variant, "mode": "live" if a.live else "offline"}
+event("case_started")
+if a.behavior != "no-cue":
+    event("milestone", name="cue_complete")
+event("milestone", name="ready")
+aborted = False
+if a.behavior == "wait":
+    aborted = json.loads(sys.stdin.readline()) == {"command":"stop"}
+if a.behavior == "hang":
+    time.sleep(30)
+terminal = {"status": "aborted" if aborted else "passed", "cleanup_complete": True, "physical_observed": False}
+if a.behavior != "no-terminal":
+    event("case_complete", **terminal)
+if a.behavior == "mismatch":
+    identity["case"] = "different-case"
+if a.behavior == "false-observation":
+    terminal["physical_observed"] = True
+if a.behavior == "partial":
+    del terminal["cleanup_complete"]
+if a.behavior != "no-report":
+    duration = 219 if a.behavior == "wrong-duration" else 220
+    motion = {"motion_contract":"basic-scroll-v1", "duration_ms":duration}
+    if a.behavior == "old-contract":
+        motion = {"push_duration_ms":220}
+    geometry = {"pitch_px":378,"viewport":[3072,792],"submitted_texture":[3072,2800 if a.variant == "scroll" else 792]}
+    payload = {**identity, **terminal, **motion, "geometry":geometry}
+    if a.behavior.startswith("rest-"):
+        from PIL import Image, PngImagePlugin
+        geometry.update(pitch_px=2, viewport=[3072, 6], submitted_texture=[3072, 12 if a.variant=="scroll" else 6])
+        names = ["pair", "extra-rest", "second-rest", "idle"]
+        payload["input_steps"] = [{"name":n} for n in names]
+        payload["milestones"] = []
+        for n in names:
+            im = Image.new("RGBA", (3072,6), (100,20,30,0))
+            if a.behavior=="rest-diff" and a.variant=="scroll" and n=="second-rest":
+                im.putpixel((11,1),(101,20,30,0))
+            meta = PngImagePlugin.PngInfo()
+            meta.add_text("description", a.variant)
+            im.save(a.output / (n+".png"), pnginfo=meta)
+            payload["milestones"].append({"name":n, "phase_origin_ms":None, "shift_px":0, "validation":{"png":n+".png"}})
+    (a.output / "report.json").write_text(json.dumps(payload), encoding="utf-8")
+sys.exit(1 if aborted or a.behavior == "nonzero" else 0)
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
+@contextmanager
+def operator(native, behavior, live=False, count=1):
+    directory = native.parent / "session"
+    directory.mkdir()
+    plan = [
+        {
+            "number": i,
+            "case": f"case{i}",
+            "variant": "scroll",
+            "estimated_seconds": 2,
+            "title": "Synthetic",
+            "observation": "Look",
+        }
+        for i in range(1, count + 1)
+    ]
+    with (directory / "commands.jsonl").open("w+b") as controls:
+        yield trial.Operator(
+            [sys.executable, str(native), behavior], directory, plan, live, controls
+        )
+
+
+def await_state(op, **wanted):
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        try:
+            state = trial.load(op.directory / "current.json")
+        except FileNotFoundError, PermissionError:
+            pass
+        else:
+            if all(state.get(key) == value for key, value in wanted.items()):
+                return state
+        time.sleep(0.01)
+    pytest.fail(f"did not observe {wanted} in {op.state}")
+
+
+@pytest.mark.parametrize(
+    "behavior",
+    [
+        "mismatch",
+        "partial",
+        "no-terminal",
+        "no-cue",
+        "no-report",
+        "nonzero",
+        "false-observation",
+        "wrong-duration",
+        "old-contract",
+    ],
+)
+def test_exit_and_matched_complete_evidence_required(native, behavior):
+    with operator(native, behavior) as op, pytest.raises((OSError, ValueError)):
+        op.run()
+    assert op.attempts[0]["status"] == "failed"
+    assert op.attempts[0]["process_reaped"]
+    assert op.attempts[0]["wearer"] == trial.UNOBSERVED
+
+
+def test_successful_offline_child_is_not_wearer_evidence(native):
+    with operator(native, "pass") as op:
+        op.run()
+    attempt = op.attempts[0]
+    assert attempt["status"] == "completed" and attempt["native_cleanup_confirmed"]
+    assert attempt["wearer"] == trial.UNOBSERVED
+    with pytest.raises(ValueError, match="live case review"):
+        trial.send_control(op.directory, "observe", 1, "readable")
+
+
+@pytest.mark.parametrize("behavior", ["wait", "hang"])
+def test_stop_reaps_only_owned_child_and_preserves_cleanup_boundary(native, behavior, monkeypatch):
+    monkeypatch.setattr(trial, "GRACE_SECONDS", 0.5)
+    with operator(native, behavior) as op, ThreadPoolExecutor(1) as pool:
+        future = pool.submit(op.run)
+        await_state(op, phase="running", milestone="ready")
+        trial.send_control(op.directory, "stop", None, None)
+        with pytest.raises(trial.Interrupted, match="operator stop"):
+            future.result(timeout=4)
+    attempt = op.attempts[0]
+    assert attempt["status"] == "stopped" and attempt["stop_sent"] and attempt["process_reaped"]
+    assert bool(attempt.get("kill_required")) == (behavior == "hang")
+    assert attempt["native_cleanup_confirmed"] == (behavior == "wait")
+    assert attempt["wearer"] == trial.UNOBSERVED
+
+
+def test_keyboard_interrupt_gracefully_stops_active_case(native, monkeypatch):
+    with operator(native, "wait") as op:
+        original = op.command_now
+
+        def interrupt_after_start(allowed):
+            if op.state.get("milestone") == "ready":
+                raise KeyboardInterrupt
+            return original(allowed)
+
+        monkeypatch.setattr(op, "command_now", interrupt_after_start)
+        with pytest.raises(KeyboardInterrupt):
+            op.run()
+    assert op.attempts[0]["status"] == "stopped"
+    assert op.attempts[0]["native_status"] == "aborted"
+    assert op.attempts[0]["process_reaped"]
+
+
+def test_repeat_and_skip_preserve_wearer_attribution(native):
+    with operator(native, "pass", live=True, count=2) as op, ThreadPoolExecutor(1) as pool:
+        future = pool.submit(op.run)
+        await_state(op, phase="cue", attempt=1)
+        trial.send_control(op.directory, "next", 1, None)
+        await_state(op, phase="review", attempt=1)
+        trial.send_control(op.directory, "pause", 1, None)
+        await_state(op, phase="review", paused=True)
+        trial.send_control(op.directory, "observe", 1, "B was readable")
+        trial.send_control(op.directory, "repeat", 1, None)
+        await_state(op, phase="cue", attempt=2, number=1)
+        trial.send_control(op.directory, "next", 2, None)
+        await_state(op, phase="review", attempt=2)
+        trial.send_control(op.directory, "next", 2, None)
+        await_state(op, phase="cue", attempt=3, number=2)
+        trial.send_control(op.directory, "skip", 3, None)
+        future.result(timeout=3)
+    first, repeat, skipped = op.attempts
+    assert first["wearer"] == {"status": "OWNER_REPORTED", "note": "B was readable"}
+    assert repeat["native_report"] != first["native_report"]
+    assert repeat["status"] == "completed" and repeat["wearer"] == trial.UNOBSERVED
+    assert skipped["status"] == "skipped" and skipped["wearer"] == trial.UNOBSERVED
+    assert "native_report" not in skipped
+
+
+def test_live_guard_rejects_absent_runtime_before_openvr(tmp_path, monkeypatch):
+    monkeypatch.setattr(entry, "hardware", lambda: {})
+    monkeypatch.setitem(sys.modules, "psutil", SimpleNamespace(process_iter=lambda _: []))
+    monkeypatch.setattr(entry, "OpenVR", lambda _: pytest.fail("must not initialize OpenVR"))
+    with (
+        pytest.raises(RuntimeError, match="vrcompositor"),
+        entry.trial_runtime(tmp_path / "trial.exe"),
+    ):
+        pytest.fail("must not start a case")
+
+
+def test_changed_candidate_rejects_live_run_before_runtime_access(native, tmp_path, monkeypatch):
+    prepared = tmp_path / "prepared"
+    prepared.mkdir()
+    trial.save(
+        prepared / "report.json",
+        {
+            "motion_contract": "basic-scroll-v1",
+            "duration_ms": 220,
+            "mode": "offline",
+            "status": "completed",
+            "fingerprints": {"exe_sha256": "older"},
+            "plan": [],
+        },
+    )
+    monkeypatch.setattr(trial, "fingerprints", lambda _: {"exe_sha256": "newer"})
+    monkeypatch.setattr(trial, "playlist", lambda *_: [])
+    live = tmp_path / "live"
+
+    def forbidden(_):
+        pytest.fail("changed executable must not acquire live runtime resources")
+
+    assert trial.execute(native, live, prepared, True, forbidden) != 0
+    report = trial.load(live / "report.json")
+    assert "matching offline rehearsal" in report["failure"]
+    assert report["attempts"] == [] and report["status"] == "incomplete"
+
+
+def test_descriptor_rejects_superseded_motion_at_the_same_duration():
+    cases = [
+        {
+            "id": name,
+            "variants": ["off", "scroll"],
+            "estimated_seconds": 1,
+            "title": name,
+            "observation": "Inspect the survivor",
+        }
+        for name in dict(trial.PLAYLIST)
+    ]
+    descriptor = {"schema_version": 1, "cases": cases, "duration_ms": 220}
+    with pytest.raises(ValueError, match="basic-scroll-v1"):
+        trial.build_plan({**descriptor, "motion_contract": "simplified-push"})
+    current = {**descriptor, "motion_contract": "basic-scroll-v1"}
+    assert [
+        (c["case"], c["variant"]) for c in trial.build_plan(current) if c["case"] == "placement"
+    ] == [("placement", "off"), ("placement", "scroll")]
+    cases[0]["variants"].append("push")
+    with pytest.raises(ValueError, match="invalid case description"):
+        trial.build_plan(current)
+
+
+@pytest.mark.parametrize("stale", ["session", "native"])
+def test_same_fingerprints_cannot_admit_stale_motion_evidence(native, stale):
+    with operator(native, "pass") as op:
+        op.run()
+    hashes = {"exe_sha256": "same"}
+    trial.save(
+        op.directory / "report.json",
+        {
+            "mode": "offline",
+            "status": "completed",
+            "fingerprints": hashes,
+            "plan": op.plan,
+            "attempts": op.attempts,
+            **trial.MOTION,
+        },
+    )
+    target = op.directory / (
+        "report.json" if stale == "session" else op.attempts[0]["native_report"]
+    )
+    older = trial.load(target)
+    older.pop("motion_contract")
+    trial.save(target, older)
+    with pytest.raises(ValueError, match="basic-scroll-v1"):
+        trial.check_prepared(op.directory, hashes, op.plan)
+
+
+@pytest.mark.parametrize(
+    ("case", "displacements", "inks", "broken", "field", "wrong"),
+    [
+        (
+            "placement",
+            {
+                "half-up": 189,
+                "full-up": 378,
+                "top-expired-recenter": 189,
+                "bottom-expired-recenter": -189,
+            },
+            {},
+            "bottom-expired-recenter",
+            "shift_px",
+            0,
+        ),
+        (
+            "interrupt",
+            {"reverse": -45, "fast-retarget": 820, "empty-viewport": 815, "re-entry": 180},
+            {"empty-viewport": 0, "clear": 0},
+            "empty-viewport",
+            "visible_ink",
+            3,
+        ),
+        (
+            "interrupt",
+            {"reverse": -45, "fast-retarget": 820, "empty-viewport": 815, "re-entry": 180},
+            {"empty-viewport": 0, "clear": 0},
+            "fast-retarget",
+            "shift_px",
+            378,
+        ),
+    ],
+)
+def test_completed_landmarks_need_matching_signed_motion_and_pixels(
+    case, displacements, inks, broken, field, wrong
+):
+    marks = {
+        name: {
+            "name": name,
+            "shift_px": displacements.get(name, 0),
+            "validation": {"exact_crop_bytes": 3072 * 792 * 4, "visible_ink": inks.get(name, 10)},
+        }
+        for name in trial.LANDMARKS[case]
+    }
+    report = {
+        "case": case,
+        "variant": "scroll",
+        "mode": "offline",
+        "milestones": list(marks.values()),
+        "geometry": {"pitch_px": 378, "viewport": [3072, 792], "submitted_texture": [3072, 2800]},
+    }
+    trial.check_landmarks(report)
+    target = marks[broken]["validation"] if field == "visible_ink" else marks[broken]
+    target[field] = wrong
+    with pytest.raises(ValueError):
+        trial.check_landmarks(report)
+
+
+@pytest.mark.parametrize(
+    ("variant", "rows", "wrong_rows"), [("off", 792, 2400), ("scroll", 2400, 792)]
+)
+def test_static_comparison_requires_a_normal_texture_vs_taller_crop(variant, rows, wrong_rows):
+    report = {
+        "case": "static",
+        "variant": variant,
+        "mode": "offline",
+        "geometry": {"pitch_px": 378, "viewport": [3072, 792], "submitted_texture": [3072, rows]},
+    }
+    trial.check_landmarks(report)
+    report["geometry"]["submitted_texture"][1] = wrong_rows
+    with pytest.raises(ValueError, match="3072"):
+        trial.check_landmarks(report)
+
+
+@pytest.mark.parametrize(
+    "different", [False, True], ids=["metadata-only", "rgb-diff-with-unchanged-alpha"]
+)
+def test_all_native_children_passing_is_not_sufficient_for_live_admission(
+    native, tmp_path, monkeypatch, different
+):
+    plan = [
+        {
+            "number": 1,
+            "case": "large",
+            "variant": "scroll",
+            "estimated_seconds": 1,
+            "title": "Large calibration",
+            "observation": "Compare settled pixels",
+        }
+    ]
+    hashes = {"exe_sha256": "synthetic"}
+    monkeypatch.setattr(trial, "fingerprints", lambda _: hashes)
+    monkeypatch.setattr(trial, "playlist", lambda *_: plan)
+    monkeypatch.setattr(trial.rest, "EXPECTED", {"large": {"pair", "second-rest", "idle"}})
+    operator_type = trial.Operator
+
+    def operator_fixture(command, *args):
+        return operator_type(
+            [sys.executable, str(native), "rest-diff" if different else "rest-equal"], *args
+        )
+
+    monkeypatch.setattr(trial, "Operator", operator_fixture)
+
+    def no_runtime(*_):
+        pytest.fail("offline rehearsal or invalid preparation touched runtime")
+
+    directory = tmp_path / "prepared"
+    rc = trial.execute(native, directory, None, False, no_runtime)
+    r = trial.load(directory / "report.json")
+    assert r["attempts"][0]["native_status"] == r["offline_companion"]["native_status"] == "passed"
+    comparison = r["paired_rest"]
+    assert [f["milestone"] for f in comparison["frames"]] == [
+        "pair",
+        "extra-rest",
+        "second-rest",
+        "idle",
+    ]
+
+    def rejected():
+        target = tmp_path / "live"
+        assert trial.execute(native, target, directory, True, no_runtime) != 0
+        assert trial.load(target / "report.json")["attempts"] == []
+
+    if different:
+        assert rc != 0 and comparison["status"] == "failed" and "session_argv" not in r
+        assert comparison["frames"][2]["different_pixel_bounds"] == [11, 1, 12, 2]
+        rejected()
+    else:
+        assert rc == 0 and comparison["status"] == "passed"
+        assert all(f["off_sha256"] != f["scroll_sha256"] for f in comparison["frames"])
+        monkeypatch.setattr(trial.rest, "decoder", no_runtime)
+        assert trial.check_prepared(directory, hashes, plan) == comparison
+        (directory / comparison["frames"][2]["scroll"]).unlink()
+        rejected()
+
+
+def test_missing_decoder_records_actionable_offline_failure(native, tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    directory = tmp_path / "no-decoder"
+    assert trial.execute(native, directory, None, False, None) != 0
+    report = trial.load(directory / "report.json")
+    assert report["paired_rest"]["status"] == "not_performed"
+    assert "requires Pillow" in report["failure"] and not report["attempts"]
+
+
+def test_omitting_same_settled_frame_on_both_sides_cannot_hide_it():
+    names = ["pair", "idle"]
+    report = {
+        "input_steps": [{"name": n} for n in names],
+        "milestones": [
+            {"name": n, "phase_origin_ms": None, "shift_px": 0, "validation": {"png": n + ".png"}}
+            for n in names
+        ],
+    }
+    with pytest.raises(ValueError, match="second-rest"):
+        trial.rest.rest_names("large", report, report)

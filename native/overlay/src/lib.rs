@@ -1,3 +1,4 @@
+pub mod basic_scroll;
 pub mod bridge;
 mod frame_cycle;
 pub mod logging;

@@ -8,6 +8,13 @@ Native stage timings are read after child exit and matched by scene revision, no
 by compositor frame or wall-clock window.
 A separate post-input health check and owned shutdown receipt gate completion.
 The health check samples the owner; it does not prove continuous quiescence.
+
+Prepare the 220 ms Basic scroll one-wearing playlist without OpenVR: --rehearsal --trial-exe PATH
+--output FRESH_DIR. Its report.json contains the matching live --session argv.
+Only the authorized operator runs it, with SteamVR and the workload already up.
+The native cue labels case and variant; the console numbers them. Use --control
+COMMAND --output LIVE_DIR --attempt N (current.json); stop needs no attempt.
+Observe takes --note "wearer feedback" during review. No microphone or capture.
 """
 
 from __future__ import annotations
@@ -18,11 +25,14 @@ import ctypes as ct
 import hashlib
 import json
 import os
+import platform
 import secrets
 import statistics
+import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from ctypes import wintypes as win
 from dataclasses import replace
 from pathlib import Path
@@ -37,6 +47,11 @@ from puripuly_heart.core.overlay.protocol import (
     OverlayPresentationBlock,
     OverlayPresentationSnapshot,
 )
+
+if __package__:
+    from . import vr_caption_trial as trial
+else:
+    import vr_caption_trial as trial
 
 WINDOW_SECONDS = 0.250
 FINAL_SETTLE_SECONDS = {"normal": 0.250, "compatibility": 0.550}
@@ -747,28 +762,137 @@ async def run(vr, executable, version, mode, motion):
     }
 
 
-async def main():
+def runtime_processes():
+    import psutil
+
+    names = ("vrserver.exe", "vrcompositor.exe", "vrchat.exe")
+    found = {name: [] for name in names}
+    for process in psutil.process_iter(["pid", "name"]):
+        name = (process.info["name"] or "").lower()
+        if name in found:
+            found[name].append(process.pid)
+    missing = [name for name in names[:2] if not found[name]]
+    if missing:
+        raise RuntimeError(f"SteamVR must already be running; missing {', '.join(missing)}")
+    return found
+
+
+def hardware():
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    query = (
+        "$ErrorActionPreference='Stop';"
+        "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"
+        "@{cpu=@((Get-CimInstance Win32_Processor).Name);"
+        "video=@(Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion)}"
+        "| ConvertTo-Json -Compress"
+    )
+    try:
+        result = subprocess.run(
+            [shell, "-NoProfile", "-NonInteractive", "-Command", query],
+            check=True,
+            timeout=5,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+        )
+        return {"os": platform.platform(), **json.loads(result.stdout.decode("utf-8-sig"))}
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return {"os": platform.platform(), "inventory_unavailable": str(exc)}
+
+
+@contextmanager
+def trial_runtime(executable):
+    devices = hardware()
+    processes = runtime_processes()
+    with OpenVR(executable.with_name("openvr_api.dll")) as vr:
+        state = vr.hmd_state()
+        if not state["hmd_connected"] or state["refresh_hz"] is None:
+            raise RuntimeError(f"connected HMD with reported refresh required: {state}")
+
+        @contextmanager
+        def measure(attempt):
+            runtime_processes()
+            before = vr.frames()
+            try:
+                yield
+            finally:
+                attempt["compositor_case_interval"] = frame_summary(before, vr.frames())
+
+        yield {
+            "hardware": devices,
+            "processes": processes,
+            "steamvr_version": (vr.runtime_version() or b"").decode(errors="replace"),
+            "initial_hmd": state,
+            "workload_limit": "Process presence does not establish scene, settings or representativeness.",
+        }, measure
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument(
         "--exe", type=Path, help="Staged production overlay exe with its DLL, hash and font"
     )
-    parser.add_argument(
+    action.add_argument(
         "--preflight",
         action="store_true",
-        help="Background attach and HMD state; no overlay launch",
+        help="Inspect an already-running runtime and HMD state; no overlay launch",
     )
-    parser.add_argument("--mode", choices=("normal", "compatibility"), default="normal")
-    parser.add_argument("--order", choices=("off-slide", "slide-off"), default="off-slide")
+    action.add_argument(
+        "--rehearsal",
+        action="store_true",
+        help="Offline D3D11 and decoded PNG comparison (requires Pillow); no OpenVR",
+    )
+    action.add_argument(
+        "--session", action="store_true", help="Live playlist on already-running SteamVR"
+    )
+    action.add_argument("--control", choices=trial.COMMANDS, help="Send a bounded session command")
+    parser.add_argument("--trial-exe", type=Path, help="Staged caption_motion_trial executable")
+    parser.add_argument("--output", type=Path, help="Fresh run directory (existing for --control)")
+    parser.add_argument(
+        "--prepared", type=Path, help="Completed matching offline rehearsal directory"
+    )
+    parser.add_argument("--attempt", type=int, help="Attempt shown in current.json for --control")
+    parser.add_argument("--note", help="Explicit feedback from the wearer for --control observe")
+    parser.add_argument("--mode", choices=("normal", "compatibility"))
+    parser.add_argument("--order", choices=("off-slide", "slide-off"))
     args = parser.parse_args()
     if sys.platform != "win32" or ct.sizeof(ct.c_void_p) != 8:
         parser.error("requires Windows x64")
-    if args.preflight == (args.exe is not None):
-        parser.error("choose one of --preflight or --exe")
+    if args.rehearsal or args.session or args.control:
+        if args.mode or args.order:
+            parser.error("--mode and --order apply to the legacy off/slide probe")
+        if not args.control and (args.note or args.attempt is not None):
+            parser.error("--attempt and --note require --control")
+        if args.control and (args.trial_exe or args.prepared):
+            parser.error("--control uses only the session's --output directory")
+        if args.output is None:
+            parser.error("--output is required")
+        try:
+            if args.control:
+                trial.send_control(args.output, args.control, args.attempt, args.note)
+                return 0
+            if args.trial_exe is None or args.session != (args.prepared is not None):
+                parser.error("--trial-exe is required; --session also requires --prepared")
+            return trial.execute(
+                args.trial_exe, args.output, args.prepared, args.session, trial_runtime
+            )
+        except (OSError, ValueError) as exc:
+            parser.exit(1, f"{exc}\n")
+    if any((args.trial_exe, args.prepared, args.output, args.note, args.attempt is not None)):
+        parser.error("trial and control options do not apply to the legacy probe")
+    args.mode = args.mode or "normal"
+    args.order = args.order or "off-slide"
+    return asyncio.run(legacy(args))
+
+
+async def legacy(args):
     repository = Path(__file__).resolve().parents[1]
     dll = repository / "third_party/openvr/win64/openvr_api.dll"
-    vr = OpenVR(dll)
-    result = {"presence": vr.presence(), "physical_headset_observed": False}
+    result = {"physical_headset_observed": False}
     try:
+        result["processes"] = runtime_processes()
+        vr = OpenVR(dll)
+        result["presence"] = vr.presence()
         with vr:
             result["steamvr_version"] = (vr.runtime_version() or b"").decode(errors="replace")
             result["initial_hmd"] = vr.hmd_state()
@@ -800,6 +924,7 @@ async def main():
                 result["app_version"] = contract["app_version"]
                 result["runs"] = []
                 for motion in args.order.split("-"):
+                    runtime_processes()
                     result["runs"].append(
                         await run(vr, executable, result["app_version"], args.mode, motion)
                     )
@@ -812,4 +937,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    raise SystemExit(main())

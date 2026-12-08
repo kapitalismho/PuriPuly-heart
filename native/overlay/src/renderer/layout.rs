@@ -116,6 +116,10 @@ impl CaptionLayoutPolicy {
         self.show_speaker_labels_by_default
     }
 
+    pub(crate) fn block_spacing(&self) -> u32 {
+        self.block_spacing_px
+    }
+
     pub fn default_surface_size(&self) -> (u32, u32) {
         (DEFAULT_SURFACE_WIDTH_PX, DEFAULT_SURFACE_HEIGHT_PX)
     }
@@ -270,7 +274,7 @@ impl CaptionLayoutPolicy {
         }
     }
 
-    fn speaker_divider_band(
+    pub(super) fn speaker_divider_band(
         &self,
         blocks: &[CaptionBlock],
         surface_width_px: u32,
