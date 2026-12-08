@@ -11,6 +11,7 @@ EXPECTED = {
     "placement": {"center-self", "lone-peer", "upper-insertion", "peer-no-move", "idle"},
     "reuse": {"pair", "second-rest", "idle"},
     "large": {"pair", "second-rest", "idle"},
+    "ink-exception": {"pair", "exception", "exception-hold", "recover-rest", "idle"},
 }
 METHOD = "decoded-rgba8-exact-v1"
 
@@ -76,6 +77,13 @@ def rest_names(case, off, scroll):
                 or m["validation"].get("png") != name + ".png"
             ):
                 raise ValueError(f"{case}/{name}: missing resting viewport capture")
+    if case == "ink-exception" and any(
+        a["ink_policy"] != b["ink_policy"]
+        for a, b in zip(off["milestones"], scroll["milestones"], strict=True)
+    ):
+        raise ValueError(
+            "ink-exception: canonical references must use the same measured ink policy"
+        )
     missing = EXPECTED[case] - rests
     if missing:
         raise ValueError(f"{case}: missing required rest milestones {sorted(missing)}")

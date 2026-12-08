@@ -54,15 +54,25 @@ pub enum CaptionRenderError {
     Draw(String),
     #[error("native renderer failure: {0}")]
     Native(crate::runtime_diagnostics::NativeFailure),
+    #[error("Basic scroll atlas texture extent 3072x{rows} exceeds D3D texture axis limit {limit} (viewport height {viewport})")]
+    ScrollAtlasExtent { rows: i64, limit: u32, viewport: u32 },
 }
 
 impl CaptionRenderError {
+    pub(crate) fn frame_failure(&self) -> crate::runtime_diagnostics::NativeFailure {
+        match self {
+            Self::ScrollAtlasExtent { .. } => self.native_failure(),
+            _ => self.native_failure().at("render_frame"),
+        }
+    }
+
     pub fn native_failure(&self) -> crate::runtime_diagnostics::NativeFailure {
         use crate::runtime_diagnostics::NativeFailure;
         match self {
             Self::Init(_) => NativeFailure::new("renderer_init", None),
             Self::HardwareDevice(_) => NativeFailure::new("hardware_device", None),
             Self::Draw(_) => NativeFailure::new("draw", None),
+            Self::ScrollAtlasExtent { .. } => NativeFailure::new("scroll_atlas_extent", None),
             Self::Native(failure) => *failure,
         }
     }

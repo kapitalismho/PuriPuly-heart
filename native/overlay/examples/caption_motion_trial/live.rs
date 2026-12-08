@@ -99,14 +99,10 @@ impl Live {
             metadata,
         })
     }
-    pub fn submit(&mut self, g: &mut Gpu, show: bool, row: f64) -> Result<()> {
+    pub fn submit(&mut self, g: &mut Gpu) -> Result<()> {
         self.text.submit_frame(&g.frame)?;
         g.counts.openvr_submits += 1;
         g.renderer.flush_submitted_frame();
-        if g.scroll {
-            self.bounds(g, row)?;
-        }
-        self.text.set_overlay_visible(show)?;
         Ok(())
     }
     pub fn bounds(&mut self, g: &mut Gpu, row: f64) -> Result<()> {

@@ -42,12 +42,12 @@ async fn signed_burst_reentry_and_wrapped_fractional_crops() -> Result<()> {
                 };
                 let b = blocks(&order, g);
                 let before = scene.clone();
-                let plan = scene.prepare(&b, g, true);
+                let mut plan = scene.prepare(&b, g, true);
                 if i > 0 {
                     assert!((plan.shift - before.shift - sign * f64::from(g.pitch)).abs() < 1e-8);
                     assert!((plan.requested_row - before.requested_row).abs() < 1e-6);
                 }
-                gpu.prepare(b, &plan, false, &stop).await?;
+                gpu.prepare(b, &mut plan, false, &stop).await?;
                 scene = plan;
                 scene.published(now, dt);
                 let pixels = gpu.crop(&scene)?;
@@ -92,40 +92,41 @@ async fn signed_burst_reentry_and_wrapped_fractional_crops() -> Result<()> {
                 ]
             };
             let b = blocks(&revised, g);
-            let updated = scene.prepare(&b, g, true);
+            let mut updated = scene.prepare(&b, g, true);
             assert_eq!(
                 (updated.shift, updated.started),
                 (scene.shift, scene.started)
             );
-            gpu.prepare(b, &updated, false, &stop).await?;
+            gpu.prepare(b, &mut updated, false, &stop).await?;
             scene = updated;
             gpu.crop(&scene)?;
             let prior = gpu.frame.d3d11_texture().unwrap().clone();
-            let row = scene.requested_row.floor() as u32;
+            let row = scene.requested_row.floor() as u32 + 1;
             let prior_pixels = gpu.read(&prior, row)?;
             let canceled = ReadinessCancellation::default();
             canceled.cancel();
             let discarded = blocks(&[turn("never published")], g);
-            let discarded_plan = scene.prepare(&discarded, g, true);
+            let mut discarded_plan = scene.prepare(&discarded, g, true);
             assert!(gpu
-                .prepare(discarded, &discarded_plan, false, &canceled)
+                .prepare(discarded, &mut discarded_plan, false, &canceled)
                 .await
                 .is_err());
             assert_eq!(prior, *gpu.frame.d3d11_texture().unwrap());
             assert!(prior_pixels == gpu.read(&prior, row)?);
-            let reset = scene.prepare(&[], g, true);
+            let mut reset = scene.prepare(&[], g, true);
             assert_eq!(reset.shift, 0.);
             assert!(reset.started.is_none());
-            gpu.prepare(vec![], &reset, false, &stop).await?;
+            gpu.prepare(vec![], &mut reset, false, &stop).await?;
             assert_ne!(prior, *gpu.frame.d3d11_texture().unwrap());
             assert!(prior_pixels == gpu.read(&prior, row)?);
             assert!(gpu.crop(&reset)?.iter().all(|b| *b == 0));
             let plain = blocks(&[turn("F fresh")], g);
-            let fresh = reset.prepare(&plain, g, true);
-            gpu.prepare(plain, &fresh, false, &stop).await?;
+            let mut fresh = reset.prepare(&plain, g, true);
+            gpu.prepare(plain, &mut fresh, false, &stop).await?;
             assert!(gpu.crop(&fresh)?.chunks_exact(4).any(|p| p[3] > 0));
             let mut scene = fresh;
             let mut pair = [turn("F fresh"), t[0]];
+            let mut distinct_guard = false;
             for i in 0..8 {
                 if i > 0 {
                     pair = if sign > 0. {
@@ -136,7 +137,17 @@ async fn signed_burst_reentry_and_wrapped_fractional_crops() -> Result<()> {
                 }
                 let b = blocks(&pair, g);
                 let mut plan = scene.prepare(&b, g, true);
-                gpu.prepare(b, &plan, false, &stop).await?;
+                gpu.prepare(b, &mut plan, false, &stop).await?;
+                if scale >= 1.2 {
+                    let tex=gpu.frame.d3d11_texture().unwrap().clone();
+                    for row in [0, g.height] {
+                        let base = gpu.read_rows(&tex, row, 2)?;
+                        let guard = gpu.read_rows(&tex, row + g.period() as u32, 2)?;
+                        assert!(base == guard, "bilinear neighbors mismatched across wrap at {row}");
+                        let (a,b) = guard.split_at(WIDTH as usize * 4);
+                        distinct_guard |= a != b;
+                    }
+                }
                 plan.published(now, dt);
                 let prev = plan.requested_row;
                 now += Duration::from_millis(110);
@@ -149,6 +160,9 @@ async fn signed_burst_reentry_and_wrapped_fractional_crops() -> Result<()> {
                 wrapped |= (prev - plan.requested_row).abs() > g.period() as f64 / 2.;
                 gpu.crop(&plan)?;
                 scene = plan;
+            }
+            if scale >= 1.2 {
+                assert!(distinct_guard,"edge filtering must exercise distinct neighboring ink rows, scale={scale}, sign={sign}");
             }
             assert!(
                 wrapped,
@@ -175,9 +189,9 @@ async fn calibration_reset_replaces_backing_only_above_supported_capacity() -> R
             ..Default::default()
         });
         let b = blocks(&t, g);
-        let candidate = scene.prepare(&b, g, true);
+        let mut candidate = scene.prepare(&b, g, true);
         assert_eq!(candidate.shift, 0.);
-        let frame = gpu.renderer.render_scroll_frame(b, &candidate, g)?;
+        let frame = gpu.renderer.render_scroll_frame(b, &mut candidate, g)?;
         assert_eq!(
             gpu.renderer.prepare_frame_for_submission(&stop).await,
             ReadinessOutcome::Ready
@@ -190,7 +204,7 @@ async fn calibration_reset_replaces_backing_only_above_supported_capacity() -> R
         assert_eq!((desc.Width, desc.Height), (WIDTH, g.atlas_rows()));
         let mate = gpu.renderer.render_scroll_frame(
             blocks(&t, g),
-            &candidate.prepare(&blocks(&t, g), g, true),
+            &mut candidate.prepare(&blocks(&t, g), g, true),
             g,
         )?;
         let other = mate.d3d11_texture().unwrap();
@@ -204,7 +218,7 @@ async fn calibration_reset_replaces_backing_only_above_supported_capacity() -> R
         eprintln!(
             "calibration scale={scale} viewport={} local_raster={} atlas={} bytes_per_atlas={}",
             g.height,
-            g.turn_rows,
+            g.ink_rows(),
             desc.Height,
             u64::from(desc.Width) * u64::from(desc.Height) * 4
         );
@@ -215,7 +229,7 @@ async fn calibration_reset_replaces_backing_only_above_supported_capacity() -> R
 }
 
 #[test]
-fn semantic_revision_after_gpu_delay_resumes_last_requested_phase() {
+fn semantic_revision_publication_samples_the_original_elapsed_clock() {
     let g = Geometry::new(1.);
     let ms = Duration::from_millis;
     let now = Instant::now();
@@ -240,15 +254,20 @@ fn semantic_revision_after_gpu_delay_resumes_last_requested_phase() {
         true,
     );
     let last_row = moving.requested_row;
-    revised.published(now + ms(500), ms(10));
     assert_eq!(revised.requested_row, last_row);
-    assert_eq!(revised.next_due, Some(now + ms(510)));
-    revised.sample(now + ms(510), ms(10));
-    moving.sample(now + ms(110), ms(10));
-    assert_eq!(revised.shift, moving.shift);
-    assert_eq!(revised.requested_row, moving.requested_row);
-    revised.sample(now + ms(620), ms(10));
-    assert_eq!((revised.next_due, revised.shift), (None, 0.));
+    let mut late = revised.clone();
+    revised.published(now + ms(175), ms(10));
+    moving.sample(now + ms(175), ms(10));
+    assert_eq!(revised.started, Some(now));
+    assert_eq!(
+        (revised.shift, revised.requested_row),
+        (moving.shift, moving.requested_row)
+    );
+    assert_ne!(revised.requested_row, last_row);
+    revised.sample(now + ms(220), ms(10));
+    late.published(now + ms(500), ms(10));
+    assert_eq!((late.next_due, late.shift), (None, 0.));
+    assert_eq!(late.requested_row, revised.requested_row);
 }
 
 #[tokio::test]
@@ -271,7 +290,7 @@ async fn short_and_wrapped_cjk_preparation_observation() -> Result<()> {
                 let b = blocks(&[sample], gpu.geometry);
                 scene = scene.prepare(&b, gpu.geometry, true);
                 let start = std::time::Instant::now();
-                let frame = gpu.renderer.render_scroll_frame(b, &scene, gpu.geometry)?;
+                let frame = gpu.renderer.render_scroll_frame(b, &mut scene, gpu.geometry)?;
                 let cpu = start.elapsed();
                 assert_eq!(
                     gpu.renderer.prepare_frame_for_submission(&stop).await,
@@ -314,7 +333,7 @@ fn atlas_extent_reports_device_limit_before_allocating_oversize_geometry() -> Re
     let huge = Geometry::new(f32::MAX);
     let err = gpu
         .renderer
-        .render_scroll_frame(Vec::new(), &ScrollScene::default(), huge)
+        .render_scroll_frame(Vec::new(), &mut ScrollScene::default(), huge)
         .err()
         .expect("unrepresentable atlas was admitted");
     assert!(err.to_string().contains("atlas texture extent"));

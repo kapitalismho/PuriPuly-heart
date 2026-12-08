@@ -2,18 +2,19 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 pub use puripuly_heart_overlay::basic_scroll::{CONTRACT, DURATION_MS as DURATION, WIDTH};
-pub const CASES: [(&str, &str, &str); 7] = [
+pub const CASES: [(&str, &str, &str); 8] = [
     ("static", "Held caption: visible source versus atlas", "Compare visibility, outline and physical size at unchanged settings. Hold until deliberate clear; no later submit should be needed."),
     ("reuse", "Full scroll and mid-motion retarget", "Watch the moving survivor continue from its current pose on the second arrival; watch both settle."),
     ("revision", "Secondary fill and revised translation", "The new texts appear promptly without restarting the half-slot movement."),
     ("placement", "Canonical placement and expiry", "Check centered lone Self, bottom lone Peer, half/full upward moves, downward/upward re-centering, and insertion above Peer without movement."),
     ("interrupt", "Reverse, burst, clear and recover", "Watch reversal, rapid supersession, clipped re-entry and fresh content after clear."),
-    ("divider", "Fixed speaker divider", "The single speaker rule stays at the same height while both text blocks move past it. Check for flashes and doubled lines."),
+    ("divider", "Fixed speaker divider and bidirectional wrap", "Watch the single rule stay fixed. Look for a flash or doubled text as D crosses the texture seam and returns."),
     ("large", "Large 1.2 calibration", "Check readable wrapped text, edges and two-slot clipping; compare panel footprint at 1.2, not normal size."),
+    ("ink-exception", "Very tall ink and immediate scroll recovery", "A deliberately tall stack of accent marks settles the column without animation. Watch the next ordinary arrangement scroll immediately."),
 ];
 
 pub fn describe() -> Value {
-    let allocation = "3072-wide backing fixed through UI scale 1.2. Larger custom geometry can resize only at a calibration reset. Required atlas rows = 3*max(930, viewport rows)+4, limited to 16384 on D3D feature level 11 or 8192 on level 10. Unsupported extent fails explicitly; bounds ticks allocate no images.";
+    let allocation = "3072-wide backing fixed through UI scale 1.2. Larger custom geometry can resize only at a calibration reset. Required atlas rows = 3*max(930, viewport rows)+4, limited to 16384 on D3D feature level 11 or 8192 on level 10. Unsupported atlas extent fails explicitly. Ink exceeding the fixed column span is rendered in the canonical viewport without motion; fitting arrangements resume ordinary motion immediately. Bounds ticks allocate no images.";
     json!({"schema_version":1,"motion_contract":CONTRACT,"duration_ms":DURATION,"allocation_policy":allocation,"curve":{"name":"Flutter easeOutCubic","bezier":[0.215,0.61,0.355,1.0]},"cases":CASES.map(|(id,title,observation)| json!({"id":id,"title":title,"observation":observation,"variants":["off","scroll"],"estimated_seconds":steps(id).last().unwrap().ms / 1000 + 2})),"variant_semantics":{"off":"Matched 3072-wide direct viewport and canonical placement without motion (not the 4096 production baseline)","scroll":"Production Basic scroll, 3072-wide periodic cropped column and independent divider","slide":"Available separately via the production executable and original measurement probe"},"evidence_limitations":["Synthetic semantic inputs, not app admission, real expiry or compatibility retries.","GPU readback and OpenVR requests do not establish headset or PICO visibility.","No readings or extra first-caption or translation effects."]})
 }
 
@@ -69,6 +70,11 @@ const E: Turn = Turn {
     peer: false,
 };
 const PB: Turn = Turn { peer: true, ..BB };
+
+pub fn exceptional_turn() -> Turn {
+    static STACK: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("A{}", "\u{301}".repeat(128)));
+    Turn { main: STACK.as_str(), languages: ["en","zh"], ..C }
+}
 #[derive(Serialize)]
 pub struct Step {
     pub ms: u64,
@@ -91,6 +97,12 @@ fn mark(ms: u64, name: &'static str) -> Step {
 }
 pub fn steps(id: &str) -> Vec<Step> {
     match id {
+        "ink-exception" => vec![
+            input(0, "pair", &[A,B]), input(500, "moving", &[B,C]),
+            input(600, "exception", &[B,exceptional_turn()]), mark(1000, "exception-hold"),
+            input(1300, "recover-start", &[E,B]), mark(1410, "recover-mid"),
+            mark(1520, "recover-rest"), mark(2000, "idle"),
+        ],
         "static" => vec![
             input(0, "held", &[A]),
             mark(3500, "idle"),
@@ -139,7 +151,14 @@ pub fn steps(id: &str) -> Vec<Step> {
             input(1800, "push", &[C, D]),
             mark(1860, "mid-push"),
             mark(1800 + DURATION, "rest"),
-            mark(4000, "idle"),
+            input(2500, "advance-one", &[D, PB]),
+            input(2900, "advance-two", &[PB, C]),
+            input(3300, "advance-three", &[C, D]),
+            input(3800, "seam-forward", &[D, PB]),
+            mark(4250, "forward-hold"),
+            input(4500, "seam-reverse", &[C, D]),
+            mark(4950, "reverse-hold"),
+            mark(5300, "idle"),
         ],
         "reuse" | "large" => vec![
             input(0, "pair", &[A, BB]),

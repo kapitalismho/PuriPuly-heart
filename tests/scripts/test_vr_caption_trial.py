@@ -396,7 +396,11 @@ def test_all_native_children_passing_is_not_sufficient_for_live_admission(
     directory = tmp_path / "prepared"
     rc = trial.execute(native, directory, None, False, no_runtime)
     r = trial.load(directory / "report.json")
-    assert r["attempts"][0]["native_status"] == r["offline_companion"]["native_status"] == "passed"
+    assert (
+        r["attempts"][0]["native_status"]
+        == r["offline_companions"]["large"]["native_status"]
+        == "passed"
+    )
     comparison = r["paired_rest"]
     assert [f["milestone"] for f in comparison["frames"]] == [
         "pair",

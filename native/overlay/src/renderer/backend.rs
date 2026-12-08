@@ -69,7 +69,7 @@ use super::font_resolver::{
 };
 use super::font_resolver::{FontLanguageBucket, FontSource};
 #[cfg(windows)]
-use super::glyph_run::record_glyph_commands;
+use super::glyph_run::render_text_layout_to_command_list;
 #[cfg(windows)]
 use super::layout::DirectWriteLayoutEngine;
 use super::layout::{resolved_layout_has_drawable_text, CaptionLayoutPolicy};
@@ -231,7 +231,21 @@ impl CaptionRenderer {
         }
     }
 
-    pub fn render_scroll_frame(&self, blocks: Vec<super::types::CaptionBlock>, scene: &ScrollScene, geometry: Geometry) -> Result<RenderedFrame, CaptionRenderError> {
+    #[cfg(windows)]
+    pub fn scroll_source_texture(&self) -> Option<ID3D11Texture2D> {
+        match &*self.backend.borrow() { RenderBackend::Windows(b) => Some(b.texture.clone()), _ => None }
+    }
+
+    #[cfg(windows)]
+    pub fn scroll_turn_texture(&self, index: usize) -> Option<(ID3D11Texture2D, i32)> {
+        match &*self.backend.borrow() { RenderBackend::Windows(b) => b.diagnostic_turn_texture(index), _ => None }
+    }
+
+    #[cfg(windows)]
+    pub fn use_direct_viewport_reference(&self) {
+        if let RenderBackend::Windows(b) = &mut *self.backend.borrow_mut() { b.retain_turns = false; }
+    }
+    pub fn render_scroll_frame(&self, blocks: Vec<super::types::CaptionBlock>, scene: &mut ScrollScene, geometry: Geometry) -> Result<RenderedFrame, CaptionRenderError> {
         #[cfg(windows)]
         if let RenderBackend::Windows(backend) = &*self.backend.borrow() {
             let level = unsafe { backend._d3d_device.GetFeatureLevel() };
@@ -245,11 +259,13 @@ impl CaptionRenderer {
         };
         let rule = self.presentation.borrow().speaker_divider;
         self.presentation.borrow_mut().speaker_divider = false;
-        let rendered = self.render_blocks(blocks);
+        let rendered = self.render_column(blocks, None, Some(geometry));
         self.presentation.borrow_mut().speaker_divider = rule;
         let mut frame = rendered?;
         #[cfg(windows)]
         if let RenderBackend::Windows(backend) = &mut *self.backend.borrow_mut() {
+            if frame.canonical_exception() { scene.settle_canonical(); }
+            scene.align_ink(geometry, frame.ink);
             backend.prepare_scroll_atlas(&mut frame, scene, geometry, divider)?;
         }
         frame.scroll_geometry = Some(geometry);
@@ -277,9 +293,13 @@ impl CaptionRenderer {
 
     pub fn render_blocks_with_debug_overlay(
         &self,
-        mut blocks: Vec<super::types::CaptionBlock>,
+        blocks: Vec<super::types::CaptionBlock>,
         debug_overlay: Option<CaptionDebugOverlay>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
+        self.render_column(blocks, debug_overlay, None)
+    }
+
+    fn render_column(&self, mut blocks: Vec<super::types::CaptionBlock>, debug_overlay: Option<CaptionDebugOverlay>, column: Option<Geometry>) -> Result<RenderedFrame, CaptionRenderError> {
         let presentation = self.presentation.borrow().clone();
         let (width, height) = self.policy.surface_size_for_presentation(&presentation);
         let mut fitting_history = self.fitting_history.borrow_mut();
@@ -314,6 +334,7 @@ impl CaptionRenderer {
             width,
             height,
             debug_overlay,
+            column,
         )
     }
 
@@ -536,12 +557,26 @@ pub struct RenderedFrame {
     texture: TextureHandle,
     scroll_geometry: Option<Geometry>,
     scroll_row: f64,
+    canonical_turns: usize,
+    required_ink_rows: i32,
+    canonical_exception: bool,
+    ink: (i32, i32),
+    turn_ink: [Option<(i32, i32)>; 2],
     #[cfg(windows)]
     scroll_divider: Option<ID3D11Texture2D>,
     debug_overlay: Option<CaptionDebugOverlay>,
 }
 
 impl RenderedFrame {
+    pub fn column_ink(&self) -> (i32, i32) { self.ink }
+    pub fn required_ink_rows(&self) -> i32 {
+        self.required_ink_rows
+    }
+    pub fn canonical_turns(&self) -> usize { self.canonical_turns }
+    pub fn canonical_exception(&self) -> bool {
+        self.canonical_exception
+    }
+    pub fn turn_ink(&self, index: usize) -> Option<(i32, i32)> { self.turn_ink.get(index).copied().flatten() }
     pub fn scroll_view(&self) -> Option<(Geometry, f64)> {
         self.scroll_geometry.map(|g| (g, self.scroll_row))
     }
@@ -662,11 +697,12 @@ impl RenderBackend {
         width: u32,
         height: u32,
         debug_overlay: Option<CaptionDebugOverlay>,
+        column: Option<Geometry>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         match self {
             #[cfg(windows)]
             Self::Windows(renderer) => {
-                renderer.render(policy, presentation, blocks, width, height, debug_overlay)
+                renderer.render(policy, presentation, blocks, width, height, debug_overlay, column)
             }
             Self::Test(renderer) => {
                 let _ = presentation;
@@ -745,6 +781,11 @@ impl TestCaptionRenderer {
             texture: TextureHandle::Test(TestTextureHandle::new()),
             scroll_geometry: None,
             scroll_row: 0.,
+            ink: (0, 0),
+            canonical_turns: 0,
+            required_ink_rows: 0,
+            canonical_exception: false,
+            turn_ink: [None, None],
             #[cfg(windows)]
             scroll_divider: None,
             debug_overlay,
@@ -770,6 +811,7 @@ struct WindowsCaptionRenderer {
     surface_width_px: u32,
     surface_height_px: u32,
     raster_scale: f32,
+    retain_turns: bool,
     scroll_atlas: Option<scroll_atlas::Atlas>,
     scroll_turns: Option<[scroll_atlas::TurnRaster; 2]>,
     caches: WindowsRendererCaches,
@@ -874,6 +916,7 @@ impl WindowsCaptionRenderer {
             surface_width_px: DEFAULT_SURFACE_WIDTH_PX,
             surface_height_px: DEFAULT_SURFACE_HEIGHT_PX,
             raster_scale: 1.,
+            retain_turns: true,
             scroll_atlas: None,
             scroll_turns: None,
             caches: WindowsRendererCaches::default(),
@@ -1151,7 +1194,7 @@ impl WindowsCaptionRenderer {
             block.content_width_px,
             line.font_size_px * 1.15,
         )?;
-        record_glyph_commands(
+        render_text_layout_to_command_list(
             &self.d2d_context,
             &self.d2d_factory,
             &text_layout,
@@ -1162,7 +1205,6 @@ impl WindowsCaptionRenderer {
                 .abs()
                 .max(outline_offsets_px()[2].1.abs())
                 * 2.0,
-            (self.raster_scale != 1.).then_some(1. / 16.),
         )
     }
 
@@ -1302,7 +1344,7 @@ impl WindowsCaptionRenderer {
             self.cache_outline_brush.SetOpacity(0.85);
         }
 
-        let visual = record_glyph_commands(
+        let visual = render_text_layout_to_command_list(
             &self.d2d_context,
             &self.d2d_factory,
             &text_layout,
@@ -1313,7 +1355,6 @@ impl WindowsCaptionRenderer {
                 .abs()
                 .max(outline_offsets_px()[2].1.abs())
                 * 2.0,
-            (self.raster_scale != 1.).then_some(1. / 16.),
         );
         unsafe {
             self.cache_self_text_brush.SetOpacity(1.0);
@@ -1451,9 +1492,12 @@ impl WindowsCaptionRenderer {
         width: u32,
         height: u32,
         debug_overlay: Option<CaptionDebugOverlay>,
+        column: Option<Geometry>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         let (pixel_width, pixel_height) = ((width as f32 * self.raster_scale).round() as u32, (height as f32 * self.raster_scale).round() as u32);
-        self.ensure_surface_size(pixel_width, pixel_height)?;
+        let basic = column.or_else(|| (self.raster_scale != 1.).then(|| Geometry::new(presentation.text_scale)));
+        let source_rows = basic.filter(|_|column.is_some() || !self.retain_turns).map_or(pixel_height, Geometry::ink_rows);
+        self.ensure_surface_size(pixel_width, source_rows)?;
         self.frame_text_format_cache_hits = 0;
         self.frame_text_format_cache_misses = 0;
         let mut diagnostics = RenderDiagnostics::default();
@@ -1502,12 +1546,26 @@ impl WindowsCaptionRenderer {
                 .max(DEBUG_OVERLAY_DAMAGE_BOTTOM_PX.min(layout.surface_height_px as f32));
             diagnostics.debug_overlay_clear_count += 1;
         }
-        let sprites = if self.raster_scale != 1. {
-            self.prepare_scroll_turns(policy, &layout, &prepared, presentation.text_scale)?
-        } else { [None,None] };
+        let sprites = if let Some(g) = basic.filter(|_|column.is_some() || self.retain_turns) {
+            self.prepare_scroll_turns(policy, &layout, &prepared, g.ink_rows())?
+        } else { [None, None] };
+        let turn_ink = std::array::from_fn(|i| sprites[i].as_ref().map(|v| v.ink));
+        let measured = turn_ink.iter().flatten().copied().reduce(|(a,b),(c,d)| (a.min(c), b.max(d))).unwrap_or((0,0));
+        let canonical_turns = sprites.iter().flatten().filter(|v|v.image.is_none()).count();
+        let required_ink_rows = measured.1 - measured.0;
+        let canonical_exception = basic.is_some_and(|g| required_ink_rows > g.ink_rows() as i32);
+        let ink = if canonical_exception {
+            (0, pixel_height as i32)
+        } else { measured };
+        let canonical_target = (canonical_turns != 0).then(||self.canonical_target()).transpose()?;
+        let source_top = if column.is_some() { ink.0 } else { 0 };
+        if column.is_some() || self.raster_scale != 1. {
+            let draw_rows = if canonical_exception || !self.retain_turns {pixel_height} else {source_rows};
+            damage_band = DamageBand { top_px: 0., bottom_px: draw_rows as f32 / self.raster_scale };
+        }
         let clip = D2D_RECT_F {left:0.,top:damage_band.top_px,right:width as f32,bottom:damage_band.bottom_px};
         unsafe {
-            self.d2d_context.SetTarget(&self.target_bitmap);
+            self.d2d_context.SetTarget(canonical_target.as_ref().map_or(&self.target_bitmap, |(bitmap,_)|bitmap));
             if self.raster_scale != 1. {
                 self.d2d_context.SetDpi(96. * self.raster_scale, 96. * self.raster_scale);
             }
@@ -1538,15 +1596,15 @@ impl WindowsCaptionRenderer {
         }
         let render_result = (|| {
             for (i, block) in layout.visible_blocks.iter().enumerate() {
-                if !bounds_intersect_damage_band(block.rendered_visual_bounds(), damage_band) {
+                if column.is_none() && self.raster_scale == 1. && !bounds_intersect_damage_band(block.rendered_visual_bounds(), damage_band) {
                     continue;
                 }
 
-                if let Some(sprite) = sprites.get(i).and_then(Option::as_ref) {
+                if let Some((sprite,image)) = sprites.get(i).and_then(Option::as_ref).and_then(|v|v.image.as_ref().map(|image|(v,image))) {
                     unsafe {
                         self.d2d_context.SetDpi(96.,96.);
-                        let offset = Vector2 { X:0., Y:(block.bounds.top_px * SCALE).round() - 16. };
-                        self.d2d_context.DrawImage(sprite, Some(&offset), None, windows::Win32::Graphics::Direct2D::D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                        let offset = Vector2 { X: 0., Y: (sprite.placement - source_top) as f32 };
+                        self.d2d_context.DrawImage(image, Some(&offset), None, windows::Win32::Graphics::Direct2D::D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
                         self.d2d_context.SetDpi(96.*SCALE,96.*SCALE);
                     }
                 } else {
@@ -1574,6 +1632,9 @@ impl WindowsCaptionRenderer {
                 texture: TextureHandle::D3D11(self.texture.clone()),
                 scroll_geometry: None,
                 scroll_row: 0.,
+                ink, turn_ink,
+                canonical_turns,
+                required_ink_rows, canonical_exception,
                 scroll_divider: None,
                 debug_overlay,
             })
@@ -1590,11 +1651,18 @@ impl WindowsCaptionRenderer {
         if self.raster_scale != 1. {
             unsafe { self.d2d_context.SetDpi(96.0, 96.0) };
         }
+        if canonical_target.is_some() {
+            unsafe { self.d2d_context.SetTarget(&self.target_bitmap) };
+        }
 
         match (render_result, end_draw_result) {
             (Err(error), _) => Err(error),
             (Ok(_), Err(error)) => Err(error),
             (Ok(frame), Ok(())) => {
+                if let Some((_, source)) = canonical_target {
+                    let rect = windows::Win32::Graphics::Direct3D11::D3D11_BOX {left:0,top:0,front:0,right:pixel_width,bottom:pixel_height,back:1};
+                    unsafe { self.d3d_context.CopySubresourceRegion(&self.texture,0,0,0,0,&source,0,Some(&rect)); }
+                }
                 self.previous_debug_overlay_visible = frame.debug_overlay.is_some();
                 Ok(frame)
             }
@@ -2246,6 +2314,7 @@ fn prefix_render_error(stage: &str, error: CaptionRenderError) -> CaptionRenderE
             CaptionRenderError::Draw(format!("{stage}: {message}"))
         }
         CaptionRenderError::Native(failure) => CaptionRenderError::Native(failure),
+        extent @ CaptionRenderError::ScrollAtlasExtent { .. } => extent,
     }
 }
 
@@ -2495,7 +2564,7 @@ mod tests {
                 .with_slot(1, lower_top),
         ];
         let baseline = renderer
-            .render(&policy, &presentation, blocks.clone(), width, height, None)
+            .render(&policy, &presentation, blocks.clone(), width, height, None, None)
             .unwrap();
         let original_texture = baseline.texture_ptr();
         let baseline_pixels = texture_pixels(&renderer);
@@ -2513,7 +2582,7 @@ mod tests {
             let shift = 6;
             moving[index].main_slide_remaining = shift as f32 / (0.09 * font_size);
             let moved = renderer
-                .render(&policy, &presentation, moving.clone(), width, height, None)
+                .render(&policy, &presentation, moving.clone(), width, height, None, None)
                 .unwrap();
             let damage = moved.layout().damage_band.unwrap();
             assert!(damage.bottom_px - damage.top_px < (height / 2) as f32);
@@ -2531,7 +2600,7 @@ mod tests {
             let moved_pixels = texture_pixels(&renderer);
             renderer.previous_layout = None;
             renderer
-                .render(&policy, &presentation, moving, width, height, None)
+                .render(&policy, &presentation, moving, width, height, None, None)
                 .unwrap();
             assert!(
                 texture_pixels(&renderer) == moved_pixels,
@@ -2562,7 +2631,7 @@ mod tests {
             );
 
             let settled = renderer
-                .render(&policy, &presentation, blocks.clone(), width, height, None)
+                .render(&policy, &presentation, blocks.clone(), width, height, None, None)
                 .unwrap();
             assert_eq!(settled.diagnostics().block_cache_hits, 2);
             assert!(
@@ -2573,10 +2642,10 @@ mod tests {
         let mut outgoing = blocks;
         outgoing[1].main_slide_remaining = 1.0;
         renderer
-            .render(&policy, &presentation, outgoing, width, height, None)
+            .render(&policy, &presentation, outgoing, width, height, None, None)
             .unwrap();
         let clear = renderer
-            .render(&policy, &presentation, Vec::new(), width, height, None)
+            .render(&policy, &presentation, Vec::new(), width, height, None, None)
             .unwrap();
         assert!(clear.is_fully_transparent());
         assert!(texture_pixels(&renderer).iter().all(|pixel| *pixel == 0));
@@ -2613,7 +2682,7 @@ mod tests {
                 Vec::new()
             };
             let frame = renderer
-                .render(&policy, &presentation, blocks, width, height, None)
+                .render(&policy, &presentation, blocks, width, height, None, None)
                 .unwrap();
             assert_eq!(
                 renderer
@@ -2690,6 +2759,7 @@ mod tests {
                         vec![block.clone()],
                         super::DEFAULT_SURFACE_WIDTH_PX,
                         super::DEFAULT_SURFACE_HEIGHT_PX,
+                        None,
                         None,
                     )
                     .unwrap();
@@ -2769,6 +2839,7 @@ mod tests {
                     blocks.clone(),
                     super::DEFAULT_SURFACE_WIDTH_PX,
                     super::DEFAULT_SURFACE_HEIGHT_PX,
+                    None,
                     None,
                 )
                 .unwrap()
@@ -2888,6 +2959,7 @@ mod tests {
                         super::DEFAULT_SURFACE_WIDTH_PX,
                         super::DEFAULT_SURFACE_HEIGHT_PX,
                         None,
+                        None,
                     )
                     .unwrap();
                 assert_eq!(
@@ -2903,6 +2975,7 @@ mod tests {
                         blocks,
                         super::DEFAULT_SURFACE_WIDTH_PX,
                         super::DEFAULT_SURFACE_HEIGHT_PX,
+                        None,
                         None,
                     )
                     .unwrap();

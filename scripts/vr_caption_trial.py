@@ -12,8 +12,10 @@ from contextlib import nullcontext
 from pathlib import Path
 
 if __package__:
+    from . import vr_caption_case_evidence as case_evidence
     from . import vr_caption_rest as rest
 else:
+    import vr_caption_case_evidence as case_evidence
     import vr_caption_rest as rest
 
 
@@ -28,7 +30,9 @@ PLAYLIST = (
     ("interrupt", "scroll"),
     ("divider", "scroll"),
     ("large", "scroll"),
+    ("ink-exception", "scroll"),
 )
+OFFLINE_REFERENCES = {"large", "ink-exception"}
 FONTS = (
     "NotoSansCJK-Medium.ttc",
     "NotoSans-Medium.ttf",
@@ -111,7 +115,8 @@ def fingerprints(executable):
         "exe_sha256": sha256(executable),
         "resources_sha256": hashes,
         "operator_sha256": {
-            p.name: sha256(p) for p in (entry, Path(__file__), Path(rest.__file__))
+            p.name: sha256(p)
+            for p in (entry, Path(__file__), Path(rest.__file__), Path(case_evidence.__file__))
         },
     }
 
@@ -156,7 +161,7 @@ def build_plan(manifest):
         if (
             not isinstance(variants, list)
             or variant not in variants
-            or (case_id == "large" and "off" not in variants)
+            or (case_id in OFFLINE_REFERENCES and "off" not in variants)
             or any(v not in ("off", "scroll") for v in variants)
             or not all(
                 isinstance(case.get(k), str) and case[k].strip() for k in ("title", "observation")
@@ -351,6 +356,7 @@ def checked_artifact(directory, attempt, case, index):
         or any(attempt.get(k) != case[k] for k in ("case", "variant", "number"))
         or attempt.get("status") != "completed"
         or attempt.get("process_reaped") is not True
+        or attempt.get("native_cleanup_confirmed") is not True
         or attempt.get("wearer") != UNOBSERVED
     ):
         raise ValueError("incomplete or mismatched prepared attempt")
@@ -358,14 +364,25 @@ def checked_artifact(directory, attempt, case, index):
     evidence = Events({"case": case["case"], "variant": case["variant"], "mode": "offline"})
     with (path / "events.jsonl").open("rb") as stream:
         evidence.drain(stream, lambda _: None, eof=True)
-    evidence.finish(path / "native/report.json", attempt.get("exit_code"), interrupted=False)
+    payload = evidence.finish(
+        path / "native/report.json", attempt.get("exit_code"), interrupted=False
+    )
+    case_evidence.inspect(payload, path / "native", previous=attempt.get("case_captures_sha256"))
+    if sha256(path / "native/report.json") != attempt.get("native_report_sha256"):
+        raise ValueError(f"{case['case']}: native report changed since the rehearsal")
+
+
+def reference_primaries(attempts):
+    return {
+        a["case"]: a
+        for a in attempts
+        if a["case"] in OFFLINE_REFERENCES and a["variant"] == "scroll"
+    }
 
 
 def pair_gate(directory, report, *, codec=None):
     paired = {}
-    for attempt in [*report["attempts"], report.get("offline_companion")]:
-        if not attempt:
-            raise ValueError("missing large/off offline companion")
+    for attempt in [*report["attempts"], *report["offline_companions"].values()]:
         case = attempt["case"]
         if case in rest.EXPECTED:
             native = attempt_dir(directory, attempt) / "native"
@@ -408,14 +425,12 @@ def check_prepared(directory, fingerprints, plan):
         seen.add(number)
     if len(seen) != len(plan):
         raise ValueError("prepared rehearsal did not complete every case")
-    large = next(
-        (a for a in reversed(attempts) if a["case"] == "large" and a["variant"] == "scroll"), None
-    )
-    if not large:
-        raise ValueError("missing large-calibration scroll")
-    checked_artifact(
-        directory, previous.get("offline_companion"), {**large, "variant": "off"}, large["attempt"]
-    )
+    primaries = reference_primaries(attempts)
+    refs = previous.get("offline_companions")
+    if not isinstance(refs, dict) or refs.keys() != primaries.keys():
+        raise ValueError("missing or mismatched offline rest references")
+    for name, primary in primaries.items():
+        checked_artifact(directory, refs[name], {**primary, "variant": "off"}, primary["attempt"])
     return pair_gate(directory, previous)
 
 
@@ -455,6 +470,7 @@ class Operator:
         self.mode = "live" if live else "offline"
         self.commands = commands
         self.measure = measure
+        self.codec = None
         self.deadline = time.monotonic() + SESSION_SECONDS
         self.attempts = []
         self.state = {"mode": self.mode, "total": len(plan)}
@@ -588,6 +604,11 @@ class Operator:
                 if "allocations" in payload:
                     attempt["producer_allocations"] = payload["allocations"]
                 attempt["native_cleanup_confirmed"] = True
+                if payload["status"] == "passed":
+                    captures = case_evidence.inspect(payload, target, codec=self.codec)
+                    attempt["native_report_sha256"] = sha256(target / "report.json")
+                    if captures is not None:
+                        attempt["case_captures_sha256"] = captures
             except (OSError, ValueError) as exc:
                 if interruption is None:
                     raise
@@ -596,12 +617,9 @@ class Operator:
                 raise interruption
         return skip
 
-    def offline_companion(self, report):
-        primary = next(
-            a for a in reversed(self.attempts) if a["case"] == "large" and a["variant"] == "scroll"
-        )
+    def offline_companion(self, primary, references):
         case = {**self.plan[primary["number"] - 1], "variant": "off"}
-        ref = report["offline_companion"] = {
+        ref = references[case["case"]] = {
             **case,
             "attempt": primary["attempt"],
             "purpose": "offline_rest_reference",
@@ -618,7 +636,9 @@ class Operator:
             ref["status"] = "failed"
             raise
         if ref["status"] != "completed":
-            raise ValueError("offline large/off reference skipped; rest comparison not performed")
+            raise ValueError(
+                f"offline {case['case']}/off reference skipped; rest comparison not performed"
+            )
 
     def run(self):
         index = 0
@@ -695,10 +715,13 @@ def execute(executable, directory, prepared, live, live_context):
             if live:
                 report["preflight"] = preflight
             operator = Operator([str(executable)], directory, plan, live, commands, measure)
+            operator.codec = codec
             report["attempts"] = operator.attempts
             operator.run()
             if not live and all(a["status"] == "completed" for a in operator.attempts):
-                operator.offline_companion(report)
+                references = report["offline_companions"] = {}
+                for primary in reference_primaries(operator.attempts).values():
+                    operator.offline_companion(primary, references)
                 operator.publish(phase="comparing_rest", child_pid=None)
                 operator.command_now(())
                 pair_gate(directory, report, codec=codec)

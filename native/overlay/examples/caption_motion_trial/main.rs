@@ -1,3 +1,5 @@
+#[cfg(all(test, windows))]
+mod exceptional_tests;
 #[cfg(windows)]
 mod graphics;
 #[cfg(windows)]
@@ -19,7 +21,9 @@ use tokio::time::Instant;
 use {
     graphics::Gpu,
     live::Live,
-    puripuly_heart_overlay::{basic_scroll::ScrollScene, ReadinessCancellation},
+    puripuly_heart_overlay::{
+        basic_scroll::ScrollScene, OverlayFrameSubmitter, ReadinessCancellation,
+    },
 };
 type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 struct Options {
@@ -95,15 +99,52 @@ struct Run<'a> {
     trace: Vec<Value>,
     milestones: Vec<Value>,
     cue: Value,
+    held_cue: Option<windows::Win32::Graphics::Direct3D11::ID3D11Texture2D>,
     fixed_pixels: Option<Vec<u8>>,
+    moving_survivor: Option<(&'static str, i32)>,
     epoch: Instant,
 }
 #[cfg(windows)]
 impl Run<'_> {
+    fn new<'a>(
+        opt: &'a Options,
+        gpu: Gpu,
+        live: &'a mut Option<Live>,
+        period: Duration,
+        stop: ReadinessCancellation,
+    ) -> Run<'a> {
+        Run {
+            opt,
+            gpu,
+            live,
+            period,
+            stop,
+            scene: Default::default(),
+            turns: vec![],
+            prepared: 0,
+            published: 0,
+            trace: vec![],
+            milestones: vec![],
+            cue: Value::Null,
+            fixed_pixels: None,
+            moving_survivor: None,
+            held_cue: None,
+            epoch: Instant::now(),
+        }
+    }
     async fn input(&mut self, turns: &[Turn], now: Instant) -> Result<Value> {
         let g = self.gpu.geometry;
         let blocks = graphics::blocks(turns, g);
-        let next = self.scene.prepare(&blocks, g, self.gpu.scroll);
+        let mut next = self.scene.prepare(&blocks, g, self.gpu.scroll);
+        let survivor = turns.iter().enumerate().find_map(|(i, turn)| {
+            let old = self
+                .turns
+                .iter()
+                .position(|t| t.id == turn.id && t.peer == turn.peer)?;
+            let from = g.anchor(self.turns.len(), old, turn.peer).1;
+            let to = g.anchor(turns.len(), i, turn.peer).1;
+            (from != to || self.moving_survivor == Some((turn.id, from))).then_some((turn.id, to))
+        });
         let mut old = None;
         if !self.opt.live && self.gpu.scroll && self.published > 0 {
             if let Some((old_index, t)) = self
@@ -116,48 +157,104 @@ impl Run<'_> {
                 let (_, old_y) = g.anchor(self.turns.len(), old_index, t.peer);
                 let (_, new_y) = g.anchor(turns.len(), new_index, t.peer);
                 let pose = f64::from(old_y) + self.scene.shift;
-                let new_pose = f64::from(new_y) + next.shift;
-                if (pose - new_pose).abs() > 0.000001 {
-                    return Err(format!("survivor {} jumps: {pose} -> {new_pose}", t.id).into());
+                let (top, bottom) = self
+                    .gpu
+                    .frame
+                    .turn_ink(old_index)
+                    .ok_or("missing survivor ink")?;
+                if bottom - top <= g.ink_rows() as i32 {
+                    let pixels = if self.gpu.frame.canonical_exception() {
+                        self.gpu.integer_turn_view(old_index, 0)?
+                    } else {
+                        self.gpu.crop(&self.scene)?
+                    };
+                    old = Some((
+                        pixels,
+                        pose,
+                        t.id,
+                        f64::from(top) + self.scene.shift,
+                        f64::from(bottom) + self.scene.shift,
+                        new_y,
+                    ));
                 }
-                old = Some((self.gpu.crop(&self.scene)?, pose, t.id));
             }
         }
+        let previous_atlas =
+            if !self.opt.live && self.gpu.scroll && self.scene.requested_row.fract() != 0. {
+                self.gpu.frame.d3d11_texture().cloned()
+            } else {
+                None
+            };
         self.prepared += 1;
-        self.trace.push(json!({"ms":(now-self.epoch).as_millis(),"prepared_generation":self.prepared,"prior_requested_row":self.scene.requested_row,"band_origin":next.origin,"requested_row":next.requested_row,"phase_shift":next.shift}));
         self.gpu
             .prepare(
                 blocks,
-                &next,
+                &mut next,
                 self.opt.id == "divider" && turns.len() == 2,
                 &self.stop,
             )
             .await?;
+        self.trace.push(json!({"event_kind":"preparation","ms":(now-self.epoch).as_millis(),"prepared_generation":self.prepared,"texture_buffer":next.buffer,"prior_requested_row":self.scene.requested_row,"band_origin":next.origin,"requested_row":next.requested_row,"phase_shift":next.shift}));
+        let alignment = next.align_old_crop(&mut self.scene, |_, row| -> Result<()> {
+            if let Some(l) = self.live.as_mut() {
+                l.bounds(&mut self.gpu, row)?;
+            }
+            Ok(())
+        })?;
         if let Some(l) = self.live.as_mut() {
-            l.submit(&mut self.gpu, !turns.is_empty(), next.requested_row)?;
+            l.submit(&mut self.gpu)?;
         } else {
             self.gpu.counts.controlled_publications += 1;
         }
-        if self.gpu.scroll
-            && (self.published == 0 || self.scene.requested_row != next.requested_row)
-        {
+        let published_at = if self.opt.live { Instant::now() } else { now };
+        next.published(published_at, self.period);
+        if let Some(l) = self.live.as_mut() {
+            if self.gpu.scroll && alignment.is_none() {
+                l.bounds(&mut self.gpu, next.requested_row)?;
+            }
+            l.text.set_overlay_visible(!turns.is_empty())?;
+        }
+        self.held_cue = None;
+        let initial_bounds = self.gpu.scroll && self.published == 0;
+        let bounds_requested = self.gpu.scroll
+            && (initial_bounds
+                || alignment.is_some()
+                || self.scene.requested_row != next.requested_row);
+        if bounds_requested {
             self.gpu.counts.bounds_requests += 1;
         }
         self.scene = next;
-        self.scene.published(
-            if self.opt.live { Instant::now() } else { now },
-            self.period,
-        );
+        self.moving_survivor = survivor;
         self.published = self.prepared;
         self.turns = turns.to_vec();
-        self.trace.push(json!({"ms":(now-self.epoch).as_millis(),"publication_succeeded":self.published,"requested_row":self.scene.requested_row}));
-        if let Some((old, pose, id)) = old {
+        let old_crop_alignment = if let Some(a) = alignment {
+            let mut record = json!({"before_row":a.before_row,"aligned_row":a.aligned_row,"delta_rows":a.delta_rows,"before_png":null,"aligned_png":null,"changed_pixels":null});
+            if !self.opt.live {
+                self.gpu.record_alignment(
+                    &self.opt.out,
+                    self.prepared,
+                    previous_atlas.as_ref().ok_or("missing prior atlas")?,
+                    a,
+                    &mut record,
+                )?;
+            }
+            record
+        } else {
+            Value::Null
+        };
+        self.trace.push(json!({"event_kind":"publication","ms":(published_at-self.epoch).as_secs_f64()*1000.,"publication_succeeded":self.published,"texture_buffer":self.scene.buffer,"requested_row":self.scene.requested_row,"phase_shift":self.scene.shift,"initial_bounds":initial_bounds,"bounds_requested":bounds_requested,"old_crop_alignment":old_crop_alignment}));
+        if self.gpu.frame.canonical_exception() {
+            return Ok(json!({"canonical_cut":true,"old_crop_alignment":old_crop_alignment}));
+        }
+        if let Some((old, pose, id, top, bottom, new_y)) = old {
+            let new_pose = f64::from(new_y) + self.scene.shift;
+            if (pose - new_pose).abs() > 0.000001 {
+                return Err(format!("survivor {id} jumps: {pose} -> {new_pose}").into());
+            }
             let current = self.gpu.crop(&self.scene)?;
             let row = WIDTH as usize * 4;
-            let y0 = (pose + 4.).ceil().clamp(0., f64::from(g.height)) as usize;
-            let y1 = (pose + f64::from(g.pitch) - 32.)
-                .floor()
-                .clamp(0., f64::from(g.height)) as usize;
+            let y0 = top.floor().clamp(0., f64::from(g.height)) as usize;
+            let y1 = bottom.ceil().clamp(0., f64::from(g.height)) as usize;
             let window = y0 * row..y1.max(y0) * row;
             let before = &old[window.clone()];
             let after = &current[window];
@@ -187,20 +284,82 @@ impl Run<'_> {
         }
         Ok(Value::Null)
     }
+    fn survivor_ink(&mut self, row: f64, shift: f64, id: &str) -> Result<Option<usize>> {
+        if self.opt.live {
+            return Ok(None);
+        }
+        let g = self.gpu.geometry;
+        let index = self
+            .turns
+            .iter()
+            .position(|t| t.id == id)
+            .ok_or("missing surviving turn")?;
+        let (top, bottom) = self
+            .gpu
+            .frame
+            .turn_ink(index)
+            .ok_or("missing surviving ink bounds")?;
+        let start = (f64::from(top) + shift)
+            .floor()
+            .clamp(0., f64::from(g.height)) as usize;
+        let end = (f64::from(bottom) + shift)
+            .ceil()
+            .clamp(0., f64::from(g.height)) as usize;
+        let stride = WIDTH as usize * 4;
+        let pixels = self.gpu.crop_at(row, shift)?;
+        let ink = pixels[start * stride..end.max(start) * stride]
+            .chunks_exact(4)
+            .filter(|p| p[3] != 0)
+            .count();
+        Ok(Some(ink))
+    }
+
     fn tick(&mut self, now: Instant) -> Result<()> {
         if self.scene.next_due.is_some_and(|t| t <= now) {
+            let before_row = self.scene.requested_row;
+            let before_shift = self.scene.shift;
             if let Some(y) = self.scene.sample(now, self.period) {
                 if let Some(l) = self.live.as_mut() {
                     l.bounds(&mut self.gpu, y)?;
                 }
                 self.gpu.counts.bounds_requests += 1;
-                self.trace.push(json!({"ms":(now-self.epoch).as_secs_f64()*1000.,"requested_row":y,"phase_shift":self.scene.shift,"published_generation":self.published}));
+                let g = self.gpu.geometry;
+                let period = g.period() as f64;
+                let shift = self.scene.shift;
+                let alias = self.scene.empty_alias(before_shift) || self.scene.empty_alias(shift);
+                let wrap = !alias && (y - before_row).abs() > period / 2.;
+                let mut event = json!({
+                    "event_kind": if wrap {"seam_wrap"} else if alias {"empty_viewport_alias"} else {"bounds_tick"},
+                    "ms":(now-self.epoch).as_secs_f64()*1000., "before_row":before_row, "requested_row":y,
+                    "before_shift_px":before_shift, "phase_shift":shift, "published_generation":self.published,
+                    "period_rows":g.period()
+                });
+                if wrap {
+                    let (id, anchor) = self
+                        .moving_survivor
+                        .ok_or("seam crossed without a surviving turn")?;
+                    event["direction"] = json!(if y < before_row {
+                        "increasing"
+                    } else {
+                        "decreasing"
+                    });
+                    event["survivor_id"] = json!(id);
+                    event["survivor_anchor_px"] = json!(anchor);
+                    event["before_survivor_ink"] =
+                        json!(self.survivor_ink(before_row, before_shift, id)?);
+                    event["after_survivor_ink"] = json!(self.survivor_ink(y, shift, id)?);
+                }
+                self.trace.push(event);
             }
         }
         Ok(())
     }
     fn observe(&mut self, name: &str) -> Result<Value> {
         let g = self.gpu.geometry;
+        let expects_rule = self.gpu.scroll && self.opt.id == "divider" && self.turns.len() == 2;
+        if self.gpu.frame.divider_texture().is_some() != expects_rule {
+            return Err("independent divider does not match the current scene".into());
+        }
         if let Some(l) = self.live.as_mut() {
             l.check_geometry(&self.gpu, self.scene.requested_row)?;
             return Ok(json!({"boundary":"OpenVR geometry/request only"}));
@@ -244,9 +403,9 @@ impl Run<'_> {
             json!({"boundary":"D3D11 canonical source and both integer neighbors of the requested viewport, not compositor filtering","exact_crop_bytes":pixels.len(),"visible_ink":ink,"fixed_divider_bbox":divider_box,"png":format!("{name}.png")}),
         )
     }
-    async fn play(&mut self, steps: &[Step]) -> Result<()> {
+    async fn play_cue(&mut self) -> Result<()> {
         let id = CASES.iter().find(|c| c.0 == self.opt.id).unwrap().0;
-        let label = if self.gpu.scroll {
+        let label = if self.opt.variant == "scroll" {
             "SCROLL | Basic scroll 220 ms"
         } else {
             "OFF | no motion"
@@ -260,7 +419,7 @@ impl Run<'_> {
         };
         self.input(&[cue], self.epoch).await?;
         let obs = self.observe("cue")?;
-        self.cue = json!({"case_label":id,"variant_label":label,"live_hold_ms":2000,"validation":obs,"layout":self.gpu.layout(),"publication_trace":std::mem::take(&mut self.trace),"counters":self.gpu.counts});
+        self.cue = json!({"producer":"independent direct cue renderer","case_label":id,"variant_label":label,"live_hold_ms":2000,"validation":obs,"layout":self.gpu.layout(),"publication_trace":std::mem::take(&mut self.trace),"counters":self.gpu.counts,"allocations":self.gpu.allocations});
         if self.opt.live {
             let deadline = Instant::now() + Duration::from_secs(2);
             while Instant::now() < deadline {
@@ -270,13 +429,14 @@ impl Run<'_> {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         }
-        self.scene.cancel_motion();
-        self.turns.clear();
-        self.gpu.counts = Default::default();
         self.opt.event(
             "milestone",
             json!({"name":"cue_complete","outside_case_timing":true}),
         )?;
+        Ok(())
+    }
+    async fn play(&mut self, steps: &[Step]) -> Result<()> {
+        let id = self.opt.id.as_str();
         self.epoch = Instant::now();
         let mut clock = self.epoch;
         for step in steps {
@@ -306,8 +466,37 @@ impl Run<'_> {
             };
             let obs = self.observe(step.name)?;
             let elapsed = (clock - self.epoch).as_secs_f64() * 1000.;
-            self.milestones.push(json!({"name":step.name,"ms":elapsed,"shift_px":self.scene.shift,"phase_origin_ms":self.scene.started.map(|t|(t-self.epoch).as_secs_f64()*1000.),"slots":self.turns,"requested_y":self.scene.requested_row,"layout":self.gpu.layout(),"published_generation":self.published,"survivor":pose,"validation":obs,"counts":self.gpu.counts}));
+            let frame = &self.gpu.frame;
+            let ink_policy = json!({"required_rows":frame.required_ink_rows(),"capacity_rows":self.gpu.geometry.ink_rows(),"canonical_exception":frame.canonical_exception(),"direct_turns":frame.canonical_turns()});
+            self.milestones.push(json!({"name":step.name,"ms":elapsed,"shift_px":self.scene.shift,"phase_origin_ms":self.scene.started.map(|t|(t-self.epoch).as_secs_f64()*1000.),"slots":self.turns,"requested_y":self.scene.requested_row,"layout":self.gpu.layout(),"published_generation":self.published,"survivor":pose,"ink_policy":ink_policy,"validation":obs,"counts":self.gpu.counts}));
             self.opt.event("milestone",json!({"name":step.name,"ms":elapsed,"shift_px":self.scene.shift,"requested_y":self.scene.requested_row}))?;
+        }
+        if self.gpu.scroll && id == "divider" {
+            for (step, direction) in [
+                ("seam-forward", "increasing"),
+                ("seam-reverse", "decreasing"),
+            ] {
+                let generation = self
+                    .milestones
+                    .iter()
+                    .find(|m| m["name"] == step)
+                    .and_then(|m| m["published_generation"].as_u64())
+                    .ok_or("missing seam generation")?;
+                let visible_wrap = self.trace.iter().any(|e| {
+                    e["event_kind"] == "seam_wrap"
+                        && e["published_generation"] == generation
+                        && e["direction"] == direction
+                        && e["survivor_id"] == "D:1"
+                        && e["phase_shift"].as_f64().is_some_and(|s| s != 0.)
+                        && (self.opt.live
+                            || ["before_survivor_ink", "after_survivor_ink"]
+                                .iter()
+                                .all(|k| e[*k].as_u64().unwrap_or(0) > 0))
+                });
+                if !visible_wrap {
+                    return Err(format!("no in-motion {direction} seam sample in {step}").into());
+                }
+            }
         }
         if self.scene.next_due.is_some() {
             return Err("unfinished scroll at end of case".into());
@@ -341,13 +530,23 @@ async fn execute(opt: &Options) -> Result<bool> {
     let mut live = None;
     let outcome:Result<()>=async{
         if stop.is_cancelled(){return Err("stop requested".into());}if opt.live{live=Some(Live::new(scale)?);}
-        let gpu=Gpu::new(live.as_ref().map(|l|l.text.output_adapter()).as_ref(),scale,opt.variant=="scroll",!opt.live)?;
-        let g=gpu.geometry;let rows=if gpu.scroll{g.atlas_rows()}else{g.height};
-        report["geometry"]=json!({"viewport":[WIDTH,g.height],"submitted_texture":[WIDTH,rows],"pitch_px":g.pitch,"calibration":scale,"raster_scale":0.75,"expected_world_width_m":1.0667*scale,"expected_world_height_m":1.0667*scale*g.height as f32/WIDTH as f32,"fixed_backing":"all UI presets <=1.2; larger custom geometry can resize only on recalibration"});
-        report["producer"]=json!({"backend":gpu.renderer.presentation_backend(),"adapter":gpu.renderer.adapter_identity(),"source":"production CaptionRenderer, shared ScrollScene, ordinary D3D11"});
         let period=Duration::from_secs_f64(1./live.as_ref().map_or(90.,|l|f64::from(l.hz)));
-        let mut run=Run{opt,gpu,live:&mut live,scene:ScrollScene::default(),turns:vec![],period,stop:stop.clone(),prepared:0,published:0,trace:vec![],milestones:vec![],cue:Value::Null,fixed_pixels:None,epoch:Instant::now()};
-        let result=run.play(&steps).await;report["cue"]=run.cue;report["allocations"]=run.gpu.allocations;report["counters"]=json!(run.gpu.counts);report["milestones"]=json!(run.milestones);report["publication_trace"]=json!(run.trace);result
+        let adapter=live.as_ref().map(|l|l.text.output_adapter());
+        let held_cue={
+            let mut cue=Run::new(opt,Gpu::new(adapter.as_ref(),scale,false,!opt.live)?,&mut live,period,stop.clone());
+            let result=cue.play_cue().await;
+            report["cue"]=std::mem::take(&mut cue.cue);
+            result?;
+            opt.live.then(||cue.gpu.frame.d3d11_texture().unwrap().clone())
+        };
+        let gpu=Gpu::new(adapter.as_ref(),scale,opt.variant=="scroll",!opt.live)?;
+        let g=gpu.geometry;let rows=if gpu.scroll{g.atlas_rows()}else{g.height};
+        report["geometry"]=json!({"viewport":[WIDTH,g.height],"submitted_texture":[WIDTH,rows],"period_rows":g.period(),"physical_uv_guard_rows":if gpu.scroll{1}else{0},"ink_capacity_rows":g.ink_rows(),"pitch_px":g.pitch,"calibration":scale,"raster_scale":0.75,"expected_world_width_m":1.0667*scale,"expected_world_height_m":1.0667*scale*g.height as f32/WIDTH as f32,"fixed_backing":"all UI presets <=1.2; larger custom geometry can resize only on recalibration"});
+        report["producer"]=json!({"backend":gpu.renderer.presentation_backend(),"adapter":gpu.renderer.adapter_identity(),"source":"production CaptionRenderer, shared ScrollScene, ordinary D3D11"});
+        let mut run=Run::new(opt,gpu,&mut live,period,stop.clone());
+        run.held_cue=held_cue;
+        if run.held_cue.is_some() { run.gpu.account_retained_cue(); }
+        let result=run.play(&steps).await;report["allocations"]=run.gpu.allocations;report["counters"]=json!(run.gpu.counts);report["milestones"]=json!(run.milestones);report["publication_trace"]=json!(run.trace);result
     }.await;
     let cleanup = live.as_mut().map_or(Ok(()), Live::cleanup);
     if let Some(l) = live {
