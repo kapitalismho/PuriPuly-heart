@@ -25,11 +25,27 @@ async def test_corrected_replay_and_interruptions_reach_the_intended_survivor_di
     assert movements["expire_upper_peer"] == {"P3b": 0}
     assert movements["insert_above_peer"] == {"P1": 0}
     assert movements["expire_lower_recenter_down"] == {"S1": 86.5}
-    assert movements["expire_upper_recenter_up"] == {"S2": -86.5}
-    assert movements["expire_lower_peer_down"] == {"P1": 173}
-    assert movements["reverse_to_bottom"] == {"P1": 173}
-    assert movements["retarget_same_direction"] == {"S2": -173}
+    assert movements["expire_upper_recenter_up"] == {"S3": -86.5}
+    assert movements["expire_lower_peer_down"] == {"P4": 173}
+    assert movements["reverse_to_bottom"] == {"P4": 173}
+    assert movements["retarget_same_direction"] == {"S5": -173}
     assert movements["disjoint_replacement_during_motion"] == movements["clear_active"] == {}
+
+
+async def test_stitched_appearances_keep_survivors_and_never_reuse_a_retired_turn_as_fresh():
+    seen = {}
+    last = -1
+    for _, label, snapshot in await fixture():
+        for block in snapshot.blocks:
+            key = (block.channel, block.occupant_key)
+            if label == "fresh_after_clear":
+                assert key not in seen
+            if key in seen:
+                assert (block.id, block.appearance_seq) == seen[key]
+            else:
+                assert block.appearance_seq > last
+                last = block.appearance_seq
+                seen[key] = (block.id, last)
 
 
 async def test_fragment_replay_has_no_divider_but_distinct_overflow_speakers_scroll_with_it():

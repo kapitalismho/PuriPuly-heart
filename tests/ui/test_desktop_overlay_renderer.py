@@ -6434,6 +6434,53 @@ def caption_slide(monkeypatch: pytest.MonkeyPatch) -> _CaptionMotionClock:
 
 
 @pytest.mark.asyncio
+async def test_basic_scroll_rehearsal_shows_legacy_slide_only_for_fresh_arrivals(
+    caption_slide: _CaptionMotionClock,
+) -> None:
+    from scripts.desktop_caption_scroll_trial import fixture
+
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    entrances = {}
+    try:
+        await window.start(OverlayPresentationSnapshot(revision=1))
+        model = window._retained_caption_surface
+        assert model is not None
+        for revision, (delay, label, snapshot) in enumerate(await fixture(), start=2):
+            caption_slide.advance(max(0.0, delay - 0.030))
+            await window.dispatch_snapshot(replace(snapshot, revision=revision))
+            entering = [
+                i
+                for i, region in enumerate(model.primary_regions)
+                if region.offset is not None and region.offset.y < 0
+            ]
+            if entering:
+                entrances[label] = entering
+            caption_slide.advance(0.030)
+        assert entrances == {
+            "first_self": [0],
+            "peer_joins": [1],
+            "self_admitted": [1],
+            "peer_preview": [1],
+            "fragment_head": [1],
+            "fragment_tail": [1],
+            "disjoint_pair_after_expiry": [0, 1],
+            "scroll_before_reverse": [1],
+            "scroll_before_retarget": [1],
+            "retarget_same_direction": [1],
+            "before_replacement": [1],
+            "disjoint_replacement_during_motion": [0, 1],
+            "before_clear": [1],
+            "fresh_after_clear": [0],
+            "overflow_lone": [0],
+            "overflow_pair": [1],
+            "overflow_rotation": [1],
+        }
+    finally:
+        await window.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("setting", [None, "SLIDE", "slide "])
 async def test_desktop_caption_slide_is_exact_opt_in(
     monkeypatch: pytest.MonkeyPatch, setting: str | None

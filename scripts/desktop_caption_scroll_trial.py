@@ -83,22 +83,42 @@ def _replay():
     yield 0.35, "lone_peer", [p1]
     yield 0.35, "insert_above_peer", [s1t, p1]
     yield 0.35, "expire_lower_recenter_down", [s1t]
-    yield 0.35, "disjoint_pair_after_expiry", [p1, s2]
-    yield 0.35, "expire_upper_recenter_up", [s2]
-    yield 0.35, "restore_two", [p1, s2]
-    yield 0.35, "expire_lower_peer_down", [p1]
-    yield 0.35, "two_before_interrupt", [s1t, p1]
-    yield 0.35, "scroll_before_reverse", [p1, replace(s2, secondary_text="")]
-    yield 0.055, "revision_and_fill", [replace(p1, secondary_text="수정한 번역"), s2]
-    yield 0.045, "reverse_to_bottom", [p1]
-    yield 0.40, "source_before_next", [s1t, p1]
-    yield 0.35, "scroll_before_retarget", [p1, s2]
-    yield 0.08, "retarget_same_direction", [s2, p2]
-    yield 0.40, "before_replacement", [p2, head]
-    yield 0.07, "disjoint_replacement_during_motion", [s1t, p1]
-    yield 0.35, "before_clear", [p1, s2]
+
+    def fresh(sample, label, seq):
+        return replace(
+            sample,
+            id=label,
+            occupant_key=label,
+            appearance_seq=seq,
+            logical_turn_key=None,
+            primary_text=f"{label} · {sample.primary_text.partition(' · ')[2]}",
+        )
+
+    p4 = fresh(p1, "P4", 7)
+    s3 = fresh(s2, "S3", 8)
+    yield 0.35, "disjoint_pair_after_expiry", [p4, s3]
+    yield 0.35, "expire_upper_recenter_up", [s3]
+    yield 0.35, "restore_two", [p4, s3]
+    yield 0.35, "expire_lower_peer_down", [p4]
+    yield 0.35, "two_before_interrupt", [s1t, p4]
+    s4 = fresh(s2, "S4", 9)
+    yield 0.35, "scroll_before_reverse", [p4, replace(s4, secondary_text="")]
+    yield 0.055, "revision_and_fill", [replace(p4, secondary_text="수정한 번역"), s4]
+    yield 0.045, "reverse_to_bottom", [p4]
+    yield 0.40, "source_before_next", [s1t, p4]
+    s5 = fresh(s2, "S5", 10)
+    p5 = fresh(p2, "P5", 11)
+    yield 0.35, "scroll_before_retarget", [p4, s5]
+    yield 0.08, "retarget_same_direction", [s5, p5]
+    p6 = fresh(head, "P6", 12)
+    yield 0.40, "before_replacement", [p5, p6]
+    s6 = fresh(s1t, "S6", 13)
+    p7 = fresh(p1, "P7", 14)
+    yield 0.07, "disjoint_replacement_during_motion", [s6, p7]
+    s7 = fresh(s2, "S7", 15)
+    yield 0.35, "before_clear", [p7, s7]
     yield 0.07, "clear_active", []
-    yield 0.40, "fresh_after_clear", [tail]
+    yield 0.40, "fresh_after_clear", [fresh(tail, "P8", 16)]
 
 
 async def fixture():
@@ -106,6 +126,7 @@ async def fixture():
         (delay, label, OverlayPresentationSnapshot(blocks=blocks))
         for delay, label, blocks in _replay()
     ]
+    appearance_base = max(b.appearance_seq for _, _, scene in cases for b in scene.blocks)
     allocator = PeerSpeakerIdentityAllocator()
     clock = FakeClock()
     adapter = OverlayEventAdapter(clock=clock)
@@ -153,7 +174,12 @@ async def fixture():
                     speaker_assignment=assignment,
                 )
             )
-            cases.append((0.45, label, presenter.snapshot()))
+            scene = presenter.snapshot()
+            blocks = [
+                replace(block, appearance_seq=appearance_base + block.appearance_seq)
+                for block in scene.blocks
+            ]
+            cases.append((0.45, label, replace(scene, blocks=blocks)))
     finally:
         await presenter.close()
     return cases
