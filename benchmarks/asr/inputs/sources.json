@@ -6,13 +6,13 @@
       "dataset": "The Edinburgh International Accents of English Corpus (EdAcc)", "revision": "v1.0", "split": "test", "license": "CC BY-SA 4.0",
       "credit": "Ramon Sanabria, Nikolay Bogoychev, Nina Markl, Andrea Carmantini, Ondrej Klejch and Peter Bell, University of Edinburgh", "url": "https://doi.org/10.7488/ds/7914",
       "archive": "https://datashare.ed.ac.uk/server/api/core/bitstreams/819f726e-1a65-4b3c-88d2-efdf0a7021ce/content", "archive_bytes": 5916732170, "archive_md5": "146b4b8026b5d0ce9611667c708456b3",
-      "reference": "Publisher test/text joined to official segments, utt2spk and STM; the company CTM is not used. Ignore STM control/read passages and marked nonlexical events. No GLM rewrites.",
+      "reference": "Publisher test/text joined to official segments, utt2spk and STM; no company CTM or GLM rewrites. Retain dialogue after the opening publisher-marked read passage(s), not participant checks, read-task instructions, or readings. On continuations without a reading, exclude only an opening complementary pair of self-identifications and its recording setup. Ordinary spoken numbers and mentions of identifiers remain eligible.",
       "per_bin": 40, "caps": {"conversation": 8, "dyad": 8, "speaker": 5}, "anchors": {"name": "cartoon network|scotland|edinburgh", "number": "twenty twenty|nineteen ninety", "negation": "don't|didn't|wasn't|couldn't"}
     },
     "ja": {
       "dataset": "SaSLaW", "revision": "30314ed88ed68e03e2c5a8a93d6ebb9f9eaba1e3", "split": "silent paired dialogue sessions", "license": "CC BY-NC 4.0",
       "credit": "Osamu Take, Shinnosuke Takamichi, Kentaro Seki, Yoshiaki Bando and Hiroshi Saruwatari", "repo": "sarulab-speech/SaSLaW", "url": "https://github.com/sarulab-speech/SaSLaW",
-      "reference": "Publisher's same-stem transcript_segment: Whisper-large-v2 draft, manually corrected. Paired collaborative task dialogues, not unrestricted telephone conversation. Source segment waveform (including publisher margins) defines duration; seg_info is only annotation timing. Primary source environment silent; whole-dialogue replay recorded in moderate distant noise, noise-suppressed speech tracks.",
+      "reference": "Publisher's same-stem transcript_segment: Whisper-large-v2 draft, manually corrected. Paired collaborative task dialogues. Primary duration is the actual published segment PCM (including publisher margins), not seg_info VAD duration. Whole-track bounds come from the RIFF data chunk; ambiguous joins, replay, and VAD overruns require a unique exact segment PCM match. Preserve original annotation endpoints even when they extend past physical EOF. Primary source environment silent; whole-dialogue replay recorded in moderate distant noise, noise-suppressed speech tracks.",
       "per_bin": 40, "caps": {"conversation": 6, "dyad": 40, "speaker": 23}, "anchors": {"name": "東京駅|大阪駅|京都駅", "number": "[0-9０-９]+(円|時|枚|分)", "negation": "ません|じゃない|できない"}
     },
     "ko": {

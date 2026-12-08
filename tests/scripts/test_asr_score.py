@@ -163,13 +163,20 @@ def file_spec(path):
     return {"path": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
-def make_review(tmp_path, *, exact_only=False):
+def make_review(tmp_path, *, automatic_status=None):
     results = tmp_path / "primary"
     results.mkdir()
     manifests, cells, cards = {}, [], []
+    models = {
+        name: {"file": f"{name}.gguf"} for name in ("q5", "q6", "q8", "qwen", "nano", "baseline")
+    }
+    config = tmp_path / "frozen-models.json"
+    config.write_text(json.dumps({"models": models}), encoding="utf-8")
+    config_spec = file_spec(config)
     for lang, reference in {"en": "Wait.", "ko": "잠깐", "ja": "待って", "zh": "等等"}.items():
-        examples = [("certain", "clean", reference, reference, "ok")]
-        if lang == "zh" and not exact_only:
+        status = automatic_status or "ok"
+        examples = [("certain", "clean", reference, reference if status == "ok" else "", status)]
+        if lang == "zh" and automatic_status is None:
             examples += [
                 ("target", "clean", "−1.5", "15", "ok"),
                 ("repeat", "clean", "−1.5", "15", "ok"),
@@ -209,7 +216,7 @@ def make_review(tmp_path, *, exact_only=False):
         path = tmp_path / f"{lang}.jsonl"
         save_lines(path, manifest)
         manifests[lang] = file_spec(path)
-        for model in ("q5", "q6", "q8", "qwen", "nano", "baseline"):
+        for model in models:
             cell = f"{lang}-{model}"
             cells.append(cell)
             save_lines(
@@ -222,6 +229,7 @@ def make_review(tmp_path, *, exact_only=False):
                 mode="primary",
                 cell=cell,
                 inputs_sha256=manifests[lang]["sha256"],
+                model_config_sha256=config_spec["sha256"],
             )
             (results / f"{cell}-primary-meta.json").write_text(json.dumps(meta), encoding="utf-8")
     cards_path = tmp_path / "cards.jsonl"
@@ -234,6 +242,7 @@ def make_review(tmp_path, *, exact_only=False):
         "schema_version": 1,
         "manifests": manifests,
         "expected_cells": cells,
+        "execution": {"model_config": config_spec},
         "cards": file_spec(cards_path),
         "rubric": file_spec(rubric),
         "judge_prompt": file_spec(prompt),
@@ -360,6 +369,7 @@ def test_rejects_incomplete_or_unbound_double_review(tmp_path, change):
     "changed",
     [
         "cards.jsonl",
+        "frozen-models.json",
         "meaning-protocol.json",
         "primary/zh-q5-primary.jsonl",
         "primary/zh-q5-primary-meta.json",
@@ -373,6 +383,28 @@ def test_import_refuses_stale_evidence_even_when_text_is_unchanged(tmp_path, cha
         stream.write(b"\n")
     with pytest.raises(ValueError, match="hash mismatch|Stale"):
         meaning_review(results, protocol, review, export=False)
+
+
+@pytest.mark.parametrize("export", [True, False], ids=["export", "import"])
+@pytest.mark.parametrize("config_evidence", ["wrong weights", "absent"])
+def test_rejects_primary_without_the_frozen_model_mapping(tmp_path, export, config_evidence):
+    results, protocol, review = make_review(tmp_path)
+    if not export:
+        meaning_review(results, protocol, review, export=True)
+        fill_ratings(review, protocol)
+    path = results / "zh-q6-primary-meta.json"
+    meta = json.loads(path.read_bytes())
+    if config_evidence == "wrong weights":
+        alternative = json.loads((tmp_path / "frozen-models.json").read_bytes())
+        alternative["models"]["q6"] = alternative["models"]["q5"]
+        meta["model_config_sha256"] = hashlib.sha256(json.dumps(alternative).encode()).hexdigest()
+    else:
+        del meta["model_config_sha256"]
+    path.write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(ValueError, match="frozen model configuration: zh-q6"):
+        meaning_review(results, protocol, review, export=export)
+    if export:
+        assert not review.exists()
 
 
 @pytest.mark.parametrize("loss", ["cell", "source", "parent", "reference hash"])
@@ -406,13 +438,23 @@ def test_no_blind_export_until_frozen_sources_and_entire_matrix_match(tmp_path, 
     assert not review.exists()
 
 
-def test_entirely_automatic_pack_needs_no_ratings_and_rejects_unsolicited_ones(tmp_path):
-    results, protocol, review = make_review(tmp_path, exact_only=True)
+@pytest.mark.parametrize("status", ["ok", "timeout"])
+def test_empty_pack_requires_two_bound_empty_submissions(tmp_path, status):
+    results, protocol, review = make_review(tmp_path, automatic_status=status)
     meaning_review(results, protocol, review, export=True)
     assert (review / "blind.jsonl").read_bytes() == b""
-    cell = meaning_review(results, protocol, review, export=False)["cells"]["en-nano"]
-    assert cell["overall"]["meaning"]["preserved_fraction"] == 1
+    with pytest.raises(FileNotFoundError, match="ratings-A"):
+        meaning_review(results, protocol, review, export=False)
     fill_ratings(review, protocol)
+    only_b_missing = review / "ratings-B.jsonl"
+    only_b_missing.unlink()
+    with pytest.raises(FileNotFoundError, match="ratings-B"):
+        meaning_review(results, protocol, review, export=False)
+    only_b_missing.write_bytes(b"")
+    summary = meaning_review(results, protocol, review, export=False)
+    counts = summary["cells"]["en-nano"]["overall"]["meaning"]
+    assert counts["N"] == 1 and counts["preserved" if status == "ok" else "no_transcript"] == 1
+    assert set(summary["meaning_review"]["evaluators"]) == {"A", "B"}
     save_lines(review / "ratings-A.jsonl", [{"blind_id": "not requested"}])
     with pytest.raises(ValueError, match="unexpected blind IDs"):
         meaning_review(results, protocol, review, export=False)

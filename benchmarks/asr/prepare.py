@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import numpy as np
 from scipy.ndimage import binary_closing, binary_dilation
@@ -237,6 +237,8 @@ class Turn:
     local_segment: bool = False
     eligible: bool = True
     waveform_seconds: float | None = None
+    # Exact same-track PCM match, when required: [first, past-last), track frames, source Hz.
+    pcm_match: tuple[int, int, int, int] | None = None
 
     @property
     def duration(self):
@@ -253,7 +255,52 @@ class Turn:
         }
 
 
-def english(root, cfg, offline):
+def edacc_preamble_ends(stm):
+    """Publisher read-task boundary, or a repeated paired identification on a continuation."""
+    ends = defaultdict(float)
+    for (recording, _, _, end), text in stm.items():
+        if text == "IGNORE_TIME_SEGMENT_IN_SCORING":
+            # In EdAcc v1 test these are the opening read passage(s). Recording/
+            # participant checks and read instructions precede or interrupt them.
+            ends[recording] = max(ends[recording], end)
+
+    # A continuation can repeat both speakers' IDs without another read passage.
+    # Require complementary self-identifications at the opening, not just a
+    # number, an ID mention in conversation, or a fixed number of seconds.
+    code = re.compile(r"\bc ((?:[a-z]+ ){1,4}?)(?:dash )?p (one|two)\b")
+    intro = re.compile(r"\b(?:my (?:id|participant (?:name|number))|mine is)\b")
+    ack = re.compile(r"(?:(?:ok(?:ay)?|yeah|right|hi|hello|uh|um)\s*)+")
+    groups = defaultdict(list)
+    for (recording, speaker, start, end), text in stm.items():
+        if recording not in ends:
+            groups[recording].append((start, end, speaker, text))
+    for recording, rows in groups.items():
+        first = None
+        for _, end, speaker, text in sorted(rows):
+            text = text.lower()
+            if ack.fullmatch(text):
+                if recording in ends:
+                    ends[recording] = end
+                continue
+            if recording in ends:
+                if re.search(r"\bpart of (?:the|this|our) recording\b", text):
+                    ends[recording] = end
+                    continue
+                break
+            match = code.search(text)
+            if not match or not intro.search(text):
+                break
+            number, side = match.groups()
+            if first is not None:
+                if first[0] == number and first[1] != side and first[2] != speaker:
+                    ends[recording] = end
+                else:
+                    break
+            first = number, side, speaker
+    return ends
+
+
+def english(root, cfg, offline, check_only=False):
     prefix = "edacc_v1.0/"
     metadata = ["conv.list", "segments", "text", "stm", "utt2spk"]
     td = root / prefix / "test"
@@ -262,6 +309,8 @@ def english(root, cfg, offline):
 
     def ensure(names):
         if not all((root / n).exists() for n in names):
+            if check_only:
+                raise FileNotFoundError(next(root / n for n in names if not (root / n).exists()))
             fetch(archive, cfg["archive"], offline)
             with archive.open("rb") as f:
                 if hashlib.file_digest(f, "md5").hexdigest() != cfg["archive_md5"]:
@@ -285,6 +334,7 @@ def english(root, cfg, offline):
             line.split(maxsplit=6) for line in (td / "stm").read_text(encoding="utf-8").splitlines()
         )
     }
+    preamble_ends = edacc_preamble_ends(stm)
     turns = []
     for line in (td / "segments").read_text().splitlines():
         uid, r, a, b = line.split()
@@ -297,7 +347,7 @@ def english(root, cfg, offline):
         audio = f"{prefix}data/{r}.wav"
         hz, frames = header(root / audio)
         good = (
-            0 <= a < b <= frames / hz
+            preamble_ends[r] <= a < b <= frames / hz
             and txt != "IGNORE_TIME_SEGMENT_IN_SCORING"
             and not re.search(r"[<>()\[\]]", txt + refs[uid])
         )
@@ -317,6 +367,30 @@ def english(root, cfg, offline):
             )
         )
     return turns
+
+
+def ja_track_header(root, cfg, files, track, offline):
+    if (root / track).is_file():
+        return header(root / track)
+    # The pinned tracks can contain metadata *after* the data chunk as well as
+    # before it. Cache just the RIFF header up to the PCM payload, keyed by LFS object.
+    info = files[track]
+    prefix = root / "wave-headers" / (info["lfs"]["oid"] + ".riff")
+    if not prefix.is_file():
+        if offline:
+            raise FileNotFoundError(f"Offline RIFF header missing: {prefix} ({track})")
+        url = f"https://huggingface.co/datasets/{cfg['repo']}/resolve/{cfg['revision']}/{track}"
+        # Do not fetch the full recording simply to find its frame count.
+        request = Request(url, headers={"Range": "bytes=0-4095"})
+        with urlopen(request, timeout=60) as response:
+            data = response.read(4096)
+        stream = io.BytesIO(data)
+        with wave.open(stream, "rb") as w:
+            end = stream.tell()
+            if end + w.getnframes() * w.getsampwidth() * w.getnchannels() > info["size"]:
+                raise ValueError(f"RIFF data chunk exceeds publisher file size: {track}")
+        emit(prefix, data[:end], False)
+    return header(prefix)
 
 
 def japanese(root, cfg, offline):
@@ -353,6 +427,14 @@ def japanese(root, cfg, offline):
                 needed.extend((p, ref))
                 items[sp, session].append((p, ref))
     in_parallel(get, needed)
+    tracks = [f"{sp}/speech/{session}.wav" for sp, session in sorted(selected)]
+    geometries = dict(
+        zip(
+            tracks,
+            in_parallel(lambda track: ja_track_header(root, cfg, files, track, offline), tracks),
+            strict=True,
+        )
+    )
     turns = []
     for sp, session in sorted(selected):
         dyad = f"pair{(int(sp[3:])+1)//2:02}"
@@ -364,25 +446,37 @@ def japanese(root, cfg, offline):
             if line.strip()
         ]
         track = f"{sp}/speech/{session}.wav"
-        # Whole-wave lengths are only used to disambiguate the publisher's end padding.
-        # Final bins use the segment's decoded header, never this size estimate or VAD length.
-        whole_duration = (files[track]["size"] - 44) / 88200
+        track_hz, track_frames = geometries[track]
+        whole_duration = track_frames / track_hz
+        original = None
         matched = {}
         for p, ref in items[sp, session]:
             hz, frames = header(root / p)
+            if hz != track_hz:
+                raise ValueError(f"Segment and original sample rates differ: {p}, {track}")
             dur = frames / hz
             possible = [
                 i
                 for i, (a, b) in enumerate(times)
                 if abs(dur - (min(whole_duration, b + 0.25) - max(0.0, a - 0.25))) <= 3 / hz
             ]
-            if len(possible) != 1 or conversation == "pair05-dialogue061":
-                # Sparse/manual segment IDs are not line numbers. Compare actual PCM to the same source track.
-                get(track)
+            pcm_match = None
+            if (
+                len(possible) != 1
+                or conversation == "pair05-dialogue061"
+                or times[possible[0]][1] > whole_duration
+            ):
+                # Require unique, exact PCM evidence for ambiguous joins, replay,
+                # and an annotation ending beyond physical EOF. Never extend PCM
+                # or shorten the publisher's VAD annotation to make a join pass.
+                if original is None:
+                    get(track)
+                    with wave.open(str(root / track), "rb") as w:
+                        original = w.readframes(track_frames)
                 with wave.open(str(root / p), "rb") as w:
                     clip = w.readframes(frames)
-                with wave.open(str(root / track), "rb") as w:
-                    original = w.readframes(w.getnframes())
+                if len(clip) != frames * 2 or len(original) != track_frames * 2:
+                    raise ValueError(f"Truncated source PCM: {p} or {track}")
                 at = original.find(clip)
                 if at >= 0 and at % 2 == 0 and original.find(clip, at + 1) == -1:
                     possible = [
@@ -391,16 +485,18 @@ def japanese(root, cfg, offline):
                         if abs(at / (2 * hz) - max(0.0, a - 0.25)) <= 3 / hz
                         and abs((at / 2 + frames) / hz - min(whole_duration, b + 0.25)) <= 3 / hz
                     ]
+                    if len(possible) == 1:
+                        pcm_match = at // 2, at // 2 + frames, track_frames, hz
                 else:
                     possible = []
             if len(possible) == 1:
                 i = possible[0]
                 if i in matched:
                     raise ValueError(f"Two source segments claim {timing}:{i+1}")
-                matched[i] = (p, ref, dur)
+                matched[i] = (p, ref, dur, pcm_match)
         for i, (a, b) in enumerate(times):
             if i in matched:
-                p, ref, dur = matched[i]
+                p, ref, dur, pcm_match = matched[i]
                 uid = sp + "-" + Path(p).stem
                 txt = (root / ref).read_text(encoding="utf-8").rstrip("\r\n")
                 turns.append(
@@ -418,6 +514,7 @@ def japanese(root, cfg, offline):
                         True,
                         True,
                         dur,
+                        pcm_match,
                     )
                 )
             else:
@@ -439,7 +536,7 @@ def japanese(root, cfg, offline):
     return turns
 
 
-def magic(root, cfg, lang, offline):
+def magic(root, cfg, lang, offline, check_only=False):
     if lang == "ko":
         td = root / "TXT"
         if (
@@ -469,6 +566,8 @@ def magic(root, cfg, lang, offline):
         ]
         needed.append(cfg["test_partition"])
         if not all((root / n).exists() for n in needed):
+            if check_only:
+                raise FileNotFoundError(next(root / n for n in needed if not (root / n).exists()))
             archive = fetch(root / "archive/MagicData-RAMC.tar.gz", cfg["archive"], offline)
             if digest(archive) != cfg["archive_sha256"]:
                 raise ValueError("RAMC archive digest mismatch")
@@ -646,13 +745,14 @@ def choose(candidates, cfg, seed):
 
 def render(args, lang, cfg, seed):
     root = args.data_root / "sources" / lang
-    root.mkdir(parents=True, exist_ok=True)
+    if not args.check_only:
+        root.mkdir(parents=True, exist_ok=True)
     if lang == "en":
-        turns = english(root, cfg, args.offline)
+        turns = english(root, cfg, args.offline, args.check_only)
     elif lang == "ja":
         turns = japanese(root, cfg, args.offline)
     else:
-        turns = magic(root, cfg, lang, args.offline)
+        turns = magic(root, cfg, lang, args.offline, args.check_only)
     groups = group_turns(turns)
     session, start, replay_turns = replay_window(lang, groups, seed)
     candidates = eligible(groups, replay_turns[0].conversation)
@@ -694,6 +794,15 @@ def render(args, lang, cfg, seed):
             "source_audio_sha256": digest(root / t.audio),
             "source_entire_segment": t.local_segment,
         }
+        if t.pcm_match is not None:
+            first, stop, total, hz = t.pcm_match
+            source["exact_source_pcm"] = {
+                "first_frame": first,
+                "past_last_frame": stop,
+                "track_frames": total,
+                "sample_rate": hz,
+                "timing_basis": "source_start_s/end_s are unmodified VAD annotations, not PCM boundaries",
+            }
         row = {
             "id": clean_id,
             "language": lang,
@@ -920,9 +1029,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--inputs", type=Path, default=BENCHMARK / "inputs")
     p.add_argument("--data-root", type=Path, default=BENCHMARK / "data" / "issue603-r2")
-    p.add_argument(
-        "--report-dir", type=Path, default=BENCHMARK / "results" / "issue603-r2" / "preparation"
-    )
+    p.add_argument("--report-dir", type=Path)
     p.add_argument("--language", choices=["en", "ja", "ko", "zh", "all"], default="all")
     p.add_argument(
         "--application-inputs",
@@ -941,9 +1048,15 @@ def main():
     group.add_argument(
         "--check-only",
         action="store_true",
-        help="Reconstruct in memory and require existing WAVs and manifests to match.",
+        help="Never acquire sources; reconstruct in memory and require existing WAVs and manifests to match.",
     )
     args = p.parse_args()
+    args.offline = args.offline or args.check_only
+    if args.report_dir is None:
+        reports = BENCHMARK / "results" / "issue603-r2" / "freeze-2"
+        args.report_dir = reports / (
+            "preparation-check-final" if args.check_only else "preparation"
+        )
     if args.data_root.resolve() == (BENCHMARK / "data").resolve():
         p.error("Use a round-specific data root; the old PCM must not be overwritten.")
     config = json.loads((args.inputs / "sources.json").read_bytes())

@@ -308,6 +308,7 @@ def frozen_files(protocol_path):
             raise ValueError(f"Frozen file hash mismatch: {path}")
         return data
 
+    verified(protocol["execution"]["model_config"])
     verified(protocol["rubric"])
     verified(protocol["judge_prompt"])
     manifests = {
@@ -449,12 +450,15 @@ def meaning_counts(speech):
 def meaning_review(results, protocol_path, directory, *, export):
     protocol, protocol_hash, manifests, cards = frozen_files(protocol_path)
     expected = set(protocol["expected_cells"])
+    model_config_hash = protocol["execution"]["model_config"]["sha256"]
     files, bindings, items = {}, {}, {}
     primary = []
     for cell, meta_path, rows, meta in primary_cells(results, files):
         language, _, model = cell.partition("-")
         if cell not in expected:
             raise ValueError(f"Unexpected primary cell: {cell}")
+        if meta.get("model_config_sha256") != model_config_hash:
+            raise ValueError(f"Missing or mismatched frozen model configuration: {cell}")
         manifest = manifests[language]
         if (
             meta["mode"] != "primary"
@@ -485,6 +489,7 @@ def meaning_review(results, protocol_path, directory, *, export):
     pack_hash = digest(pack)
     index = {
         "protocol_sha256": protocol_hash,
+        "model_config_sha256": model_config_hash,
         "manifest_sha256": {lang: spec["sha256"] for lang, spec in protocol["manifests"].items()},
         "cards_sha256": protocol["cards"]["sha256"],
         "pack_sha256": pack_hash,
@@ -502,11 +507,9 @@ def meaning_review(results, protocol_path, directory, *, export):
     index_bytes = index_path.read_bytes()
     if pack_path.read_bytes() != pack or json.loads(index_bytes) != index:
         raise ValueError("Stale blind pack or private bindings: re-export before judging")
-    ratings, evidence = {}, {}
-    if items or any(directory.glob("ratings-*")):
-        ratings, evidence = load_ratings(
-            directory, protocol, pack_hash, {v["blind_id"] for v in items.values()}
-        )
+    ratings, evidence = load_ratings(
+        directory, protocol, pack_hash, {v["blind_id"] for v in items.values()}
+    )
     for cell, _, rows, _ in primary:
         for row in rows:
             if row["variant"] == "control":
