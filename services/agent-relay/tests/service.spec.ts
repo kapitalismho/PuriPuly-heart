@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import relay from '../src/index';
-import { accountingDatabase, authHeaders, installationHash, responseEvents, signToken, testEnv, tokenSecret, turnId, usageDatabase } from './fixtures';
+import { accountingDatabase, authHeaders, decisionResult, installationHash, responseEvents, signToken, testEnv, tokenSecret, turnId, usageDatabase } from './fixtures';
 
 const classify = { agent_protocol: 6, turn_id: turnId, input: [{ role: 'user', content: 'Synthetic request' }] };
 const respond = { agent_protocol: 6, turn_id: turnId, input: [
@@ -20,7 +20,8 @@ async function settled(request: Request, env: Parameters<typeof relay.fetch>[1])
 }
 
 function result() {
-  return { object: 'response', status: 'completed', output: [], answers: [], usage: { input_tokens: 100,
+  return { object: 'response', status: 'completed', output: [], answers: decisionResult().answers, usage: {
+    ...decisionResult().usage, input_tokens: 100,
     input_tokens_details: { cached_tokens: 20, cache_write_tokens: 10 }, output_tokens: 20,
     output_tokens_details: { reasoning_tokens: 15 }, total_tokens: 120 } };
 }
@@ -145,9 +146,9 @@ describe('bounded relay service', () => {
     expect(database.admission).toHaveBeenCalledTimes(2);
     expect(database.writes).toHaveLength(2);
     const [d, m] = database.writes;
-    expect(d.slice(0, 10)).toEqual([installationHash, new Date().toISOString().slice(0, 10), 70, 20, 10, 20, 0, 1, 0, 0]);
+    expect(d.slice(0, 10)).toEqual([installationHash, new Date().toISOString().slice(0, 10), 100, 0, 0, 0, 0, 1, 0, 0]);
     expect(m.slice(0, 10)).toEqual([installationHash, new Date().toISOString().slice(0, 10), 70, 20, 10, 0, 20, 0, 1, 0]);
-    expect(d[10]).toBeCloseTo(0.00000845, 12);
+    expect(d[10]).toBe(0);
     expect(m[10]).toBeCloseTo(0.000409, 12);
     expect(upstream).toHaveBeenCalledTimes(2);
   });
@@ -220,10 +221,10 @@ describe('bounded relay service', () => {
         expect((await settled(request(continuationPath, continuationBody), env)).status).toBe(200);
         expect(count.get(installationHash, '2026-10-30')).toEqual({ total: 30 });
         const row = storedUsage.get(installationHash, '2026-10-30');
-        expect(row).toMatchObject({ decisions_calls: 101, responses_calls: 101, uncached_input_tokens: 140,
-          cache_read_tokens: 40, cache_write_tokens: 20, decisions_output_tokens: 20, responses_output_tokens: 20,
+        expect(row).toMatchObject({ decisions_calls: 101, responses_calls: 101, uncached_input_tokens: 170,
+          cache_read_tokens: 20, cache_write_tokens: 10, decisions_output_tokens: 0, responses_output_tokens: 20,
           missing_usage_count: 0 });
-        expect(row?.cost_usd).toBeCloseTo(2.00041745, 12);
+        expect(row?.cost_usd).toBeCloseTo(2.000409, 12);
         expect(sqlite.prepare('SELECT agent_protocol, requests FROM protocol_daily WHERE installation_hash = ? AND utc_date = ?')
           .all(installationHash, '2026-10-30')).toEqual([{ agent_protocol: 6, requests: 2 }]);
         sqlite.prepare('UPDATE usage_daily SET cost_usd = 0.5 WHERE installation_hash = ? AND utc_date = ?')
@@ -277,13 +278,13 @@ describe('bounded relay service', () => {
       expect(count.get(installationHash, '2026-10-31')).toEqual({ total: 1 });
       const rows = sqlite.prepare('SELECT * FROM usage_daily WHERE installation_hash = ? ORDER BY utc_date').all(installationHash);
       expect(rows[0]).toMatchObject({ utc_date: '2026-10-30', decisions_calls: 1, responses_calls: 0,
-        uncached_input_tokens: 70, cache_read_tokens: 20, cache_write_tokens: 10, decisions_output_tokens: 20,
+        uncached_input_tokens: 100, cache_read_tokens: 0, cache_write_tokens: 0, decisions_output_tokens: 0,
         responses_output_tokens: 0, missing_usage_count: 0 });
-      expect(rows[0].cost_usd).toBeCloseTo(0.00000845, 12);
+      expect(rows[0].cost_usd).toBe(0);
       expect(rows[1]).toMatchObject({ utc_date: '2026-10-31', decisions_calls: 1, responses_calls: 2,
-        uncached_input_tokens: 210, cache_read_tokens: 60, cache_write_tokens: 30, decisions_output_tokens: 20,
+        uncached_input_tokens: 240, cache_read_tokens: 40, cache_write_tokens: 20, decisions_output_tokens: 0,
         responses_output_tokens: 40, missing_usage_count: 0 });
-      expect(rows[1].cost_usd).toBeCloseTo(0.00082645, 12);
+      expect(rows[1].cost_usd).toBeCloseTo(0.000818, 12);
       expect(upstream).toHaveBeenCalledTimes(4);
     } finally {
       sqlite.close();
@@ -343,21 +344,23 @@ describe('bounded relay service', () => {
       try {
         seedTurns(sqlite, installationHash, '2026-10-30', 29);
         upstream.mockRejectedValueOnce(new Error('private synthetic content'));
+        if (path === '/v1/classify') upstream.mockRejectedValueOnce(new Error('private synthetic content'));
         expect((await relay.fetch(request(path, body), env)).status).toBe(502);
+        vi.advanceTimersByTime(5000);
         expect((await settled(request(), env)).status).toBe(200);
         upstream.mockResolvedValueOnce(responseEvents({ ...result(), usage: { ...result().usage, input_tokens: 1 } }));
         expect((await settled(request(), env)).status).toBe(200);
         const rows = sqlite.prepare('SELECT * FROM usage_daily').all();
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({ uncached_input_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0,
-          decisions_output_tokens: 0, responses_output_tokens: 0, decisions_calls: path === '/v1/classify' ? 1 : 0,
-          responses_calls: path === '/v1/classify' ? 2 : 3, missing_usage_count: 3, cost_usd: 0 });
+          decisions_output_tokens: 0, responses_output_tokens: 0, decisions_calls: path === '/v1/classify' ? 2 : 0,
+          responses_calls: path === '/v1/classify' ? 2 : 3, missing_usage_count: path === '/v1/classify' ? 4 : 3, cost_usd: 0 });
         const turns = sqlite.prepare('SELECT * FROM prompt_turns WHERE installation_hash = ?').all(installationHash);
         expect(turns).toHaveLength(30);
         expect(turns.filter((turn) => turn.turn_id === turnId)).toHaveLength(1);
         expect(JSON.stringify({ rows, turns })).not.toContain('private');
         expect((await relay.fetch(request('/v1/respond', { ...respond, turn_id: 'f'.repeat(32) }), env)).status).toBe(429);
-        expect(upstream).toHaveBeenCalledTimes(3);
+        expect(upstream).toHaveBeenCalledTimes(path === '/v1/classify' ? 4 : 3);
       } finally {
         sqlite.close();
       }
@@ -392,19 +395,10 @@ describe('bounded relay service', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
-  it('accepts explicit dated Luna rates and rejects unusable configuration before upstream', async () => {
-    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => responseEvents(result()));
-    const database = usageDatabase();
-    database.admission.mockImplementation(async (turn_id: string) =>
-      ({ turn_id, model_admissions: 1, expires_at: Date.now() + 86_400_000, response_model: 'gpt-6-luna' }));
-    const env = { ...testEnv(), AGENT_USAGE_DB: database.db };
-    const rates = { as_of: '2026-10-30', input: 1, cache_read: 2, cache_write: 3, responses_output: 4, decisions_output: 5 };
-    expect((await settled(request(), { ...env, AGENT_USAGE_RATES: JSON.stringify(rates) })).status).toBe(200);
-    expect(database.writes[0][10]).toBeCloseTo(0.00022, 12);
-    for (const invalid of ['{', JSON.stringify({ ...rates, input: -1 }), JSON.stringify({ ...rates, cache_read: null })]) {
-      expect((await relay.fetch(request(), { ...env, AGENT_USAGE_RATES: invalid })).status).toBe(503);
-    }
-    expect(upstream).toHaveBeenCalledTimes(1);
-    expect(database.admission).toHaveBeenCalledTimes(1);
+  it('rejects unapproved model families rather than dispatching a different version', async () => {
+    const upstream = vi.spyOn(globalThis, 'fetch');
+    expect(await (await relay.fetch(request(), { ...testEnv(), OPENROUTER_MUSE_MODEL: 'meta/another-model:free' })).json())
+      .toMatchObject({ error: { code: 'provider_configuration_error' } });
+    expect(upstream).not.toHaveBeenCalled();
   });
 });

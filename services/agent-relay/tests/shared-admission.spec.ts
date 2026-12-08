@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { currentProtocol, supportedProtocols } from '../src/contracts';
 import relay from '../src/index';
-import { accountingDatabase, installationHash, relayEvents, responseEvents, signToken, testEnv, turnId, usageDatabase } from './fixtures';
+import { accountingDatabase, decisionResult, installationHash, relayEvents, responseEvents, signToken, testEnv, turnId, usageDatabase } from './fixtures';
 import { expectCurrentDiagnosis } from './troubleshooting';
 
 const usage = { input_tokens: 10, output_tokens: 2 };
@@ -34,12 +34,12 @@ async function settled(request: Request, env: Parameters<typeof relay.fetch>[1])
   return response;
 }
 
-function mockLuna() {
+function mockProviders() {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
-    String(url).endsWith('/decisions') ? Response.json({ answers: [], usage }) : responseEvents(completed));
+    String(url).endsWith('/decisions') ? Response.json(decisionResult()) : responseEvents(completed));
 }
 
-function sentModels(upstream: ReturnType<typeof mockLuna>) {
+function sentModels(upstream: { mock: { calls: [unknown, RequestInit?][] } }) {
   return upstream.mock.calls.map(([url, init]) => [String(url), JSON.parse(init?.body as string).model]);
 }
 
@@ -49,8 +49,8 @@ afterEach(() => {
 });
 
 describe('shared installation admission', () => {
-  it.each(supportedProtocols)('keeps protocol %i classification on Luna and selects Terra for response routes', async (protocol) => {
-    const upstream = mockLuna();
+  it.each(supportedProtocols)('routes protocol %i classification directly to Google and eligible responses to Terra', async (protocol) => {
+    const upstream = mockProviders();
     const env = testEnv();
     expect((await relay.fetch(post('/v1/classify', classifyBody(protocol)), env)).status).toBe(200);
     for (const route of ['work', 'unclear', 'social', 'out_of_scope']) {
@@ -61,13 +61,13 @@ describe('shared installation admission', () => {
       }
     }
     expect(sentModels(upstream)).toEqual([
-      ['https://api.openai.com/v1/decisions', 'gpt-6-luna'],
+      ['https://generativelanguage.googleapis.com/v1beta/decisions', 'gemini-decision-1'],
       ...Array(4).fill(['https://api.openai.com/v1/responses', 'gpt-5.6-terra']),
     ]);
   });
 
   it.each(supportedProtocols)('rejects protocol %i client overrides and retired versions before admission or upstream', async (protocol) => {
-    const upstream = mockLuna();
+    const upstream = mockProviders();
     const database = usageDatabase();
     const env = { ...testEnv(), AGENT_USAGE_DB: database.db };
     const attempts = [
@@ -103,11 +103,11 @@ describe('shared installation admission', () => {
       ['/v1/respond', respondBody(protocol)],
     ] as const) {
       const response = await relay.fetch(post(path, body), env);
-      expect(response.status).toBe(502);
-      expect(await response.json()).toMatchObject({ error: { code: 'upstream_capability_unavailable' } });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ error: { code: 'provider_configuration_error' } });
     }
-    expect(sentModels(upstream as ReturnType<typeof mockLuna>)).toEqual([
-      ['https://api.openai.com/v1/decisions', 'gpt-6-luna'],
+    expect(sentModels(upstream)).toEqual([
+      ['https://generativelanguage.googleapis.com/v1beta/decisions', 'gemini-decision-1'],
       ['https://api.openai.com/v1/responses', 'gpt-5.6-terra'],
     ]);
   });
@@ -115,7 +115,7 @@ describe('shared installation admission', () => {
   it('keeps daily and turn allowances on the verified subject across routes and renewed tokens', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-01T12:00:00Z'));
-    const upstream = mockLuna();
+    const upstream = mockProviders();
     const { sqlite, db } = accountingDatabase();
     const env = { ...testEnv(), AGENT_USAGE_DB: db };
     const seed = sqlite.prepare('INSERT INTO prompt_turns (installation_hash, turn_id, utc_date) VALUES (?, ?, ?)');
@@ -158,7 +158,7 @@ describe('shared installation admission', () => {
       expect(sqlite.prepare('SELECT agent_protocol, requests FROM protocol_daily WHERE installation_hash = ?')
         .all(installationHash)).toEqual([{ agent_protocol: protocol, requests: 16 }]);
       expect(upstream).toHaveBeenCalledTimes(17);
-      expect(new Set(sentModels(upstream).map(([, model]) => model))).toEqual(new Set(['gpt-6-luna', 'gpt-5.6-terra']));
+      expect(new Set(sentModels(upstream).map(([, model]) => model))).toEqual(new Set(['gemini-decision-1', 'gpt-5.6-terra']));
     } finally {
       sqlite.close();
     }
@@ -169,7 +169,7 @@ describe('shared installation admission', () => {
     vi.setSystemTime(new Date('2026-11-01T12:00:00Z'));
     const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
     const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => String(url).endsWith('/decisions')
-      ? Response.json({ answers: [], usage })
+      ? Response.json(decisionResult())
       : new Response(new ReadableStream<Uint8Array>({ start(controller) { streams.push(controller); } }),
         { headers: { 'content-type': 'text/event-stream' } }));
     const { sqlite, db } = accountingDatabase();

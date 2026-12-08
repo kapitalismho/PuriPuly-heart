@@ -30,7 +30,7 @@ from puripuly_heart.ui.i18n import t_for_locale
 from .app import BROWSER_TARGETS, KEY_FIELDS, START_TARGETS, BrowserStepResult, ScenarioApp
 from .judging import ADVISORY, CRITERIA, JUDGE_REVISION, code_judgment, judge, run_status
 from .models import JUDGE_EFFORT, JUDGE_MODEL
-from .relay_context import upstream_context_id, validate_relay_context
+from .relay_context import MUSE, digest, reported_cost, upstream_context_id, validate_relay_context
 from .scenarios import SPLIT_DECISION, Scenario
 
 USER_INSTRUCTIONS = """Be an ordinary user, not a cooperative tester. Start with the short request in your persona and preserve its goal, whether repair, recommendation or advice. For a problem, usually say only what is broken with at most one visible clue, not a diagnosis, account inventory or solution. Use your language and short casual messages; you may be impatient or puzzled. Do not thank Puri every turn or narrate a testing method. Occasional emoji is fine; never use an em dash.
@@ -72,6 +72,15 @@ USER_SCHEMA = {
     "required": ["action", "text", "provider", "target"],
     "additionalProperties": False,
 }
+
+
+def _failure(error: BaseException) -> dict:
+    evidence = getattr(error, "evidence", None)
+    return (
+        {"error_category": evidence.category, "http_status": evidence.status_code}
+        if getattr(evidence, "category", None) is not None
+        else {}
+    )
 
 
 class StaticToken:
@@ -123,6 +132,7 @@ class RecordingTransport:
         self.calls.append(record)
         if method == "classify":
             self.classification_call_id = record["id"]
+            record["input_sha256"] = digest(arguments["input"])
         try:
             result = await getattr(self.transport, method)(**arguments)
             record["response"] = deepcopy(result)
@@ -133,6 +143,7 @@ class RecordingTransport:
             record.update(
                 status="cancelled" if isinstance(error, asyncio.CancelledError) else "failed",
                 code=self.last_error,
+                **_failure(error),
             )
             raise
         finally:
@@ -177,6 +188,7 @@ class RecordingTransport:
                     else "failed"
                 ),
                 code=self.last_error,
+                **_failure(error),
             )
             raise
         finally:
@@ -229,6 +241,13 @@ class ConversationRecorder:
         owner.observe_events(self.event)
 
     def snapshot(self, snapshot) -> None:
+        if (
+            self.transport.first_response_seconds is None
+            and self.transport.started_monotonic is not None
+            and snapshot.presentation is not None
+            and any(text.strip() for text in snapshot.presentation.sentences)
+        ):
+            self.transport.first_response_seconds = monotonic() - self.transport.started_monotonic
         for index, message in enumerate(
             snapshot.messages[self.seen_messages :], self.seen_messages
         ):
@@ -676,7 +695,7 @@ async def run_attempt(
                 if transport.started_monotonic is not None
                 else None
             ),
-            "basis": "First response: first nonempty displayed assistant message after first D/M dispatch, excluding greetings. Dialogue: first D/M dispatch through dialogue end, before judging; includes intervening simulated-user and control time. Use completion latency only when the task outcome is accepted. Helpfulness is judged separately.",
+            "basis": "First response: first nonempty assistant presentation or message in the app snapshot after first D/M dispatch, excluding greetings; not physical GUI latency. Dialogue: first D/M dispatch through dialogue end, before judging; includes intervening simulated-user and control time. Use completion latency only when the task outcome is accepted. Helpfulness is judged separately.",
         }
         archive = list(owner.report_archive)
         code = code_judgment(
@@ -696,6 +715,21 @@ async def run_attempt(
             relay_calls=transport.calls,
             code=code,
         )
+        if not controlled and relay_contexts["contexts"]["work"]["model"] == MUSE:
+            for call in transport.calls:
+                if (
+                    call["method"] not in {"classify", "respond"}
+                    or call.get("status") != "completed"
+                ):
+                    continue
+                expected = relay_contexts["contexts"][call["upstream_context_id"]]["model"]
+                response = call["response"]
+                if (
+                    not response.get("model")
+                    or response.get("requested_model", response["model"]) != expected
+                ):
+                    result.update(status="blocked", error="candidate_model_mismatch")
+                    break
         if "error" not in result:
             judgment = await judge(
                 models,
@@ -791,6 +825,25 @@ async def run_attempt(
             "total_usd": None,
             "basis": "Unknown prices/usage are not zero. Failed/incomplete model attempts retain their actual usage/cost; Puri relay response usage is retained per call.",
         }
+        if not controlled and relay_contexts["contexts"]["work"]["model"] == MUSE:
+            target_calls = (
+                call for call in transport.calls if call["method"] in {"classify", "respond"}
+            )
+            costs = [
+                reported_cost((call.get("response") or {}).get("usage")) for call in target_calls
+            ]
+            known = sum(cost for cost in costs if cost is not None)
+            unknown = costs.count(None)
+            result["cost"].update(
+                known_puri_usd=known,
+                unknown_puri_calls=unknown,
+                puri_usd=None if unknown else known,
+                total_usd=(
+                    None
+                    if unknown or result["cost"]["unknown_model_calls"]
+                    else result["cost"]["known_model_usd"] + known
+                ),
+            )
         result["synthetic_installation_id"] = getattr(app, "synthetic_installation_id", None)
         result["finished_at"] = datetime.now(timezone.utc).isoformat()
         await owner.close()

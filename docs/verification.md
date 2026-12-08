@@ -64,6 +64,10 @@ In the Agent tab, ask Puri for a concrete caption change. Compare the proposal w
 
 The [chatbot benchmark](../benchmarks/chatbot/README.md) separates controlled wiring from live-model quality and calibration. For a service change, use [isolated Broker/Relay setup](../services/agent-relay/README.md#local-development) and match the installation's token exchange to its authenticated stream; health responses prove only reachability.
 
+For provider comparisons, select the target models on the isolated Relay, not through the simulator's user/judge model settings. Export trusted context with the same provider mode as the measured emitted build. Muse candidate runs require `--source-revision <commit>` in addition to that build identity. Keep candidate measurements free of transparent model or free-to-paid substitution; retain failed attempts and resume only missing coverage. The benchmark's `decision-replay --help` exposes same-input comparison from captured reports through the production Relay. Preserve measured answers and separate model-call time from pacing and simulated-user time.
+
+For fallback checks, inject provider failures rather than consuming real allowances. Distinguish provider cooldowns and account limits from Puri's installation and turn limits. Follow the same turn through a tool continuation and a partial-stream interruption: verify that its selected route persists, admission settles once, and a completed action is not repeated. Check direct-provider data terms separately from gateway privacy controls before using real conversation data.
+
 For installation-proof changes, compare fresh, already-bound and never-bound profiles against the [cutover policy](https://github.com/kapitalismho/PuriPuly-heart/blob/817040b5db430fb048cd15e8e7a58782b1203236/audits/issue-567/migration.md). After interrupted rotation and restart, verify identity, entitlements and credential continuity with a fresh new-key proof, not an existing bearer. Old-key proofs must remain rejected after commit; an old-key-only rollback is not recovery.
 
 ## Build and packaging checks

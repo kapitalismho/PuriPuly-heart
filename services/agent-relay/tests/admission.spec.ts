@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import relay from '../src/index';
 import { requestDeadlineMs, requestLeaseMs } from '../src/lifetime';
 import { maxClassifyBytes, maxRespondBytes } from '../src/requests';
-import { checkAllowance, recordUsage, turnLifetimeMs } from '../src/usage';
-import { accountingDatabase, authHeaders, installationHash, relayEvents, relayMigrations, responseEvents, testEnv, turnId, usageDatabase } from './fixtures';
+import { checkAllowance, turnLifetimeMs } from '../src/usage';
+import { accountingDatabase, authHeaders, decisionResult, installationHash, relayEvents, relayMigrations, responseEvents, singleAttempt, testEnv, turnId, usageDatabase } from './fixtures';
 
 const classify = { agent_protocol: 6, turn_id: turnId, input: [{ role: 'user', content: 'Synthetic request' }] };
 const respond = { agent_protocol: 6, turn_id: turnId, input: [
@@ -30,7 +30,7 @@ describe('durable model request admission', () => {
     vi.useFakeTimers();
     vi.setSystemTime(start);
     const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
-      String(url).endsWith('/decisions') ? Response.json(returned) : responseEvents(returned));
+      String(url).endsWith('/decisions') ? Response.json(decisionResult()) : responseEvents(returned));
     const { sqlite, db } = accountingDatabase();
     const env = { ...testEnv(), AGENT_USAGE_DB: db };
     try {
@@ -101,12 +101,12 @@ describe('durable model request admission', () => {
     try {
       const first = await checkAllowance(env, installationHash, turnId, true, start);
       if (!('accounting' in first)) throw new Error('first admission failed');
-      await recordUsage(first.accounting, returned, true);
+      await singleAttempt(first.accounting, returned)();
       const lastMoment = new Date(start.getTime() + turnLifetimeMs - 1);
       const continuation = await checkAllowance(env, installationHash, turnId, false, lastMoment);
       if (!('accounting' in continuation)) throw new Error('continuation admission failed');
       expect(continuation.accounting.deadline).toBe(start.getTime() + turnLifetimeMs);
-      await recordUsage(continuation.accounting, returned, false);
+      await singleAttempt(continuation.accounting, returned)();
       for (const elapsed of [turnLifetimeMs, turnLifetimeMs * 2]) {
         for (const classification of [true, false]) {
           expect(await checkAllowance(env, installationHash, turnId, classification, new Date(start.getTime() + elapsed)))
@@ -137,13 +137,13 @@ describe('durable model request admission', () => {
       expect(await checkAllowance(env, installationHash, 'e'.repeat(32), false, start)).toEqual({ error: 'service_busy' });
       expect(await checkAllowance(env, installationHash, turnId, false, start)).toEqual({ error: 'service_busy' });
       expect(await checkAllowance(env, 'b'.repeat(64), 'e'.repeat(32), false, start)).toHaveProperty('accounting');
-      await recordUsage(classifier.accounting, returned, true);
+      await singleAttempt(classifier.accounting, returned)();
       expect(await checkAllowance(env, installationHash, turnId, false, start)).toEqual({ error: 'service_busy' });
       const otherTurn = await checkAllowance(env, installationHash, 'e'.repeat(32), false, start);
       expect(otherTurn).toHaveProperty('accounting');
       expect(sqlite.prepare('SELECT model_admissions FROM prompt_turns WHERE installation_hash = ? AND turn_id = ?')
         .get(installationHash, turnId)).toEqual({ model_admissions: 2 });
-      await recordUsage(response.accounting, returned, false);
+      await singleAttempt(response.accounting, returned)();
       expect(await checkAllowance(env, installationHash, turnId, false, start)).toHaveProperty('accounting');
       expect(sqlite.prepare('SELECT COUNT(*) AS count FROM request_slots WHERE installation_hash = ?').get(installationHash))
         .toEqual({ count: 2 });
@@ -174,9 +174,9 @@ describe('durable model request admission', () => {
       const replacement = await checkAllowance(env, installationHash, turnId, false, new Date(start.getTime() + requestLeaseMs));
       if (!('accounting' in original) || !('accounting' in replacement)) throw new Error('lease admission failed');
       expect(original.accounting.owner).not.toBe(replacement.accounting.owner);
-      await recordUsage(original.accounting, undefined, false);
+      await singleAttempt(original.accounting)();
       expect(sqlite.prepare('SELECT owner FROM request_slots').get()).toEqual({ owner: replacement.accounting.owner });
-      await recordUsage(replacement.accounting, returned, false);
+      await singleAttempt(replacement.accounting, returned)();
       expect(sqlite.prepare('SELECT * FROM request_slots').all()).toEqual([]);
       expect(sqlite.prepare('SELECT responses_calls, missing_usage_count FROM usage_daily').get())
         .toEqual({ responses_calls: 2, missing_usage_count: 1 });
@@ -228,7 +228,7 @@ describe('actual JSON request byte boundaries', () => {
   it.each([[true, maxClassifyBytes], [false, maxRespondBytes]] as const)(
     'bounds classify=%s before parsing or admission, including fragmented UTF-8 and dishonest lengths', async (classification, maximum) => {
       const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-        classification ? Response.json(returned) : responseEvents(returned));
+        classification ? Response.json(decisionResult()) : responseEvents(returned));
       const database = usageDatabase();
       const env = { ...testEnv(), AGENT_USAGE_DB: database.db };
       const base = classification ? { ...classify, input: [{ role: 'user', content: '가' }] }
@@ -308,7 +308,7 @@ describe('absolute provider lifetime', () => {
     }
   });
 
-  it('cancels a classifier JSON reader at the same fixed deadline and settles once', async () => {
+  it('cancels a classifier JSON reader by its interactive deadline and settles once', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(start);
     const cancel = vi.fn();
@@ -322,9 +322,9 @@ describe('absolute provider lifetime', () => {
     });
     const { sqlite, db } = accountingDatabase();
     try {
-      const pending = relay.fetch(request(true), { ...testEnv(), AGENT_USAGE_DB: db });
+      const pending = relay.fetch(request(true), { ...testEnv(), AGENT_MUSE_MODE: 'benchmark-only', AGENT_USAGE_DB: db });
       await reading.promise;
-      await vi.advanceTimersByTimeAsync(requestDeadlineMs);
+      await vi.advanceTimersByTimeAsync(1000);
       const response = await pending;
       expect(response.status).toBe(502);
       expect(cancel).toHaveBeenCalledTimes(1);
@@ -350,12 +350,12 @@ describe('absolute provider lifetime', () => {
     try {
       const pending = relay.fetch(request(true), { ...testEnv(), AGENT_USAGE_DB: db });
       await dispatched.promise;
-      await vi.advanceTimersByTimeAsync(requestDeadlineMs);
+      await vi.advanceTimersByTimeAsync(4800);
       expect((await pending).status).toBe(502);
       expect((upstream.mock.calls[0][1]?.signal as AbortSignal).aborted).toBe(true);
       expect(sqlite.prepare('SELECT * FROM request_slots').all()).toEqual([]);
       expect(sqlite.prepare('SELECT decisions_calls, missing_usage_count FROM usage_daily').get())
-        .toEqual({ decisions_calls: 1, missing_usage_count: 1 });
+        .toEqual({ decisions_calls: 2, missing_usage_count: 2 });
       finish.resolve(Response.json(returned));
       await finish.promise;
     } finally {

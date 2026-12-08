@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 from collections import Counter
 from copy import deepcopy
@@ -17,9 +18,11 @@ from puripuly_heart import __version__
 from puripuly_heart.app.adapters.agent_relay_auth import AgentRelayTokenOwner
 from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTransport
 from puripuly_heart.app.ports.agent_chat import AgentServiceError
+from puripuly_heart.app.services.agent_chat.owner import DEFAULT_DECISION_TIMEOUT_SECONDS
 from puripuly_heart.core.installation_auth import RotationRequest
 from puripuly_heart.core.managed_identity import ManagedIdentityBundle, encode_base64url
 
+from .decision_replay import replay_decisions
 from .execution import (
     DEFAULT_DIALOGUE_CONCURRENCY,
     DEFAULT_JUDGE_CONCURRENCY,
@@ -34,9 +37,10 @@ from .judging import (
     compare_calibration,
     judge,
 )
-from .models import JUDGE_EFFORT, JUDGE_MODEL, SubscriptionConnectGate
-from .relay_context import load_relay_context
+from .models import JUDGE_EFFORT, JUDGE_MODEL, USER_EFFORT, USER_MODEL, SubscriptionConnectGate
+from .relay_context import MUSE, digest, load_relay_context
 from .runner import (
+    USER_INSTRUCTIONS,
     ControlledModels,
     controlled_transport,
     invocation_evidence,
@@ -98,6 +102,11 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--relay", default=os.environ.get("PURIPULY_SIMULATOR_RELAY"))
     run.add_argument("--relay-build", default=os.environ.get("PURIPULY_SIMULATOR_RELAY_BUILD"))
     run.add_argument(
+        "--source-revision",
+        default=os.environ.get("PURIPULY_SIMULATOR_SOURCE_REVISION"),
+        help="Pinned application/benchmark Git commit for the Muse measurement",
+    )
+    run.add_argument(
         "--relay-context",
         default=os.environ.get("PURIPULY_SIMULATOR_RELAY_CONTEXT"),
         help="Required trusted-context manifest exported offline from this exact emitted relay build",
@@ -142,6 +151,33 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--calibration-samples",
         help="Export first20 without overwriting an existing frozen selection",
+    )
+    replay = commands.add_parser(
+        "decision-replay",
+        help="Compare saved Google classifications to the same inputs on an isolated, Decider-only Relay. No responder, simulated user or judge calls.",
+    )
+    replay.add_argument(
+        "--report", required=True, help="Private live Muse report with frozen inputs"
+    )
+    replay.add_argument(
+        "--case", action="append", dest="cases", help="Replay a disjoint case batch"
+    )
+    replay.add_argument(
+        "--relay-build", required=True, help="Same emitted build as the Muse capture"
+    )
+    replay.add_argument(
+        "--relay", required=True, help="Same build configured AGENT_DECISION_MODE=decider-only"
+    )
+    replay.add_argument("--broker", required=True, help="Isolated synthetic token authority")
+    replay.add_argument("--isolated-staging", action="store_true", required=True)
+    replay.add_argument(
+        "--output", required=True, help="New private JSONL file, flushed after each pair"
+    )
+    replay.add_argument(
+        "--min-interval-seconds",
+        type=float,
+        default=3.1,
+        help="Minimum start-to-start spacing outside measured classify latency (default: %(default)s)",
     )
     smoke = commands.add_parser(
         "smoke",
@@ -225,6 +261,37 @@ def parser() -> argparse.ArgumentParser:
     return command
 
 
+def isolated_transport(relay: str, broker: str) -> tuple[AgentRelayTransport, str]:
+    key = MLDSA44PrivateKey.generate()
+    bundle = ManagedIdentityBundle(
+        installation_id=str(uuid7()),
+        device_public_key="ml-dsa-44:" + encode_base64url(key.public_key().public_bytes_raw()),
+        _private_key=key,
+    )
+
+    async def identity(_origin: str, _rotate: RotationRequest) -> ManagedIdentityBundle:
+        return bundle
+
+    async def installation_id() -> str:
+        return bundle.installation_id
+
+    def loopback(url: str) -> bool:
+        parsed = urlsplit(url)
+        return parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "::1"}
+
+    auth = AgentRelayTokenOwner(
+        lambda: broker,
+        identity,
+        installation_id,
+        app_version=__version__,
+        allow_loopback_http=loopback(broker),
+    )
+    return (
+        AgentRelayTransport(relay, auth, allow_loopback_http=loopback(relay)),
+        bundle.installation_id,
+    )
+
+
 def make_models(args, *, subscription_gate: SubscriptionConnectGate | None = None):
     from .models import SimulatorModels
 
@@ -269,6 +336,19 @@ def save_samples(path: str, report: dict) -> None:
 
 
 async def execute(args) -> int:
+    if args.command == "decision-replay":
+        if not math.isfinite(args.min_interval_seconds) or args.min_interval_seconds < 0:
+            raise ValueError("Replay pacing must be finite and nonnegative")
+        summary = await replay_decisions(
+            load_json(args.report),
+            build=args.relay_build,
+            cases=args.cases,
+            output=args.output,
+            transport_factory=lambda: isolated_transport(args.relay, args.broker)[0],
+            min_interval=args.min_interval_seconds,
+        )
+        print(json.dumps(summary))
+        return 0
     if args.command == "render-html":
         from .html_report import render_html
 
@@ -309,6 +389,17 @@ async def execute(args) -> int:
     relay_contexts = None
     if args.command == "run" or (args.command == "smoke" and args.relay_context):
         relay_contexts = load_relay_context(args.relay_context, relay_build=args.relay_build)
+    muse_run = args.command == "run" and relay_contexts["contexts"]["work"]["model"] == MUSE
+    if muse_run and (
+        relay_contexts.get("export_provenance", {}).get("model_policy") != "muse-benchmark"
+        or not args.subscription_only
+        or not args.source_revision
+        or len(args.source_revision) != 40
+        or any(c not in "0123456789abcdef" for c in args.source_revision)
+    ):
+        raise ValueError(
+            "Muse requires the --muse-benchmark export, --subscription-only and a pinned --source-revision"
+        )
     if args.command == "smoke":
         if args.relay:
             if not args.token_url or not args.relay_build:
@@ -567,6 +658,22 @@ async def execute(args) -> int:
             relay_contexts=relay_contexts,
         )
         report.update(planned_scenarios=len(cases), planned_runs=len(cases) * 3)
+        if muse_run:
+            report["measurement"] = {
+                "source_revision": args.source_revision,
+                "app_version": __version__,
+                "subscription_only": args.subscription_only,
+                "catalog_sha256": digest([case.payload() for case in SCENARIOS]),
+                "relay_context_sha256": digest(relay_contexts),
+                "context_mode": args.context_mode,
+                "classifier_budget_seconds": DEFAULT_DECISION_TIMEOUT_SECONDS,
+                "user_model": USER_MODEL,
+                "user_effort": USER_EFFORT,
+                "user_prompt_sha256": digest(USER_INSTRUCTIONS),
+                "judge_model": JUDGE_MODEL,
+                "judge_effort": JUDGE_EFFORT,
+                "judge_revision": JUDGE_REVISION,
+            }
         completed_attempts = {}
         case_results = {}
         report["execution_policy"] = {
@@ -623,39 +730,10 @@ async def execute(args) -> int:
                 subscription_gate = SubscriptionConnectGate()
 
                 def factory(app):
-                    private_key = MLDSA44PrivateKey.generate()
-                    bundle = ManagedIdentityBundle(
-                        installation_id=str(uuid7()),
-                        device_public_key="ml-dsa-44:"
-                        + encode_base64url(private_key.public_key().public_bytes_raw()),
-                        _private_key=private_key,
+                    transport, app.synthetic_installation_id = isolated_transport(
+                        args.relay, args.broker
                     )
-                    app.synthetic_installation_id = bundle.installation_id
-
-                    async def identity(
-                        _origin: str, _rotate: RotationRequest
-                    ) -> ManagedIdentityBundle:
-                        return bundle
-
-                    async def installation_id() -> str:
-                        return bundle.installation_id
-
-                    broker = urlsplit(args.broker)
-                    auth = AgentRelayTokenOwner(
-                        lambda: args.broker,
-                        identity,
-                        installation_id,
-                        app_version=__version__,
-                        allow_loopback_http=broker.scheme == "http"
-                        and broker.hostname in {"127.0.0.1", "::1"},
-                    )
-                    parsed = urlsplit(args.relay)
-                    return AgentRelayTransport(
-                        args.relay,
-                        auth,
-                        allow_loopback_http=parsed.scheme == "http"
-                        and parsed.hostname in {"127.0.0.1", "::1"},
-                    )
+                    return transport
 
                 jobs = []
                 for case in cases:

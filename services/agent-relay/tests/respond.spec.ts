@@ -159,7 +159,7 @@ describe('authenticated agent relay', () => {
     expect((await relay.fetch(new Request('http://localhost/v1/respond'), env)).status).toBe(405);
     const missing = await relay.fetch(request(), { ...env, OPENAI_API_KEY: undefined, PHOTO_OPENAI_API_KEY: 'photo-only-key' });
     expect(missing.status).toBe(503);
-    expect(await missing.json()).toMatchObject({ error: { code: 'service_shutdown' } });
+    expect(await missing.json()).toMatchObject({ error: { code: 'provider_configuration_error' } });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -381,8 +381,8 @@ describe('authenticated agent relay', () => {
     const warn = vi.spyOn(console, 'warn');
     const consoleError = vi.spyOn(console, 'error');
     const response = await relay.fetch(request(), env);
-    expect(response.status).toBe(502);
-    expect(await response.json()).toMatchObject({ error: { code: 'upstream_capability_unavailable' } });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: 'provider_configuration_error' } });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(log).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();

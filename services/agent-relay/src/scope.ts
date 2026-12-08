@@ -1,17 +1,51 @@
 import type { Contract } from './contracts';
+import { classifierInstructions } from './instructions';
+import { configuration, DecisionModel, google, servedModel } from './providers';
+import { isRecord } from './type-guards';
 
-const choices = (...values: string[]) => values.map((value) => ({ value }));
+type Questions = Record<string, { type: string; instructions: string; criteria: Record<string, string> }>;
+export function classifierQuestions(contract: Contract): Questions {
+  const [shared, ...sections] = classifierInstructions(contract).split('\n## ');
+  const input = `${shared}\n## ${sections[0]}`;
+  function question(section: string, instruction: string, choices: string[]) {
+    const rules = sections.find((text) => text.startsWith(`${section}\n`));
+    if (!rules) throw new Error('missing_classifier_section');
+    return { type: 'choice', instructions: `${input}\n## ${rules}\n${instruction}`,
+      criteria: Object.fromEntries(choices.map((choice) => [choice, ''])) };
+  }
+  return {
+    route: question('Route', 'Classify current_message.', ['work', 'social', 'out_of_scope', 'unclear']),
+    effort: question('Effort', 'Choose the reply effort.', ['medium', 'high']),
+    ...Object.fromEntries(contract.contextModules.map(({ name }) => [`context_${name}`,
+      question('Context modules', `Decide whether the ${name} module is needed.`, ['include', 'omit', 'unclear'])])),
+    context_relation: question('Task relation', 'Classify the task relation.', ['new', 'continue', 'unclear']),
+  };
+}
 
-export function classifierQuestions(contract: Contract) {
-  return [
-    { type: 'choice', name: 'route', instructions: 'Classify current_message by the Route section.', choices: choices('work', 'social', 'out_of_scope', 'unclear') },
-    { type: 'choice', name: 'effort', instructions: 'Choose the reply effort by the Effort section.', choices: choices('medium', 'high') },
-    ...contract.contextModules.map(({ name }) => ({
-      type: 'choice',
-      name: `context_${name}`,
-      instructions: `Decide whether the ${name} module is needed by the Context modules section.`,
-      choices: choices('include', 'omit', 'unclear'),
-    })),
-    { type: 'choice', name: 'context_relation', instructions: 'Classify the task relation by the Task relation section.', choices: choices('new', 'continue', 'unclear') },
-  ];
+export function decisionUsage(model: DecisionModel, result: unknown) {
+  const usage = isRecord(result) && isRecord(result.usage) ? result.usage : undefined;
+  return model === google && usage ? { input_tokens: usage.total_input_tokens, output_tokens: usage.total_output_tokens } : usage;
+}
+
+export const refusedAnswers = [{ name: 'route', type: 'refusal' }];
+
+export function normalizeDecision(model: DecisionModel, questions: Questions, result: unknown) {
+  if (!isRecord(result) || !isRecord(result.answers)) throw configuration();
+  if (!(model === google && result.model === undefined) && !servedModel(model, result.model)) throw configuration();
+  const identity = { requested_model: model, model: result.model ?? model, model_source: result.model ? 'response' : 'request' };
+  const source = result.answers;
+  const provider = model === google ? 'Google' : typeof result.provider === 'string' ? result.provider : undefined;
+  const usage = decisionUsage(model, result);
+  if (Object.values(source).some((answer) => isRecord(answer) && answer.type === 'refusal')) {
+    return { ...identity, provider, usage, answers: refusedAnswers };
+  }
+  if (Object.keys(source).length !== Object.keys(questions).length) throw configuration();
+  const answers = Object.entries(questions).map(([name, question]) => {
+    const answer = source[name];
+    if (!isRecord(answer) || answer.type !== 'choice' || typeof answer.choice !== 'string' || !Object.hasOwn(question.criteria, answer.choice)) {
+      throw configuration();
+    }
+    return { name, type: 'choice', choice: answer.choice };
+  });
+  return { ...identity, provider, usage, answers };
 }

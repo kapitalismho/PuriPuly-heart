@@ -1,4 +1,6 @@
 import { PhotoResponseOutput } from './photo-output';
+import { configuration, isMuse, ProviderFailure, providerFailure, ResponseModel, servedModel, unavailable } from './providers';
+import type { Attempt } from './usage';
 import { isRecord } from './type-guards';
 
 type Settlement = (result: unknown) => Promise<void>;
@@ -39,81 +41,111 @@ async function* upstreamEvents(reader: ReadableStreamDefaultReader<Uint8Array>):
   }
 }
 
-export function responseStream(
-  upstream: Response,
-  abort: AbortController,
-  requestSignal: AbortSignal,
-  settle: Settlement,
-  release: () => void,
-  context?: Pick<ExecutionContext, 'waitUntil'>,
-  options: { photo?: boolean } = {},
-): Response {
-  const reader = upstream.body!.getReader();
+export type StreamRound = { response: Response; signal: AbortSignal; model?: ResponseModel; attempt?: Attempt; clear?(): void };
+type StreamOptions = {
+  settle: Settlement; release(): void; cancel(): void; source: AbortSignal; context?: Pick<ExecutionContext, 'waitUntil'>;
+  photo?: boolean; allowTools?: boolean; recover?(err: unknown, visible: boolean): Promise<StreamRound>;
+};
+
+export function responseStream(initial: StreamRound, options: StreamOptions): Response {
+  const { source, settle, release, context } = options;
   const photoOutput = options.photo ? new PhotoResponseOutput() : undefined;
   const encoder = new TextEncoder();
   let cancelled = false;
   let downstreamCancelled = false;
   let completed = false;
+  let visible = false;
   let result: unknown;
   let pump: Promise<void>;
-  const interrupt = () => { void reader.cancel().catch(() => {}); };
-  const stop = () => {
-    cancelled = true;
-    abort.abort();
-    void reader.cancel().catch(() => {});
-  };
+  const stop = () => { cancelled = true; options.cancel(); };
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       const emit = (event: Record<string, unknown>) => {
         if (!cancelled) controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
       };
-      requestSignal.addEventListener('abort', stop, { once: true });
-      abort.signal.addEventListener('abort', interrupt, { once: true });
-      if (abort.signal.aborted) interrupt();
-      if (requestSignal.aborted) stop();
+      source.addEventListener('abort', stop, { once: true });
+      if (source.aborted) stop();
       pump = (async () => {
         let code = 'upstream_unavailable';
         try {
-          for await (const event of upstreamEvents(reader)) {
-            if (cancelled) break;
-            if (!isRecord(event)) throw new Error('upstream_invalid_response');
-            const selected = photoOutput?.accept(event);
-            if (selected) emit({ type: 'text_delta', text: selected });
-            if (event.type === 'response.output_text.delta') {
-              if (typeof event.delta !== 'string') throw new Error('upstream_invalid_response');
-              if (!photoOutput) emit({ type: 'text_delta', text: event.delta });
-            } else if (['response.completed', 'response.incomplete', 'response.failed'].includes(event.type as string)) {
-              result = event.response;
-              if (!isRecord(result) || result.object !== 'response' || !Array.isArray(result.output)) {
-                throw new Error('upstream_invalid_response');
+          let round = initial;
+          for (;;) {
+            const reader = round.response.body!.getReader();
+            const interrupt = () => { void reader.cancel().catch(() => {}); };
+            round.signal.addEventListener('abort', interrupt, { once: true });
+            if (round.signal.aborted) interrupt();
+            let failure: unknown;
+            try {
+              for await (const event of upstreamEvents(reader)) {
+                if (cancelled || round.signal.aborted) break;
+                if (!isRecord(event)) throw new ProviderFailure('upstream_invalid_response');
+                const selected = photoOutput?.accept(event);
+                if (selected) emit({ type: 'text_delta', text: selected });
+                if (event.type === 'response.output_text.delta') {
+                  if (typeof event.delta !== 'string') throw new ProviderFailure('upstream_invalid_response');
+                  if (!photoOutput && event.delta) {
+                    visible = true;
+                    round.clear?.();
+                    emit({ type: 'text_delta', text: event.delta });
+                  }
+                } else if (event.type === 'error' || event.type === 'response.failed') {
+                  result = event.response;
+                  if (round.attempt && isRecord(result)) { round.attempt.usage = result.usage; round.attempt.served = result.model; }
+                  const detail = isRecord(result) ? result : event;
+                  const providerCode = isRecord(detail.error) ? detail.error.code : detail.code;
+                  const status = typeof providerCode === 'number' ? providerCode
+                    : ['invalid_request_error', 'invalid_api_key', 'unsupported_parameter'].includes(String(providerCode)) ? 400 : 502;
+                  throw round.model ? providerFailure(round.model, status, detail) : unavailable();
+                } else if (event.type === 'response.completed' || event.type === 'response.incomplete') {
+                  result = event.response;
+                  if (round.attempt && isRecord(result)) { round.attempt.usage = result.usage; round.attempt.served = result.model; }
+                  if (!isRecord(result) || result.object !== 'response' || !Array.isArray(result.output)) {
+                    throw new ProviderFailure('upstream_invalid_response');
+                  }
+                  if (round.model && result.model !== undefined && !servedModel(round.model, result.model)) throw configuration();
+                  if (round.model && isMuse(round.model)) {
+                    if (typeof result.model !== 'string') throw configuration();
+                    result.requested_model = round.model;
+                    if (!options.allowTools && result.output.some((item) => isRecord(item) && item.type === 'function_call')) {
+                      throw new ProviderFailure('upstream_invalid_response');
+                    }
+                    result.output = result.output.filter((item) => isRecord(item) && (item.type === 'message' || item.type === 'function_call'));
+                    const metadata = result.openrouter_metadata ?? event.openrouter_metadata;
+                    const endpoints = isRecord(metadata) && isRecord(metadata.endpoints) ? metadata.endpoints.available : undefined;
+                    const selected = Array.isArray(endpoints) ? endpoints.find((item) => isRecord(item) && item.selected === true) : undefined;
+                    if (isRecord(selected) && typeof selected.provider === 'string') result.provider = selected.provider;
+                    result.relay_tools_enabled = options.allowTools;
+                    delete result.openrouter_metadata;
+                  }
+                  const pending = event.type === 'response.completed' ? photoOutput?.finish(result) : undefined;
+                  if (pending) emit({ type: 'text_delta', text: pending });
+                  round.clear?.();
+                  try { await settle(result); } catch { throw new ProviderFailure('service_shutdown'); }
+                  delete result.instructions;
+                  delete result.tools;
+                  emit({ type: 'completed', response: result });
+                  completed = true;
+                  return;
+                }
               }
-              const pending = event.type === 'response.completed' ? photoOutput?.finish(result) : undefined;
-              if (pending) emit({ type: 'text_delta', text: pending });
-              abort.abort();
+            } catch (err) {
+              failure = err instanceof SyntaxError || err instanceof Error && err.message === 'upstream_invalid_response'
+                ? new ProviderFailure('upstream_invalid_response') : err;
+            } finally {
+              round.signal.removeEventListener('abort', interrupt);
               await reader.cancel().catch(() => {});
-              if (event.type === 'response.failed') throw new Error('upstream_unavailable');
-              code = 'service_shutdown';
-              await settle(result);
-              delete result.instructions;
-              delete result.tools;
-              emit({ type: 'completed', response: result });
-              completed = true;
-              return;
-            } else if (event.type === 'error') {
-              throw new Error('upstream_unavailable');
+              reader.releaseLock();
             }
+            if (cancelled || !options.recover) throw failure instanceof ProviderFailure ? failure : unavailable();
+            round = await options.recover(failure, visible);
           }
-        } catch (error) {
-          if (error instanceof Error && error.message === 'upstream_invalid_response') code = error.message;
+        } catch (err) {
+          code = err instanceof ProviderFailure ? err.code : 'service_shutdown';
         } finally {
-          abort.abort();
-          await reader.cancel().catch(() => {});
-          reader.releaseLock();
-          requestSignal.removeEventListener('abort', stop);
-          abort.signal.removeEventListener('abort', interrupt);
           release();
+          source.removeEventListener('abort', stop);
           try {
-            await settle(result);
+            if (!completed) await settle(result);
           } catch {
             code = 'service_shutdown';
           }

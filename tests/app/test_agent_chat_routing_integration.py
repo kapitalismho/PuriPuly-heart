@@ -717,6 +717,7 @@ async def test_notice_continuation_preserves_the_selected_work_effort(effort):
         "service_authentication_failed",
         "service_allowance_exhausted",
         "service_shutdown",
+        "provider_configuration_error",
         "unsupported_protocol",
     ],
 )
@@ -743,7 +744,8 @@ async def test_service_terminal_transport_outcomes_never_fall_back_to_model(code
     try:
         result = await owner.send("synthetic request")
         assert result.status == "service_unavailable"
-        assert result.text == t_for_locale("ko", f"agent_chat.{code}")
+        expected = "service_shutdown" if code == "provider_configuration_error" else code
+        assert result.text == t_for_locale("ko", f"agent_chat.{expected}")
         assert [request.url.path for request in seen] == ["/v1/classify"]
         assert json.loads(seen[0].content)["agent_protocol"] == AGENT_CHAT_PROTOCOL
         assert seen[0].headers["authorization"] == "Bearer synthetic-installation-token"
@@ -758,6 +760,7 @@ async def test_service_terminal_transport_outcomes_never_fall_back_to_model(code
         "service_authentication_failed",
         "service_allowance_exhausted",
         "service_shutdown",
+        "provider_configuration_error",
         "unsupported_protocol",
     ],
 )
@@ -765,7 +768,8 @@ async def test_terminal_classification_retains_request_for_contextual_recovery(c
     seen = []
     original = "Make the overlay background more opaque."
     retry = "Please try that again."
-    guidance = t_for_locale("ko", f"agent_chat.{code}")
+    expected = "service_shutdown" if code == "provider_configuration_error" else code
+    guidance = t_for_locale("ko", f"agent_chat.{expected}")
     transport = AgentRelayTransport(
         "http://127.0.0.1:8788/v1/respond", Tokens(), allow_loopback_http=True
     )

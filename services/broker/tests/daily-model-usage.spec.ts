@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import relay from '../../agent-relay/src/index';
-import { authHeaders, relayEvents, responseEvents, tokenSecret, turnId } from '../../agent-relay/tests/fixtures';
+import { authHeaders, decisionResult, relayEvents, responseEvents, tokenSecret, turnId } from '../../agent-relay/tests/fixtures';
 import { runDailyReport } from '../src/scheduled';
 import { createTestBrokerEnv } from './test-support/sqlite-d1';
 
@@ -51,6 +51,8 @@ describe('daily model usage delivery', () => {
       AGENT_USAGE_DB: env.AGENT_USAGE_DB,
       PURI_TOKEN_SECRET: tokenSecret,
       OPENAI_API_KEY: 'synthetic-chat-key',
+      GEMINI_DECISION_API_KEY: 'synthetic-google-key', GEMINI_DECISION_TIER: 'free', OPENROUTER_API_KEY: 'synthetic-or-key',
+      AGENT_MUSE_MODE: 'qualified',
       PHOTO_OPENAI_API_KEY: 'synthetic-photo-key',
       AGENT_SERVICE_ENABLED: 'true',
       PHOTO_SERVICE_ENABLED: 'true',
@@ -67,13 +69,11 @@ describe('daily model usage delivery', () => {
         env.DISCORD_DAILY_REPORT_WEBHOOK_URL = url;
         vi.spyOn(globalThis, 'fetch').mockImplementation(async (target, init) => {
           if (String(target) === url) return networkFetch(target, init);
-          expect(String(target)).toMatch(/^https:\/\/api\.openai\.com\/v1\/(decisions|responses)$/);
+          if (String(target) === 'https://generativelanguage.googleapis.com/v1beta/decisions') return Response.json(decisionResult());
           const photo = new Headers(init?.headers).get('authorization') === 'Bearer synthetic-photo-key';
-          if (String(target).endsWith('/decisions')) {
-            return Response.json({ answers: [], usage: { input_tokens: 1000, output_tokens: 0 } });
-          }
-          return responseEvents({ object: 'response', status: 'completed', output: [],
-            usage: { input_tokens: photo ? 3000 : 2000, output_tokens: photo ? 1000 : 500 } });
+          expect(String(target)).toBe(photo ? 'https://api.openai.com/v1/responses' : 'https://openrouter.ai/api/v1/responses');
+          return responseEvents({ model: JSON.parse(init?.body as string).model, object: 'response', status: 'completed', output: [],
+            usage: { input_tokens: photo ? 3000 : 2000, output_tokens: photo ? 1000 : 500, cost: 0 } });
         });
         expect((await invoke('/v1/classify', { agent_protocol: 6, turn_id: turnId, input })).status).toBe(200);
         for (const [path, body] of [
@@ -89,20 +89,21 @@ describe('daily model usage delivery', () => {
         const result = await runDailyReport(env, reportTime);
         expect(result.sent).toBe(true);
         expect(result.payload?.summary.model_usage).toEqual({
-          chatbot: { classification_calls: 1, response_calls: 1, missing_usage_calls: 0, cost_usd: 0.005 },
+          chatbot: { classification_calls: 1, response_calls: 1, missing_usage_calls: 0, unknown_cost_calls: 0, cost_usd: 0 },
           photo: { requests: 1, unsettled_requests: 0, missing_usage_requests: 0, estimated_date_requests: 0, cost_usd: 0.007 },
-          total_cost_usd: 0.012,
+          total_cost_usd: 0.007,
         });
         expect(received).toHaveLength(1);
         const message = received[0];
         expect(JSON.parse(message.content.slice('```json\n'.length, -'\n```'.length))).toEqual(result.payload);
         expect(message.content.length).toBeLessThanOrEqual(2000);
         expect(message.embeds[0].fields).toEqual(expect.arrayContaining([
-          expect.objectContaining({ name: 'Chatbot', value: 'recorded_calls=2\nresponses=1\nclassifications=1\ncost_usd=0.005000' }),
+          expect.objectContaining({ name: 'Chatbot', value: 'recorded_calls=2\nresponses=1\nclassifications=1\ncost_usd=0.000000' }),
           expect.objectContaining({ name: 'Photo translation', value: 'requests=1\ncost_usd=0.007000' }),
-          expect.objectContaining({ name: 'Total cost (USD)', value: '0.012000' }),
+          expect.objectContaining({ name: 'Total cost (USD)', value: '0.007000' }),
         ]));
-        for (const secret of [modelEnv.OPENAI_API_KEY, modelEnv.PHOTO_OPENAI_API_KEY, tokenSecret, 'installation_hash', 'request_id', '/9j/AAAA']) {
+        for (const secret of [modelEnv.OPENAI_API_KEY, modelEnv.GEMINI_DECISION_API_KEY, modelEnv.OPENROUTER_API_KEY,
+          modelEnv.PHOTO_OPENAI_API_KEY, tokenSecret, 'installation_hash', 'request_id', '/9j/AAAA']) {
           expect(JSON.stringify(message)).not.toContain(secret);
         }
         expect(env.__db.prepare('SELECT status FROM broker_daily_summary_deliveries').get()?.status).toBe('delivered');
@@ -144,6 +145,8 @@ describe('daily model usage delivery', () => {
     env.__usageDb.prepare(`INSERT INTO usage_daily
       (installation_hash, utc_date, responses_calls, missing_usage_count, cost_usd) VALUES (?, ?, ?, ?, ?)`)
       .run('private-installation', '2026-11-17', 2, 1, 0.125);
+    env.__usageDb.prepare('INSERT INTO provider_usage_daily VALUES (?, ?, ?, 2, 100, 0, 1, 0, 2)')
+      .run('2026-11-17', 'gemini-decision-1', '');
     const day = Date.parse('2026-11-17T00:00:00.000Z');
     env.__usageDb.prepare(`INSERT INTO photo_admissions
       (installation_hash, request_id, period_start, owner, expires_at, settled, missing_usage, requested_at)
@@ -157,7 +160,7 @@ describe('daily model usage delivery', () => {
       const body = JSON.parse(String(outgoing.mock.calls[0][1]?.body)) as WebhookBody;
       expect(body.embeds[0].fields).toContainEqual({
         name: 'Accounting gaps',
-        value: 'chatbot_missing_usage=1\nphoto_missing_usage=1\nphoto_unsettled=1\nphoto_estimated_date=1',
+        value: 'chatbot_missing_usage=1\nchatbot_unknown_cost=2\nphoto_missing_usage=1\nphoto_unsettled=1\nphoto_estimated_date=1',
         inline: false,
       });
       expect(body.embeds[0].color).toBe(0xfee75c);

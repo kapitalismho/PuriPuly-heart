@@ -7,12 +7,12 @@ const reportDate = '2026-11-13';
 const start = Date.UTC(2026, 10, 13);
 const end = start + 86_400_000;
 const emptyUsage: RelayDailyUsage = {
-  chatbot: { classification_calls: 0, response_calls: 0, missing_usage_calls: 0, cost_usd: 0 },
+  chatbot: { classification_calls: 0, response_calls: 0, missing_usage_calls: 0, unknown_cost_calls: 0, cost_usd: 0 },
   photo: { requests: 0, unsettled_requests: 0, missing_usage_requests: 0, estimated_date_requests: 0, cost_usd: 0 },
   total_cost_usd: 0,
 };
 const aggregateRow = {
-  classification_calls: 0, response_calls: 0, missing_usage_calls: 0, chatbot_cost_usd: 0,
+  classification_calls: 0, response_calls: 0, missing_usage_calls: 0, unknown_cost_calls: 0, chatbot_cost_usd: 0,
   requests: 0, unsettled_requests: 0, missing_usage_requests: 0, estimated_date_requests: 0, photo_cost_usd: 0,
 };
 
@@ -45,7 +45,7 @@ describe('Relay daily usage aggregation', () => {
       photo.run('installation-b', 'legacy-unsettled', end - 1, null, end, 0, 7, 88);
 
       expect(await getRelayDailyUsage(db, reportDate)).toEqual({
-        chatbot: { classification_calls: 5, response_calls: 9, missing_usage_calls: 3, cost_usd: 1.75 },
+        chatbot: { classification_calls: 5, response_calls: 9, missing_usage_calls: 3, unknown_cost_calls: 0, cost_usd: 1.75 },
         photo: { requests: 5, unsettled_requests: 2, missing_usage_requests: 1, estimated_date_requests: 2, cost_usd: 0.875 },
         total_cost_usd: 2.625,
       });

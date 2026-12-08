@@ -301,6 +301,8 @@ class AgentRelayTransport:
                 service_code, category = code, "rate_limit"
             case (503, "service_shutdown"):
                 service_code, category = "service_shutdown", "service_unavailable"
+            case (503, "provider_configuration_error"):
+                service_code, category = "service_shutdown", "invalid_response"
             case (503 | 429, "service_allowance_exhausted"):
                 service_code, category = "service_allowance_exhausted", "quota"
             case (429, _):

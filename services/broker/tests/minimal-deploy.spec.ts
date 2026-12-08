@@ -208,8 +208,11 @@ describe('minimal production Broker deployment', { timeout: 20000 }, () => {
 
   it.each([
     "DELETE FROM d1_migrations WHERE name = '0008_photo_request_timestamp.sql'",
+    "DELETE FROM d1_migrations WHERE name = '0009_chatbot_providers.sql'",
     'DROP TABLE usage_daily',
     'DROP TABLE photo_admissions',
+    'DROP TABLE provider_usage_daily',
+    'ALTER TABLE provider_usage_daily DROP COLUMN unknown_cost_count',
     'ALTER TABLE usage_daily DROP COLUMN responses_calls',
     'ALTER TABLE usage_daily DROP COLUMN missing_usage_count',
     'DROP INDEX photo_admissions_requested_date; ALTER TABLE photo_admissions DROP COLUMN requested_at',
@@ -226,7 +229,7 @@ describe('minimal production Broker deployment', { timeout: 20000 }, () => {
     const workerBefore = readWorker(value);
     const result = await runDeployWorkflow(value);
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain('deploy Relay and apply 0008_photo_request_timestamp.sql before Broker');
+    expect(result.stderr).toContain('deploy Relay and apply 0009_chatbot_providers.sql before Broker');
     expect(readFileSync(value.databasePath)).toEqual(brokerBefore);
     expect(readFileSync(value.usageDatabasePath)).toEqual(usageBefore);
     expect(readWorker(value)).toEqual(workerBefore);

@@ -13,7 +13,7 @@ const tokenSecret = 'puri-context-export-synthetic-token-secret-only';
 const installation = createHash('sha256').update('puri-context-export-synthetic-installation').digest('hex');
 const dummyKey = 'synthetic-context-export-no-provider-access';
 const staticFields = new Set(['model', 'instructions', 'tools', 'questions', 'reasoning',
-  'prompt_cache_options', 'store', 'stream', 'parallel_tool_calls', 'max_output_tokens', 'include']);
+  'prompt_cache_options', 'store', 'stream', 'parallel_tool_calls', 'max_output_tokens', 'include', 'provider']);
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 function signedToken() {
@@ -52,12 +52,13 @@ async function emittedModules(entry) {
 }
 
 export function extractContext(upstream, input) {
-  if (!upstream || typeof upstream !== 'object' || Array.isArray(upstream)
-    || !Array.isArray(upstream.input) || upstream.input.length < input.length
-    || !isDeepStrictEqual(upstream.input.slice(upstream.input.length - input.length), input)) {
+  const direct = upstream?.model === 'gemini-decision-1';
+  if (direct ? input.length !== 1 || upstream.input !== input[0].content
+    : !Array.isArray(upstream?.input) || upstream.input.length < input.length
+      || !isDeepStrictEqual(upstream.input.slice(upstream.input.length - input.length), input)) {
     throw new Error('The emitted Worker changed client input instead of prepending a static context.');
   }
-  const context = { input_prefix: upstream.input.slice(0, upstream.input.length - input.length) };
+  const context = { input_prefix: direct ? [] : upstream.input.slice(0, upstream.input.length - input.length) };
   for (const [key, value] of Object.entries(upstream)) {
     if (['input', 'safety_identifier', 'tool_choice'].includes(key)) continue;
     if (!staticFields.has(key)) throw new Error(`Unrecognized outbound static field ${key}; extend the manifest explicitly.`);
@@ -85,7 +86,7 @@ function samples() {
 }
 
 export async function exportRelayContext({ emitted, relayBuild, migrations = migrationsDefault,
-  compatibilityDate, compatibilityFlags = [], protocol = 8 }) {
+  compatibilityDate, compatibilityFlags = [], protocol = 8, museBenchmark = false }) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(compatibilityDate ?? '')
     || !Array.isArray(compatibilityFlags) || compatibilityFlags.some((flag) => typeof flag !== 'string')) {
     throw new Error('Supply the measured Worker compatibility date and flags explicitly.');
@@ -109,19 +110,24 @@ export async function exportRelayContext({ emitted, relayBuild, migrations = mig
     host: '127.0.0.1', port: 0, inspectorPort: 0, cf: false,
     workers: [{ name: 'puri-context-export', modules, modulesRoot: root,
       compatibilityDate, compatibilityFlags,
-      bindings: { OPENAI_API_KEY: dummyKey, PURI_TOKEN_SECRET: tokenSecret, AGENT_SERVICE_ENABLED: 'true' },
+      bindings: { OPENAI_API_KEY: dummyKey, OPENROUTER_API_KEY: dummyKey, GEMINI_DECISION_API_KEY: dummyKey,
+        AGENT_MUSE_MODE: museBenchmark ? 'benchmark-only' : 'disabled', PURI_TOKEN_SECRET: tokenSecret, AGENT_SERVICE_ENABLED: 'true' },
       d1Databases: ['AGENT_USAGE_DB'],
       async outboundService(request) {
-        const expected = `https://api.openai.com/v1/${pending?.sample.id === 'classify' ? 'decisions' : 'responses'}`;
+        const direct = pending?.sample.id === 'classify';
+        const expected = direct ? 'https://generativelanguage.googleapis.com/v1beta/decisions'
+          : museBenchmark ? 'https://openrouter.ai/api/v1/responses' : 'https://api.openai.com/v1/responses';
         if (!pending || request.url !== expected || request.method !== 'POST'
-          || request.headers.get('authorization') !== `Bearer ${dummyKey}`) {
+          || (direct ? request.headers.get('x-goog-api-key') !== dummyKey : request.headers.get('authorization') !== `Bearer ${dummyKey}`)) {
           denied.push('unexpected outbound request');
           throw new Error('All external network access is disabled in the context exporter.');
         }
-        pending.bodies.push(await request.json());
+        const outbound = await request.json();
+        pending.bodies.push(outbound);
         const usage = { input_tokens: 0, output_tokens: 0 };
-        if (pending.sample.id === 'classify') return Response.json({ answers: [], usage });
-        const response = { id: 'controlled-context-export', object: 'response', status: 'completed', output: [], usage };
+        if (direct) return Response.json({ answers: Object.fromEntries(Object.entries(outbound.questions).map(([name, q]) =>
+          [name, { type: 'choice', choice: Object.keys(q.criteria)[0] }])), usage: { total_input_tokens: 0, total_output_tokens: 0 } });
+        const response = { id: 'controlled-context-export', model: outbound.model, object: 'response', status: 'completed', output: [], usage };
         return new Response(`data: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, {
           headers: { 'content-type': 'text/event-stream' },
         });
@@ -151,11 +157,23 @@ export async function exportRelayContext({ emitted, relayBuild, migrations = mig
         throw new Error(`Controlled ${sample.route ?? sample.id} capture failed (${response.status}); no manifest was exported.`);
       }
       const upstream = pending.bodies[0];
-      if (upstream.safety_identifier !== installation) throw new Error('The emitted Worker did not preserve the synthetic identity boundary.');
-      if (!classification && upstream.tool_choice !== (sample.allow_tools && sample.id === 'work' ? 'auto' : 'none')) {
+      const expectedModel = classification ? 'gemini-decision-1' : museBenchmark ? 'meta/muse-ember-1.1:free' : 'gpt-5.6-terra';
+      const identity = classification || museBenchmark ? undefined : installation;
+      if (upstream.model !== expectedModel || upstream.safety_identifier !== identity) throw new Error('Unexpected model or identity boundary.');
+      const tools = sample.allow_tools && sample.id === 'work';
+      if (!classification && upstream.tool_choice !== (tools ? 'auto' : museBenchmark ? undefined : 'none')) {
         throw new Error('The emitted Worker tool choice does not follow the per-call route/allow_tools boundary.');
       }
-      const context = extractContext(upstream, sample.input);
+      const input = museBenchmark && !classification ? sample.input.filter((item) => item.type !== 'configuration_update') : sample.input;
+      const context = extractContext(upstream, input);
+      if (museBenchmark && !classification) {
+        if (!tools && upstream.tools !== undefined || tools && !upstream.tools?.length
+          || upstream.reasoning?.effort !== sample.effort) throw new Error('Unexpected Muse tool catalog or effort.');
+        if (sample.id === 'work') {
+          delete context.reasoning;
+          if (!tools) context.tools = contexts.work.tools;
+        }
+      }
       if (contexts[sample.id] && !isDeepStrictEqual(contexts[sample.id], context)) {
         throw new Error(`The emitted ${sample.id} context is not static across valid client requests.`);
       }
@@ -173,6 +191,8 @@ export async function exportRelayContext({ emitted, relayBuild, migrations = mig
       mode: 'controlled_no_network', diagnostic_only: true, external_model_calls: 0,
       source: 'observed_emitted_worker_outbound_requests', entry_module: relative(root, entry).replaceAll('\\', '/'),
       compatibility_date: compatibilityDate, compatibility_flags: compatibilityFlags,
+      model_policy: museBenchmark ? 'muse-benchmark' : 'terra-primary',
+      per_call_fields: 'Muse work effort follows the selected effort. Work tools are offered only on eligible tool-enabled admissions.',
       migrations: migrationHashes, captures,
       tool_choice: 'Per-call route/allow_tools, deliberately excluded from static contexts.',
     },
@@ -185,12 +205,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       emitted: { type: 'string' }, output: { type: 'string' }, 'relay-build': { type: 'string' },
       migrations: { type: 'string' }, 'compatibility-date': { type: 'string' },
       'compatibility-flag': { type: 'string', multiple: true },
+      'muse-benchmark': { type: 'boolean' },
       protocol: { type: 'string', default: '8' },
     } });
     if (!values.emitted || !values.output) throw new Error('Use --emitted <Wrangler index.js> --output <new manifest.json> --compatibility-date <date> [--compatibility-flag <flag>] [--relay-build <expected entry SHA256>] [--migrations <directory>].');
     const manifest = await exportRelayContext({ emitted: values.emitted, relayBuild: values['relay-build'],
       migrations: values.migrations, compatibilityDate: values['compatibility-date'], compatibilityFlags: values['compatibility-flag'],
-      protocol: Number(values.protocol) });
+      protocol: Number(values.protocol), museBenchmark: values['muse-benchmark'] });
     await writeFile(values.output, `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' });
     console.log(JSON.stringify({ status: 'controlled_context_exported', diagnostic_only: true,
       external_model_calls: 0, relay_build: manifest.relay_build, output: values.output }));

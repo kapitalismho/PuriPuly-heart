@@ -41,7 +41,7 @@ describe('PuriPuly daily summary v2', () => {
         app_wau: 0,
         app_mau: 0,
         model_usage: {
-          chatbot: { classification_calls: 0, response_calls: 0, missing_usage_calls: 0, cost_usd: 0 },
+          chatbot: { classification_calls: 0, response_calls: 0, missing_usage_calls: 0, unknown_cost_calls: 0, cost_usd: 0 },
           photo: { requests: 0, unsettled_requests: 0, missing_usage_requests: 0, estimated_date_requests: 0, cost_usd: 0 },
           total_cost_usd: 0,
         },

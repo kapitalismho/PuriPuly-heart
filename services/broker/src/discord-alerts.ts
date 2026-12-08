@@ -126,7 +126,7 @@ export async function sendDailyReport(
             `recorded_calls=${usage.chatbot.classification_calls + usage.chatbot.response_calls}`,
             `responses=${usage.chatbot.response_calls}`,
             `classifications=${usage.chatbot.classification_calls}`,
-            `cost_usd=${usage.chatbot.cost_usd.toFixed(6)}`,
+            `${usage.chatbot.unknown_cost_calls ? 'known_cost_usd' : 'cost_usd'}=${usage.chatbot.cost_usd.toFixed(6)}`,
           ].join('\n'),
           inline: true,
         },
@@ -139,7 +139,7 @@ export async function sendDailyReport(
           inline: true,
         },
         {
-          name: 'Total cost (USD)',
+          name: usage.chatbot.unknown_cost_calls ? 'Known cost (USD)' : 'Total cost (USD)',
           value: usage.total_cost_usd.toFixed(6),
           inline: true,
         },
@@ -230,6 +230,7 @@ function wrapJsonCodeBlock(value: string): string {
 function accountingGaps(usage: RelayDailyUsage): string[] {
   const gaps: string[] = [];
   if (usage.chatbot.missing_usage_calls) gaps.push(`chatbot_missing_usage=${usage.chatbot.missing_usage_calls}`);
+  if (usage.chatbot.unknown_cost_calls) gaps.push(`chatbot_unknown_cost=${usage.chatbot.unknown_cost_calls}`);
   if (usage.photo.missing_usage_requests) gaps.push(`photo_missing_usage=${usage.photo.missing_usage_requests}`);
   if (usage.photo.unsettled_requests) gaps.push(`photo_unsettled=${usage.photo.unsettled_requests}`);
   if (usage.photo.estimated_date_requests) gaps.push(`photo_estimated_date=${usage.photo.estimated_date_requests}`);
