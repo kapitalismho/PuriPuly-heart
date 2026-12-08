@@ -1,0 +1,47 @@
+import pytest
+
+from puripuly_heart.core.overlay.protocol import OverlayPresentationSnapshot
+from puripuly_heart.ui.desktop_overlay_surface.renderer import build_desktop_caption_plan
+from scripts.desktop_caption_scroll_trial import fixture
+from scripts.measure_desktop_caption_motion import MOTION, child_env
+
+
+def test_corrected_replay_and_interruptions_reach_the_intended_survivor_displacements():
+    previous = {}
+    movements = {}
+    for delay, label, blocks in fixture():
+        plan = build_desktop_caption_plan(OverlayPresentationSnapshot(blocks=blocks))
+        positions = {s.occupant_key: plan.slot_top(i) for i, s in enumerate(plan.slots)}
+        movements[label] = {
+            k: positions[k] - previous[k] for k in previous.keys() & positions.keys()
+        }
+        if label == "reverse_to_bottom":
+            assert delay < 0.22
+        previous = positions
+    assert movements["first_self"] == {}
+    assert movements["self_translation"] == {"S1": 0}
+    assert movements["peer_joins"] == {"S1": -86.5}
+    assert movements["self_admitted"] == {"P1": -173}
+    assert movements["fragment_tail"] == {"P3a": -173}
+    assert movements["expire_upper_peer"] == {"P3b": 0}
+    assert movements["insert_above_peer"] == {"P1": 0}
+    assert movements["expire_lower_recenter_down"] == {"S1": 86.5}
+    assert movements["expire_upper_recenter_up"] == {"S2": -86.5}
+    assert movements["expire_lower_peer_down"] == {"P1": 173}
+    assert movements["reverse_to_bottom"] == {"P1": 173}
+    assert movements["retarget_same_direction"] == {"S2": -173}
+    assert movements["coalesced_no_survivors"] == movements["clear_active"] == {}
+
+
+@pytest.mark.parametrize("mode", ["off", "slide", "scroll"])
+def test_renderer_child_selects_exact_mode_and_does_not_inherit_personal_state(
+    tmp_path, monkeypatch, mode
+):
+    monkeypatch.setenv(MOTION, "scroll")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-unused")
+    env = child_env(tmp_path / "scratch", mode)
+    assert env.get(MOTION) == (None if mode == "off" else mode)
+    assert "OPENAI_API_KEY" not in env
+    assert all(
+        str(tmp_path) in env[k] for k in ("APPDATA", "LOCALAPPDATA", "FLET_APP_STORAGE_DATA")
+    )

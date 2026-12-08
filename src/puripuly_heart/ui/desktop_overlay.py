@@ -245,7 +245,10 @@ from puripuly_heart.ui.desktop_overlay_surface.contract import (
 from puripuly_heart.ui.desktop_overlay_surface.contract import (
     _RetainedDesktopCaptionSurface as _RetainedDesktopCaptionSurface,
 )
-from puripuly_heart.ui.desktop_overlay_surface.motion import DesktopCaptionMotion
+from puripuly_heart.ui.desktop_overlay_surface.motion import (
+    DesktopCaptionMotion,
+    DesktopCaptionScroll,
+)
 from puripuly_heart.ui.desktop_overlay_surface.renderer import (
     _DESKTOP_PREVIEW_SECRET_PATTERNS as _DESKTOP_PREVIEW_SECRET_PATTERNS,
 )
@@ -859,11 +862,12 @@ class FletDesktopRendererWindow:
         self._startup_timeout_s = max(0.1, float(startup_timeout_s))
         self._wait_until_ready_timeout_s = max(0.1, float(wait_until_ready_timeout_s))
         self._preview_catalog = preview_catalog
-        self._caption_motion = (
-            DesktopCaptionMotion()
-            if preview_catalog is None and os.environ.get("PURIPULY_CAPTION_MOTION") == "slide"
-            else None
-        )
+        motion = os.environ.get("PURIPULY_CAPTION_MOTION") if preview_catalog is None else None
+        self._caption_motion: DesktopCaptionMotion | DesktopCaptionScroll | None = None
+        if motion == "slide":
+            self._caption_motion = DesktopCaptionMotion()
+        elif motion == "scroll":
+            self._caption_motion = DesktopCaptionScroll()
         self._preview_fixture_id = preview_catalog.fixtures[0].id if preview_catalog else None
         self._preview_background_surface_id = _DESKTOP_PREVIEW_DEFAULT_BACKGROUND_SURFACE_ID
         self._preview_background_alpha = _DESKTOP_PREVIEW_DEFAULT_BACKGROUND_ALPHA
@@ -1304,7 +1308,7 @@ class FletDesktopRendererWindow:
             )
             coordinator.advance(
                 DesktopOverlayStartupPhase.READY,
-                caption_motion="slide" if self._caption_motion is not None else "off",
+                caption_motion=self._caption_motion.mode if self._caption_motion else "off",
             )
         except Exception as exc:
             self._page_start_error = exc
@@ -1533,6 +1537,8 @@ class FletDesktopRendererWindow:
                 on_empty_lock=self._on_empty_lock_action_click,
                 include_drag_area=True,
             )
+            if isinstance(self._caption_motion, DesktopCaptionScroll):
+                self._caption_motion.mount(ft, self._retained_caption_surface)
             page.add(self._retained_caption_surface.root)
             self._apply_interaction_window_chrome()
         else:

@@ -366,6 +366,26 @@ class DesktopCaptionPlan:
     secondary_line_max_lines: int = _DESKTOP_CAPTION_SECONDARY_MAX_LINES
     overflow_strategy: str = _DESKTOP_CAPTION_OVERFLOW_STRATEGY
 
+    @property
+    def lone_peer(self) -> bool:
+        return len(self.slots) == 1 and self.slots[0].channel == "peer"
+
+    @property
+    def column_height(self) -> float:
+        if self.lone_peer:
+            return self.window_height
+        count = len(self.slots)
+        return self.slot_height * count + self.slot_gap * max(0, count - 1)
+
+    @property
+    def slot_pitch(self) -> float:
+        return self.slot_height + self.slot_gap
+
+    def slot_top(self, index: int) -> float:
+        if self.lone_peer:
+            return self.window_height - self.slot_height
+        return (self.window_height - self.column_height) / 2 + index * self.slot_pitch
+
 
 @dataclass(frozen=True, slots=True)
 class DesktopOverlayPreviewFixture:

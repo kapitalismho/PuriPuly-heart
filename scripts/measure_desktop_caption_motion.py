@@ -3,6 +3,10 @@
 Use the source checkout's locked environment and separate fresh OUTPUT directories.
 Timing: uv run --locked python scripts/measure_desktop_caption_motion.py off timing OUTPUT --presentmon EXE
 Pixels: uv run --locked --with pillow --with windows-capture==2.0.1 python scripts/measure_desktop_caption_motion.py off visual OUTPUT
+Basic scroll: basic-scroll-trial visual OUTPUT [--trial-preset medium|large].
+Compare off or slide with --sequence basic-scroll on the same preset. The trial
+feeds synthetic accepted scenes to the same authenticated renderer as scroll.
+Use FLET_VIEW_PATH for a matching development client outside this checkout.
 Timing does not capture pixels or install Python render probes. Stages mode wraps
 Python calls and records in memory; it does not measure Flutter or presentation.
 """
@@ -30,6 +34,7 @@ from pathlib import Path
 
 import psutil
 
+from puripuly_heart.config.desktop_overlay_values import DESKTOP_FLET_SIZE_PRESETS
 from puripuly_heart.core.overlay.bridge import OverlayBridge
 from puripuly_heart.core.overlay.manifest import OVERLAY_CONTRACT_VERSION, OverlayLaunchManifest
 from puripuly_heart.core.overlay.protocol import (
@@ -137,12 +142,25 @@ def child_env(root, mode):
         "ProgramData",
     )
     env = {key: os.environ[key] for key in keep if key in os.environ}
-    for key in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP"):
-        env[key] = str(root / key)
-        Path(env[key]).mkdir()
+    paths = {
+        "USERPROFILE": "profile",
+        "APPDATA": "profile/AppData/Roaming",
+        "LOCALAPPDATA": "profile/AppData/Local",
+        "TEMP": "temp",
+        "TMP": "temp",
+        "FLET_APP_STORAGE_DATA": "flet/data",
+        "FLET_APP_STORAGE_CACHE": "flet/cache",
+        "FLET_APP_STORAGE_TEMP": "flet/temp",
+    }
+    for key, subpath in paths.items():
+        path = root / subpath
+        path.mkdir(parents=True, exist_ok=True)
+        env[key] = str(path)
     env |= {"PYTHONPATH": str(SOURCE), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
-    if mode == "slide":
-        env[MOTION] = "slide"
+    if "FLET_VIEW_PATH" in os.environ:
+        env["FLET_VIEW_PATH"] = str(Path(os.environ["FLET_VIEW_PATH"]).resolve())
+    if mode in {"slide", "scroll"}:
+        env[MOTION] = mode
     return env
 
 
@@ -177,7 +195,7 @@ async def renderer(root, args, initial):
         overlay_instance_id=instance,
         desktop_runtime_controls_enabled=True,
     )
-    bridge.set_initial_desktop_runtime_controls(CONTROLS)
+    bridge.set_initial_desktop_runtime_controls(args.controls)
     manifest = root / "ephemeral-manifest.json"
     scratch = root / "isolated"
     proc = renderer_process = None
@@ -332,7 +350,7 @@ async def wait_for_view(renderer_process):
             await asyncio.sleep(0.015)
 
 
-def find_window(children):
+def find_window(children, min_width=WIDTH, min_height=HEIGHT):
     user = ct.windll.user32
     by_pid = {process.pid: process for process in children}
     matches = []
@@ -344,7 +362,7 @@ def find_window(children):
         if pid.value in by_pid and user.IsWindowVisible(win.HWND(hwnd)):
             rect = win.RECT()
             if user.GetWindowRect(win.HWND(hwnd), ct.byref(rect)):
-                if rect.right - rect.left >= WIDTH and rect.bottom - rect.top >= HEIGHT:
+                if rect.right - rect.left >= min_width and rect.bottom - rect.top >= min_height:
                     matches.append(
                         (by_pid[pid.value], hwnd, (rect.left, rect.top, rect.right, rect.bottom))
                     )
@@ -442,7 +460,7 @@ async def start_trace(root, exe, pid):
             "--output_file",
             str(root / "presents.csv"),
             "--timed",
-            "25",
+            "50",
             "--terminate_after_timed",
             "--terminate_on_proc_exit",
             stdout=log,
@@ -487,7 +505,12 @@ async def play(root, args, bridge, parent, view, initial):
     async def send(label, blocks):
         nonlocal current
         current = OverlayPresentationSnapshot(
-            revision=current.revision + 1, blocks=blocks, speaker_divider=True
+            revision=current.revision + 1,
+            blocks=blocks,
+            speaker_divider=(
+                args.sequence == "main-text"
+                or (len(blocks) == 2 and all(b.channel == "peer" for b in blocks))
+            ),
         )
         begin = now_ns()
         receipt = await bridge.replace_snapshot(current)
@@ -501,7 +524,12 @@ async def play(root, args, bridge, parent, view, initial):
             }
         )
 
-    plan = list(scene(1 if args.run == "visual" else 7))
+    if args.sequence == "basic-scroll":
+        from desktop_caption_scroll_trial import fixture
+
+        plan = list(fixture())
+    else:
+        plan = list(scene(1 if args.run == "visual" else 7))
     previous = None
     for index, (delay, label, blocks) in enumerate(plan):
         if label == "fresh_after_idle":
@@ -540,10 +568,11 @@ async def run(args):
         root / "run.json",
         {
             "mode": args.motion,
+            "sequence": args.sequence,
             "run": args.run,
             "checkout_src": str(SOURCE),
             "python": sys.executable,
-            "settings": [*CONTROLS, LOCK],
+            "settings": [*args.controls, LOCK],
             "versions": {
                 key: version(key) for key in ("flet", "flet-desktop", "websockets", "psutil")
             },
@@ -553,6 +582,8 @@ async def run(args):
                 ).hexdigest()
                 for path in (
                     SCRIPT,
+                    SCRIPT.with_name("desktop_caption_scroll_trial.py"),
+                    SOURCE / "puripuly_heart/ui/desktop_overlay_surface/contract.py",
                     SOURCE / "puripuly_heart/ui/desktop_overlay.py",
                     SOURCE / "puripuly_heart/ui/desktop_overlay_surface/renderer.py",
                     SOURCE / "puripuly_heart/ui/desktop_overlay_surface/motion.py",
@@ -609,7 +640,7 @@ def instrumented_child(manifest, output):
         setattr(owner, name, timed)
 
     for owner, name in (
-        (overlay, "build_desktop_caption_plan"),
+        (overlay, "_build_unfitted_desktop_caption_plan"),
         (window, "_plan_with_caption_fitting"),
         (overlay, "_apply_retained_desktop_caption_plan"),
         (flet.Page, "update"),
@@ -620,6 +651,7 @@ def instrumented_child(manifest, output):
     if motion is not None:
         monitor(motion, "apply")
         monitor(motion, "_launch_staged")
+    monitor(overlay.DesktopCaptionScroll, "apply")
     try:
         return overlay.run_renderer(Path(manifest))
     finally:
@@ -632,11 +664,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("motion", choices=("off", "slide"))
+    parser.add_argument("motion", choices=("off", "slide", "scroll", "basic-scroll-trial"))
     parser.add_argument("run", choices=("timing", "visual", "stages"))
     parser.add_argument("output", type=Path, help="new local artifacts directory")
     parser.add_argument("--presentmon", type=Path, help="PresentMon 2.6 or later (timing only)")
+    parser.add_argument("--trial-preset", choices=("medium", "large"), default=None)
+    parser.add_argument("--sequence", choices=("main-text", "basic-scroll"))
     args = parser.parse_args()
     if os.name != "nt" or (args.presentmon and args.run != "timing"):
         parser.error("requires Windows; only timing may use PresentMon")
+    if args.motion == "basic-scroll-trial":
+        if args.run != "visual" or args.sequence not in (None, "basic-scroll"):
+            parser.error("basic-scroll-trial is the Basic scroll visual rehearsal")
+        args.motion = "scroll"
+    args.sequence = args.sequence or ("basic-scroll" if args.motion == "scroll" else "main-text")
+    if args.trial_preset and args.sequence != "basic-scroll":
+        parser.error("--trial-preset requires the Basic scroll sequence")
+    width, height = DESKTOP_FLET_SIZE_PRESETS[args.trial_preset or "medium"]
+    args.controls = [{**CONTROLS[0], "width": width, "height": height}, CONTROLS[1]]
     asyncio.run(run(args))

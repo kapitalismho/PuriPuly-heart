@@ -35,6 +35,8 @@ class _VisibleMain:
 
 
 class DesktopCaptionMotion:
+    mode = "slide"
+
     def __init__(self) -> None:
         self._visible: dict[_CaptionIdentity, _VisibleMain] = {}
         self._latest_appearance: dict[str, int] = {}
@@ -193,3 +195,91 @@ def _starting_offset(plan: DesktopCaptionPlan, secondary_visible: bool) -> float
         return 0.0
     top_inset = plan.padding_vertical + free_height * (1 + stack_alignment) / 2
     return -min(_SLIDE_PX, top_inset) / plan.primary_region_height
+
+
+class DesktopCaptionScroll:
+    mode = "scroll"
+    duration_ms = 220
+
+    def __init__(self) -> None:
+        self._positions: dict[_CaptionIdentity, float] = {}
+        self._size: tuple[int, int] | None = None
+        self._viewport: Any = None
+        self._moved = False
+
+    def retire_missing(self, plan: DesktopCaptionPlan) -> None:
+        present = {_identity(slot) for slot in plan.slots}
+        for key in self._positions.keys() - present:
+            del self._positions[key]
+
+    def reset(self, model: _RetainedDesktopCaptionSurface | None) -> None:
+        self._positions.clear()
+        self._size = None
+        self._viewport = None
+        self._moved = False
+        if model is not None:
+            for slot, main, secondary in zip(
+                model.slot_containers, model.primary_texts, model.secondary_texts, strict=True
+            ):
+                slot.visible = False
+                main.value = secondary.value = ""
+
+    def _column(self, ft: Any, model: _RetainedDesktopCaptionSurface) -> Any:
+        return ft.Stack(
+            controls=[model.slot_column],
+            alignment=ft.Alignment.CENTER,
+            clip_behavior=ft.ClipBehavior.NONE,
+            left=0,
+            top=0,
+            offset=ft.Offset(0, 0),
+            animate_offset=ft.Animation(self.duration_ms, ft.AnimationCurve.EASE_OUT_CUBIC),
+        )
+
+    def mount(self, ft: Any, model: _RetainedDesktopCaptionSurface) -> None:
+        self._viewport = ft.Stack(
+            controls=[self._column(ft, model)], clip_behavior=ft.ClipBehavior.NONE
+        )
+        model.caption_stack.controls[1] = ft.Container(
+            left=0,
+            right=0,
+            top=0,
+            bottom=0,
+            border_radius=0,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            content=self._viewport,
+        )
+
+    def apply(
+        self,
+        ft: Any,
+        page: Any,
+        model: _RetainedDesktopCaptionSurface,
+        plan: DesktopCaptionPlan,
+        *,
+        allow_motion: bool,
+    ) -> None:
+        positions = {_identity(slot): plan.slot_top(i) for i, slot in enumerate(plan.slots)}
+        size = (plan.window_width, plan.window_height)
+        column = self._viewport.controls[0]
+        delta = next(
+            (
+                self._positions[key] - top
+                for key, top in positions.items()
+                if key in self._positions
+            ),
+            None,
+        )
+        if not allow_motion or delta is None or self._size != size:
+            if self._moved:
+                column = self._column(ft, model)
+                self._viewport.controls = [column]
+                self._moved = False
+        elif delta:
+            column.top += delta
+            column.offset = ft.Offset(0, -column.top / plan.window_height)
+            self._moved = True
+        column.width, column.height = size
+        for i in range(len(positions), len(model.slot_containers)):
+            model.primary_texts[i].value = model.secondary_texts[i].value = ""
+        self._size = size
+        self._positions = positions
