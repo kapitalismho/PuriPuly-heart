@@ -243,7 +243,7 @@ describe('minimal production Broker deployment', { timeout: 20000 }, () => {
     const usageBefore = readFileSync(value.usageDatabasePath);
     const result = await runDeployWorkflow(value);
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain('deploy Relay and apply 0008_photo_request_timestamp.sql before Broker');
+    expect(result.stderr).toContain('deploy Relay and apply 0009_chatbot_providers.sql before Broker');
     expect(readFileSync(value.databasePath)).toEqual(brokerBefore);
     expect(readFileSync(value.usageDatabasePath)).toEqual(usageBefore);
     expect(readWorker(value).deployments).toBe(0);
