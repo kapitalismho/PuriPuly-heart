@@ -9,6 +9,8 @@ mod model;
 mod reference_tests;
 #[cfg(all(test, windows))]
 mod scroll_graphics_tests;
+#[cfg(all(test, windows))]
+mod scheduler_tests;
 use model::*;
 use serde_json::{json, Value};
 use std::{
@@ -86,6 +88,14 @@ impl Options {
     }
 }
 #[cfg(windows)]
+#[derive(Clone, Copy)]
+struct Publication {
+    name: &'static str,
+    generation: u32,
+    nominal_ms: u64,
+    at: Instant,
+}
+#[cfg(windows)]
 struct Run<'a> {
     opt: &'a Options,
     gpu: Gpu,
@@ -102,6 +112,7 @@ struct Run<'a> {
     held_cue: Option<windows::Win32::Graphics::Direct3D11::ID3D11Texture2D>,
     fixed_pixels: Option<Vec<u8>>,
     moving_survivor: Option<(&'static str, i32)>,
+    publications: Vec<Publication>,
     epoch: Instant,
 }
 #[cfg(windows)]
@@ -129,10 +140,21 @@ impl Run<'_> {
             fixed_pixels: None,
             moving_survivor: None,
             held_cue: None,
+            publications: Vec::new(),
             epoch: Instant::now(),
         }
     }
-    async fn input(&mut self, turns: &[Turn], now: Instant) -> Result<Value> {
+    fn clock(&self, logical: Instant) -> Instant {
+        if self.opt.live {
+            Instant::now()
+        } else {
+            logical
+        }
+    }
+    fn ms(&self, at: Instant) -> f64 {
+        (at - self.epoch).as_secs_f64() * 1000.
+    }
+    async fn input(&mut self, turns: &[Turn], now: Instant) -> Result<(Instant, Value)> {
         let g = self.gpu.geometry;
         let blocks = graphics::blocks(turns, g);
         let mut next = self.scene.prepare(&blocks, g, self.gpu.scroll);
@@ -194,32 +216,38 @@ impl Run<'_> {
                 &self.stop,
             )
             .await?;
-        self.trace.push(json!({"event_kind":"preparation","ms":(now-self.epoch).as_millis(),"prepared_generation":self.prepared,"texture_buffer":next.buffer,"prior_requested_row":self.scene.requested_row,"band_origin":next.origin,"requested_row":next.requested_row,"phase_shift":next.shift}));
+        if self.stop.is_cancelled() {
+            return Err("stop requested".into());
+        }
+        self.trace.push(json!({"event_kind":"preparation","ms":self.ms(now),"prepared_generation":self.prepared,"texture_buffer":next.buffer,"prior_requested_row":self.scene.requested_row,"band_origin":next.origin,"requested_row":next.requested_row,"phase_shift":next.shift}));
         let alignment = next.align_old_crop(&mut self.scene, |_, row| -> Result<()> {
             if let Some(l) = self.live.as_mut() {
                 l.bounds(&mut self.gpu, row)?;
             }
             Ok(())
         })?;
+        let aligned_at = alignment.map(|_| self.clock(now));
         if let Some(l) = self.live.as_mut() {
             l.submit(&mut self.gpu)?;
         } else {
             self.gpu.counts.controlled_publications += 1;
         }
-        let published_at = if self.opt.live { Instant::now() } else { now };
+        let published_at = self.clock(now);
+        let prior_origin = next.started;
         next.published(published_at, self.period);
-        if let Some(l) = self.live.as_mut() {
-            if self.gpu.scroll && alignment.is_none() {
+        let initial_bounds = self.gpu.scroll && self.published == 0;
+        let bounds_requested = self.gpu.scroll
+            && (initial_bounds || alignment.is_some() || self.scene.requested_row != next.requested_row);
+        if bounds_requested && alignment.is_none() {
+            if let Some(l) = self.live.as_mut() {
                 l.bounds(&mut self.gpu, next.requested_row)?;
             }
+        }
+        let requested_at = bounds_requested.then(|| self.ms(aligned_at.unwrap_or_else(||self.clock(now))));
+        if let Some(l) = self.live.as_mut() {
             l.text.set_overlay_visible(!turns.is_empty())?;
         }
         self.held_cue = None;
-        let initial_bounds = self.gpu.scroll && self.published == 0;
-        let bounds_requested = self.gpu.scroll
-            && (initial_bounds
-                || alignment.is_some()
-                || self.scene.requested_row != next.requested_row);
         if bounds_requested {
             self.gpu.counts.bounds_requests += 1;
         }
@@ -242,9 +270,10 @@ impl Run<'_> {
         } else {
             Value::Null
         };
-        self.trace.push(json!({"event_kind":"publication","ms":(published_at-self.epoch).as_secs_f64()*1000.,"publication_succeeded":self.published,"texture_buffer":self.scene.buffer,"requested_row":self.scene.requested_row,"phase_shift":self.scene.shift,"initial_bounds":initial_bounds,"bounds_requested":bounds_requested,"old_crop_alignment":old_crop_alignment}));
+        let terminal = prior_origin.filter(|_| self.scene.started.is_none()).map(|t| self.ms(t + Duration::from_millis(DURATION)));
+        self.trace.push(json!({"event_kind":"publication","input_ms":self.ms(now),"ms":self.ms(published_at),"phase_origin_ms":self.scene.started.map(|t|self.ms(t)),"terminal_deadline_ms":terminal,"requested_at_ms":requested_at,"publication_succeeded":self.published,"texture_buffer":self.scene.buffer,"requested_row":self.scene.requested_row,"phase_shift":self.scene.shift,"initial_bounds":initial_bounds,"bounds_requested":bounds_requested,"old_crop_alignment":old_crop_alignment}));
         if self.gpu.frame.canonical_exception() {
-            return Ok(json!({"canonical_cut":true,"old_crop_alignment":old_crop_alignment}));
+            return Ok((published_at, json!({"canonical_cut":true,"old_crop_alignment":old_crop_alignment})));
         }
         if let Some((old, pose, id, top, bottom, new_y)) = old {
             let new_pose = f64::from(new_y) + self.scene.shift;
@@ -278,11 +307,9 @@ impl Run<'_> {
                 )
                 .into());
             }
-            return Ok(
-                json!({"id":id,"same_pose_rows":pose,"compared_bytes":before.len(),"ink":before.chunks_exact(4).filter(|p|p[3]!=0).count()}),
-            );
+            return Ok((published_at, json!({"id":id,"same_pose_rows":pose,"compared_bytes":before.len(),"ink":before.chunks_exact(4).filter(|p|p[3]!=0).count()})));
         }
-        Ok(Value::Null)
+        Ok((published_at, Value::Null))
     }
     fn survivor_ink(&mut self, row: f64, shift: f64, id: &str) -> Result<Option<usize>> {
         if self.opt.live {
@@ -318,10 +345,12 @@ impl Run<'_> {
         if self.scene.next_due.is_some_and(|t| t <= now) {
             let before_row = self.scene.requested_row;
             let before_shift = self.scene.shift;
+            let origin = self.scene.started;
             if let Some(y) = self.scene.sample(now, self.period) {
                 if let Some(l) = self.live.as_mut() {
                     l.bounds(&mut self.gpu, y)?;
                 }
+                let requested_at_ms = self.ms(self.clock(now));
                 self.gpu.counts.bounds_requests += 1;
                 let g = self.gpu.geometry;
                 let period = g.period() as f64;
@@ -330,7 +359,7 @@ impl Run<'_> {
                 let wrap = !alias && (y - before_row).abs() > period / 2.;
                 let mut event = json!({
                     "event_kind": if wrap {"seam_wrap"} else if alias {"empty_viewport_alias"} else {"bounds_tick"},
-                    "ms":(now-self.epoch).as_secs_f64()*1000., "before_row":before_row, "requested_row":y,
+                    "ms":self.ms(now),"requested_at_ms":requested_at_ms,"terminal_deadline_ms":origin.filter(|_|self.scene.started.is_none()).map(|t|self.ms(t+Duration::from_millis(DURATION))),"before_row":before_row, "requested_row":y,
                     "before_shift_px":before_shift, "phase_shift":shift, "published_generation":self.published,
                     "period_rows":g.period()
                 });
@@ -350,6 +379,12 @@ impl Run<'_> {
                     event["after_survivor_ink"] = json!(self.survivor_ink(y, shift, id)?);
                 }
                 self.trace.push(event);
+            } else if let Some(start) = origin.filter(|_| self.scene.started.is_none()) {
+                self.trace.push(json!({
+                    "event_kind":"settled_without_bounds","published_generation":self.published,
+                    "ms":self.ms(now),"terminal_deadline_ms":self.ms(start+Duration::from_millis(DURATION)),
+                    "phase_shift":self.scene.shift,"requested_row":self.scene.requested_row,"requested_at_ms":null
+                }));
             }
         }
         Ok(())
@@ -435,41 +470,54 @@ impl Run<'_> {
         )?;
         Ok(())
     }
+    async fn step(&mut self, step: &Step, logical: &mut Instant) -> Result<()> {
+        let anchor = match step.after_publication {
+            Some(name) => *self.publications.iter().rev().find(|p| p.name == name)
+                .ok_or("missing successful schedule anchor")?,
+            None => Publication { name: "", generation: 0, nominal_ms: 0, at: self.epoch },
+        };
+        let offset = step.ms.checked_sub(anchor.nominal_ms).ok_or("invalid schedule offset")?;
+        let due = anchor.at + Duration::from_millis(offset);
+        let arrival = loop {
+            if self.stop.is_cancelled() {
+                return Err("stop requested".into());
+            }
+            let now = self.clock(*logical);
+            self.tick(now)?;
+            if now >= due {
+                break now;
+            }
+            let next = self.scene.next_due.map_or(due, |t| t.min(due));
+            if self.opt.live {
+                tokio::time::sleep_until(next.min(now + Duration::from_millis(25))).await;
+            } else {
+                *logical = next;
+            }
+        };
+        let pose = if let Some(turns) = &step.input {
+            let (at, pose) = self.input(turns, arrival).await?;
+            self.publications.push(Publication { name: step.name, generation: self.published, nominal_ms: step.ms, at });
+            pose
+        } else {
+            if offset >= DURATION && (self.scene.next_due.is_some() || self.scene.shift != 0.) {
+                return Err(format!("{} did not settle by its publication-relative deadline", step.name).into());
+            }
+            Value::Null
+        };
+        let obs = self.observe(step.name)?;
+        let elapsed = self.ms(self.clock(arrival));
+        let frame = &self.gpu.frame;
+        let ink_policy = json!({"required_rows":frame.required_ink_rows(),"capacity_rows":self.gpu.geometry.ink_rows(),"canonical_exception":frame.canonical_exception(),"direct_turns":frame.canonical_turns()});
+        self.milestones.push(json!({"name":step.name,"ms":elapsed,"scheduled_ms":step.ms,"due_ms":self.ms(due),"anchor_generation":anchor.generation,"next_due_ms":self.scene.next_due.map(|t|self.ms(t)),"shift_px":self.scene.shift,"phase_origin_ms":self.scene.started.map(|t|self.ms(t)),"slots":self.turns,"requested_y":self.scene.requested_row,"layout":self.gpu.layout(),"published_generation":self.published,"survivor":pose,"ink_policy":ink_policy,"validation":obs,"counts":self.gpu.counts}));
+        self.opt.event("milestone",json!({"name":step.name,"ms":elapsed,"shift_px":self.scene.shift,"requested_y":self.scene.requested_row}))?;
+        Ok(())
+    }
     async fn play(&mut self, steps: &[Step]) -> Result<()> {
         let id = self.opt.id.as_str();
         self.epoch = Instant::now();
         let mut clock = self.epoch;
         for step in steps {
-            let due = self.epoch + Duration::from_millis(step.ms);
-            loop {
-                if self.stop.is_cancelled() {
-                    return Err("stop requested".into());
-                }
-                if self.opt.live {
-                    clock = Instant::now();
-                }
-                self.tick(clock)?;
-                if clock >= due {
-                    break;
-                }
-                let next = self.scene.next_due.map_or(due, |t| t.min(due));
-                if self.opt.live {
-                    tokio::time::sleep_until(next.min(clock + Duration::from_millis(25))).await;
-                } else {
-                    clock = next;
-                }
-            }
-            let pose = if let Some(turns) = &step.input {
-                self.input(turns, clock).await?
-            } else {
-                Value::Null
-            };
-            let obs = self.observe(step.name)?;
-            let elapsed = (clock - self.epoch).as_secs_f64() * 1000.;
-            let frame = &self.gpu.frame;
-            let ink_policy = json!({"required_rows":frame.required_ink_rows(),"capacity_rows":self.gpu.geometry.ink_rows(),"canonical_exception":frame.canonical_exception(),"direct_turns":frame.canonical_turns()});
-            self.milestones.push(json!({"name":step.name,"ms":elapsed,"shift_px":self.scene.shift,"phase_origin_ms":self.scene.started.map(|t|(t-self.epoch).as_secs_f64()*1000.),"slots":self.turns,"requested_y":self.scene.requested_row,"layout":self.gpu.layout(),"published_generation":self.published,"survivor":pose,"ink_policy":ink_policy,"validation":obs,"counts":self.gpu.counts}));
-            self.opt.event("milestone",json!({"name":step.name,"ms":elapsed,"shift_px":self.scene.shift,"requested_y":self.scene.requested_row}))?;
+            self.step(step, &mut clock).await?;
         }
         if self.gpu.scroll && id == "divider" {
             for (step, direction) in [

@@ -459,3 +459,182 @@ def test_exception_reference_compares_only_canonical_poses_but_never_omits_the_s
         altered.save(capture)
     bad = trial.rest.compare(tmp_path, artifacts, codec=codec)
     assert bad["status"] == "failed" and "ink-exception/exception-hold" in bad["failure"]
+
+
+def delayed_live_trace(case, latency, *, revision_latency=5, wake_lag=3):
+    """Controlled publisher, frame wakeup and API-return clocks; no OpenVR or wall sleeps."""
+    intervals = {
+        "revision": [("half-up", "rest")],
+        "divider": [
+            ("push", "rest"),
+            ("seam-forward", "forward-hold"),
+            ("seam-reverse", "reverse-hold"),
+        ],
+        "ink-exception": [("recover-start", "recover-rest")],
+    }[case]
+    steps, trace, marks = [], [], {}
+    generation = 0
+    nominal = 100
+    input_time = nominal
+    previous = None
+
+    def mark(name, at, anchor, due, observed, origin, shift, semantic=False):
+        steps.append(
+            {"name": name, "ms": at, "after_publication": anchor, "input": [] if semantic else None}
+        )
+        marks[name] = {
+            "scheduled_ms": at,
+            "ms": observed,
+            "due_ms": due,
+            "anchor_generation": marks[anchor]["published_generation"] if anchor else 0,
+            "published_generation": generation,
+            "phase_origin_ms": origin,
+            "next_due_ms": observed + 10 if origin is not None else None,
+            "shift_px": shift,
+        }
+
+    for start, rest in intervals:
+        generation += 1
+        published = input_time + latency
+        deadline = published + 220
+        trace.append(
+            {
+                "event_kind": "publication",
+                "publication_succeeded": generation,
+                "ms": published,
+                "input_ms": input_time,
+                "phase_origin_ms": published,
+                "phase_shift": 100,
+            }
+        )
+        mark(start, nominal, previous, input_time, published, published, 100, True)
+        if case == "revision":
+            generation += 1
+            update_in = published + 90
+            update_out = update_in + revision_latency
+            expired = update_out >= deadline
+            trace.append(
+                {
+                    "event_kind": "publication",
+                    "publication_succeeded": generation,
+                    "ms": update_out,
+                    "input_ms": update_in,
+                    "phase_origin_ms": None if expired else published,
+                    "phase_shift": 0 if expired else 17,
+                    "terminal_deadline_ms": deadline if expired else None,
+                    "bounds_requested": True,
+                    "requested_at_ms": update_out + 1,
+                }
+            )
+            mark(
+                "updated",
+                nominal + 90,
+                start,
+                update_in,
+                update_out + 1,
+                None if expired else published,
+                0 if expired else 17,
+                True,
+            )
+        if case == "revision" and expired:
+            return_time = update_out + 1
+        else:
+            # A wakeup is not necessarily at the target instant; a request is not complete at wakeup.
+            returned = deadline + wake_lag + 1
+            trace.append(
+                {
+                    "event_kind": "bounds_tick",
+                    "published_generation": generation,
+                    "ms": deadline + wake_lag,
+                    "phase_shift": 0,
+                    "terminal_deadline_ms": deadline,
+                    "requested_at_ms": returned,
+                }
+            )
+            return_time = returned
+        mark(rest, nominal + 220, start, deadline, return_time, None, 0)
+        previous = start
+        nominal += 500
+        input_time = published + 500
+    mark("idle", nominal, previous, input_time, input_time + 1, None, 0)
+    return {
+        "case": case,
+        "duration_ms": 220,
+        "input_steps": steps,
+        "publication_trace": trace,
+    }, marks
+
+
+@pytest.mark.parametrize(
+    "case,rest", [("revision", "rest"), ("divider", "rest"), ("ink-exception", "recover-rest")]
+)
+@pytest.mark.parametrize("latency", [5, 13.107, 17])
+def test_live_rest_requires_publication_clock_and_completed_final_bounds(case, rest, latency):
+    report, marks = delayed_live_trace(case, latency)
+    clock = trial.case_evidence.live_clock
+    clock(report, marks)
+    true_due = marks[rest]["due_ms"]
+    assert true_due - marks[rest]["scheduled_ms"] == pytest.approx(latency)
+    # Old scheduler: a nominally "settled" receipt taken before the real deadline.
+    marks[rest]["ms"] = marks[rest]["due_ms"] = marks[rest]["scheduled_ms"]
+    with pytest.raises(ValueError, match="successful anchor"):
+        clock(report, marks)
+    # Not sufficient to correct the nominal timestamp: the final API call must have returned.
+    marks[rest]["ms"] = marks[rest]["due_ms"] = true_due
+    with pytest.raises(ValueError, match="before its terminal request returned"):
+        clock(report, marks)
+
+
+@pytest.mark.parametrize("fault", ["restart", "unfinished", "second-tick", "idle-timer"])
+def test_live_revision_and_idle_cannot_hide_a_restart_or_an_unsettled_request(fault):
+    report, marks = delayed_live_trace("revision", 17)
+    update, finish = report["publication_trace"][-2:]
+    if fault == "restart":
+        update["phase_origin_ms"] = marks["updated"]["phase_origin_ms"] = update["ms"]
+    elif fault == "unfinished":
+        finish["phase_shift"] = 0.2
+    elif fault == "second-tick":
+        report["publication_trace"].append(dict(finish, ms=finish["ms"] + 8))
+    else:
+        marks["idle"]["next_due_ms"] = marks["idle"]["ms"] + 10
+    with pytest.raises(ValueError, match="restart|settle|pending"):
+        trial.case_evidence.live_clock(report, marks)
+
+
+def test_late_semantic_publication_can_itself_deliver_terminal_request_without_a_new_tick():
+    report, marks = delayed_live_trace("revision", 17, revision_latency=150)
+    publish = report["publication_trace"][-1]
+    assert publish["ms"] > publish["terminal_deadline_ms"]
+    trial.case_evidence.live_clock(report, marks)
+    publish["terminal_deadline_ms"] = publish["ms"] + 220
+    with pytest.raises(ValueError, match="original deadline"):
+        trial.case_evidence.live_clock(report, marks)
+
+
+@pytest.mark.parametrize("semantic", [False, True], ids=["settlement-tick", "late-revision"])
+def test_no_bounds_at_settlement_needs_a_prior_successful_request_at_the_same_row(semantic):
+    report, marks = delayed_live_trace("revision", 13, revision_latency=150 if semantic else 5)
+    trace = report["publication_trace"]
+    final = trace[-1]
+    if not semantic:
+        final["event_kind"] = "settled_without_bounds"
+    final.update(requested_at_ms=None, bounds_requested=False, requested_row=24.0)
+    # The last useful update wrote the terminal row. Retirement does not write it again.
+    at = final["terminal_deadline_ms"] - 0.001
+    if semantic:
+        final["input_ms"] = at
+    trace.insert(
+        -1,
+        {
+            "event_kind": "bounds_tick",
+            "published_generation": trace[-2]["publication_succeeded"],
+            "ms": at,
+            "requested_at_ms": at,
+            "requested_row": 24.0,
+            "phase_shift": 0.0,
+        },
+    )
+    trial.case_evidence.live_clock(report, marks)
+    trace[-2]["requested_row"] = 23.0
+    with pytest.raises(ValueError, match="no successful prior request"):
+        trial.case_evidence.live_clock(report, marks)

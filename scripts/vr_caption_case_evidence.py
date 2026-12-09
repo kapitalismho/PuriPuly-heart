@@ -91,6 +91,134 @@ def rendered_text(mark, expected):
         )
 
 
+# All native timestamps share one monotonic epoch. Convert to ns for comparisons of
+# the same instant expressed through different floating-point millisecond sums.
+def ns(ms):
+    require(type(ms) in (int, float) and math.isfinite(ms) and ms >= 0, "invalid live clock")
+    return round(ms * 1_000_000)
+
+
+def live_clock(report, marks):
+    trace = report["publication_trace"]
+    pubs = {e["publication_succeeded"]: e for e in trace if e["event_kind"] == "publication"}
+    anchors = {}
+    for step in report["input_steps"]:
+        name, at = step["name"], ns(step["ms"])
+        m = marks[name]
+        anchor = step["after_publication"]
+        base, tick, generation = anchors[anchor] if anchor is not None else (0, 0, 0)
+        due = base + at - tick
+        observed = ns(m["ms"])
+        require(
+            ns(m["scheduled_ms"]) == at
+            and m["anchor_generation"] == generation
+            and ns(m["due_ms"]) == due <= observed,
+            f"{name}: observation not scheduled from its successful anchor publication",
+        )
+        if step["input"] is not None:
+            gen = m["published_generation"]
+            pub = pubs[gen]
+            returned = ns(pub["ms"])
+            require(
+                due <= ns(pub["input_ms"]) <= returned <= observed,
+                f"{name}: invalid input/publication/observation order",
+            )
+            anchors[name] = returned, at, gen
+
+    idle = marks["idle"]
+    require(
+        idle["phase_origin_ms"] is None and idle["next_due_ms"] is None and idle["shift_px"] == 0,
+        "idle still has pending live motion",
+    )
+    intervals = {
+        "revision": (("half-up", "rest"),),
+        "divider": (
+            ("push", "rest"),
+            ("seam-forward", "forward-hold"),
+            ("seam-reverse", "reverse-hold"),
+        ),
+        "ink-exception": (("recover-start", "recover-rest"),),
+    }
+    for start_name, rest_name in intervals[report["case"]]:
+        start, rest_mark = marks[start_name], marks[rest_name]
+        origin, _, gen = anchors[start_name]
+        deadline = origin + ns(report["duration_ms"])
+        require(
+            ns(start["phase_origin_ms"]) == origin
+            and ns(pubs[gen]["phase_origin_ms"]) == origin
+            and rest_mark["anchor_generation"] == gen
+            and ns(rest_mark["due_ms"]) >= deadline
+            and rest_mark["phase_origin_ms"] is None
+            and rest_mark["next_due_ms"] is None
+            and rest_mark["shift_px"] == 0,
+            f"{rest_name}: not at rest on the publication-relative clock",
+        )
+        last_gen = rest_mark["published_generation"]
+        for m in marks.values():
+            if gen <= m["published_generation"] <= last_gen and m["phase_origin_ms"] is not None:
+                require(
+                    ns(m["phase_origin_ms"]) == origin and m["next_due_ms"] is not None,
+                    f"{rest_name}: observed motion restarted or lost its timer",
+                )
+        terminal = None
+        for index, e in enumerate(trace):
+            event_gen = e.get("publication_succeeded", e.get("published_generation"))
+            if event_gen is None or not gen <= event_gen <= last_gen:
+                continue
+            sample = ns(e["ms"])
+            phase_end = e.get("terminal_deadline_ms")
+            if sample < deadline:
+                require(
+                    phase_end is None
+                    and (e["event_kind"] != "publication" or ns(e["phase_origin_ms"]) == origin),
+                    f"{rest_name}: motion restarted or terminated early",
+                )
+            else:
+                if terminal is not None and e["event_kind"] == "publication":
+                    require(
+                        e["phase_origin_ms"] is None
+                        and phase_end is None
+                        and e["phase_shift"] == 0,
+                        f"{rest_name}: semantic update restarted completed motion",
+                    )
+                    continue
+                require(
+                    terminal is None
+                    and phase_end is not None
+                    and ns(phase_end) == deadline
+                    and e["phase_shift"] == 0,
+                    f"{rest_name}: first serviced sample did not settle on original deadline",
+                )
+                if e["event_kind"] == "settled_without_bounds" or (
+                    e["event_kind"] == "publication" and not e["bounds_requested"]
+                ):
+                    # A previous successful request may already be at the final row. The
+                    # timer must still retire, but there must not be a fictitious API call.
+                    prior = next(
+                        (
+                            trace[i]
+                            for i in range(index - 1, -1, -1)
+                            if trace[i].get("requested_at_ms") is not None
+                        ),
+                        None,
+                    )
+                    require(
+                        e["requested_at_ms"] is None
+                        and prior is not None
+                        and prior["requested_row"] == e["requested_row"]
+                        and ns(prior["requested_at_ms"]) <= sample,
+                        f"{rest_name}: no successful prior request at the coalesced terminal row",
+                    )
+                    terminal = sample
+                else:
+                    terminal = ns(e["requested_at_ms"])
+                    require(sample <= terminal, f"{rest_name}: invalid terminal request order")
+        require(
+            terminal is not None and terminal <= ns(rest_mark["ms"]),
+            f"{rest_name}: observed rest before its terminal request returned",
+        )
+
+
 def revision(by_name, trace, duration, offline):
     start, mid, update, settled = (by_name[n] for n in ("half-up", "mid-scroll", "updated", "rest"))
     before, after = mid["slots"], update["slots"]
@@ -368,6 +496,8 @@ def inspect(report, directory, *, codec=None, previous=None):
         work(report, marks)
         geometry = report["geometry"]
         trace = report["publication_trace"]
+        if not offline and report["variant"] == "scroll":
+            live_clock(report, by_name)
         box = None
         if case == "revision":
             revision(by_name, trace, report["duration_ms"], offline)

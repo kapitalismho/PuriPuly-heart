@@ -79,11 +79,13 @@ pub fn exceptional_turn() -> Turn {
 pub struct Step {
     pub ms: u64,
     pub name: &'static str,
+    pub after_publication: Option<&'static str>,
     pub input: Option<Vec<Turn>>,
 }
 fn input(ms: u64, name: &'static str, turns: &[Turn]) -> Step {
     Step {
         ms,
+        after_publication: None,
         name,
         input: Some(turns.to_vec()),
     }
@@ -91,12 +93,16 @@ fn input(ms: u64, name: &'static str, turns: &[Turn]) -> Step {
 fn mark(ms: u64, name: &'static str) -> Step {
     Step {
         ms,
+        after_publication: None,
         name,
         input: None,
     }
 }
+fn mark_after(ms: u64, name: &'static str, anchor: &'static str) -> Step {
+    Step { after_publication: Some(anchor), ..mark(ms, name) }
+}
 pub fn steps(id: &str) -> Vec<Step> {
-    match id {
+    let mut script = match id {
         "ink-exception" => vec![
             input(0, "pair", &[A,B]), input(500, "moving", &[B,C]),
             input(600, "exception", &[B,exceptional_turn()]), mark(1000, "exception-hold"),
@@ -143,7 +149,7 @@ pub fn steps(id: &str) -> Vec<Step> {
             input(1600, "half-up", &[B, C]),
             mark(1650, "mid-scroll"),
             input(1690, "updated", &[BB, CC]),
-            mark(1600 + DURATION, "rest"),
+            mark_after(1600 + DURATION, "rest", "half-up"),
             mark(4000, "idle"),
         ],
         "divider" => vec![
@@ -170,5 +176,13 @@ pub fn steps(id: &str) -> Vec<Step> {
             mark(3000, "idle"),
         ],
         _ => unreachable!(),
+    };
+    let mut previous = None;
+    for step in &mut script {
+        step.after_publication = step.after_publication.or(previous);
+        if step.input.is_some() {
+            previous = Some(step.name);
+        }
     }
+    script
 }
