@@ -1061,10 +1061,18 @@ async def test_gpu_retry_revokes_old_generation_and_ordinary_decodes_on_replacem
         if active_decode:
             rig.send("released")
             await asyncio.wait_for(clients[0].started.wait(), 1)
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(runtime.recover_gpu(recovery), 1)
+            capture_task = rig.capture._worker
+            assert capture_task is not None
+            async with asyncio.timeout(1):
+                with pytest.raises(TimeoutError):
+                    await runtime.recover_gpu(recovery)
+            assert not capture_task.done()
+            assert rig.outcomes[-1].reason == "provider_recovery"
             assert not clients[0].is_closed and not clients[0].cancel_calls and len(clients) == 1
             gate.set()
+            done, _ = await asyncio.wait({capture_task}, timeout=2)
+            assert capture_task in done and capture_task.cancelled()
+            assert clients[0].is_closed and not clients[0].cancel_calls and len(clients) == 1
         snapshot = await asyncio.wait_for(runtime.recover_gpu(recovery), 2)
         assert snapshot.gpu.phase == "ready" and len(clients) == 2
         assert snapshot.gpu.configured_model_id == LOCAL_GPU_MODEL_BY_PROVIDER[provider]
