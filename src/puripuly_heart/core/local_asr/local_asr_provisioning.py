@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
+from puripuly_heart.core.local_asr.local_stt_assets import LOCAL_GPU_MODEL_IDS
 from puripuly_heart.core.messages import ErrorDiagnostics
 
 LocalASRProvisioningBackend = Literal["cpu", "gpu"]
@@ -158,6 +159,7 @@ class LocalASRProvisioningPort(Protocol):
     async def inspect_gpu(
         self,
         *,
+        model_ids: tuple[str, ...] = LOCAL_GPU_MODEL_IDS,
         explicit_intent: bool,
         verify_checksums: bool = False,
     ) -> LocalASRProvisioningSnapshot: ...

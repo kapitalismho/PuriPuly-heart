@@ -9,16 +9,13 @@ from puripuly_heart.ui.gpu_notice import GpuDashboardNotice, GpuNoticeAction
 from puripuly_heart.ui.i18n import t
 
 LOCAL_ASR_MODEL_LABEL_KEYS = {
-    "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu": (
-        "local_stt.model.granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu"
+    "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu": (
+        "local_stt.model.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu"
     ),
     "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu": (
         "local_stt.model.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu"
     ),
     "fun-asr-nano-2512-q8-0-transcribe-cpu": "local_stt.model.fun-asr-nano-2512-q8-0-transcribe-cpu",
-    "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu": (
-        "local_stt.model.fun-asr-mlt-nano-2512-q8-0-transcribe-cpu"
-    ),
     "parakeet-tdt-ctc-0.6b-ja-int8-sherpa": "local_stt.model.parakeet-tdt-ctc-0.6b-ja-int8-sherpa",
 }
 

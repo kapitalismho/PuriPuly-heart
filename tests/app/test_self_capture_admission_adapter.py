@@ -36,7 +36,7 @@ def _state(**changes: object) -> SelfCaptureAdmissionState:
         settings_available=True,
         runtime_available=True,
         gpu_status="ready",
-        local_cpu_supported=True,
+        local_supported=True,
         local_runtime_status="ready",
         activation_generation=7,
     )
@@ -190,7 +190,7 @@ async def test_adapter_rejects_terminal_gpu_status_without_effect(
 async def test_adapter_rejects_unsupported_local_cpu_with_explicit_effect() -> None:
     effects: list[SelfCaptureAdmissionEffect] = []
     adapter, _ = _adapter(
-        states=[_state(local_cpu_supported=False)],
+        states=[_state(local_supported=False)],
         effects=effects,
     )
 
@@ -310,7 +310,7 @@ async def test_adapter_propagates_effect_failure() -> None:
         raise RuntimeError("effect failed")
 
     adapter = SelfCaptureAdmissionAdapter(
-        state_provider=lambda _config: _state(local_cpu_supported=False),
+        state_provider=lambda _config: _state(local_supported=False),
         validate_gpu_activation=lambda: asyncio.sleep(0, result=True),
         effect_sink=fail_effect,
     )

@@ -23,7 +23,7 @@ LocalASRGpuProvisioningUiState = Literal[
 
 @dataclass(frozen=True, slots=True)
 class LocalASRGpuProvisioningState:
-    selected_provider_requires_model: bool
+    selected_model_ids: tuple[str, ...]
     locale: str | None
     pending_channels: frozenset[GpuASRChannel]
 
@@ -75,34 +75,41 @@ class LocalASRGpuProvisioningOwner:
     def owner_name(self) -> str:
         return "LocalASRGpuProvisioningOwner"
 
-    def request_install(self, *, origin: str = "activation") -> bool:
+    def request_install(
+        self, *, origin: str = "activation", model_id: str = LOCAL_QWEN_GPU_MODEL_ID
+    ) -> bool:
         if self._install_task is not None and not self._install_task.done():
             return False
-        task = self._start_install(origin=origin, deliver_result=True)
+        task = self._start_install(origin=origin, deliver_result=True, model_id=model_id)
         if task is None:
             return False
         self._install_task = task
         return True
 
     async def install_selected_model_if_needed(self) -> bool:
-        if not self.state_provider().selected_provider_requires_model:
+        selected = self.state_provider().selected_model_ids
+        if not selected:
             return False
         provisioning = self.provisioning_provider()
         if provisioning.snapshot.activity_for("gpu") is not None:
             return False
         snapshot = await provisioning.inspect_gpu(
-            explicit_intent=True,
-            verify_checksums=False,
+            explicit_intent=True, model_ids=selected, verify_checksums=False
         )
-        if not self.state_provider().selected_provider_requires_model:
-            return False
-        if snapshot.state_for(LOCAL_QWEN_GPU_MODEL_ID).status == "ready":
-            return False
-        await self.install_or_repair(origin="settings_exit")
-        return True
+        requested = False
+        for model_id in selected:
+            if (
+                model_id in self.state_provider().selected_model_ids
+                and snapshot.state_for(model_id).status != "ready"
+            ):
+                await self.install_or_repair(origin="settings_exit", model_id=model_id)
+                requested = True
+        return requested
 
-    async def install_or_repair(self, *, origin: str = "manual") -> None:
-        task = self._start_install(origin=origin, deliver_result=False)
+    async def install_or_repair(
+        self, *, origin: str = "manual", model_id: str = LOCAL_QWEN_GPU_MODEL_ID
+    ) -> None:
+        task = self._start_install(origin=origin, deliver_result=False, model_id=model_id)
         if task is None:
             return
         try:
@@ -134,6 +141,7 @@ class LocalASRGpuProvisioningOwner:
         *,
         origin: str,
         deliver_result: bool,
+        model_id: str,
     ) -> asyncio.Task[LocalASRInstallResult] | None:
         provisioning = self.provisioning_provider()
         if provisioning.snapshot.activity_for("gpu") is not None:
@@ -149,7 +157,7 @@ class LocalASRGpuProvisioningOwner:
         return provisioning.start_install(
             LocalASRInstallRequest(
                 backend="gpu",
-                model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
+                model_ids=(model_id,),
                 locale=self.state_provider().locale,
                 origin=origin,
                 explicit_gpu_intent=True,

@@ -12,10 +12,9 @@ import pytest
 
 from puripuly_heart.core.local_asr import retired_cpu_assets as retirement_module
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
     LOCAL_QWEN_GPU_MODEL_ID,
     PARAKEET_JAPANESE_MODEL_ID,
     load_local_stt_asset_manifest,
@@ -93,10 +92,11 @@ def test_removes_recognized_main_backup_staging_deleting_without_restore(tmp_pat
     for name in (
         PARAKEET_JAPANESE_MODEL_ID,
         LOCAL_QWEN_GPU_MODEL_ID,
-        GRANITE_MODEL_ID,
+        COHERE_NANO_MODEL_ID,
         GIGAAM_MODEL_ID,
         FUN_ASR_NANO_MODEL_ID,
-        FUN_ASR_MLT_NANO_MODEL_ID,
+        "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu",
+        "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
         "unrelated",
     ):
         directory = tmp_path / name
@@ -369,7 +369,7 @@ async def test_retired_models_cannot_be_reinstalled_from_supplied_sources(
         arguments["model_id"] = retired_model_id
     else:
         arguments["manifest"] = replace(
-            load_local_stt_asset_manifest(GRANITE_MODEL_ID),
+            load_local_stt_asset_manifest(COHERE_NANO_MODEL_ID),
             model_id=retired_model_id,
             install_dirname=retired_model_id,
         )

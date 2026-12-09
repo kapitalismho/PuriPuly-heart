@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import unicodedata
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -102,11 +103,18 @@ class ObservedClient:
         self.owner.last_native = None
         result = await self.client.transcribe(**kwargs)
         self.owner.last_native = result
+        if self.owner.suppress_marker and "<|nospeech|>" in result.text:
+            remainder = result.text.replace("<|nospeech|>", "")
+            if all(
+                char.isspace() or unicodedata.category(char).startswith("P") for char in remainder
+            ):
+                return replace(result, text="")
         return result
 
 
 class ObservedFactory:
-    def __init__(self, worker: Path):
+    def __init__(self, worker: Path, *, suppress_marker: bool = False):
+        self.suppress_marker = suppress_marker
         self.factory = DefaultASRWorkerProcessFactory(executable_path=worker)
         self.activation = None
         self.activation_generation = 0
@@ -134,7 +142,9 @@ class ExplicitGGUFBackend(LocalCppSTTBackend):
 
 class ModelAdapter:
     def __init__(self, config, language, app_root: Path, model_root: Path, worker, device="auto"):
-        self.observed = ObservedFactory(worker)
+        self.observed = ObservedFactory(
+            worker, suppress_marker=config.get("suppress_nospeech_marker", False)
+        )
         self.gpu = config["adapter"] == "gpu"
         self.language = language
         self.gpu_events = []

@@ -114,20 +114,20 @@ class LocalASRApplicationStateAdapter:
                 settings.self_provider,
                 settings.self_source_language,
             )
-            if settings is not None and config.local_cpu
+            if settings is not None and (config.local_cpu or config.local_gpu)
             else None
         )
         return SelfCaptureAdmissionState(
             settings_available=settings is not None,
             runtime_available=self.runtime_available(),
             gpu_status=self.gpu_state_provider(),
-            local_cpu_supported=bool(decision is None or decision.supported),
+            local_supported=bool(decision is None or decision.supported),
             local_runtime_status=(
                 local_asr_status_for_provider(
                     self.provisioning_snapshot(),
                     settings.self_provider,
                 )
-                if decision is not None and decision.supported
+                if config.local_cpu and decision is not None and decision.supported
                 else "ready"
             ),
             activation_generation=snapshot.generation if snapshot is not None else 0,

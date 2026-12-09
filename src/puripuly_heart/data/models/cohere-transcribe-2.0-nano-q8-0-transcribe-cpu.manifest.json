@@ -1,0 +1,31 @@
+{
+  "manifest_version": 1,
+  "installed_manifest_version": 1,
+  "model_id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+  "engine": "transcribe.cpp-cpu",
+  "license": "Apache-2.0",
+  "upstream_repo": "CohereLabs/cohere-transcribe-2.0-nano",
+  "install_dirname": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+  "installed_manifest_filename": "installed-manifest.json",
+  "sources": {
+    "huggingface": {
+      "name": "huggingface",
+      "repo_id": "handy-computer/cohere-transcribe-2.0-nano-gguf",
+      "revision": "e964315c3683c5c767418452ccce0819f455ac11",
+      "download_url_template": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/{path}"
+    },
+    "hf_mirror": {
+      "name": "hf_mirror",
+      "repo_id": "handy-computer/cohere-transcribe-2.0-nano-gguf",
+      "revision": "e964315c3683c5c767418452ccce0819f455ac11",
+      "download_url_template": "https://hf-mirror.com/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/{path}"
+    }
+  },
+  "files": [
+    {
+      "relative_path": "cohere-transcribe-2.0-nano-Q8_0.gguf",
+      "sha256": "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
+      "size_bytes": 527797280
+    }
+  ]
+}

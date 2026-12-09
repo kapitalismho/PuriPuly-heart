@@ -80,6 +80,7 @@ class RecordingProvisioning:
     async def inspect_gpu(
         self,
         *,
+        model_ids=(),
         explicit_intent: bool,
         verify_checksums: bool = False,
     ) -> LocalASRProvisioningSnapshot:
@@ -164,7 +165,7 @@ def _owner(
 async def test_selected_install_skips_unselected_active_and_ready_states() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=False,
+            selected_model_ids=(),
             locale="ko",
             pending_channels=frozenset(),
         )
@@ -173,7 +174,7 @@ async def test_selected_install_skips_unselected_active_and_ready_states() -> No
     assert await _owner(unselected, state_box).install_selected_model_if_needed() is False
     assert unselected.inspect_calls == []
 
-    state_box[0] = replace(state_box[0], selected_provider_requires_model=True)
+    state_box[0] = replace(state_box[0], selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,))
     active = RecordingProvisioning(_snapshot("missing", activity=True))
     assert await _owner(active, state_box).install_selected_model_if_needed() is False
     assert active.inspect_calls == []
@@ -188,7 +189,7 @@ async def test_selected_install_skips_unselected_active_and_ready_states() -> No
 async def test_selected_install_rechecks_provider_after_explicit_inspection() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="ja",
             pending_channels=frozenset(),
         )
@@ -197,7 +198,7 @@ async def test_selected_install_rechecks_provider_after_explicit_inspection() ->
         _snapshot("missing"),
         inspect_hook=lambda: state_box.__setitem__(
             0,
-            replace(state_box[0], selected_provider_requires_model=False),
+            replace(state_box[0], selected_model_ids=()),
         ),
     )
 
@@ -210,7 +211,7 @@ async def test_selected_install_rechecks_provider_after_explicit_inspection() ->
 async def test_request_install_starts_background_activation_origin() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="ko",
             pending_channels=frozenset(),
         )
@@ -251,7 +252,7 @@ async def test_request_install_starts_background_activation_origin() -> None:
 async def test_selected_install_forwards_exact_request_and_terminal_effects() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="en",
             pending_channels=frozenset(),
         )
@@ -297,7 +298,7 @@ async def test_selected_install_forwards_exact_request_and_terminal_effects() ->
 async def test_install_result_preserves_failure_and_cancelled_effects(result: str) -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale=None,
             pending_channels=frozenset(),
         )
@@ -330,7 +331,7 @@ async def test_install_result_preserves_failure_and_cancelled_effects(result: st
 async def test_install_retries_only_channels_pending_at_completion() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="ko",
             pending_channels=frozenset({"self"}),
         )
@@ -363,7 +364,7 @@ async def test_install_retries_only_channels_pending_at_completion() -> None:
 async def test_install_propagates_cancellation() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="ko",
             pending_channels=frozenset(),
         )
@@ -384,7 +385,7 @@ async def test_install_propagates_cancellation() -> None:
 async def test_unexpected_install_failure_emits_safe_diagnostic_and_failure_effect() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="ko",
             pending_channels=frozenset(),
         )
@@ -425,7 +426,7 @@ async def test_unexpected_install_failure_emits_safe_diagnostic_and_failure_effe
 async def test_diagnostic_sink_failure_is_contained() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="ko",
             pending_channels=frozenset(),
         )

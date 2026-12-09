@@ -35,6 +35,7 @@ from puripuly_heart.core.diagnostics import (
     safe_exception_fields,
 )
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_PROVIDER_BY_MODEL
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.stt.diagnostics import (
@@ -256,6 +257,10 @@ class SharedGpuASRRuntime:
     @property
     def activation(self) -> ASRWorkerActivation | None:
         return self._activation
+
+    @property
+    def configured_model_id(self) -> str | None:
+        return self._config.model_id if self._config is not None else None
 
     @property
     def configured_device_id(self) -> str | None:
@@ -821,7 +826,10 @@ class SharedGpuASRRuntime:
             await client.close()
         except Exception as exc:
             diagnostics = recognition_cleanup_failure(
-                exc, provider="local_qwen_gpu", channel=None, primary=cause
+                exc,
+                provider=LOCAL_GPU_PROVIDER_BY_MODEL.get(self.configured_model_id, "local_gpu"),
+                channel=None,
+                primary=cause,
             )
             self.cleanup_diagnostics = (*self.cleanup_diagnostics, diagnostics)[
                 -DIAGNOSTIC_CAUSE_MAX_COUNT:
@@ -1112,7 +1120,9 @@ class SharedGpuASRRuntime:
                     if not expected_discard:
                         exc.failure_diagnostics = recognition_failure_diagnostics(
                             exc,
-                            provider="local_qwen_gpu",
+                            provider=LOCAL_GPU_PROVIDER_BY_MODEL.get(
+                                self.configured_model_id, "local_gpu"
+                            ),
                             channel=work.channel,
                             operation="decode",
                             reason="local_decode_failed",
@@ -1130,7 +1140,9 @@ class SharedGpuASRRuntime:
                             {
                                 "channel": work.channel,
                                 "model": config.model_id,
-                                "provider": "gpu_qwen",
+                                "provider": LOCAL_GPU_PROVIDER_BY_MODEL.get(
+                                    config.model_id, "local_gpu"
+                                ),
                                 **_failure_diagnostic_fields(exc),
                                 "queue_wait_seconds": queue_wait,
                             },
@@ -1324,7 +1336,7 @@ class SharedGpuASRRuntime:
             ):
                 recognition_cleanup_failure(
                     cleanup_exception,
-                    provider="local_qwen_gpu",
+                    provider=LOCAL_GPU_PROVIDER_BY_MODEL.get(self.configured_model_id, "local_gpu"),
                     channel=None,
                     primary=getattr(exception, "failure_diagnostics", None),
                 )
@@ -1369,7 +1381,7 @@ class SharedGpuASRRuntime:
         resolved_failure_code = failure_code or _failure_code(exception)
         diagnostics = failure_diagnostics or recognition_failure_diagnostics(
             exception,
-            provider="local_qwen_gpu",
+            provider=LOCAL_GPU_PROVIDER_BY_MODEL.get(self.configured_model_id, "local_gpu"),
             channel="unknown",
             operation="recovery",
             reason="local_decode_unavailable",
@@ -1460,7 +1472,7 @@ class SharedGpuASRRuntime:
     ) -> None:
         diagnostics = recognition_failure_diagnostics(
             exception,
-            provider="local_qwen_gpu",
+            provider=LOCAL_GPU_PROVIDER_BY_MODEL.get(self.configured_model_id, "local_gpu"),
             channel="unknown",
             operation="decode",
             reason="local_decode_unavailable",
@@ -1537,7 +1549,7 @@ class SharedGpuASRRuntime:
             {
                 "channel": work.channel,
                 "model": model_id,
-                "provider": "gpu_qwen",
+                "provider": LOCAL_GPU_PROVIDER_BY_MODEL.get(model_id, "local_gpu"),
                 "expiry_reason": "speech_end_ttl",
                 "queue_wait_seconds": queue_wait,
             },

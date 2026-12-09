@@ -33,7 +33,7 @@ from puripuly_heart.core.runtime.gpu_asr import GpuASRChannel
 @dataclass(frozen=True, slots=True)
 class GpuRuntimeInteractionState:
     settings_available: bool
-    selected_provider_requires_model: bool
+    selected_model_ids: tuple[str, ...]
     locale: str | None
     device_id: str
 
@@ -80,6 +80,7 @@ class GpuRuntimeInteractionOwner:
         repr=False,
     )
     _ui_state: str | None = field(init=False, default=None, repr=False)
+    _notice_model_id: str | None = field(init=False, default=None, repr=False)
     _devices: tuple[ASRWorkerDevice, ...] = field(init=False, default=(), repr=False)
     _discovery_attempted: bool = field(init=False, default=False, repr=False)
     _discovery_failed: bool = field(init=False, default=False, repr=False)
@@ -118,7 +119,7 @@ class GpuRuntimeInteractionOwner:
         )
 
     async def preload_saved_device_discovery(self) -> tuple[ASRWorkerDevice, ...]:
-        if not self.state_provider().selected_provider_requires_model:
+        if not self.state_provider().selected_model_ids:
             return ()
         return await self.ensure_device_discovery(origin="startup")
 
@@ -169,14 +170,16 @@ class GpuRuntimeInteractionOwner:
             self.set_ui_state(self.idle_ui_state(), origin=origin)
         return snapshot.gpu.devices
 
-    async def validate_activation(self) -> bool:
+    async def validate_activation(self, *, model_id: str = LOCAL_QWEN_GPU_MODEL_ID) -> bool:
         state = self.state_provider()
         if not state.settings_available:
             return False
+        self._notice_model_id = model_id
         self.set_ui_state("validating", origin="activation")
         snapshot = await self.runtime_provider().inspect_gpu_readiness(
             explicit_intent=True,
             device_id=state.device_id,
+            model_id=model_id,
         )
         self.observe_runtime(snapshot)
         phase = snapshot.gpu.phase
@@ -187,7 +190,7 @@ class GpuRuntimeInteractionOwner:
             )
             return True
         if phase in {"not_installed", "invalid"}:
-            if self._provisioning_owner.request_install(origin="activation"):
+            if self._provisioning_owner.request_install(origin="activation", model_id=model_id):
                 self.set_ui_state(
                     "installing",
                     progress_percent=0,
@@ -217,7 +220,9 @@ class GpuRuntimeInteractionOwner:
         return await self._provisioning_owner.install_selected_model_if_needed()
 
     async def install_or_repair(self, *, origin: str = "manual") -> None:
-        await self._provisioning_owner.install_or_repair(origin=origin)
+        await self._provisioning_owner.install_or_repair(
+            origin=origin, model_id=self._presentation_model_id()
+        )
 
     def observe_runtime(self, snapshot: LocalASRProviderRuntimeSnapshot) -> None:
         self._devices = snapshot.gpu.devices
@@ -235,6 +240,7 @@ class GpuRuntimeInteractionOwner:
     def observe_provisioning(self, snapshot: LocalASRProvisioningSnapshot) -> None:
         activity = snapshot.activity_for("gpu")
         if activity is not None:
+            self._notice_model_id = activity.model_id
             self.set_ui_state(
                 "installing",
                 progress_percent=activity.progress_percent,
@@ -242,7 +248,7 @@ class GpuRuntimeInteractionOwner:
                 origin=activity.origin,
             )
         elif self._ui_state == "installing":
-            model = snapshot.state_for(LOCAL_QWEN_GPU_MODEL_ID)
+            model = snapshot.state_for(self._presentation_model_id())
             if model.status == "download_failed":
                 self.set_ui_state("install_failed", publish_notice=True)
             else:
@@ -311,8 +317,16 @@ class GpuRuntimeInteractionOwner:
             )
         )
 
+    def _presentation_model_id(self) -> str:
+        selected = self.state_provider().selected_model_ids
+        if self._notice_model_id is not None and self._notice_model_id in selected:
+            return self._notice_model_id
+        return next(iter(selected), LOCAL_QWEN_GPU_MODEL_ID)
+
     def idle_ui_state(self) -> str:
-        status = self.provisioning_provider().snapshot.state_for(LOCAL_QWEN_GPU_MODEL_ID).status
+        status = (
+            self.provisioning_provider().snapshot.state_for(self._presentation_model_id()).status
+        )
         if status in {"not_requested", "missing"}:
             return "not_installed"
         if status in {"invalid", "download_failed", "cancelled"}:
@@ -340,7 +354,7 @@ class GpuRuntimeInteractionOwner:
     def _provisioning_state(self) -> LocalASRGpuProvisioningState:
         state = self.state_provider()
         return LocalASRGpuProvisioningState(
-            selected_provider_requires_model=state.selected_provider_requires_model,
+            selected_model_ids=state.selected_model_ids,
             locale=state.locale,
             pending_channels=self._pending_channels,
         )

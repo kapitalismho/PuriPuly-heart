@@ -1,10 +1,10 @@
 from dataclasses import dataclass
 
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_GPU_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
     LOCAL_QWEN_GPU_MODEL_ID,
     PARAKEET_JAPANESE_MODEL_ID,
     load_local_stt_asset_manifest,
@@ -26,12 +26,12 @@ class ModelAssetChoice:
 def model_asset_choices() -> tuple[ModelAssetChoice, ...]:
     choices = []
     for model_id, name, key in (
-        (GRANITE_MODEL_ID, "Granite Speech 5.0 Multilingual Q8_0", "granite"),
+        (COHERE_NANO_MODEL_ID, "Cohere Transcribe 2 Nano Q8_0", "cohere_nano"),
         (GIGAAM_MODEL_ID, "GigaAM-v4 e2e-RNN-T Q8_0", "gigaam"),
         (FUN_ASR_NANO_MODEL_ID, "Fun-ASR-Nano-2512 Q8_0", "fun_asr_nano"),
-        (FUN_ASR_MLT_NANO_MODEL_ID, "Fun-ASR-MLT-Nano-2512 Q8_0", "fun_asr_mlt_nano"),
         (PARAKEET_JAPANESE_MODEL_ID, "Parakeet TDT/CTC 0.6B Japanese INT8", "parakeet_ja"),
         (LOCAL_QWEN_GPU_MODEL_ID, "Qwen3 ASR 1.7B Q6_K", "qwen_gpu"),
+        (COHERE_GPU_MODEL_ID, "Cohere Transcribe 2 2B Q6_K", "cohere_gpu"),
     ):
         manifest = load_local_stt_asset_manifest(model_id)
         choices.append(

@@ -66,7 +66,7 @@ def _startup_adapter(
         settings=owner,
         settings_loader=lambda: settings,
         provisioning=provisioning,
-        gpu_state=lambda: SimpleNamespace(selected_provider_requires_model=False),
+        gpu_state=lambda: SimpleNamespace(selected_model_ids=()),
         calibration=Mock(),
         presentation=presentation if presentation is not None else Mock(),
         sync_presentation=lambda: None,

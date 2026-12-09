@@ -12,6 +12,7 @@ from typing import cast
 from puripuly_heart.app.adapters.asr_worker_process import DefaultASRWorkerProcessFactory
 from puripuly_heart.app.services.local_asr.local_asr_selection import LOCAL_CPU_PROVIDERS
 from puripuly_heart.config.provider_values import (
+    LOCAL_GPU_PROVIDERS,
     STTProviderName,
     custom_stt_selection_for_provider,
     is_custom_stt_provider,
@@ -33,6 +34,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
 )
 from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRProvisioningPort
 from puripuly_heart.core.local_asr.local_gpu_assets import local_gpu_model_path
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.runtime.gpu_asr import SharedGpuASRRuntime
 from puripuly_heart.core.runtime.local_asr_provider_runtime import (
@@ -85,12 +87,12 @@ _ACTUAL_DEGRADATION_REASONS = frozenset(
 _LOCAL_PROVIDER_IDS = frozenset(
     {
         STTProviderName.LOCAL_CPU_AUTO.value,
-        STTProviderName.LOCAL_GRANITE.value,
+        STTProviderName.LOCAL_COHERE_NANO.value,
         STTProviderName.LOCAL_GIGAAM.value,
         STTProviderName.LOCAL_PARAKEET_JAPANESE.value,
         STTProviderName.LOCAL_FUN_ASR_NANO.value,
-        STTProviderName.LOCAL_FUN_ASR_MLT_NANO.value,
         STTProviderName.LOCAL_QWEN_GPU.value,
+        STTProviderName.LOCAL_COHERE_GPU.value,
     }
 )
 _REALTIME_PROVIDER_IDS = frozenset(
@@ -161,8 +163,10 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
         if config.provider in LOCAL_CPU_PROVIDERS:
             await run_owned_thread_call(partial(prepare_local_stt_backend_dependencies, config))
         gpu_model_path = self.gpu_model_path
-        if provider_name == STTProviderName.LOCAL_QWEN_GPU and gpu_model_path is None:
-            gpu_model_path = await run_owned_thread_call(local_gpu_model_path)
+        if provider_name in LOCAL_GPU_PROVIDERS and gpu_model_path is None:
+            gpu_model_path = await run_owned_thread_call(
+                partial(local_gpu_model_path, model_id=LOCAL_GPU_MODEL_BY_PROVIDER[config.provider])
+            )
         backend = create_stt_backend_from_resolved_config(
             config,
             secrets=self.secrets,
@@ -381,12 +385,12 @@ def _recognition_retention_profile(
         provider_id
         in {
             STTProviderName.LOCAL_CPU_AUTO.value,
-            STTProviderName.LOCAL_GRANITE.value,
+            STTProviderName.LOCAL_COHERE_NANO.value,
             STTProviderName.LOCAL_GIGAAM.value,
             STTProviderName.LOCAL_PARAKEET_JAPANESE.value,
             STTProviderName.LOCAL_FUN_ASR_NANO.value,
-            STTProviderName.LOCAL_FUN_ASR_MLT_NANO.value,
             STTProviderName.LOCAL_QWEN_GPU.value,
+            STTProviderName.LOCAL_COHERE_GPU.value,
         }
         or custom_offline
     )
@@ -399,12 +403,12 @@ def _recognition_retention_profile(
             if provider_id
             in {
                 STTProviderName.LOCAL_CPU_AUTO.value,
-                STTProviderName.LOCAL_GRANITE.value,
+                STTProviderName.LOCAL_COHERE_NANO.value,
                 STTProviderName.LOCAL_GIGAAM.value,
                 STTProviderName.LOCAL_PARAKEET_JAPANESE.value,
                 STTProviderName.LOCAL_FUN_ASR_NANO.value,
-                STTProviderName.LOCAL_FUN_ASR_MLT_NANO.value,
                 STTProviderName.LOCAL_QWEN_GPU.value,
+                STTProviderName.LOCAL_COHERE_GPU.value,
             }
             else 2
         ),

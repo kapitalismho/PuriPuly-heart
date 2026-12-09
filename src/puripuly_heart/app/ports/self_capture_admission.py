@@ -19,7 +19,7 @@ class SelfCaptureAdmissionState:
     settings_available: bool
     runtime_available: bool
     gpu_status: str | None
-    local_cpu_supported: bool
+    local_supported: bool
     local_runtime_status: str
     activation_generation: int
 

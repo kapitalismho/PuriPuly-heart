@@ -81,12 +81,12 @@ from puripuly_heart.domain.recognition import RecognitionStreamIdentity
 _LOCAL_ASR_PROVIDERS = frozenset(
     {
         "local_cpu_auto",
-        "local_granite",
+        "local_cohere_nano",
         "local_gigaam",
         "local_fun_asr_nano",
-        "local_fun_asr_mlt_nano",
         "local_parakeet_ja",
         "local_qwen_gpu",
+        "local_cohere_gpu",
     }
 )
 
@@ -1162,10 +1162,9 @@ class PeerCaptureSessionOwner:
                         and config.provider_id
                         in {
                             "local_cpu_auto",
-                            "local_granite",
+                            "local_cohere_nano",
                             "local_gigaam",
                             "local_fun_asr_nano",
-                            "local_fun_asr_mlt_nano",
                         }
                         and self._provider_signature == config.provider_signature
                         else "abort"

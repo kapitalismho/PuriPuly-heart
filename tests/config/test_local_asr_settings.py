@@ -17,10 +17,10 @@ from puripuly_heart.config.settings_vnext.schema import (
 
 LOCAL_PROVIDER_VALUES = (
     STTProviderName.LOCAL_CPU_AUTO,
-    STTProviderName.LOCAL_GRANITE,
+    STTProviderName.LOCAL_COHERE_GPU,
     STTProviderName.LOCAL_GIGAAM,
     STTProviderName.LOCAL_FUN_ASR_NANO,
-    STTProviderName.LOCAL_FUN_ASR_MLT_NANO,
+    STTProviderName.LOCAL_COHERE_NANO,
     STTProviderName.LOCAL_PARAKEET_JAPANESE,
     STTProviderName.LOCAL_QWEN_GPU,
 )
@@ -74,6 +74,8 @@ def test_local_provider_identities_roundtrip_through_serialization_and_restart(
 @pytest.mark.parametrize(
     ("self_provider", "peer_provider", "expected_self", "expected_peer"),
     [
+        ("local_granite", "local_fun_asr_mlt_nano", "local_cpu_auto", "local_cpu_auto"),
+        ("local_qwen_gpu", "local_granite", "local_qwen_gpu", "local_cpu_auto"),
         ("local_qwen", "deepgram", "local_cpu_auto", "rolling_free"),
         ("soniox", "local_qwen", "soniox", "local_cpu_auto"),
         ("local_qwen", "local_qwen", "local_cpu_auto", "local_cpu_auto"),
@@ -129,6 +131,8 @@ def test_target_schema_29_local_qwen_migration_is_backed_up_and_idempotent(
 @pytest.mark.parametrize(
     ("self_provider", "peer_provider"),
     [
+        ("local_granite", "local_fun_asr_mlt_nano"),
+        ("local_fun_asr_mlt_nano", "local_granite"),
         ("local_orukeet", "local_parakeet_v3"),
         ("local_parakeet_v3", "local_orukeet"),
         ("local_qwen", "local_qwen"),

@@ -297,12 +297,12 @@ class ScopedRecognitionEngine:
     exclusive_provider_ids: frozenset[str] = frozenset(
         {
             "local_cpu_auto",
-            "local_granite",
+            "local_cohere_nano",
             "local_gigaam",
             "local_fun_asr_nano",
-            "local_fun_asr_mlt_nano",
             "local_parakeet_ja",
             "local_qwen_gpu",
+            "local_cohere_gpu",
         }
     )
     _session: STTScopedTurnSession | None = field(init=False, default=None, repr=False)
@@ -2954,12 +2954,12 @@ class ScopedRecognitionEngine:
             "custom_realtime",
             "rolling_free",
             "local_cpu_auto",
-            "local_granite",
+            "local_cohere_nano",
             "local_gigaam",
             "local_fun_asr_nano",
-            "local_fun_asr_mlt_nano",
             "local_parakeet_ja",
             "local_qwen_gpu",
+            "local_cohere_gpu",
         }
 
     @staticmethod

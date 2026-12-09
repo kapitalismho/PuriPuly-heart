@@ -11,6 +11,7 @@ import numpy as np
 from puripuly_heart.core.audio.format import AudioCaptureSpan, pcm16le_bytes_to_float32
 from puripuly_heart.core.audio.ownership import SegmentTerminalOutcome
 from puripuly_heart.core.local_asr.local_stt_assets import LOCAL_QWEN_GPU_MODEL_ID
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_PROVIDER_BY_MODEL
 from puripuly_heart.core.runtime.gpu_asr import (
     GpuASRChannel,
     GpuASRDecodeDropped,
@@ -294,7 +295,9 @@ class _LocalGpuSTTSession(STTBackendSession):
                 failure_diagnostics=(
                     recognition_failure_diagnostics(
                         exception,
-                        provider="local_qwen_gpu",
+                        provider=LOCAL_GPU_PROVIDER_BY_MODEL.get(
+                            self.backend.model_id, "local_gpu"
+                        ),
                         channel=self.backend.channel,
                         operation="decode",
                         reason=failure_reason or "local_decode_failed",

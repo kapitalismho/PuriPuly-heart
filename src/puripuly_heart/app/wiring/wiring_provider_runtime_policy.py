@@ -5,7 +5,7 @@ import json
 
 from puripuly_heart.config.alibaba_connection import resolve_alibaba_connection
 from puripuly_heart.config.prompts import resolve_system_prompt
-from puripuly_heart.config.provider_values import STTProviderName
+from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS
 from puripuly_heart.config.runtime_resolution import (
     OPENAI_MODEL_GPT_6_LUNA,
     PROVIDER_CHATGPT,
@@ -113,12 +113,11 @@ def provider_runtime_requires_gpu_restart(
     current_settings: AppSettingsVNext,
     next_settings: AppSettingsVNext,
 ) -> bool:
-    gpu = STTProviderName.LOCAL_QWEN_GPU.value
     return current_settings.intent.stt.gpu_device_id != next_settings.intent.stt.gpu_device_id and (
-        current_settings.intent.stt.provider == gpu
-        or current_settings.intent.peer_stt.provider == gpu
-        or next_settings.intent.stt.provider == gpu
-        or next_settings.intent.peer_stt.provider == gpu
+        current_settings.intent.stt.provider in LOCAL_GPU_PROVIDERS
+        or current_settings.intent.peer_stt.provider in LOCAL_GPU_PROVIDERS
+        or next_settings.intent.stt.provider in LOCAL_GPU_PROVIDERS
+        or next_settings.intent.peer_stt.provider in LOCAL_GPU_PROVIDERS
     )
 
 

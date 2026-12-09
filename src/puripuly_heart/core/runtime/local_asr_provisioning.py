@@ -33,6 +33,7 @@ from puripuly_heart.core.local_asr.local_gpu_assets import (
     load_local_gpu_asset_manifest,
 )
 from puripuly_heart.core.local_asr.local_stt_assets import (
+    LOCAL_GPU_MODEL_IDS,
     LOCAL_QWEN_GPU_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
     InstalledLocalSTTManifest,
@@ -76,7 +77,6 @@ ProvisioningDiagnosticSink = Callable[
 CPUModelInspector = Callable[..., LocalCPUInstallSnapshot]
 GPUModelInspector = Callable[..., LocalGPUInstallSnapshot]
 ManifestLoader = Callable[[str], LocalSTTAssetManifest]
-GPUManifestLoader = Callable[[], LocalSTTAssetManifest]
 ProvisioningInstaller = Callable[..., Awaitable[InstalledLocalSTTManifest]]
 ProvisioningResidueCleaner = Callable[..., tuple[Path, ...] | None]
 DownloadRuntimeFactory = Callable[[], LocalSTTDownloadRuntime]
@@ -120,7 +120,7 @@ class LocalASRProvisioningOwner:
         cpu_model_inspector: CPUModelInspector = inspect_local_cpu_model_installs,
         gpu_model_inspector: GPUModelInspector = inspect_local_gpu_install,
         manifest_loader: ManifestLoader = load_local_stt_asset_manifest,
-        gpu_manifest_loader: GPUManifestLoader = load_local_gpu_asset_manifest,
+        gpu_manifest_loader: ManifestLoader = load_local_gpu_asset_manifest,
         installer: ProvisioningInstaller = ensure_local_stt_installed,
         residue_cleaner: ProvisioningResidueCleaner = cleanup_local_stt_install_residue,
         huggingface_downloader: HuggingFaceDownloadPort | None = None,
@@ -149,11 +149,10 @@ class LocalASRProvisioningOwner:
             )
             for model_id in REQUIRED_CPU_LOCAL_STT_MODEL_IDS
         }
-        self._models[LOCAL_QWEN_GPU_MODEL_ID] = LocalASRModelProvisioningState(
-            model_id=LOCAL_QWEN_GPU_MODEL_ID,
-            backend="gpu",
-            integrity="not_requested",
-        )
+        for model_id in LOCAL_GPU_MODEL_IDS:
+            self._models[model_id] = LocalASRModelProvisioningState(
+                model_id=model_id, backend="gpu", integrity="not_requested"
+            )
         self._activities: dict[LocalASRProvisioningBackend, LocalASRProvisioningActivity] = {}
         self._diagnostics: deque[LocalASRProvisioningDiagnostic] = deque(
             maxlen=diagnostics_capacity
@@ -233,32 +232,29 @@ class LocalASRProvisioningOwner:
     async def inspect_gpu(
         self,
         *,
+        model_ids: tuple[str, ...] = LOCAL_GPU_MODEL_IDS,
         explicit_intent: bool,
         verify_checksums: bool = False,
     ) -> LocalASRProvisioningSnapshot:
         self._require_open("inspect GPU assets")
         await self._ensure_startup_cleanup(wait_for_lease=False)
-        if not explicit_intent:
-            self._models[LOCAL_QWEN_GPU_MODEL_ID] = LocalASRModelProvisioningState(
-                model_id=LOCAL_QWEN_GPU_MODEL_ID,
-                backend="gpu",
-                integrity="not_requested",
+        self._validate_model_ids("gpu", model_ids)
+        for model_id in model_ids:
+            if not explicit_intent:
+                self._models[model_id] = LocalASRModelProvisioningState(
+                    model_id=model_id, backend="gpu", integrity="not_requested"
+                )
+                continue
+            gpu_snapshot = await asyncio.to_thread(
+                self._inspect_gpu_model, model_id, verify_checksums
             )
-            await self._publish_state()
-            return self.snapshot
-        gpu_snapshot = await asyncio.to_thread(
-            self._inspect_gpu_model,
-            verify_checksums,
-        )
-        state = gpu_snapshot.state or LocalSTTInstallState(status="missing")
-        current = self._models[LOCAL_QWEN_GPU_MODEL_ID]
-        operation = current.operation if current.operation == "downloading" else "idle"
-        self._models[LOCAL_QWEN_GPU_MODEL_ID] = self._state_from_install(
-            model_id=LOCAL_QWEN_GPU_MODEL_ID,
-            backend="gpu",
-            state=state,
-            operation=operation,
-        )
+            current = self._models[model_id]
+            self._models[model_id] = self._state_from_install(
+                model_id=model_id,
+                backend="gpu",
+                state=gpu_snapshot.state or LocalSTTInstallState(status="missing"),
+                operation=current.operation if current.operation == "downloading" else "idle",
+            )
         await self._publish_state()
         return self.snapshot
 
@@ -336,7 +332,7 @@ class LocalASRProvisioningOwner:
             lambda: delete_local_stt_install(model_root=root, manifest=manifest)
         )
         if backend == "gpu":
-            return await self.inspect_gpu(explicit_intent=True)
+            return await self.inspect_gpu(explicit_intent=True, model_ids=(model_id,))
         return await self.inspect_cpu((model_id,))
 
     async def cancel_install(
@@ -771,7 +767,7 @@ class LocalASRProvisioningOwner:
             try:
                 manifests = tuple(
                     self._manifest_loader(model_id) for model_id in REQUIRED_CPU_LOCAL_STT_MODEL_IDS
-                ) + (self._gpu_manifest_loader(),)
+                ) + tuple(self._gpu_manifest_loader(model_id) for model_id in LOCAL_GPU_MODEL_IDS)
                 removed = await asyncio.to_thread(
                     self._residue_cleaner,
                     model_root=self._model_root,
@@ -852,7 +848,7 @@ class LocalASRProvisioningOwner:
                 state=state,
             )
             return state.status == "ready" and state.installed_manifest is not None
-        gpu_snapshot = await asyncio.to_thread(self._inspect_gpu_model, True)
+        gpu_snapshot = await asyncio.to_thread(self._inspect_gpu_model, model_id, True)
         state = gpu_snapshot.state or LocalSTTInstallState(status="missing")
         self._models[model_id] = self._state_from_install(
             model_id=model_id,
@@ -878,7 +874,7 @@ class LocalASRProvisioningOwner:
                 state=installs.state_for(model_id),
             )
             return
-        gpu_snapshot = await asyncio.to_thread(self._inspect_gpu_model, False)
+        gpu_snapshot = await asyncio.to_thread(self._inspect_gpu_model, model_id, False)
         state = gpu_snapshot.state or LocalSTTInstallState(status="missing")
         self._models[model_id] = self._state_from_install(
             model_id=model_id,
@@ -923,10 +919,10 @@ class LocalASRProvisioningOwner:
                 )
         return LocalCPUInstallSnapshot(models=tuple(installs))
 
-    def _inspect_gpu_model(self, verify_checksums: bool) -> LocalGPUInstallSnapshot:
+    def _inspect_gpu_model(self, model_id: str, verify_checksums: bool) -> LocalGPUInstallSnapshot:
         try:
-            manifest = self._gpu_manifest_loader()
-            if manifest.model_id != LOCAL_QWEN_GPU_MODEL_ID:
+            manifest = self._gpu_manifest_loader(model_id)
+            if manifest.model_id != model_id:
                 raise LocalSTTManifestInvalidError(
                     "local GPU manifest model_id does not match catalog identity"
                 )
@@ -940,13 +936,14 @@ class LocalASRProvisioningOwner:
             return LocalGPUInstallSnapshot(
                 explicit_opt_in=True,
                 status="invalid",
+                model_id=model_id,
                 state=LocalSTTInstallState(
                     status="invalid",
                     failure_diagnostics=model_asset_failure_diagnostics(
                         exc,
                         operation="inspection",
                         code="model_assets.inspect_failed",
-                        fields={"model_id": LOCAL_QWEN_GPU_MODEL_ID},
+                        fields={"model_id": model_id},
                     ),
                 ),
             )
@@ -957,7 +954,9 @@ class LocalASRProvisioningOwner:
         model_id: str,
     ) -> LocalSTTAssetManifest:
         manifest = (
-            self._gpu_manifest_loader() if backend == "gpu" else self._manifest_loader(model_id)
+            self._gpu_manifest_loader(model_id)
+            if backend == "gpu"
+            else self._manifest_loader(model_id)
         )
         if manifest.model_id != model_id:
             raise LocalSTTRuntimeInstallError(
@@ -971,8 +970,6 @@ class LocalASRProvisioningOwner:
         self._validate_model_ids(request.backend, request.model_ids)
         if request.backend == "gpu" and not request.explicit_gpu_intent:
             raise ValueError("GPU installation requires explicit application intent")
-        if request.backend == "gpu" and request.model_ids != (LOCAL_QWEN_GPU_MODEL_ID,):
-            raise ValueError("GPU installation requires the selected GPU model identity")
 
     @staticmethod
     def _validate_model_ids(
@@ -986,7 +983,7 @@ class LocalASRProvisioningOwner:
         allowed = (
             frozenset(REQUIRED_CPU_LOCAL_STT_MODEL_IDS)
             if backend == "cpu"
-            else frozenset({LOCAL_QWEN_GPU_MODEL_ID})
+            else frozenset(LOCAL_GPU_MODEL_IDS)
         )
         if not set(model_ids) <= allowed:
             raise ValueError(f"unknown {backend} Local ASR model identity")
@@ -1085,7 +1082,6 @@ class LocalASRProvisioningOwner:
 __all__ = [
     "CPUModelInspector",
     "DownloadRuntimeFactory",
-    "GPUManifestLoader",
     "GPUModelInspector",
     "LocalASRProvisioningOwner",
     "ManifestLoader",

@@ -210,14 +210,12 @@ def create_local_asr_diagnostics_owner(
     diagnostic_log_sink: LocalASRDiagnosticLogSink,
     gpu_effect_sink: LocalASRDiagnosticsGpuEffectSink,
     gpu_discovery_origin_provider: LocalASRGpuDiscoveryOriginProvider,
-    gpu_provider_id: str,
 ) -> LocalASRDiagnosticsOwner:
     return LocalASRDiagnosticsOwner(
         basic_log_sink=basic_log_sink,
         diagnostic_log_sink=diagnostic_log_sink,
         gpu_effect_sink=gpu_effect_sink,
         gpu_discovery_origin_provider=gpu_discovery_origin_provider,
-        gpu_provider_id=gpu_provider_id,
     )
 
 

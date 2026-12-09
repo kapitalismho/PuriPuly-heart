@@ -20,10 +20,9 @@ from puripuly_heart.core.asr_worker import (
 )
 from puripuly_heart.core.lifecycle import LifecycleDiagnosticsUnavailableError
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
 )
 from puripuly_heart.core.runtime.local_asr_transition import LocalASRSessionOptions
 from puripuly_heart.core.stt.backend import STTSessionProjection
@@ -102,8 +101,8 @@ class WorkerFactory:
 def backend(tmp_path, channel, factory, monkeypatch):
     instance = LocalCppSTTBackend(
         model_dir=tmp_path,
-        model_id=GRANITE_MODEL_ID,
-        provider_id="local_granite",
+        model_id=COHERE_NANO_MODEL_ID,
+        provider_id="local_cohere_nano",
         stream_label=channel,
         process_factory=factory,
     )
@@ -155,7 +154,7 @@ async def test_cpu_worker_receives_ordered_mono_16khz_pcm16_signal(
         )
 
 
-@pytest.mark.parametrize("model_id", [GRANITE_MODEL_ID, GIGAAM_MODEL_ID])
+@pytest.mark.parametrize("model_id", [COHERE_NANO_MODEL_ID, GIGAAM_MODEL_ID])
 async def test_cpu_channels_load_lazily_and_remain_independent_during_stop(
     tmp_path: Path, monkeypatch, model_id: str
 ):
@@ -561,11 +560,11 @@ async def test_native_cpu_unexpected_event_failure_remains_a_background_close_er
 @pytest.mark.parametrize(
     ("model_id", "source_language", "initial_hint", "updated_hint"),
     [
-        (GRANITE_MODEL_ID, "en-US", None, None),
+        (COHERE_NANO_MODEL_ID, "en-US", "en", "en"),
         (GIGAAM_MODEL_ID, "ru-RU", None, None),
         (GIGAAM_MODEL_ID, "en-GB", None, None),
         (FUN_ASR_NANO_MODEL_ID, "zh-CN", "zh", "en"),
-        (FUN_ASR_MLT_NANO_MODEL_ID, "ko-KR", "ko", "en"),
+        (COHERE_NANO_MODEL_ID, "ko-KR", "ko", "en"),
     ],
 )
 async def test_cpu_worker_language_conditioning_survives_reconfiguration(
@@ -599,27 +598,23 @@ async def test_cpu_worker_language_conditioning_survives_reconfiguration(
 @pytest.mark.parametrize(
     ("model_id", "native_text", "expected_text"),
     [
-        (GRANITE_MODEL_ID, "<|nospeech|>", ""),
-        (GRANITE_MODEL_ID, " \t<|nospeech|>.\n", ""),
-        (GRANITE_MODEL_ID, "\u3000<|nospeech|>。！？… ", ""),
-        (GRANITE_MODEL_ID, "<|nospeech|> <|nospeech|>!", ""),
-        (GRANITE_MODEL_ID, " <|nospeech|> Hello there. ", "<|nospeech|> Hello there."),
-        (GRANITE_MODEL_ID, "Keep this <|nospeech|>.", "Keep this <|nospeech|>."),
-        (GRANITE_MODEL_ID, "слово <|nospeech|>", "слово <|nospeech|>"),
-        (GRANITE_MODEL_ID, "...", "..."),
+        (COHERE_NANO_MODEL_ID, " <|nospeech|> Hello there. ", "<|nospeech|> Hello there."),
+        (COHERE_NANO_MODEL_ID, "Keep this <|nospeech|>.", "Keep this <|nospeech|>."),
+        (COHERE_NANO_MODEL_ID, "слово <|nospeech|>", "слово <|nospeech|>"),
+        (COHERE_NANO_MODEL_ID, "...", "..."),
         (GIGAAM_MODEL_ID, "<|nospeech|>.", "<|nospeech|>."),
         (GIGAAM_MODEL_ID, "Привет, мир!", "Привет, мир!"),
         (GIGAAM_MODEL_ID, "Hello, world!", "Hello, world!"),
     ],
 )
-async def test_cpu_scoped_results_suppress_only_granite_marker_only_output(
+async def test_cpu_scoped_results_preserve_native_output(
     tmp_path, monkeypatch, model_id, native_text, expected_text
 ):
     factory = WorkerFactory()
     provider = create_local_cpu_backend(
         model_id,
         model_root=tmp_path,
-        source_language="en" if model_id == GRANITE_MODEL_ID else "ru",
+        source_language="en" if model_id == COHERE_NANO_MODEL_ID else "ru",
         sample_rate_hz=16000,
         stream_label="peer",
         process_factory=factory,

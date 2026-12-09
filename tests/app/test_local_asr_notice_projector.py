@@ -34,7 +34,7 @@ def _ready_provisioning() -> LocalASRProvisioningSnapshot:
 def _settings() -> LocalASRApplicationSettings:
     return LocalASRApplicationSettings(
         locale="en",
-        self_provider="local_fun_asr_mlt_nano",
+        self_provider="local_cohere_nano",
         peer_provider="deepgram",
         self_source_language="ko",
         peer_source_language="en",

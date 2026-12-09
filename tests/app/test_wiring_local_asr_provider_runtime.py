@@ -31,6 +31,11 @@ from puripuly_heart.core.audio.ownership import AudioSegmentSettingsSnapshot, Pe
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.diagnostics import DIAGNOSTIC_RECORD_ATTRIBUTE
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
+from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_GPU_MODEL_ID,
+    LOCAL_QWEN_GPU_MODEL_ID,
+)
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.peer_capture import (
     PeerCaptureLanguageFacts,
     PeerCaptureSessionConfig,
@@ -500,7 +505,7 @@ def test_listen_retention_profile_covers_six_seconds_and_largest_prefix(
         ("self", 7 * 16000),
     ],
 )
-@pytest.mark.parametrize("provider_id", ["local_qwen_gpu", "local_granite", "local_gigaam"])
+@pytest.mark.parametrize("provider_id", ["local_qwen_gpu", "local_cohere_nano", "local_gigaam"])
 async def test_production_retention_profiles_accept_listen_boundary_and_long_self_like(
     channel: str,
     content_samples: int,
@@ -633,13 +638,16 @@ def test_custom_realtime_profile_releases_after_completed_write() -> None:
     assert profile.retained_bytes_per_sample == 2
 
 
-def _gpu_build_request(channel: str, *, warmup: bool) -> ProviderRuntimeBuildRequest:
+def _gpu_build_request(
+    channel: str, *, warmup: bool, provider: str = "local_qwen_gpu"
+) -> ProviderRuntimeBuildRequest:
     return ProviderRuntimeBuildRequest(
-        config=_resolved_config(channel, "local_qwen_gpu"),
+        config=_resolved_config(channel, provider),
         gpu_device_id=DEVICE.device_id,
         warmup=warmup,
-        provider_signature=("local_qwen_gpu",),
-        runtime_signature=("local_qwen_gpu",),
+        model_id=LOCAL_GPU_MODEL_BY_PROVIDER[provider],
+        provider_signature=(provider,),
+        runtime_signature=(provider,),
         recognition_projection="scoped",
     )
 
@@ -647,8 +655,9 @@ def _gpu_build_request(channel: str, *, warmup: bool) -> ProviderRuntimeBuildReq
 def _production_gpu_owner(
     tmp_path: Path,
     client: FakeASRWorkerClient,
+    *next_clients: FakeASRWorkerClient,
 ) -> tuple[LocalASRProviderRuntimeOwner, FakeASRWorkerFactory, asyncio.Queue, asyncio.Queue]:
-    worker_factory = FakeASRWorkerFactory([FakeASRWorkerClient(), client])
+    worker_factory = FakeASRWorkerFactory([FakeASRWorkerClient(), client, *next_clients])
     self_events = asyncio.Queue()
     peer_events = asyncio.Queue()
     owner = LocalASRProviderRuntimeOwner(
@@ -683,6 +692,38 @@ async def _recognize_gpu_speech(
     await owner.handle_owned_vad_event(channel, start)
     await owner.handle_owned_vad_event(channel, end)
     return await asyncio.wait_for(events.get(), timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_conflicting_peer_model_cannot_preempt_self_or_hijack_queued_recognition(tmp_path):
+    first, second = FakeASRWorkerClient(), FakeASRWorkerClient()
+    owner, workers, self_events, peer_events = _production_gpu_owner(tmp_path, first, second)
+    try:
+        await owner.start()
+        active = await owner.replace_provider(_gpu_build_request("self", warmup=True), start=True)
+        assert active.status == "applied"
+        peer = _gpu_build_request("peer", warmup=True, provider="local_cohere_gpu")
+        denied = await owner.replace_provider(peer, start=True)
+        assert denied.status == "failed"
+        assert denied.failure_code == "model_change_requires_quiesce"
+        assert owner.snapshot.gpu.phase == "ready"
+        assert owner.snapshot.gpu.failure_code is None
+        assert owner.snapshot.gpu.active_channels == {"self"}
+        assert owner.snapshot.gpu.configured_model_id == LOCAL_QWEN_GPU_MODEL_ID
+        assert (await _recognize_gpu_speech(owner, "self", self_events)).text == "self-1"
+        assert workers.modes == ["discovery", "persistent"]
+        await owner.release_channel("self", mode="abort")
+        activated = await owner.replace_provider(peer, start=True)
+        assert activated.status == "applied"
+        assert owner.snapshot.gpu.configured_model_id == COHERE_GPU_MODEL_ID
+        assert owner.snapshot.gpu.active_channels == {"peer"}
+        result = await _recognize_gpu_speech(
+            owner, "peer", peer_events, settings=_retention_settings("local_cohere_gpu")
+        )
+        assert (result.outcome, result.text) == ("final", "peer-1")
+        assert second.transcribe_calls[0][-1] == "en"
+    finally:
+        await owner.close()
 
 
 @pytest.mark.asyncio
@@ -966,7 +1007,7 @@ async def test_production_cancelled_same_channel_candidate_preserves_live_prepar
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["ready", "cancel", "failure"])
-@pytest.mark.parametrize("provider_id", ["local_granite", "local_gigaam"])
+@pytest.mark.parametrize("provider_id", ["local_cohere_nano", "local_gigaam"])
 async def test_cpu_backend_preparation_drains_without_constructing_cancelled_provider(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str, provider_id: str
 ) -> None:
@@ -1004,7 +1045,8 @@ async def test_cpu_backend_preparation_drains_without_constructing_cancelled_pro
         gpu_model_path=None,
     )
     request = replace(
-        _gpu_build_request("self", warmup=False), config=_resolved_config("self", provider_id)
+        _gpu_build_request("self", warmup=False),
+        config=replace(_resolved_config("self", provider_id), source_language="en"),
     )
     task = asyncio.create_task(factory.create(request, gpu_runtime=object()))
     try:
@@ -1040,8 +1082,12 @@ async def test_cpu_backend_preparation_drains_without_constructing_cancelled_pro
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_id", "model_id"),
+    [("local_qwen_gpu", LOCAL_QWEN_GPU_MODEL_ID), ("local_cohere_gpu", COHERE_GPU_MODEL_ID)],
+)
 async def test_gpu_backend_resolves_default_path_without_blocking_or_starting_capture(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, provider_id: str, model_id: str
 ) -> None:
     loop = asyncio.get_running_loop()
     entered = asyncio.Event()
@@ -1061,7 +1107,8 @@ async def test_gpu_backend_resolves_default_path_without_blocking_or_starting_ca
 
     runtime = Runtime()
 
-    def resolve() -> Path:
+    def resolve(**kwargs) -> Path:
+        assert kwargs == {"model_id": model_id}
         loop.call_soon_threadsafe(entered.set)
         assert release.wait(3)
         return model_path
@@ -1071,7 +1118,9 @@ async def test_gpu_backend_resolves_default_path_without_blocking_or_starting_ca
         secrets=object(), clock=FakeClock(), reset_deadline_s=300, gpu_model_path=None
     )
     task = asyncio.create_task(
-        factory.create(_gpu_build_request("self", warmup=False), gpu_runtime=runtime)
+        factory.create(
+            _gpu_build_request("self", warmup=False, provider=provider_id), gpu_runtime=runtime
+        )
     )
     try:
         await asyncio.wait_for(entered.wait(), 1)
@@ -1079,7 +1128,9 @@ async def test_gpu_backend_resolves_default_path_without_blocking_or_starting_ca
         release.set()
         provider = await asyncio.wait_for(task, 1)
         assert runtime.activation_calls == 0
-        assert provider.accepted_settings_scope[0] == "local_qwen_gpu"
+        assert provider.accepted_settings_scope[0] == provider_id
+        assert provider.backend_prepare.__self__.model_id == model_id
+        assert provider.backend_prepare.__self__.language_hint == "ko"
         assert provider.backend_prepare.__self__.model_path == model_path
         await provider.close_backend()
         assert runtime.activation_calls == 0

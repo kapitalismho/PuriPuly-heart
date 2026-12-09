@@ -22,7 +22,6 @@ from puripuly_heart.app.services.local_asr.local_asr_selection import (
     required_local_asr_model_ids,
 )
 from puripuly_heart.app.services.peer_application import PeerApplicationOwner
-from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimePort,
     ProviderRuntimeChannelSnapshot,
@@ -82,7 +81,6 @@ class LocalASRApplicationRuntime:
     ) -> bool:
         return await self.readiness.ensure_peer_ready(
             activation_generation=activation_generation,
-            gpu_provider_id=STTProviderName.LOCAL_QWEN_GPU.value,
         )
 
     async def close(self) -> None:

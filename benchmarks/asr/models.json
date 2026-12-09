@@ -3,8 +3,28 @@
   "batch_size": 1,
   "models": {
     "granite": {
-      "adapter": "app",
-      "model_id": "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu"
+      "adapter": "gguf",
+      "suppress_nospeech_marker": true,
+      "model_id": "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
+      "languages": [
+        "en",
+        "fr",
+        "de",
+        "es",
+        "pt",
+        "it",
+        "ja"
+      ],
+      "repository": "17slever17/granite-speech-5.0-470m-turboctc-multilingual-GGUF",
+      "revision": "62f64d9d5ad35989b06caf199cafe7155944a22b",
+      "files": [
+        {
+          "root": "model",
+          "path": "granite-speech-5.0-470m-turboctc-multilingual-Q8_0.gguf",
+          "bytes": 505663136,
+          "sha256": "f3efdc05b85b3a764bb5bb7022e69f61cafcecc11605c881c6396a6ed07ec91b"
+        }
+      ]
     },
     "gigaam": {
       "adapter": "app",
@@ -19,8 +39,54 @@
       "model_id": "fun-asr-nano-2512-q8-0-transcribe-cpu"
     },
     "fun-asr-mlt": {
-      "adapter": "app",
-      "model_id": "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu"
+      "adapter": "gguf",
+      "model_id": "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu",
+      "languages": [
+        "ar",
+        "bg",
+        "cs",
+        "da",
+        "el",
+        "en",
+        "et",
+        "fi",
+        "ga",
+        "hi",
+        "hr",
+        "hu",
+        "id",
+        "ja",
+        "ko",
+        "lt",
+        "lv",
+        "ms",
+        "mt",
+        "nl",
+        "pl",
+        "pt",
+        "ro",
+        "sk",
+        "sl",
+        "sv",
+        "th",
+        "tl",
+        "vi",
+        "yue",
+        "zh"
+      ],
+      "repository": "handy-computer/fun-asr-mlt-nano-2512-gguf",
+      "upstream": "handy-computer/fun-asr-mlt-nano-2512-gguf",
+      "engine": "transcribe.cpp-cpu",
+      "revision": "08f28dadd984030331802b2f9fbd9ecac97bf834",
+      "files": [
+        {
+          "root": "model",
+          "path": "Fun-ASR-MLT-Nano-2512-Q8_0.gguf",
+          "bytes": 891271392,
+          "sha256": "419d350b220d5a1d398740ec1511c8ea751517f2157043a73a399b76b60f21e4"
+        }
+      ],
+      "language_hint": "explicit"
     },
     "qwen-q6-k": {
       "adapter": "gpu",

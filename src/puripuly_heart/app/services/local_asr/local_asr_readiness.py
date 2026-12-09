@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal
 
+from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS
 from puripuly_heart.core.asr_worker import ASRWorkerRequestError
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     ProviderRuntimeChannelSnapshot,
@@ -238,12 +239,16 @@ class LocalASRReadinessOwner:
         self,
         *,
         activation_generation: int | None = None,
-        gpu_provider_id: str,
     ) -> bool:
         if not self._peer_activation_is_current(activation_generation):
             return False
         state = self.state_provider()
-        if state.peer_provider == gpu_provider_id:
+        if state.peer_provider in LOCAL_GPU_PROVIDERS:
+            if not resolve_local_asr_selection(
+                state.peer_provider, state.peer_source_language
+            ).supported:
+                self._emit(LocalASRReadinessEffectType.DISABLE_PEER_UNSUPPORTED)
+                return False
             ready = await self.validate_gpu_activation()
             if not ready and self.gpu_state_provider() in {
                 "not_installed",

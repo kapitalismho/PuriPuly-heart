@@ -74,6 +74,7 @@ class PhaseRuntime:
     async def inspect_gpu_readiness(
         self,
         *,
+        model_id="",
         explicit_intent: bool,
         device_id: str,
     ) -> LocalASRProviderRuntimeSnapshot:
@@ -139,7 +140,7 @@ def _owner(
         ),
         state_provider=lambda: GpuRuntimeInteractionState(
             settings_available=True,
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="ko",
             device_id="auto",
         ),

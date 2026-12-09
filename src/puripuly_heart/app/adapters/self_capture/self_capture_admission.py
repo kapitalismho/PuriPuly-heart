@@ -40,6 +40,17 @@ class SelfCaptureAdmissionAdapter:
                 reason="runtime_unavailable",
             )
 
+        if (config.local_cpu or config.local_gpu) and not state.local_supported:
+            self.effect_sink(
+                SelfCaptureAdmissionEffect(
+                    SelfCaptureAdmissionEffectType.REJECT_UNSUPPORTED_LANGUAGE,
+                )
+            )
+            return SelfCaptureAdmission(
+                SelfCaptureAdmissionStatus.REJECTED,
+                reason="language_unsupported",
+            )
+
         if config.local_gpu:
             if await self.validate_gpu_activation():
                 return SelfCaptureAdmission(SelfCaptureAdmissionStatus.ADMITTED)
@@ -63,17 +74,6 @@ class SelfCaptureAdmissionAdapter:
 
         if not config.local_cpu:
             return self._runtime_admission(state.runtime_available)
-
-        if not state.local_cpu_supported:
-            self.effect_sink(
-                SelfCaptureAdmissionEffect(
-                    SelfCaptureAdmissionEffectType.REJECT_UNSUPPORTED_LANGUAGE,
-                )
-            )
-            return SelfCaptureAdmission(
-                SelfCaptureAdmissionStatus.REJECTED,
-                reason="language_unsupported",
-            )
 
         if state.local_runtime_status == "downloading":
             self.effect_sink(

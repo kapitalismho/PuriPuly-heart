@@ -234,6 +234,7 @@ from puripuly_heart.composition.application_state import ApplicationUiStateAdapt
 from puripuly_heart.config.alibaba_connection import resolve_alibaba_connection
 from puripuly_heart.config.paths import default_http_extensions_dir, user_config_dir
 from puripuly_heart.config.provider_values import (
+    LOCAL_GPU_PROVIDERS,
     LLMProviderName,
     OpenRouterCredentialSource,
     QwenRegion,
@@ -264,6 +265,7 @@ from puripuly_heart.core.local_asr.local_asr_provisioning import (
     LocalASRProvisioningPort,
     LocalASRProvisioningSnapshot,
 )
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.local_translation.assets import GEMMA_26B_MODEL_ID
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.observability import DiagnosticEvent
@@ -858,12 +860,16 @@ def compose_application_runtime(
         value = current_settings()
         return GpuRuntimeInteractionState(
             settings_available=value is not None,
-            selected_provider_requires_model=bool(
-                value is not None
-                and (
-                    value.intent.stt.provider == STTProviderName.LOCAL_QWEN_GPU.value
-                    or value.intent.peer_stt.provider == STTProviderName.LOCAL_QWEN_GPU.value
+            selected_model_ids=(
+                tuple(
+                    dict.fromkeys(
+                        LOCAL_GPU_MODEL_BY_PROVIDER[provider]
+                        for provider in (value.intent.stt.provider, value.intent.peer_stt.provider)
+                        if provider in LOCAL_GPU_PROVIDERS
+                    )
                 )
+                if value is not None
+                else ()
             ),
             locale=value.intent.ui.locale if value is not None else None,
             device_id=value.intent.stt.gpu_device_id if value is not None else "auto",
@@ -932,7 +938,6 @@ def compose_application_runtime(
                 diagnostic_log_sink=log_diagnostic,
                 gpu_effect_sink=require_gpu().apply_diagnostics_effect,
                 gpu_discovery_origin_provider=lambda: require_gpu().snapshot.discovery_origin,
-                gpu_provider_id=STTProviderName.LOCAL_QWEN_GPU.value,
             )
         return local_asr_diagnostics
 
@@ -972,8 +977,14 @@ def compose_application_runtime(
             )
         return provisioning
 
-    async def validate_gpu_activation() -> bool:
-        return await require_gpu().validate_activation()
+    async def validate_gpu_activation(channel: str) -> bool:
+        settings = current_settings()
+        if settings is None:
+            return False
+        provider = (settings.intent.stt if channel == "self" else settings.intent.peer_stt).provider
+        return await require_gpu().validate_activation(
+            model_id=LOCAL_GPU_MODEL_BY_PROVIDER[provider]
+        )
 
     async def resume_self_after_cpu_repair() -> bool:
         snapshot = await require_self_application().run_switch(desired=True)
@@ -1018,8 +1029,8 @@ def compose_application_runtime(
                     peer_source_language=(
                         languages.peer_source_language or languages.source_language
                     ),
-                    self_gpu_provider=self_provider == STTProviderName.LOCAL_QWEN_GPU.value,
-                    peer_gpu_provider=peer_provider == STTProviderName.LOCAL_QWEN_GPU.value,
+                    self_gpu_provider=self_provider in LOCAL_GPU_PROVIDERS,
+                    peer_gpu_provider=peer_provider in LOCAL_GPU_PROVIDERS,
                     peer_requested=peer_local_stt_requested(),
                     peer_activation_requested=peer_activation_requested(),
                 )
@@ -1034,7 +1045,7 @@ def compose_application_runtime(
                 retain_gpu_pending=lambda channel: require_gpu().retain_pending(
                     cast(GpuASRChannel, channel)
                 ),
-                validate_gpu_activation=validate_gpu_activation,
+                validate_gpu_activation=lambda: validate_gpu_activation("peer"),
                 dashboard_enabled_sink=presentation.set_dashboard_stt_enabled,
                 dashboard_needs_key_sink=presentation.set_dashboard_stt_needs_key,
                 message_sink=show_short_message,
@@ -1378,10 +1389,7 @@ def compose_application_runtime(
         base: AppSettingsVNext,
         next_value: AppSettingsVNext,
     ) -> bool:
-        local_providers = {
-            *LOCAL_CPU_PROVIDERS,
-            STTProviderName.LOCAL_QWEN_GPU.value,
-        }
+        local_providers = LOCAL_CPU_PROVIDERS | LOCAL_GPU_PROVIDERS
         self_owner = pipeline.self_capture
         self_changed = (
             self_owner is not None
@@ -1696,12 +1704,8 @@ def compose_application_runtime(
         return GpuProviderRecoveryApplicationRequest(
             device_id=gpu_device_id,
             reason=reason,
-            self_gpu_selected=(
-                canonical.intent.stt.provider == STTProviderName.LOCAL_QWEN_GPU.value
-            ),
-            peer_gpu_selected=(
-                canonical.intent.peer_stt.provider == STTProviderName.LOCAL_QWEN_GPU.value
-            ),
+            self_gpu_selected=(canonical.intent.stt.provider in LOCAL_GPU_PROVIDERS),
+            peer_gpu_selected=(canonical.intent.peer_stt.provider in LOCAL_GPU_PROVIDERS),
             self_desired=bool(
                 pipeline.self_capture is not None and pipeline.self_capture.snapshot.desired_active
             ),
@@ -1782,7 +1786,7 @@ def compose_application_runtime(
         canonical_provider=lambda: None if current_settings() is None else current_canonical(),
         self_admission=create_self_capture_admission_adapter(
             state_provider=(require_local_asr().adapters.state.self_admission),
-            validate_gpu_activation=validate_gpu_activation,
+            validate_gpu_activation=lambda: validate_gpu_activation("self"),
             effect_sink=(require_local_asr().adapters.effects.apply_self_admission),
         ),
         ensure_peer_local_ready=lambda generation: require_local_asr().ensure_peer_ready(
@@ -2289,8 +2293,6 @@ def compose_application_runtime(
     )
 
     def model_assets_active_ids() -> frozenset[str]:
-        from puripuly_heart.core.local_asr.local_stt_assets import LOCAL_QWEN_GPU_MODEL_ID
-
         active: set[str] = set()
         runtime = pipeline.local_asr_runtime
         snapshot = getattr(runtime, "snapshot", None) if runtime is not None else None
@@ -2300,8 +2302,8 @@ def compose_application_runtime(
                 for channel in snapshot.channels
                 if channel.model_id and channel.has_resources
             )
-            if snapshot.gpu.model_resident:
-                active.add(LOCAL_QWEN_GPU_MODEL_ID)
+            if snapshot.gpu.configured_model_id is not None:
+                active.add(snapshot.gpu.configured_model_id)
         if managed_gemma.active_model_id is not None:
             active.add(managed_gemma.active_model_id)
         return frozenset(active)

@@ -20,7 +20,7 @@ from puripuly_heart.core.local_asr.local_asr_provisioning import (
     LocalASRProvisioningSnapshot,
 )
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
 )
 
@@ -109,7 +109,7 @@ async def test_cpu_readiness_preserves_selection_and_only_repairs_asset_failures
         effect_sink=readiness_effects.append,
         self_provider_available=lambda: True,
         self_channel_provider=lambda: SimpleNamespace(
-            phase="available", model_id=FUN_ASR_MLT_NANO_MODEL_ID
+            phase="available", model_id=COHERE_NANO_MODEL_ID
         ),
         rebuild_self_provider=idle,
         probe_self_provider=probe,
@@ -129,12 +129,12 @@ async def test_cpu_readiness_preserves_selection_and_only_repairs_asset_failures
     assert state.self_source_language == ("ca" if outcome == "unsupported" else "ko-KR")
     if outcome in {"model_missing", "model_invalid"}:
         assert len(provisioning.installs) == 1
-        assert provisioning.installs[0].model_ids == (FUN_ASR_MLT_NANO_MODEL_ID,)
+        assert provisioning.installs[0].model_ids == (COHERE_NANO_MODEL_ID,)
         assert repair.snapshot.self_pending
     else:
         assert provisioning.installs == []
     assert provisioning.invalidated == (
-        [FUN_ASR_MLT_NANO_MODEL_ID] if outcome == "model_invalid" else []
+        [COHERE_NANO_MODEL_ID] if outcome == "model_invalid" else []
     )
     if outcome == "unsupported":
         assert probes == []
@@ -145,5 +145,5 @@ async def test_cpu_readiness_preserves_selection_and_only_repairs_asset_failures
         assert probes == [True]
     if outcome == "ready":
         assert logs[0]["outcome"] == "ready"
-        assert logs[0]["model_id"] == FUN_ASR_MLT_NANO_MODEL_ID
+        assert logs[0]["model_id"] == COHERE_NANO_MODEL_ID
         assert readiness_effects[-1].type is LocalASRReadinessEffectType.SYNC_NOTICE

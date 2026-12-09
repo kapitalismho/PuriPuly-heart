@@ -19,7 +19,10 @@ from puripuly_heart.core.audio.ownership import (
     AudioSegmentIdentity,
     AudioSegmentSettingsSnapshot,
 )
-from puripuly_heart.core.local_asr.local_stt_assets import LOCAL_QWEN_GPU_MODEL_ID
+from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_GPU_MODEL_ID,
+    LOCAL_QWEN_GPU_MODEL_ID,
+)
 from puripuly_heart.core.runtime.gpu_asr import (
     GpuASRDecodeDropped,
     GpuASRPendingTurn,
@@ -186,6 +189,8 @@ def _scoped_request(
         ("qwen3_asr", "experiment", "suppressed"),
         ("cohere_v2", LOCAL_QWEN_GPU_MODEL_ID, "final"),
         (None, LOCAL_QWEN_GPU_MODEL_ID, "suppressed"),
+        (None, COHERE_GPU_MODEL_ID, "final"),
+        ("cohere_v2", COHERE_GPU_MODEL_ID, "final"),
         (None, "experiment", "final"),
     ],
 )
