@@ -438,3 +438,78 @@ async fn viewport_semantic_preparation_short_and_wrapped_observations() {
         }
     }
 }
+
+#[tokio::test]
+async fn viewport_column_registers_canonical_and_required_rebased_ink_rows() {
+    let g = Geometry::new(1.);
+    let r = CaptionRenderer::new_for_scroll_view(None, g).unwrap();
+    let cap = g.ink_rows() as i32;
+    let block =
+        |id, slot, row: i32| text(id, "Visible source ink").with_slot(slot, row as f32 / SCALE);
+
+    let exceptional = r
+        .prepare_scroll_source(vec![block("far", 0, -cap), block("near", 1, 128)], g)
+        .unwrap();
+    assert!(exceptional.canonical_exception());
+    assert_eq!(exceptional.column_source_top(), None);
+    let fallback = r.compose_scroll_pose(&exceptional, 0.).unwrap();
+    ready(&r).await;
+    assert!(pixels(&r, &fallback).chunks_exact(4).any(|p| p[3] == 255));
+    r.commit_scroll_frame(&fallback);
+    drop(fallback);
+
+    for root in [128, -480, cap + 64] {
+        let source = r
+            .prepare_scroll_source(vec![block("normal", 0, root)], g)
+            .unwrap();
+        let (top, bottom) = source.column_ink();
+        let height = bottom - top;
+        assert!(!source.canonical_exception() && height > 0);
+        let expected_source_top = if root < 0 {
+            assert!(bottom < 0);
+            0
+        } else if root > cap {
+            assert!(top > cap);
+            cap - height
+        } else {
+            assert!(0 < top && bottom < cap);
+            top
+        };
+        assert_eq!(source.column_source_top(), Some(expected_source_top as u32));
+        let dst = 128;
+        let frame = r
+            .compose_scroll_pose(&source, f64::from(dst - top))
+            .unwrap();
+        ready(&r).await;
+        let actual = pixels(&r, &frame);
+        let column = {
+            let backend = r.backend.borrow();
+            let RenderBackend::Windows(w) = &*backend else {
+                unreachable!()
+            };
+            let (_, texture) = w
+                .viewport_images()
+                .into_iter()
+                .find(|(name, _)| *name == "column")
+                .unwrap();
+            super::tests::read_texture(w, &texture)
+        };
+        let stride = WIDTH as usize * 4;
+        let crop = |y: i32| y as usize * stride..(y + height) as usize * stride;
+        let ink = &column[crop(expected_source_top)];
+        assert!(ink.chunks_exact(4).any(|p| p[3] == 255));
+        let at = crop(dst);
+        assert!(
+            &actual[at.clone()] == ink,
+            "integer pose lost source pixels at root {root}"
+        );
+        assert!(actual[..at.start]
+            .iter()
+            .chain(&actual[at.end..])
+            .all(|&v| v == 0));
+        r.commit_scroll_frame(&frame);
+    }
+    let empty = r.prepare_scroll_source(vec![], g).unwrap();
+    assert!(empty.is_fully_transparent());
+    assert_eq!(empty.column_source_top(), None);
+}

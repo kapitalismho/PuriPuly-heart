@@ -688,6 +688,7 @@ struct FrameInfo {
     required_ink_rows: i32,
     canonical_exception: bool,
     ink: (i32, i32),
+    column_source_top: Option<u32>,
     turn_ink: [Option<(i32, i32)>; 2],
     debug_overlay: Option<CaptionDebugOverlay>,
 }
@@ -698,6 +699,9 @@ impl ScrollSource {
     }
     pub fn column_ink(&self) -> (i32, i32) {
         self.info.ink
+    }
+    pub fn column_source_top(&self) -> Option<u32> {
+        self.info.column_source_top
     }
     pub fn required_ink_rows(&self) -> i32 {
         self.info.required_ink_rows
@@ -968,6 +972,7 @@ impl TestCaptionRenderer {
                 layout: public_layout,
                 diagnostics,
                 ink: (0, 0),
+                column_source_top: None,
                 required_ink_rows: 0,
                 canonical_exception: false,
                 turn_ink: [None, None],
@@ -1967,6 +1972,7 @@ impl WindowsCaptionRenderer {
                     canonical_exception: false,
                     required_ink_rows: 0,
                     ink: (0, 0),
+                    column_source_top: None,
                     turn_ink: [None, None],
                     debug_overlay,
                 }),

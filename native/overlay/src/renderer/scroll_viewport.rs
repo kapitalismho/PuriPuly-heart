@@ -147,9 +147,13 @@ impl WindowsCaptionRenderer {
             .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
             .unwrap_or((0, 0));
         let required = ink.1 - ink.0;
-        let exception = required > g.ink_rows() as i32;
+        let capacity = g.ink_rows() as i32;
+        let exception = required > capacity;
         self.viewport.direct_back_ready = exception;
         let visible = resolved_layout_has_drawable_text(&layout);
+        let column_source_top = (visible && required > 0 && !exception)
+            .then(|| ink.0.clamp(0, capacity - required) as u32);
+        let origin = column_source_top.map_or(0, |row| ink.0 - row as i32);
         if visible {
             if !exception && self.viewport.column.is_none() {
                 self.viewport.column = Some(self.viewport_image(g.ink_rows(), true)?);
@@ -170,8 +174,7 @@ impl WindowsCaptionRenderer {
                 }));
             }
             let draw = layout.visible_blocks.iter().try_for_each(|block| {
-                let top = (!exception)
-                    .then(|| ((block.bounds.top_px * SCALE).round() - ink.0 as f32) / SCALE);
+                let top = (origin != 0).then(|| block.bounds.top_px - origin as f32 / SCALE);
                 self.draw_turn(policy, block, &prepared, top)
             });
             if exception {
@@ -202,6 +205,7 @@ impl WindowsCaptionRenderer {
                 required_ink_rows: required,
                 canonical_exception: exception,
                 ink,
+                column_source_top,
                 turn_ink: turns,
                 debug_overlay: None,
             }),
@@ -228,7 +232,7 @@ impl WindowsCaptionRenderer {
                 dc.SetDpi(96., 96.);
                 dc.BeginDraw();
                 dc.Clear(Some(&D2D1_COLOR_F::default()));
-                if !source.is_fully_transparent() {
+                if let Some(source_top) = source.column_source_top() {
                     let (top, bottom) = source.column_ink();
                     let y = top as f64 + shift;
                     if y < g.height as f64 && bottom as f64 + shift > 0. {
@@ -241,9 +245,9 @@ impl WindowsCaptionRenderer {
                         };
                         let src = D2D_RECT_F {
                             left: 0.,
-                            top: 0.,
+                            top: source_top as f32,
                             right: WIDTH as f32,
-                            bottom: height,
+                            bottom: source_top as f32 + height,
                         };
                         dc.DrawBitmap(
                             &self.viewport.column.as_ref().unwrap().1,

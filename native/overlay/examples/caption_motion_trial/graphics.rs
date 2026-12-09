@@ -282,7 +282,17 @@ impl Gpu {
     }
     pub fn capture_column(&mut self, source: &ScrollSource) -> Result<Column> {
         let (top, bottom) = source.column_ink();
-        let pixels = if !source.canonical_exception() && bottom > top {
+        let rows = i64::from(bottom) - i64::from(top);
+        let capacity = i64::from(self.geometry.ink_rows());
+        let expected_top = (1..=capacity).contains(&rows).then(|| {
+            let origin = 0i64.clamp(i64::from(bottom) - capacity, i64::from(top));
+            (i64::from(top) - origin) as u32
+        });
+        let storage_top = source.column_source_top();
+        if storage_top != expected_top || source.canonical_exception() != (rows > capacity) {
+            return Err(format!("column registration for [{top},{bottom}) in {capacity} rows: expected {expected_top:?}, got {storage_top:?}, canonical_exception={}", source.canonical_exception()).into());
+        }
+        let pixels = if let Some(y) = storage_top {
             let texture = self
                 .renderer
                 .viewport_images()
@@ -290,7 +300,7 @@ impl Gpu {
                 .find(|(n, _)| *n == "column")
                 .ok_or("missing fitting caption column")?
                 .1;
-            self.read_rows(&texture, 0, (bottom - top) as u32)?
+            self.read_rows(&texture, y, rows as u32)?
         } else {
             Vec::new()
         };

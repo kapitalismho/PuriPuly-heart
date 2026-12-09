@@ -957,15 +957,18 @@ def test_history_late_two_target_readings_keep_rows_scroll_and_plain_text(timed_
         for label in (jp, cn)
     )
 
+    refresh_ms = round(agent_chat.HISTORY_REFRESH_S * 1000) + 1
     held.pop("zh-CN")(
         ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "dōng jīng", "zh", "pinyin"),))
     )
-    advance(250)
+    advance(refresh_ms)
+    advance(0)
     assert cn.content.reading_runs == [("東京", "dōng jīng")] and not jp.content.reading_runs
     held.pop("ja")(
         ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),))
     )
-    advance(250)
+    advance(refresh_ms)
+    advance(0)
     assert jp.content.reading_runs == [("東京", "とうきょう")]
     assert view._history_content.controls == [row]
     assert tuple(entry.translations.values()) == (jp, cn)

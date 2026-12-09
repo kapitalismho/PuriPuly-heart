@@ -414,7 +414,7 @@ def exceptional(path, off=False):
 def test_complete_cases_require_the_same_captures_at_admission(tmp_path, fixture):
     r = fixture(tmp_path)
     hashes = r.inspect()
-    assert set(hashes) == {m["name"] + ".png" for m in r.marks}
+    assert set(hashes) == {"cue.png"} | {m["name"] + ".png" for m in r.marks}
     evidence.inspect(r.report, r.path, previous=hashes)
     next(r.path.glob("*.png")).unlink()
     with pytest.raises(ValueError):
