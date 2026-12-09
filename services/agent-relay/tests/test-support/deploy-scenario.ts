@@ -71,6 +71,7 @@ export function createDeployScenario(options: {
       GEMINI_DECISION_API_KEY: 'deployed-only-decision-key', OPENROUTER_API_KEY: 'deployed-only-router-key',
       PHOTO_OPENAI_API_KEY: 'deployed-only-photo-key', DISCORD_OPERATIONS_WEBHOOK_URL: 'deployed-only-webhook' },
     vars: { AGENT_SERVICE_ENABLED: String(options.servingChatEnabled ?? !options.pendingFrom), PHOTO_SERVICE_ENABLED: 'true',
+      AGENT_DECISION_MODE: 'decider-only', AGENT_MUSE_MODE: 'benchmark-only',
       SUPPORT_REPORTS_ENABLED: 'true', NON_OWNED_RUNTIME_SETTING: 'preserve-me' },
     reportsBound: true,
   } satisfies WorkerState));

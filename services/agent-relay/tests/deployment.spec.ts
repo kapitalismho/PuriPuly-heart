@@ -8,6 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { confirmation, deploymentOrigin, guardDeployment, prepareDeployment, verifyDeploymentSchema } from '../operations/prepare-deployment.mjs';
+import relay from '../src/index';
+import { decider, google, muse, terra } from '../src/providers';
+import { terraDailyTokens } from '../src/usage';
+import { accountingDatabase, authHeaders, decisionResult, relayEvents, responseEvents, testEnv } from './fixtures';
 
 const commit = '1'.repeat(40);
 const base = {
@@ -162,6 +166,46 @@ describe('manual relay deployment preparation', () => {
     expect(await readdir(path)).toEqual(['wrangler.json']);
   });
 
+  it('uses the prepared classifier chain, Terra first and Muse fallback, with a reversible Muse-only stop', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date('2026-11-11T12:00:00Z'));
+    const { sqlite, db } = accountingDatabase();
+    const bindings = async (AGENT_MUSE_MODE: string) => {
+      const path = await directory();
+      await prepareDeployment({ env: { ...base, AGENT_SERVICE_ENABLED: 'true', AGENT_MUSE_MODE }, directory: path });
+      const config = JSON.parse(await readFile(join(path, 'wrangler.json'), 'utf8'));
+      return { ...testEnv(), AGENT_DECISION_MODE: 'decider-only', AGENT_MUSE_MODE: 'benchmark-only', ...config.vars, AGENT_USAGE_DB: db };
+    };
+    const request = (kind: 'classify' | 'respond', id: number) => new Request(`https://relay.test/v1/${kind}`, {
+      method: 'POST', headers: authHeaders(), body: JSON.stringify({ agent_protocol: 6, turn_id: id.toString(16).padStart(32, '0'),
+        ...(kind === 'classify' ? { input: [{ role: 'user', content: 'Synthetic caption question' }] }
+          : { route: 'social', effort: 'low', allow_tools: false, input: [{ role: 'user', content: 'Hello' }] }) }),
+    });
+    const unavailable = () => Response.json({ error: { message: 'Unavailable' } }, { status: 503 });
+    const completed = (model: string, input_tokens = 2) => responseEvents({ model, object: 'response', status: 'completed',
+      output: [], usage: { input_tokens, output_tokens: 1, cost: 0 } });
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected upstream request'))
+      .mockResolvedValueOnce(completed(terra)).mockResolvedValueOnce(unavailable())
+      .mockResolvedValueOnce(Response.json({ ...decisionResult(), model: decider }))
+      .mockResolvedValueOnce(completed(terra, terraDailyTokens)).mockResolvedValueOnce(completed(muse))
+      .mockResolvedValueOnce(unavailable()).mockResolvedValueOnce(completed(muse));
+    try {
+      const rollback = await bindings('disabled');
+      expect(await relayEvents(await relay.fetch(request('respond', 4), rollback)))
+        .toMatchObject([{ type: 'completed', response: { model: terra } }]);
+      const adopted = await bindings('');
+      const decision = await relay.fetch(request('classify', 1), adopted);
+      expect(await decision.json()).toMatchObject({ requested_model: decider, answers: expect.arrayContaining([{ name: 'route', type: 'choice', choice: 'work' }]) });
+      for (const [id, model] of [[1, terra], [2, muse], [1, muse]] as const) {
+        const response = await relay.fetch(request('respond', id), adopted);
+        expect(await relayEvents(response)).toMatchObject([{ type: 'completed', response: { model } }]);
+      }
+      const stopped = await relay.fetch(request('respond', 3), rollback);
+      expect(stopped.status).toBe(503);
+      expect(await stopped.json()).toMatchObject({ error: { code: 'service_shutdown' } });
+      expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([terra, google, decider, terra, muse, terra, muse]);
+    } finally { sqlite.close(); vi.useRealTimers(); }
+  });
+
   it('measures the verification-only shared token in UTF-8 bytes', async () => {
     const path = await directory();
     const secret = 'é'.repeat(16);
@@ -176,7 +220,7 @@ describe('manual relay deployment preparation', () => {
       { AGENT_USAGE_D1_DATABASE_ID_PRODUCTION: 'REQUIRED_AT_DEPLOY_TIME' }, { AGENT_USAGE_D1_DATABASE_ID_PRODUCTION: '00000000-0000-0000-0000-000000000000' },
       { AGENT_USAGE_D1_DATABASE_ID_PRODUCTION: base.BROKER_D1_DATABASE_ID_PRODUCTION }, { BROKER_D1_DATABASE_ID_PRODUCTION: '' },
       { PURI_TOKEN_SECRET_PRODUCTION: '' }, { PURI_TOKEN_SECRET_PRODUCTION: 'short' }, { PURI_TOKEN_SECRET_PRODUCTION: 'é'.repeat(15) },
-      { AGENT_SERVICE_ENABLED: 'enabled' }, { SUPPORT_REPORTS_ENABLED: '' },
+      { AGENT_SERVICE_ENABLED: 'enabled' }, { SUPPORT_REPORTS_ENABLED: '' }, { AGENT_MUSE_MODE: 'benchmark-only' }, { AGENT_MUSE_MODE: 'unknown' },
       { AGENT_RELAY_CANONICAL_WORKERS_DEV_URL: 'https://other.synthetic.workers.dev' }]) {
       const path = await directory();
       await expect(prepareDeployment({ env: { ...base, ...change }, directory: path, fetcher })).rejects.toThrow();

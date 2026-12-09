@@ -66,6 +66,11 @@ function expectAdmissionMigration(value: DeployScenario) {
   } finally { database.close(); }
 }
 
+function deployed(before: ReturnType<typeof readWorker>, vars: Record<string, string> = {}) {
+  return { ...before, deployments: before.deployments + 1,
+    vars: { ...before.vars, AGENT_DECISION_MODE: 'chain', AGENT_MUSE_MODE: 'qualified', ...vars } };
+}
+
 describe('minimal production Relay deployment', () => {
   it.each(codeOnlyInputs)('deploys code only with $selection while preserving database bytes and deployed secrets', async ({ env }) => {
     const value = scenario({ env });
@@ -75,7 +80,7 @@ describe('minimal production Relay deployment', () => {
 
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(value.databasePath)).toEqual(databaseBefore);
-    expect(readWorker(value)).toEqual({ ...workerBefore, deployments: 1 });
+    expect(readWorker(value)).toEqual(deployed(workerBefore));
     expect(readEvents(value).filter(({ event }) => event === 'migrate')).toEqual([]);
     expect(readEvents(value).filter(({ event }) => event === 'deploy')).toHaveLength(1);
     expect(result.stdout).toContain('"status":"rejection_smoke_passed"');
@@ -85,15 +90,15 @@ describe('minimal production Relay deployment', () => {
     expect(result.storageRequests.every((request) => request.startsWith('GET '))).toBe(true);
   }, 20000);
 
-  it.each([['true', 'false'], ['false', 'true'], ['false', 'false']])(
-    'honors production model=%s reports=%s without resetting non-owned vars or uploading runtime secrets',
-    async (AGENT_SERVICE_ENABLED, SUPPORT_REPORTS_ENABLED) => {
-      const value = scenario({ env: { AGENT_SERVICE_ENABLED, SUPPORT_REPORTS_ENABLED } });
+  it.each([['true', 'false', 'disabled'], ['false', 'true', ''], ['false', 'false', 'qualified']])(
+    'honors production model=%s reports=%s Muse=%s without resetting non-owned vars or uploading runtime secrets',
+    async (AGENT_SERVICE_ENABLED, SUPPORT_REPORTS_ENABLED, AGENT_MUSE_MODE) => {
+      const value = scenario({ env: { AGENT_SERVICE_ENABLED, SUPPORT_REPORTS_ENABLED, AGENT_MUSE_MODE } });
       const before = readWorker(value);
       const result = await deploy(value);
       expect(result.status, result.stderr).toBe(0);
-      expect(readWorker(value)).toEqual({ ...before, deployments: 1, reportsBound: SUPPORT_REPORTS_ENABLED === 'true',
-        vars: { ...before.vars, AGENT_SERVICE_ENABLED, SUPPORT_REPORTS_ENABLED } });
+      expect(readWorker(value)).toEqual({ ...deployed(before, { AGENT_SERVICE_ENABLED, SUPPORT_REPORTS_ENABLED,
+        AGENT_MUSE_MODE: AGENT_MUSE_MODE || 'qualified' }), reportsBound: SUPPORT_REPORTS_ENABLED === 'true' });
       if (SUPPORT_REPORTS_ENABLED === 'false') expect(result.storageRequests).toEqual([]);
     }, 20000,
   );
@@ -108,7 +113,7 @@ describe('minimal production Relay deployment', () => {
     expect(result.status, result.stderr).toBe(0);
     expect(records(value)).toEqual(before);
     expectAdmissionMigration(value);
-    expect(readWorker(value)).toEqual({ ...workerBefore, deployments: 1 });
+    expect(readWorker(value)).toEqual(deployed(workerBefore));
   }, 20000);
 
   it.each([
@@ -282,7 +287,7 @@ describe('minimal production Relay deployment', () => {
       expect(result.status).not.toBe(0);
       expect(records(value)).toEqual(before);
       expectAdmissionMigration(value);
-      expect(readWorker(value)).toEqual({ ...workerBefore, deployments: mode === 'smoke-failure' ? 1 : 0 });
+      expect(readWorker(value)).toEqual(mode === 'smoke-failure' ? deployed(workerBefore) : workerBefore);
       if (mode === 'final-read-failure') expect(readEvents(value).some(({ event }) => event === 'deploy')).toBe(false);
       if (mode === 'smoke-failure') {
         expect(result.failedStep).toBe('Smoke endpoint authentication and protocol rejection without model calls');
@@ -304,7 +309,7 @@ describe('minimal production Relay deployment', () => {
     const result = await deploy(value);
     expect(result.status).not.toBe(0);
     expect(result.failedStep).toBe('Smoke endpoint authentication and protocol rejection without model calls');
-    expect(readWorker(value)).toEqual({ ...before, deployments: 1 });
+    expect(readWorker(value)).toEqual(deployed(before));
     expect(result.stderr).toContain('rejection mismatch');
     expect(result.stdout).not.toContain('"status":"rejection_smoke_passed"');
   }, 20000);

@@ -73,6 +73,8 @@ export async function prepareDeployment({ env, directory, fetcher = fetch }) {
   const token = required(env, 'PURI_TOKEN_SECRET_PRODUCTION');
   if (Buffer.byteLength(token, 'utf8') < 32) throw new Error('PURI_TOKEN_SECRET_PRODUCTION must contain at least 32 UTF-8 bytes and match broker.');
   const config = JSON.parse(await readFile(resolve(root, 'wrangler.jsonc'), 'utf8'));
+  const museMode = env.AGENT_MUSE_MODE || config.vars.AGENT_MUSE_MODE;
+  if (!['qualified', 'disabled'].includes(museMode)) throw new Error('Canonical AGENT_MUSE_MODE must be qualified or disabled.');
   if (config.name !== workerName || config.d1_databases?.length !== 1
     || config.d1_databases[0].binding !== 'AGENT_USAGE_DB'
     || config.d1_databases[0].database_id !== 'REQUIRED_AT_DEPLOY_TIME'
@@ -97,6 +99,7 @@ export async function prepareDeployment({ env, directory, fetcher = fetch }) {
   config.d1_databases[0].database_id = database;
   config.d1_databases[0].migrations_dir = resolve(root, 'migrations');
   config.vars.AGENT_SERVICE_ENABLED = env.AGENT_SERVICE_ENABLED;
+  config.vars.AGENT_MUSE_MODE = museMode;
   config.vars.SUPPORT_REPORTS_ENABLED = env.SUPPORT_REPORTS_ENABLED;
   config.vars.PHOTO_SERVICE_ENABLED = env.PHOTO_SERVICE_ENABLED || 'false';
   if (env.PHOTO_POLICY) config.vars.PHOTO_POLICY = env.PHOTO_POLICY;
