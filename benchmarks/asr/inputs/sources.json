@@ -20,7 +20,7 @@
       "dataset": "MagicHub Korean Conversational Speech Corpus (ASR-KCSC)", "revision": "364fb908b14b9e8383ef6bf9f7ebf5088ffddaf3", "split": "unpartitioned public corpus", "license": "CC BY-NC-ND 4.0; local noncommercial academic evaluation only; do not share derivative audio",
       "credit": "Beijing Magic Data Technology Co., Ltd.", "repo": "MagicHub/korean-conversational-speech-corpus", "url": "https://magichub.com/datasets/korean-conversational-speech-corpus/",
       "reference": "Publisher timed TXT; public documentation does not establish first-pass or correction method. Named speaker must match the track. Separated smartphone tracks; publisher topic may differ between tracks. Paired track annotation overlap is screened, not a listening audit.",
-      "per_bin": 10, "caps": {"conversation": 5, "dyad": 7, "speaker": 4}, "anchors": {"name": "신촌|홍대|강남|연남동", "number": "한 달|열두 시|두 달", "negation": "아니,|아닌데|않아"}
+      "per_bin": 40, "caps": {"conversation": 20, "dyad": 28, "speaker": 16}, "anchors": {"name": "신촌|홍대|강남|연남동", "number": "한 달|열두 시|두 달", "negation": "아니,|아닌데|않아"}
     },
     "zh": {
       "dataset": "MagicData-RAMC", "revision": "OpenSLR 123, 2022-04-18", "split": "official test (first 43 by numeric date and recording ID)", "license": "CC BY-NC-ND 4.0; local noncommercial academic evaluation only; do not share derivative audio",
@@ -32,7 +32,7 @@
         "CTS-CN-F2F-2019-11-15-3", "CTS-CN-F2F-2019-11-15-8", "CTS-CN-F2F-2019-11-15-9", "CTS-CN-F2F-2019-11-15-17", "CTS-CN-F2F-2019-11-15-26", "CTS-CN-F2F-2019-11-15-27", "CTS-CN-F2F-2019-11-15-37", "CTS-CN-F2F-2019-11-15-39", "CTS-CN-F2F-2019-11-15-45", "CTS-CN-F2F-2019-11-15-52", "CTS-CN-F2F-2019-11-15-53", "CTS-CN-F2F-2019-11-15-56", "CTS-CN-F2F-2019-11-15-65", "CTS-CN-F2F-2019-11-15-68", "CTS-CN-F2F-2019-11-15-73", "CTS-CN-F2F-2019-11-15-75", "CTS-CN-F2F-2019-11-15-77", "CTS-CN-F2F-2019-11-15-81", "CTS-CN-F2F-2019-11-15-82", "CTS-CN-F2F-2019-11-15-88", "CTS-CN-F2F-2019-11-15-91", "CTS-CN-F2F-2019-11-15-94", "CTS-CN-F2F-2019-11-15-100", "CTS-CN-F2F-2019-11-15-101", "CTS-CN-F2F-2019-11-15-105", "CTS-CN-F2F-2019-11-15-121", "CTS-CN-F2F-2019-11-15-123", "CTS-CN-F2F-2019-11-15-126", "CTS-CN-F2F-2019-11-15-128", "CTS-CN-F2F-2019-11-15-135", "CTS-CN-F2F-2019-11-15-138", "CTS-CN-F2F-2019-11-15-142", "CTS-CN-F2F-2019-11-15-144", "CTS-CN-F2F-2019-11-15-150", "CTS-CN-F2F-2019-11-15-151", "CTS-CN-F2F-2019-11-15-153"
       ],
       "reference": "Publisher timed multi-speaker TXT from mixed conversation. Authors report manual annotation and professional proofreading; publisher describes an AI-assisted platform. No rewriting of disfluencies or numeric forms.",
-      "per_bin": 10, "caps": {"conversation": 2, "dyad": 2, "speaker": 2}, "anchors": {"name": "北京|上海|广州|深圳|成都|武汉|南京", "number": "一百|两百|三百|[一二三四五六七八九十]+年|[0-9]+", "negation": "不可以|不能|没有|不是"}
+      "per_bin": 40, "caps": {"conversation": 8, "dyad": 8, "speaker": 8}, "anchors": {"name": "北京|上海|广州|深圳|成都|武汉|南京", "number": "一百|两百|三百|[一二三四五六七八九十]+年|[0-9]+", "negation": "不可以|不能|没有|不是"}
     }
   }
 }

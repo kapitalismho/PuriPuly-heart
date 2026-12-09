@@ -163,17 +163,34 @@ def file_spec(path):
     return {"path": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
-def make_review(tmp_path, *, automatic_status=None):
+SUBSET = {"en": ("q6",), "zh": ("q5", "qwen-q6")}
+
+
+def make_review(tmp_path, *, automatic_status=None, subset=None):
     results = tmp_path / "primary"
     results.mkdir()
     manifests, cells, cards = {}, [], []
     models = {
-        name: {"file": f"{name}.gguf"} for name in ("q5", "q6", "q8", "qwen", "nano", "baseline")
+        name: {
+            "adapter": "gguf",
+            "languages": ["en", "ko", "ja", "zh", "ru"],
+            "files": [
+                {
+                    "root": "model",
+                    "path": f"{name}.gguf",
+                    "bytes": len(name),
+                    "sha256": hashlib.sha256(name.encode()).hexdigest(),
+                }
+            ],
+        }
+        for name in ("q5", "q6", "q8", "qwen-q6", "nano", "baseline")
     }
     config = tmp_path / "frozen-models.json"
     config.write_text(json.dumps({"models": models}), encoding="utf-8")
     config_spec = file_spec(config)
     for lang, reference in {"en": "Wait.", "ko": "잠깐", "ja": "待って", "zh": "等等"}.items():
+        if subset is not None and lang not in subset:
+            continue
         status = automatic_status or "ok"
         examples = [("certain", "clean", reference, reference if status == "ok" else "", status)]
         if lang == "zh" and automatic_status is None:
@@ -216,7 +233,7 @@ def make_review(tmp_path, *, automatic_status=None):
         path = tmp_path / f"{lang}.jsonl"
         save_lines(path, manifest)
         manifests[lang] = file_spec(path)
-        for model in models:
+        for model in models if subset is None else subset[lang]:
             cell = f"{lang}-{model}"
             cells.append(cell)
             save_lines(
@@ -231,6 +248,17 @@ def make_review(tmp_path, *, automatic_status=None):
                 inputs_sha256=manifests[lang]["sha256"],
                 model_config_sha256=config_spec["sha256"],
             )
+            if subset is not None:
+                meta["settings"]["language"] = lang
+                meta["model"] = models[model]
+                artifact = models[model]["files"][0]
+                meta["verified_artifacts"] = [
+                    {
+                        "file": artifact["path"],
+                        "bytes": artifact["bytes"],
+                        "sha256": artifact["sha256"],
+                    }
+                ]
             (results / f"{cell}-primary-meta.json").write_text(json.dumps(meta), encoding="utf-8")
     cards_path = tmp_path / "cards.jsonl"
     save_lines(cards_path, cards)
@@ -239,7 +267,7 @@ def make_review(tmp_path, *, automatic_status=None):
     prompt.write_bytes(b"Judge the single supplied item independently.")
     plan = {"provider": "fixture", "model": "fixture", "settings": {"reasoning": "high"}}
     spec = {
-        "schema_version": 1,
+        "schema_version": 1 if subset is None else 2,
         "manifests": manifests,
         "expected_cells": cells,
         "execution": {"model_config": config_spec},
@@ -457,4 +485,105 @@ def test_empty_pack_requires_two_bound_empty_submissions(tmp_path, status):
     assert set(summary["meaning_review"]["evaluators"]) == {"A", "B"}
     save_lines(review / "ratings-A.jsonl", [{"blind_id": "not requested"}])
     with pytest.raises(ValueError, match="unexpected blind IDs"):
+        meaning_review(results, protocol, review, export=False)
+
+
+def test_subset_import_scores_only_declared_pairs_with_both_ratings(tmp_path):
+    results, protocol, review = make_review(tmp_path, subset=SUBSET)
+    meaning_review(results, protocol, review, export=True)
+    items = fill_ratings(review, protocol)
+    summary = meaning_review(results, protocol, review, export=False)
+    cells = summary["cells"]
+    assert cells.keys() == {"en-q6", "zh-q5", "zh-qwen-q6"}
+    assert cells["en-q6"]["overall"]["meaning"]["preserved"] == 1
+    blind_id = next(item["blind_id"] for item in items if item["hypothesis"] == "锁门")
+    for cell in ("zh-q5", "zh-qwen-q6"):
+        observation = cells[cell]["meaning_observations"]["partial"]
+        assert observation["blind_id"] == blind_id and observation["label"] == "unjudgeable"
+        assert {slot: r["label"] for slot, r in observation["ratings"].items()} == {
+            "A": "changed",
+            "B": "preserved",
+        }
+
+
+@pytest.mark.parametrize(
+    ("cells", "error"),
+    [
+        ([], "nonempty"),
+        ("en-q6", "list"),
+        (["en-q6", None], "list"),
+        (["en-q6", "zh-q5", "en-q6"], "distinct"),
+        (["en", "zh-q5"], "model/language"),
+        (["en-", "zh-q5"], "model/language"),
+        (["en-unknown", "zh-q5"], "model/language"),
+        (["ru-q6", "zh-q5"], "model/language"),
+        (["zh-q5", "zh-q6"], "manifest"),
+        (["en-q6", "zh-q5", "ja-q6"], "manifest"),
+        (["en-q6", "zh-q5"], "Unexpected primary cell: zh-qwen-q6"),
+        (["en-q6", "zh-q5", "zh-qwen-q6", "zh-nano"], "Missing primary cells"),
+    ],
+)
+def test_subset_export_rejects_invalid_inventory(tmp_path, cells, error):
+    results, protocol, review = make_review(tmp_path, subset=SUBSET)
+    spec = json.loads(protocol.read_bytes())
+    spec["expected_cells"] = cells
+    protocol.write_text(json.dumps(spec), encoding="utf-8")
+    with pytest.raises(ValueError, match=error):
+        meaning_review(results, protocol, review, export=True)
+    assert not review.exists()
+
+
+def test_schema_one_still_rejects_a_consistent_subset(tmp_path):
+    results, protocol, review = make_review(tmp_path, subset=SUBSET)
+    spec = json.loads(protocol.read_bytes())
+    spec["schema_version"] = 1
+    protocol.write_text(json.dumps(spec), encoding="utf-8")
+    with pytest.raises(ValueError, match="four manifests and six distinct primary cells"):
+        meaning_review(results, protocol, review, export=True)
+
+
+def test_subset_excludes_language_not_supported_by_the_frozen_alias(tmp_path):
+    results, protocol, review = make_review(tmp_path, subset=SUBSET)
+    config = tmp_path / "frozen-models.json"
+    models = json.loads(config.read_bytes())
+    models["models"]["q6"]["languages"] = ["zh"]
+    config.write_text(json.dumps(models), encoding="utf-8")
+    spec = json.loads(protocol.read_bytes())
+    spec["execution"]["model_config"] = file_spec(config)
+    protocol.write_text(json.dumps(spec), encoding="utf-8")
+    with pytest.raises(ValueError, match="Unsupported frozen model/language.*en-q6"):
+        meaning_review(results, protocol, review, export=True)
+
+
+@pytest.mark.parametrize("mismatch", ["resolved model", "actual weights", "language", "row"])
+def test_subset_export_binds_every_primary_row_and_model(tmp_path, mismatch):
+    results, protocol, review = make_review(tmp_path, subset=SUBSET)
+    path = results / "zh-q5-primary-meta.json"
+    meta = json.loads(path.read_bytes())
+    if mismatch == "resolved model":
+        meta["model"] = json.loads((tmp_path / "frozen-models.json").read_bytes())["models"]["q6"]
+    elif mismatch == "actual weights":
+        meta["verified_artifacts"][0]["sha256"] = hashlib.sha256(b"other").hexdigest()
+    elif mismatch == "language":
+        meta["settings"]["language"] = "en"
+    else:
+        primary = results / "zh-q5-primary.jsonl"
+        rows = [json.loads(line) for line in primary.read_bytes().splitlines()][1:]
+        save_lines(primary, rows)
+        meta["rows"] = meta["completed_rows"] = len(rows)
+    path.write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(ValueError, match="evidence mismatch|cell/manifest mismatch"):
+        meaning_review(results, protocol, review, export=True)
+
+
+@pytest.mark.parametrize("slot", ["A", "B"])
+def test_subset_import_rejects_settings_not_frozen_for_either_slot(tmp_path, slot):
+    results, protocol, review = make_review(tmp_path, subset=SUBSET)
+    meaning_review(results, protocol, review, export=True)
+    fill_ratings(review, protocol)
+    path = review / f"ratings-{slot}.header.json"
+    header = json.loads(path.read_bytes())
+    header["settings"] = {}
+    path.write_text(json.dumps(header), encoding="utf-8")
+    with pytest.raises(ValueError, match=f"Invalid evaluator provenance for slot {slot}"):
         meaning_review(results, protocol, review, export=False)

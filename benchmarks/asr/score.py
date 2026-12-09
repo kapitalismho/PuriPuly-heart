@@ -281,13 +281,43 @@ def nonblank(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def subset_models(protocol, config):
+    cells = protocol["expected_cells"]
+    if (
+        not isinstance(cells, list)
+        or not cells
+        or not all(isinstance(cell, str) for cell in cells)
+        or len(set(cells)) != len(cells)
+    ):
+        raise ValueError("Expected a nonempty list of distinct primary cells")
+    models = json.loads(config)["models"]
+    languages = set()
+    for cell in cells:
+        language, _, alias = cell.partition("-")
+        model = models.get(alias)
+        if (
+            language not in METRICS
+            or not nonblank(alias)
+            or not isinstance(model, dict)
+            or not isinstance(model.get("languages"), list)
+            or language not in model["languages"]
+            or not model.get("files")
+        ):
+            raise ValueError(f"Unsupported frozen model/language for primary cell: {cell}")
+        languages.add(language)
+    if languages != protocol["manifests"].keys():
+        raise ValueError("Expected exactly one manifest per represented language")
+    return models
+
+
 def frozen_files(protocol_path):
     raw = protocol_path.read_bytes()
     protocol = json.loads(raw)
-    if type(protocol["schema_version"]) is not int or protocol["schema_version"] != 1:
+    version = protocol["schema_version"]
+    if type(version) is not int or version not in (1, 2):
         raise ValueError("Unsupported meaning protocol version")
     expected = protocol["expected_cells"]
-    if (
+    if version == 1 and (
         len(expected) != len(set(expected))
         or Counter(cell.partition("-")[0] for cell in expected) != dict.fromkeys(METRICS, 6)
         or set(protocol["manifests"]) != METRICS.keys()
@@ -308,7 +338,8 @@ def frozen_files(protocol_path):
             raise ValueError(f"Frozen file hash mismatch: {path}")
         return data
 
-    verified(protocol["execution"]["model_config"])
+    config = verified(protocol["execution"]["model_config"])
+    models = subset_models(protocol, config) if version == 2 else None
     verified(protocol["rubric"])
     verified(protocol["judge_prompt"])
     manifests = {
@@ -352,7 +383,7 @@ def frozen_files(protocol_path):
             parents.add(key)
     if cards.keys() != parents:
         raise ValueError("Unexpected meaning cards without clean sources")
-    return protocol, digest(raw), manifests, cards
+    return protocol, digest(raw), manifests, cards, models
 
 
 def bind_observation(row, cards, items, protocol_hash):
@@ -448,7 +479,7 @@ def meaning_counts(speech):
 
 
 def meaning_review(results, protocol_path, directory, *, export):
-    protocol, protocol_hash, manifests, cards = frozen_files(protocol_path)
+    protocol, protocol_hash, manifests, cards, models = frozen_files(protocol_path)
     expected = set(protocol["expected_cells"])
     model_config_hash = protocol["execution"]["model_config"]["sha256"]
     files, bindings, items = {}, {}, {}
@@ -459,6 +490,18 @@ def meaning_review(results, protocol_path, directory, *, export):
             raise ValueError(f"Unexpected primary cell: {cell}")
         if meta.get("model_config_sha256") != model_config_hash:
             raise ValueError(f"Missing or mismatched frozen model configuration: {cell}")
+        if models is not None:
+            frozen_model = models[model]
+            if (
+                meta.get("model") != frozen_model
+                or meta["settings"].get("language") != language
+                or meta.get("verified_artifacts")
+                != [
+                    {"file": f["path"], "bytes": f["bytes"], "sha256": f["sha256"]}
+                    for f in frozen_model["files"]
+                ]
+            ):
+                raise ValueError(f"Frozen primary model/language evidence mismatch: {cell}")
         manifest = manifests[language]
         if (
             meta["mode"] != "primary"
