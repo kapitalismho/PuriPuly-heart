@@ -9,6 +9,129 @@ import pytest
 
 from benchmarks.asr import adapters, resources
 from puripuly_heart.core.asr_worker import ASRWorkerRequestError
+from puripuly_heart.core.local_asr.local_stt_assets import (
+    FUN_ASR_MLT_NANO_MODEL_ID,
+    PARAKEET_JAPANESE_MODEL_ID,
+)
+
+
+def load_runner(monkeypatch):
+    benchmark = Path(adapters.__file__).parent
+    monkeypatch.setitem(sys.modules, "resources", resources)
+    monkeypatch.setitem(sys.modules, "adapters", adapters)
+    monkeypatch.syspath_prepend(str(benchmark))
+    monkeypatch.setenv("PYTHONPATH", "")
+    return runpy.run_path(str(benchmark / "run.py"))
+
+
+@pytest.mark.parametrize("mode", ["primary", "smoke", "replay"])
+def test_runner_requires_audio_root_before_reading_inputs(tmp_path, monkeypatch, capsys, mode):
+    main = load_runner(monkeypatch)["main"]
+    output = tmp_path / "results"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run.py",
+            "--mode",
+            mode,
+            "--model",
+            "test",
+            "--language",
+            "ja",
+            "--config",
+            str(tmp_path / "unread.json"),
+            "--output",
+            str(output),
+        ],
+    )
+    with pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 2 and "--data-root" in capsys.readouterr().err
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("model_id", "language"),
+    [(FUN_ASR_MLT_NANO_MODEL_ID, "ko"), (PARAKEET_JAPANESE_MODEL_ID, "ja")],
+)
+def test_matched_frozen_app_model_retains_decoder_file_identities(
+    tmp_path, monkeypatch, model_id, language
+):
+    model_config = load_runner(monkeypatch)["model_config"]
+    frozen = model_config({"adapter": "app", "model_id": model_id})
+    admitted = model_config(json.loads(json.dumps(frozen)))
+    assert admitted == frozen
+    app_root = tmp_path / "app"
+    backend = adapters.ModelAdapter(
+        admitted, language, app_root, tmp_path, tmp_path / "worker"
+    ).backend
+    files = admitted["files"]
+    assert all(f["root"] == "app" for f in files)
+    paths = [app_root / f["path"] for f in files]
+    if model_id == PARAKEET_JAPANESE_MODEL_ID:
+        assert paths == [backend.model_dir / "model.int8.onnx", backend.model_dir / "tokens.txt"]
+    else:
+        assert paths == [backend._resolve_model_path()]
+
+
+@pytest.mark.parametrize("drift", ["path", "root", "hash", "missing tokens", "model ID"])
+async def test_runner_rejects_catalog_drift_before_loading(tmp_path, monkeypatch, drift):
+    runner = load_runner(monkeypatch)
+    model_id = FUN_ASR_MLT_NANO_MODEL_ID if drift == "path" else PARAKEET_JAPANESE_MODEL_ID
+    frozen = runner["model_config"]({"adapter": "app", "model_id": model_id})
+    if drift == "path":
+        stale = tmp_path / "old.gguf"
+        stale.write_bytes(b"superseded model")
+        frozen["files"][0].update(
+            path=stale.name, bytes=stale.stat().st_size, sha256=resources.sha256(stale)
+        )
+    elif drift == "root":
+        frozen["files"][-1]["root"] = "model"
+    elif drift == "hash":
+        frozen["files"][-1]["sha256"] = frozen["files"][0]["sha256"]
+    elif drift == "missing tokens":
+        frozen["files"].pop()
+    else:
+        frozen["model_id"] = FUN_ASR_MLT_NANO_MODEL_ID
+    args = SimpleNamespace(
+        model="candidate",
+        language="ko" if drift == "path" else "ja",
+        app_model_root=tmp_path,
+        model_root=tmp_path / "experiment",
+        output=tmp_path / "results",
+    )
+    with pytest.raises(ValueError, match="Frozen app model differs from the current catalog"):
+        await runner["execute"](args, {"models": {args.model: frozen}})
+    assert not args.output.exists()
+
+
+def test_explicit_nano_uses_its_frozen_model_root_file(tmp_path, monkeypatch):
+    runner = load_runner(monkeypatch)
+    registry = json.loads((runner["BENCHMARK"] / "models.json").read_bytes())
+    frozen = registry["models"]["cohere-nano-q8-0"]
+    admitted = runner["model_config"](frozen)
+    assert admitted == frozen
+    model_root = tmp_path / "experiment"
+    backend = adapters.ModelAdapter(
+        admitted, "ko", tmp_path / "app", model_root, tmp_path / "worker"
+    ).backend
+    assert backend._resolve_model_path() == model_root / frozen["files"][0]["path"]
+
+
+@pytest.mark.parametrize("roots", [["app"], ["model", "model"], []])
+async def test_explicit_gguf_rejects_files_not_consumed_by_adapter(tmp_path, monkeypatch, roots):
+    runner = load_runner(monkeypatch)
+    args = SimpleNamespace(
+        language="ko", model="explicit", model_root=tmp_path / "model", app_model_root=tmp_path
+    )
+    frozen = {
+        "adapter": "gguf",
+        "languages": ["ko"],
+        "files": [{"root": root, "path": f"{i}.gguf"} for i, root in enumerate(roots)],
+    }
+    with pytest.raises(ValueError, match="Explicit GGUF requires one file under --model-root"):
+        await runner["execute"](args, {"models": {args.model: frozen}})
 
 
 @pytest.mark.parametrize("persistent", [False, True], ids=["close-recovered", "close-failed"])
@@ -44,12 +167,7 @@ async def test_explicit_model_failure_remains_in_metadata_and_ends_sampling(
         monkeypatch.setattr(adapters.DefaultASRWorkerProcessFactory, "start", start)
         monkeypatch.setattr(resources, "ResourceSampler", lambda: sampler)
         monkeypatch.setattr(resources, "identity", lambda *_: {})
-        monkeypatch.setitem(sys.modules, "resources", resources)
-        monkeypatch.setitem(sys.modules, "adapters", adapters)
-        benchmark = Path(adapters.__file__).parent
-        monkeypatch.syspath_prepend(str(benchmark))
-        monkeypatch.setenv("PYTHONPATH", "")
-        execute = runpy.run_path(str(benchmark / "run.py"))["execute"]
+        execute = load_runner(monkeypatch)["execute"]
         monkeypatch.setattr(sys, "prefix", str(tmp_path))
         model = tmp_path / "bad.gguf"
         model.write_bytes(b"invalid")

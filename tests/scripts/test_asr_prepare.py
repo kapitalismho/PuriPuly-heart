@@ -248,6 +248,30 @@ def test_japanese_sparse_eof_join_requires_actual_pcm_not_riff_file_size(tmp_pat
         assert not row.eligible and not row.ref
 
 
+@pytest.mark.parametrize(
+    ("flags", "missing"),
+    [
+        ([], "--data-root"),
+        (["--report-dir", "reports"], "--data-root"),
+        (["--application-inputs", "inventory.json", "--freeze"], "--data-root"),
+        (["--data-root", "data"], "--report-dir"),
+        (["--data-root", "data", "--freeze"], "--report-dir"),
+        (["--data-root", "data", "--check-only"], "--report-dir"),
+    ],
+)
+def test_missing_destination_is_rejected_before_preparation(
+    tmp_path, monkeypatch, capsys, flags, missing
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(prepare, "BENCHMARK", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["prepare.py", *flags])
+    with pytest.raises(SystemExit) as error:
+        prepare.main()
+    assert error.value.code == 2
+    assert missing in capsys.readouterr().err.splitlines()[-1]
+    assert not any(tmp_path.iterdir())
+
+
 def test_check_only_missing_cache_never_opens_network_or_stages_sources(tmp_path, monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("check-only attempted publisher network access")
@@ -256,7 +280,16 @@ def test_check_only_missing_cache_never_opens_network_or_stages_sources(tmp_path
     monkeypatch.setattr(
         sys,
         "argv",
-        ["prepare.py", "--language", "ja", "--check-only", "--data-root", str(tmp_path)],
+        [
+            "prepare.py",
+            "--language",
+            "ja",
+            "--check-only",
+            "--data-root",
+            str(tmp_path),
+            "--report-dir",
+            str(tmp_path / "reports"),
+        ],
     )
     with pytest.raises(FileNotFoundError, match="hf-inventory"):
         prepare.main()

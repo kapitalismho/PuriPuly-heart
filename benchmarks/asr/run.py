@@ -34,13 +34,17 @@ def save(path, value):
 
 
 def model_config(config):
-    if "files" in config:
+    if config["adapter"] == "gguf":
+        files = config.get("files", [])
+        if len(files) != 1 or files[0].get("root") != "model":
+            raise ValueError("Explicit GGUF requires one file under --model-root")
+    if "files" in config and config["adapter"] != "app":
         return config
     from puripuly_heart.core.local_asr.local_stt_assets import load_local_stt_asset_manifest
     from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_CPU_MODEL_CONTRACTS
 
     manifest = load_local_stt_asset_manifest(config["model_id"])
-    return {
+    resolved = {
         **config,
         "languages": (
             config["languages"]
@@ -61,6 +65,13 @@ def model_config(config):
             for asset in manifest.files
         ],
     }
+    if "files" in config:
+        if any(resolved[key] != value for key, value in config.items()):
+            raise ValueError(
+                f"Frozen app model differs from the current catalog: {manifest.model_id}"
+            )
+        return config
+    return resolved
 
 
 def verify_file(path, artifact):
@@ -402,7 +413,7 @@ def main():
     parser.add_argument(
         "--mode", choices=("download", "smoke", "primary", "replay"), default="primary"
     )
-    parser.add_argument("--data-root", type=Path, default=BENCHMARK / "data" / "issue603-r2")
+    parser.add_argument("--data-root", type=Path)
     parser.add_argument("--model-root", type=Path, default=BENCHMARK / "models")
     parser.add_argument("--app-model-root", type=Path, default=BENCHMARK / "models")
     parser.add_argument(
@@ -418,6 +429,8 @@ def main():
     parser.add_argument("--limit", type=int)
     parser.add_argument("--timeout", type=float, default=60)
     args = parser.parse_args()
+    if args.mode != "download" and args.data_root is None:
+        parser.error("Inference requires an explicit --data-root")
     configs = json.loads(args.config.read_text(encoding="utf-8"))
     if args.mode == "download":
         from puripuly_heart.core.local_asr.local_stt_runtime_installer import (

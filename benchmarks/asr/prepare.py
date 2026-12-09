@@ -1030,8 +1030,8 @@ def application_inputs(args, config):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--inputs", type=Path, default=BENCHMARK / "inputs")
-    p.add_argument("--data-root", type=Path, default=BENCHMARK / "data" / "issue603-r2")
-    p.add_argument("--report-dir", type=Path)
+    p.add_argument("--data-root", type=Path, required=True)
+    p.add_argument("--report-dir", type=Path, help="Required unless using --application-inputs.")
     p.add_argument("--language", choices=["en", "ja", "ko", "zh", "all"], default="all")
     p.add_argument(
         "--application-inputs",
@@ -1054,11 +1054,8 @@ def main():
     )
     args = p.parse_args()
     args.offline = args.offline or args.check_only
-    if args.report_dir is None:
-        reports = BENCHMARK / "results" / "issue603-r2" / "freeze-3"
-        args.report_dir = reports / (
-            "preparation-check-final" if args.check_only else "preparation"
-        )
+    if args.application_inputs is None and args.report_dir is None:
+        p.error("--report-dir is required unless using --application-inputs")
     if args.data_root.resolve() == (BENCHMARK / "data").resolve():
         p.error("Use a round-specific data root; the old PCM must not be overwritten.")
     config = json.loads((args.inputs / "sources.json").read_bytes())
