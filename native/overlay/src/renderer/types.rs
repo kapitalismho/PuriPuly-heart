@@ -56,7 +56,11 @@ pub enum CaptionRenderError {
     #[error("native renderer failure: {0}")]
     Native(crate::runtime_diagnostics::NativeFailure),
     #[error("Basic scroll viewport/column texture extent 3072x{rows} exceeds D3D texture axis limit {limit} (viewport height {viewport})")]
-    ScrollViewportExtent { rows: i64, limit: u32, viewport: u32 },
+    ScrollViewportExtent {
+        rows: i64,
+        limit: u32,
+        viewport: u32,
+    },
 }
 
 impl CaptionRenderError {
@@ -81,7 +85,8 @@ impl CaptionRenderError {
     #[cfg(windows)]
     pub fn from_windows(stage: &'static str, error: windows::core::Error) -> Self {
         Self::Native(crate::runtime_diagnostics::NativeFailure::new(
-            stage, Some(error.code().0),
+            stage,
+            Some(error.code().0),
         ))
     }
 }
@@ -91,7 +96,10 @@ impl CaptionRenderError {
 fn native_renderer_failure_preserves_hresult_without_private_prose() {
     let error = CaptionRenderError::from_windows(
         "draw",
-        windows::core::Error::new(windows::core::HRESULT(-2005270523), "private-path-token-body"),
+        windows::core::Error::new(
+            windows::core::HRESULT(-2005270523),
+            "private-path-token-body",
+        ),
     );
     let value = serde_json::to_value(error.native_failure()).unwrap();
     assert_eq!(value["native_stage"], "draw");
@@ -177,7 +185,8 @@ impl SpeakerStyle {
 
 impl CaptionBlock {
     pub fn reading_eligible(&self) -> bool {
-        self.readings.eligible(&self.primary_text, self.secondary_enabled)
+        self.readings
+            .eligible(&self.primary_text, self.secondary_enabled)
     }
 
     pub fn new(id: impl Into<String>, primary_text: impl Into<String>) -> Self {
@@ -597,7 +606,12 @@ impl ResolvedBlockLayout {
 
     pub(crate) fn moves_with_main(&self, role: LineRole) -> bool {
         let main = self.main_line_role();
-        role == main || matches!((main,role), (LineRole::Primary,LineRole::PrimaryReading) | (LineRole::Secondary,LineRole::SecondaryReading))
+        role == main
+            || matches!(
+                (main, role),
+                (LineRole::Primary, LineRole::PrimaryReading)
+                    | (LineRole::Secondary, LineRole::SecondaryReading)
+            )
     }
 
     pub(crate) fn rendered_main_bounds(&self) -> impl Iterator<Item = BlockBounds> + '_ {
@@ -877,4 +891,3 @@ pub(crate) fn contains_cjk(text: &str) -> bool {
         )
     })
 }
-

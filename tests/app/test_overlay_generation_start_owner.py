@@ -68,6 +68,9 @@ class FakePresenter:
     def snapshot(self) -> object:
         return self.snapshot_value
 
+    def snapshot_expirations(self) -> dict[str, float | None]:
+        return {}
+
     def attach_bridge(self, bridge: object) -> None:
         self.bridge = bridge
         self.events.append("presenter:attach_bridge")

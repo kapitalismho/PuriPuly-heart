@@ -347,9 +347,13 @@ impl OverlayScene {
         let previous = self.slots.clone();
         let mut sorted = blocks.to_vec();
         if self.canonical_scroll {
-            sorted.retain(|b| crate::renderer::has_drawable_caption_text(
-                &b.primary_text, &b.secondary_text, b.secondary_enabled,
-            ));
+            sorted.retain(|b| {
+                crate::renderer::has_drawable_caption_text(
+                    &b.primary_text,
+                    &b.secondary_text,
+                    b.secondary_enabled,
+                )
+            });
         }
         sorted.sort_by(|left, right| {
             left.appearance_seq
@@ -445,8 +449,13 @@ impl OverlayScene {
         if self.canonical_scroll {
             let geometry = crate::basic_scroll::Geometry::new(text_scale);
             for (index, slot) in self.slots.iter_mut().flatten().enumerate() {
-                let (slot_index, row) = geometry.effective_anchor(count, index, slot.channel == "peer",
-                    slot.readings.eligible(&slot.primary_text, slot.secondary_enabled));
+                let (slot_index, row) = geometry.effective_anchor(
+                    count,
+                    index,
+                    slot.channel == "peer",
+                    slot.readings
+                        .eligible(&slot.primary_text, slot.secondary_enabled),
+                );
                 slot.slot_index = slot_index;
                 slot.anchor_top_px = row as f32 / crate::basic_scroll::SCALE;
             }
@@ -457,9 +466,14 @@ impl OverlayScene {
         for (slot_index, slot) in self.slots.iter_mut().enumerate() {
             if let Some(slot) = slot {
                 slot.slot_index = slot_index;
-                slot.anchor_top_px = if slot.readings.eligible(&slot.primary_text, slot.secondary_enabled) {
+                slot.anchor_top_px = if slot
+                    .readings
+                    .eligible(&slot.primary_text, slot.secondary_enabled)
+                {
                     region.anchor(slot_index, count == 1 && slot.channel != "peer") as f32
-                } else { policy.ordinary_slot_top(slot_index,text_scale) };
+                } else {
+                    policy.ordinary_slot_top(slot_index, text_scale)
+                };
             }
         }
     }
@@ -474,10 +488,8 @@ pub struct OverlayState {
 impl OverlayState {
     pub(crate) fn use_basic_scroll(&mut self) {
         self.scene.canonical_scroll = true;
-        self.scene.apply_snapshot(
-            &self.snapshot.blocks,
-            self.snapshot.calibration.text_scale,
-        );
+        self.scene
+            .apply_snapshot(&self.snapshot.blocks, self.snapshot.calibration.text_scale);
     }
 
     pub fn seed_snapshot(&mut self, snapshot: &OverlayPresentationSnapshot) -> bool {

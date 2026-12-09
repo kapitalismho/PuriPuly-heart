@@ -6,6 +6,7 @@ import logging
 import socket
 import time
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 from uuid import uuid4
 
@@ -32,6 +33,7 @@ from puripuly_heart.core.overlay.protocol import (
     OverlayPresentationSnapshot,
 )
 from puripuly_heart.core.overlay.sink import OverlayEventAdapter
+from puripuly_heart.core.readings import ReadingAnnotation, ReadingSpan
 from puripuly_heart.ui.overlay_calibration import OverlayCalibration
 
 
@@ -394,6 +396,96 @@ async def test_overlay_bridge_sends_authenticated_initial_snapshot() -> None:
     assert message["type"] == "snapshot"
     assert message["payload"]["revision"] == 0
     assert message["payload"]["blocks"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "with_controls", [False, True], ids=["oversized-seed", "controls-cross-limit"]
+)
+async def test_authenticated_seed_sheds_only_unfitting_guides_until_original_expiry(
+    with_controls: bool,
+) -> None:
+    limit = 1024 * 1024
+    clock = FakeClock(_now=10.0)
+    controls = [{"command": "set_interaction_mode", "mode": "locked"}] if with_controls else None
+    source = ReadingSpan(0, 2, "같이", "gachi", "ko", "rr")
+
+    def seed(extra: int) -> OverlayPresentationSnapshot:
+        guided = replace(source, reading="gachi" + "a" * extra)
+        return OverlayPresentationSnapshot(
+            revision=7,
+            blocks=[
+                OverlayPresentationBlock(
+                    id="peer:seed",
+                    occupant_key="captured speaker",
+                    appearance_seq=3,
+                    channel="peer",
+                    block_variant="finalized",
+                    primary_text="같\n이",
+                    secondary_text="学校",
+                    secondary_enabled=True,
+                    primary_language="ko",
+                    secondary_language="ja",
+                    peer_primary_is_source=True,
+                    primary_reading_text="같이\r\n",
+                    primary_reading_eligible=True,
+                    secondary_reading_eligible=True,
+                    primary_readings=ReadingAnnotation(
+                        "같이\r\n", (guided, ReadingSpan(2, 4, "\r\n"))
+                    ),
+                    secondary_readings=ReadingAnnotation(
+                        "学校", (ReadingSpan(0, 2, "学校", "がっこう", "ja", "furigana"),)
+                    ),
+                )
+            ],
+        )
+
+    def wire_size(scene, startup_controls):
+        packet = {"type": "snapshot", "payload": scene.to_dict()}
+        if startup_controls is not None:
+            packet["startup_runtime_controls"] = startup_controls
+        return len(json.dumps(packet, ensure_ascii=False, separators=(",", ":")).encode())
+
+    empty_controls = [] if with_controls else None
+    scene = seed(limit + int(not with_controls) - wire_size(seed(0), empty_controls))
+    assert wire_size(scene, empty_controls) == limit + int(not with_controls)
+    assert wire_size(scene, controls) > limit
+    block = scene.blocks[0]
+    secondary_only = replace(scene, blocks=[replace(block, primary_readings=None)])
+    bridge = OverlayBridge(
+        session_token="expected-token",
+        overlay_instance_id="overlay-test",
+        initial_snapshot=scene,
+        initial_block_expirations={block.id: 12.0},
+        desktop_runtime_controls_enabled=with_controls,
+        clock=clock,
+    )
+    if controls is not None:
+        bridge.set_initial_desktop_runtime_controls(controls)
+
+    async def first_frame(expected, expected_controls):
+        async with connect(bridge.url, max_size=limit, compression=None, ping_interval=None) as ws:
+            await ws.send(_native_auth())
+            frame = await asyncio.wait_for(ws.recv(), timeout=2.0)
+            assert len(frame.encode()) <= limit
+            message = json.loads(frame)
+            assert message["type"] == "snapshot"
+            assert message.get("startup_runtime_controls") == expected_controls
+            assert OverlayPresentationSnapshot.from_dict(message["payload"]) == expected
+        await _wait_until(lambda: not bridge._authenticated_connections)
+
+    assert bridge.retained_scene_bytes <= limit
+    await bridge.start()
+    try:
+        await first_frame(secondary_only, controls)
+        clock.advance(1.0)
+        if with_controls:
+            bridge.set_initial_desktop_runtime_controls([])
+        await first_frame(scene if with_controls else secondary_only, empty_controls)
+        clock.advance(1.0)
+        await first_frame(replace(scene, blocks=[]), empty_controls)
+    finally:
+        await bridge.stop()
 
 
 @pytest.mark.asyncio

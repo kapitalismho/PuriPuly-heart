@@ -2648,16 +2648,24 @@ def test_dashboard_late_reading_only_decorates_visible_turn_target_and_revision(
     view = dashboard_module.DashboardView()
     parent = uuid4()
     target = SelfTurnTargetPresentation("ja", 1, "ready", Translation(parent, "東京"))
-    view.set_self_turn(SelfTurnPresentation(
-        parent, 1, 1, 2, 1, "東京", "zh-CN", True, "complete", (target,), 0.0,
-    ), translation_reading_eligible=True)
+    turn = SelfTurnPresentation(
+        parent, 1, 1, 2, 1, "東京", "zh-CN", True, "complete", (target,), 0.0
+    )
+    view.set_self_turn(replace(turn, revision=1))
     label = view.display_card._display_text
-    assert label.reserve_readings and not label.reading_runs
-    reading = ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),))
+    ordinary_size = label.size
+    assert label.value == "東京" and not label.reserve_readings and not label.reading_runs
+    view.set_self_turn(turn, translation_reading_eligible=True)
+    assert label.reserve_readings and not label.reading_runs and label.size == ordinary_size
+    reading = ReadingAnnotation(
+        "東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),)
+    )
     update = CaptionReadingUpdate(parent, "東京", True, "ja", 2, reading)
     for stale in (
-        replace(update, utterance_id=uuid4()), replace(update, text="京都"),
-        replace(update, translated=False), replace(update, target_language="zh-CN"),
+        replace(update, utterance_id=uuid4()),
+        replace(update, text="京都"),
+        replace(update, translated=False),
+        replace(update, target_language="zh-CN"),
         replace(update, revision=1),
     ):
         view.apply_caption_reading(stale)
@@ -2665,11 +2673,15 @@ def test_dashboard_late_reading_only_decorates_visible_turn_target_and_revision(
     view.apply_caption_reading(update)
     assert label is view.display_card._display_text and label.value == "東京"
     assert label.reading_runs == [("東京", "とうきょう")]
+    assert label.size == ordinary_size
     view.apply_caption_reading(replace(update, annotation=None))
     assert label.value == "東京" and not label.reading_runs and not label.reserve_readings
+    assert label.size == ordinary_size
     view.apply_caption_reading(replace(update, annotation=ReadingAnnotation.plain("東京")))
     assert not label.reserve_readings and not label.reading_runs
-    view.apply_caption_reading(replace(update, annotation=ReadingAnnotation.plain("東京"), eligible=True))
+    view.apply_caption_reading(
+        replace(update, annotation=ReadingAnnotation.plain("東京"), eligible=True)
+    )
     assert label.reserve_readings and not label.reading_runs
     view.apply_caption_reading(replace(update, annotation=ReadingAnnotation.plain("別")))
     assert label.value == "東京" and not label.reserve_readings and not label.reading_runs

@@ -178,10 +178,7 @@ async fn windows_graphics_word_readings_late_pixels_stay_inside_reserved_roles()
         visible_ends(&blocks[0], &blocks[1]),
         visible_ends(&pending_blocks[0], &pending_blocks[1])
     );
-    assert_eq!(
-        blocks[0].primary_lines,
-        pending_blocks[0].primary_lines
-    );
+    assert_eq!(blocks[0].primary_lines, pending_blocks[0].primary_lines);
     assert_eq!(blocks[1].primary_lines[0].text, "같이 👩‍💻 한 ㅋㅋ 北京");
     let upper = &blocks[0];
     let reading = &upper.reading_lines[0];
@@ -296,79 +293,98 @@ async fn windows_graphics_word_readings_late_pixels_stay_inside_reserved_roles()
 
 #[tokio::test]
 async fn windows_graphics_long_ruby_clips_complete_pairs_and_drops_an_oversize_reading() {
+    use puripuly_heart_overlay::renderer::LineRole;
+
     let renderer = CaptionRenderer::new().unwrap();
-    let primary = "寿".repeat(96);
+    let primary = format!("福{}", "寿".repeat(95));
     let secondary = "北京".repeat(40);
-    let mut payload = json!({"revision":1,"blocks":[{
-        "id":"ruby","occupant_key":"ruby","channel":"peer","appearance_seq":1,"block_variant":"finalized",
-        "primary_text":primary,"primary_language":"ja","secondary_text":secondary,"secondary_language":"zh",
-        "primary_reading_eligible":true,"secondary_reading_eligible":true
-    }]});
-    let mut runtime = OverlayRuntime::new(serde_json::from_value(payload.clone()).unwrap());
-    let (pending, _) = observe(&renderer, &runtime).await;
-    let too_long = "あ".repeat(128);
-    let mut words = vec![("寿", "ことぶき", "ja", "furigana"); 96];
-    words[0].1 = &too_long;
-    payload["revision"] = 2.into();
-    payload["blocks"][0]["primary_readings"] = spans(&words);
-    payload["blocks"][0]["secondary_readings"] = spans(&[("北京", "běi jīng", "zh", "pinyin"); 40]);
-    runtime.apply_snapshot(serde_json::from_value(payload).unwrap());
-    let (ready, _) = observe(&renderer, &runtime).await;
-    let block = &ready.layout().visible_blocks[0];
-    assert_eq!(pending.height(), ready.height());
-    assert_eq!(block.bounds, pending.layout().visible_blocks[0].bounds);
-    assert!(
-        block.primary_lines[0].text.len()
-            < pending.layout().visible_blocks[0].primary_lines[0]
-                .text
-                .len()
-    );
-    assert!(block.truncated_primary && block.truncated_secondary);
-    assert_eq!(block.primary_lines.len(), 2);
-    assert_eq!(block.reading_lines.len(), 3);
-    assert_fitted_guide(
-        &block.primary_lines[0],
-        &block.reading_lines[0],
-        132.0 * 0.8,
-        132.0 * 0.8 * 22.0 / 41.0,
-    );
-    assert_fitted_guide(
-        block.secondary_line.as_ref().unwrap(),
-        &block.reading_lines[2],
-        81.84 * 0.8,
-        81.84 * 0.8 * 18.0 / 25.0,
-    );
-    for (i, base) in block.primary_lines.iter().enumerate() {
-        let text = if i == 1 {
-            base.text.strip_suffix('…').unwrap()
+    let oversized = "あ".repeat(128);
+    let mut primary_words = [("寿", "ことぶき", "ja", "furigana"); 96];
+    primary_words[0] = ("福", &oversized, "ja", "furigana");
+    primary_words[95].1 = "じゅ";
+    let mut secondary_words = [("北京", "běi jīng", "zh", "pinyin"); 40];
+    secondary_words[39].1 = "Běijīng";
+
+    for guide_primary in [true, false] {
+        let mut payload = json!({"revision":1,"blocks":[{
+            "id":"ruby","occupant_key":"ruby","channel":"peer","appearance_seq":1,"block_variant":"finalized",
+            "primary_text":primary,"primary_language":"ja","secondary_text":secondary,"secondary_language":"zh",
+            "secondary_enabled":true,"primary_reading_eligible":guide_primary,"secondary_reading_eligible":!guide_primary
+        }]});
+        let mut runtime = OverlayRuntime::new(serde_json::from_value(payload.clone()).unwrap());
+        let (pending, _) = observe(&renderer, &runtime).await;
+        let waiting = &pending.layout().visible_blocks[0];
+        assert!(waiting.reading_lines.is_empty());
+
+        payload["revision"] = 2.into();
+        if guide_primary {
+            payload["blocks"][0]["primary_readings"] = spans(&primary_words);
         } else {
-            &base.text
-        };
-        assert_eq!(
-            block.reading_lines[i].text,
-            vec!["ことぶき"; text.matches('寿').count() - usize::from(i == 0)].join(" ")
-        );
-    }
-    let secondary = &block.secondary_line.as_ref().unwrap().text;
-    let text = secondary.strip_suffix('…').unwrap();
-    assert_eq!(text, "北京".repeat(text.matches("北京").count()));
-    assert_eq!(
-        block.reading_lines[2].text,
-        vec!["běi jīng"; text.matches("北京").count()].join(" ")
-    );
-    assert!(block.bounds.bottom_px <= ready.height() as f32);
-    let pixels = read_pixels(&ready);
-    for lane in &block.reading_lines {
-        let end = (lane.origin_y + lane.font_size_px * 1.5).ceil() as usize;
-        let extent = color_extent(
-            &pixels,
-            ready.width() as usize,
-            lane,
-            0..ready.width() as usize,
-            end,
-        )
-        .unwrap();
-        assert!(extent.0 > 0 && extent.1 + 1 < ready.width() as usize);
+            payload["blocks"][0]["secondary_readings"] = spans(&secondary_words);
+        }
+        runtime.apply_snapshot(serde_json::from_value(payload).unwrap());
+        let (ready, _) = observe(&renderer, &runtime).await;
+        let block = &ready.layout().visible_blocks[0];
+        assert_eq!(ready.height(), pending.height());
+        assert_eq!(block.bounds, waiting.bounds);
+        assert!(block.bounds.top_px >= 0.0 && block.bounds.bottom_px <= ready.height() as f32);
+        assert!(block.truncated_primary && block.truncated_secondary);
+        assert_eq!(block.primary_lines.len(), 2);
+        let secondary_line = block.secondary_line.as_ref().unwrap();
+
+        if guide_primary {
+            assert_eq!(block.reading_lines.len(), block.primary_lines.len());
+            let mut visible = 0;
+            for (i, (base, guide)) in block
+                .primary_lines
+                .iter()
+                .zip(&block.reading_lines)
+                .enumerate()
+            {
+                let text = if i == 0 {
+                    base.text.strip_prefix('福').unwrap()
+                } else {
+                    base.text.strip_suffix('…').unwrap()
+                };
+                let count = text.chars().count();
+                assert!(count > 0 && text.chars().all(|c| c == '寿'));
+                visible += count;
+                assert_eq!(guide.role, LineRole::PrimaryReading);
+                assert_eq!(guide.text, vec!["ことぶき"; count].join(" "));
+                assert_fitted_guide(base, guide, 132.0 * 0.8, 132.0 * 0.8 * 22.0 / 41.0);
+            }
+            assert!(visible < primary_words.len() - 1);
+        } else {
+            let [guide] = block.reading_lines.as_slice() else {
+                panic!("expected one guide for the visible secondary row");
+            };
+            let text = secondary_line.text.strip_suffix('…').unwrap();
+            let count = text.matches("北京").count();
+            assert!(count > 0 && count < secondary_words.len());
+            assert_eq!(text, "北京".repeat(count));
+            assert_eq!(guide.role, LineRole::SecondaryReading);
+            assert_eq!(guide.text, vec!["běi jīng"; count].join(" "));
+            assert_fitted_guide(
+                secondary_line,
+                guide,
+                81.84 * 0.8,
+                81.84 * 0.8 * 18.0 / 25.0,
+            );
+        }
+
+        let pixels = read_pixels(&ready);
+        let width = ready.width() as usize;
+        for guide in &block.reading_lines {
+            let extent = color_extent(
+                &pixels,
+                width,
+                guide,
+                0..width,
+                block.bounds.bottom_px.ceil() as usize,
+            )
+            .unwrap();
+            assert!(extent.0 > 0 && extent.1 + 1 < width);
+        }
     }
 }
 
@@ -531,7 +547,10 @@ async fn windows_graphics_plain_coverage_without_eligibility_preserves_unannotat
             .all(|b| b.reading_lines.is_empty()));
         if eligible {
             assert_eq!(frame.height(), plain.height());
-            assert!(frame.layout().visible_blocks[0].primary_lines[0].font_size_px < plain.layout().visible_blocks[0].primary_lines[0].font_size_px);
+            assert!(
+                frame.layout().visible_blocks[0].primary_lines[0].font_size_px
+                    < plain.layout().visible_blocks[0].primary_lines[0].font_size_px
+            );
         } else {
             assert_eq!(frame.height(), plain.height());
             assert_eq!(frame.layout().visible_blocks, plain.layout().visible_blocks);
@@ -743,53 +762,98 @@ async fn windows_graphics_peer_secondary_source_keeps_guide_fit_and_logical_admi
     server.await.unwrap();
 }
 
-async fn fixed_frame(renderer: &CaptionRenderer, runtime: &OverlayRuntime, scale: f32) -> RenderedFrame {
+async fn fixed_frame(
+    renderer: &CaptionRenderer,
+    runtime: &OverlayRuntime,
+    scale: f32,
+) -> RenderedFrame {
     let geometry = puripuly_heart_overlay::basic_scroll::Geometry::new(scale);
     let mut blocks = runtime.caption_blocks();
     geometry.place(&mut blocks);
     let frame = renderer.render_blocks(blocks).unwrap();
-    assert_eq!(renderer.prepare_frame_for_submission(&Default::default()).await, ReadinessOutcome::Ready);
-    assert_eq!((frame.width(),frame.height()),(3072,geometry.height));
-    assert_eq!(frame.diagnostics().directwrite_layout_success_count,1);
+    assert_eq!(
+        renderer
+            .prepare_frame_for_submission(&Default::default())
+            .await,
+        ReadinessOutcome::Ready
+    );
+    assert_eq!((frame.width(), frame.height()), (3072, geometry.height));
+    assert_eq!(frame.diagnostics().directwrite_layout_success_count, 1);
     frame
 }
 
 #[tokio::test]
 async fn windows_graphics_fixed_readings_keep_both_one_sided_arrangements() {
-    use puripuly_heart_overlay::basic_scroll::{Geometry,SCALE};
-    for scale in [1.,0.8] {
-        let renderer=CaptionRenderer::new_for_scroll_view(None,Geometry::new(scale)).unwrap();
-        renderer.set_presentation(CaptionPresentation { text_scale:scale,speaker_divider:true,..Default::default() });
-        let mut scene=json!({"revision":1,"blocks":[
+    use puripuly_heart_overlay::basic_scroll::{Geometry, SCALE};
+    for scale in [1., 0.8] {
+        let renderer = CaptionRenderer::new_for_scroll_view(None, Geometry::new(scale)).unwrap();
+        renderer.set_presentation(CaptionPresentation {
+            text_scale: scale,
+            speaker_divider: true,
+            ..Default::default()
+        });
+        let mut scene = json!({"revision":1,"blocks":[
             {"id":"one","occupant_key":"one","appearance_seq":1,"channel":"self","block_variant":"finalized","primary_language":"ko","primary_text":"다음 역에서\n다시 만나요.","secondary_enabled":true,"secondary_language":"zh","secondary_text":"北京","secondary_reading_eligible":true},
             {"id":"two","occupant_key":"two","appearance_seq":2,"channel":"peer","block_variant":"active_peer","primary_language":"ja","primary_text":"東京\n学校","primary_reading_eligible":true,"secondary_enabled":true,"secondary_language":"en","secondary_text":"Meet me here."}
         ]});
-        let mut runtime=OverlayRuntime::new(serde_json::from_value(scene.clone()).unwrap());
-        let pending=fixed_frame(&renderer,&runtime,scale).await;
-        let blank=read_pixels(&pending);
-        scene["revision"]=2.into();
-        scene["blocks"][0]["secondary_readings"]=spans(&[("北京","běi jīng","zh","pinyin")]);
-        scene["blocks"][1]["primary_readings"]=spans(&[("東京","とうきょう","ja","furigana"),("\n","","",""),("学校","がっこう","ja","furigana")]);
+        let mut runtime = OverlayRuntime::new(serde_json::from_value(scene.clone()).unwrap());
+        let pending = fixed_frame(&renderer, &runtime, scale).await;
+        let blank = read_pixels(&pending);
+        scene["revision"] = 2.into();
+        scene["blocks"][0]["secondary_readings"] = spans(&[("北京", "běi jīng", "zh", "pinyin")]);
+        scene["blocks"][1]["primary_readings"] = spans(&[
+            ("東京", "とうきょう", "ja", "furigana"),
+            ("\n", "", "", ""),
+            ("学校", "がっこう", "ja", "furigana"),
+        ]);
         runtime.apply_snapshot(serde_json::from_value(scene).unwrap());
-        let ready=fixed_frame(&renderer,&runtime,scale).await;
-        let ink=read_pixels(&ready);
-        assert_eq!(ready.layout().speaker_divider,pending.layout().speaker_divider);
-        for (i,(shown,waiting)) in ready.layout().visible_blocks.iter().zip(&pending.layout().visible_blocks).enumerate() {
-            assert_eq!(shown.bounds,waiting.bounds);
-            let bases=|b:&VisibleCaptionBlock| b.primary_lines.iter().chain(b.secondary_line.iter()).map(|l|(l.text.clone(),l.origin_y,l.font_size_px)).collect::<Vec<_>>();
-            assert_eq!(bases(shown),bases(waiting));
-            assert_eq!(shown.primary_lines.len(),2);
+        let ready = fixed_frame(&renderer, &runtime, scale).await;
+        let ink = read_pixels(&ready);
+        assert_eq!(
+            ready.layout().speaker_divider,
+            pending.layout().speaker_divider
+        );
+        for (i, (shown, waiting)) in ready
+            .layout()
+            .visible_blocks
+            .iter()
+            .zip(&pending.layout().visible_blocks)
+            .enumerate()
+        {
+            assert_eq!(shown.bounds, waiting.bounds);
+            let bases = |b: &VisibleCaptionBlock| {
+                b.primary_lines
+                    .iter()
+                    .chain(b.secondary_line.iter())
+                    .map(|l| (l.text.clone(), l.origin_y, l.font_size_px))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(bases(shown), bases(waiting));
+            assert_eq!(shown.primary_lines.len(), 2);
             assert!(shown.secondary_line.is_some());
-            assert_eq!(shown.primary_lines[0].font_size_px,132.*scale*0.9);
-            assert_eq!(shown.reading_lines.iter().map(|l|l.text.as_str()).collect::<Vec<_>>(),
-                if i==0 {vec!["běi jīng"]} else {vec!["とうきょう","がっこう"]});
+            assert_eq!(shown.primary_lines[0].font_size_px, 132. * scale * 0.9);
+            assert_eq!(
+                shown
+                    .reading_lines
+                    .iter()
+                    .map(|l| l.text.as_str())
+                    .collect::<Vec<_>>(),
+                if i == 0 {
+                    vec!["běi jīng"]
+                } else {
+                    vec!["とうきょう", "がっこう"]
+                }
+            );
             for l in &shown.reading_lines {
-                let first=(l.visual_bounds.top_px*SCALE).floor() as usize;
-                let end=(l.visual_bounds.bottom_px*SCALE).ceil() as usize;
-                assert!(first as f32>=shown.bounds.top_px*SCALE-1. && end as f32<=shown.bounds.bottom_px*SCALE+1.);
-                let bytes=first*3072*4..end*3072*4;
-                assert!(ink[bytes.clone()].chunks_exact(4).any(|p|p[3]>127));
-                assert!(blank[bytes].chunks_exact(4).all(|p|p[3]<=1));
+                let first = (l.visual_bounds.top_px * SCALE).floor() as usize;
+                let end = (l.visual_bounds.bottom_px * SCALE).ceil() as usize;
+                assert!(
+                    first as f32 >= shown.bounds.top_px * SCALE - 1.
+                        && end as f32 <= shown.bounds.bottom_px * SCALE + 1.
+                );
+                let bytes = first * 3072 * 4..end * 3072 * 4;
+                assert!(ink[bytes.clone()].chunks_exact(4).any(|p| p[3] > 127));
+                assert!(blank[bytes].chunks_exact(4).all(|p| p[3] <= 1));
             }
         }
     }
@@ -797,36 +861,54 @@ async fn windows_graphics_fixed_readings_keep_both_one_sided_arrangements() {
 
 #[tokio::test]
 async fn windows_graphics_overflow_omits_whole_roles_without_moving_bases() {
-    let renderer=CaptionRenderer::new().unwrap();
-    let mut scene=json!({"revision":1,"blocks":[{
+    let renderer = CaptionRenderer::new().unwrap();
+    let mut scene = json!({"revision":1,"blocks":[{
         "id":"reading","occupant_key":"reading","appearance_seq":1,"channel":"peer","block_variant":"finalized",
         "primary_language":"zh","primary_text":"北京","primary_reading_eligible":true,
         "secondary_language":"zh","secondary_text":"女儿","secondary_enabled":true,"secondary_reading_eligible":true
     }]});
-    let mut runtime=OverlayRuntime::new(serde_json::from_value(scene.clone()).unwrap());
-    let (pending,_)=observe(&renderer,&runtime).await;
-    let baseline=&pending.layout().visible_blocks[0];
+    let mut runtime = OverlayRuntime::new(serde_json::from_value(scene.clone()).unwrap());
+    let (pending, _) = observe(&renderer, &runtime).await;
+    let baseline = &pending.layout().visible_blocks[0];
     let excess = format!("a{}", "\u{0301}".repeat(48));
-    for (index,(p,s,expected)) in [
-        ("běi jīng","nǚ ér",vec!["běi jīng","nǚ ér"]),
-        (excess.as_str(),"nǚ ér",vec!["nǚ ér"]),
-        ("běi jīng",excess.as_str(),vec!["běi jīng"]),
-        (excess.as_str(),excess.as_str(),vec![]),
-    ].into_iter().enumerate() {
-        scene["revision"]=(index+2).into();
-        scene["blocks"][0]["primary_readings"]=spans(&[("北京",p,"zh","pinyin")]);
-        scene["blocks"][0]["secondary_readings"]=spans(&[("女儿",s,"zh","pinyin")]);
+    for (index, (p, s, expected)) in [
+        ("běi jīng", "nǚ ér", vec!["běi jīng", "nǚ ér"]),
+        (excess.as_str(), "nǚ ér", vec!["nǚ ér"]),
+        ("běi jīng", excess.as_str(), vec!["běi jīng"]),
+        (excess.as_str(), excess.as_str(), vec![]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        scene["revision"] = (index + 2).into();
+        scene["blocks"][0]["primary_readings"] = spans(&[("北京", p, "zh", "pinyin")]);
+        scene["blocks"][0]["secondary_readings"] = spans(&[("女儿", s, "zh", "pinyin")]);
         runtime.apply_snapshot(serde_json::from_value(scene.clone()).unwrap());
-        let (frame,_)=observe(&renderer,&runtime).await;
-        let block=&frame.layout().visible_blocks[0];
-        assert_eq!(frame.height(),pending.height());
-        assert_eq!(block.bounds,baseline.bounds);
-        assert_eq!(block.reading_lines.iter().map(|l|l.text.as_str()).collect::<Vec<_>>(),expected);
-        for (base,waiting) in block.primary_lines.iter().chain(&block.secondary_line).zip(baseline.primary_lines.iter().chain(&baseline.secondary_line)) {
-            assert_eq!((&base.text,base.font_size_px,base.origin_y),(&waiting.text,waiting.font_size_px,waiting.origin_y));
+        let (frame, _) = observe(&renderer, &runtime).await;
+        let block = &frame.layout().visible_blocks[0];
+        assert_eq!(frame.height(), pending.height());
+        assert_eq!(block.bounds, baseline.bounds);
+        assert_eq!(
+            block
+                .reading_lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        for (base, waiting) in block.primary_lines.iter().chain(&block.secondary_line).zip(
+            baseline
+                .primary_lines
+                .iter()
+                .chain(&baseline.secondary_line),
+        ) {
+            assert_eq!(
+                (&base.text, base.font_size_px, base.origin_y),
+                (&waiting.text, waiting.font_size_px, waiting.origin_y)
+            );
         }
-        assert_eq!(block.primary_lines[0].text,"北京");
-        assert_eq!(block.secondary_line.as_ref().unwrap().text,"女儿");
+        assert_eq!(block.primary_lines[0].text, "北京");
+        assert_eq!(block.secondary_line.as_ref().unwrap().text, "女儿");
         assert!(!block.truncated_primary && !block.truncated_secondary);
     }
 }

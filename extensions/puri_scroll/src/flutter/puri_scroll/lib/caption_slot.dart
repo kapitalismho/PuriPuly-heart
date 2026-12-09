@@ -200,12 +200,12 @@ class _SlotRole {
       annotated = spec.runs.isNotEmpty ? _Shape(spec, env, true) : null,
       band =
           spec.readingBand * env.$3.scale(spec.readingSize) / spec.readingSize;
+  double guideEm(_Environment env) => env.$3.scale(spec.readingSize);
   final ReadingParagraph spec;
   final double band;
   final _Shape plain;
   final _Shape? annotated;
   bool get hasGuides => annotated?.hasGuides ?? false;
-  bool get waiting => band > 0 && spec.runs.isEmpty;
   _Shape shape(bool guides) => guides && hasGuides ? annotated! : plain;
   void dispose() {
     plain.dispose();
@@ -307,22 +307,32 @@ class _Row {
     complete = pairs.every(
       (p) => !p.$1.base.didExceedMaxLines && !p.$1.reading.didExceedMaxLines,
     );
+    final baseline = layout.paragraph.computeDistanceToActualBaseline(
+      TextBaseline.alphabetic,
+    );
+    final bases = [
+      for (final (pair, box) in pairs)
+        (
+          pair.base,
+          Offset(
+            box.center.dx - pair.base.width / 2,
+            -pair.base.computeDistanceToActualBaseline(TextBaseline.alphabetic),
+          ),
+        ),
+    ];
     base = _Band(
       Rect.fromLTWH(
         line?.left ?? 0,
-        0,
+        -baseline,
         line?.width ?? 0,
         line == null
             ? layout.paragraph.preferredLineHeight
             : layout.paragraph.height,
       ),
       (canvas, offset) {
-        layout.paragraph.paint(canvas, offset);
-        for (final (pair, box) in pairs) {
-          pair.base.paint(
-            canvas,
-            offset + Offset(box.center.dx - pair.base.width / 2, box.top),
-          );
+        layout.paragraph.paint(canvas, offset - Offset(0, baseline));
+        for (final (painter, origin) in bases) {
+          painter.paint(canvas, offset + origin);
         }
       },
     );
@@ -361,6 +371,7 @@ class _SlotLayout {
       ];
   final _Environment env;
   final List<_SlotRole> roles;
+  late final _rails = _reserve();
   bool get hasGuides => roles.any((r) => r.hasGuides);
   void dispose() {
     for (final role in roles) {
@@ -368,32 +379,118 @@ class _SlotLayout {
     }
   }
 
-  _Frame pending() {
+  static const _edge = 2.0;
+  static const _rowGap = 2.0;
+  static const _roleGap = 3.0;
+
+  List<List<double>> _reserve() {
     final height = env.$1.height;
-    final roleGap = roles.length == 2 ? math.max(3.0, height * 0.085) : 0.0;
-    var base = 0.0, reserve = 0.0;
-    for (final role in roles) {
-      for (final row in role.plain.rows) {
-        base += row.base.envelope.height;
+    final cells = [
+      for (var i = 0; i < roles.length; i++)
+        for (final row in roles[i].plain.rows)
+          (
+            role: i,
+            box: row.base.envelope,
+            em: math.min(
+              row.base.envelope.height,
+              env.$3.scale(
+                roles[i].spec.style.fontSize ?? row.base.envelope.height,
+              ),
+            ),
+          ),
+    ];
+    final eligible =
+        (roles.first.band > 0 ? 1 : 0) |
+        (roles.length > 1 && roles.last.band > 0 ? 2 : 0);
+    double guideSpace(int role, int mask) =>
+        (mask & (1 << role)) == 0 ? 0.0 : _rowGap + roles[role].guideEm(env);
+    double demand(int mask) {
+      var h = 2 * _edge;
+      int? previous;
+      for (final c in cells) {
+        if (previous != null) h += previous == c.role ? _rowGap : _roleGap;
+        h += c.em + guideSpace(c.role, mask);
+        previous = c.role;
       }
-      reserve += role.band * role.plain.rows.length;
+      return h;
     }
-    final gap = math.min(roleGap, math.max(0.0, height - base));
-    final bands = reserve == 0
+
+    var mask = (eligible & 2) != 0 ? 2 : eligible;
+    for (final candidate in [eligible, eligible & 2, eligible & 1]) {
+      if (candidate != 0 && demand(candidate) <= height) {
+        mask = candidate;
+        break;
+      }
+    }
+    if ((eligible & 1) != 0 &&
+        roles.first.plain.rows.length == 1 &&
+        (roles.first.spec.maxLines ?? 1) > 1 &&
+        demand(mask) + _rowGap + cells.first.em + guideSpace(0, mask) <=
+            height) {
+      cells.insert(1, cells.first);
+    }
+    final base = demand(0);
+    final reserved = demand(mask) - base;
+    final fraction = reserved == 0
         ? 0.0
-        : ((height - base - gap - 4) / reserve).clamp(0.0, 1.0);
-    var y = math.max(0.0, (height - base - gap - reserve * bands) / 2);
-    final places = <_Placement>[];
-    for (var i = 0; i < roles.length; i++) {
-      if (i > 0) y += gap;
-      final role = roles[i];
-      for (var j = 0; j < role.plain.rows.length; j++) {
-        places.add((role: i, row: j, guide: false, y: y));
-        y += role.plain.rows[j].base.envelope.height + role.band * bands;
-      }
+        : ((height - base) / reserved).clamp(0.0, 1.0);
+    final slack = math.max(0.0, height - base - reserved * fraction);
+    final between = roles.length < 2
+        ? 0.0
+        : math.min(slack / 2, math.max(0.0, height * 0.085 - _roleGap));
+    var leading = 0.0;
+    double guideLeading(int role) => (mask & (1 << role)) == 0
+        ? 0.0
+        : math.max(0.0, roles[role].band - guideSpace(role, mask));
+    for (final c in cells) {
+      leading += c.box.height - c.em + guideLeading(c.role);
     }
-    return (mainGuides: false, subGuides: false, placements: places);
+    final restore = leading == 0
+        ? 0.0
+        : math.min(1.0, (slack - between) / leading);
+    var y = _edge + (slack - between - leading * restore) / 2;
+    final rails = [for (final _ in roles) <double>[]];
+    int? previous;
+    for (final c in cells) {
+      if (previous != null)
+        y += previous == c.role ? _rowGap : _roleGap + between;
+      final advance = c.em + (c.box.height - c.em) * restore;
+      final ascent = c.box.height > 0
+          ? -c.box.top * advance / c.box.height
+          : 0.0;
+      final baseline = c.box.height <= height
+          ? (y + ascent).clamp(-c.box.top, height - c.box.bottom)
+          : y + ascent;
+      rails[c.role].add((baseline * env.$5).roundToDouble() / env.$5);
+      y +=
+          advance +
+          guideSpace(c.role, mask) * fraction +
+          guideLeading(c.role) * restore;
+      previous = c.role;
+    }
+    if ((eligible & 1) != 0 &&
+        rails.first.length == 1 &&
+        (roles.first.spec.maxLines ?? 1) > 1) {
+      final first = cells.first;
+      final limit = rails.length > 1
+          ? rails[1].first + cells.last.box.top - _roleGap
+          : height - _edge;
+      final lastBaseline =
+          ((limit - first.box.bottom) * env.$5).floor() / env.$5;
+      if (lastBaseline > rails.first.first) rails.first.add(lastBaseline);
+    }
+    return rails;
   }
+
+  _Frame pending() => (
+    mainGuides: false,
+    subGuides: false,
+    placements: [
+      for (var i = 0; i < roles.length; i++)
+        for (var j = 0; j < roles[i].plain.rows.length; j++)
+          (role: i, row: j, guide: false, y: _rails[i][j]),
+    ],
+  );
 
   Future<_Frame?> resolve(bool Function() current) async {
     final ink = <_Band, Rect?>{};
@@ -407,93 +504,61 @@ class _SlotLayout {
     ];
     await _measureBands(bands, env.$5, ink, current);
     if (!current()) return null;
-    final tried = <(bool, bool)>{};
-    for (final choice in const [(true, true), (false, true), (true, false)]) {
-      final main = choice.$1 && (roles.first.hasGuides || roles.first.waiting);
-      final sub =
-          choice.$2 &&
-          roles.length > 1 &&
-          (roles.last.hasGuides || roles.last.waiting);
-      if (!tried.add((main, sub)) ||
-          !(main && roles.first.hasGuides || sub && roles.last.hasGuides))
-        continue;
-      final frame = _pack(ink, main, sub);
-      if (frame != null) return frame;
+    final main = roles.first.hasGuides;
+    final sub = roles.length > 1 && roles.last.hasGuides;
+    if (main && sub) {
+      final both = _fit(ink, true, true);
+      if (both != null) return both;
+    }
+    if (sub) {
+      final secondary = _fit(ink, false, true);
+      if (secondary != null) return secondary;
+    }
+    if (main) {
+      final primary = _fit(ink, true, false);
+      if (primary != null) return primary;
     }
     return pending();
   }
 
-  _Frame? _pack(Map<_Band, Rect?> ink, bool main, bool sub) {
-    final entries =
-        <
-          ({
-            int role,
-            int row,
-            bool guide,
-            double top,
-            double height,
-            double gap,
-          })
-        >[];
-    var total = 4.0;
-    for (var i = 0; i < roles.length; i++) {
-      final role = roles[i];
-      final guided = i == 0 ? main : sub;
-      final rows = role.shape(guided).rows;
-      for (var j = 0; j < rows.length; j++) {
+  _Frame? _fit(Map<_Band, Rect?> ink, bool main, bool sub) {
+    final placements = <_Placement>[];
+    var limit = env.$1.height - _edge;
+    for (var i = roles.length - 1; i >= 0; i--) {
+      final rows = roles[i].shape(i == 0 ? main : sub).rows;
+      if (rows.length > _rails[i].length) return null;
+      for (var j = rows.length - 1; j >= 0; j--) {
         final row = rows[j];
-        for (final label in [false, true]) {
-          final band = label ? row.guide : row.base;
-          if (band == null) {
-            if (guided && role.waiting) total += 2 + role.band;
-            continue;
-          }
-          final rect = ink[band];
-          if (rect == null || (label && rect.isEmpty)) return null;
-          final h = rect.isEmpty ? band.envelope.height : rect.height;
-          final gap = entries.isEmpty
-              ? 0.0
-              : !label && j == 0
-              ? 3.0
-              : 2.0;
-          entries.add((
+        final base = ink[row.base];
+        if (base == null) return null;
+        final dy = _rails[i][j];
+        final extent = base.isEmpty ? row.base.envelope : base;
+        final top = dy + extent.top, bottom = dy + extent.bottom;
+        if (top < _edge || bottom > limit) return null;
+        placements.add((role: i, row: j, guide: false, y: dy));
+        if (row.guide case final band?) {
+          final guide = ink[band];
+          if (guide == null || guide.isEmpty) return null;
+          final first = ((bottom + _rowGap - guide.top) * env.$5).ceil();
+          final last = ((limit - guide.bottom) * env.$5).floor();
+          if (last < first) return null;
+          final preferred =
+              ((bottom +
+                          math.max(_rowGap, roles[i].guideEm(env) * 0.2) -
+                          guide.top) *
+                      env.$5)
+                  .round();
+          placements.add((
             role: i,
             row: j,
-            guide: label,
-            top: rect.top,
-            height: h,
-            gap: gap,
+            guide: true,
+            y: preferred.clamp(first, last) / env.$5,
           ));
-          total += h + gap;
         }
+        limit = top - (j == 0 ? _roleGap : _rowGap);
       }
     }
-    final slack = env.$1.height - total;
-    if (slack < 0) return null;
-    final roleExtra = roles.length > 1
-        ? math.min(slack, env.$1.height * 0.085)
-        : 0.0;
-    final interior = entries.where((e) => e.guide || e.row > 0).length;
-    final rowExtra = interior == 0
-        ? 0.0
-        : math.min((slack - roleExtra) / interior, env.$1.height * 0.025);
-    var y = 2 + (slack - roleExtra - rowExtra * interior) / 2;
-    final placements = <_Placement>[];
-    for (final e in entries) {
-      y += e.gap;
-      if (e.role == 1 && !e.guide && e.row == 0) y += roleExtra;
-      if (e.guide || e.row > 0) y += rowExtra;
-      final origin = ((y - e.top) * env.$5).round() / env.$5;
-      placements.add((role: e.role, row: e.row, guide: e.guide, y: origin));
-      y += e.height;
-      if (!e.guide && roles[e.role].waiting && (e.role == 0 ? main : sub))
-        y += 2 + roles[e.role].band;
-    }
-    return (
-      mainGuides: main && roles.first.hasGuides,
-      subGuides: sub && roles.last.hasGuides,
-      placements: placements,
-    );
+    return (mainGuides: main, subGuides: sub, placements: placements);
   }
 }
 

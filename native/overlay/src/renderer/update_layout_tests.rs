@@ -200,7 +200,10 @@ fn windows_graphics_layout_cache_counts_membership_before_mutation_even_on_failu
         );
         (
             result,
-            (diagnostics.layout_cache_hits, diagnostics.layout_cache_misses),
+            (
+                diagnostics.layout_cache_hits,
+                diagnostics.layout_cache_misses,
+            ),
         )
     };
 

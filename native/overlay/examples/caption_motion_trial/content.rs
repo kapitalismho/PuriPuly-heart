@@ -144,7 +144,11 @@ pub(super) fn receipt(
     let dir = Path::new(&root);
     std::fs::create_dir_all(dir)?;
     let name = format!("{kind}-{fixture}-{scale}");
-    let mut files = json!({});
+    let mut files = observation
+        .as_object_mut()
+        .unwrap()
+        .remove("raw")
+        .unwrap_or_else(|| json!({}));
     for &(label, bytes) in raw {
         let file = format!("{name}-{label}.bgra");
         std::fs::write(dir.join(&file), bytes)?;

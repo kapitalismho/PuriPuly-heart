@@ -18,13 +18,14 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def composed_frames(trace):
+def composed_frames(trace, *, initial_front=None):
     """A successful return can only credit the concrete frame that finished rendering."""
     keys = ("frame_id", "source_generation", "output_index", "sampled_shift_px", "pose_sample_ms")
     successes = []
     pending = ready = discarded = None
     prepared = None
-    draws = last_id = 0
+    draws = 0
+    last_id = initial_front if initial_front is not None else 0
     for event in trace:
         kind = event["event_kind"]
         if kind == "semantic_prepare":
@@ -33,7 +34,7 @@ def composed_frames(trace):
                 pending is None
                 and prepared is None
                 and discarded is None
-                and event["prior_frame_id"] == (prior["frame_id"] if prior else None)
+                and event["prior_frame_id"] == (prior["frame_id"] if prior else initial_front)
                 and (prior is None or ns(prior["ms"]) <= ns(event["ms"])),
                 "semantic source preparation did not retain the last submitted frame",
             )
@@ -120,8 +121,16 @@ def composed_frames(trace):
 def successful_fronts(report, marks):
     """Match each observed front to its last successful texture submission, not a target pose."""
     trace = report["publication_trace"]
-    frames = composed_frames(trace)
+    initial = report.get("cue", {}).get("pool")
+    frames = composed_frames(trace, initial_front=initial["frame_id"] if initial else None)
     publications = [e for e, _ in frames]
+    if initial:
+        require(
+            publications
+            and publications[0]["output_index"] != initial["output_index"]
+            and publications[0]["source_generation"] > initial["source_generation"],
+            "first case publication did not replace the retained title in the alternate output",
+        )
     live = report["mode"] == "live"
     scroll = report["variant"] == "scroll"
     generation = None
@@ -423,6 +432,11 @@ def reading_sequence(report, marks):
         and marks["overflow-hold"]["slots"] == [full, lower],
         "missing both-fit, pressure-priority or one-sided promoted Pinyin scene",
     )
+    removal = marks["cue-removal"]["slots"]
+    require(
+        removal == [full, dict(lower, secondary=READING_CUES["cue-removal"][0][2])],
+        "removal instruction changed the pressure turn, guide or unrelated caption",
+    )
     for name, m in marks.items():
         for i, (slot, block) in enumerate(zip(m["slots"], m["layout"]["blocks"], strict=True)):
             rows = block["rows"]
@@ -430,7 +444,7 @@ def reading_sequence(report, marks):
                 role: [word for u in reading_units(slot, role) for word in u[1].split()]
                 for role in ("primary", "secondary")
             }
-            if name in ("overflow", "overflow-hold") and i == 0:
+            if name in ("overflow", "overflow-hold", "cue-removal") and i == 0:
                 wanted["primary"] = []
             require(
                 quality.guide_tokens(rows) == wanted,
@@ -451,6 +465,12 @@ def reading_sequence(report, marks):
                 and not block["truncated_secondary"],
                 "missing base text or exceeded two-primary/one-secondary reading budget",
             )
+            if name in ("cue-direction", "cue-late", "cue-priority"):
+                require(
+                    not wanted["primary"] and not wanted["secondary"] and len(m["slots"]) == 1,
+                    "instruction must occupy a separate ordinary caption before measurement",
+                )
+                continue
             top, height = reading_region(report["geometry"], m["slots"], i)
             scale = report["geometry"]["raster_scale"]
             require(
@@ -466,15 +486,25 @@ def reading_sequence(report, marks):
                     "shaped base or guide is outside its protected reading slot",
                 )
     for start, end in (
-        ("reference-pair", "lone-pending"),
+        ("reference-pair", "cue-late"),
         ("half-rest", "promoted"),
-        ("retarget-rest", "overflow"),
-        ("overflow", "clear"),
+        ("retarget-rest", "cue-priority"),
+        ("overflow", "cue-removal"),
         ("clear", "idle"),
     ):
         require(
             marks[end]["scheduled_ms"] - marks[start]["scheduled_ms"] >= 1000,
             "reading condition is scheduled too briefly for observation",
+        )
+    for name, following in (
+        ("cue-direction", "reference-pair"),
+        ("cue-late", "lone-pending"),
+        ("cue-priority", "overflow"),
+        ("cue-removal", "clear"),
+    ):
+        require(
+            marks[following]["scheduled_ms"] - marks[name]["scheduled_ms"] >= 2500,
+            "instruction not held before its intended reading comparison",
         )
     if report["variant"] == "scroll" and report["mode"] == "offline":
         require(
@@ -809,6 +839,132 @@ def ink_exception(report, by_name):
             )
 
 
+READING_CUES = {
+    "cue-direction": [
+        ("I:direction", "primary", "Reading direction"),
+        ("I:direction", "secondary", "Top: both rows have guides. Bottom: translation only."),
+    ],
+    "cue-late": [
+        ("I:late", "primary", "Late guides"),
+        ("I:late", "secondary", "Watch the Korean main gain guides as it moves up."),
+    ],
+    "cue-priority": [
+        ("I:priority", "primary", "Reading priority"),
+        ("I:priority", "secondary", "With limited space, the translation keeps its guide."),
+    ],
+    "cue-removal": [("R:cue", "secondary", "Next: both captions and their guides disappear.")],
+}
+VARIANT_LABELS = {"scroll": "SCROLL | Basic scroll 220 ms", "off": "OFF | no motion"}
+
+
+def label_proof(mark, expected, report, *, alpha=None):
+    layout = {b["id"]: b for b in mark["layout"]["blocks"]}
+    labels = mark["labels"]
+    require(
+        [(label["block_id"], label["role"], label["text"]) for label in labels] == expected,
+        "missing, reordered or incorrect wearer-facing instruction",
+    )
+    scale = report["geometry"]["raster_scale"]
+    width, height = report["geometry"]["viewport"]
+    prior = 0
+    for ident, label in zip(expected, labels, strict=True):
+        block, role, text = ident
+        b = layout[block]
+        row = b["rows"][role]
+        require(
+            b["primary_lines"] == [text] if role == "primary" else b["secondary_line"] == text,
+            "wearer instruction not present in the corresponding submitted layout",
+        )
+        if role == "primary":
+            require(len(row) == 1, "instruction cannot be clipped or split between primary rows")
+            row = row[0]
+        left, top, right, bottom = row["ink_bounds"]
+        box = label["bbox"]
+        require(
+            row["text"] == text
+            and row["role"] == role
+            and box
+            == [
+                math.floor(left * scale),
+                math.floor(top * scale),
+                math.ceil(right * scale),
+                math.ceil(bottom * scale),
+            ]
+            and 0 <= box[0] < box[2] <= width
+            and prior <= box[1] < box[3] <= height,
+            "instruction region does not belong to its shaped role or overlaps another label",
+        )
+        prior = box[3]
+        if report["mode"] == "live":
+            require(label["ink"] is None, "live cue must not be credited with a readback")
+        else:
+            require(
+                quality.positive(label["ink"])
+                and label["ink"] <= (box[2] - box[0]) * (box[3] - box[1]),
+                "missing actual ink for a required wearer-facing label",
+            )
+            if alpha is not None:
+                with alpha.crop(tuple(box)) as pixels:
+                    require(
+                        sum(pixels.histogram()[1:]) == label["ink"],
+                        "submitted PNG is missing its role-specific label",
+                    )
+
+
+def cue_proof(cue, report, directory, codec):
+    case = report["case"]
+    variant = VARIANT_LABELS[report["variant"]]
+    require(
+        cue["case_label"] == case
+        and cue["variant_label"] == variant
+        and cue["live_hold_ms"] >= 2000
+        and len(cue["layout"]["blocks"]) == 1,
+        "case, variant or wearer title hold differs",
+    )
+    expected = [("cue", "primary", case), ("cue", "secondary", variant)]
+    label_proof(cue, expected, report)
+    (frame,) = composed_frames(cue["publication_trace"])
+    submitted, draws = frame
+    pool = cue["pool"]
+    require(
+        draws == 1
+        and submitted["event_kind"] == "publication"
+        and submitted["sampled_shift_px"] == 0
+        and all(pool[k] == submitted[k] for k in ("frame_id", "source_generation", "output_index")),
+        "title is not bound to the successful semantic submission",
+    )
+    if report["mode"] == "live":
+        return {}
+    v = cue["validation"]
+    view = report["geometry"]["viewport"]
+    proof = submitted["source_oracle"]
+    require(
+        v["png"] == "cue.png"
+        and v["source_oracle"] == proof
+        and v["visible_ink"] >= sum(label["ink"] for label in cue["labels"])
+        and proof["expected_shift_px"] == 0
+        and proof["unexplained_channels"] == 0
+        and ns(proof["pose_sample_ms"]) == ns(submitted["pose_sample_ms"])
+        and proof["compared_bytes"] == math.prod(view) * 4
+        and all(proof[k] == pool[k] for k in ("frame_id", "source_generation", "output_index")),
+        "title PNG is not the actual registered, submitted canonical viewport",
+    )
+    file = directory / "cue.png"
+    if codec:
+        with codec[0].open(file, formats=["PNG"]) as png:
+            require(
+                list(png.size) == view and png.mode == "RGBA" and png.n_frames == 1,
+                "invalid submitted cue PNG",
+            )
+            with png.getchannel("A") as alpha:
+                label_proof(cue, expected, report, alpha=alpha)
+                require(
+                    sum(alpha.histogram()[1:]) == v["visible_ink"],
+                    "title readback does not match submitted PNG",
+                )
+    return {"cue.png": rest.png_digest(file)}
+
+
 def inspect(report, directory, *, codec=None, previous=None):
     """Decode only during rehearsal. Live admission revalidates producer rows and bound PNGs."""
     case = report["case"]
@@ -835,16 +991,7 @@ def inspect(report, directory, *, codec=None, previous=None):
             "missing or duplicate landmarks",
         )
         by_name = dict(zip(names, marks, strict=True))
-        cue = report["cue"]
-        require(
-            cue["case_label"] == case
-            and cue["variant_label"].split()[0].lower() == report["variant"]
-            and any(
-                b["primary_lines"] == [case] and b["secondary_line"] == cue["variant_label"]
-                for b in cue["layout"]["blocks"]
-            ),
-            "case and variant did not appear in the prepared in-headset title",
-        )
+        captures = cue_proof(report["cue"], report, directory, codec)
         require(
             report["cleanup_error"] is None and report["error"] is None,
             "native cleanup or case error",
@@ -854,6 +1001,13 @@ def inspect(report, directory, *, codec=None, previous=None):
         publication_clock(report, by_name, publications)
         if case == "readings":
             reading_sequence(report, by_name)
+            for name, expected in READING_CUES.items():
+                require(
+                    by_name[name]["published_shift_px"] == 0
+                    and by_name[name]["phase_origin_ms"] is None,
+                    "wearer instruction not on its resting viewport",
+                )
+                label_proof(by_name[name], expected, report)
         if case == "revision":
             revision(by_name, compare_moving_samples=offline and report["variant"] == "scroll")
         if case == "ink-exception":
@@ -891,7 +1045,7 @@ def inspect(report, directory, *, codec=None, previous=None):
             return None
         view = report["geometry"]["viewport"]
         fixed = None
-        captures = {}
+        require("cue" not in by_name, "instruction title cannot be overwritten by case snapshots")
         for m in marks:
             name = m["name"] + ".png"
             v = m["validation"]
@@ -961,6 +1115,8 @@ def inspect(report, directory, *, codec=None, previous=None):
                                 f"{name}: the divider is absent from the actual submitted viewport",
                             )
                     with image.getchannel("A") as alpha:
+                        if case == "readings" and m["name"] in READING_CUES:
+                            label_proof(m, READING_CUES[m["name"]], report, alpha=alpha)
                         require(
                             sum(alpha.histogram()[1:]) == v["visible_ink"],
                             f"{name}: submitted frame ink differs",

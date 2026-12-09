@@ -112,12 +112,15 @@ fn near(a: f32, b: f32) -> Result<()> {
     }
 }
 async fn secondary_unit_removals(
-    control: &mut Gpu,
+    fixture: &str,
     turn: Turn,
     registered_top: i32,
     block: &VisibleCaptionBlock,
     stock: &[u8],
+    actual: &[u8],
+    files: &mut Value,
 ) -> Result<Vec<Value>> {
+    let mut control = Gpu::for_guide_diagnostics(1.)?;
     let mut registered = graphics::blocks(&[turn], control.geometry).remove(0);
     registered.slot_top_px = registered_top as f32 / 0.75;
     let units = registered
@@ -125,59 +128,184 @@ async fn secondary_unit_removals(
         .secondary_readings
         .clone()
         .ok_or("missing converted secondary units")?;
+    let source = turn
+        .readings
+        .unwrap()
+        .secondary_reading_text
+        .as_deref()
+        .unwrap_or(turn.secondary);
+    let (original, normal) = independent(&mut control, registered).await?;
+    if &original.layout().visible_blocks[0] != block || normal != stock {
+        return Err(
+            "unsuppressed diagnostic stock differs from independent registered stock".into(),
+        );
+    }
+    drop(normal);
     let line = block
         .reading_lines
         .iter()
         .find(|l| l.role == LineRole::SecondaryReading)
-        .ok_or("missing declared multiword guide")?;
+        .ok_or("missing multiword guide")?;
     let [x0, y0, x1, y1] = bbox(line);
-    let mut evidence = Vec::new();
-    for (i, unit) in units.iter().enumerate() {
+    let width = (x1 - x0) as usize;
+    let guide_index = |x: i32, y: i32| (y - y0) as usize * width + (x - x0) as usize;
+    let mut controls = Vec::new();
+    let mut byte = 0;
+    for unit in units.iter() {
+        let text_range = byte..byte + unit.text.len();
+        assert_eq!(source.get(text_range.clone()), Some(unit.text.as_str()));
+        byte = text_range.end;
         let Some(word) = &unit.reading else { continue };
-        let mut others = units.to_vec();
-        others[i].reading = None;
-        others[i].language = None;
-        others[i].scheme = None;
-        let expected = others.iter().filter_map(|u| u.reading.as_deref());
-        if !line
-            .text
-            .split_whitespace()
-            .filter(|w| *w != word.as_str())
-            .eq(expected)
+        let frame = control.renderer.redraw_without_guide_unit(
+            turn.id,
+            LineRole::SecondaryReading,
+            text_range.clone(),
+        )?;
+        control
+            .ready(true, &ReadinessCancellation::default())
+            .await?;
+        assert_eq!(
+            &frame.layout().visible_blocks,
+            &original.layout().visible_blocks
+        );
+        let without = control.pixels(&frame)?;
+        let mut delta = [x1, y1, x0, y0];
+        let mut exclusive = Vec::new();
+        let mut alpha = vec![0; width * (y1 - y0) as usize];
+        for (y, (before, after)) in stock
+            .chunks_exact(STRIDE)
+            .zip(without.chunks_exact(STRIDE))
+            .enumerate()
         {
-            return Err(
-                "unit removal control must remove exactly one expected visible word".into(),
-            );
-        }
-        let mut one_missing = registered.clone();
-        one_missing.readings.secondary_readings = Some(others.into());
-        let (frame, without) = independent(control, one_missing).await?;
-        let altered = &frame.layout().visible_blocks[0];
-        if !altered
-            .reading_lines
-            .iter()
-            .filter(|l| l.role == LineRole::SecondaryReading)
-            .flat_map(|l| l.text.split_whitespace())
-            .eq(line.text.split_whitespace().filter(|w| *w != word.as_str()))
-        {
-            return Err("single-unit removal changed other visible guide words".into());
-        }
-        let mut count = 0;
-        let mut witness = None;
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let p = y as usize * STRIDE + x as usize * 4;
-                if stock[p + 3] != 0 && without[p + 3] == 0 {
-                    count += 1;
-                    witness.get_or_insert((x, y, p));
+            let y = y as i32;
+            if !(y0..y1).contains(&y) {
+                if before != after {
+                    return Err(format!("suppressing {word} changed another row at {y}").into());
+                }
+                continue;
+            }
+            let a = x0 as usize * 4;
+            let b = x1 as usize * 4;
+            if before[..a] != after[..a] || before[b..] != after[b..] {
+                return Err(format!("suppressing {word} changed paint outside the guide").into());
+            }
+            for (x, (p, q)) in (x0..x1).zip(
+                before[a..b]
+                    .chunks_exact(4)
+                    .zip(after[a..b].chunks_exact(4)),
+            ) {
+                let i = guide_index(x, y);
+                alpha[i] = q[3];
+                if p == q {
+                    continue;
+                }
+                delta = [
+                    delta[0].min(x),
+                    delta[1].min(y),
+                    delta[2].max(x + 1),
+                    delta[3].max(y + 1),
+                ];
+                if p[3] == 0 && q[3] != 0 {
+                    return Err(format!("suppressing {word} added ink at {x},{y}").into());
+                }
+                if p[3] != 0 && q[3] == 0 {
+                    if actual[y as usize * STRIDE + x as usize * 4 + 3] == 0 {
+                        return Err(format!("submitted {word} missing stock ink at {x},{y}").into());
+                    }
+                    exclusive.push(i);
                 }
             }
         }
-        let (x, y, p) = witness
-            .ok_or("removing a declared guide word removed no visible ink from its isolated row")?;
-        evidence.push(json!({"role":"secondary","base":unit.text,"reading":word,"start":unit.start,"end":unit.end,"changed_ink":count,"witness":[x,y],"with":&stock[p..p+4],"without":&without[p..p+4]}));
+        let &i = exclusive
+            .first()
+            .ok_or("guide word has no independently attributable paint")?;
+        let x = x0 as usize + i % width;
+        let y = y0 as usize + i / width;
+        let p = y * STRIDE + x * 4;
+        let key = format!("omit_secondary_{}_{}", unit.start, unit.end);
+        if let Some(dir) = std::env::var_os("PURIPULY_TRIAL_QUALITY_EVIDENCE") {
+            let name = format!("reading_content-{fixture}-1-{key}.bgra");
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(PathBuf::from(dir).join(&name), &without)?;
+            files[&key] = json!(name);
+        }
+        let proof = json!({"role":"secondary","base":unit.text,"reading":word,"start":unit.start,"end":unit.end,"source_bytes":[text_range.start,text_range.end],"changed_ink":exclusive.len(),"changed_bbox":delta,"guide_bbox":[x0,y0,x1,y1],"raw_key":key,"witness":[x,y],"with":&stock[p..p+4],"without":&without[p..p+4]});
+        controls.push((word, exclusive, alpha, proof));
+    }
+    assert_eq!(source.len(), byte);
+    assert!(controls.windows(2).all(|w| {
+        let center = |p: &Value| {
+            p["changed_bbox"][0].as_i64().unwrap() + p["changed_bbox"][2].as_i64().unwrap()
+        };
+        center(&w[0].3) < center(&w[1].3)
+    }));
+    let mut evidence = Vec::new();
+    for (target, _, suppressed, proof) in &controls {
+        let rejected: Vec<_> = controls
+            .iter()
+            .filter(|(_, support, _, _)| support.iter().any(|&i| suppressed[i] == 0))
+            .map(|v| v.0.as_str())
+            .collect();
+        if rejected != [target.as_str()] {
+            return Err(format!("suppressing {target} rejected {rejected:?}").into());
+        }
+        let mut proof = proof.clone();
+        proof["mutation_rejected"] = json!(rejected);
+        evidence.push(proof);
     }
     Ok(evidence)
+}
+fn lower_stock_diagnostic(
+    stock: &[u8],
+    actual: &[u8],
+    first_row: i32,
+    partner: &VisibleCaptionBlock,
+    source: &Value,
+) -> Result<()> {
+    let Some(dir) = std::env::var_os("PURIPULY_TRIAL_DIFF_EVIDENCE") else {
+        return Ok(());
+    };
+    let dir = PathBuf::from(dir).join("pressure-priority-lower");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("stock.bgra"), stock)?;
+    std::fs::write(dir.join("submitted.bgra"), actual)?;
+    let mut missing = Vec::new();
+    for (i, (p, q)) in stock
+        .chunks_exact(4)
+        .zip(actual.chunks_exact(4))
+        .enumerate()
+    {
+        if p[3] == 0 || q[3] != 0 {
+            continue;
+        }
+        let x = (i % WIDTH as usize) as i32;
+        let y = first_row + (i / WIDTH as usize) as i32;
+        let owners: Vec<_> = partner
+            .primary_lines
+            .iter()
+            .chain(partner.secondary_line.iter())
+            .chain(&partner.reading_lines)
+            .filter(|l| {
+                let [a, b, c, d] = bbox(l);
+                (a..c).contains(&x) && (b..d).contains(&y)
+            })
+            .map(|l| json!({"role":format!("{:?}",l.role),"text":l.text}))
+            .collect();
+        missing.push(json!({"x":x,"y":y,"rows":owners,"stock":p,"actual":q}));
+    }
+    if !missing.is_empty() {
+        eprintln!(
+            "R:cue independently observed stock support missing: {}",
+            json!(missing)
+        );
+    }
+    std::fs::write(
+        dir.join("registration.json"),
+        serde_json::to_vec_pretty(
+            &json!({"width":WIDTH,"first_row":first_row,"height":stock.len()/STRIDE,"format":"PBGRA8","source_oracle":source,"layout":graphics::block_layout(partner),"missing":missing}),
+        )?,
+    )?;
+    Ok(())
 }
 async fn prove(
     fixture: &str,
@@ -272,13 +400,24 @@ async fn prove(
         .map(|line| guide_witness(line, reference, &stock, &bytes, &without))
         .collect::<Result<Vec<_>>>()?;
     let mut measurement = json!({"input":t,"expected":expected,"layout":graphics::block_layout(actual),"fonts":{"ordinary_primary":ordinary_primary,"ordinary_secondary":ordinary_secondary,"preset_main":132.*scale},"guide_witnesses":witnesses,"stock":support,"expected_anchor":expected_anchor,"region_height_px":h,"source_generation":source.generation(),"source_oracle":validation["source_oracle"]});
+    let mut files = json!({});
     measurement["unit_removals"] = json!(if scale == 1.
         && matches!(fixture, "both-fit" | "secondary-school")
     {
-        secondary_unit_removals(control, t, expected_anchor, reference, &stock).await?
+        secondary_unit_removals(
+            fixture,
+            t,
+            expected_anchor,
+            reference,
+            &stock,
+            &bytes,
+            &mut files,
+        )
+        .await?
     } else {
         Vec::new()
     });
+    measurement["raw"] = files;
     let mut raw = vec![
         ("stock", stock.as_slice()),
         ("source", bytes.as_slice()),
@@ -323,6 +462,15 @@ async fn prove(
         let validated = g.validate(&together, &actual_column, 0., &pair_pixels)?;
         let hi = upper as usize * STRIDE;
         let lo = lower as usize * STRIDE;
+        if fixture == "pressure-priority" {
+            lower_stock_diagnostic(
+                &partner_stock[lo..],
+                &pair_pixels[lo..],
+                lower,
+                &isolated_partner.layout().visible_blocks[0],
+                &validated["source_oracle"],
+            )?;
+        }
         measurement["display_pair"] = json!({"case_landmark":landmark,"turn_ids":[shown[0].id,shown[1].id],"source_generation":paired.generation(),"divider_safe_rows":[upper,lower],"upper":content::compare_stock(&stock[..hi],&pair_pixels[..hi],false)?,"lower":content::compare_stock(&partner_stock[lo..],&pair_pixels[lo..],false)?,"fixed_divider_bbox":validated["fixed_divider_bbox"],"source_oracle":validated["source_oracle"],"layout":graphics::layout(&together)});
         raw.push(("pair", pair_pixels.as_slice()));
         raw.push(("partner_stock", partner_stock.as_slice()));
@@ -335,6 +483,22 @@ async fn prove(
         measurement,
         &raw,
     )
+}
+
+#[tokio::test]
+#[ignore = "isolated pre-assertion capture for the pressure-pair stock diagnostic"]
+async fn capture_pressure_pair_independent_lower_stock() -> Result<()> {
+    let mut scroll = Gpu::new(None, 1., true, true)?;
+    let mut control = Gpu::new(None, 1., false, true)?;
+    prove(
+        "pressure-priority",
+        pressure(true, true),
+        1.,
+        Some((chinese(), false)),
+        &mut scroll,
+        &mut control,
+    )
+    .await
 }
 
 #[tokio::test]

@@ -226,7 +226,7 @@ def test_changed_candidate_rejects_live_run_before_runtime_access(native, tmp_pa
             "plan": [],
         },
     )
-    monkeypatch.setattr(trial, "fingerprints", lambda _: {"exe_sha256": "newer"})
+    monkeypatch.setattr(trial, "fingerprints", lambda _, **kwargs: {"exe_sha256": "newer"})
     monkeypatch.setattr(trial, "playlist", lambda *_: [])
     live = tmp_path / "live"
 
@@ -453,7 +453,7 @@ def test_all_native_children_passing_is_not_sufficient_for_live_admission(
         }
     ]
     hashes = {"exe_sha256": "synthetic"}
-    monkeypatch.setattr(trial, "fingerprints", lambda _: hashes)
+    monkeypatch.setattr(trial, "fingerprints", lambda _, **kwargs: hashes)
     monkeypatch.setattr(trial, "playlist", lambda *_: plan)
     monkeypatch.setattr(trial, "OFFLINE_REFERENCES", {"paired-fixture"})
     monkeypatch.setattr(trial.rest, "EXPECTED", {"paired-fixture": {"pair", "second-rest", "idle"}})

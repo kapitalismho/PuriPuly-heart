@@ -1341,7 +1341,9 @@ def _build_flet_caption_line(
     return ft.Container(
         content=_build_flet_text(ft, line, text_width),
         width=text_width,
-        height=plan.primary_region_height if line.slot == "primary" else plan.secondary_region_height,
+        height=(
+            plan.primary_region_height if line.slot == "primary" else plan.secondary_region_height
+        ),
         bgcolor=ft.Colors.TRANSPARENT,
         alignment=_caption_line_region_alignment(
             ft,

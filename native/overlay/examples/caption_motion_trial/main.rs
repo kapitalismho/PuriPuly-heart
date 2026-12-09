@@ -9,15 +9,15 @@ mod graphics;
 #[cfg(windows)]
 mod live;
 mod model;
+#[cfg(windows)]
+mod oracle;
+#[cfg(all(test, windows))]
+mod quality_tests;
 mod reading_cases;
 #[cfg(windows)]
 mod reading_expect;
 #[cfg(all(test, windows))]
 mod reading_tests;
-#[cfg(windows)]
-mod oracle;
-#[cfg(all(test, windows))]
-mod quality_tests;
 #[cfg(windows)]
 mod run;
 #[cfg(windows)]
@@ -134,21 +134,15 @@ async fn execute(opt: &Options) -> Result<bool> {
         if stop.is_cancelled(){return Err("stop requested".into());}if opt.live{live=Some(Live::new(scale)?);}
         let period=Duration::from_secs_f64(1./live.as_ref().map_or(90.,|l|f64::from(l.hz)));
         let adapter=live.as_ref().map(|l|l.text.output_adapter());
-        let held_cue={
-            let mut cue=Run::new(opt,Gpu::new(adapter.as_ref(),scale,false,!opt.live)?,&mut live,period,stop.clone());
-            let result=cue.play_cue().await;
-            report["cue"]=std::mem::take(&mut cue.cue);
-            result?;
-            opt.live.then(||cue.front.as_ref().unwrap().frame.d3d11_texture().unwrap().clone())
-        };
         let gpu=Gpu::new(adapter.as_ref(),scale,opt.variant=="scroll",!opt.live)?;
         let g=gpu.geometry;
         report["geometry"]=json!({"viewport":[WIDTH,g.height],"submitted_texture":[WIDTH,g.height],"full_uv":[0,0,1,1],"ink_capacity_rows":g.ink_rows(),"pitch_px":g.pitch,"top_px":g.top,"calibration":scale,"raster_scale":0.75,"expected_world_width_m":1.0667*scale,"expected_world_height_m":1.0667*scale*g.height as f32/WIDTH as f32});
         report["geometry"]["ordinary_block_height_px"] = json!(oracle::ordinary_block_height(scale));
         report["producer"]=json!({"backend":gpu.renderer.presentation_backend(),"adapter":gpu.renderer.adapter_identity(),"source":"production CaptionRenderer, shared ScrollScene, ordinary D3D11"});
         let mut run=Run::new(opt,gpu,&mut live,period,stop.clone());
-        run.held_cue=held_cue;
-        if run.held_cue.is_some() { run.gpu.ledger(None,run.held_cue.as_ref(),"initial_with_held_cue")?; }
+        let cue = run.play_cue().await;
+        report["cue"] = std::mem::take(&mut run.cue);
+        cue?;
         let result=run.play(&steps).await;report["allocations"]=run.gpu.allocations;report["counters"]=json!(run.gpu.counts);report["milestones"]=json!(run.milestones);report["publication_trace"]=json!(run.trace);result
     }.await;
     let cleanup = live.as_mut().map_or(Ok(()), Live::cleanup);

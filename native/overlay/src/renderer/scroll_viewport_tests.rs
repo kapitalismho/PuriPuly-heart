@@ -3,135 +3,252 @@ use crate::{CaptionBlock, CaptionChannel, SpeakerStyle};
 use std::collections::BTreeMap;
 
 fn text(id: &str, value: &str) -> CaptionBlock {
-    CaptionBlock::new(id, value).with_channel(CaptionChannel::SelfChannel).with_primary_language("en")
+    CaptionBlock::new(id, value)
+        .with_channel(CaptionChannel::SelfChannel)
+        .with_primary_language("en")
 }
 fn scene(g: Geometry, turns: Vec<CaptionBlock>) -> Vec<CaptionBlock> {
-    let mut turns=turns;
+    let mut turns = turns;
     g.place(&mut turns);
     turns
 }
 async fn ready(renderer: &CaptionRenderer) {
-    assert_eq!(renderer.prepare_frame_for_submission(&ReadinessCancellation::default()).await, ReadinessOutcome::Ready);
+    assert_eq!(
+        renderer
+            .prepare_frame_for_submission(&ReadinessCancellation::default())
+            .await,
+        ReadinessOutcome::Ready
+    );
 }
 fn pixels(r: &CaptionRenderer, f: &RenderedFrame) -> Vec<u8> {
     r.viewport_pixels_for_test(f)
 }
-fn record(r: &CaptionRenderer, extra: &[(&str,&RenderedFrame)], stage: &str, scale:f32) -> u64 {
-    let mut textures=BTreeMap::new();
-    let mut aliases=Vec::new();
-    let mut add=|name:&str,t:&ID3D11Texture2D| {
-        let id=t.cast::<windows::core::IUnknown>().unwrap().as_raw() as usize;
-        let mut desc=D3D11_TEXTURE2D_DESC::default();unsafe{t.GetDesc(&mut desc)};
-        assert_eq!(desc.Width,WIDTH);
-        textures.insert(id, u64::from(desc.Width)*u64::from(desc.Height)*4);
-        aliases.push((name.to_owned(),id,desc.Width,desc.Height));
+fn record(r: &CaptionRenderer, extra: &[(&str, &RenderedFrame)], stage: &str, scale: f32) -> u64 {
+    let mut textures = BTreeMap::new();
+    let mut aliases = Vec::new();
+    let mut add = |name: &str, t: &ID3D11Texture2D| {
+        let id = t.cast::<windows::core::IUnknown>().unwrap().as_raw() as usize;
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { t.GetDesc(&mut desc) };
+        assert_eq!(desc.Width, WIDTH);
+        textures.insert(id, u64::from(desc.Width) * u64::from(desc.Height) * 4);
+        aliases.push((name.to_owned(), id, desc.Width, desc.Height));
     };
-    for (name,t) in r.viewport_images() { add(name,&t); }
-    for (name,f) in extra { add(name,f.d3d11_texture().unwrap()); }
-    let backend=r.backend.borrow();
-    let RenderBackend::Windows(w)=&*backend else {unreachable!()};
-    for (name,t) in w.bound_images().unwrap() { add(name,&t); }
-    let total=textures.values().sum();
-    let usage=unsafe {
-        use windows::Win32::Graphics::Dxgi::{IDXGIAdapter3, DXGI_QUERY_VIDEO_MEMORY_INFO, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL};
-        let adapter:IDXGIAdapter3=w._d3d_device.cast::<IDXGIDevice>().unwrap().GetAdapter().unwrap().cast().unwrap();
-        [DXGI_MEMORY_SEGMENT_GROUP_LOCAL,DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL].map(|segment|{
-            let mut info=DXGI_QUERY_VIDEO_MEMORY_INFO::default();
-            adapter.QueryVideoMemoryInfo(0,segment,&mut info).unwrap();info.CurrentUsage
+    for (name, t) in r.viewport_images() {
+        add(name, &t);
+    }
+    for (name, f) in extra {
+        add(name, f.d3d11_texture().unwrap());
+    }
+    let backend = r.backend.borrow();
+    let RenderBackend::Windows(w) = &*backend else {
+        unreachable!()
+    };
+    for (name, t) in w.bound_images().unwrap() {
+        add(name, &t);
+    }
+    let total = textures.values().sum();
+    let usage = unsafe {
+        use windows::Win32::Graphics::Dxgi::{
+            IDXGIAdapter3, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+            DXGI_QUERY_VIDEO_MEMORY_INFO,
+        };
+        let adapter: IDXGIAdapter3 = w
+            ._d3d_device
+            .cast::<IDXGIDevice>()
+            .unwrap()
+            .GetAdapter()
+            .unwrap()
+            .cast()
+            .unwrap();
+        [
+            DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
+            DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+        ]
+        .map(|segment| {
+            let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            adapter.QueryVideoMemoryInfo(0, segment, &mut info).unwrap();
+            info.CurrentUsage
         })
     };
-    println!("{}",serde_json::json!({"stage":stage,"scale":scale,"image_bytes":total,"aliases":aliases,"process_dxgi_local_nonlocal":usage}));
+    println!(
+        "{}",
+        serde_json::json!({"stage":stage,"scale":scale,"image_bytes":total,"aliases":aliases,"process_dxgi_local_nonlocal":usage})
+    );
     total
 }
 
 #[tokio::test]
 async fn viewport_resize_and_abandoned_candidate_keep_only_the_actual_front() {
-    let mut front=None;
-    let r=CaptionRenderer::new_for_scroll_view(None,Geometry::new(1.)).unwrap();
-    for scale in [1.,1.2,1.,1.25,1.2] {
-        let g=Geometry::new(scale);
-        r.set_presentation(CaptionPresentation{text_scale:scale,speaker_divider:true,..Default::default()});
-        let cap=12_288*u64::from(g.capacity.max(front.as_ref().map_or(0,RenderedFrame::height)))*3;
-        let old=front.as_ref().map(|f|pixels(&r,f));
-        let b=scene(g,vec![text("one","Read the next two lines"),text("two","日本語 한국어").with_secondary_text("请在下一站下车。",true)]);
+    let mut front = None;
+    let r = CaptionRenderer::new_for_scroll_view(None, Geometry::new(1.)).unwrap();
+    for scale in [1., 1.2, 1., 1.25, 1.2] {
+        let g = Geometry::new(scale);
+        r.set_presentation(CaptionPresentation {
+            text_scale: scale,
+            speaker_divider: true,
+            ..Default::default()
+        });
+        let cap = 12_288
+            * u64::from(
+                g.capacity
+                    .max(front.as_ref().map_or(0, RenderedFrame::height)),
+            )
+            * 3;
+        let old = front.as_ref().map(|f| pixels(&r, f));
+        let b = scene(
+            g,
+            vec![
+                text("one", "Read the next two lines"),
+                text("two", "日本語 한국어").with_secondary_text("请在下一站下车。", true),
+            ],
+        );
         let cold = Instant::now();
-        let source=r.prepare_scroll_source(b.clone(),g).unwrap();
+        let source = r.prepare_scroll_source(b.clone(), g).unwrap();
         let cold_source = cold.elapsed();
-        let stale=r.compose_scroll_pose(&source,19.375).unwrap();
+        let stale = r.compose_scroll_pose(&source, 19.375).unwrap();
         ready(&r).await;
-        println!("{}",serde_json::json!({"stage":"semantic_prepare","kind":"first_after_geometry","scale":scale,"cpu_us":cold_source.as_micros(),"through_ready_us":cold.elapsed().as_micros()}));
-        if let Some(f)=&front {
-            assert_eq!(pixels(&r,f),*old.as_ref().unwrap());
-            let total=record(&r,&[("old_front",f),("abandoned",&stale)],"prepared_with_old_front",scale);
-            assert_eq!(total,12_288*(u64::from(f.height())+u64::from(g.height)+u64::from(g.ink_rows())));
-            assert!(total<=cap);
+        println!(
+            "{}",
+            serde_json::json!({"stage":"semantic_prepare","kind":"first_after_geometry","scale":scale,"cpu_us":cold_source.as_micros(),"through_ready_us":cold.elapsed().as_micros()})
+        );
+        if let Some(f) = &front {
+            assert_eq!(pixels(&r, f), *old.as_ref().unwrap());
+            let total = record(
+                &r,
+                &[("old_front", f), ("abandoned", &stale)],
+                "prepared_with_old_front",
+                scale,
+            );
+            assert_eq!(
+                total,
+                12_288 * (u64::from(f.height()) + u64::from(g.height) + u64::from(g.ink_rows()))
+            );
+            assert!(total <= cap);
         }
         let warm = Instant::now();
-        let latest=r.prepare_scroll_source(b,g).unwrap();
-        println!("{}",serde_json::json!({"stage":"semantic_prepare","kind":"warm","scale":scale,"cpu_us":warm.elapsed().as_micros()}));
-        assert!(r.compose_scroll_pose(&source,0.).is_err());
-        let superseded_pose = r.compose_scroll_pose(&latest,0.375).unwrap();
-        let published=r.compose_scroll_pose(&latest,0.).unwrap();
-        assert_eq!(superseded_pose.texture_ptr(),published.texture_ptr());
-        assert_ne!(superseded_pose.pose_serial(),published.pose_serial());
+        let latest = r.prepare_scroll_source(b, g).unwrap();
+        println!(
+            "{}",
+            serde_json::json!({"stage":"semantic_prepare","kind":"warm","scale":scale,"cpu_us":warm.elapsed().as_micros()})
+        );
+        assert!(r.compose_scroll_pose(&source, 0.).is_err());
+        let superseded_pose = r.compose_scroll_pose(&latest, 0.375).unwrap();
+        let published = r.compose_scroll_pose(&latest, 0.).unwrap();
+        assert_eq!(superseded_pose.texture_ptr(), published.texture_ptr());
+        assert_ne!(superseded_pose.pose_serial(), published.pose_serial());
         assert!(!r.scroll_frame_is_pending(&superseded_pose));
         drop(superseded_pose);
         assert!(!r.scroll_frame_is_pending(&stale));
         assert!(r.scroll_frame_is_pending(&published));
-        assert_eq!(stale.texture_ptr(),published.texture_ptr());
+        assert_eq!(stale.texture_ptr(), published.texture_ptr());
         ready(&r).await;
         r.commit_scroll_frame(&published);
         drop(stale);
         front.replace(published);
-        let mut samples=Vec::new();
+        let mut samples = Vec::new();
         for i in 1..=20 {
-            let pose=f64::from(g.pitch)*(1.-crate::basic_scroll::progress(f64::from(i*11)));
-            let start=Instant::now();
-            let frame=r.compose_scroll_pose(&latest,pose).unwrap();
-            let draw=start.elapsed();ready(&r).await;
-            samples.push((i*11,draw.as_micros(),start.elapsed().as_micros()));
-            assert_ne!(front.as_ref().unwrap().texture_ptr(),frame.texture_ptr());
-            r.commit_scroll_frame(&frame);front.replace(frame);
+            let pose = f64::from(g.pitch) * (1. - crate::basic_scroll::progress(f64::from(i * 11)));
+            let start = Instant::now();
+            let frame = r.compose_scroll_pose(&latest, pose).unwrap();
+            let draw = start.elapsed();
+            ready(&r).await;
+            samples.push((i * 11, draw.as_micros(), start.elapsed().as_micros()));
+            assert_ne!(front.as_ref().unwrap().texture_ptr(), frame.texture_ptr());
+            r.commit_scroll_frame(&frame);
+            front.replace(frame);
         }
-        assert_eq!(record(&r,&[("submitted",front.as_ref().unwrap())],"steady",scale),12_288*(u64::from(g.height)*2+u64::from(g.ink_rows())));
-        println!("{}",serde_json::json!({"stage":"pose_draw_ready","scale":scale,"microseconds":samples,"source_generation":latest.generation()}));
+        assert_eq!(
+            record(
+                &r,
+                &[("submitted", front.as_ref().unwrap())],
+                "steady",
+                scale
+            ),
+            12_288 * (u64::from(g.height) * 2 + u64::from(g.ink_rows()))
+        );
+        println!(
+            "{}",
+            serde_json::json!({"stage":"pose_draw_ready","scale":scale,"microseconds":samples,"source_generation":latest.generation()})
+        );
     }
 }
 
 #[tokio::test]
 async fn viewport_half_sample_composites_overlapping_stock_ink_as_one_column() {
-    let g=Geometry::new(1.);
-    let r=CaptionRenderer::new_for_scroll_view(None,g).unwrap();
-    let ja="日本語の長い字幕が二行に折り返されても、次の駅に着く前に一緒に地図を確認しましょう。";
-    let marks=format!("A{} B{} C{}","\u{301}".repeat(30),"\u{301}".repeat(30),"\u{301}".repeat(30));
-    let a=CaptionBlock::new("upper",ja).with_primary_language("ja").with_secondary_text("请在下一站下车。",true).with_secondary_language("zh-CN").with_channel(CaptionChannel::PeerChannel).with_speaker_style(SpeakerStyle::Cyan);
-    let b=CaptionBlock::new("lower",&marks).with_primary_language("en").with_secondary_text("다음 역에서 만나요.",true).with_secondary_language("ko").with_channel(CaptionChannel::PeerChannel).with_speaker_style(SpeakerStyle::Gold);
-    let forward=scene(g,vec![a,b]);
-    let reverse=forward.iter().cloned().rev().collect();
-    let mut first:Option<Vec<u8>>=None;
-    for (order, turns) in [("forward",forward),("reverse",reverse)] {
-        let src=r.prepare_scroll_source(turns,g).unwrap();
+    let g = Geometry::new(1.);
+    let r = CaptionRenderer::new_for_scroll_view(None, g).unwrap();
+    let ja = "日本語の長い字幕が二行に折り返されても、次の駅に着く前に一緒に地図を確認しましょう。";
+    let marks = format!(
+        "A{} B{} C{}",
+        "\u{301}".repeat(30),
+        "\u{301}".repeat(30),
+        "\u{301}".repeat(30)
+    );
+    let a = CaptionBlock::new("upper", ja)
+        .with_primary_language("ja")
+        .with_secondary_text("请在下一站下车。", true)
+        .with_secondary_language("zh-CN")
+        .with_channel(CaptionChannel::PeerChannel)
+        .with_speaker_style(SpeakerStyle::Cyan);
+    let b = CaptionBlock::new("lower", &marks)
+        .with_primary_language("en")
+        .with_secondary_text("다음 역에서 만나요.", true)
+        .with_secondary_language("ko")
+        .with_channel(CaptionChannel::PeerChannel)
+        .with_speaker_style(SpeakerStyle::Gold);
+    let forward = scene(g, vec![a, b]);
+    let reverse = forward.iter().cloned().rev().collect();
+    let mut first: Option<Vec<u8>> = None;
+    for (order, turns) in [("forward", forward), ("reverse", reverse)] {
+        let src = r.prepare_scroll_source(turns, g).unwrap();
         assert!(!src.canonical_exception());
-        let rest=r.compose_scroll_pose(&src,0.).unwrap();ready(&r).await;r.commit_scroll_frame(&rest);
-        let before=pixels(&r,&rest);
-        let half=r.compose_scroll_pose(&src,0.5).unwrap();ready(&r).await;r.commit_scroll_frame(&half);
-        let actual=pixels(&r,&half);
-        let stride=WIDTH as usize*4;
-        let mut nontrivial=0;
-        for ((a,b),v) in before[..before.len()-stride].iter().zip(&before[stride..]).zip(&actual[stride..]) {
-            let sum=*a as u16+*b as u16;
-            let low=(sum/2) as u8;
-            let high=sum.div_ceil(2) as u8;
-            assert!((low..=high).contains(v),"{order}: filtered output is not a single sample of its own column: {a} {b} {v}");
-            nontrivial+=usize::from(a.abs_diff(*b)>40);
+        let rest = r.compose_scroll_pose(&src, 0.).unwrap();
+        ready(&r).await;
+        r.commit_scroll_frame(&rest);
+        let before = pixels(&r, &rest);
+        let half = r.compose_scroll_pose(&src, 0.5).unwrap();
+        ready(&r).await;
+        r.commit_scroll_frame(&half);
+        let actual = pixels(&r, &half);
+        let stride = WIDTH as usize * 4;
+        let mut nontrivial = 0;
+        for ((a, b), v) in before[..before.len() - stride]
+            .iter()
+            .zip(&before[stride..])
+            .zip(&actual[stride..])
+        {
+            let sum = *a as u16 + *b as u16;
+            let low = (sum / 2) as u8;
+            let high = sum.div_ceil(2) as u8;
+            assert!(
+                (low..=high).contains(v),
+                "{order}: filtered output is not a single sample of its own column: {a} {b} {v}"
+            );
+            nontrivial += usize::from(a.abs_diff(*b) > 40);
         }
-        assert!(nontrivial>1000);
-        if let Some(previous)=first.take() {
-            let reordered=previous.chunks_exact(4).zip(before.chunks_exact(4)).filter(|(a,b)|a!=b).count();
-            assert!(reordered>0,"overlapping caption content did not respect presenter order");
-            println!("{}",serde_json::json!({"reordered_overlap_pixels":reordered}));
-        } else { first=Some(before); }
-        println!("{}",serde_json::json!({"order":order,"nontrivial":nontrivial,"overlap_witness_alpha":actual[(101*WIDTH as usize+1617)*4+3]}));
+        assert!(nontrivial > 1000);
+        if let Some(previous) = first.take() {
+            let reordered = previous
+                .chunks_exact(4)
+                .zip(before.chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert!(
+                reordered > 0,
+                "overlapping caption content did not respect presenter order"
+            );
+            println!(
+                "{}",
+                serde_json::json!({"reordered_overlap_pixels":reordered})
+            );
+        } else {
+            first = Some(before);
+        }
+        println!(
+            "{}",
+            serde_json::json!({"order":order,"nontrivial":nontrivial,"overlap_witness_alpha":actual[(101*WIDTH as usize+1617)*4+3]})
+        );
     }
 }
 
@@ -139,8 +256,19 @@ async fn viewport_half_sample_composites_overlapping_stock_ink_as_one_column() {
 async fn same_source_signed_poses_and_fixed_divider_match_across_real_outputs() {
     let g = Geometry::new(1.);
     let r = CaptionRenderer::new_for_scroll_view(None, g).unwrap();
-    r.set_presentation(CaptionPresentation { speaker_divider: true, ..Default::default() });
-    let source = r.prepare_scroll_source(scene(g, vec![text("upper", "Same source"), text("lower", "일본어 日本語")]), g).unwrap();
+    r.set_presentation(CaptionPresentation {
+        speaker_divider: true,
+        ..Default::default()
+    });
+    let source = r
+        .prepare_scroll_source(
+            scene(
+                g,
+                vec![text("upper", "Same source"), text("lower", "일본어 日本語")],
+            ),
+            g,
+        )
+        .unwrap();
     let band = source.layout().speaker_divider.unwrap();
     let x = ((band.left_px + band.right_px) * SCALE * 0.5) as usize;
     let y = ((band.top_px + band.bottom_px) * SCALE * 0.5) as usize;
@@ -156,14 +284,28 @@ async fn same_source_signed_poses_and_fixed_divider_match_across_real_outputs() 
         ready(&r).await;
         assert!(!r.scroll_frame_is_pending(&a) && r.scroll_frame_is_pending(&b));
         r.commit_scroll_frame(&b);
-        let id = |f: &RenderedFrame| f.d3d11_texture().unwrap().cast::<windows::core::IUnknown>().unwrap().as_raw() as usize;
+        let id = |f: &RenderedFrame| {
+            f.d3d11_texture()
+                .unwrap()
+                .cast::<windows::core::IUnknown>()
+                .unwrap()
+                .as_raw() as usize
+        };
         let ids = [id(&a), id(&b)];
         assert_ne!(ids[0], ids[1]);
         assert_eq!(ids, *stable_outputs.get_or_insert(ids));
-        assert!(before == pixels(&r, &b), "different outputs for unchanged source and pose {requested}");
+        assert!(
+            before == pixels(&r, &b),
+            "different outputs for unchanged source and pose {requested}"
+        );
         assert_eq!(&before[center..center + 4], &[230, 230, 230, 255]);
-        assert!(before[..(y - 12) * WIDTH as usize * 4].chunks_exact(4).any(|v| v[3] != 0));
-        assert!(previous_pixels.as_ref() != Some(&before), "different poses must move visible ink");
+        assert!(before[..(y - 12) * WIDTH as usize * 4]
+            .chunks_exact(4)
+            .any(|v| v[3] != 0));
+        assert!(
+            previous_pixels.as_ref() != Some(&before),
+            "different poses must move visible ink"
+        );
         previous_pixels = Some(before);
     }
 }
@@ -172,7 +314,10 @@ async fn same_source_signed_poses_and_fixed_divider_match_across_real_outputs() 
 async fn unpublished_and_superseded_sources_preserve_actual_front_pixels() {
     let g = Geometry::new(1.);
     let r = CaptionRenderer::new_for_scroll_view(None, g).unwrap();
-    let prepare = |id, value| r.prepare_scroll_source(scene(g, vec![text(id, value)]), g).unwrap();
+    let prepare = |id, value| {
+        r.prepare_scroll_source(scene(g, vec![text(id, value)]), g)
+            .unwrap()
+    };
     let first = prepare("front", "Keep these actual pixels");
     let front = r.compose_scroll_pose(&first, 0.).unwrap();
     ready(&r).await;
@@ -183,7 +328,10 @@ async fn unpublished_and_superseded_sources_preserve_actual_front_pixels() {
     let abandoned = r.compose_scroll_pose(&cancelled, -29.5).unwrap();
     let stop = ReadinessCancellation::default();
     stop.cancel();
-    assert_eq!(r.prepare_frame_for_submission(&stop).await, ReadinessOutcome::Cancelled);
+    assert_eq!(
+        r.prepare_frame_for_submission(&stop).await,
+        ReadinessOutcome::Cancelled
+    );
     let unpublished = pixels(&r, &front);
     assert!(before == unpublished);
     let latest = prepare("latest", "New admissible image");
@@ -200,13 +348,20 @@ async fn unpublished_and_superseded_sources_preserve_actual_front_pixels() {
     assert_ne!(old_pose.pose_serial(), frame.pose_serial());
     let superseded = pixels(&r, &front);
     assert!(before == superseded);
-    assert!(before != pixels(&r, &frame), "rejected comparisons need a genuinely different pending image");
+    assert!(
+        before != pixels(&r, &frame),
+        "rejected comparisons need a genuinely different pending image"
+    );
     r.commit_scroll_frame(&frame);
     assert!(!r.scroll_frame_is_pending(&frame));
     if let Some(root) = std::env::var_os("PURIPULY_TRIAL_QUALITY_EVIDENCE") {
         let dir = std::path::PathBuf::from(root).join("stale_front");
         std::fs::create_dir_all(&dir).unwrap();
-        for (name, bytes) in [("front_before.bgra", &before), ("front_unpublished.bgra", &unpublished), ("front_superseded.bgra", &superseded)] {
+        for (name, bytes) in [
+            ("front_before.bgra", &before),
+            ("front_unpublished.bgra", &unpublished),
+            ("front_superseded.bgra", &superseded),
+        ] {
             std::fs::write(dir.join(name), bytes).unwrap();
         }
         let observed = serde_json::json!({
@@ -217,16 +372,37 @@ async fn unpublished_and_superseded_sources_preserve_actual_front_pixels() {
             "cancelled":stop.is_cancelled(),"rejected_source_pending":rejected_source_pending,"rejected_pose_pending":rejected_pose_pending,"latest_pending":latest_pending,
             "raw":{"front_before":"front_before.bgra","front_unpublished":"front_unpublished.bgra","front_superseded":"front_superseded.bgra"}
         });
-        std::fs::write(dir.join("stale_front.json"), serde_json::to_vec_pretty(&observed).unwrap()).unwrap();
+        std::fs::write(
+            dir.join("stale_front.json"),
+            serde_json::to_vec_pretty(&observed).unwrap(),
+        )
+        .unwrap();
     }
 }
 
 #[test]
 fn viewport_extent_admits_previous_full_column_and_limits_only_device_axis() {
-    for limit in [8192,16384] {
-        let g=Geometry{height:limit,capacity:limit,pitch:0,top:0,..Geometry::new(1.)};
+    for limit in [8192, 16384] {
+        let g = Geometry {
+            height: limit,
+            capacity: limit,
+            pitch: 0,
+            top: 0,
+            ..Geometry::new(1.)
+        };
         assert!(g.check_viewport_extent(limit).is_ok());
-        assert_eq!(Geometry{height:limit+1,capacity:limit+1,..g}.check_viewport_extent(limit).unwrap_err().native_failure().native_stage,"scroll_viewport_extent");
+        assert_eq!(
+            Geometry {
+                height: limit + 1,
+                capacity: limit + 1,
+                ..g
+            }
+            .check_viewport_extent(limit)
+            .unwrap_err()
+            .native_failure()
+            .native_stage,
+            "scroll_viewport_extent"
+        );
     }
 }
 

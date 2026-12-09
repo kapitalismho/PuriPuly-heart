@@ -188,8 +188,7 @@ mod tests {
         }
     }
     use super::{
-        CachedBlockLayoutTemplate, CachedLineLayoutTemplate, LayoutCache,
-        LAYOUT_CACHE_CAP,
+        CachedBlockLayoutTemplate, CachedLineLayoutTemplate, LayoutCache, LAYOUT_CACHE_CAP,
     };
     use crate::renderer::{
         BlockBounds, CaptionBlockVariant, FontResolver, LayoutCacheKey, LineRole,

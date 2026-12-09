@@ -95,6 +95,21 @@ impl Gpu {
     ) -> Result<Self> {
         let geometry = Geometry::new(scale);
         let renderer = CaptionRenderer::new_for_scroll_view(adapter, geometry)?;
+        Self::with_renderer(renderer, geometry, scale, scroll, offline)
+    }
+    #[cfg(test)]
+    pub fn for_guide_diagnostics(scale: f32) -> Result<Self> {
+        let geometry = Geometry::new(scale);
+        let renderer = CaptionRenderer::new_for_guide_diagnostics(geometry)?;
+        Self::with_renderer(renderer, geometry, scale, false, true)
+    }
+    fn with_renderer(
+        renderer: CaptionRenderer,
+        geometry: Geometry,
+        scale: f32,
+        scroll: bool,
+        offline: bool,
+    ) -> Result<Self> {
         if renderer.presentation_backend() != PresentationBackend::D3d11Hardware {
             return Err("trial requires D3D11 hardware".into());
         }
@@ -137,15 +152,24 @@ impl Gpu {
             counts: Counts::default(),
             allocations: json!({"basis":"unique BGRA8 D3D11 mip-0 descriptors; excludes driver, vector/font caches, compositor and CPU PNGs","snapshots":[],"peak_owned_image_bytes":0}),
         };
-        gpu.ledger(None, None, "initial")?;
+        gpu.ledger(None, "initial")?;
         Ok(gpu)
     }
-    pub fn ledger(
-        &mut self,
-        front: Option<&RenderedFrame>,
-        held_cue: Option<&ID3D11Texture2D>,
-        stage: &str,
-    ) -> Result<()> {
+    pub fn pool_binding(&self, frame: &RenderedFrame) -> Result<Value> {
+        let id = frame
+            .d3d11_texture()
+            .ok_or("missing published texture")?
+            .cast::<IUnknown>()?;
+        for (name, image) in self.renderer.viewport_images() {
+            if matches!(name, "primary" | "alternate") && image.cast::<IUnknown>()? == id {
+                return Ok(
+                    json!({"texture_id":format!("{:x}",id.as_raw() as usize),"output_index":frame.output_index(),"frame_id":frame.pose_serial(),"source_generation":frame.source_generation()}),
+                );
+            }
+        }
+        Err("published texture not owned by the viewport output pool".into())
+    }
+    pub fn ledger(&mut self, front: Option<&RenderedFrame>, stage: &str) -> Result<()> {
         let mut seen = BTreeMap::new();
         let mut rows = Vec::new();
         let mut record = |name: &str, t: &ID3D11Texture2D| -> Result<()> {
@@ -165,9 +189,6 @@ impl Gpu {
         }
         if let Some(f) = front {
             record("submitted_front", f.d3d11_texture().unwrap())?;
-        }
-        if let Some(c) = held_cue {
-            record("held_cue", c)?;
         }
         if let Some(t) = &self.staging {
             record("offline_readback", t)?;

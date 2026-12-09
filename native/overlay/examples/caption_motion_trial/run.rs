@@ -2,7 +2,6 @@ use super::*;
 use oracle::{Motion, Observation, Witness};
 use puripuly_heart_overlay::{RenderedFrame, ScrollSource};
 use std::rc::Rc;
-use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
 pub(super) struct Front {
     pub frame: RenderedFrame,
@@ -10,6 +9,88 @@ pub(super) struct Front {
     source: ScrollSource,
     motion: Motion,
     observed: Option<Rc<Observation>>,
+}
+impl Front {
+    fn labels(&self, turn: Turn, include_primary: bool) -> Result<Value> {
+        let blocks = &self.frame.layout().visible_blocks;
+        let block = blocks
+            .iter()
+            .find(|b| b.id == turn.id)
+            .ok_or("missing caption card")?;
+        if self.frame.sampled_shift() != 0. || (include_primary && blocks.len() != 1) {
+            return Err("instruction was not displayed in its settled caption slot".into());
+        }
+        let mut rows = Vec::with_capacity(2);
+        if include_primary {
+            let [primary] = &block.primary_lines[..] else {
+                return Err("case title is not a single visible line".into());
+            };
+            rows.push(("primary", turn.main, primary));
+        }
+        rows.push((
+            "secondary",
+            turn.secondary,
+            block
+                .secondary_line
+                .as_ref()
+                .ok_or("missing caption instruction")?,
+        ));
+        let bounds = |line: &puripuly_heart_overlay::CaptionLineLayout| {
+            let b = line.visual_bounds;
+            [
+                (b.left_px * 0.75).floor() as i32,
+                (b.top_px * 0.75).floor() as i32,
+                (b.right_px * 0.75).ceil() as i32,
+                (b.bottom_px * 0.75).ceil() as i32,
+            ]
+        };
+        let mut labels = Vec::with_capacity(rows.len());
+        for (role, text, line) in rows {
+            let [l, t, r, b] = bounds(line);
+            if line.text != text
+                || text.is_empty()
+                || l < 0
+                || t < 0
+                || l >= r
+                || t >= b
+                || r > WIDTH as i32
+                || b > self.frame.height() as i32
+            {
+                return Err(format!("unreadable or truncated {role} instruction: {text}").into());
+            }
+            for other in blocks.iter().flat_map(|v| {
+                v.primary_lines
+                    .iter()
+                    .chain(v.secondary_line.iter())
+                    .chain(&v.reading_lines)
+            }) {
+                let [ll, tt, rr, bb] = bounds(other);
+                if !std::ptr::eq(line, other) && l < rr && ll < r && t < bb && tt < b {
+                    return Err(
+                        format!("instruction evidence overlaps another line: {text}").into(),
+                    );
+                }
+            }
+            let ink = self.observed.as_ref().map(|o| {
+                (t..b)
+                    .map(|y| {
+                        let row = y as usize * graphics::STRIDE;
+                        o.pixels[row + l as usize * 4..row + r as usize * 4]
+                            .chunks_exact(4)
+                            .filter(|p| p[3] != 0)
+                            .count()
+                    })
+                    .sum::<usize>()
+            });
+            if ink == Some(0) {
+                return Err(format!("no submitted pixels for {role} instruction: {text}").into());
+            }
+            labels.push(
+                json!({"block_id":turn.id,"role":role,"text":text,"bbox":[l,t,r,b],"ink":ink}),
+            );
+        }
+        Ok(json!(labels))
+    }
 }
 #[derive(Clone, Copy)]
 pub(super) struct Publication {
@@ -30,7 +111,6 @@ pub(super) struct Run<'a> {
     pub trace: Vec<Value>,
     pub milestones: Vec<Value>,
     pub cue: Value,
-    pub held_cue: Option<ID3D11Texture2D>,
     pub publications: Vec<Publication>,
     pub epoch: Instant,
     #[cfg(test)]
@@ -60,7 +140,6 @@ impl<'a> Run<'a> {
             trace: vec![],
             milestones: vec![],
             cue: Value::Null,
-            held_cue: None,
             publications: vec![],
             epoch: Instant::now(),
             #[cfg(test)]
@@ -143,6 +222,14 @@ impl<'a> Run<'a> {
             }
             let at = self.clock(logical);
             self.gpu.renderer.commit_scroll_frame(&f);
+            let follows_title = self.turns.first().is_some_and(|t| t.id == "cue");
+            if follows_title {
+                let previous = self.gpu.pool_binding(&self.front.as_ref().unwrap().frame)?;
+                let current = self.gpu.pool_binding(&f)?;
+                if previous["texture_id"] == current["texture_id"] {
+                    return Err("first case publication reused the displayed title output as its back buffer".into());
+                }
+            }
             candidate.published(at, self.period);
             if input.is_none() {
                 self.gpu.counts.pose_publications += 1;
@@ -202,22 +289,17 @@ impl<'a> Run<'a> {
                 observed,
             });
             self.scene = candidate;
-            let cue = self.held_cue.take();
             if self.live.is_some() {
                 self.gpu.renderer.flush_submitted_frame();
             }
-            // Retain only the cue's last submitted image, not its renderer, until replaced.
-            if cue.is_some() {
-                self.gpu.ledger(
-                    self.front.as_ref().map(|f| &f.frame),
-                    cue.as_ref(),
-                    "first_case_submit_with_cue",
-                )?;
-            }
-            drop(cue);
             if input.is_some() || self.gpu.counts.pose_draws == 1 {
+                let stage = if follows_title {
+                    "first_case_submit"
+                } else {
+                    "after_submit"
+                };
                 self.gpu
-                    .ledger(self.front.as_ref().map(|f| &f.frame), None, "after_submit")?;
+                    .ledger(self.front.as_ref().map(|f| &f.frame), stage)?;
             }
             return Ok(at);
         }
@@ -226,9 +308,10 @@ impl<'a> Run<'a> {
         let g = self.gpu.geometry;
         let blocks = graphics::blocks(turns, g);
         let mut candidate = self.scene.prepare(&blocks, g, self.gpu.scroll);
-        let source = self
-            .gpu
-            .prepare(blocks, matches!(self.opt.id.as_str(), "divider" | "readings") && turns.len() == 2)?;
+        let source = self.gpu.prepare(
+            blocks,
+            matches!(self.opt.id.as_str(), "divider" | "readings") && turns.len() == 2,
+        )?;
         if source.canonical_exception() {
             candidate.settle_canonical();
         }
@@ -361,31 +444,31 @@ impl<'a> Run<'a> {
             Ok(Value::Null)
         }
     }
-    pub async fn play_cue(&mut self) -> Result<()> {
+    fn title(&self) -> Turn {
         let id = CASES.iter().find(|c| c.0 == self.opt.id).unwrap().0;
         let label = if self.opt.variant == "scroll" {
             "SCROLL | Basic scroll 220 ms"
         } else {
             "OFF | no motion"
         };
-        let turn = Turn {
+        Turn {
             id: "cue",
             main: id,
             secondary: label,
             languages: ["en", "en"],
             peer: false,
             readings: None,
-        };
+        }
+    }
+    pub async fn play_cue(&mut self) -> Result<()> {
+        let turn = self.title();
         self.input(&[turn], self.epoch).await?;
         let obs = self.observe("cue")?;
-        let cue = &self.front.as_ref().unwrap().frame.layout().visible_blocks;
-        if cue.len() != 1 || cue[0].id != "cue" || cue[0].primary_lines.is_empty() || cue[0].secondary_line.is_none() {
-            return Err("case cue must occupy a separate single-caption frame".into());
-        }
-        if self.gpu.capturing() && obs["visible_ink"] == 0 {
-            return Err("case cue has no visible pixels".into());
-        }
-        self.cue = json!({"producer":"isolated canonical cue renderer; only submitted texture survives until first case publication","case_label":id,"variant_label":label,"live_hold_ms":2000,"validation":obs,"layout":graphics::layout(&self.front.as_ref().unwrap().frame),"publication_trace":std::mem::take(&mut self.trace),"counters":self.gpu.counts,"allocations":self.gpu.allocations});
+        let front = self.front.as_ref().unwrap();
+        self.gpu.ledger(Some(&front.frame), "cue_front")?;
+        let pool = self.gpu.pool_binding(&front.frame)?;
+        let labels = front.labels(turn, true)?;
+        self.cue = json!({"producer":"shared case renderer and viewport output pool","case_label":turn.main,"variant_label":turn.secondary,"live_hold_ms":2000,"labels":labels,"pool":pool,"validation":obs,"layout":graphics::layout(&front.frame),"publication_trace":std::mem::take(&mut self.trace),"counters":std::mem::take(&mut self.gpu.counts),"allocations":self.gpu.allocations});
         if self.opt.live {
             let end = Instant::now() + Duration::from_secs(2);
             while Instant::now() < end {
@@ -478,14 +561,23 @@ impl<'a> Run<'a> {
             if layout.visible_blocks.len() != self.turns.len() {
                 return Err("unexpected caption or cue in displayed reading scene".into());
             }
-            if self.turns.is_empty() && front.observed.as_ref().is_some_and(|o| o.pixels.iter().any(|&b| b != 0)) {
+            if self.turns.is_empty()
+                && front
+                    .observed
+                    .as_ref()
+                    .is_some_and(|o| o.pixels.iter().any(|&b| b != 0))
+            {
                 return Err("reading clear retained caption or cue pixels".into());
             }
             reading_expect::milestone(step.name, &self.turns, &layout.visible_blocks)?;
             for (i, (t, b)) in self.turns.iter().zip(&layout.visible_blocks).enumerate() {
                 let expected = oracle::anchor(self.gpu.geometry, self.gpu.scale, &self.turns, i);
                 if b.id != t.id || (b.bounds.top_px * 0.75 - expected as f32).abs() > 0.001 {
-                    return Err(format!("{}: returned canonical root differs from independent slot {expected}", t.id).into());
+                    return Err(format!(
+                        "{}: returned canonical root differs from independent slot {expected}",
+                        t.id
+                    )
+                    .into());
                 }
             }
         }
@@ -495,6 +587,14 @@ impl<'a> Run<'a> {
         let f = &front.frame;
         let ink_policy = json!({"required_rows":f.required_ink_rows(),"capacity_rows":self.gpu.geometry.ink_rows(),"canonical_exception":f.canonical_exception(),"turn_ink":[f.turn_ink(0),f.turn_ink(1)],"column_ink":f.column_ink()});
         self.milestones.push(json!({"name":step.name,"ms":elapsed,"scheduled_ms":step.ms,"due_ms":self.ms(due),"anchor_generation":anchor.generation,"next_due_ms":self.scene.next_due.map(|t|self.ms(t)),"shift_px":self.scene.shift,"phase_origin_ms":self.scene.started.map(|t|self.ms(t)),"slots":self.turns,"layout":graphics::layout(f),"published_generation":f.source_generation(),"published_frame_id":f.pose_serial(),"published_pose_sample_ms":self.ms(front.sample),"published_shift_px":f.sampled_shift(),"output_index":f.output_index(),"survivor":handoff,"ink_policy":ink_policy,"validation":validation,"counts":self.gpu.counts}));
+        if matches!(
+            step.name,
+            "cue-direction" | "cue-late" | "cue-priority" | "cue-removal"
+        ) {
+            let removal = step.name == "cue-removal";
+            let turn = self.turns[usize::from(removal)];
+            self.milestones.last_mut().unwrap()["labels"] = front.labels(turn, !removal)?;
+        }
         self.opt.event("milestone",json!({"name":step.name,"ms":elapsed,"shift_px":f.sampled_shift(),"source_generation":f.source_generation()}))
     }
     pub async fn play(&mut self, steps: &[Step]) -> Result<()> {
@@ -509,4 +609,63 @@ impl<'a> Run<'a> {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn shared_title_pool_rejects_missing_variant_and_instruction_pixels() -> Result<()> {
+    let opt = Options {
+        id: "readings".into(),
+        variant: "scroll".into(),
+        out: PathBuf::new(),
+        live: false,
+    };
+    let mut sink = None;
+    let mut run = Run::new(
+        &opt,
+        Gpu::new(None, 1., true, true)?,
+        &mut sink,
+        Duration::from_secs_f64(1. / 90.),
+        ReadinessCancellation::default(),
+    );
+    let direction = steps("readings").remove(0).input.unwrap()[0];
+    for t in [run.title(), direction] {
+        run.input(&[t], run.epoch).await?;
+        let front = run.front.as_mut().unwrap();
+        let labels = front.labels(t, true)?;
+        let b = &labels[1]["bbox"];
+        let [x0, y0, x1, y1] = [0, 1, 2, 3].map(|i: usize| b[i].as_u64().unwrap() as usize);
+        let before = &mut Rc::get_mut(front.observed.as_mut().unwrap())
+            .unwrap()
+            .pixels;
+        for row in before.chunks_exact_mut(graphics::STRIDE).take(y1).skip(y0) {
+            row[4 * x0..4 * x1].fill(0);
+        }
+        assert!(before.chunks_exact(4).any(|p| p[3] != 0));
+        let reason = front.labels(t, true).unwrap_err().to_string();
+        assert!(reason.contains(t.secondary), "{reason}");
+    }
+    let stages = run.gpu.allocations["snapshots"].as_array().unwrap();
+    let first = stages
+        .iter()
+        .find(|s| s["stage"] == "first_case_submit")
+        .unwrap();
+    let prev = stages
+        .iter()
+        .find(|s| s["stage"] == "after_submit")
+        .unwrap();
+    let id = prev["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["name"] == "submitted_front")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    assert!(first["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| (i["name"] == "primary" || i["name"] == "alternate") && i["id"] == id));
+    Ok(())
 }

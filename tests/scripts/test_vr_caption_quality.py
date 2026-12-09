@@ -263,20 +263,42 @@ def bundle(root, fault):
                 )
                 m["unit_removals"] = []
                 if scale == 1 and fixture in ("both-fit", "secondary-school"):
-                    unit = dict(start=0, end=1, text="東", reading="とう")
-                    m["input"] = {"secondary": "東", "secondary_readings": [unit]}
-                    m["unit_removals"] = [
-                        dict(
-                            role="secondary",
-                            base="東",
-                            reading="とう",
-                            start=0,
-                            end=1,
-                            changed_ink=1,
-                            witness=[0, 0],
-                            **{"with": [50, 50, 50, 255], "without": [0, 0, 0, 0]},
-                        )
+                    units = [
+                        dict(start=i, end=i + 1, text=b, reading=r)
+                        for i, (b, r) in enumerate([("東", "とう"), ("京", "きょう")])
                     ]
+                    m["input"] = {"secondary": "東京", "secondary_readings": units}
+                    tokens["secondary"] = [u["reading"] for u in units]
+                    box = [1, 0, 3, 1]
+                    rows["guides"][-1].update(
+                        text="とう きょう", ink_bounds=[v / 0.75 for v in box]
+                    )
+                    witnesses[-1].update(text="とう きょう", bbox=box, ink=2, guide_only_ink=2)
+                    for i, unit in enumerate(units):
+                        key = f"omit_secondary_{i}_{i+1}"
+                        roles.append(key)
+                        x = i + 1
+                        m["unit_removals"].append(
+                            dict(
+                                role="secondary",
+                                base=unit["text"],
+                                reading=unit["reading"],
+                                start=i,
+                                end=i + 1,
+                                source_bytes=[3 * i, 3 * i + 3],
+                                changed_ink=1,
+                                witness=[x, 0],
+                                raw_key=key,
+                                guide_bbox=box,
+                                changed_bbox=[x, 0, x + 1, 1],
+                                mutation_rejected=[unit["reading"]],
+                                **{"with": [50, 50, 50, 255], "without": [0, 0, 0, 0]},
+                            )
+                        )
+                    if fault == "neighbor-credit":
+                        m["unit_removals"][0].update(witness=[2, 0], changed_bbox=[2, 0, 3, 1])
+                    if fault == "scalar-as-byte-span":
+                        m["unit_removals"][1]["source_bytes"] = [1, 2]
                     if fault == "missing-single-word":
                         m["unit_removals"].clear()
                 if fixture in ("both-fit", "pressure-priority"):
@@ -333,7 +355,19 @@ def bundle(root, fault):
                     and fault == "hidden-paired-cue"
                 )
                 size = 4 * m["width"] * m["height"]
-                p.write_bytes(bytes(size) if differs else (raw_bytes * 2)[:size])
+                raw = bytearray(size) if differs else bytearray((raw_bytes * 2)[:size])
+                if k.startswith("omit_secondary_"):
+                    x = 1 + int(k.split("_")[2])
+                    if fault == "neighbor-credit" and x == 1:
+                        x = 2
+                    raw[4 * x : 4 * x + 4] = bytes(4)
+                elif (
+                    k == "source"
+                    and m.get("unit_removals")
+                    and fault == "missing-target-with-neighbor"
+                ):
+                    raw[4:8] = bytes(4)
+                p.write_bytes(raw)
                 refs.append(checksum(p))
                 if fault == "changed-after-hashing" and k == "front_unpublished":
                     p.write_bytes(bytes(32))
@@ -403,6 +437,9 @@ def bundle(root, fault):
         "missing-large-reading",
         "hidden-paired-cue",
         "missing-single-word",
+        "neighbor-credit",
+        "missing-target-with-neighbor",
+        "scalar-as-byte-span",
     ],
 )
 def test_admission_binds_actual_runner_raws_and_all_native_witnesses(tmp_path, fault):
@@ -514,3 +551,35 @@ def test_independent_stock_consumers_reject_moved_connected_stroke_but_allow_ant
         diagnostic["lost_nonzero"] == 0
         and diagnostic["gained_nonzero"] == diagnostic["lost_opaque"] == 1
     )
+
+
+@pytest.mark.parametrize("fault", [None, "shared-exclusive", "new-coverage"])
+def test_touching_guide_outlines_may_change_but_exclusive_ink_is_registered(tmp_path, fault):
+    def pixels(values):
+        return b"".join(bytes((v, v, v, a)) for v, a in values)
+
+    stock = pixels([(60, 255), (70, 255), (80, 255), (0, 0)])
+    first = pixels([(0, 0), (25, 180), (80, 255), (0, 0)])
+    second = pixels([(60, 255), (35, 190), (0, 0), (0, 0)])
+    if fault == "shared-exclusive":
+        second = bytes(4) + second[4:]
+    if fault == "new-coverage":
+        second = second[:-4] + bytes((10, 10, 10, 100))
+    for name, data in (("stock", stock), ("first", first), ("second", second)):
+        (tmp_path / name).write_bytes(data)
+    lost = bytearray(4)
+    with (
+        (tmp_path / "stock").open("rb") as reference,
+        (tmp_path / "first").open("rb") as a,
+        (tmp_path / "second").open("rb") as b,
+    ):
+
+        def omission(file):
+            return trial.quality.omission_difference(reference, file, [0, 0, 4, 1], 4, 1, lost)
+
+        assert omission(a) == ([0, 0, 2, 1], 1)
+        if fault is None:
+            assert omission(b) == ([1, 0, 3, 1], 1)
+        else:
+            with pytest.raises(ValueError):
+                omission(b)

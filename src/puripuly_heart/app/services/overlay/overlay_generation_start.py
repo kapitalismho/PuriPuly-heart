@@ -176,6 +176,8 @@ class OverlayGenerationStartOwner:
             bridge = OverlayBridge(
                 session_token=self.session_token_factory(),
                 initial_snapshot=presenter.snapshot(),
+                initial_block_expirations=presenter.snapshot_expirations(),
+                clock=request.clock,
                 overlay_instance_id=overlay_instance_id,
                 diagnostics=diagnostics,
                 desktop_runtime_controls_enabled=request.desktop,
@@ -205,7 +207,9 @@ class OverlayGenerationStartOwner:
             presenter.attach_bridge(bridge)
             latest_snapshot = presenter.snapshot()
             if bridge.snapshot() != latest_snapshot:
-                await bridge.replace_snapshot(latest_snapshot)
+                await bridge.replace_snapshot(
+                    latest_snapshot, block_expirations=presenter.snapshot_expirations()
+                )
             runtime.attach_diagnostics(diagnostics)
             await effects.replace_sink(presenter)
             effects.set_diagnostics(diagnostics)

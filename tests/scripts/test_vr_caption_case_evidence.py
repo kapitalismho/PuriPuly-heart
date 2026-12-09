@@ -42,12 +42,58 @@ def cubic(t):
     return 220 * x, 1 - y
 
 
+def submitted_title(path, case, variant, live):
+    label = evidence.VARIANT_LABELS[variant]
+    block = dict(id="cue", primary_lines=[case], secondary_line=label, rows={})
+    labels = []
+    for role, text, y in (("primary", case, 2), ("secondary", label, 8)):
+        box = [5, y, 12, y + 2]
+        row = dict(role=role, text=text, ink_bounds=box)
+        block["rows"][role] = [row] if role == "primary" else row
+        labels.append(
+            dict(block_id="cue", role=role, text=text, bbox=box, ink=None if live else 14)
+        )
+    ident = dict(
+        frame_id=1, source_generation=1, output_index=1, sampled_shift_px=0, pose_sample_ms=0
+    )
+    trace = [
+        dict(event_kind="semantic_prepare", prior_frame_id=None, prepared_generation=1, ms=0),
+        *(dict(event_kind=kind, ms=0, **ident) for kind in ("composition", "ready", "publication")),
+    ]
+    proof = dict(
+        frame_id=1,
+        source_generation=1,
+        output_index=1,
+        expected_shift_px=0,
+        pose_sample_ms=0,
+        compared_bytes=3072 * 64 * 4,
+        unexplained_channels=0,
+    )
+    trace[-1]["source_oracle"] = proof
+    if not live:
+        with Image.new("RGBA", (3072, 64)) as png:
+            for item in labels:
+                png.paste((255, 255, 255, 255), tuple(item["bbox"]))
+            png.save(path / "cue.png")
+    return dict(
+        case_label=case,
+        variant_label=label,
+        live_hold_ms=2000,
+        layout={"blocks": [block]},
+        publication_trace=trace,
+        pool=dict(frame_id=1, source_generation=1, output_index=1, texture_id="b"),
+        labels=labels,
+        validation=dict(png="cue.png", visible_ink=28, source_oracle=proof),
+    )
+
+
 class Receipt:
     def __init__(self, path, case, *, live=False, latency=0, off=False):
         self.path = path
         self.path.mkdir(exist_ok=True)
         self.case, self.live, self.latency = case, live, latency
-        self.gen = self.draws = self.sem = self.poses = 0
+        self.gen = 1
+        self.draws = self.sem = self.poses = 0
         self.index = 1
         self.front = self.anchor = None
         self.anchors, self.slots = {}, []
@@ -74,13 +120,7 @@ class Receipt:
             publication_trace=self.trace,
             input_steps=self.steps,
             milestones=self.marks,
-            cue=dict(
-                case_label=case,
-                variant_label=self.variant.upper(),
-                layout={
-                    "blocks": [dict(primary_lines=[case], secondary_line=self.variant.upper())]
-                },
-            ),
+            cue=submitted_title(path, case, self.variant, live),
         )
 
     def mark(
@@ -109,7 +149,7 @@ class Receipt:
                 dict(
                     event_kind="semantic_prepare",
                     prepared_generation=self.gen,
-                    prior_frame_id=self.front["frame_id"] if self.front else None,
+                    prior_frame_id=self.front["frame_id"] if self.front else 1,
                     ms=due,
                 )
             )
@@ -122,7 +162,7 @@ class Receipt:
             def compose(sample, shift, wait):
                 self.draws += 1
                 ident = dict(
-                    frame_id=self.draws,
+                    frame_id=self.draws + 1,
                     source_generation=self.gen,
                     output_index=self.index,
                     pose_sample_ms=sample,
@@ -139,7 +179,7 @@ class Receipt:
             frame = compose(sample, shift, delay or 0)
             if delay is not None:
                 self.trace.append(
-                    dict(event_kind="discarded_overdue", ms=sample + delay, frame_id=self.draws)
+                    dict(event_kind="discarded_overdue", ms=sample + delay, frame_id=self.draws + 1)
                 )
                 sample += delay
                 shift, terminal = 0, True
@@ -162,7 +202,7 @@ class Receipt:
                 elif self.case == "divider":
                     bytes_compared -= 1200 * 3 * 4
                 self.front["source_oracle"] = dict(
-                    frame_id=self.draws,
+                    frame_id=self.draws + 1,
                     source_generation=self.gen,
                     output_index=self.index,
                     pose_sample_ms=sample,
@@ -406,6 +446,8 @@ def test_complete_cases_require_the_same_captures_at_admission(tmp_path, fixture
         "missing-canonical-readback",
         "wrong-slot-target",
         "wrong-visible-cue",
+        "missing-variant-pixels",
+        "wrong-cue-hash",
         "missing-rendered-update",
         "unfilled-secondary",
     ],
@@ -473,6 +515,18 @@ def test_plausible_passing_report_cannot_substitute_for_actual_submitted_pixels(
         r.marks[3]["layout"]["blocks"][0]["logical_top"] += 4
     elif fault == "wrong-visible-cue":
         r.report["cue"]["layout"]["blocks"][0]["secondary_line"] = "OFF"
+    elif fault in ("missing-variant-pixels", "wrong-cue-hash"):
+        prior = r.inspect() if fault == "wrong-cue-hash" else None
+        cue_path = r.path / "cue.png"
+        with Image.open(cue_path) as original:
+            changed = original.copy()
+        with changed:
+            changed.paste((0, 0, 0, 0), (5, 8, 12, 10))
+            changed.save(cue_path)
+        if prior is not None:
+            with pytest.raises(ValueError):
+                evidence.inspect(r.report, r.path, previous=prior)
+            return
     elif fault == "missing-rendered-update":
         r.marks[3]["layout"]["blocks"][1]["primary_lines"] = ["stale"]
     else:
@@ -736,31 +790,53 @@ def image_ledger(width, height, column):
         offline_readback_bytes=4 * width * column,
         steady_image_bytes=total,
         peak_owned_image_bytes=total + 4 * width * height,
-        snapshots=[dict(stage="after_submit", images=rows, unique_image_bytes=total)],
+        snapshots=[
+            dict(
+                stage="cue_front",
+                images=[dict(i, id="b") if i["name"] == "submitted_front" else i for i in rows],
+                unique_image_bytes=total,
+            ),
+            dict(stage="first_case_submit", images=rows, unique_image_bytes=total),
+            dict(stage="after_submit", images=rows, unique_image_bytes=total),
+        ],
     )
 
 
 @pytest.mark.parametrize(
-    "fault", [None, "alias-double-count", "oversized-output", "unowned-front", "hidden-staging"]
+    "fault",
+    [
+        None,
+        "alias-double-count",
+        "oversized-output",
+        "unowned-front",
+        "hidden-staging",
+        "separate-cue",
+        "unreplaced-cue",
+    ],
 )
 def test_resource_summary_counts_unique_output_images_not_live_vram(fault):
     ledger = image_ledger(10, 10, 11)
-    rows = ledger["snapshots"][0]["images"]
+    rows = ledger["snapshots"][-1]["images"]
     report = dict(
         case="static",
         mode="offline",
         geometry=dict(viewport=[10, 10], ink_capacity_rows=11),
         allocations=ledger,
+        cue={"pool": {"texture_id": "b"}},
     )
     if fault is None:
         assert trial.resource_summary(report)["steady_two_outputs_and_column_bytes"] == 1240
         return
     if fault == "alias-double-count":
-        ledger["snapshots"][0]["unique_image_bytes"] += 400
+        ledger["snapshots"][-1]["unique_image_bytes"] += 400
     elif fault == "oversized-output":
         rows[0]["height"] += 1
     elif fault == "unowned-front":
         rows[3]["id"] = "unknown"
+    elif fault == "separate-cue":
+        report["cue"]["pool"]["texture_id"] = "separate"
+    elif fault == "unreplaced-cue":
+        ledger["snapshots"][0]["images"][3]["id"] = "a"
     else:
         rows[4]["id"] = "a"
     with pytest.raises(ValueError, match="producer allocation evidence"):
@@ -864,21 +940,34 @@ def reading_scene():
     family = slot("z", "family", zh)
     ref = slot("both", ko, zh)
     pressure = slot("pressure", ja, zh, True)
-    cue = slot("cue", zh, "limit")
+    cue = slot("R:cue", zh, "limit")
+
+    def card(name):
+        a, b = evidence.READING_CUES[name]
+        return [slot(a[0], a[2], b[2])]
+
     playlist = [
-        ("reference-pair", 0, [ref, family]),
-        ("lone-pending", 2800, [pending]),
-        ("half-up", 4500, [pending, school]),
-        ("guide-ready", 4570, [ko_ready, school]),
-        ("text-revision", 4630, [revised, school]),
-        ("half-rest", 4720, [revised, school]),
-        ("promoted", 7600, [promoted, family]),
-        ("retarget-expiry", 7696, [promoted]),
-        ("retarget-rest", 7916, [promoted]),
-        ("overflow", 10800, [pressure, cue]),
-        ("overflow-hold", 13700, [pressure, cue]),
-        ("clear", 14600, []),
-        ("idle", 16100, []),
+        ("cue-direction", 0, card("cue-direction")),
+        ("reference-pair", 3000, [ref, family]),
+        ("cue-late", 5800, card("cue-late")),
+        ("lone-pending", 8800, [pending]),
+        ("half-up", 10500, [pending, school]),
+        ("guide-ready", 10570, [ko_ready, school]),
+        ("text-revision", 10630, [revised, school]),
+        ("half-rest", 10720, [revised, school]),
+        ("promoted", 13600, [promoted, family]),
+        ("retarget-expiry", 13696, [promoted]),
+        ("retarget-rest", 13916, [promoted]),
+        ("cue-priority", 16800, card("cue-priority")),
+        ("overflow", 19800, [pressure, cue]),
+        ("overflow-hold", 22700, [pressure, cue]),
+        (
+            "cue-removal",
+            23300,
+            [pressure, dict(cue, secondary=evidence.READING_CUES["cue-removal"][0][2])],
+        ),
+        ("clear", 26300, []),
+        ("idle", 27800, []),
     ]
     marks = {}
     for name, ms, slots in playlist:
@@ -967,3 +1056,33 @@ def test_reading_sequence_checks_rendered_guide_priority_geometry_and_dwell(faul
     else:
         with pytest.raises(ValueError):
             evidence.reading_sequence(report, marks)
+
+
+def test_missing_instruction_paint_cannot_use_intact_heading_or_metadata():
+    expected = evidence.READING_CUES["cue-direction"]
+    block_id = expected[0][0]
+    mark = dict(
+        layout={
+            "blocks": [
+                dict(
+                    id=block_id,
+                    rows={},
+                    primary_lines=[expected[0][2]],
+                    secondary_line=expected[1][2],
+                )
+            ]
+        },
+        labels=[],
+    )
+    report = dict(mode="offline", geometry=dict(raster_scale=1, viewport=[64, 24]))
+    with Image.new("L", (64, 24)) as alpha:
+        for i, (_, role, text) in enumerate(expected):
+            box = [1, 2 + 10 * i, 33, 4 + 10 * i]
+            row = dict(text=text, role=role, ink_bounds=box)
+            mark["layout"]["blocks"][0]["rows"][role] = [row] if role == "primary" else row
+            mark["labels"].append(dict(block_id=block_id, role=role, text=text, bbox=box, ink=64))
+            alpha.paste(255, box)
+        evidence.label_proof(mark, expected, report, alpha=alpha)
+        alpha.paste(0, mark["labels"][1]["bbox"])
+        with pytest.raises(ValueError, match="role-specific label"):
+            evidence.label_proof(mark, expected, report, alpha=alpha)

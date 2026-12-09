@@ -1,4 +1,3 @@
-use unicode_segmentation::UnicodeSegmentation;
 #[cfg(windows)]
 use super::cache::{BoundedLruCache, LayoutCache, TEXT_FORMAT_CACHE_CAP};
 use super::cache::{CachedBlockLayoutTemplate, CachedLineLayoutTemplate};
@@ -22,6 +21,7 @@ use super::types::{
 };
 #[cfg(windows)]
 use std::cell::RefCell;
+use unicode_segmentation::UnicodeSegmentation;
 #[cfg(windows)]
 use windows::core::PCWSTR;
 #[cfg(all(windows, test))]
@@ -78,7 +78,13 @@ impl ReadingRegion {
     }
 
     pub(crate) fn anchor(self, slot: usize, solo_self: bool) -> i32 {
-        if solo_self { self.solo } else if slot == 0 { self.upper } else { self.lower }
+        if solo_self {
+            self.solo
+        } else if slot == 0 {
+            self.upper
+        } else {
+            self.lower
+        }
     }
 
     pub(crate) fn divider_center_dip(self) -> f32 {
@@ -188,13 +194,20 @@ impl CaptionLayoutPolicy {
     }
 
     pub(crate) fn native_reading_region(&self, text_scale: f32) -> ReadingRegion {
-        let (_, height) = self.surface_size_for_presentation(&CaptionPresentation { text_scale, ..Default::default() });
-        let center = self.vertical_padding_px as f32 + self.stable_block_height_px(true, text_scale) + self.block_spacing_px as f32 * 0.5;
+        let (_, height) = self.surface_size_for_presentation(&CaptionPresentation {
+            text_scale,
+            ..Default::default()
+        });
+        let center = self.vertical_padding_px as f32
+            + self.stable_block_height_px(true, text_scale)
+            + self.block_spacing_px as f32 * 0.5;
         ReadingRegion::new(height, 1., center)
     }
 
     pub(crate) fn ordinary_slot_top(&self, slot: usize, scale: f32) -> f32 {
-        self.vertical_padding_px as f32 + slot as f32 * (self.stable_block_height_px(true,scale) + self.block_spacing_px as f32)
+        self.vertical_padding_px as f32
+            + slot as f32
+                * (self.stable_block_height_px(true, scale) + self.block_spacing_px as f32)
     }
 
     pub(crate) fn fit_scales_for_block(
@@ -349,14 +362,18 @@ impl CaptionLayoutPolicy {
             .iter()
             .find(|block| block.slot_assigned && block.slot_index == 1)?;
         let lower_top_px = lower.slot_top_px;
-        let upper_bottom_px = upper.slot_top_px + self.stable_block_height_px(true, presentation.text_scale);
+        let upper_bottom_px =
+            upper.slot_top_px + self.stable_block_height_px(true, presentation.text_scale);
         let strip_width_px =
             self.content_width_px(surface_width_px) + self.strip_horizontal_padding_px as f32 * 2.0;
         Some(SpeakerDividerBand::centered(
             self.horizontal_padding_px as f32 + strip_width_px * 0.5,
             if upper.reading_eligible() || lower.reading_eligible() {
-                self.native_reading_region(presentation.text_scale).divider_center_dip()
-            } else { (upper_bottom_px + lower_top_px) * 0.5 },
+                self.native_reading_region(presentation.text_scale)
+                    .divider_center_dip()
+            } else {
+                (upper_bottom_px + lower_top_px) * 0.5
+            },
         ))
     }
 
@@ -390,7 +407,8 @@ impl CaptionLayoutPolicy {
     }
 
     fn primary_line_budget(&self, block: &CaptionBlock) -> usize {
-        if self.reserves_secondary_row(block) || block.readings.primary_visible(&block.primary_text) {
+        if self.reserves_secondary_row(block) || block.readings.primary_visible(&block.primary_text)
+        {
             2
         } else {
             3
@@ -398,7 +416,14 @@ impl CaptionLayoutPolicy {
     }
 
     fn ordinary_primary_budget(&self, block: &CaptionBlock) -> usize {
-        if block.secondary_enabled || block.slot_assigned || block.block_variant == CaptionBlockVariant::ActivePeer { 2 } else { 3 }
+        if block.secondary_enabled
+            || block.slot_assigned
+            || block.block_variant == CaptionBlockVariant::ActivePeer
+        {
+            2
+        } else {
+            3
+        }
     }
 
     fn build_fallback_block_template(
@@ -426,7 +451,13 @@ impl CaptionLayoutPolicy {
                 DEFAULT_FONT_SIZE_PX * text_scale * SECONDARY_FONT_SCALE,
             ),
         });
-        let primary_font_size_px = DEFAULT_FONT_SIZE_PX * text_scale * if block.reading_eligible() { fit_scales.primary.min(0.9) } else { fit_scales.primary };
+        let primary_font_size_px = DEFAULT_FONT_SIZE_PX
+            * text_scale
+            * if block.reading_eligible() {
+                fit_scales.primary.min(0.9)
+            } else {
+                fit_scales.primary
+            };
         let secondary_font_size_px =
             DEFAULT_FONT_SIZE_PX * text_scale * SECONDARY_FONT_SCALE * fit_scales.secondary;
         let primary_line_height_px = self.primary_line_height_px as f32 * text_scale;
@@ -437,10 +468,18 @@ impl CaptionLayoutPolicy {
             0.0
         };
         let strip_width_px = content_width_px + self.strip_horizontal_padding_px as f32 * 2.0;
-        let block_height_px = self.stable_block_height_px(secondary_row_reserved || block.reading_eligible(), text_scale);
+        let block_height_px = self.stable_block_height_px(
+            secondary_row_reserved || block.reading_eligible(),
+            text_scale,
+        );
         let local_bounds = BlockBounds::new(0.0, 0.0, strip_width_px, block_height_px);
-        let primary_advance_px = self.average_glyph_advance_px as f32 * text_scale
-            * if block.reading_eligible() { fit_scales.primary.min(0.9) } else { fit_scales.primary };
+        let primary_advance_px = self.average_glyph_advance_px as f32
+            * text_scale
+            * if block.reading_eligible() {
+                fit_scales.primary.min(0.9)
+            } else {
+                fit_scales.primary
+            };
         let secondary_advance_px = self.average_glyph_advance_px as f32
             * text_scale
             * SECONDARY_FONT_SCALE
@@ -537,19 +576,35 @@ impl CaptionLayoutPolicy {
         if block.reading_eligible() {
             return compact::prepare(self, engine, block, content_width_px, text_scale, prepared);
         }
-        self.shape_windows_block(engine, block, content_width_px, text_scale, prepared, compact::Source::Ordinary)
+        self.shape_windows_block(
+            engine,
+            block,
+            content_width_px,
+            text_scale,
+            prepared,
+            compact::Source::Ordinary,
+        )
     }
 
     #[cfg(windows)]
     fn shape_windows_block(
-        &self, engine: &DirectWriteLayoutEngine, block: &CaptionBlock, content_width_px: f32,
-        text_scale: f32, prepared: &PreparedWindowsBlockLayout, source: compact::Source,
+        &self,
+        engine: &DirectWriteLayoutEngine,
+        block: &CaptionBlock,
+        content_width_px: f32,
+        text_scale: f32,
+        prepared: &PreparedWindowsBlockLayout,
+        source: compact::Source,
     ) -> Result<CachedBlockLayoutTemplate, windows::core::Error> {
         let secondary_row_reserved = self.reserves_secondary_row(block);
         let primary_budget = self.primary_line_budget(block);
         let fit_scales = prepared.fit_scales;
         let ordinary_primary = DEFAULT_FONT_SIZE_PX * text_scale * fit_scales.primary;
-        let primary_font_size_px = if block.reading_eligible() { ordinary_primary.min(DEFAULT_FONT_SIZE_PX * text_scale * 0.9) } else { ordinary_primary };
+        let primary_font_size_px = if block.reading_eligible() {
+            ordinary_primary.min(DEFAULT_FONT_SIZE_PX * text_scale * 0.9)
+        } else {
+            ordinary_primary
+        };
         let secondary_font_size_px =
             DEFAULT_FONT_SIZE_PX * text_scale * SECONDARY_FONT_SCALE * fit_scales.secondary;
         let primary_line_height_px = self.primary_line_height_px as f32 * text_scale;
@@ -559,7 +614,10 @@ impl CaptionLayoutPolicy {
         } else {
             0.0
         };
-        let block_height_px = self.stable_block_height_px(secondary_row_reserved || block.reading_eligible(), text_scale);
+        let block_height_px = self.stable_block_height_px(
+            secondary_row_reserved || block.reading_eligible(),
+            text_scale,
+        );
         let local_bounds = BlockBounds::new(
             0.0,
             0.0,
@@ -597,50 +655,63 @@ impl CaptionLayoutPolicy {
             })
         };
         let mut reading_lines = Vec::new();
-        let (primary_lines, truncated_primary) = if block.readings.primary_visible(&block.primary_text) {
-            let rows = ruby::rows(
-                engine,
-                self,
-                content_width_px,
-                ruby::Role {
-                    style: &prepared.primary_style,
-                    source: if source.projected() { block.readings.primary_source(&block.primary_text) } else { &block.primary_text },
-                    spans: if source.projected() { block.readings.primary_readings.as_deref().unwrap_or_default() } else { &[] },
-                    annotate: source == compact::Source::Annotated,
-                    role: LineRole::Primary,
-                    size: primary_font_size_px,
-                    reading_size: ordinary_primary * PRIMARY_READING_SCALE,
-                    budget: primary_budget,
-                    top: vertical_padding_px,
-                    stride: primary_line_height_px,
-                },
-                &mut reading_lines,
-            )?;
-            (rows.lines, rows.truncated)
-        } else {
-            let (fitted_primary, truncated_primary) = engine.wrap_primary_text(
-                self,
-                &prepared.primary_style,
-                &block.primary_text,
-                content_width_px,
-                primary_font_size_px,
-                primary_budget,
-            )?;
-            let primary_lines = fitted_primary
-                .into_iter()
-                .enumerate()
-                .map(|(index, line)| {
-                    build_line(
-                        line,
-                        &prepared.primary_style,
-                        LineRole::Primary,
-                        primary_font_size_px,
-                        vertical_padding_px + index as f32 * primary_line_height_px,
-                    )
-                })
-                .collect::<Result<Vec<_>, windows::core::Error>>()?;
-            (primary_lines, truncated_primary)
-        };
+        let (primary_lines, truncated_primary) =
+            if block.readings.primary_visible(&block.primary_text) {
+                let rows = ruby::rows(
+                    engine,
+                    self,
+                    content_width_px,
+                    ruby::Role {
+                        style: &prepared.primary_style,
+                        source: if source.projected() {
+                            block.readings.primary_source(&block.primary_text)
+                        } else {
+                            &block.primary_text
+                        },
+                        spans: if source.projected() {
+                            block
+                                .readings
+                                .primary_readings
+                                .as_deref()
+                                .unwrap_or_default()
+                        } else {
+                            &[]
+                        },
+                        annotate: source == compact::Source::Annotated,
+                        role: LineRole::Primary,
+                        size: primary_font_size_px,
+                        reading_size: ordinary_primary * PRIMARY_READING_SCALE,
+                        budget: primary_budget,
+                        top: vertical_padding_px,
+                        stride: primary_line_height_px,
+                    },
+                    &mut reading_lines,
+                )?;
+                (rows.lines, rows.truncated)
+            } else {
+                let (fitted_primary, truncated_primary) = engine.wrap_primary_text(
+                    self,
+                    &prepared.primary_style,
+                    &block.primary_text,
+                    content_width_px,
+                    primary_font_size_px,
+                    primary_budget,
+                )?;
+                let primary_lines = fitted_primary
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, line)| {
+                        build_line(
+                            line,
+                            &prepared.primary_style,
+                            LineRole::Primary,
+                            primary_font_size_px,
+                            vertical_padding_px + index as f32 * primary_line_height_px,
+                        )
+                    })
+                    .collect::<Result<Vec<_>, windows::core::Error>>()?;
+                (primary_lines, truncated_primary)
+            };
 
         let (secondary_line, truncated_secondary) = if block.secondary_enabled {
             if block.readings.secondary_visible(block.secondary_enabled) {
@@ -650,8 +721,20 @@ impl CaptionLayoutPolicy {
                     content_width_px,
                     ruby::Role {
                         style: &prepared.secondary_style,
-                        source: if source.projected() { block.readings.secondary_source(&block.secondary_text) } else { &block.secondary_text },
-                        spans: if source.projected() { block.readings.secondary_readings.as_deref().unwrap_or_default() } else { &[] },
+                        source: if source.projected() {
+                            block.readings.secondary_source(&block.secondary_text)
+                        } else {
+                            &block.secondary_text
+                        },
+                        spans: if source.projected() {
+                            block
+                                .readings
+                                .secondary_readings
+                                .as_deref()
+                                .unwrap_or_default()
+                        } else {
+                            &[]
+                        },
                         annotate: source == compact::Source::Annotated,
                         role: LineRole::Secondary,
                         size: secondary_font_size_px,
@@ -729,7 +812,10 @@ impl CaptionLayoutPolicy {
         let mut speaker_divider = self.speaker_divider_band(blocks, surface_width_px, presentation);
         if engine.raster != 1. && blocks.iter().any(CaptionBlock::reading_eligible) {
             if let Some(band) = &mut speaker_divider {
-                *band = SpeakerDividerBand::centered((band.left_px+band.right_px)*0.5, engine.reading_region(self,text_scale).divider_center_dip());
+                *band = SpeakerDividerBand::centered(
+                    (band.left_px + band.right_px) * 0.5,
+                    engine.reading_region(self, text_scale).divider_center_dip(),
+                );
             }
         }
         let prepared_blocks: Vec<_> = blocks
@@ -907,10 +993,18 @@ struct WrappingBoundary {
 }
 
 #[cfg(windows)]
+pub(super) struct GuideUnitMap {
+    pub layout: IDWriteTextLayout,
+    pub ranges: Vec<(std::ops::Range<u32>, std::ops::Range<u32>)>,
+}
+
+#[cfg(windows)]
 pub(crate) struct DirectWriteLayoutEngine {
+    pub(super) diagnostic_guide_units: Option<Box<RefCell<Vec<GuideUnitMap>>>>,
     outline_factory: windows::Win32::Graphics::Direct2D::ID2D1Factory1,
     raster: f32,
-    guide_metrics: RefCell<BoundedLruCache<(TextStyleKey,u32,u32,compact::Script),compact::Band>>,
+    guide_metrics:
+        RefCell<BoundedLruCache<(TextStyleKey, u32, u32, compact::Script), compact::Band>>,
     factory: IDWriteFactory,
     system_font_collection: IDWriteFontCollection,
     font_fallback: IDWriteFontFallback,
@@ -932,7 +1026,9 @@ impl DirectWriteLayoutEngine {
         bundled_font_collection: Option<WindowsBundledFontCollection>,
     ) -> Self {
         Self {
-            outline_factory: outline_factory.clone(), raster,
+            diagnostic_guide_units: None,
+            outline_factory: outline_factory.clone(),
+            raster,
             guide_metrics: RefCell::new(BoundedLruCache::with_capacity(LAYOUT_GUIDE_CACHE_CAP)),
             factory: factory.clone(),
             system_font_collection: system_font_collection.clone(),
@@ -955,7 +1051,13 @@ impl DirectWriteLayoutEngine {
             factory.GetSystemFontCollection(&mut collection, false)?;
         }
         Ok(Self {
-            outline_factory: unsafe { windows::Win32::Graphics::Direct2D::D2D1CreateFactory(windows::Win32::Graphics::Direct2D::D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? },
+            diagnostic_guide_units: None,
+            outline_factory: unsafe {
+                windows::Win32::Graphics::Direct2D::D2D1CreateFactory(
+                    windows::Win32::Graphics::Direct2D::D2D1_FACTORY_TYPE_SINGLE_THREADED,
+                    None,
+                )?
+            },
             raster: 1.,
             guide_metrics: RefCell::new(BoundedLruCache::with_capacity(LAYOUT_GUIDE_CACHE_CAP)),
             factory,
@@ -1044,7 +1146,8 @@ impl DirectWriteLayoutEngine {
                 return Ok((Some((trimmed.to_string(), reusable)), false));
             }
         }
-        let shortened = self.ellipsize_text(policy, style, first_line, max_width_px, font_size_px)?;
+        let shortened =
+            self.ellipsize_text(policy, style, first_line, max_width_px, font_size_px)?;
         Ok((Some((shortened, None)), true))
     }
 
@@ -1072,7 +1175,10 @@ impl DirectWriteLayoutEngine {
         }
 
         let mut best = String::new();
-        let boundaries = trimmed.grapheme_indices(true).map(|(index, _)| index).collect::<Vec<_>>();
+        let boundaries = trimmed
+            .grapheme_indices(true)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
         let mut low = 0usize;
         let mut high = boundaries.len();
         while low <= high {

@@ -214,10 +214,10 @@ pub(super) fn milestone(name: &str, turns: &[Turn], blocks: &[VisibleCaptionBloc
             ("R:zh", "secondary-zh"),
         ],
         "retarget-expiry" | "retarget-rest" => &[("R:school", "primary-school-promoted")],
-        "overflow" | "overflow-hold" => {
+        "overflow" | "overflow-hold" | "cue-removal" => {
             &[("R:pressure", "pressure-priority"), ("R:cue", "primary-zh")]
         }
-        "clear" | "idle" => &[],
+        "cue-direction" | "cue-late" | "cue-priority" | "clear" | "idle" => &[],
         _ => return Err(format!("unbound reading landmark: {name}").into()),
     };
     for &(id, fixture) in fixtures {

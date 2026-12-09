@@ -7,10 +7,10 @@ mod types;
 
 pub use backend::{CaptionRenderer, RenderedFrame, ScrollSource};
 #[cfg(windows)]
-pub use font_resolver::WindowsBundledFontCollection;
-#[cfg(windows)]
 pub(crate) use font_resolver::load_bundled_fonts;
 pub(crate) use font_resolver::system_ui_language_hint;
+#[cfg(windows)]
+pub use font_resolver::WindowsBundledFontCollection;
 pub use font_resolver::{
     bundled_font_dir_candidates, runtime_bundled_font_dirs, BundledFaceId, BundledFaceSet,
     FontFallbackReason, FontLanguageBucket, FontResolver, FontSource, FontWeight,

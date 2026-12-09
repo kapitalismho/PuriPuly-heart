@@ -1,11 +1,103 @@
 import copy
+import hashlib
 import io
 from zipfile import ZipFile
 
 import pytest
+from PIL import Image
 
 from scripts import vr_caption_qualification as qualification
 from scripts import vr_caption_trial as trial
+
+
+def capture(size, points):
+    with Image.new("RGBA", size, (0, 0, 0, 255)) as image, io.BytesIO() as out:
+        for point in points:
+            image.putpixel(point, (220, 180, 210, 255))
+        image.save(out, format="PNG")
+        return out.getvalue()
+
+
+def desktop_captures(artifact, identity):
+    win = dict(hwnd=17, pid=22, host_pid=11, rect=[15, 30, 12, 12], dpi=96)
+    windows = [dict(win, client_exe_sha256=identity["client_exe_sha256"])]
+    frames, steps, cases, artifacts = [], [], {}, []
+    for case, phases in qualification.DESKTOP_PHASES.items():
+        paths = []
+        for phase, visible in phases.items():
+            n = len(steps) + 1
+            header = dict(
+                case=case,
+                phase=phase,
+                fixture_id=case + "-fixture",
+                turn_id="self:" + case,
+                appearance_seq=1,
+                revision=n,
+            )
+            bands = []
+            points = []
+            for r, kind, row, y in (
+                ("primary", "base", 0, 1),
+                ("primary", "guide", 0, 3),
+                ("primary", "base", 1, 5),
+                ("secondary", "base", 0, 7),
+                ("secondary", "guide", 0, 9),
+            ):
+                if row == 1 and case not in ("overflow", "pressure-second"):
+                    continue
+                present = kind == "base" or r in visible.split()
+                mask = bytes([1 if present else 0, 0])
+                bands.append(
+                    dict(
+                        role=r,
+                        kind=kind,
+                        row=row,
+                        rect=[2, y, 2, 1],
+                        ink_pixels=int(present),
+                        mask_sha256=hashlib.sha256(mask).hexdigest(),
+                    )
+                )
+                if present:
+                    points.append((2, y))
+            file = artifact("proof/" + case + "-" + phase + ".png", capture((12, 12), points))
+            paths.append(file["path"])
+            artifacts.append(file)
+            frames.append(
+                dict(
+                    header,
+                    window=dict(win),
+                    backend="WGC-HWND",
+                    captured_at_ns=n * 10 + 1,
+                    slot_rect=[1, 0, 6, 12],
+                    bands=bands,
+                    **file,
+                )
+            )
+            requested = (
+                ["primary", "secondary"]
+                if (case == "overflow" or phase == "both-ready")
+                else visible.split()
+            )
+            steps.append(
+                dict(
+                    header,
+                    submitted_at_ns=n * 10,
+                    host_pid=11,
+                    client_pid=22,
+                    hwnd=17,
+                    requested_guides=requested,
+                )
+            )
+        cases[case] = dict(status="observed", capture_paths=paths)
+    logs = artifact("proof/capture-log.json", dict(windows=windows, frames=frames))
+    submitted = artifact("proof/submitted.json", dict(frames=steps))
+    return dict(
+        identity,
+        artifacts=[logs, submitted, *artifacts],
+        cases=cases,
+        capture_log=logs["path"],
+        inputs=submitted["path"],
+    )
 
 
 def candidate(root):
@@ -68,16 +160,9 @@ def candidate(root):
         client_exe_sha256=binary["sha256"],
         client_app_sha256=app["sha256"],
     )
-    annotated = artifact("proof/annotated.png", b"annotated capture")
-    expired = artifact("proof/expired.png", b"empty panel after expiry")
-    desktop = dict(
-        identity,
-        artifacts=[annotated],
-        cases={
-            case: {"status": "observed", "capture_paths": [annotated["path"]]}
-            for case in qualification.DESKTOP_CASES
-        },
-    )
+    annotated = artifact("proof/annotated.png", capture((8, 8), [(1, 1), (2, 1), (3, 1), (2, 3)]))
+    expired = artifact("proof/expired.png", capture((8, 8), []))
+    desktop = desktop_captures(artifact, identity)
     d = artifact("proof/desktop.json", desktop)
     block = dict(
         id="self:turn",
@@ -118,6 +203,8 @@ def candidate(root):
         "callback": dict(source="같이", parent="self:turn", at=1.9, pid=11, units=units),
         "optical": dict(
             hwnd=17,
+            size=[8, 8],
+            guide_band=[0, 3, 6, 1],
             annotated_changed_pixels=4,
             guide_band_changed_pixels=1,
             annotated_at=3,
@@ -185,6 +272,11 @@ def candidate(root):
         "wrong-callback",
         "no-guide-render",
         "different-submit",
+        "arbitrary-bytes",
+        "ordinary-as-ready",
+        "same-pending-ready",
+        "wrong-window",
+        "absent-app-guide",
     ],
 )
 def test_combined_admission_requires_matching_components_and_real_caption_lifecycle(
@@ -223,6 +315,33 @@ def test_combined_admission_requires_matching_components_and_real_caption_lifecy
         timeline["desktop"][1]["visible_guides"] = []
     if fault == "different-submit":
         timeline["submission"]["turn_id"] = "another"
+    if fault == "absent-app-guide":
+        timeline["optical"]["guide_band"] = [0, 5, 6, 1]
+    if fault in {"arbitrary-bytes", "ordinary-as-ready", "same-pending-ready", "wrong-window"}:
+        log_path = desktop["capture_log"]
+        log = trial.load(tmp_path / log_path)
+        pending, ready = (
+            next(f for f in log["frames"] if (f["case"], f["phase"]) == ("pending-ready", p))
+            for p in ("pending", "ready")
+        )
+        if fault == "wrong-window":
+            ready["window"]["hwnd"] += 1
+            log["windows"].append(dict(log["windows"][0], hwnd=ready["window"]["hwnd"]))
+        elif fault == "same-pending-ready":
+            ready.update(path=pending["path"], sha256=pending["sha256"])
+            desktop["cases"]["pending-ready"]["capture_paths"][1] = pending["path"]
+        else:
+            content = (
+                b"annotated capture"
+                if fault == "arbitrary-bytes"
+                else (tmp_path / "proof/ordinary-shown.png").read_bytes()
+            )
+            replacement = artifact(ready["path"], content)
+            ready.update(replacement)
+            desktop["artifacts"] = [
+                replacement if a["path"] == ready["path"] else a for a in desktop["artifacts"]
+            ]
+        desktop["artifacts"][0] = artifact(log_path, log)
     app["artifacts"][0] = artifact("proof/timeline.json", timeline)
     q["application"] = artifact("proof/application.json", app)
     q["desktop"] = artifact("proof/desktop.json", desktop)

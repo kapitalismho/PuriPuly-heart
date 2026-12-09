@@ -172,7 +172,47 @@ def reading_pair(m, paths):
         require(visible > 0, "displayed role has no independent stock ink")
 
 
-def reading_word_witnesses(m, stock):
+def omission_difference(stock, suppressed, guide, width, height, already_lost):
+    left, top, right, bottom = guide
+    require(
+        0 <= left < right <= width and 0 <= top < bottom <= height,
+        "guide outside omission viewport",
+    )
+    bounds = [width, height, 0, 0]
+    lost = 0
+    stock.seek(0)
+    for y in range(height):
+        before = stock.read(width * 4)
+        after = suppressed.read(width * 4)
+        if before == after:
+            continue
+        require(
+            top <= y < bottom
+            and before[: 4 * left] == after[: 4 * left]
+            and before[4 * right :] == after[4 * right :],
+            "suppressing a guide changed ink outside its registered row",
+        )
+        for x in range(left, right):
+            p = 4 * x
+            if before[p : p + 4] != after[p : p + 4]:
+                bounds[0] = min(bounds[0], x)
+                bounds[1] = min(bounds[1], y)
+                bounds[2] = max(bounds[2], x + 1)
+                bounds[3] = max(bounds[3], y + 1)
+                require(
+                    before[p + 3] or not after[p + 3], "registered word suppression added new ink"
+                )
+                if before[p + 3] and not after[p + 3]:
+                    i = (y - top) * (right - left) + x - left
+                    require(
+                        not already_lost[i], "suppressing two words removed the same exclusive ink"
+                    )
+                    already_lost[i] = 1
+                    lost += 1
+    return bounds, lost
+
+
+def reading_word_witnesses(m, paths):
     words = m["unit_removals"]
     if m["scale"] != 1 or m["fixture"] not in ("both-fit", "secondary-school"):
         require(words == [], "unbound individual reading witness")
@@ -180,26 +220,67 @@ def reading_word_witnesses(m, stock):
     source = m["input"].get("secondary_reading_text") or m["input"]["secondary"]
     requested = [u for u in m["input"]["secondary_readings"] if u.get("reading")]
     require(requested and len(requested) == len(words), "missing individual guide evidence")
-    with stock.open("rb") as pixels:
+    require(
+        [u["reading"] for u in requested] == m["expected"]["guide_tokens"]["secondary"],
+        "omission controls did not exercise every displayed secondary word",
+    )
+    guides = [g["bbox"] for g in m["guide_witnesses"] if g["role"] == "secondary"]
+    require(len(guides) == 1, "multiword omission requires the registered secondary guide row")
+    left, top, right, bottom = guides[0]
+    require(
+        0 <= left < right <= m["width"] and 0 <= top < bottom <= m["height"],
+        "invalid registered guide extent",
+    )
+    already_lost = bytearray((right - left) * (bottom - top))
+    with paths["stock"].open("rb") as pixels, paths["source"].open("rb") as output:
         for unit, word in zip(requested, words, strict=True):
             x, y = word["witness"]
+            key = f"omit_secondary_{unit['start']}_{unit['end']}"
+            byte_start = len(source[: unit["start"]].encode("utf-8"))
             require(
                 word["role"] == "secondary"
                 and word["reading"] == unit["reading"]
                 and (word["start"], word["end"]) == (unit["start"], unit["end"])
                 and source[unit["start"] : unit["end"]] == word["base"] == unit["text"]
-                and 0 <= x < m["width"]
-                and 0 <= y < m["height"]
+                and word["source_bytes"]
+                == [byte_start, byte_start + len(unit["text"].encode("utf-8"))]
+                and word["raw_key"] == key
+                and word["guide_bbox"] == guides[0]
+                and word["mutation_rejected"] == [unit["reading"]]
+                and left <= x < right
+                and top <= y < bottom
                 and positive(word["changed_ink"])
                 and word["with"][3] > 0
                 and word["without"][3] == 0,
                 "missing or detached individual guide rendering",
             )
-            pixels.seek(4 * (y * m["width"] + x))
-            require(
-                pixels.read(4) == bytes(word["with"]),
-                "per-word witness is absent from stock pixels",
-            )
+            with paths[key].open("rb") as suppressed:
+                bounds, lost = omission_difference(
+                    pixels, suppressed, guides[0], m["width"], m["height"], already_lost
+                )
+                require(
+                    bounds == word["changed_bbox"] and lost == word["changed_ink"],
+                    "measured omission does not match the registered independent raw",
+                )
+                for other in words:
+                    ox, oy = other["witness"]
+                    offset = 4 * (oy * m["width"] + ox)
+                    suppressed.seek(offset)
+                    remaining = suppressed.read(4)
+                    if other is not word:
+                        require(
+                            len(remaining) == 4 and remaining[3] > 0,
+                            "neighboring word supplied the omitted word's ink witness",
+                        )
+                        continue
+                    pixels.seek(offset)
+                    output.seek(offset)
+                    require(
+                        pixels.read(4) == bytes(word["with"])
+                        and remaining == bytes(word["without"])
+                        and output.read(4)[3] > 0,
+                        "target word ink missing from registered stock, omission, or actual source",
+                    )
 
 
 def reading_measurement(m, raws, paths):
@@ -210,13 +291,14 @@ def reading_measurement(m, raws, paths):
     fonts = m["fonts"]
     pair = m["fixture"] in ("both-fit", "pressure-priority")
     roles = {"stock", "source", "without_guides"} | ({"pair", "partner_stock"} if pair else set())
+    roles.update(w["raw_key"] for w in m["unit_removals"])
     require(
         set(raws) == roles and all(size == 4 * w * h for _, size in raws.values()),
         "missing registered reading reference, received column or unguided companion",
     )
     if pair:
         reading_pair(m, paths)
-    reading_word_witnesses(m, paths["stock"])
+    reading_word_witnesses(m, paths)
     independent_stock(m["stock"])
     require(
         0 < m["stock"]["compared_bytes"] <= 4 * w * h

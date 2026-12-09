@@ -315,18 +315,30 @@ void main() {
     },
   );
   testWidgets(
-    'fixed slot keeps complete base rows and prefers secondary guides when both compete',
+    'fixed slot retains absolute base rails across late guides and secondary-priority pressure',
     (tester) async {
       const width = 260;
       const frame = ValueKey('fixed-caption-frame');
-      ReadingParagraph role(bool main, bool guided, {bool pending = false}) {
-        final base = main ? '田\n田' : '口';
+      var presentations = 0;
+      ReadingParagraph role(
+        bool main,
+        bool guided, {
+        bool pending = false,
+        bool short = false,
+      }) {
+        final base = !main
+            ? '口'
+            : short
+            ? '田'
+            : '田\n田';
         return ReadingParagraph(
           text: base,
           runs: !guided || pending
               ? const []
               : main
-              ? const [('田', 'HH'), ('\n', null), ('田', 'HH')]
+              ? short
+                    ? const [('田', 'H')]
+                    : const [('田', 'HH'), ('\n', null), ('田', 'HH')]
               : const [('口', 'HHH')],
           style: TextStyle(
             fontFamily: font,
@@ -350,6 +362,8 @@ void main() {
         bool main,
         bool secondary, {
         bool pending = false,
+        bool pendingMain = false,
+        bool short = false,
         ReadingParagraph? overrideMain,
       }) => tester.pumpWidget(
         Directionality(
@@ -363,8 +377,19 @@ void main() {
                   width: width.toDouble(),
                   height: height.toDouble(),
                   child: FixedCaptionSlot(
-                    primary: overrideMain ?? role(true, main, pending: pending),
+                    primary:
+                        overrideMain ??
+                        role(
+                          true,
+                          main,
+                          pending: pending || pendingMain,
+                          short: short,
+                        ),
                     secondary: role(false, secondary, pending: pending),
+                    wrapPrimary: (main, _) {
+                      presentations++;
+                      return main;
+                    },
                   ),
                 ),
               ),
@@ -376,31 +401,63 @@ void main() {
       Future<List<_InkBand>> observe(List<int> expected) =>
           _observeSlot(tester, frame, expected);
 
+      void sameRails(List<_InkBand> actual, List<_InkBand> reference) {
+        expect(
+          actual.map((b) => (b.role, b.top, b.rgba.length)),
+          reference.map((b) => (b.role, b.top, b.rgba.length)),
+        );
+      }
+
+      void samePixels(List<_InkBand> actual, List<_InkBand> reference) {
+        sameRails(actual, reference);
+        expect(actual.map((b) => b.rgba), equals(reference.map((b) => b.rgba)));
+      }
+
+      await mount(163, true, false, pending: true, short: true);
+      final shortPending = await observe([0, 1]);
+      await mount(163, true, false, short: true);
+      final shortReady = await observe([0, 0, 1]);
+      sameRails([shortReady.first, shortReady.last], shortPending);
+      samePixels([shortReady.last], [shortPending.last]);
+
       await mount(220, true, true, pending: true);
-      expect((await _scanSlot(tester, frame)).map((b) => b.role), [0, 0, 1]);
+      final pending = await observe([0, 0, 1]);
       await mount(220, true, true);
       final both = await observe([0, 0, 0, 0, 1, 1]);
+      sameRails([both[0], both[2], both[4]], pending);
+      await mount(220, true, true, pending: true);
+      await mount(220, true, true);
+      samePixels(await _scanSlot(tester, frame), both);
+
       await mount(163, false, true);
       final secondary = await observe([0, 0, 1, 1]);
       await mount(163, true, false);
       final primary = await observe([0, 0, 0, 0, 1]);
-      int minHeight(List<_InkBand> bands) =>
-          bands.fold<int>(0, (h, b) => h + b.rgba.length ~/ (width * 4)) +
-          4 +
-          2 * (bands.length - 1) +
-          1;
-      final competition = minHeight(primary) > minHeight(secondary)
-          ? minHeight(primary)
-          : minHeight(secondary);
-      expect(competition, lessThan(minHeight(both)));
-      await mount(competition, true, true);
-      final winning = await observe([0, 0, 1, 1]);
-      expect(winning.map((b) => b.rgba), equals(secondary.map((b) => b.rgba)));
+      expect(
+        primary.take(4).map((b) => b.rgba),
+        equals(both.take(4).map((b) => b.rgba)),
+      );
 
-      await mount(220, true, true, pending: true);
-      await mount(220, true, true);
-      final cached = await _scanSlot(tester, frame);
-      expect(cached.map((b) => b.rgba), equals(both.map((b) => b.rgba)));
+      await mount(163, true, true, pending: true);
+      final pressure = await observe([0, 0, 1]);
+      await mount(163, true, true, pendingMain: true);
+      final firstReady = await observe([0, 0, 1, 1]);
+      sameRails(firstReady.take(3).toList(), pressure);
+      samePixels(firstReady.take(2).toList(), pressure.take(2).toList());
+      final beforeSecond = presentations;
+      await mount(163, true, true);
+      for (var i = 0; i < 12 && presentations < beforeSecond + 2; i++) {
+        await _scanSlot(tester, frame);
+        await tester.pump();
+      }
+      expect(
+        presentations,
+        greaterThanOrEqualTo(beforeSecond + 2),
+        reason: 'observe the resolved competing request, not the retained old frame',
+      );
+      final winning = await _scanSlot(tester, frame);
+      samePixels(winning, firstReady);
+      expect(winning.map((b) => b.rgba), equals(secondary.map((b) => b.rgba)));
 
       final base = role(true, true);
       await mount(

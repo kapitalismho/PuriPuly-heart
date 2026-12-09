@@ -214,10 +214,19 @@ fn cells<'a>(
         byte += span.text.len();
         if let Some(word) = &span.reading {
             let left = position;
-            if annotate { words.push_str(word); }
-            position += if annotate { word.encode_utf16().count() as u32 } else { 0 };
+            if annotate {
+                words.push_str(word);
+            }
+            position += if annotate {
+                word.encode_utf16().count() as u32
+            } else {
+                0
+            };
             ranges.push((start..byte, left..position, word.as_str()));
-            if annotate { words.push(' '); position += 1; }
+            if annotate {
+                words.push(' ');
+                position += 1;
+            }
         }
     }
     if ranges.is_empty() {
@@ -243,9 +252,11 @@ fn cells<'a>(
         }
         let width: f32 = cells[read..end].iter().map(|c| c.width).sum();
         let reading = if let Some(shape) = &reading_shape {
-            let (left,right) = shape.extent(&positions)?;
-            Some(right-left)
-        } else { None };
+            let (left, right) = shape.extent(&positions)?;
+            Some(right - left)
+        } else {
+            None
+        };
         let pair = reading.map_or(width, |w| width.max(w + TEXT_OUTLINE_OVERHANG_PX * 2.0));
         if pair <= base.width {
             let utf16 = cells[read].utf16.start..cells[end - 1].utf16.end;
@@ -253,7 +264,7 @@ fn cells<'a>(
                 bytes,
                 utf16,
                 width: pair,
-                reading: reading.map(|w|(word,w)),
+                reading: reading.map(|w| (word, w)),
                 newline: false,
                 blank: false,
             };
@@ -291,13 +302,13 @@ fn line_pair(
         text.push('…');
     }
     let mut shape = base.shape(&text)?;
-    let offset = line.first().map_or(0, |c| c.utf16.start);
+    let base_start = line.first().map_or(0, |c| c.utf16.start);
     let mut words = Vec::new();
     for cell in line {
         let Some((text, width)) = cell.reading else {
             continue;
         };
-        let range = cell.utf16.start - offset..cell.utf16.end - offset;
+        let range = cell.utf16.start - base_start..cell.utf16.end - base_start;
         let (left, first) = shape.hit(range.start, false)?;
         let (right, last) = shape.hit(range.end - 1, true)?;
         let pad = ((width + TEXT_OUTLINE_OVERHANG_PX * 2.0 - (right - left).abs()) * 0.5).max(0.0);
@@ -326,7 +337,7 @@ fn line_pair(
     let mut text = String::new();
     let mut gaps = Vec::new();
     let (mut offset, mut end_x) = (0u32, first_x);
-    for (i, (left, word)) in positions.into_iter().enumerate() {
+    for (i, (left, word)) in positions.iter().copied().enumerate() {
         if i > 0 {
             gaps.push((offset, (left - end_x).max(0.0)));
             text.push(' ');
@@ -350,6 +361,23 @@ fn line_pair(
             );
         }
         lane.apply_spacing()?;
+    }
+    if let Some(maps) = &base.engine.diagnostic_guide_units {
+        let mut start = 0;
+        let ranges = positions
+            .iter()
+            .map(|(_, word)| {
+                let end = start + word.text.encode_utf16().count() as u32;
+                let source = base_start + word.range.start..base_start + word.range.end;
+                let guide = start..end;
+                start = end + 1;
+                (source, guide)
+            })
+            .collect();
+        maps.borrow_mut().push(GuideUnitMap {
+            layout: lane.layout.clone(),
+            ranges,
+        });
     }
     let reading_role = if role == LineRole::Primary {
         LineRole::PrimaryReading
@@ -440,15 +468,8 @@ pub(super) fn rows(
             while visible > 0 && cells[visible - 1].blank {
                 visible -= 1;
             }
-            let (line, lane) = line_pair(
-                source,
-                &cells[..visible],
-                overflow,
-                &base,
-                &ruby,
-                role,
-                y,
-            )?;
+            let (line, lane) =
+                line_pair(source, &cells[..visible], overflow, &base, &ruby, role, y)?;
             if line.width_px > width && end > 0 {
                 end -= 1;
                 continue;

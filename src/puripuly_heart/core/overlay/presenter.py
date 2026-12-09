@@ -206,6 +206,26 @@ class OverlayPresenter(OverlaySink):
     def snapshot(self) -> OverlayPresentationSnapshot:
         return self._presentation_state.snapshot()
 
+    def snapshot_expirations(self) -> dict[str, float | None]:
+        return self._block_expirations(self._snapshot_entries(self.snapshot()))
+
+    @staticmethod
+    def _snapshot_entries(
+        snapshot: OverlayPresentationSnapshot,
+    ) -> list[tuple[tuple[str, UUID], OverlayPresentationBlock]]:
+        return [
+            ((block.channel, UUID(block.id.split(":", 1)[1])), block) for block in snapshot.blocks
+        ]
+
+    def _block_expirations(
+        self, entries: Iterable[tuple[tuple[str, UUID], OverlayPresentationBlock]]
+    ) -> dict[str, float | None]:
+        return {
+            block.id: self._entry_expiration_deadline(entry)
+            for key, block in entries
+            if (entry := self._presentation_state.display_entry(key)) is not None
+        }
+
     def reset_scene(self) -> None:
         self._reset_readings()
         self._peer_lineage_scene = object()
@@ -1266,14 +1286,9 @@ class OverlayPresenter(OverlaySink):
         if on_accepted is not None:
             on_accepted()
         if self.bridge is not None:
-            block_expirations = {
-                block.id: self._entry_expiration_deadline(entry)
-                for (key, block) in rendered_entries
-                if (entry := self._presentation_state.display_entry(key)) is not None
-            }
             await self.bridge.replace_snapshot(
                 snapshot,
-                block_expirations=block_expirations,
+                block_expirations=self._block_expirations(rendered_entries),
             )
 
     def _reset_readings(self) -> asyncio.Task[None] | None:
@@ -1343,19 +1358,16 @@ class OverlayPresenter(OverlaySink):
             if self._closing or self._closed or self.reading_service is None:
                 return
             previous = self.snapshot()
-            entries = [((b.channel, UUID(b.id.split(":", 1)[1])), b) for b in previous.blocks]
+            entries = self._snapshot_entries(previous)
             blocks = [block for _, block in self._reading_blocks(entries)]
             if blocks == previous.blocks:
                 return
             self._revision += 1
             snapshot = self._presentation_state.update_reading_blocks(self._revision, blocks)
             if self.bridge is not None:
-                deadlines = {
-                    block.id: self._entry_expiration_deadline(entry)
-                    for key, block in entries
-                    if (entry := self._presentation_state.display_entry(key)) is not None
-                }
-                await self.bridge.replace_snapshot(snapshot, block_expirations=deadlines)
+                await self.bridge.replace_snapshot(
+                    snapshot, block_expirations=self._block_expirations(entries)
+                )
 
     def _refresh_visible_expiration_deadlines(
         self,

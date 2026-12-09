@@ -134,23 +134,71 @@ fn mark_after(ms: u64, name: &'static str, anchor: &'static str) -> Step {
 pub fn steps(id: &str) -> Vec<Step> {
     let mut script = match id {
         "readings" => {
-            use super::reading_cases::{both, chinese, chinese_cue, controls::pressure, korean, school};
+            use super::reading_cases::{
+                both, chinese, chinese_cue, controls::pressure, korean, school,
+            };
+            let card = |id, main, secondary| Turn {
+                id,
+                main,
+                secondary,
+                languages: ["en", "en"],
+                peer: false,
+                readings: None,
+            };
             vec![
-                input(0, "reference-pair", &[both(), chinese()]),
-                input(2800, "lone-pending", &[korean(false, false)]),
-                input(4500, "half-up", &[korean(false, false), school(false)]),
-                input(4570, "guide-ready", &[korean(true, false), school(false)]),
-                input(4630, "text-revision", &[korean(true, true), school(false)]),
-                mark_after(4500 + DURATION, "half-rest", "half-up"),
-                input(7600, "promoted", &[school(true), chinese()]),
-                input(7696, "retarget-expiry", &[school(true)]),
-                mark_after(7696 + DURATION, "retarget-rest", "retarget-expiry"),
-                input(10800, "overflow", &[pressure(true, true), chinese_cue()]),
-                mark(13700, "overflow-hold"),
-                input(14600, "clear", &[]),
-                mark(16100, "idle"),
+                input(
+                    0,
+                    "cue-direction",
+                    &[card(
+                        "I:direction",
+                        "Reading direction",
+                        "Top: both rows have guides. Bottom: translation only.",
+                    )],
+                ),
+                input(3000, "reference-pair", &[both(), chinese()]),
+                input(
+                    5800,
+                    "cue-late",
+                    &[card(
+                        "I:late",
+                        "Late guides",
+                        "Watch the Korean main gain guides as it moves up.",
+                    )],
+                ),
+                input(8800, "lone-pending", &[korean(false, false)]),
+                input(10500, "half-up", &[korean(false, false), school(false)]),
+                input(10570, "guide-ready", &[korean(true, false), school(false)]),
+                input(10630, "text-revision", &[korean(true, true), school(false)]),
+                mark_after(10500 + DURATION, "half-rest", "half-up"),
+                input(13600, "promoted", &[school(true), chinese()]),
+                input(13696, "retarget-expiry", &[school(true)]),
+                mark_after(13696 + DURATION, "retarget-rest", "retarget-expiry"),
+                input(
+                    16800,
+                    "cue-priority",
+                    &[card(
+                        "I:priority",
+                        "Reading priority",
+                        "With limited space, the translation keeps its guide.",
+                    )],
+                ),
+                input(19800, "overflow", &[pressure(true, true), chinese_cue()]),
+                mark(22700, "overflow-hold"),
+                input(
+                    23300,
+                    "cue-removal",
+                    &[
+                        pressure(true, true),
+                        Turn {
+                            secondary: "Next: both captions and their guides disappear.",
+                            ..chinese_cue()
+                        },
+                    ],
+                ),
+                input(26300, "clear", &[]),
+                mark(27800, "idle"),
             ]
-        },
+        }
         "ink-exception" => vec![
             input(0, "pair", &[A, B]),
             input(500, "moving", &[B, C]),

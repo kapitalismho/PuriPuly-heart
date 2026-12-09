@@ -1322,8 +1322,13 @@ def test_desktop_reading_reserves_only_displayed_roles_and_expected_secondary(
 def test_desktop_reading_cap_preserves_width_fit_and_restores_ordinary_main(length) -> None:
     window = desktop_overlay.FletDesktopRendererWindow()
     ordinary = _block(
-        "width-fit", channel="self", block_variant="finalized", appearance_seq=1,
-        primary_text="田" * length, secondary_text="口", secondary_enabled=True,
+        "width-fit",
+        channel="self",
+        block_variant="finalized",
+        appearance_seq=1,
+        primary_text="田" * length,
+        secondary_text="口",
+        secondary_enabled=True,
     )
 
     def main(block):
@@ -7384,7 +7389,9 @@ async def test_basic_scroll_survivors_retarget_from_the_current_column_without_r
         )
         assert model.secondary_texts[1].reading_runs == [("日本語", "にほんご")]
         assert (
-            model.cards[1].height, model.speaker_divider.top, model.primary_texts[1].size
+            model.cards[1].height,
+            model.speaker_divider.top,
+            model.primary_texts[1].size,
         ) == geometry
         assert clip.content.controls[0] is column and column.offset is target
         revised = replace(peer, primary_text="最新", secondary_text="수정", speaker_style="gold")

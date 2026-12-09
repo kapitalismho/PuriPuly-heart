@@ -157,7 +157,7 @@ def producer_fingerprint(stage, root):
     return hashlib.sha256(data).hexdigest()
 
 
-def fingerprints(executable):
+def fingerprints(executable, *, decode_desktop=True):
     stage = executable.parent
     resources = ["openvr_api.dll", *(f"puripuly_heart/data/fonts/{name}" for name in FONTS)]
     hashes = {name: sha256(stage / name) for name in resources}
@@ -174,7 +174,14 @@ def fingerprints(executable):
         "native_source_manifest_sha256": sources_sha,
         "native_quality_proof_sha256": native_proof,
         "combined_qualification_sha256": qualification.verify(
-            stage, root, sources_sha, trial_sha, native_proof, load, sha256
+            stage,
+            root,
+            sources_sha,
+            trial_sha,
+            native_proof,
+            load,
+            sha256,
+            decode_desktop=decode_desktop,
         ),
         "resources_sha256": hashes,
         "operator_sha256": {
@@ -432,6 +439,26 @@ def resource_summary(report):
         images = {i["name"]: i for i in snapshot["images"]}
         view = report["geometry"]["viewport"]
         column = [view[0], report["geometry"]["ink_capacity_rows"]]
+        stages = {row["stage"]: row for row in ledger["snapshots"]}
+
+        def pool(stage):
+            items = {i["name"]: i["id"] for i in stages[stage]["images"]}
+            ids = {items["primary"], items["alternate"]}
+            if len(ids) != 2 or items["submitted_front"] not in ids or "held_cue" in items:
+                raise ValueError("cue or first case front not in the two-output pool")
+            return ids, items["submitted_front"]
+
+        cue_ids, title = pool("cue_front")
+        case_ids, first = pool("first_case_submit")
+        if (
+            cue_ids != case_ids
+            or case_ids != {images["primary"]["id"], images["alternate"]["id"]}
+            or title == first
+            or title != report["cue"]["pool"]["texture_id"]
+        ):
+            raise ValueError(
+                "cue handoff did not retain then replace the actual front in the same output pool"
+            )
         unique = {}
         for name, size in (("primary", view), ("alternate", view), ("column", column)):
             image = images[name]
@@ -823,7 +850,7 @@ def execute(executable, directory, prepared, live, live_context):
         codec = None if live else rest.decoder()
         executable = executable.resolve(strict=True)
         report["executable"] = str(executable)
-        report["fingerprints"] = fingerprints(executable)
+        report["fingerprints"] = fingerprints(executable, decode_desktop=not live)
         plan = report["plan"] = playlist(executable, directory)
         report.update(MOTION)
         if live:

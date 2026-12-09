@@ -67,24 +67,51 @@ fn peer_reading_text_preserves_nonbreak_source_and_isolates_invalid_primary_meta
         "primary_readings":[{"start":0,"end":2,"text":"東京","reading":"とうきょう","language":"ja","scheme":"furigana"},
             {"start":2,"end":5,"text":"\r駅\n"}],"secondary_text":"駅","secondary_readings":secondary
     }]});
-    let decode = |value| serde_json::from_value::<OverlayPresentationSnapshot>(value).unwrap().blocks.remove(0);
+    let decode = |value| {
+        serde_json::from_value::<OverlayPresentationSnapshot>(value)
+            .unwrap()
+            .blocks
+            .remove(0)
+    };
     let good = decode(payload.clone());
-    assert_eq!(good.readings.primary_reading_text.as_deref(), Some("東京\r駅\n"));
-    assert_eq!(good.readings.primary_readings.as_ref().unwrap()[0].reading.as_deref(), Some("とうきょう"));
+    assert_eq!(
+        good.readings.primary_reading_text.as_deref(),
+        Some("東京\r駅\n")
+    );
+    assert_eq!(
+        good.readings.primary_readings.as_ref().unwrap()[0]
+            .reading
+            .as_deref(),
+        Some("とうきょう")
+    );
     for (field, value) in [
-        ("primary_reading_text", json!("")), ("primary_reading_text", json!(true)),
-        ("primary_reading_text", json!("東 駅")), ("primary_reading_text", json!("東京駅\n\n")),
-        ("primary_reading_text", json!("\n東京駅")), ("primary_reading_text", json!("東京\u{2028}駅")),
-        ("primary_readings", json!([{"start":0,"end":5,"text":ordinary}])), ("primary_readings", json!(true)),
-        ("channel", json!("self")), ("block_variant", json!("active_peer")),
+        ("primary_reading_text", json!("")),
+        ("primary_reading_text", json!(true)),
+        ("primary_reading_text", json!("東 駅")),
+        ("primary_reading_text", json!("東京駅\n\n")),
+        ("primary_reading_text", json!("\n東京駅")),
+        ("primary_reading_text", json!("東京\u{2028}駅")),
+        (
+            "primary_readings",
+            json!([{"start":0,"end":5,"text":ordinary}]),
+        ),
+        ("primary_readings", json!(true)),
+        ("channel", json!("self")),
+        ("block_variant", json!("active_peer")),
     ] {
         let mut invalid = payload.clone();
         invalid["blocks"][0][field] = value;
         let block = decode(invalid);
         assert_eq!(block.primary_text, ordinary);
-        assert!(block.readings.primary_reading_text.is_none() && block.readings.primary_readings.is_none());
+        assert!(
+            block.readings.primary_reading_text.is_none()
+                && block.readings.primary_readings.is_none()
+        );
         assert!(!block.readings.primary_reading_eligible);
-        assert_eq!(block.readings.secondary_readings, good.readings.secondary_readings);
+        assert_eq!(
+            block.readings.secondary_readings,
+            good.readings.secondary_readings
+        );
     }
 }
 
@@ -313,8 +340,16 @@ fn overlay_state_only_accepts_newer_revisions() {
             "revision {revision} must not replace revision 4"
         );
         assert_eq!(state.snapshot().revision, 4, "incoming revision {revision}");
-        assert_eq!(state.blocks()[0].id, "self:4", "incoming revision {revision}");
-        assert_eq!(state.blocks()[0].primary_text, "keep", "incoming revision {revision}");
+        assert_eq!(
+            state.blocks()[0].id,
+            "self:4",
+            "incoming revision {revision}"
+        );
+        assert_eq!(
+            state.blocks()[0].primary_text,
+            "keep",
+            "incoming revision {revision}"
+        );
     }
 
     assert!(state.apply_snapshot(&OverlayPresentationSnapshot {
@@ -471,13 +506,19 @@ fn peer_captions_enter_lower_and_promote_previous_without_resetting_identity() {
     assert_eq!(state.scene().slots()[1].as_ref().unwrap().id, "peer:3");
     assert!(state.apply_snapshot(&OverlayPresentationSnapshot {
         revision: 4,
-        blocks: vec![OverlayPresentationBlock {
-            primary_text: "second page".into(),
-            ..second
-        }, third],
+        blocks: vec![
+            OverlayPresentationBlock {
+                primary_text: "second page".into(),
+                ..second
+            },
+            third
+        ],
         ..Default::default()
     }));
-    assert_eq!(state.scene().slots()[0].as_ref().unwrap().primary_text, "second page");
+    assert_eq!(
+        state.scene().slots()[0].as_ref().unwrap().primary_text,
+        "second page"
+    );
     assert_eq!(state.scene().slots()[1].as_ref().unwrap().id, "peer:3");
 }
 
@@ -488,23 +529,34 @@ fn eligible_upper_keeps_ordinary_neighbor_anchor_and_late_readings_keep_both_slo
         {"id":"upper","occupant_key":"upper","appearance_seq":1,"channel":"peer","block_variant":"finalized","primary_text":"学校","primary_language":"ja"},
         {"id":"lower","occupant_key":"lower","appearance_seq":2,"channel":"self","block_variant":"finalized","primary_text":"Meet me here."}
     ]});
-    let slots = |s:&OverlayState| {
+    let slots = |s: &OverlayState| {
         s.scene().slots().each_ref().map(|slot| {
-            let slot=slot.as_ref().unwrap();
-            (slot.anchor_top_px,slot.slot_index,slot.slot_entry_order)
+            let slot = slot.as_ref().unwrap();
+            (slot.anchor_top_px, slot.slot_index, slot.slot_entry_order)
         })
     };
     state.apply_snapshot(&serde_json::from_value(scene.clone()).unwrap());
-    let ordinary=slots(&state);
-    scene["revision"]=2.into();
-    scene["blocks"][0]["primary_reading_eligible"]=true.into();
+    let ordinary = slots(&state);
+    scene["revision"] = 2.into();
+    scene["blocks"][0]["primary_reading_eligible"] = true.into();
     state.apply_snapshot(&serde_json::from_value(scene.clone()).unwrap());
-    let pending=slots(&state);
-    assert_ne!(pending[0].0,ordinary[0].0);
-    assert_eq!(pending[1],ordinary[1]);
-    scene["revision"]=3.into();
-    scene["blocks"][0]["primary_readings"]=json!([{"start":0,"end":2,"text":"学校","reading":"がっこう","scheme":"furigana","language":"ja"}]);
+    let pending = slots(&state);
+    assert_ne!(pending[0].0, ordinary[0].0);
+    assert_eq!(pending[1], ordinary[1]);
+    scene["revision"] = 3.into();
+    scene["blocks"][0]["primary_readings"] = json!([{"start":0,"end":2,"text":"学校","reading":"がっこう","scheme":"furigana","language":"ja"}]);
     state.apply_snapshot(&serde_json::from_value(scene).unwrap());
-    assert_eq!(slots(&state),pending);
-    assert_eq!(state.scene().slots()[0].as_ref().unwrap().readings.primary_readings.as_ref().unwrap()[0].reading.as_deref(),Some("がっこう"));
+    assert_eq!(slots(&state), pending);
+    assert_eq!(
+        state.scene().slots()[0]
+            .as_ref()
+            .unwrap()
+            .readings
+            .primary_readings
+            .as_ref()
+            .unwrap()[0]
+            .reading
+            .as_deref(),
+        Some("がっこう")
+    );
 }

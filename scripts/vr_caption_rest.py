@@ -15,6 +15,10 @@ EXPECTED = {
     "large": {"pair", "second-rest", "idle"},
     "ink-exception": {"pair", "exception", "exception-hold", "recover-rest", "idle"},
     "readings": {
+        "cue-direction",
+        "cue-late",
+        "cue-priority",
+        "cue-removal",
         "reference-pair",
         "lone-pending",
         "half-rest",
