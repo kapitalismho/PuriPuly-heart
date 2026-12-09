@@ -75,6 +75,7 @@ class TranslationEnableOwner:
     teardown: TranslationEnableTeardown | None = None
     starting_sink: TranslationEnableStartingSink | None = None
     mutation_settled: Callable[[], None] | None = None
+    intent_recorded: Callable[[], None] | None = None
     intent_enabled: bool = False
     generation: int = 0
     ensure_selected_runtime: Callable[[], Awaitable[bool]] | None = None
@@ -86,6 +87,8 @@ class TranslationEnableOwner:
     def record_intent(self, enabled: bool) -> int:
         self.intent_enabled = bool(enabled)
         self.generation += 1
+        if self.intent_recorded is not None:
+            self.intent_recorded()
         return self.generation
 
     def intent_matches(self, *, enabled: bool, generation: int) -> bool:

@@ -19,6 +19,7 @@ from puripuly_heart.cli.transport import ControlTransportError, follow, request
 EXIT_CODES = {
     "applied": 0,
     "noop": 0,
+    "partial": 4,
     "degraded": 4,
     "rejected": 4,
     "persistence_failed": 4,
@@ -232,7 +233,7 @@ def _status_code(result: dict[str, Any], *, waiting: bool) -> int:
     if not terminal:
         if status == "action_required":
             return EXIT_CODES[status]
-        return 0 if not waiting and status in ("accepted", "running") else 7
+        return 0 if not waiting and status in ("accepted", "running", "pending") else 7
     if status in EXIT_CODES:
         return EXIT_CODES[status]
     raise ControlTransportError("malformed_response", "Terminal operation has invalid status")

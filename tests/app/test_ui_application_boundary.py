@@ -84,7 +84,9 @@ class RecordingBackend:
         self.events.append(("self", enabled))
         return enabled
 
-    async def set_peer_translation_enabled(self, enabled: bool) -> bool:
+    async def set_peer_translation_enabled(
+        self, enabled: bool, *, enable_captions: bool = True
+    ) -> bool:
         self.events.append(("peer", enabled))
         return enabled
 
@@ -541,7 +543,7 @@ async def test_audio_start_orders_gated_pause_before_explicit_capture_takeover(
         async def set_stt_enabled(self, enabled):
             await original("self", enabled)
 
-        async def set_peer_translation_enabled(self, enabled):
+        async def set_peer_translation_enabled(self, enabled, *, enable_captions=True):
             await original("peer", enabled)
 
     boundary = UiApplicationBoundary(Backend())

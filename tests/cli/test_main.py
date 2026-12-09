@@ -109,11 +109,13 @@ def test_unsupported_cancel_does_not_report_success_or_complete_operation(monkey
     ("status", "terminal", "expected"),
     [
         ("running", False, 7),
+        ("pending", False, 7),
         ("action_required", False, 5),
         ("action_required", True, 5),
         ("applied", True, 0),
         ("noop", True, 0),
         ("degraded", True, 4),
+        ("partial", True, 4),
         ("rejected", True, 4),
         ("persistence_failed", True, 4),
         ("failed", True, 4),
@@ -148,7 +150,7 @@ def test_operation_wait_preserves_receipt_and_reports_exit(
     assert json.loads(output.out) == {"output_version": 1, **receipt}
 
 
-@pytest.mark.parametrize("status", ["accepted", "running", "unknown"])
+@pytest.mark.parametrize("status", ["accepted", "running", "pending", "unknown"])
 def test_operation_wait_rejects_invalid_terminal_status(monkeypatch, capsys, status):
     monkeypatch.setattr(commands, "_instance", lambda _path: SimpleNamespace(instance_id="session"))
 

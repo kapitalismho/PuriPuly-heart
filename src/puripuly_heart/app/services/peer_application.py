@@ -421,9 +421,9 @@ class PeerApplicationOwner:
         runtime = self._runtime
         return pending + (runtime.pending_mutations() if runtime is not None else ())
 
-    async def set_enabled(self, enabled: bool) -> None:
+    async def set_enabled(self, enabled: bool, *, enable_captions: bool = True) -> None:
         try:
-            await self._set_enabled(enabled)
+            await self._set_enabled(enabled, enable_captions=enable_captions)
         finally:
             self._mutation_observations.pop(asyncio.current_task(), None)
             try:
@@ -432,7 +432,7 @@ class PeerApplicationOwner:
                 if self.mutation_settled is not None:
                     self.mutation_settled()
 
-    async def _set_enabled(self, enabled: bool) -> None:
+    async def _set_enabled(self, enabled: bool, *, enable_captions: bool) -> None:
         state = self.state_provider()
         if not state.settings_available or self._ingress_stopped or state.ingress_frozen:
             return
@@ -448,7 +448,7 @@ class PeerApplicationOwner:
             self.presentation_changed()
             await self._notify_translation_demand()
             return
-        if enabled and not state.overlay_intent_enabled:
+        if enabled and enable_captions and not state.overlay_intent_enabled:
             self.overlay_intent_sink(True)
         self.peer_intent_sink(enabled)
         self._last_intent_enabled = enabled
@@ -457,7 +457,7 @@ class PeerApplicationOwner:
             eula_accepted=state.eula_accepted,
         )
         self._activation_starting = enabled
-        if enabled:
+        if enabled and enable_captions:
             current = self.state_provider()
             if current.overlay_state not in {"starting", "recovering", "connected"}:
                 await self.begin_overlay_start()
@@ -524,7 +524,9 @@ class PeerApplicationOwner:
         current = self.state_provider()
         if not enabled:
             await self.refresh_dependencies(stop_mode="release")
-        elif current.overlay_state == "connected" and (not prepare_local or prepared):
+        elif (not enable_captions or current.overlay_state == "connected") and (
+            not prepare_local or prepared
+        ):
             await self.refresh_dependencies()
         elif current.overlay_state in {"starting", "recovering"} and not prepare_local:
             await self.refresh_dependencies()

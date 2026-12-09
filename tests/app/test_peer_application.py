@@ -342,6 +342,21 @@ async def test_overlay_off_keeps_listen_capture_desired_and_effective() -> None:
 
 
 @pytest.mark.asyncio
+async def test_scoped_peer_enable_starts_capture_without_caption_intent_or_renderer() -> None:
+    harness = Harness(overlay_state="off")
+    harness.settings.ui.peer_translation_eula_accepted = True
+    owner = harness.owner()
+    runtime = Runtime(effective_active=False)
+    owner.bind_runtime(runtime)
+
+    await owner.set_enabled(True, enable_captions=False)
+
+    assert owner.effective_enabled() and harness.translation_demands == [True]
+    assert not harness.settings.ui.overlay_enabled and "overlay_start" not in harness.events
+    assert [desired for _, desired, _ in runtime.policy_calls] == [True]
+
+
+@pytest.mark.asyncio
 async def test_peer_owner_notifies_translation_demand_before_local_ready() -> None:
     harness = Harness(
         readiness_entered=asyncio.Event(),

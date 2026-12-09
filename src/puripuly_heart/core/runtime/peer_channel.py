@@ -789,6 +789,12 @@ class PeerCaptureSessionOwner:
     def state(self) -> PeerChannelRuntimeState:
         return self._state
 
+    async def target_problem(self, config: PeerCaptureSessionConfig) -> str | None:
+        resolution = await self._target_resolver.resolve(config.capture_target)
+        if resolution.status is PeerCaptureTargetStatus.RESOLVED and resolution.target is not None:
+            return None
+        return resolution.reason or "capture_target_unavailable"
+
     def _provider_build_request(
         self,
         config: PeerCaptureSessionConfig,

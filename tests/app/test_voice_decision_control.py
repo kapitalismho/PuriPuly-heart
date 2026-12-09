@@ -189,6 +189,43 @@ async def test_model_and_client_cannot_submit_unknown_context_fields(tmp_path, m
         await control.drain_operations()
 
 
+async def test_managed_exhaustion_during_classification_retires_native_result(
+    tmp_path, monkeypatch
+):
+    entered, release, decided = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def pause():
+        entered.set()
+        await release.wait()
+
+    control, _, _ = _control(
+        tmp_path, monkeypatch, rejected=False, sink=lambda _: decided.set(), before_response=pause
+    )
+    native = control.decisions
+    turn = VoiceInputIdentity("gesture", 1, 2)
+    try:
+        native.input_event(VoiceInputEvent("admitted", turn, 2, 0))
+        native.capture_outcome(
+            VoiceCommandOutcome("transcript_ready", turn, text="private-transcript native")
+        )
+        await asyncio.wait_for(entered.wait(), 1)
+        control.application._input_runtime.translation.disable_for_managed_exhaustion(
+            reopen_founder_letter=False
+        )
+        release.set()
+        await asyncio.wait_for(decided.wait(), 1)
+        status = await control.query("voice_input.status", {})
+        r = await control.wait(status["last_execution"]["operation_id"], 1)
+        assert status["last_decision"]["status"] == "accepted" and r["status"] == "cancelled"
+        assert r["reason"] == "state_changed" and all(
+            entry["status"] == "unattempted" for entry in r["occurrences"]
+        )
+    finally:
+        release.set()
+        control.freeze_ingress()
+        await control.drain_operations()
+
+
 async def test_read_only_query_preserves_native_capture_and_classification(tmp_path, monkeypatch):
     entered, release, published = asyncio.Event(), asyncio.Event(), asyncio.Event()
     outcomes = []
@@ -232,6 +269,15 @@ async def test_read_only_query_preserves_native_capture_and_classification(tmp_p
         queried_status = await control.query("voice_input.status", {})
         assert queried_status["last_decision"]["turn"] == turn.turn
         assert "private-transcript" not in str(queried_status)
+        execution = await control.wait(queried_status["last_execution"]["operation_id"], 2)
+        assert (execution["session"], execution["epoch"], execution["turn"]) == (
+            turn.session,
+            turn.epoch,
+            turn.turn,
+        )
+        assert execution["status"] == "rejected" and execution["reason"] == "empty_preset"
+        assert all(row["status"] == "unattempted" for row in execution["occurrences"])
+        assert "private-transcript" not in str(control.events.history)
     finally:
         release.set()
         control.freeze_ingress()

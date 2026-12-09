@@ -2452,8 +2452,17 @@ def compose_application_runtime(
         ),
     )
 
+    async def voice_peer_target_problem(current: AppSettingsVNext) -> str | None:
+        runtime = pipeline.current
+        if runtime is None or runtime.peer_capture is None:
+            return "peer_capture_unavailable"
+        return await runtime.peer_capture.target_problem(
+            build_peer_capture_session_config_from_vnext(current)
+        )
+
     def on_decision(outcome: VoiceDecisionOutcome) -> None:
         control_events.publish({"topic": "voice_input", **outcome.metadata()})
+        control.voice_execution.decision(outcome)
         if voice_decision_sink is not None:
             voice_decision_sink(outcome)
 
@@ -2473,6 +2482,7 @@ def compose_application_runtime(
         config_path=config_path,
         active_runtime=active_decision_runtime,
         observe=on_decision,
+        native_authority=lambda identity: control.voice_execution.authorize(identity),
     )
 
     if voice_input is None:
@@ -2506,6 +2516,14 @@ def compose_application_runtime(
         )
         voice_input = VoiceInputRuntime(capture=commands, decisions=decisions)
 
+    def translation_control_state() -> tuple[bool, bool, bool]:
+        enabled = translation_runtime_enabled()
+        return (
+            managed_account.translation.intent_enabled,
+            enabled,
+            enabled and provider_runtime.translation_provider_ready(settings.require_committed()),
+        )
+
     control = ApplicationControlOwner(
         application=application,
         settings=settings,
@@ -2513,6 +2531,8 @@ def compose_application_runtime(
         results=settings_owner.results,
         voice_input=voice_input,
         decisions=decisions,
+        voice_peer_target_problem=voice_peer_target_problem,
+        translation_control_state=translation_control_state,
         events=control_events,
         provisioning=lambda: provisioning,
         gpu=lambda: gpu,
@@ -2540,6 +2560,7 @@ def compose_application_runtime(
         ),
         osc_discovery_retry=lambda: require_vrc_mic_sync().retry_automatic_discovery(),
     )
+    managed_account.translation.intent_recorded = control.voice_execution.competing_mutation
     application.attach_control(control)
     agent_chat = AgentChatOwner(
         control,

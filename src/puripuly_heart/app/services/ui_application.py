@@ -664,9 +664,13 @@ class UiApplicationBoundary:
         await self._publish_osc_state()
         return result
 
-    async def set_peer_translation_enabled(self, enabled: bool) -> object:
+    async def set_peer_translation_enabled(
+        self, enabled: bool, *, enable_captions: bool = True
+    ) -> object:
         await self._yield_audio_test_capture("peer", enabled)
-        result = await self._peer_capture.set_peer_translation_enabled(enabled)
+        result = await self._peer_capture.set_peer_translation_enabled(
+            enabled, enable_captions=enable_captions
+        )
         await self._publish_osc_state()
         return result
 

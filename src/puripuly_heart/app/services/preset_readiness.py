@@ -121,8 +121,15 @@ class PresetReadiness:
     runtime: PresetReadinessRuntime
     current_settings: Callable[[], AppSettingsVNext]
 
-    async def inspect(self, candidates: Sequence[AppSettingsVNext]) -> list[tuple[str, ...]]:
-        if not candidates:
+    async def inspect(
+        self, candidates: Sequence[AppSettingsVNext], *, resources: frozenset[str] | None = None
+    ) -> list[tuple[str, ...]]:
+        return await self.inspect_scopes(tuple((candidate, resources) for candidate in candidates))
+
+    async def inspect_scopes(
+        self, scopes: Sequence[tuple[AppSettingsVNext, frozenset[str] | None]]
+    ) -> list[tuple[str, ...]]:
+        if not scopes:
             return []
         registry = self.application.http_extension_registry()
         extensions = getattr(registry, "snapshot", None)
@@ -136,7 +143,10 @@ class PresetReadiness:
             runtime=self.runtime,
         )
         inspected = await run_owned_thread_call(
-            lambda: [_inspect_candidate(candidate, evidence) for candidate in candidates]
+            lambda: [
+                _inspect_candidate(candidate, evidence, resources)
+                for candidate, resources in scopes
+            ]
         )
         if not any(assets for reasons, assets in inspected if not reasons):
             return [reasons for reasons, _ in inspected]
@@ -303,7 +313,7 @@ def _asset_change_problem(
 
 
 def _inspect_candidate(
-    settings: AppSettingsVNext, evidence: _Evidence
+    settings: AppSettingsVNext, evidence: _Evidence, resources: frozenset[str] | None = None
 ) -> tuple[tuple[str, ...], list[tuple[str, str]]]:
     languages = settings.intent.languages
     secrets = evidence.secrets(settings.intent.secrets)
@@ -314,13 +324,14 @@ def _inspect_candidate(
         checked_assets.append((label, model_id))
         return evidence.asset_problem(label, model_id)
 
-    for label, code, required in (
-        ("Self primary target", languages.target_language, True),
-        ("Self secondary target", languages.secondary_target_language, False),
-        ("Peer target", languages.effective_peer_target, True),
-    ):
-        if (required or code) and get_language_info(code) is None:
-            reasons.append(f"{label}: choose a recognized language.")
+    if resources is None:
+        for label, code, required in (
+            ("Self primary target", languages.target_language, True),
+            ("Self secondary target", languages.secondary_target_language, False),
+            ("Peer target", languages.effective_peer_target, True),
+        ):
+            if (required or code) and get_language_info(code) is None:
+                reasons.append(f"{label}: choose a recognized language.")
 
     for label, code, resolve, auto in (
         ("Self", languages.source_language, evidence.runtime.resolve_self_stt, False),
@@ -331,6 +342,8 @@ def _inspect_candidate(
             languages.peer_source_mode == "auto",
         ),
     ):
+        if resources is not None and label not in resources:
+            continue
         if get_language_info(code) is None:
             reasons.append(f"{label} source: choose a recognized language.")
             continue
@@ -350,10 +363,12 @@ def _inspect_candidate(
             continue
         reasons.extend(_inspect_recognition(label, config, hints, check_asset, evidence, secrets))
 
-    translation_reason = _inspect_translation(settings, check_asset, evidence, secrets)
-    if translation_reason is not None:
-        reasons.append(translation_reason)
-    reasons.extend(_inspect_credential_destinations(settings, evidence))
+    if resources is None or "Translation" in resources:
+        translation_reason = _inspect_translation(settings, check_asset, evidence, secrets)
+        if translation_reason is not None:
+            reasons.append(translation_reason)
+    if resources is None:
+        reasons.extend(_inspect_credential_destinations(settings, evidence))
     return tuple(reasons), checked_assets
 
 

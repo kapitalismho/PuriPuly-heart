@@ -150,6 +150,8 @@ _TRANSLATION_SECRET_KEYS = {
 _TERMINAL = frozenset(
     {
         "applied",
+        "noop",
+        "partial",
         "degraded",
         "rejected",
         "persistence_failed",

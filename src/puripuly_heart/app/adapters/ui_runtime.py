@@ -153,8 +153,10 @@ class UiPeerCaptureRuntimeAdapter:
     overlay: OverlayApplicationOwner
     connection_readiness: LlmConnectionReadinessOwner | None = None
 
-    async def set_peer_translation_enabled(self, enabled: bool) -> object:
-        result = await self.peer.owner.set_enabled(enabled)
+    async def set_peer_translation_enabled(
+        self, enabled: bool, *, enable_captions: bool = True
+    ) -> object:
+        result = await self.peer.owner.set_enabled(enabled, enable_captions=enable_captions)
         if self.connection_readiness is not None:
             self.connection_readiness.sync()
         return result

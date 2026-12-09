@@ -54,12 +54,15 @@ class DecisionOwner:
         context: Callable[[], DecisionContext],
         routes: Callable[[], Sequence[DecisionRoute]],
         *,
+        native_authority: Callable[[VoiceInputIdentity | None], None] | None = None,
         observe: Callable[[VoiceDecisionOutcome], None] | None = None,
         budget: float = 3.5,
     ):
         self._context = context
         self._routes = routes
         self._observe = observe
+        self._native_authority = native_authority
+        self._native: VoiceInputIdentity | None = None
         self._budget = budget
         self._scope = LifecycleScope("voice-decision")
         self._tasks: set[asyncio.Task] = set()
@@ -97,11 +100,18 @@ class DecisionOwner:
             if attempt.driver is not None:
                 attempt.driver.cancel()
 
+    def _authorize(self, identity: VoiceInputIdentity | None) -> None:
+        if identity != self._native:
+            self._native = identity
+            if self._native_authority is not None:
+                self._native_authority(identity)
+
     def input_event(self, event: VoiceInputEvent) -> None:
         if self._closed:
             return
         if event.kind == "admitted":
             self._admitted = None if self._ended_capture == event.identity else event.identity
+            self._authorize(self._admitted)
             self._retire("superseded")
         elif event.kind in {"cancelled", "lost"}:
 
@@ -115,10 +125,14 @@ class DecisionOwner:
 
             if matches(self._admitted):
                 self._admitted = None
+            if matches(self._native):
+                self._authorize(None)
             if self._current and matches(self._current.identity):
                 self._retire("input_lost" if event.kind == "lost" else "cancelled")
 
     def session_ended(self, session: str) -> None:
+        if self._native and self._native.session == session:
+            self._authorize(None)
         if self._admitted and self._admitted.session == session:
             self._admitted = None
         if self._current and self._current.identity and self._current.identity.session == session:
@@ -127,6 +141,8 @@ class DecisionOwner:
     def capture_outcome(self, outcome: VoiceCommandOutcome) -> None:
         if outcome.kind in {"failed", "cancelled"}:
             self._ended_capture = outcome.identity
+            if outcome.identity == self._native:
+                self._authorize(None)
         if outcome.identity != self._admitted or outcome.kind not in {
             "transcript_ready",
             "failed",
@@ -281,6 +297,7 @@ class DecisionOwner:
 
     def freeze(self) -> None:
         self._closed = True
+        self._authorize(None)
         self._admitted = None
         self._retire("host_stopping")
 

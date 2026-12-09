@@ -46,7 +46,9 @@ class UiInputRuntimePort(Protocol):
 
 
 class UiPeerCaptureRuntimePort(Protocol):
-    async def set_peer_translation_enabled(self, enabled: bool) -> object: ...
+    async def set_peer_translation_enabled(
+        self, enabled: bool, *, enable_captions: bool = True
+    ) -> object: ...
 
     async def retry_peer_process_capture(self) -> bool: ...
 

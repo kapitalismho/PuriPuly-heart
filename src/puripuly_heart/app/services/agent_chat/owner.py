@@ -1442,6 +1442,7 @@ class AgentChatOwner:
                             "cancelled",
                             "interrupted",
                             "degraded",
+                            "partial",
                             "persistence_failed",
                             "not_executed",
                         }:

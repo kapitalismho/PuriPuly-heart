@@ -35,6 +35,7 @@ from puripuly_heart.core.openrouter_routing import OpenRouterProviderRouting
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.runtime.provider_handle import ProviderRuntimeHandle
 from puripuly_heart.core.translation_backend import LlmTranslationBackend
+from puripuly_heart.core.voice_input.authority import VoiceInputIdentity
 from puripuly_heart.core.voice_input.decision import (
     CatalogSlot,
     CommandPlan,
@@ -189,6 +190,7 @@ def compose_decisions(
     config_path: Path,
     active_runtime: Callable[[AppSettingsVNext], ProviderRuntimeHandle | None],
     observe: Callable[[VoiceDecisionOutcome], None],
+    native_authority: Callable[[VoiceInputIdentity | None], None] | None = None,
 ) -> DecisionOwner:
     def current_settings() -> AppSettingsVNext:
         current = settings()
@@ -291,4 +293,4 @@ def compose_decisions(
             DecisionRoute("active_kt_gemma", lambda: active_kt(current, pinned)),
         )
 
-    return DecisionOwner(context, routes, observe=observe)
+    return DecisionOwner(context, routes, observe=observe, native_authority=native_authority)

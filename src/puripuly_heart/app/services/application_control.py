@@ -6,7 +6,7 @@ import json
 import math
 import os
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
@@ -85,6 +85,11 @@ from puripuly_heart.app.services.translation_probe import (
     run_translation_probe,
     translation_probe_direction,
 )
+from puripuly_heart.app.services.voice_command_execution import (
+    VoiceCommandExecution,
+    captions_state,
+    capture_ready,
+)
 from puripuly_heart.config.provider_values import (
     CUSTOM_STT_REALTIME_PROFILES,
     QwenRegion,
@@ -143,6 +148,7 @@ from puripuly_heart.core.messages import (
     TransactionResult,
 )
 from puripuly_heart.core.voice_input import VoiceInputRuntime
+from puripuly_heart.core.voice_input.authority import VoiceInputIdentity
 from puripuly_heart.core.voice_input.decision import (
     MAX_TRANSCRIPT,
     DecisionResult,
@@ -160,6 +166,7 @@ TERMINAL = frozenset(
     {
         "applied",
         "noop",
+        "partial",
         "degraded",
         "rejected",
         "persistence_failed",
@@ -235,6 +242,7 @@ QUERIES = {
 }
 _EVENT_TOPICS = (
     "operation",
+    "voice_input",
     "settings",
     "auth",
     "capture",
@@ -808,6 +816,9 @@ class ApplicationControlOwner:
     preset_readiness: PresetReadiness | None = None
     voice_input: VoiceInputRuntime = field(default_factory=VoiceInputRuntime)
     decisions: DecisionOwner | None = None
+    translation_control_state: Callable[[], tuple[bool, bool, bool]] | None = None
+    voice_peer_target_problem: Callable[[AppSettingsVNext], Awaitable[str | None]] | None = None
+    voice_execution: VoiceCommandExecution = field(init=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resource_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _stop_requested: asyncio.Event = field(default_factory=asyncio.Event)
@@ -827,6 +838,58 @@ class ApplicationControlOwner:
     _runtime_toggle_changed: asyncio.Event = field(default_factory=asyncio.Event)
     _preempting_runtime_stops: set[asyncio.Task] = field(default_factory=set)
 
+    def __post_init__(self) -> None:
+        self.voice_execution = VoiceCommandExecution(self)
+
+    @asynccontextmanager
+    async def voice_mutation_lock(self):
+        async with self._resource_lock, self._lock:
+            self._lock_owner = asyncio.current_task()
+            try:
+                yield
+            finally:
+                self._lock_owner = None
+
+    def new_voice_receipt(self, identity: VoiceInputIdentity, rows: list[dict]) -> dict:
+        if len(self._operations) >= 256:
+            self._evict_terminal()
+        receipt = self._new_receipt(uuid4().hex)
+        receipt.update(
+            session=identity.session,
+            epoch=identity.epoch,
+            turn=identity.turn,
+            status="pending",
+            occurrences=rows,
+        )
+        self._operations[receipt["operation_id"]] = _Operation(receipt)
+        self._requests[receipt["request_id"]] = receipt["operation_id"]
+        return receipt
+
+    def _new_receipt(self, request_id: str) -> dict:
+        return {
+            "instance_id": self.instance_id,
+            "operation_id": uuid4().hex,
+            "request_id": request_id,
+            "status": "accepted",
+            "terminal": False,
+            "revision": self._current_revision(),
+        }
+
+    def _start_operation(self, receipt: dict, command: str, work: Coroutine) -> asyncio.Task:
+        operation_id = receipt["operation_id"]
+        task = asyncio.create_task(work, name=f"control:{command}:{operation_id}")
+        self._operations[operation_id].task = task
+        return task
+
+    async def dispatch_voice_toggle(self, name: str, enabled: bool, operation_id: str) -> dict:
+        if name in {"talk", "listen"}:
+            command = "capture.set"
+            args = {"channel": "self" if name == "talk" else "peer", "enabled": enabled}
+        else:
+            command = "translation.set" if name == "translation" else "overlay.set"
+            args = {"enabled": enabled}
+        return await self._dispatch(command, args, operation_id=operation_id, scoped_voice=True)
+
     def _lock_owned_by_current_task(self) -> bool:
         task = asyncio.current_task()
         return self._lock_owner is task or task in self._preempting_runtime_stops
@@ -834,10 +897,12 @@ class ApplicationControlOwner:
     async def run_ordered_ui_mutation[T](self, apply: Callable[[], Awaitable[T]]) -> T:
         if self._lock_owned_by_current_task():
             return await apply()
+        self.voice_execution.competing_mutation()
         async with self._resource_lock, self._lock:
             return await apply()
 
     def admit_runtime_toggle(self, resource: str, enabled: bool) -> _RuntimeToggleIntent:
+        self.voice_execution.competing_mutation()
         self._runtime_toggle_sequence += 1
         return _RuntimeToggleIntent(resource, enabled, self._runtime_toggle_sequence)
 
@@ -985,9 +1050,12 @@ class ApplicationControlOwner:
         if not self._open:
             return
         self._open = False
+        self.voice_execution.retire("host_stopping")
         if self.decisions is not None:
             self.decisions.freeze()
         for operation_id, operation in self._operations.items():
+            if "occurrences" in operation.receipt:
+                continue
             if operation.task is not None and not operation.task.done():
                 operation.interrupt_requested = True
                 if operation.receipt["status"] == "accepted":
@@ -1022,6 +1090,7 @@ class ApplicationControlOwner:
         self._fingerprint = fingerprint
         self._revision += 1
         if not initial:
+            self.voice_execution.competing_mutation()
             self.events.publish({"topic": "settings", "revision": self._revision})
 
     def _current_revision(self) -> int:
@@ -1034,6 +1103,8 @@ class ApplicationControlOwner:
     ) -> tuple[object, object, object]:
         """OSC focused edit: obtain canonical under the shared mutation lock."""
         import copy
+
+        self.voice_execution.competing_mutation()
 
         async with self._resource_lock:
             async with self._lock:
@@ -1098,7 +1169,7 @@ class ApplicationControlOwner:
             ),
         )
 
-    def _channels(self) -> dict:
+    def _channels(self, *, details: bool = True) -> dict:
         canonical = self.application.compatibility_settings()
         runtime = getattr(self.pipeline, "local_asr_runtime", None)
         snapshot = runtime.snapshot if runtime is not None else None
@@ -1132,8 +1203,10 @@ class ApplicationControlOwner:
                 "pending_handoff": provider.pending_handoff if provider is not None else False,
                 "failure_reason": _json(state.failure_reason) if state is not None else None,
                 "provider_status": _json(state.provider_status) if state is not None else None,
-                "capture": self._snapshot_json(state) if state is not None else None,
-                "provider": self._snapshot_json(provider) if provider is not None else None,
+                "capture": self._snapshot_json(state) if details and state is not None else None,
+                "provider": (
+                    self._snapshot_json(provider) if details and provider is not None else None
+                ),
             }
         return channels
 
@@ -1719,7 +1792,11 @@ class ApplicationControlOwner:
         if name == "settings.choices":
             return await self._settings_choice_catalog(base, canonical)
         if name == "voice_input.status":
-            return {**base, **self.voice_input.status()}
+            return {
+                **base,
+                **self.voice_input.status(),
+                "last_execution": self.voice_execution.last,
+            }
         if name in {"capture.channels", "providers.status"}:
             return {**base, "channels": self._channels()}
         if name == "app.status":
@@ -1874,15 +1951,26 @@ class ApplicationControlOwner:
             return dict(prior.receipt)
         if len(self._operations) >= 256 and not self._evict_terminal():
             raise RuntimeError("application operation capacity reached")
-        operation_id = uuid4().hex
-        receipt = {
-            "instance_id": self.instance_id,
-            "operation_id": operation_id,
-            "request_id": request_id,
-            "status": "accepted",
-            "terminal": False,
-            "revision": self._current_revision(),
-        }
+        receipt = self._new_receipt(request_id)
+        operation_id = receipt["operation_id"]
+        if command in {
+            "settings.apply",
+            "provider.apply",
+            "presets.save",
+            "presets.rename",
+            "presets.apply",
+            "overlay.set",
+            "secrets.set",
+            "secrets.delete",
+            "audio.target.set",
+            "audio.test",
+            "audio.diagnose",
+            "voice_input.set",
+            "auth.login",
+            "auth.logout",
+            "app.stop",
+        }:
+            self.voice_execution.competing_mutation()
         if command == "translation.probe":
             receipt.update(
                 TRANSLATION_PROBE_METADATA,
@@ -1925,16 +2013,14 @@ class ApplicationControlOwner:
             ),
         )
         self._requests[request_id] = operation_id
-        task = asyncio.create_task(
-            self._execute(command, arguments, expected_revision, operation_id),
-            name=f"control:{command}:{operation_id}",
+        self._start_operation(
+            receipt, command, self._execute(command, arguments, expected_revision, operation_id)
         )
-        self._operations[operation_id].task = task
         return dict(receipt)
 
     def _evict_terminal(self) -> bool:
         for key, operation in self._operations.items():
-            if operation.task is not None and operation.task.done():
+            if operation.receipt["terminal"] and (operation.task is None or operation.task.done()):
                 self._operations.pop(key)
                 self._requests.pop(operation.receipt["request_id"], None)
                 return True
@@ -2751,6 +2837,7 @@ class ApplicationControlOwner:
         args: dict,
         *,
         operation_id: str,
+        scoped_voice: bool = False,
     ) -> object:
         app = self.application
         _validate_command_args(command, args, locale_choices=self.locale_choices)
@@ -2789,6 +2876,8 @@ class ApplicationControlOwner:
                             }
                 elif app.state().peer_translation_eula_accepted is not True:
                     return {"status": "action_required", "action": "accept_peer_translation_terms"}
+                elif scoped_voice:
+                    await app.set_peer_translation_enabled(True, enable_captions=False)
                 else:
                     await app.set_peer_translation_enabled(True)
             elif channel == "self":
@@ -2812,13 +2901,7 @@ class ApplicationControlOwner:
                 if not enabled:
                     if not state["desired_active"] and not state["effective_active"]:
                         return {"status": "applied", "channel": state, **transaction_data}
-                elif state["effective_active"] and (
-                    state["selected_provider"]
-                    == state["runtime_provider"]
-                    == state["capture_attached_provider"]
-                    and not state["pending_handoff"]
-                    and state["provider_status"] == "ready"
-                ):
+                elif capture_ready(state):
                     return {
                         "status": "degraded" if consent_status == "degraded" else "applied",
                         "channel": state,
@@ -2840,6 +2923,13 @@ class ApplicationControlOwner:
                         "channel": state,
                         **transaction_data,
                     }
+                elif (
+                    scoped_voice
+                    and enabled
+                    and not state["desired_active"]
+                    and not state["pending_handoff"]
+                ):
+                    return {"status": "degraded", "reason": "capture_not_requested"}
                 if event["sequence"] <= cursor:
                     continue
         if command == "translation.set":
@@ -3051,13 +3141,7 @@ class ApplicationControlOwner:
             status = "degraded"
             reason = "overlay_runtime_not_ready"
             if not enabled:
-                if (
-                    output.get("desired_enabled") is False
-                    and output.get("lifecycle") == "off"
-                    and output.get("runtime_active") is False
-                    and output.get("process_state") is None
-                    and output.get("effective_target") is None
-                ):
+                if captions_state(output).matches(False):
                     status = "applied"
                     reason = None
             elif output.get("ingress_stopped") is True:
@@ -3069,12 +3153,7 @@ class ApplicationControlOwner:
             elif output.get("desired_enabled") is not True:
                 status = "degraded"
                 reason = "overlay_enable_not_requested"
-            elif (
-                output.get("lifecycle") == "connected"
-                and output.get("runtime_active") is True
-                and output.get("presentation_ready") is True
-                and output.get("effective_target") is not None
-            ):
+            elif captions_state(output).matches(True):
                 status = "applied"
                 reason = None
             elif output.get("failure_reason") == "output_unavailable":
@@ -3604,12 +3683,15 @@ class ApplicationControlOwner:
         revision: int,
         *,
         slot: PresetSlot | None = None,
+        checkpoint: Callable[[], None] | None = None,
     ) -> dict:
         extension = self._selected_http_extension(candidate)
         problem = (
             self._preset_extension_problem(slot, candidate, extension) if slot is not None else None
         )
         reasons = (problem,) if problem else await self.validate_preset_candidate(candidate)
+        if checkpoint is not None:
+            checkpoint()
         actual_revision = self._current_revision()
         if revision != actual_revision:
             return {
@@ -3651,6 +3733,7 @@ class ApplicationControlOwner:
     async def apply_language_candidate(
         self, change: LanguageSelectionChange, *, expected_revision: int
     ) -> dict:
+        self.voice_execution.competing_mutation()
         async with self._resource_lock, self._lock:
             if not self._open:
                 return {"status": "interrupted", "revision": self._current_revision()}
@@ -3975,6 +4058,11 @@ class ApplicationControlOwner:
     async def cancel(self, operation_id: str) -> dict:
         operation = self._get(operation_id)
         if operation.task is None or operation.task.done():
+            return dict(operation.receipt)
+        if "occurrences" in operation.receipt:
+            run = self.voice_execution.current
+            if run is not None and run.task is operation.task:
+                self.voice_execution.retire("cancelled")
             return dict(operation.receipt)
         if operation.task.get_name().startswith("control:models.install:"):
             owner = self.provisioning()

@@ -61,7 +61,7 @@ TASK_CREATION_REVIEWS = (
     ),
     *_reviews(
         "app/services/application_control.py",
-        {"ApplicationControlOwner.submit": 1},
+        {"ApplicationControlOwner._start_operation": 1},
         "ApplicationControlOwner retains each operation independently of its client; freeze_ingress interrupts operations and drain_operations gathers them",
     ),
     *_reviews(
