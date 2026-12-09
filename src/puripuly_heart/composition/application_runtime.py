@@ -2421,7 +2421,7 @@ def compose_application_runtime(
                 managed=managed_account,
                 calibration=calibration_owner,
                 audio_test=lambda: audio_test,
-                translation_provider_ready=provider_runtime.translation_provider_ready,
+                translation_provider_bound=provider_runtime.translation_provider_bound,
             ),
         ),
         runtime_shutdown=runtime_shutdown,

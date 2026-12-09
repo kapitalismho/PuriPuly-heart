@@ -24,7 +24,6 @@ from puripuly_heart.app.services.provider.provider_runtime_apply import (
 )
 from puripuly_heart.config.paths import default_http_extensions_dir
 from puripuly_heart.config.prompts import resolve_system_prompt
-from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS
 from puripuly_heart.config.runtime_resolution import resolve_llm_config
 from puripuly_heart.config.settings_vnext.preset_projection import preset_configuration_equal
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
@@ -33,6 +32,7 @@ from puripuly_heart.config.vad_defaults import DEFAULT_STABLE_VAD_HANGOVER_MS
 from puripuly_heart.core.chatgpt.session import ChatGptAccessTokenPort
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry, LoadedHttpExtension
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import LocalASRProviderRuntimePort
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.observability import ProviderObservationPort
 from puripuly_heart.core.orchestrator.configuration import (
     TranslationRuntimeConfigurationPort,
@@ -403,6 +403,7 @@ class ProviderRuntimeComponents:
     signatures: ProviderRuntimeSignatures
     sync_stt_signatures: Callable[[AppSettingsVNext], None]
     capture_signatures_before_canonical_mutation: Callable[[], None]
+    translation_provider_bound: Callable[[AppSettingsVNext], bool]
     translation_provider_ready: Callable[[AppSettingsVNext], bool]
     ensure_selected_translation: Callable[[], Awaitable[bool]]
 
@@ -503,19 +504,32 @@ def compose_provider_runtime(
         if runtime is None:
             return False
         gpu = runtime.snapshot.gpu
-        if (
-            not gpu.active_channels
-            or gpu.configured_device_id is None
-            or gpu.configured_device_id == current.intent.stt.gpu_device_id
+        if not gpu.active_channels:
+            return False
+        owner = self_capture_provider()
+        self_desired = owner is not None and owner.snapshot.desired_active
+        peer_desired = peer().desired_active(peer_state(current))
+        if ("self" in gpu.active_channels and not self_desired) or (
+            "peer" in gpu.active_channels and not peer_desired
         ):
             return False
-        return (
-            current.intent.stt.provider in LOCAL_GPU_PROVIDERS
-            and (owner := self_capture_provider()) is not None
-            and owner.snapshot.desired_active
-        ) or (
-            current.intent.peer_stt.provider in LOCAL_GPU_PROVIDERS
-            and peer().desired_active(peer_state(current))
+        self_model = (
+            LOCAL_GPU_MODEL_BY_PROVIDER.get(current.intent.stt.provider) if self_desired else None
+        )
+        peer_model = (
+            LOCAL_GPU_MODEL_BY_PROVIDER.get(current.intent.peer_stt.provider)
+            if peer_desired
+            else None
+        )
+        if self_model and peer_model and self_model != peer_model:
+            return False
+        requested_model = self_model or peer_model
+        return requested_model is not None and (
+            (gpu.configured_model_id is not None and gpu.configured_model_id != requested_model)
+            or (
+                gpu.configured_device_id is not None
+                and gpu.configured_device_id != current.intent.stt.gpu_device_id
+            )
         )
 
     def translation_provider_matches(current: AppSettingsVNext) -> bool:
@@ -899,6 +913,7 @@ def compose_provider_runtime(
         signatures=signature_state,
         sync_stt_signatures=sync_stt_signatures,
         capture_signatures_before_canonical_mutation=(capture_signatures_before_canonical_mutation),
+        translation_provider_bound=translation_provider_matches,
         translation_provider_ready=translation_provider_ready,
         ensure_selected_translation=ensure_selected_translation,
     )
