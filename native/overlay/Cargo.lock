@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-heart-overlay"
-version = "2.13.0"
+version = "2.14.0"
 dependencies = [
  "crossbeam-channel",
  "embed-resource",

@@ -1044,7 +1044,7 @@ requires-dist = [{ name = "flet", specifier = "==1.1.4" }]
 
 [[package]]
 name = "puripuly-heart"
-version = "2.13.0"
+version = "2.14.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
