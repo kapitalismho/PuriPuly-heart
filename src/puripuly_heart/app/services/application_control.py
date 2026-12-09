@@ -21,6 +21,7 @@ from puripuly_heart.app.ports.settings_view import (
     ActivationNoticeSettingsIntent,
     AudioInputSettingsIntent,
     AudioSettingsIntent,
+    ChatboxSourceFormatSettingsIntent,
     ChatboxSourceSettingsIntent,
     ClipboardSettingsIntent,
     CloudFreeTierProvidersEdit,
@@ -95,6 +96,10 @@ from puripuly_heart.config.translation_values import (
     TranslationModel,
     provider_llm_for_translation,
     supported_translation_connections,
+)
+from puripuly_heart.core.chatbox_format import (
+    DEFAULT_CHATBOX_SOURCE_FORMAT,
+    valid_chatbox_source_format,
 )
 from puripuly_heart.core.diagnostics import (
     deserialize_diagnostics,
@@ -339,6 +344,7 @@ SETTINGS_FIELDS = (
             "translation.previous_llm_model",
             "prompts.value",
             "osc.connection",
+            "chatbox.source.format",
             "custom_vocabulary",
             "languages",
             "telemetry.enabled",
@@ -3553,6 +3559,18 @@ class ApplicationControlOwner:
                         recent_target_codes=tuple(languages.recent_target_languages),
                     ),
                 )
+            elif key == "chatbox.source.format":
+                updated = materialize_immediate_settings_intent(
+                    updated,
+                    ChatboxSourceFormatSettingsIntent(
+                        value,
+                        (
+                            updated.intent.osc.chatbox_custom_format
+                            if value == DEFAULT_CHATBOX_SOURCE_FORMAT
+                            else value
+                        ),
+                    ),
+                )
             elif key == "telemetry.enabled":
                 if not isinstance(value, bool):
                     raise InvalidArgumentsError("telemetry.enabled must be boolean")
@@ -4053,6 +4071,8 @@ def _validate_settings_field(
             and len(value["terms"]) <= MAX_CUSTOM_VOCAB_TERMS
             and all(type(term) is str for term in value["terms"])
         )
+    elif name == "chatbox.source.format":
+        valid = valid_chatbox_source_format(value)
     elif name == "osc.connection":
         from puripuly_heart.app.ports.osc_control import OSC_CONNECTION_MODES
 

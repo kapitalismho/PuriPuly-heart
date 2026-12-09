@@ -223,6 +223,9 @@ export const appTools = [
             "chatbox.source.enabled": {
               "type": "boolean"
             },
+            "chatbox.source.format": {
+              "type": "string"
+            },
             "clipboard.enabled": {
               "type": "boolean"
             },

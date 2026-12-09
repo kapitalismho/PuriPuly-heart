@@ -30,6 +30,7 @@ from puripuly_heart.app.ports.settings_view import (
     ActivationNoticeSettingsIntent,
     AudioInputSettingsIntent,
     AudioSettingsIntent,
+    ChatboxSourceFormatSettingsIntent,
     ChatboxSourceSettingsIntent,
     ClipboardSettingsIntent,
     CloudFreeTierProvidersEdit,
@@ -139,6 +140,10 @@ from puripuly_heart.config.translation_values import (
     provider_llm_for_translation,
     supported_translation_connections,
 )
+from puripuly_heart.core.chatbox_format import (
+    DEFAULT_CHATBOX_SOURCE_FORMAT,
+    chatbox_output_mode,
+)
 from puripuly_heart.core.diagnostics import exception_diagnostics
 from puripuly_heart.core.http_extensions import http_extension_secret_key
 from puripuly_heart.core.language import get_stt_compatibility_warning
@@ -151,6 +156,7 @@ from puripuly_heart.ui.components.managed_trial_usage_bar import ManagedTrialUsa
 from puripuly_heart.ui.components.settings import (
     ApiKeyField,
     AudioSettings,
+    ChatboxFormatModal,
     CustomVocabularyTagEditor,
     LanguageHintEditor,
     OptionItem,
@@ -212,6 +218,7 @@ from puripuly_heart.ui.theme import (
     COLOR_PRIMARY,
     COLOR_SECONDARY,
     COLOR_WARNING,
+    secondary_text_button_style,
     text_field_outline_border,
     text_style,
 )
@@ -252,6 +259,13 @@ _PHOTO_MODEL_ROUTES = {
     "luna": tuple(route for route in PHOTO_ROUTES if route != "gemini"),
     "gemini": ("gemini",),
 }
+
+
+def _chatbox_source_label(include_source: bool, settings: GeneralSettingsSnapshot | None) -> str:
+    source_format = (
+        settings.chatbox_source_format if settings is not None else DEFAULT_CHATBOX_SOURCE_FORMAT
+    )
+    return t(f"settings.chatbox_source.{chatbox_output_mode(include_source, source_format)}")
 
 
 def _photo_model_for_route(route: str) -> str:
@@ -418,22 +432,6 @@ _TRANSLATION_MODEL_SECTION_BY_MODEL: dict[TranslationModel, str] = {
 
 def _make_text_button(label: str, **kwargs) -> ft.TextButton:
     return ft.TextButton(content=label, **kwargs)
-
-
-def _settings_secondary_text_button_style() -> ft.ButtonStyle:
-    return ft.ButtonStyle(
-        color={
-            ft.ControlState.HOVERED: COLOR_PRIMARY,
-            ft.ControlState.DEFAULT: COLOR_SECONDARY,
-        },
-        icon_color={
-            ft.ControlState.HOVERED: COLOR_PRIMARY,
-            ft.ControlState.DEFAULT: COLOR_SECONDARY,
-        },
-        text_style=text_style(size=20),
-        overlay_color=ft.Colors.TRANSPARENT,
-        animation_duration=0,
-    )
 
 
 def _set_text_button_label(button: ft.TextButton, label: str) -> None:
@@ -1786,7 +1784,7 @@ class SettingsView(ft.Column):
         self._reset_prompt_btn = _make_text_button(
             t("settings.reset_prompt"),
             icon=ft.Icons.REFRESH_ROUNDED,
-            style=_settings_secondary_text_button_style(),
+            style=secondary_text_button_style(),
             on_click=self._on_reset_prompt,
         )
 
@@ -4116,10 +4114,8 @@ class SettingsView(ft.Column):
             "settings.vrc_mic.on" if general.vrc_mic_intercept else "settings.vrc_mic.off"
         )
         self._sync_osc_connection_card(general)
-        self._chatbox_source_text.content.value = t(
-            "settings.chatbox_source.on"
-            if general.chatbox_include_source
-            else "settings.chatbox_source.off"
+        self._chatbox_source_text.content.value = _chatbox_source_label(
+            general.chatbox_include_source, general
         )
         self._clipboard_auto_translate_text.content.value = t(
             "settings.clipboard_auto_translate.on"
@@ -4332,10 +4328,8 @@ class SettingsView(ft.Column):
             )
             _update_control_if_mounted(self._vrc_mic_text)
         elif control == "PuriPuly_ChatboxSource":
-            self._chatbox_source_text.content.value = t(
-                "settings.chatbox_source.on"
-                if state.chatbox_source
-                else "settings.chatbox_source.off"
+            self._chatbox_source_text.content.value = _chatbox_source_label(
+                state.chatbox_source, self._general_snapshot
             )
             _update_control_if_mounted(self._chatbox_source_text)
         elif control in {"PuriPuly_Listen", "PuriPuly_Captions"}:
@@ -7112,43 +7106,48 @@ class SettingsView(ft.Column):
         self._emit_settings_changed(VrcMicInterceptSettingsIntent(new_value))
 
     def _on_chatbox_source_click(self, e) -> None:
-        """Open chatbox source inclusion selection modal."""
-        if not is_control_mounted(self):
+        """Open chatbox output format modal."""
+        if not is_control_mounted(self) or self._general_snapshot is None:
             return
-        options = [
-            OptionItem(value="on", label=t("settings.chatbox_source.on")),
-            OptionItem(value="off", label=t("settings.chatbox_source.off")),
-        ]
-        if self._general_snapshot is None:
-            return
-        current = "on" if self._general_snapshot.chatbox_include_source else "off"
-        modal = SettingsModal(
-            self.page,
-            t("settings.chatbox_include_source"),
-            options,
-            self._on_chatbox_source_selected,
-            show_description=False,
-        )
-        modal.open(current)
-
-    def _on_chatbox_source_selected(self, value: str) -> None:
-        """Handle chatbox source inclusion selection result."""
-        if self._general_snapshot is None:
-            return
-        new_value = value == "on"
-        if self._general_snapshot.chatbox_include_source == new_value:
-            return
-        self._emit_runtime_basic(f"[Settings] Chatbox include source toggled: {new_value}")
-        self._general_snapshot = replace(
-            self._general_snapshot,
-            chatbox_include_source=new_value,
+        modal = ChatboxFormatModal(self.page, self._on_chatbox_format_committed)
+        modal.open(
+            self._general_snapshot.chatbox_include_source,
+            self._general_snapshot.chatbox_source_format,
+            self._general_snapshot.chatbox_custom_format,
         )
 
-        self._chatbox_source_text.content.value = t(
-            "settings.chatbox_source.on" if new_value else "settings.chatbox_source.off"
-        )
-        self._animate_toggle(self._chatbox_source_text, new_value, bounce=False)
-        self._emit_settings_changed(ChatboxSourceSettingsIntent(new_value))
+    def _on_chatbox_format_committed(
+        self, include_source: bool | None, source_format: str, custom_format: str
+    ) -> None:
+        snapshot = self._general_snapshot
+        if snapshot is None:
+            return
+        previous_label = _chatbox_source_label(snapshot.chatbox_include_source, snapshot)
+        if (snapshot.chatbox_source_format, snapshot.chatbox_custom_format) != (
+            source_format,
+            custom_format,
+        ):
+            self._emit_runtime_basic("[Settings] Chatbox source format changed")
+            snapshot = replace(
+                snapshot,
+                chatbox_source_format=source_format,
+                chatbox_custom_format=custom_format,
+            )
+            self._general_snapshot = snapshot
+            self._emit_settings_changed(
+                ChatboxSourceFormatSettingsIntent(source_format, custom_format)
+            )
+        if include_source is not None and snapshot.chatbox_include_source != include_source:
+            self._emit_runtime_basic(f"[Settings] Chatbox include source toggled: {include_source}")
+            snapshot = replace(snapshot, chatbox_include_source=include_source)
+            self._general_snapshot = snapshot
+            self._emit_settings_changed(ChatboxSourceSettingsIntent(include_source))
+        label = _chatbox_source_label(snapshot.chatbox_include_source, snapshot)
+        if label != previous_label:
+            self._chatbox_source_text.content.value = label
+            self._animate_toggle(
+                self._chatbox_source_text, snapshot.chatbox_include_source, bounce=False
+            )
 
     def _on_osc_connection_click(self, e) -> None:
         _ = e
@@ -7545,11 +7544,10 @@ class SettingsView(ft.Column):
             )
             if self._general_snapshot is not None:
                 self._sync_osc_connection_card(self._general_snapshot)
-            self._chatbox_source_text.content.value = t(
-                "settings.chatbox_source.on"
-                if self._general_snapshot is not None
-                and self._general_snapshot.chatbox_include_source
-                else "settings.chatbox_source.off"
+            self._chatbox_source_text.content.value = _chatbox_source_label(
+                self._general_snapshot is not None
+                and self._general_snapshot.chatbox_include_source,
+                self._general_snapshot,
             )
             self._clipboard_auto_translate_text.content.value = t(
                 "settings.clipboard_auto_translate.on"

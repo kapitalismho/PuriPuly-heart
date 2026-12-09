@@ -107,6 +107,20 @@ def text_style(
     return ft.TextStyle(**fields)
 
 
+def secondary_text_button_style(*, size: int = 20) -> ft.ButtonStyle:
+    color = {
+        ft.ControlState.HOVERED: COLOR_PRIMARY,
+        ft.ControlState.DEFAULT: COLOR_SECONDARY,
+    }
+    return ft.ButtonStyle(
+        color=color,
+        icon_color=color,
+        text_style=text_style(size=size),
+        overlay_color=ft.Colors.TRANSPARENT,
+        animation_duration=0,
+    )
+
+
 def get_app_theme(
     font_family: str | None = None,
     body_letter_spacing: float | None = None,

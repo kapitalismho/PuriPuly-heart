@@ -2,6 +2,7 @@
 
 from puripuly_heart.ui.components.settings.api_key_field import ApiKeyField
 from puripuly_heart.ui.components.settings.audio_settings import AudioSettings
+from puripuly_heart.ui.components.settings.chatbox_format_modal import ChatboxFormatModal
 from puripuly_heart.ui.components.settings.custom_vocabulary_tag_editor import (
     CustomVocabularyTagEditor,
 )
@@ -16,6 +17,7 @@ from puripuly_heart.ui.components.settings.settings_unit_card import SettingsUni
 __all__ = [
     "ApiKeyField",
     "AudioSettings",
+    "ChatboxFormatModal",
     "CustomVocabularyTagEditor",
     "LanguageHintEditor",
     "OptionItem",

@@ -23,6 +23,11 @@ from puripuly_heart.config.provider_values import (
 from puripuly_heart.config.resolved import normalize_legacy_vad_onset_threshold
 from puripuly_heart.config.service_endpoints import DEFAULT_OPENROUTER_BROKER_BASE_URL
 from puripuly_heart.config.vad_defaults import DEFAULT_LOW_LATENCY_VAD_HANGOVER_MS
+from puripuly_heart.core.chatbox_format import (
+    DEFAULT_CHATBOX_CUSTOM_FORMAT,
+    DEFAULT_CHATBOX_SOURCE_FORMAT,
+    normalize_chatbox_source_format,
+)
 from puripuly_heart.core.language import SUPPORTED_LANGUAGES
 from puripuly_heart.core.translation_policy import (
     FIXED_TRANSLATION_POLICY,
@@ -732,6 +737,8 @@ class OscIntent:
     chatbox_max_chars: int = 144
     vrc_mic_intercept: bool = False
     chatbox_include_source: bool = False
+    chatbox_source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
+    chatbox_custom_format: str = DEFAULT_CHATBOX_CUSTOM_FORMAT
     activation_notice_enabled: bool = True
 
     def __post_init__(self) -> None:
@@ -762,6 +769,18 @@ class OscIntent:
         if self.chatbox_max_chars <= 0:
             raise ValueError("OSC chatbox_max_chars must be > 0")
         object.__setattr__(self, "connection_mode", mode)
+        object.__setattr__(
+            self,
+            "chatbox_source_format",
+            normalize_chatbox_source_format(self.chatbox_source_format),
+        )
+        object.__setattr__(
+            self,
+            "chatbox_custom_format",
+            normalize_chatbox_source_format(
+                self.chatbox_custom_format, DEFAULT_CHATBOX_CUSTOM_FORMAT
+            ),
+        )
         object.__setattr__(self, "port", send_port)
         object.__setattr__(self, "send_port", send_port)
         object.__setattr__(self, "receive_port", receive_port)
