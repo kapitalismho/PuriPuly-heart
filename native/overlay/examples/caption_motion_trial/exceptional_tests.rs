@@ -32,11 +32,11 @@ async fn exceptionally_tall_primary_and_secondary_match_canonical_stock_viewport
             let src = gpu.prepare(data, true)?;
             assert!(src.canonical_exception() && src.required_ink_rows() > g.ink_rows() as i32);
             let f = compose(&mut gpu, &src, 0.).await?;
-            if let Err(e) = difference::exact(
+            if let Err(e) = content::stock(
+                &format!("exception-upper-{upper}-secondary-{secondary}"),
                 &expected,
                 &gpu.pixels(&f)?,
-                &format!("raw-exception-upper-{upper}-secondary-{secondary}"),
-                |_| true,
+                true,
             ) {
                 errors.push(e.to_string());
             }
@@ -44,11 +44,11 @@ async fn exceptionally_tall_primary_and_secondary_match_canonical_stock_viewport
             assert!(cleared.iter().all(|p| *p == 0));
             let ordinary = graphics::blocks(&[partner], g);
             let fresh = canonical(&mut gpu, ordinary.clone(), false).await?;
-            if let Err(e) = difference::exact(
+            if let Err(e) = content::stock(
+                &format!("fresh-companion-after-clear-{upper}-{secondary}"),
                 &raw(&mut reference, ordinary, false).await?,
                 &fresh,
-                &format!("fresh-companion-after-clear-{upper}-{secondary}"),
-                |_| true,
+                false,
             ) {
                 errors.push(e.to_string());
             }
@@ -241,10 +241,10 @@ async fn visible_survivor_from_exception_is_compared_outside_competing_glyph_ink
         .zip(actual.chunks_exact_mut(4))
         .enumerate()
     {
-        if blocked[i % w] {
+        if blocked[i % w] || !(top..bottom).contains(&((i / w) as i32)) {
             a.fill(0);
             b.fill(0);
-        } else if (top..bottom).contains(&((i / w) as i32)) {
+        } else {
             visible += usize::from(a[3] != 0);
         }
     }
@@ -257,7 +257,5 @@ async fn visible_survivor_from_exception_is_compared_outside_competing_glyph_ink
         "A recovery: {visible} unoccluded survivor pixels in {} unoccluded x-columns",
         blocked.iter().filter(|v| !**v).count()
     );
-    difference::exact(&expected, &actual, "a-recovery-unoccluded", |y| {
-        (top..bottom).contains(&(y as i32))
-    })
+    content::stock("recovery-unoccluded", &expected, &actual, false)
 }

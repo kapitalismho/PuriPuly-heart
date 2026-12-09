@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(test)]
 use std::path::Path;
 
 /// Differences in raw premultiplied BGRA, before straight-alpha PNG conversion.
@@ -58,6 +59,7 @@ impl Difference {
         }
         d
     }
+    #[cfg(test)]
     pub fn retain(&self, path: &Path, label: &str, a: &[u8], b: &[u8]) -> Result<()> {
         std::fs::create_dir_all(path)?;
         std::fs::write(path.join(format!("{label}-before.bgra")), a)?;

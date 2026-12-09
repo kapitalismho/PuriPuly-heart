@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 
 pub use puripuly_heart_overlay::basic_scroll::{CONTRACT, DURATION_MS as DURATION, WIDTH};
 pub const PRESENTATION: &str = "fixed-viewport-column-v1";
+pub const PIXEL_PROOF: &str = "viewport-source-oracle-v1";
 pub const CASES: [(&str, &str, &str); 8] = [
     ("static", "Held caption at canonical placement", "Compare visibility, outline and physical size at unchanged settings. Hold until deliberate clear; no later submit should be needed."),
     ("reuse", "Full scroll and mid-motion retarget", "Watch the moving survivor continue from its current pose on the second arrival; watch both settle."),
@@ -16,7 +17,7 @@ pub const CASES: [(&str, &str, &str); 8] = [
 
 pub fn describe() -> Value {
     let allocation = "Two ordinary full-UV 3072-wide viewport outputs and one fixed full-width caption column. Column capacity = 2*max(930, viewport height) - viewport height. Out-of-capacity measured ink renders directly at canonical placement; fitting motion resumes on the next eligible arrangement.";
-    json!({"schema_version":1,"motion_contract":CONTRACT,"presentation_contract":PRESENTATION,"duration_ms":DURATION,"allocation_policy":allocation,"curve":{"name":"Flutter easeOutCubic","bezier":[0.215,0.61,0.355,1.0]},"cases":CASES.map(|(id,title,observation)| json!({"id":id,"title":title,"observation":observation,"variants":["off","scroll"],"estimated_seconds":steps(id).last().unwrap().ms / 1000 + 2})),"variant_semantics":{"off":"Matched 3072-wide canonical column producer without motion; not the application's 4096 off baseline","scroll":"Production Basic scroll: sample precomposed caption column into inactive viewport, draw fixed divider, ready and submit","slide":"Available separately via the production executable and original measurement probe"},"evidence_limitations":["Synthetic semantic inputs, not app admission, real expiry or compatibility retries.","Offline D3D11 pixels; live records successful OpenVR requests, not compositor or HMD visibility.","No live readback or PNG encoding. No readings, extra entry or translation effects."]})
+    json!({"schema_version":1,"motion_contract":CONTRACT,"presentation_contract":PRESENTATION,"pixel_proof_contract":PIXEL_PROOF,"duration_ms":DURATION,"allocation_policy":allocation,"curve":{"name":"Flutter easeOutCubic","bezier":[0.215,0.61,0.355,1.0]},"cases":CASES.map(|(id,title,observation)| json!({"id":id,"title":title,"observation":observation,"variants":["off","scroll"],"estimated_seconds":steps(id).last().unwrap().ms / 1000 + 2})),"variant_semantics":{"off":"Matched 3072-wide canonical column producer without motion; not the application's 4096 off baseline","scroll":"Production Basic scroll: sample precomposed caption column into inactive viewport, draw fixed divider, ready and submit","slide":"Available separately via the production executable and original measurement probe"},"evidence_limitations":["Synthetic semantic inputs, not app admission, real expiry or compatibility retries.","Offline D3D11 pixels; live records successful OpenVR requests, not compositor or HMD visibility.","No live readback or PNG encoding. No readings, extra entry or translation effects."]})
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -73,15 +74,25 @@ const E: Turn = Turn {
 const PB: Turn = Turn { peer: true, ..BB };
 
 pub fn exceptional_turn() -> Turn {
-    static STACK: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("A{}", "\u{301}".repeat(128)));
-    Turn { main: STACK.as_str(), languages: ["en","zh"], ..C }
+    static STACK: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("A{}", "\u{301}".repeat(128)));
+    Turn {
+        main: STACK.as_str(),
+        languages: ["en", "zh"],
+        ..C
+    }
 }
 fn overlap_turn() -> Turn {
     static TEXT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         let accent = "\u{301}".repeat(30);
         format!("A{accent} B{accent} C{accent}")
     });
-    Turn { id: "O:1", main: TEXT.as_str(), languages: ["en", "ko"], ..D }
+    Turn {
+        id: "O:1",
+        main: TEXT.as_str(),
+        languages: ["en", "ko"],
+        ..D
+    }
 }
 #[derive(Serialize)]
 pub struct Step {
@@ -107,15 +118,22 @@ fn mark(ms: u64, name: &'static str) -> Step {
     }
 }
 fn mark_after(ms: u64, name: &'static str, anchor: &'static str) -> Step {
-    Step { after_publication: Some(anchor), ..mark(ms, name) }
+    Step {
+        after_publication: Some(anchor),
+        ..mark(ms, name)
+    }
 }
 pub fn steps(id: &str) -> Vec<Step> {
     let mut script = match id {
         "ink-exception" => vec![
-            input(0, "pair", &[A,B]), input(500, "moving", &[B,C]),
-            input(600, "exception", &[B,exceptional_turn()]), mark(1000, "exception-hold"),
-            input(1300, "recover-start", &[E,B]), mark(1410, "recover-mid"),
-            mark(1520, "recover-rest"), mark(2000, "idle"),
+            input(0, "pair", &[A, B]),
+            input(500, "moving", &[B, C]),
+            input(600, "exception", &[B, exceptional_turn()]),
+            mark(1000, "exception-hold"),
+            input(1300, "recover-start", &[E, B]),
+            mark(1410, "recover-mid"),
+            mark(1520, "recover-rest"),
+            mark(2000, "idle"),
         ],
         "static" => vec![
             input(0, "held", &[A]),
@@ -165,7 +183,11 @@ pub fn steps(id: &str) -> Vec<Step> {
             input(1800, "push", &[C, D]),
             mark(1860, "mid-push"),
             mark(1800 + DURATION, "rest"),
-            input(2500, "overlap-start", &[Turn { id: D.id, ..C }, overlap_turn()]),
+            input(
+                2500,
+                "overlap-start",
+                &[Turn { id: D.id, ..C }, overlap_turn()],
+            ),
             mark(2610, "overlap-mid"),
             mark(2720, "overlap-rest"),
             input(3300, "return", &[C, D]),

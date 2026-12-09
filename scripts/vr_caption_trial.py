@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import subprocess
 import sys
 import time
@@ -13,9 +14,11 @@ from pathlib import Path
 
 if __package__:
     from . import vr_caption_case_evidence as case_evidence
+    from . import vr_caption_quality as quality
     from . import vr_caption_rest as rest
 else:
     import vr_caption_case_evidence as case_evidence
+    import vr_caption_quality as quality
     import vr_caption_rest as rest
 
 
@@ -32,7 +35,7 @@ PLAYLIST = (
     ("large", "scroll"),
     ("ink-exception", "scroll"),
 )
-OFFLINE_REFERENCES = {"large", "ink-exception"}
+OFFLINE_REFERENCES = {"interrupt", "divider", "large", "ink-exception"}
 FONTS = (
     "NotoSansCJK-Medium.ttc",
     "NotoSans-Medium.ttf",
@@ -47,7 +50,12 @@ PAUSE_SECONDS = 60
 GRACE_SECONDS = 2
 POLL_SECONDS = 0.05
 MAX_JSON_BYTES = 1024 * 1024
-MOTION = {"motion_contract": "basic-scroll-v1", "duration_ms": 220}
+MOTION = {
+    "motion_contract": "basic-scroll-v1",
+    "duration_ms": 220,
+    "presentation_contract": "fixed-viewport-column-v1",
+    "pixel_proof_contract": "viewport-source-oracle-v1",
+}
 LANDMARKS = {
     "placement": (
         "center-self",
@@ -103,6 +111,43 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def producer_fingerprint(stage, root):
+    manifest = stage / "checks" / "source.sha256"
+    data = manifest.read_bytes()
+    native = (root / "native" / "overlay").resolve()
+    sources = set()
+    for line in data.decode("ascii").splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64})  (native/overlay/[a-zA-Z0-9_./-]+)", line)
+        if not match:
+            raise ValueError("invalid producer source manifest")
+        digest, name = match.groups()
+        path = (root / name).resolve()
+        if (
+            not path.is_relative_to(native)
+            or name != path.relative_to(root).as_posix()
+            or name in sources
+        ):
+            raise ValueError(f"invalid or duplicate producer source path: {name}")
+        if sha256(path) != digest:
+            raise ValueError(f"native source changed since the candidate build: {name}")
+        sources.add(name)
+    required = {
+        native / name
+        for name in (
+            "Cargo.toml",
+            "Cargo.lock",
+            "build.rs",
+            "examples/caption_motion_trial/main.rs",
+        )
+    }
+    for subtree in ("src", "examples/caption_motion_trial"):
+        required.update((native / subtree).rglob("*.rs"))
+    missing = sorted({p.relative_to(root).as_posix() for p in required} - sources)
+    if missing:
+        raise ValueError(f"producer source manifest omits {', '.join(missing)}")
+    return hashlib.sha256(data).hexdigest()
+
+
 def fingerprints(executable):
     stage = executable.parent
     resources = ["openvr_api.dll", *(f"puripuly_heart/data/fonts/{name}" for name in FONTS)]
@@ -111,19 +156,31 @@ def fingerprints(executable):
     if not expected or expected[0].lower() != hashes["openvr_api.dll"]:
         raise ValueError("staged OpenVR DLL does not match its sidecar")
     entry = Path(__file__).with_name("measure_vr_caption_motion.py")
+    trial_sha = sha256(executable)
+    sources_sha = producer_fingerprint(stage, Path(__file__).resolve().parent.parent)
     return {
-        "exe_sha256": sha256(executable),
+        "exe_sha256": trial_sha,
+        "native_source_manifest_sha256": sources_sha,
+        "native_quality_proof_sha256": quality.verify(stage, trial_sha, sources_sha, load, sha256),
         "resources_sha256": hashes,
         "operator_sha256": {
             p.name: sha256(p)
-            for p in (entry, Path(__file__), Path(rest.__file__), Path(case_evidence.__file__))
+            for p in (
+                entry,
+                Path(__file__),
+                Path(rest.__file__),
+                Path(case_evidence.__file__),
+                Path(quality.__file__),
+            )
         },
     }
 
 
 def require_motion(evidence, source):
     if any(evidence.get(k) != v for k, v in MOTION.items()):
-        raise ValueError(f"{source} must identify basic-scroll-v1 at 220 ms")
+        raise ValueError(
+            f"{source} must identify basic-scroll-v1 at 220 ms, fixed-viewport-column-v1 and viewport-source-oracle-v1"
+        )
 
 
 def playlist(executable, directory):
@@ -219,10 +276,11 @@ def check_landmarks(payload):
         )
         or type(pitch) not in (int, float)
         or not 0 < pitch < view[1]
-        or (texture[1] != view[1] if payload["variant"] == "off" else texture[1] <= view[1])
+        or texture != view
+        or geometry.get("full_uv") != [0, 0, 1, 1]
     ):
         raise ValueError(
-            "native geometry does not match the 3072 normal texture / taller crop comparison"
+            "native presentation must submit the actual 3072-wide viewport, not a taller texture"
         )
     required = LANDMARKS.get(payload["case"])
     if not required:
@@ -238,21 +296,23 @@ def check_landmarks(payload):
         raise ValueError(f"missing {payload['case']} landmarks: {sorted(missing)}")
     if payload["mode"] != "offline":
         return
-    crop_bytes = view[0] * view[1] * 4
+    output_bytes = view[0] * view[1] * 4
     shifts = {}
     ink = {}
     for name in required:
         m = by_name[name]
         validation = m.get("validation") or {}
-        shift = m.get("shift_px")
+        shift = m.get("published_shift_px")
         if (
             type(shift) not in (int, float)
             or not math.isfinite(shift)
             or not isinstance(validation, dict)
-            or validation.get("exact_crop_bytes") != crop_bytes
+            or validation.get("output_bytes") != output_bytes
             or type(validation.get("visible_ink")) is not int
         ):
-            raise ValueError(f"{name}: missing signed displacement or full producer crop")
+            raise ValueError(
+                f"{name}: missing successfully published displacement or full output readback"
+            )
         shifts[name], ink[name] = shift, validation["visible_ink"]
     if payload["variant"] == "off":
         if any(shifts.values()):
@@ -349,6 +409,53 @@ def attempt_dir(directory, attempt):
     return directory / f"attempt-{attempt['attempt']:02d}-{attempt['case']}-{attempt['variant']}"
 
 
+def resource_summary(report):
+    if not any(case == report["case"] for case, _ in PLAYLIST):
+        return None
+    try:
+        ledger = report["allocations"]
+        snapshot = ledger["snapshots"][-1]
+        images = {i["name"]: i for i in snapshot["images"]}
+        view = report["geometry"]["viewport"]
+        column = [view[0], report["geometry"]["ink_capacity_rows"]]
+        unique = {}
+        for name, size in (("primary", view), ("alternate", view), ("column", column)):
+            image = images[name]
+            if [image["width"], image["height"]] != size or image["bytes"] != math.prod(size) * 4:
+                raise ValueError(f"incorrect {name} descriptor")
+            unique[image["id"]] = image["bytes"]
+        steady = sum(unique.values())
+        readback = ledger["offline_readback_bytes"]
+        if (
+            len(unique) != 3
+            or images["submitted_front"]["id"]
+            not in (images["primary"]["id"], images["alternate"]["id"])
+            or snapshot["stage"] != "after_submit"
+            or snapshot["unique_image_bytes"] != ledger["steady_image_bytes"]
+            or steady + readback != ledger["steady_image_bytes"]
+            or not 0 < ledger["steady_image_bytes"] <= ledger["peak_owned_image_bytes"]
+            or (
+                not (
+                    readback == images["offline_readback"]["bytes"] == math.prod(column) * 4
+                    and images["offline_readback"]["id"] not in unique
+                )
+                if report["mode"] == "offline"
+                else readback != 0
+            )
+        ):
+            raise ValueError("steady submitted front or resident image descriptors disagree")
+        return {
+            "steady_two_outputs_and_column_bytes": steady,
+            "sampled_peak_including_cue_and_staging_bytes": ledger["peak_owned_image_bytes"],
+            "offline_readback_bytes": readback,
+            "basis": "unique producer image descriptors only; physical VRAM and compositor allocations unknown",
+        }
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"{report['case']}: incomplete producer allocation evidence: {exc}"
+        ) from exc
+
+
 def checked_artifact(directory, attempt, case, index):
     if (
         not isinstance(attempt, dict)
@@ -368,6 +475,8 @@ def checked_artifact(directory, attempt, case, index):
         path / "native/report.json", attempt.get("exit_code"), interrupted=False
     )
     case_evidence.inspect(payload, path / "native", previous=attempt.get("case_captures_sha256"))
+    if resource_summary(payload) != attempt.get("producer_allocations"):
+        raise ValueError("prepared producer allocation receipt disagrees with native ledger")
     if sha256(path / "native/report.json") != attempt.get("native_report_sha256"):
         raise ValueError(f"{case['case']}: native report changed since the rehearsal")
 
@@ -601,10 +710,11 @@ class Operator:
                     target / "report.json", child.returncode, skip or interruption is not None
                 )
                 attempt["native_status"] = payload["status"]
-                if "allocations" in payload:
-                    attempt["producer_allocations"] = payload["allocations"]
                 attempt["native_cleanup_confirmed"] = True
                 if payload["status"] == "passed":
+                    resources = resource_summary(payload)
+                    if resources is not None:
+                        attempt["producer_allocations"] = resources
                     captures = case_evidence.inspect(payload, target, codec=self.codec)
                     attempt["native_report_sha256"] = sha256(target / "report.json")
                     if captures is not None:

@@ -1,11 +1,15 @@
 use super::*;
+use oracle::{Motion, Observation, Witness};
 use puripuly_heart_overlay::{RenderedFrame, ScrollSource};
+use std::rc::Rc;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
 pub(super) struct Front {
     pub frame: RenderedFrame,
     pub sample: Instant,
     source: ScrollSource,
+    motion: Motion,
+    observed: Option<Rc<Observation>>,
 }
 #[derive(Clone, Copy)]
 pub(super) struct Publication {
@@ -78,6 +82,7 @@ impl<'a> Run<'a> {
         &mut self,
         source: &ScrollSource,
         mut candidate: ScrollScene,
+        motion: Motion,
         input: Option<Instant>,
         logical: Instant,
     ) -> Result<Instant> {
@@ -145,11 +150,42 @@ impl<'a> Run<'a> {
             event["terminal_deadline_ms"] = json!(deadline
                 .filter(|d| sample >= *d && candidate.started.is_none())
                 .map(|d| self.ms(d)));
+            let observed = if self.gpu.capturing() {
+                let column = if input.is_some() {
+                    Rc::new(self.gpu.capture_column(source)?)
+                } else {
+                    self.front
+                        .as_ref()
+                        .unwrap()
+                        .observed
+                        .as_ref()
+                        .unwrap()
+                        .column
+                        .clone()
+                };
+                let pixels = self.gpu.pixels(&f)?;
+                let expected = motion.sample(sample);
+                let mut validation = self.gpu.validate(&f, &column, expected, &pixels)?;
+                if (f.sampled_shift() - expected).abs() > 1e-7 {
+                    return Err("returned frame tag disagrees with independent pose".into());
+                }
+                validation["source_oracle"]["pose_sample_ms"] = json!(self.ms(sample));
+                event["source_oracle"] = validation["source_oracle"].clone();
+                Some(Rc::new(Observation {
+                    column,
+                    pixels,
+                    validation,
+                }))
+            } else {
+                None
+            };
             self.trace.push(event);
             self.front = Some(Front {
                 frame: f,
                 sample,
                 source: source.clone(),
+                motion: motion.published(at),
+                observed,
             });
             self.scene = candidate;
             let cue = self.held_cue.take();
@@ -184,6 +220,7 @@ impl<'a> Run<'a> {
         }
         let mut handoff = Value::Null;
         let mut comparison = None;
+        let mut motion = Motion::Still;
         if let Some(old) = &self.front {
             if let Some((new_i, old_i, t)) = turns.iter().enumerate().find_map(|(i, t)| {
                 self.turns
@@ -191,71 +228,88 @@ impl<'a> Run<'a> {
                     .position(|old| old.id == t.id && old.peer == t.peer)
                     .map(|j| (i, j, t))
             }) {
-                let old_anchor = g.anchor(self.turns.len(), old_i, t.peer).1;
-                let new_anchor = g.anchor(turns.len(), new_i, t.peer).1;
+                let old_anchor = oracle::anchor(g, &self.turns, old_i);
+                let new_anchor = oracle::anchor(g, turns, new_i);
                 let from = old_anchor as f64 + old.frame.sampled_shift();
                 let to = new_anchor as f64 + candidate.shift;
                 handoff = json!({"id":t.id,"old_anchor":old_anchor,"new_anchor":new_anchor,"prior_frame_id":old.frame.pose_serial(),"prior_shift_px":old.frame.sampled_shift(),"prior_pose_rows":from,"prepared_pose_rows":to,"canonical_cut":source.canonical_exception()});
+                if self.gpu.scroll && !source.canonical_exception() {
+                    motion = if old_anchor == new_anchor {
+                        old.motion
+                    } else {
+                        Motion::Start(from - new_anchor as f64)
+                    };
+                }
                 if self.gpu.scroll && !source.canonical_exception() && old_anchor != new_anchor {
                     if (from - to).abs() > 1e-7 {
                         return Err(format!("survivor discontinuity: {from} vs {to}").into());
                     }
-                    if self.gpu.capturing() && self.turns[old_i] == *t {
+                    if let Some(observed) =
+                        old.observed.as_ref().filter(|_| self.turns[old_i] == *t)
+                    {
+                        // These source and submitted bytes were captured before prepare could
+                        // overwrite the single mutable column; no extra producer images.
                         comparison = Some((
-                            self.gpu.pixels(&old.frame)?,
-                            old.frame.turn_ink(old_i).unwrap(),
-                            old.frame.turn_ink(1 - old_i),
+                            observed.clone(),
+                            old.source.clone(),
+                            old.frame.pose_serial().unwrap(),
                             old.frame.sampled_shift(),
-                            source.turn_ink(1 - new_i),
-                            candidate.shift,
-                            old.frame.layout().speaker_divider.is_some()
-                                || source.layout().speaker_divider.is_some(),
+                            old_i,
+                            new_i,
+                            new_anchor - old_anchor,
                         ));
                     }
                 }
             }
         }
         self.trace.push(json!({"event_kind":"semantic_prepare","prepared_generation":source.generation(),"ms":self.ms(self.clock(now)),"prior_frame_id":self.front.as_ref().and_then(|f|f.frame.pose_serial()),"canonical_exception":source.canonical_exception()}));
-        let at = self.publish(&source, candidate, Some(now), now).await?;
+        let at = self
+            .publish(&source, candidate, motion, Some(now), now)
+            .await?;
         self.turns = turns.to_vec();
         if let Some(l) = self.live.as_mut() {
             l.text.set_overlay_visible(!turns.is_empty())?;
         }
-        if let Some((before, ink, old_other, old_shift, new_other, new_shift, divider)) = comparison
-        {
-            let after = self.gpu.pixels(&self.front.as_ref().unwrap().frame)?;
-            let span = |r: (i32, i32), s: f64| {
-                (r.0 as f64 + s).floor() as i32..(r.1 as f64 + s).ceil() as i32
-            };
-            let rows = span(ink, old_shift);
-            let except1 = old_other.map(|r| span(r, old_shift));
-            let except2 = new_other.map(|r| span(r, new_shift));
-            let diff = difference::Difference::between(&before, &after, |y| {
-                let y = y as i32;
-                rows.contains(&y)
-                    && !except1.as_ref().is_some_and(|r| r.contains(&y))
-                    && !except2.as_ref().is_some_and(|r| r.contains(&y))
-                    && !(divider && y.abs_diff((g.height / 2) as i32) < 10)
-            });
-            if diff.changed_pixels != 0 {
-                diff.retain(
-                    &self.opt.out,
-                    &format!("handoff-{}", source.generation()),
-                    &before,
-                    &after,
-                )?;
-            }
-            handoff["visible_handoff"] = json!(if diff.ink == 0 {
-                "no_unoccluded_visible_ink"
-            } else if diff.changed_pixels == 0 {
-                "exact_visible_rows"
-            } else {
-                "raw_visible_rows_differ"
-            });
+        if let Some((before, prior, frame_id, shift, i, j, delta)) = comparison {
+            let front = self.front.as_ref().unwrap();
+            let current = front.observed.as_ref().unwrap();
+            let witness = oracle::handoff(
+                Witness {
+                    image: &before,
+                    shift,
+                    ink: prior.turn_ink(i).unwrap(),
+                    other: prior.turn_ink(1 - i),
+                    direct: prior.canonical_exception(),
+                    frame_id,
+                },
+                Witness {
+                    image: current,
+                    shift: motion.sample(front.sample),
+                    ink: source.turn_ink(j).unwrap(),
+                    other: source.turn_ink(1 - j),
+                    direct: false,
+                    frame_id: front.frame.pose_serial().unwrap(),
+                },
+                delta,
+                prior.layout().speaker_divider.is_some()
+                    || source.layout().speaker_divider.is_some(),
+            )?;
             handoff
                 .as_object_mut()
                 .unwrap()
-                .extend(serde_json::to_value(&diff)?.as_object().unwrap().clone());
+                .extend(witness.as_object().unwrap().clone());
+            if witness["changed_pixels"].as_u64().is_some_and(|n| n > 0)
+                && !self.opt.out.as_os_str().is_empty()
+            {
+                for (label, o) in [("before", before.as_ref()), ("after", current.as_ref())] {
+                    let path = self
+                        .opt
+                        .out
+                        .join(format!("handoff-{}-{label}", source.generation()));
+                    std::fs::write(path.with_extension("bgra"), &o.pixels)?;
+                    std::fs::write(path.with_extension("source.bgra"), &o.column.pixels)?;
+                }
+            }
             handoff["same_pose_rows"] = handoff["prior_pose_rows"].clone();
         }
         Ok((at, handoff))
@@ -263,7 +317,9 @@ impl<'a> Run<'a> {
     pub async fn tick(&mut self, now: Instant) -> Result<()> {
         if self.scene.next_due.is_some_and(|t| t <= now) {
             let src = self.front.as_ref().unwrap().source.clone();
-            self.publish(&src, self.scene.clone(), None, now).await?;
+            let motion = self.front.as_ref().unwrap().motion;
+            self.publish(&src, self.scene.clone(), motion, None, now)
+                .await?;
         }
         Ok(())
     }
@@ -277,11 +333,16 @@ impl<'a> Run<'a> {
                 json!({"boundary":"returned OpenVR submission; no GPU readback or headset observation"}),
             );
         }
-        if self.gpu.capturing() {
-            self.gpu.validate(
-                &self.front.as_ref().unwrap().frame,
-                &self.opt.out.join(format!("{name}.png")),
-            )
+        if let Some(obs) = &self.front.as_ref().unwrap().observed {
+            let file = format!("{name}.png");
+            graphics::save_pixels(
+                &self.opt.out.join(&file),
+                &obs.pixels,
+                self.gpu.geometry.height,
+            )?;
+            let mut v = obs.validation.clone();
+            v["png"] = json!(file);
+            Ok(v)
         } else {
             Ok(Value::Null)
         }
@@ -401,17 +462,6 @@ impl<'a> Run<'a> {
         if self.scene.next_due.is_some() || self.front.as_ref().unwrap().frame.sampled_shift() != 0.
         {
             return Err("case ended without successful terminal image".into());
-        }
-        if let Some(mark) = self.milestones.iter().find(|m| {
-            m["survivor"]["changed_pixels"]
-                .as_u64()
-                .is_some_and(|n| n > 0)
-        }) {
-            return Err(format!(
-                "{}: same-pose survivor differs; retained both submitted BGRA viewports: {}",
-                mark["name"], mark["survivor"]
-            )
-            .into());
         }
         Ok(())
     }

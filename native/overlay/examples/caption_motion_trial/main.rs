@@ -1,4 +1,6 @@
 #[cfg(windows)]
+mod content;
+#[cfg(windows)]
 mod difference;
 #[cfg(all(test, windows))]
 mod exceptional_tests;
@@ -8,15 +10,19 @@ mod graphics;
 mod live;
 mod model;
 #[cfg(windows)]
+mod oracle;
+#[cfg(all(test, windows))]
+mod quality_tests;
+#[cfg(windows)]
 mod run;
 #[cfg(windows)]
 use run::Run;
 #[cfg(all(test, windows))]
 mod reference_tests;
 #[cfg(all(test, windows))]
-mod scroll_graphics_tests;
-#[cfg(all(test, windows))]
 mod scheduler_tests;
+#[cfg(all(test, windows))]
+mod scroll_graphics_tests;
 use model::*;
 use serde_json::{json, Value};
 use std::{
@@ -116,6 +122,7 @@ async fn execute(opt: &Options) -> Result<bool> {
         json!({"motion_contract":CONTRACT,"presentation_contract":PRESENTATION,"duration_ms":DURATION}),
     )?;
     let mut report = json!({"schema_version":1,"motion_contract":CONTRACT,"presentation_contract":PRESENTATION,"duration_ms":DURATION,"case":opt.id,"variant":opt.variant,"mode":opt.mode(),"curve":[0.215,0.61,0.355,1.0],"input_steps":steps,"physical_observed":false,"evidence_limitations":describe()["evidence_limitations"],"executed_binary":std::env::current_exe()?.file_name().unwrap_or_default().to_string_lossy()});
+    report["pixel_proof_contract"] = json!(PIXEL_PROOF);
     let mut live = None;
     let outcome:Result<()>=async{
         if stop.is_cancelled(){return Err("stop requested".into());}if opt.live{live=Some(Live::new(scale)?);}

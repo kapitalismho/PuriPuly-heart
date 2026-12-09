@@ -1,3 +1,4 @@
+use super::quality_tests::{observe, transition};
 use super::*;
 use puripuly_heart_overlay::basic_scroll::{progress, Geometry};
 use reference_tests::{canonical, compose, plain};
@@ -183,77 +184,35 @@ async fn survivor_samples(scale: f32, elapsed: Duration, label: &str) -> Result<
     moving.published(now, period);
     let shift = moving.sample(now + elapsed, period).unwrap();
     let prior = compose(&mut gpu, &old, shift).await?;
-    let before = gpu.pixels(&prior)?;
-    let texture = gpu
-        .renderer
-        .viewport_images()
-        .into_iter()
-        .find(|(n, _)| *n == "column")
-        .unwrap()
-        .1;
-    let old_column = gpu.read_rows(&texture, 0, old.required_ink_rows() as u32)?;
+    let old_expected = f64::from(g.pitch) * (1. - progress(elapsed.as_secs_f64() * 1000.));
+    let a = observe(&mut gpu, &old, &prior, old_expected)?;
     let pair = graphics::blocks(&inputs.next().unwrap(), g);
     let retarget = moving.prepare(&pair, g, true);
     let new = gpu.prepare(pair, false)?;
-    let current = compose(&mut gpu, &new, retarget.shift).await?;
-    let after = gpu.pixels(&current)?;
-    let new_column = gpu.read_rows(&texture, 0, new.required_ink_rows() as u32)?;
-    let (a, b) = old.turn_ink(1).unwrap();
-    let rows = (a as f64 + shift).floor() as usize
-        ..((b as f64 + shift).ceil() as usize).min(g.height as usize);
-    let diff = difference::Difference::between(&before, &after, |y| rows.contains(&y));
-    let stride = WIDTH as usize * 4;
-    let (mut changed_channels, mut changed_same_neighbors, mut normalized_samples_changed) =
-        (0usize, 0usize, 0usize);
-    let mut witnesses = Vec::new();
-    for y in rows.clone() {
-        let old_row = y as i32 - old.column_ink().0 - shift.floor() as i32;
-        let new_row = y as i32 - new.column_ink().0 - retarget.shift.floor() as i32;
-        for x in 0..stride {
-            let neighbor = |c: &[u8], row: i32| {
-                usize::try_from(row)
-                    .ok()
-                    .and_then(|r| c.get(r * stride + x))
-                    .copied()
-                    .unwrap_or(0)
-            };
-            let o = [
-                neighbor(&old_column, old_row),
-                neighbor(&old_column, old_row - 1),
-            ];
-            let n = [
-                neighbor(&new_column, new_row),
-                neighbor(&new_column, new_row - 1),
-            ];
-            let i = y * stride + x;
-            normalized_samples_changed += usize::from(o[0] != n[0]);
-            if before[i] != after[i] {
-                changed_channels += 1;
-                changed_same_neighbors += usize::from(o == n);
-                if witnesses.len() < 8 {
-                    witnesses.push(json!({"x":x/4,"y":y,"channel_bgra":x%4,"old_neighbors":o,"new_neighbors":n,"old_output":before[i],"new_output":after[i]}));
-                }
-            }
-        }
-    }
-    let attribution = json!({"fixture":"reuse/C:1 old-lower to upper","scale":scale,"elapsed_ns":elapsed.as_nanos() as u64,"old_shift":shift,"new_shift":retarget.shift,"old_ink":old.column_ink(),"new_ink":new.column_ink(),"turn_ink":[old.turn_ink(1),new.turn_ink(0)],"rows":[rows.start,rows.end],"fraction_difference":shift.fract()-retarget.shift.fract(),"normalized_source_channels_changed":normalized_samples_changed,"changed_output_channels":changed_channels,"changed_output_with_equal_source_neighbors":changed_same_neighbors,"difference":diff,"witness":witnesses});
-    eprintln!("{attribution}");
+    let frame = compose(&mut gpu, &new, retarget.shift).await?;
+    let next_expected = prior.sampled_shift() + f64::from(g.pitch);
+    let b = observe(&mut gpu, &new, &frame, next_expected)?;
+    let diff = transition(&old, &prior, &a, &new, &frame, &b, -g.pitch)?;
+    assert!(diff["ink"].as_u64().unwrap() > 0);
     if let Some(dir) = std::env::var_os("PURIPULY_TRIAL_DIFF_EVIDENCE").map(PathBuf::from) {
         let dir = dir.join(label);
         std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join("fractional-source-before.bgra"), &old_column)?;
-        std::fs::write(dir.join("fractional-source-after.bgra"), &new_column)?;
+        for (tag, obs) in [("before", &a), ("after", &b)] {
+            std::fs::write(
+                dir.join(format!("fractional-source-{tag}.bgra")),
+                &obs.column.pixels,
+            )?;
+            std::fs::write(
+                dir.join(format!("fractional-output-{tag}.bgra")),
+                &obs.pixels,
+            )?;
+        }
         std::fs::write(
             dir.join("fractional-attribution.json"),
-            serde_json::to_vec_pretty(&attribution)?,
+            serde_json::to_vec_pretty(&diff)?,
         )?;
     }
-    difference::exact(
-        &before,
-        &after,
-        &format!("fractional-handoff-{label}"),
-        |y| rows.contains(&y),
-    )
+    Ok(())
 }
 
 #[tokio::test]

@@ -10,6 +10,8 @@ EXPECTED = {
     "static": {"held", "idle", "clear", "clear-idle"},
     "placement": {"center-self", "lone-peer", "upper-insertion", "peer-no-move", "idle"},
     "reuse": {"pair", "second-rest", "idle"},
+    "interrupt": {"pair", "coalesced-replacement", "clear", "clear-idle", "fresh", "idle"},
+    "divider": {"pair", "rest", "overlap-rest", "forward-hold", "reverse-hold", "idle"},
     "large": {"pair", "second-rest", "idle"},
     "ink-exception": {"pair", "exception", "exception-hold", "recover-rest", "idle"},
 }
@@ -66,8 +68,14 @@ def rest_names(case, off, scroll):
             raise ValueError(f"{case}: did not capture every scheduled milestone")
         for m in marks:
             name = m["name"]
-            if "phase_origin_ms" not in m or "shift_px" not in m:
+            if "phase_origin_ms" not in m or "shift_px" not in m or "published_shift_px" not in m:
                 raise ValueError(f"{case}/{name}: missing motion state")
+            if m["phase_origin_ms"] is None and (
+                m["published_shift_px"] != 0 or m["shift_px"] != 0
+            ):
+                raise ValueError(
+                    f"{case}/{name}: idle reported without a successfully submitted zero pixel pose"
+                )
             if m["phase_origin_ms"] is not None or m["shift_px"] != 0:
                 if report is off:
                     raise ValueError(f"{case}/{name}: off control reports motion")

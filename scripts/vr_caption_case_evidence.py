@@ -6,8 +6,10 @@ import math
 import re
 
 if __package__:
+    from . import vr_caption_quality as quality
     from . import vr_caption_rest as rest
 else:
+    import vr_caption_quality as quality
     import vr_caption_rest as rest
 
 
@@ -16,67 +18,219 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def work(report, marks):
-    """One preparation/ready/publication per semantic input; crop ticks do not incur that work."""
+def composed_frames(trace):
+    """A successful return can only credit the concrete frame that finished rendering."""
+    keys = ("frame_id", "source_generation", "output_index", "sampled_shift_px", "pose_sample_ms")
+    successes = []
+    pending = ready = discarded = None
+    prepared = None
+    draws = last_id = 0
+    for event in trace:
+        kind = event["event_kind"]
+        if kind == "semantic_prepare":
+            prior = successes[-1][0] if successes else None
+            require(
+                pending is None
+                and prepared is None
+                and discarded is None
+                and event["prior_frame_id"] == (prior["frame_id"] if prior else None)
+                and (prior is None or ns(prior["ms"]) <= ns(event["ms"])),
+                "semantic source preparation did not retain the last submitted frame",
+            )
+            prepared = event
+            continue
+        if kind not in (
+            "composition",
+            "ready",
+            "discarded_overdue",
+            "publication",
+            "pose_publication",
+        ):
+            continue
+        if kind == "discarded_overdue":
+            require(
+                ready is not None
+                and discarded is None
+                and event["frame_id"] == ready["frame_id"]
+                and ns(event["ms"]) >= ns(ready["ms"]),
+                "discard is not bound to a ready unpublished frame",
+            )
+            discarded = ready, event
+            pending = ready = None
+            continue
+        identity = tuple(event[k] for k in keys)
+        if kind == "composition":
+            require(
+                pending is None and type(event["frame_id"]) is int and event["frame_id"] > last_id,
+                "duplicate or overwritten in-flight frame",
+            )
+            if prepared:
+                require(
+                    event["source_generation"] == prepared["prepared_generation"]
+                    and ns(prepared["ms"]) <= ns(event["ms"]),
+                    "composed output uses a different source than the completed preparation",
+                )
+            if discarded:
+                prior, cut = discarded
+                require(
+                    event["source_generation"] == prior["source_generation"]
+                    and event["output_index"] == prior["output_index"]
+                    and event["sampled_shift_px"] == 0
+                    and ns(event["pose_sample_ms"]) >= ns(cut["ms"]),
+                    "overdue frame was not redrawn in the same back buffer at the canonical pose",
+                )
+            pending = (identity, ns(event["ms"]))
+            last_id = event["frame_id"]
+            draws += 1
+        elif kind == "ready":
+            require(
+                pending is not None
+                and ready is None
+                and identity == pending[0]
+                and ns(event["pose_sample_ms"]) <= pending[1] <= ns(event["ms"]),
+                "readiness did not confirm the composed pixel frame",
+            )
+            ready = event
+        else:
+            require(
+                ready is not None and identity == pending[0] and ns(ready["ms"]) <= ns(event["ms"]),
+                "texture submission does not match a GPU-ready composed frame",
+            )
+            require(
+                (kind == "publication") == (prepared is not None),
+                "semantic publication without exactly one preparation, or rerasterized pose tick",
+            )
+            if discarded:
+                require(
+                    ns(discarded[0]["pose_sample_ms"])
+                    < ns(event["terminal_deadline_ms"])
+                    <= ns(discarded[1]["ms"]),
+                    "overdue redraw not bound to its original deadline",
+                )
+            successes.append((event, draws))
+            pending = ready = discarded = None
+            prepared = None
+    require(
+        pending is None and discarded is None and prepared is None,
+        "unsettled prepared frame after final observation",
+    )
+    return successes
+
+
+def successful_fronts(report, marks):
+    """Match each observed front to its last successful texture submission, not a target pose."""
     trace = report["publication_trace"]
+    frames = composed_frames(trace)
+    publications = [e for e, _ in frames]
     live = report["mode"] == "live"
     scroll = report["variant"] == "scroll"
-    preparations = [e for e in trace if e["event_kind"] == "preparation"]
-    publications = [e for e in trace if e["event_kind"] == "publication"]
-    generations = []
-    inputs = report["input_steps"]
-    require(len(inputs) == len(marks), "missing scheduled milestone")
-    for step, m in zip(inputs, marks, strict=True):
-        require(step["name"] == m["name"], "scheduled landmark mismatch")
-        if step["input"] is not None:
-            require(step["input"] == m["slots"], "published slots differ from semantic input")
-            generations.append(m["published_generation"])
-        n = len(generations)
-        c = m["counts"]
+    generation = None
+    last = None
+    consumed = semantic = poses = 0
+    fronts = {}
+    previous_observation = 0
+    for step, mark in zip(report["input_steps"], marks, strict=True):
+        name, counts = mark["name"], mark["counts"]
+        observed = ns(mark["ms"])
         require(
-            n > 0
-            and m["published_generation"] == generations[-1]
-            and c["semantic_renders"] == c["readiness_checks"] == n
-            and c["controlled_publications"] == (0 if live else n)
-            and c["openvr_submits"] == (n if live else 0)
-            and (c["readbacks"] == 0 if live else c["readbacks"] >= n)
-            and (live or c["openvr_bounds_calls"] == 0),
-            f"{m['name']}: unbounded or missing producer work",
+            previous_observation <= observed,
+            f"{name}: observation predates the preceding milestone",
         )
-    bounds_work = sum(
-        e["event_kind"] in ("bounds_tick", "seam_wrap", "empty_viewport_alias") for e in trace
-    )
-    for index, (prep, pub) in enumerate(zip(preparations, publications, strict=True)):
-        initial = scroll and index == 0
-        requested = initial or (scroll and prep["prior_requested_row"] != pub["requested_row"])
+        previous_observation = observed
+        require(step["name"] == name, "scheduled landmark mismatch")
+        before = semantic
+        total = counts["openvr_submits" if live else "controlled_publications"]
         require(
-            pub["publication_succeeded"] == prep["prepared_generation"]
-            and pub["initial_bounds"] is initial
-            and pub["bounds_requested"] is requested,
-            "publication did not account for initial or changed bounds",
+            type(total) is int and consumed <= total <= len(publications),
+            f"{name}: inconsistent successful publication count",
         )
-        if pub.get("old_crop_alignment") is not None:
+        while consumed < total:
+            e = publications[consumed]
+            stamp = ns(e["ms"])
+            shift = e["sampled_shift_px"]
+            index = e["output_index"]
             require(
-                report["case"] == "ink-exception"
-                and scroll
-                and any(
-                    m["name"] == "exception"
-                    and m["published_generation"] == pub["publication_succeeded"]
-                    for m in marks
-                ),
-                "old crop may align only on the exceptional semantic cut",
+                type(shift) in (int, float)
+                and math.isfinite(shift)
+                and e["phase_shift"] == shift
+                and type(index) is int
+                and index in (0, 1)
+                and ns(e["pose_sample_ms"]) <= stamp <= ns(mark["ms"])
+                and (last is None or ns(last["ms"]) <= stamp)
+                and (last is None or index != last["output_index"]),
+                f"{name}: invalid sampled pose, output buffer or submission clock",
             )
-        bounds_work += requested
+            if e["event_kind"] == "publication":
+                semantic += 1
+                new = e["publication_succeeded"]
+                require(
+                    type(new) is int and (generation is None or new > generation),
+                    f"{name}: stale semantic publication",
+                )
+                generation = new
+            else:
+                poses += 1
+                require(
+                    scroll and last is not None and last["phase_origin_ms"] is not None,
+                    f"{name}: texture tick without active motion",
+                )
+            require(
+                generation is not None
+                and e["source_generation"] == e["publication_succeeded"] == generation,
+                f"{name}: successful texture contains a stale source generation",
+            )
+            if not scroll:
+                require(
+                    shift == 0 and e["phase_origin_ms"] is None, f"{name}: moving off reference"
+                )
+            last = e
+            consumed += 1
+        updated = step["input"] is not None
+        require(
+            last is not None
+            and ns(last["ms"]) <= observed
+            and (consumed == len(publications) or observed <= ns(publications[consumed]["ms"]))
+            and semantic == before + int(updated)
+            and (not updated or step["input"] == mark["slots"])
+            and mark["published_generation"] == generation
+            and mark["published_shift_px"] == last["sampled_shift_px"]
+            and mark["output_index"] == last["output_index"]
+            and mark["published_frame_id"] == last["frame_id"]
+            and ns(mark["published_pose_sample_ms"]) == ns(last["pose_sample_ms"]),
+            f"{name}: milestone does not describe the last successfully submitted pixels",
+        )
+        require(
+            counts["semantic_renders"] == counts["readiness_checks"] == semantic
+            and counts["pose_publications"] == poses
+            and counts["pose_draws"]
+            == counts["pose_readiness_checks"]
+            == frames[consumed - 1][1] - semantic
+            and counts["pose_draws"] >= poses
+            and counts["controlled_publications" if live else "openvr_submits"] == 0
+            and counts["openvr_bounds_calls"] == 0
+            and (counts["readbacks"] == 0 if live else counts["readbacks"] > 0),
+            f"{name}: rendering, readiness and successful submissions disagree",
+        )
+        require(
+            mark["phase_origin_ms"] == last["phase_origin_ms"],
+            f"{name}: observed phase disagrees with successful publication",
+        )
+        if mark["phase_origin_ms"] is None:
+            require(
+                mark["published_shift_px"] == 0 and mark["next_due_ms"] is None,
+                f"{name}: logical rest but nonterminal pixels or pending timer",
+            )
+        else:
+            require(
+                ns(mark["next_due_ms"]) <= ns(mark["phase_origin_ms"]) + ns(report["duration_ms"]),
+                f"{name}: active movement lost its original deadline",
+            )
+        fronts[name] = last
     require(
-        [p["publication_succeeded"] for p in publications]
-        == generations
-        == sorted(set(generations))
-        and report["counters"] == marks[-1]["counts"]
-        and marks[-1]["counts"]["bounds_requests"] == bounds_work
-        and (bounds_work > 0 if scroll else bounds_work == 0)
-        and marks[-1]["counts"]["bounds_requests"] == marks[-2]["counts"]["bounds_requests"],
-        "publication, motion or idle counters disagree",
+        consumed == len(publications) and report["counters"] == marks[-1]["counts"],
+        "unreported work after final observation",
     )
+    return publications, fronts
 
 
 def rendered_text(mark, expected):
@@ -98,9 +252,9 @@ def ns(ms):
     return round(ms * 1_000_000)
 
 
-def live_clock(report, marks):
-    trace = report["publication_trace"]
-    pubs = {e["publication_succeeded"]: e for e in trace if e["event_kind"] == "publication"}
+def publication_clock(report, marks, publications):
+    """Scheduled points are relative to successful semantic returns, not nominal issue times."""
+    pubs = {e["publication_succeeded"]: e for e in publications if e["event_kind"] == "publication"}
     anchors = {}
     for step in report["input_steps"]:
         name, at = step["name"], ns(step["ms"])
@@ -125,101 +279,231 @@ def live_clock(report, marks):
             )
             anchors[name] = returned, at, gen
 
-    idle = marks["idle"]
+
+def remaining(fraction):
+    """Independent cubic inversion. X is elapsed time; Y is distance already traveled."""
+    if fraction <= 0:
+        return 1.0
+    if fraction >= 1:
+        return 0.0
+
+    def bezier(t, a, b):
+        return 3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t * t * b + t**3
+
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        t = (lo + hi) / 2
+        if bezier(t, 0.215, 0.355) < fraction:
+            lo = t
+        else:
+            hi = t
+    return 1.0 - bezier((lo + hi) / 2, 0.61, 1.0)
+
+
+def handoff_evidence(report, previous, current, prior_frame, publication, key, old_y, new_y):
+    """Different semantic sources may rasterize glyph edges differently; they may not move ink."""
+    old_i = next(i for i, t in enumerate(previous["slots"]) if t["id"] == key)
+    new_i = next(i for i, t in enumerate(current["slots"]) if t["id"] == key)
+    if previous["slots"][old_i] != current["slots"][new_i]:
+        return False  # The glyphs themselves were changed by the semantic revision.
+    prior, shift = prior_frame["sampled_shift_px"], publication["sampled_shift_px"]
+    handoff = current["survivor"]
     require(
-        idle["phase_origin_ms"] is None and idle["next_due_ms"] is None and idle["shift_px"] == 0,
-        "idle still has pending live motion",
+        handoff["id"] == key
+        and handoff["prior_frame_id"] == prior_frame["frame_id"]
+        and handoff["old_anchor"] == old_y
+        and handoff["new_anchor"] == new_y
+        and handoff["prior_shift_px"] == prior
+        and handoff["canonical_cut"] is False
+        and math.isclose(handoff["prior_pose_rows"], old_y + prior, rel_tol=0, abs_tol=1e-7)
+        and math.isclose(handoff["prepared_pose_rows"], new_y + shift, rel_tol=0, abs_tol=1e-7)
+        and math.isclose(handoff["same_pose_rows"], old_y + prior, rel_tol=0, abs_tol=1e-7),
+        "same-pose comparison is not bound to the previous submitted survivor and current layout",
     )
-    intervals = {
-        "revision": (("half-up", "rest"),),
-        "divider": (
-            ("push", "rest"),
-            ("seam-forward", "forward-hold"),
-            ("seam-reverse", "reverse-hold"),
-        ),
-        "ink-exception": (("recover-start", "recover-rest"),),
+    width, height = report["geometry"]["viewport"]
+
+    def rows(mark, i, dy):
+        ink = mark["ink_policy"]["turn_ink"][i]
+        return (
+            range(max(0, math.floor(ink[0] + dy)), min(height, math.ceil(ink[1] + dy)))
+            if ink
+            else range(0)
+        )
+
+    old_other = rows(previous, 1 - old_i, prior)
+    new_other = rows(current, 1 - new_i, shift)
+    with_rule = report["case"] == "divider"
+    count = sum(
+        y not in old_other and y not in new_other and (not with_rule or abs(y - height // 2) >= 10)
+        for y in rows(previous, old_i, prior)
+    )
+    ink = handoff["ink"]
+    attribution = handoff["attribution"]
+    compared = handoff["compared_bytes"]
+    equal, unequal = (
+        attribution[k] for k in ("equal_neighbor_channels", "unequal_neighbor_channels")
+    )
+    changed = handoff["changed_pixels"]
+    require(
+        handoff["compared_bytes"] == count * width * 4
+        and type(ink) is int
+        and 0 <= ink <= count * width
+        and type(changed) is int
+        and 0 <= changed <= count * width
+        and 0 <= handoff["max_channel_delta"] <= 255
+        and (handoff["max_channel_delta"] != 0) == (changed != 0) == (handoff["bounds"] is not None)
+        and attribution["old_generation"] == prior_frame["source_generation"]
+        and attribution["new_generation"] == publication["source_generation"]
+        and attribution["old_frame_id"] == prior_frame["frame_id"]
+        and attribution["new_frame_id"] == publication["frame_id"]
+        and all(type(x) is int and x >= 0 for x in (equal, unequal))
+        and equal + unequal == compared
+        and changed <= unequal
+        and attribution["unexplained_channels"] == 0
+        and handoff["visible_handoff"]
+        == ("verified_source_neighbors" if ink else "no_unoccluded_visible_ink"),
+        f"{current['name']}: same-pose difference is missing its source-neighbor attribution",
+    )
+    if previous["ink_policy"]["canonical_exception"]:
+        # No disjoint full rows in the tall-accent recovery fixture. The separately
+        # bound stock/recovery witness checks its isolated visible pixels.
+        require(
+            current["name"] == "recover-start"
+            and count == ink == 0
+            and attribution["source"] is None,
+            "unexplained or nonempty canonical-exception recovery ROI",
+        )
+    else:
+        quality.structural(attribution["source"], nonempty=True)
+    return ink > 0
+
+
+def same_pose(actual, expected):
+    # Interpolation clocks can round to ns; the canonical target itself is exactly zero.
+    return (
+        actual == 0 if expected == 0 else math.isclose(actual, expected, abs_tol=1e-5, rel_tol=1e-8)
+    )
+
+
+def source_oracle(report, mark, event, expected):
+    proof = event["source_oracle"]
+    size = math.prod(report["geometry"]["viewport"]) * 4
+    if mark["ink_policy"]["canonical_exception"]:
+        size = 0  # Direct canonical rendering is checked by matched rests and the independent stock witness.
+    elif report["case"] == "divider":
+        x0, y0, x1, y1 = mark["validation"]["fixed_divider_bbox"]
+        size -= (x1 - x0) * (y1 - y0) * 4
+    require(
+        proof["source_generation"] == event["source_generation"]
+        and proof["frame_id"] == event["frame_id"]
+        and proof["output_index"] == event["output_index"]
+        and ns(proof["pose_sample_ms"]) == ns(event["pose_sample_ms"])
+        and same_pose(proof["expected_shift_px"], expected)
+        and proof["compared_bytes"] == size
+        and proof["unexplained_channels"] == 0,
+        f"{mark['name']}: source/output pixel comparison is missing, stale or used the wrong independent pose",
+    )
+
+
+def motion_clock(report, marks, publications, *, verify_pixels=False):
+    """Check submitted pixel poses against prior successful fronts and the original clock."""
+    active = None
+    distance = prior_shift = 0.0
+    previous = {}
+    old_mark = prior_frame = None
+    visible_handoffs = 0
+    starts = {
+        m["published_generation"]: m
+        for m, s in zip(marks, report["input_steps"], strict=True)
+        if s["input"] is not None
     }
-    for start_name, rest_name in intervals[report["case"]]:
-        start, rest_mark = marks[start_name], marks[rest_name]
-        origin, _, gen = anchors[start_name]
-        deadline = origin + ns(report["duration_ms"])
-        require(
-            ns(start["phase_origin_ms"]) == origin
-            and ns(pubs[gen]["phase_origin_ms"]) == origin
-            and rest_mark["anchor_generation"] == gen
-            and ns(rest_mark["due_ms"]) >= deadline
-            and rest_mark["phase_origin_ms"] is None
-            and rest_mark["next_due_ms"] is None
-            and rest_mark["shift_px"] == 0,
-            f"{rest_name}: not at rest on the publication-relative clock",
-        )
-        last_gen = rest_mark["published_generation"]
-        for m in marks.values():
-            if gen <= m["published_generation"] <= last_gen and m["phase_origin_ms"] is not None:
+    duration = ns(report["duration_ms"])
+    for e in publications:
+        shift = e["sampled_shift_px"]
+        terminal = e["terminal_deadline_ms"]
+        sample = ns(e["pose_sample_ms"])
+        origin = e["phase_origin_ms"]
+        origin = None if origin is None else ns(origin)
+        delta = 0
+        cut = False
+        if e["event_kind"] == "publication":
+            mark = starts[e["source_generation"]]
+            ids = [s["id"] for s in mark["slots"]]
+            blocks = mark["layout"]["blocks"]
+            require([b["id"] for b in blocks] == ids, "submitted source layout lost a visible turn")
+            positions = {
+                b["id"]: math.floor(0.5 + b["logical_top"] * report["geometry"]["raster_scale"])
+                for b in blocks
+            }
+            survivor = next((k for k in positions if k in previous), None)
+            for i, slot in enumerate(mark["slots"]):
+                rank = i if len(ids) == 2 else (1 if slot["peer"] else 0.5)
+                canonical = report["geometry"]["top_px"] + rank * report["geometry"]["pitch_px"]
                 require(
-                    ns(m["phase_origin_ms"]) == origin and m["next_due_ms"] is not None,
-                    f"{rest_name}: observed motion restarted or lost its timer",
+                    abs(positions[slot["id"]] - canonical) <= 0.5,
+                    "source slot is not at its canonical placement",
                 )
-        terminal = None
-        for index, e in enumerate(trace):
-            event_gen = e.get("publication_succeeded", e.get("published_generation"))
-            if event_gen is None or not gen <= event_gen <= last_gen:
-                continue
-            sample = ns(e["ms"])
-            phase_end = e.get("terminal_deadline_ms")
-            if sample < deadline:
+            policy = mark["ink_policy"]
+            require(
+                policy["canonical_exception"] is (policy["required_rows"] > policy["capacity_rows"])
+                and (not policy["canonical_exception"] or report["case"] == "ink-exception"),
+                "canonical cut without measured overflow",
+            )
+            cut = (
+                survivor is None
+                or mark["ink_policy"]["canonical_exception"]
+                or report["variant"] == "off"
+            )
+            if not cut:
+                delta = previous[survivor] - positions[survivor]
+                if verify_pixels and delta:
+                    visible_handoffs += handoff_evidence(
+                        report,
+                        old_mark,
+                        mark,
+                        prior_frame,
+                        e,
+                        survivor,
+                        previous[survivor],
+                        positions[survivor],
+                    )
+            old_mark = mark
+            previous = positions
+        if cut:
+            expected = 0
+            active = None
+        elif delta:
+            # A new arrangement starts from actual pixels, not an unsubmitted projected pose.
+            expected = distance = prior_shift + delta
+            active = ns(e["ms"]) if distance else None
+        elif active is not None:
+            elapsed = sample - active
+            require(elapsed >= 0, "sample predates original publication")
+            expected = distance * remaining(elapsed / duration)
+            if elapsed >= duration:
                 require(
-                    phase_end is None
-                    and (e["event_kind"] != "publication" or ns(e["phase_origin_ms"]) == origin),
-                    f"{rest_name}: motion restarted or terminated early",
+                    terminal is not None and ns(terminal) == active + duration and shift == 0,
+                    "terminal texture not delivered on the original publication deadline",
                 )
+                active = None
             else:
-                if terminal is not None and e["event_kind"] == "publication":
-                    require(
-                        e["phase_origin_ms"] is None
-                        and phase_end is None
-                        and e["phase_shift"] == 0,
-                        f"{rest_name}: semantic update restarted completed motion",
-                    )
-                    continue
-                require(
-                    terminal is None
-                    and phase_end is not None
-                    and ns(phase_end) == deadline
-                    and e["phase_shift"] == 0,
-                    f"{rest_name}: first serviced sample did not settle on original deadline",
-                )
-                if e["event_kind"] == "settled_without_bounds" or (
-                    e["event_kind"] == "publication" and not e["bounds_requested"]
-                ):
-                    # A previous successful request may already be at the final row. The
-                    # timer must still retire, but there must not be a fictitious API call.
-                    prior = next(
-                        (
-                            trace[i]
-                            for i in range(index - 1, -1, -1)
-                            if trace[i].get("requested_at_ms") is not None
-                        ),
-                        None,
-                    )
-                    require(
-                        e["requested_at_ms"] is None
-                        and prior is not None
-                        and prior["requested_row"] == e["requested_row"]
-                        and ns(prior["requested_at_ms"]) <= sample,
-                        f"{rest_name}: no successful prior request at the coalesced terminal row",
-                    )
-                    terminal = sample
-                else:
-                    terminal = ns(e["requested_at_ms"])
-                    require(sample <= terminal, f"{rest_name}: invalid terminal request order")
+                require(terminal is None, "premature terminal publication")
+        else:
+            expected = 0
         require(
-            terminal is not None and terminal <= ns(rest_mark["ms"]),
-            f"{rest_name}: observed rest before its terminal request returned",
+            origin == active and same_pose(shift, expected),
+            "submitted pixels restarted, snapped, or used a stale pose instead of the sampled curve",
         )
+        if verify_pixels:
+            source_oracle(report, old_mark, e, expected)
+        prior_shift = shift
+        prior_frame = e
+    require(active is None, "motion still active after the final submission")
+    if verify_pixels and report["variant"] == "scroll" and report["case"] != "static":
+        require(visible_handoffs > 0, "no eligible handoff compared actual visible survivor ink")
 
 
-def revision(by_name, trace, duration, offline):
+def revision(by_name, *, compare_moving_samples):
     start, mid, update, settled = (by_name[n] for n in ("half-up", "mid-scroll", "updated", "rest"))
     before, after = mid["slots"], update["slots"]
     require(
@@ -232,153 +516,21 @@ def revision(by_name, trace, duration, offline):
     )
     for m in (mid, update, settled, by_name["idle"]):
         rendered_text(m, before if m is mid else after)
-    if offline:
+    if compare_moving_samples:
         require(
-            start["shift_px"] > mid["shift_px"] > update["shift_px"] > 0
+            start["published_shift_px"]
+            > mid["published_shift_px"]
+            > update["published_shift_px"]
+            > 0
             and start["phase_origin_ms"] == mid["phase_origin_ms"] == update["phase_origin_ms"]
-            and math.isclose(settled["ms"], start["phase_origin_ms"] + duration)
-            and settled["shift_px"] == 0
-            and settled["phase_origin_ms"] is None,
+            and settled["phase_origin_ms"] is None
+            and settled["published_shift_px"] == 0,
             "revision restarted, snapped or missed its original motion deadline",
         )
-        i = next(
-            i
-            for i, e in enumerate(trace)
-            if e.get("prepared_generation") == update["published_generation"]
-        )
-        prev, prep, pub = trace[i - 1 : i + 2]
-        require(
-            prev.get("published_generation") == mid["published_generation"]
-            and prev["phase_shift"] == prep["phase_shift"] == update["shift_px"]
-            and prev["requested_row"] == prep["prior_requested_row"]
-            and math.isclose(prev["requested_row"], pub["requested_row"], abs_tol=1e-6)
-            and pub["publication_succeeded"] == update["published_generation"],
-            "revision did not publish at the preceding requested pose",
-        )
-
-
-def divider(by_name, trace, geometry, offline):
-    period, height = geometry["period_rows"], geometry["viewport"][1]
-    require(0 < height < period < geometry["submitted_texture"][1], "invalid circular strip period")
     require(
-        by_name["push"]["shift_px"] > by_name["mid-push"]["shift_px"] > 0
-        and by_name["rest"]["shift_px"] == 0,
-        "fixed divider not exercised during text motion",
+        settled["published_generation"] == update["published_generation"],
+        "rest reached using a different semantic generation than the revised caption",
     )
-    bbox = None
-    for m in by_name.values():
-        require(len(m["slots"]) == 2, "divider fixture lost a paired caption")
-        if offline:
-            box = m["validation"]["fixed_divider_bbox"]
-            x0, y0, x1, y1 = box
-            require(
-                0 <= x0 < x1 <= geometry["viewport"][0]
-                and x1 - x0 >= 980
-                and 0 <= y0 < y1 <= height
-                and y1 - y0 <= 12
-                and abs(y0 - height / 2) <= 10
-                and (bbox is None or box == bbox),
-                "fixed divider missing or moved relative to viewport",
-            )
-            bbox = box
-    for direction, name in (("increasing", "seam-forward"), ("decreasing", "seam-reverse")):
-        m = by_name[name]
-        gen = m["published_generation"]
-        slot = 0 if direction == "increasing" else 1
-        require(m["slots"][slot]["id"] == "D:1", "seam fixture did not retain intended survivor")
-        for prev, e in zip(trace, trace[1:]):
-            if e["event_kind"] != "seam_wrap" or e.get("published_generation") != gen:
-                continue
-            before, after = e["before_row"], e["requested_row"]
-            advance = (before - after) if direction == "increasing" else (after - before)
-            before_shift, shift = e["before_shift_px"], e["phase_shift"]
-            # With ink in view (no empty-viewport alias), phase change equals modular travel.
-            travel = (
-                (after - before + period)
-                if direction == "increasing"
-                else (after - before - period)
-            )
-            require(
-                prev.get("published_generation", prev.get("publication_succeeded")) == gen
-                and prev["requested_row"] == before
-                and prev.get("phase_shift", m["shift_px"]) == before_shift
-                and e["period_rows"] == period
-                and 0 <= min(before, after) <= max(before, after) < period
-                and advance > period / 2
-                and e["direction"] == direction
-                and e["survivor_id"] == "D:1"
-                and 0 <= e["survivor_anchor_px"] < height
-                and math.isclose(travel, before_shift - shift, abs_tol=1e-6)
-                and e["ms"] >= prev["ms"]
-                and (not offline or min(e["before_survivor_ink"], e["after_survivor_ink"]) > 0),
-                f"{name}: not a visible survivor crossing the actual circular seam",
-            )
-            break
-        else:
-            raise ValueError(f"{name}: missing actual {direction} bounds wrap")
-    return bbox
-
-
-def old_alignment(report, mark):
-    trace = report["publication_trace"]
-    gen = mark["published_generation"]
-    index = next(i for i, e in enumerate(trace) if e.get("publication_succeeded") == gen)
-    prep, pub = trace[index - 1 : index + 1]
-    cut = pub["old_crop_alignment"]
-    before, after, delta = (cut[k] for k in ("before_row", "aligned_row", "delta_rows"))
-    period = report["geometry"]["period_rows"]
-    require(
-        period > 0
-        and 0 <= min(before, after) <= max(before, after) < period
-        and prep["prepared_generation"] == gen
-        and prep["prior_requested_row"] == before
-        and trace[index - 2]["requested_row"] == before
-        and trace[index - 2].get("published_generation") is not None
-        and pub["ms"] >= prep["ms"]
-        and pub["bounds_requested"] is True
-        and pub["requested_row"] == after
-        and after == round(after)
-        and 0 < abs(delta) <= 0.5 + 1e-8
-        and math.isclose(math.remainder(after - before, period), delta, abs_tol=1e-8)
-        and cut == mark["survivor"]["old_crop_alignment"],
-        "exceptional publication did not align the old crop to its nearest logical row",
-    )
-    if report["mode"] == "offline":
-        require(
-            cut["before_png"] == f"alignment-{gen}-before.png"
-            and cut["aligned_png"] == f"alignment-{gen}-nearest.png"
-            and 0 < cut["changed_pixels"] <= math.prod(report["geometry"]["viewport"]),
-            "missing changed old-crop alignment captures",
-        )
-    return cut
-
-
-def alignment_pixels(directory, cut, view, codec):
-    """Count pixels which differ in any RGBA channel; do not expect the old frames to match."""
-    image, chops = codec
-    with (
-        image.open(directory / cut["before_png"], formats=["PNG"]) as before,
-        image.open(directory / cut["aligned_png"], formats=["PNG"]) as aligned,
-    ):
-        require(
-            all(i.mode == "RGBA" and list(i.size) == view for i in (before, aligned)),
-            "invalid old-crop alignment view",
-        )
-        with chops.difference(before, aligned) as diff:
-            r, g, b, a = diff.split()
-            with (
-                r,
-                g,
-                b,
-                a,
-                chops.lighter(r, g) as rg,
-                chops.lighter(b, a) as ba,
-                chops.lighter(rg, ba) as mask,
-            ):
-                require(
-                    math.prod(view) - mask.histogram()[0] == cut["changed_pixels"],
-                    "decoded changed pixel count differs from the old-crop alignment report",
-                )
 
 
 def ink_exception(report, by_name):
@@ -408,8 +560,7 @@ def ink_exception(report, by_name):
             and type(capacity) is int
             and min(required, capacity) > 0
             and (required > capacity) == oversized
-            and policy["canonical_exception"] is oversized
-            and policy["direct_turns"] == int(oversized),
+            and policy["canonical_exception"] is oversized,
             f"{name}: measured ink does not account for this case's single oversized turn",
         )
         rendered_text(mark, mark["slots"])
@@ -424,8 +575,12 @@ def ink_exception(report, by_name):
         "exceptional text or fitting survivor identity was dropped or replaced",
     )
     require(
-        all(m["phase_origin_ms"] is None and m["shift_px"] == 0 for m in (exception, held, idle))
-        and exception["counts"]["bounds_requests"] == held["counts"]["bounds_requests"],
+        all(
+            m["phase_origin_ms"] is None and m["published_shift_px"] == 0
+            for m in (exception, held, idle)
+        )
+        and exception["output_index"] == held["output_index"]
+        and exception["published_pose_sample_ms"] == held["published_pose_sample_ms"],
         "exceptional scene did not immediately hold canonical placement",
     )
     if report["variant"] == "off":
@@ -436,46 +591,38 @@ def ink_exception(report, by_name):
     else:
         pitch = report["geometry"]["pitch_px"]
         require(
-            moving["shift_px"] > 0 and start["shift_px"] == -pitch,
+            moving["published_shift_px"] > 0 and start["published_shift_px"] == -pitch,
             "eligible fitting input did not immediately start normal signed motion",
         )
         if report["mode"] == "offline":
-            survivor = start["survivor"]
-            width, height = report["geometry"]["viewport"]
-            size = survivor["compared_bytes"]
             require(
-                exception["survivor"]["canonical_cut"] is True
-                and survivor["id"] == current[0]["id"]
-                and 0 < survivor["ink"] * 4 <= size <= width * height * 4
-                and size % (width * 4) == 0
-                and math.isfinite(survivor["same_pose_rows"]),
-                "recovery did not compare the visible fitting survivor from the canonical cut",
-            )
-            ticks = [
-                e
-                for e in report["publication_trace"]
-                if e.get("published_generation") == moving["published_generation"]
-                and e["ms"] <= exception["ms"]
-            ]
-            require(
-                ticks and 0 < ticks[-1]["phase_shift"] < pitch,
-                "exception was not entered from an in-flight arrangement",
-            )
-            require(
-                -pitch < mid["shift_px"] < 0
+                any(
+                    e["event_kind"] == "pose_publication"
+                    and e["source_generation"] == moving["published_generation"]
+                    and 0 < e["sampled_shift_px"] < pitch
+                    for e in report["publication_trace"]
+                )
+                and -pitch < mid["published_shift_px"] < 0
                 and start["phase_origin_ms"] == mid["phase_origin_ms"]
-                and math.isclose(settled["ms"], start["phase_origin_ms"] + report["duration_ms"])
                 and settled["phase_origin_ms"] is None
-                and settled["shift_px"] == 0,
-                "first fitting recovery did not progress and settle at its original 220 ms deadline",
+                and settled["published_shift_px"] == 0,
+                "exception was not entered in flight or first fitting input failed to resume normal motion",
             )
-        return old_alignment(report, exception)
 
 
 def inspect(report, directory, *, codec=None, previous=None):
     """Decode only during rehearsal. Live admission revalidates producer rows and bound PNGs."""
     case = report["case"]
-    if case not in ("revision", "divider", "ink-exception"):
+    if case not in (
+        "static",
+        "placement",
+        "reuse",
+        "revision",
+        "interrupt",
+        "divider",
+        "large",
+        "ink-exception",
+    ):
         return None
     offline = report["mode"] == "offline"
     try:
@@ -488,61 +635,128 @@ def inspect(report, directory, *, codec=None, previous=None):
             "missing or duplicate landmarks",
         )
         by_name = dict(zip(names, marks, strict=True))
-        cut = None
+        cue = report["cue"]
+        require(
+            cue["case_label"] == case
+            and cue["variant_label"].split()[0].lower() == report["variant"]
+            and any(
+                b["primary_lines"] == [case] and b["secondary_line"] == cue["variant_label"]
+                for b in cue["layout"]["blocks"]
+            ),
+            "case and variant did not appear in the prepared in-headset title",
+        )
         require(
             report["cleanup_error"] is None and report["error"] is None,
             "native cleanup or case error",
         )
-        work(report, marks)
-        geometry = report["geometry"]
-        trace = report["publication_trace"]
-        if not offline and report["variant"] == "scroll":
-            live_clock(report, by_name)
-        box = None
+        publications, fronts = successful_fronts(report, marks)
+        motion_clock(report, marks, publications, verify_pixels=offline)
+        publication_clock(report, by_name, publications)
         if case == "revision":
-            revision(by_name, trace, report["duration_ms"], offline)
-        elif case == "divider":
-            box = divider(by_name, trace, geometry, offline)
-        else:
-            cut = ink_exception(report, by_name)
+            revision(by_name, compare_moving_samples=offline and report["variant"] == "scroll")
+        if case == "ink-exception":
+            ink_exception(report, by_name)
+        if case == "divider" and report["variant"] == "scroll":
+            for name, sign in (("forward", 1), ("reverse", -1)):
+                gen = by_name[name]["published_generation"]
+                require(
+                    len(by_name[name]["slots"]) == 2
+                    and any(
+                        e["event_kind"] == "pose_publication"
+                        and e["source_generation"] == gen
+                        and sign * e["sampled_shift_px"] > 0
+                        and not float(e["sampled_shift_px"]).is_integer()
+                        for e in publications
+                    ),
+                    f"{name}: no signed fractional movement through the fixed rule",
+                )
+        if case == "interrupt":
+            replace = by_name["coalesced-replacement"]
+            require(
+                not (
+                    {s["id"] for s in by_name["re-entry"]["slots"]}
+                    & {s["id"] for s in replace["slots"]}
+                )
+                and replace["phase_origin_ms"] is None
+                and replace["published_shift_px"] == 0
+                and fronts["coalesced-replacement"]["event_kind"] == "publication"
+                and not by_name["clear"]["slots"]
+                and not by_name["clear-idle"]["slots"]
+                and by_name["fresh"]["slots"],
+                "ordinary all-new replacement or clearing did not immediately publish the latest scene",
+            )
         if not offline:
             return None
-        view = geometry["viewport"]
+        view = report["geometry"]["viewport"]
+        fixed = None
         captures = {}
         for m in marks:
             name = m["name"] + ".png"
             v = m["validation"]
             require(
+                v["source_oracle"] == fronts[m["name"]]["source_oracle"],
+                f"{name}: viewport readback not bound to the successful frame's pixel comparison",
+            )
+            canonical = (
+                v["source_oracle"]["expected_shift_px"] == 0
+                and case != "divider"
+                and not m["ink_policy"]["canonical_exception"]
+            )
+            require(
+                v["canonical_compared_bytes"] == (math.prod(view) * 4 if canonical else None),
+                f"{name}: missing or invalid independent canonical source/output comparison",
+            )
+            require(
                 v["png"] == name
-                and v["exact_crop_bytes"] == math.prod(view) * 4
-                and v["visible_ink"] > 0,
-                f"{name}: missing visible full viewport",
+                and v["output_bytes"] == math.prod(view) * 4
+                and type(v["visible_ink"]) is int
+                and (
+                    v["visible_ink"] == 0
+                    if not m["slots"]
+                    or (
+                        case == "interrupt"
+                        and report["variant"] == "scroll"
+                        and m["name"] == "empty-viewport"
+                    )
+                    else v["visible_ink"]
+                    >= (0 if case == "interrupt" and m["name"] == "next-fast" else 1)
+                ),
+                f"{name}: missing or incorrect full submitted viewport readback",
             )
             captures[name] = rest.png_digest(directory / name)
+            if case == "divider":
+                box = v["fixed_divider_bbox"]
+                core = v["divider_core"]
+                x0, y0, x1, y1 = box
+                a, b, c, d = core["rect"]
+                require(
+                    0 <= x0 <= a < c <= x1 <= view[0]
+                    and 0 <= y0 <= b < d <= y1 <= view[1]
+                    and x1 - x0 >= 980
+                    and y1 - y0 <= 12
+                    and abs(y0 - view[1] / 2) <= 10
+                    and core["rgba"] == [230, 230, 230, 255]
+                    and (fixed is None or fixed == (box, core)),
+                    "fixed divider position, extent or color changed",
+                )
+                fixed = box, core
             if codec is not None:
                 with codec[0].open(directory / name, formats=["PNG"]) as image:
                     require(
                         list(image.size) == view and image.mode == "RGBA", "invalid case viewport"
                     )
+                    if fixed:
+                        with image.crop(tuple(fixed[1]["rect"])) as pixels:
+                            expected = tuple((v, v) for v in fixed[1]["rgba"])
+                            require(
+                                pixels.getextrema() == expected,
+                                f"{name}: the divider is absent from the actual submitted viewport",
+                            )
                     with image.getchannel("A") as alpha:
                         require(
                             sum(alpha.histogram()[1:]) == v["visible_ink"],
-                            f"{name}: crop ink differs",
+                            f"{name}: submitted frame ink differs",
                         )
-        if cut is not None:
-            for name in (cut["before_png"], cut["aligned_png"]):
-                captures[name] = rest.png_digest(directory / name)
-            if codec is not None:
-                alignment_pixels(directory, cut, view, codec)
-        if box is not None:
-            name = "fixed-divider.png"
-            captures[name] = rest.png_digest(directory / name)
-            if codec is not None:
-                with codec[0].open(directory / name, formats=["PNG"]) as fixed:
-                    require(
-                        list(fixed.size) == view and fixed.getbbox() == tuple(box),
-                        "fixed divider capture disagrees with reported position",
-                    )
         if codec is None:
             require(captures == previous, "prepared case captures changed or were not verified")
         return captures

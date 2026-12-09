@@ -1,640 +1,826 @@
+"""Synthetic clocks and small RGBA surfaces. These are validator tests, not GPU/headset results."""
+
 import json
 from copy import deepcopy
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
+from scripts import vr_caption_case_evidence as evidence
 from scripts import vr_caption_trial as trial
 
 
-@pytest.fixture
-def case_artifact(tmp_path):
-    """A small producer crop and actual on-disk event/report bundle at the admission boundary."""
+def turn(key, main=None, secondary=""):
+    return dict(id=key, peer=False, main=main or key, secondary=secondary)
 
-    def build(case, variant="scroll"):
-        scroll = variant == "scroll"
-        attempt = {
-            "number": 1,
-            "attempt": 1,
-            "case": case,
-            "variant": variant,
-            "status": "completed",
-            "wearer": trial.UNOBSERVED,
-            "process_reaped": True,
-            "native_cleanup_confirmed": True,
-            "exit_code": 0,
-        }
-        identity = {"case": case, "variant": variant, "mode": "offline"}
-        terminal = {"status": "passed", "cleanup_complete": True, "physical_observed": False}
-        run = trial.attempt_dir(tmp_path, attempt)
-        path = run / "native"
-        path.mkdir(parents=True)
-        d = {"id": "D:1", "main": "arrival", "secondary": ""}
-        b = {"id": "B:1", "main": "first", "secondary": ""}
-        c = {"id": "C:1", "main": "second", "secondary": ""}
-        if case == "revision":
-            specs = [
-                ("half-up", 0, [b, c], 10, 0),
-                ("mid-scroll", 60, None, 6, 4),
-                ("updated", 90, [dict(b, secondary="fill"), dict(c, main="revised")], 4, 6),
-                ("rest", 220, None, 0, 10),
-                ("idle", 600, None, 0, 10),
-            ]
-        elif case == "ink-exception":
-            specs = [
-                ("pair", 0, [d, b], 0, 0),
-                ("moving", 500, [b, c], 20, 0),
-                ("exception", 600, [b, dict(c, main="A" + "\u0301" * 128)], 0, 0),
-                ("exception-hold", 1000, None, 0, 0),
-                ("recover-start", 1300, [d, b], -20, 0),
-                ("recover-mid", 1410, None, -3, 63),
-                ("recover-rest", 1520, None, 0, 60),
-                ("idle", 2000, None, 0, 60),
-            ]
-        else:
-            specs = [
-                ("pair", 0, [b, c], 0, 0),
-                ("push", 400, [c, d], 20, 0),
-                ("mid-push", 480, None, 5, 15),
-                ("rest", 620, None, 0, 20),
-                ("seam-forward", 900, [d, b], 20, 160),
-                ("forward-rest", 1120, None, 0, 16),
-                ("seam-reverse", 1300, [b, d], -20, 16),
-                ("reverse-rest", 1520, None, 0, 160),
-                ("idle", 2400, None, 0, 160),
-            ]
-        box = [1000, 39, 2072, 42]
-        if case == "divider":
-            with Image.new("RGBA", (3072, 80)) as fixed:
-                fixed.paste((80, 90, 100, 255), tuple(box))
-                fixed.save(path / "fixed-divider.png")
-        steps, marks, trace = [], [], []
-        n = bounds = 0
-        for name, ms, update, shift, row in specs:
-            if not scroll:
-                shift = row = 0
-            if scroll and name in ("updated", "exception"):
-                trace.append(
-                    dict(
-                        event_kind="bounds_tick",
-                        published_generation=n,
-                        requested_row=163.75 if name == "exception" else row,
-                        phase_shift=5 if name == "exception" else shift,
-                        ms=ms - 2,
-                    )
+
+A, B, C, D = map(turn, "ABCD")
+ACCENT = turn("C", "A" + "\u0301" * 128)
+
+
+def structural_sample():
+    return dict(
+        compared_bytes=3072 * 3 * 4,
+        ink=18,
+        changed_pixels=0,
+        max_channel_delta=0,
+        lost_nonzero=0,
+        gained_nonzero=0,
+        lost_opaque=0,
+        gained_opaque=0,
+        flat_channel_changes=0,
+        unmatched_components=0,
+        displaced_components=0,
+    )
+
+
+def cubic(t):
+    # Parameterized reference points, independent of the validator's inverse-time solver.
+    s = 1 - t
+    x = 3 * s * s * t * 0.215 + 3 * s * t * t * 0.355 + t**3
+    y = 3 * s * s * t * 0.61 + 3 * s * t * t + t**3
+    return 220 * x, 1 - y
+
+
+class Receipt:
+    def __init__(self, path, case, *, live=False, latency=0, off=False):
+        self.path = path
+        self.path.mkdir(exist_ok=True)
+        self.case, self.live, self.latency = case, live, latency
+        self.gen = self.draws = self.sem = self.poses = 0
+        self.index = 1
+        self.front = self.anchor = None
+        self.anchors, self.slots = {}, []
+        self.trace, self.steps, self.marks = [], [], []
+        self.variant = "off" if off else "scroll"
+        self.report = dict(
+            case=case,
+            variant=self.variant,
+            mode="live" if live else "offline",
+            **trial.MOTION,
+            status="passed",
+            cleanup_complete=True,
+            physical_observed=False,
+            cleanup_error=None,
+            error=None,
+            geometry=dict(
+                viewport=[3072, 64],
+                submitted_texture=[3072, 64],
+                full_uv=[0, 0, 1, 1],
+                pitch_px=20,
+                top_px=10,
+                raster_scale=1,
+            ),
+            publication_trace=self.trace,
+            input_steps=self.steps,
+            milestones=self.marks,
+            cue=dict(
+                case_label=case,
+                variant_label=self.variant.upper(),
+                layout={
+                    "blocks": [dict(primary_lines=[case], secondary_line=self.variant.upper())]
+                },
+            ),
+        )
+
+    def mark(
+        self,
+        name,
+        at,
+        *,
+        slots=None,
+        shift=None,
+        start=False,
+        terminal=False,
+        anchor=None,
+        delay=None,
+        extra_ms=0,
+    ):
+        anchor = anchor or self.anchor
+        origin, nominal, anchor_gen = self.anchors.get(anchor, (0, 0, 0))
+        due = origin + at - nominal
+        semantic = slots is not None
+        old_front = self.front
+        if semantic:
+            self.slots = slots = deepcopy(slots)
+            self.sem += 1
+            self.gen += 1
+            self.trace.append(
+                dict(
+                    event_kind="semantic_prepare",
+                    prepared_generation=self.gen,
+                    prior_frame_id=self.front["frame_id"] if self.front else None,
+                    ms=due,
                 )
-                bounds += 1
-            if update:
-                n += 1
-                prior = trace[-1]["requested_row"] if trace else 0
-                request = scroll and (n == 1 or row != prior)
-                bounds += request
-                slots = update
-                trace.extend(
+            )
+        self.steps.append(dict(name=name, ms=at, after_publication=anchor, input=slots))
+        if shift is not None:
+            sample = due + extra_ms
+            old_origin = self.front["phase_origin_ms"] if self.front else None
+            self.index ^= 1
+
+            def compose(sample, shift, wait):
+                self.draws += 1
+                ident = dict(
+                    frame_id=self.draws,
+                    source_generation=self.gen,
+                    output_index=self.index,
+                    pose_sample_ms=sample,
+                    sampled_shift_px=shift,
+                )
+                self.trace.extend(
                     [
-                        dict(
-                            event_kind="preparation",
-                            prepared_generation=n,
-                            prior_requested_row=prior,
-                            requested_row=row,
-                            phase_shift=shift,
-                            ms=ms,
-                        ),
-                        dict(
-                            event_kind="publication",
-                            publication_succeeded=n,
-                            initial_bounds=scroll and n == 1,
-                            bounds_requested=request,
-                            requested_row=row,
-                            ms=ms,
-                        ),
+                        dict(event_kind="composition", ms=sample, **ident),
+                        dict(event_kind="ready", ms=sample + wait, **ident),
                     ]
                 )
-            elif scroll and name not in ("exception-hold", "idle"):
-                bounds += 1
-                trace.append(
-                    dict(
-                        event_kind="bounds_tick",
-                        published_generation=n,
-                        requested_row=row,
-                        phase_shift=shift,
-                        ms=ms,
-                    )
+                return ident
+
+            frame = compose(sample, shift, delay or 0)
+            if delay is not None:
+                self.trace.append(
+                    dict(event_kind="discarded_overdue", ms=sample + delay, frame_id=self.draws)
                 )
-            steps.append(dict(name=name, input=update, ms=ms))
-            with Image.new("RGBA", (3072, 80)) as crop:
-                crop.putpixel((16, 25 + shift), (70, 40, 255, 200))
-                crop.save(path / (name + ".png"))
-            marks.append(
-                {
-                    "name": name,
-                    "ms": ms,
-                    "shift_px": shift,
-                    "phase_origin_ms": 0 if shift else None,
-                    "counts": {
-                        "semantic_renders": n,
-                        "readiness_checks": n,
-                        "controlled_publications": n,
-                        "openvr_submits": 0,
-                        "openvr_bounds_calls": 0,
-                        "bounds_requests": bounds,
-                        "readbacks": len(marks) + 1,
-                    },
-                    "published_generation": n,
-                    "slots": slots,
-                    "layout": {
-                        "blocks": [
-                            dict(
-                                id=s["id"],
-                                primary_lines=[s["main"]],
-                                secondary_line=s["secondary"] or None,
-                            )
-                            for s in slots
-                        ]
-                    },
-                    "validation": {
-                        "exact_crop_bytes": 3072 * 80 * 4,
-                        "visible_ink": 1,
-                        "png": name + ".png",
-                        "fixed_divider_bbox": box if case == "divider" else None,
-                    },
-                }
+                sample += delay
+                shift, terminal = 0, True
+                frame = compose(sample, shift, 0)
+            published = sample + self.latency
+            self.front = dict(
+                **frame,
+                event_kind="publication" if semantic else "pose_publication",
+                publication_succeeded=self.gen,
+                input_ms=due,
+                ms=published,
+                phase_shift=shift,
+                phase_origin_ms=published if start else old_origin if shift else None,
+                terminal_deadline_ms=old_origin + 220 if terminal else None,
             )
-            if case == "ink-exception":
-                oversized = name in ("exception", "exception-hold")
-                marks[-1]["ink_policy"] = {
-                    "required_rows": 95 if oversized else 55,
-                    "capacity_rows": 80,
-                    "canonical_exception": oversized,
-                    "direct_turns": int(oversized),
-                }
-                if name == "exception":
-                    marks[-1]["survivor"] = {"canonical_cut": True}
-                    if scroll:
-                        cut = {
-                            "before_row": prior,
-                            "aligned_row": row,
-                            "delta_rows": 0.25,
-                            "before_png": f"alignment-{n}-before.png",
-                            "aligned_png": f"alignment-{n}-nearest.png",
-                            "changed_pixels": 1,
-                        }
-                        with Image.new("RGBA", (3072, 80)) as old:
-                            old.putpixel((18, 29), (134, 2, 209, 255))
-                            old.save(path / cut["before_png"])
-                            old.putpixel((18, 29), (135, 2, 209, 255))
-                            old.save(path / cut["aligned_png"])
-                        trace[-1]["old_crop_alignment"] = marks[-1]["survivor"][
-                            "old_crop_alignment"
-                        ] = cut
-                if name == "recover-start" and scroll:
-                    marks[-1]["survivor"] = {
-                        "id": b["id"],
-                        "compared_bytes": 3072 * 4,
-                        "ink": 1,
-                        "same_pose_rows": 5,
-                    }
-                if shift:
-                    marks[-1]["phase_origin_ms"] = 1300 if name.startswith("recover-") else 500
-            if name in ("seam-forward", "seam-reverse"):
-                forward = name == "seam-forward"
-                trace.append(
-                    dict(
-                        event_kind="seam_wrap",
-                        published_generation=n,
-                        requested_row=2 if forward else 162,
-                        before_row=row,
-                        period_rows=164,
-                        before_shift_px=shift,
-                        phase_shift=14 if forward else -2,
-                        ms=ms + 20,
-                        direction="increasing" if forward else "decreasing",
-                        survivor_id="D:1",
-                        survivor_anchor_px=10 if forward else 30,
-                        before_survivor_ink=1,
-                        after_survivor_ink=1,
-                    )
+            if not self.live:
+                bytes_compared = 3072 * 64 * 4
+                if name in ("exception", "exception-hold"):
+                    bytes_compared = 0
+                elif self.case == "divider":
+                    bytes_compared -= 1200 * 3 * 4
+                self.front["source_oracle"] = dict(
+                    frame_id=self.draws,
+                    source_generation=self.gen,
+                    output_index=self.index,
+                    pose_sample_ms=sample,
+                    expected_shift_px=shift,
+                    compared_bytes=bytes_compared,
+                    unexplained_channels=0,
                 )
-                bounds += 1
-        report = {
-            **identity,
-            **trial.MOTION,
-            **terminal,
-            "error": None,
-            "cleanup_error": None,
-            "geometry": {
-                "period_rows": 164,
-                "pitch_px": 20,
-                "viewport": [3072, 80],
-                "submitted_texture": [3072, 244 if scroll else 80],
-            },
-            "input_steps": steps,
-            "milestones": marks,
-            "counters": deepcopy(marks[-1]["counts"]),
-            "publication_trace": trace,
-        }
-        with (run / "events.jsonl").open("w", encoding="utf-8") as stream:
-            for event in (
-                {"event": "case_started"},
-                {"event": "milestone", "name": "cue_complete"},
-                {"event": "case_complete", **terminal},
-            ):
-                stream.write(json.dumps({**identity, **event}) + "\n")
-        trial.save(path / "report.json", report)
-        attempt["native_report_sha256"] = trial.sha256(path / "report.json")
-        attempt["case_captures_sha256"] = trial.case_evidence.inspect(
-            report, path, codec=trial.rest.decoder()
+            self.trace.append(self.front)
+            self.poses += not semantic
+        f = self.front
+        observed = max(due, f["ms"])
+        if semantic:
+            self.anchor = name
+            self.anchors[name] = (f["ms"], at, self.gen)
+        n = self.sem + self.poses
+        counts = dict(
+            semantic_renders=self.sem,
+            readiness_checks=self.sem,
+            pose_publications=self.poses,
+            pose_draws=self.draws - self.sem,
+            pose_readiness_checks=self.draws - self.sem,
+            openvr_bounds_calls=0,
+            openvr_submits=n if self.live else 0,
+            controlled_publications=0 if self.live else n,
+            readbacks=0 if self.live else len(self.marks) + 1,
         )
-        trial.checked_artifact(tmp_path, attempt, attempt, 1)
-        return report, path, attempt
-
-    return build
-
-
-@pytest.mark.parametrize("case", ["revision", "divider"])
-@pytest.mark.parametrize(
-    "missing", ["milestones", "publication_trace", "counters", "cleanup", "viewport-capture"]
-)
-def test_completed_unpaired_case_needs_its_own_evidence(case_artifact, case, missing):
-    report, path, attempt = case_artifact(case)
-    if missing == "viewport-capture":
-        (path / ("updated.png" if case == "revision" else "mid-push.png")).unlink()
-    elif missing == "cleanup":
-        report["cleanup_error"] = "owned resources not released"
-    else:
-        del report[missing]
-    trial.save(path / "report.json", report)
-    with pytest.raises(ValueError, match=case):
-        trial.checked_artifact(path.parent.parent, attempt, attempt, 1)
-
-
-@pytest.mark.parametrize(
-    "fault",
-    ["phase-restarted", "missing-fill", "stale-primary", "publication-jump", "extra-semantic-work"],
-)
-def test_revision_must_publish_latest_text_without_restarting_or_redrawing_ticks(
-    case_artifact, fault
-):
-    report, path, attempt = case_artifact("revision")
-    updated = next(m for m in report["milestones"] if m["name"] == "updated")
-    if fault == "phase-restarted":
-        updated["phase_origin_ms"] = updated["ms"]
-    elif fault == "missing-fill":
-        updated["layout"]["blocks"][0]["secondary_line"] = None
-    elif fault == "stale-primary":
-        updated["layout"]["blocks"][1]["primary_lines"] = ["second"]
-    elif fault == "publication-jump":
-        pub = next(
-            e
-            for e in report["publication_trace"]
-            if e.get("publication_succeeded") == updated["published_generation"]
+        blocks = [
+            dict(
+                id=s["id"],
+                primary_lines=[s["main"]],
+                secondary_line=s["secondary"],
+                logical_top=10 + 20 * (i if len(self.slots) == 2 else 0.5),
+            )
+            for i, s in enumerate(self.slots)
+        ]
+        oversized = name in ("exception", "exception-hold")
+        m = dict(
+            name=name,
+            ms=observed,
+            scheduled_ms=at,
+            due_ms=due,
+            anchor_generation=anchor_gen,
+            counts=counts,
+            slots=self.slots,
+            layout={"blocks": blocks},
+            published_generation=self.gen,
+            published_frame_id=f["frame_id"],
+            output_index=self.index,
+            published_pose_sample_ms=f["pose_sample_ms"],
+            published_shift_px=f["sampled_shift_px"],
+            shift_px=f["phase_shift"],
+            phase_origin_ms=f["phase_origin_ms"],
+            next_due_ms=None if f["phase_origin_ms"] is None else observed + 5,
+            ink_policy=dict(
+                required_rows=101 if oversized else 60,
+                capacity_rows=100,
+                canonical_exception=oversized,
+                turn_ink=(
+                    [
+                        (
+                            [0, 101]
+                            if oversized and i == 1
+                            else [b["logical_top"], b["logical_top"] + 3]
+                        )
+                        for i, b in enumerate(blocks)
+                    ]
+                    + [None, None]
+                )[:2],
+            ),
         )
-        pub["requested_row"] += 10
-        pub["bounds_requested"] = True
-        for m in report["milestones"]:
-            m["counts"]["bounds_requests"] += m["ms"] >= updated["ms"]
-        report["counters"]["bounds_requests"] += 1
-    else:
-        report["milestones"][-1]["counts"]["semantic_renders"] += 1
-        report["counters"]["semantic_renders"] += 1
-    trial.save(path / "report.json", report)
-    with pytest.raises(
-        ValueError, match="preceding requested pose" if fault == "publication-jump" else "revision"
-    ):
-        trial.checked_artifact(path.parent.parent, attempt, attempt, 1)
+        if not self.live:
+            # The synthetic glyphs occupy six columns and three whole rows. Forward crosses
+            # the masked divider band; the tall second turn covers the recovery survivor rows.
+            eligible = {
+                "half-up": (20, 10, 3),
+                "forward": (30, 10, 0),
+                "reverse": (10, 30, 3),
+                "moving": (30, 10, 3),
+                "recover-start": (10, 30, 0),
+            }
+            if self.variant == "scroll" and name in eligible:
+                old_y, new_y, n = eligible[name]
+                y = old_y + old_front["sampled_shift_px"]
+                m["survivor"] = dict(
+                    id="B",
+                    prior_frame_id=old_front["frame_id"],
+                    prior_shift_px=old_front["sampled_shift_px"],
+                    old_anchor=old_y,
+                    new_anchor=new_y,
+                    canonical_cut=False,
+                    prior_pose_rows=y,
+                    prepared_pose_rows=y,
+                    same_pose_rows=y,
+                    compared_bytes=n * 3072 * 4,
+                    ink=n * 6,
+                    changed_pixels=0,
+                    max_channel_delta=0,
+                    bounds=None,
+                    visible_handoff=(
+                        "verified_source_neighbors" if n else "no_unoccluded_visible_ink"
+                    ),
+                    attribution=dict(
+                        old_generation=old_front["source_generation"],
+                        new_generation=self.gen,
+                        old_frame_id=old_front["frame_id"],
+                        new_frame_id=f["frame_id"],
+                        equal_neighbor_channels=n * 3072 * 4,
+                        unequal_neighbor_channels=0,
+                        unexplained_channels=0,
+                        source=None if name == "recover-start" else structural_sample(),
+                    ),
+                )
+            with Image.new("RGBA", (3072, 64)) as im:
+                draw = ImageDraw.Draw(im)
+                for block in blocks:
+                    y = round(block["logical_top"] + f["sampled_shift_px"])
+                    draw.rectangle((15, y, 20, y + 2), fill=(255, 255, 255, 255))
+                if self.case == "divider":
+                    draw.rectangle((900, 30, 2099, 32), fill=(230, 230, 230, 255))
+                with im.getchannel("A") as alpha:
+                    ink = sum(alpha.histogram()[1:])
+                im.save(self.path / (name + ".png"))
+            size = 3072 * 64 * 4
+            m["validation"] = dict(
+                output_bytes=size,
+                visible_ink=ink,
+                png=name + ".png",
+                source_oracle=deepcopy(f["source_oracle"]),
+                canonical_compared_bytes=(
+                    size
+                    if not oversized and self.case != "divider" and f["phase_origin_ms"] is None
+                    else None
+                ),
+                fixed_divider_bbox=[900, 30, 2100, 33],
+                divider_core=dict(rect=[915, 30, 1200, 33], rgba=[230, 230, 230, 255]),
+            )
+        self.marks.append(m)
+        self.report["counters"] = counts.copy()
+        return m
+
+    def inspect(self):
+        return evidence.inspect(
+            self.report, self.path, codec=None if self.live else trial.rest.decoder()
+        )
 
 
-@pytest.mark.parametrize("publication", [0, 1], ids=["omitted-first-bounds", "redundant-bounds"])
-def test_semantic_publication_must_account_for_only_initial_or_changed_bounds(
-    case_artifact, publication
-):
-    report, path, attempt = case_artifact("revision")
-    events = [e for e in report["publication_trace"] if e["event_kind"] == "publication"]
-    events[publication]["bounds_requested"] = publication != 0
-    trial.save(path / "report.json", report)
-    with pytest.raises(ValueError, match="initial or changed bounds"):
-        trial.checked_artifact(path.parent.parent, attempt, attempt, 1)
+def revision(path, *, live=False, latency=0, delay=None):
+    r = Receipt(path, "revision", live=live, latency=latency)
+    r.mark("first", 0, slots=[B], shift=0)
+    r.mark("half-up", 1000, slots=[B, C], shift=10, start=True)
+    x, y = cubic(0.25)
+    r.mark("mid-scroll", 1000 + x, shift=10 * y)
+    # A real presentation may submit additional poses between scheduled observations.
+    x, y = cubic(0.4)
+    r.mark("in-between", 1000 + x, shift=10 * y)
+    r.steps.pop()
+    r.marks.pop()
+    if not live:
+        (path / "in-between.png").unlink()
+    x, y = cubic(0.55)
+    r.mark(
+        "updated",
+        1000 + x,
+        slots=[turn("B", secondary="fill"), turn("C", "changed")],
+        shift=10 * y,
+        delay=delay,
+    )
+    r.mark(
+        "rest",
+        1220,
+        anchor="half-up",
+        shift=0 if delay is None else None,
+        terminal=delay is None,
+        extra_ms=3 if live else 0,
+    )
+    r.mark("idle", 2000)
+    return r
+
+
+def divider(path):
+    r = Receipt(path, "divider")
+    r.mark("pair", 0, slots=[A, B], shift=0)
+    for name, at, slots, dist in [("forward", 300, [B, C], 20), ("reverse", 800, [D, B], -20)]:
+        r.mark(name, at, slots=slots, shift=dist, start=True)
+        x, y = cubic(0.5)
+        r.mark(name + "-mid", at + x, shift=dist * y)
+        r.mark(name + "-hold", at + 220, shift=0, terminal=True)
+    r.mark("idle", 1600)
+    return r
+
+
+def exceptional(path, off=False):
+    r = Receipt(path, "ink-exception", off=off)
+    r.mark("pair", 0, slots=[D, B], shift=0)
+    r.mark("moving", 500, slots=[B, C], shift=0 if off else 20, start=not off)
+    x, y = cubic(0.25)
+    r.mark("progress", 500 + x, shift=None if off else 20 * y)
+    r.mark("exception", 600, slots=[B, ACCENT], shift=0)
+    r.mark("exception-hold", 1000)
+    r.mark("recover-start", 1300, slots=[D, B], shift=0 if off else -20, start=not off)
+    x, y = cubic(0.5)
+    r.mark("recover-mid", 1300 + x, shift=None if off else -20 * y)
+    r.mark("recover-rest", 1520, shift=None if off else 0, terminal=not off)
+    r.mark("idle", 2000)
+    return r
+
+
+@pytest.mark.parametrize("fixture", [revision, divider, exceptional])
+def test_complete_cases_require_the_same_captures_at_admission(tmp_path, fixture):
+    r = fixture(tmp_path)
+    hashes = r.inspect()
+    assert set(hashes) == {m["name"] + ".png" for m in r.marks}
+    evidence.inspect(r.report, r.path, previous=hashes)
+    next(r.path.glob("*.png")).unlink()
+    with pytest.raises(ValueError):
+        evidence.inspect(r.report, r.path, previous=hashes)
 
 
 @pytest.mark.parametrize(
     "fault",
     [
-        "no-rule-png",
-        "rule-capture-moved",
-        "moving-rule",
-        "missing-reverse",
-        "empty-alias",
-        "ink-before",
-        "ink-after",
-        "wrong-period",
-        "false-before-row",
-        "same-side",
+        "no-ready",
+        "missing-semantic-prep",
+        "wrong-prior-frame",
+        "wrong-source",
+        "old-buffer",
+        "old-sample",
+        "no-composed-target",
+        "wrong-front",
+        "stale-frame",
+        "stale-observation",
+        "readiness-before-composition",
+        "wrong-receipt",
+        "coherent-wrong-target",
+        "logical-only",
+        "idle-work",
+        "missing-counters",
+        "missing-landmarks",
+        "missing-trace",
+        "cleanup-error",
+        "missing-canonical-readback",
+        "wrong-slot-target",
+        "wrong-visible-cue",
+        "missing-rendered-update",
+        "unfilled-secondary",
     ],
 )
-def test_divider_needs_stationary_rule_and_two_visible_wraps(case_artifact, fault):
-    report, path, attempt = case_artifact("divider")
-    trace = report["publication_trace"]
-    wrap = next(e for e in trace if e.get("direction") == "decreasing")
-    if fault == "no-rule-png":
-        (path / "fixed-divider.png").unlink()
-    elif fault == "rule-capture-moved":
-        with Image.open(path / "fixed-divider.png") as image:
-            image.save(path / "saved.png")
-        with Image.open(path / "saved.png") as image:
-            image.paste((0, 0, 0, 0), (1000, 39, 2072, 40))
-            image.save(path / "fixed-divider.png")
-        with pytest.raises(ValueError, match="position"):
-            trial.case_evidence.inspect(report, path, codec=trial.rest.decoder())
-    elif fault == "moving-rule":
-        report["milestones"][2]["validation"]["fixed_divider_bbox"] = [1000, 38, 2072, 41]
-    elif fault == "missing-reverse":
-        trace.remove(wrap)
-    elif fault == "empty-alias":
-        wrap["event_kind"] = "empty_viewport_alias"
-    elif fault.startswith("ink-"):
-        wrap[f"{fault[4:]}_survivor_ink"] = 0
-    elif fault == "wrong-period":
-        wrap["period_rows"] = 140
-    elif fault == "false-before-row":
-        wrap["before_row"] += 3
-    else:
-        wrap["requested_row"] = wrap["before_row"] + 2
-    trial.save(path / "report.json", report)
-    with pytest.raises(ValueError, match="divider"):
-        trial.checked_artifact(path.parent.parent, attempt, attempt, 1)
-
-
-@pytest.mark.parametrize(
-    "fault",
-    [
-        "policy",
-        "would-fit",
-        "lost-accents",
-        "animated-exception",
-        "missed-recovery",
-        "no-recovery-ink",
-        "restarted-deadline",
-        "no-fallback-capture",
-        "over-half-row",
-        "wrong-old-pixel-count",
-        "no-alignment-capture",
-        "ordinary-alignment",
-    ],
-)
-def test_exception_needs_real_overflow_preserved_text_and_first_fitting_recovery(
-    case_artifact, fault
-):
-    report, path, attempt = case_artifact("ink-exception")
-    marks = {m["name"]: m for m in report["milestones"]}
-    exceptional = marks["exception"]
-    if fault == "policy":
-        del exceptional["ink_policy"]
-    elif fault == "would-fit":
-        exceptional["ink_policy"]["required_rows"] = exceptional["ink_policy"]["capacity_rows"]
-    elif fault == "lost-accents":
-        exceptional["layout"]["blocks"][1]["primary_lines"] = ["A"]
-    elif fault == "animated-exception":
-        exceptional.update(shift_px=5, phase_origin_ms=exceptional["ms"])
-    elif fault == "missed-recovery":
-        marks["recover-start"]["shift_px"] = 0
-    elif fault == "no-recovery-ink":
-        marks["recover-start"]["survivor"]["ink"] = 0
-    elif fault == "restarted-deadline":
-        marks["recover-mid"]["phase_origin_ms"] = marks["recover-mid"]["ms"]
-    elif fault == "over-half-row":
-        cut = exceptional["survivor"]["old_crop_alignment"]
-        cut.update(before_row=163.4, delta_rows=0.6)
-        prep = next(
+def test_plausible_passing_report_cannot_substitute_for_actual_submitted_pixels(tmp_path, fault):
+    r = revision(tmp_path)
+    composition, ready, pub = r.trace[-3:]
+    rest, idle = r.marks[-2:]
+    if fault == "no-ready":
+        r.trace.remove(ready)
+    elif fault == "stale-observation":
+        old = r.marks[2]
+        next_pose = next(
             e
-            for e in report["publication_trace"]
-            if e.get("prepared_generation") == exceptional["published_generation"]
+            for e in r.trace
+            if e["event_kind"] == "pose_publication" and e["frame_id"] > old["published_frame_id"]
         )
-        prep["prior_requested_row"] = cut["before_row"]
+        old["ms"] = next_pose["ms"] + 1
+    elif fault == "readiness-before-composition":
+        composition["ms"] = ready["ms"] + 1
+    elif fault == "missing-semantic-prep":
+        r.trace.remove(r.trace[0])
+    elif fault == "wrong-prior-frame":
         next(
             e
-            for e in report["publication_trace"]
-            if e.get("published_generation") and e["ms"] == exceptional["ms"] - 2
-        )["requested_row"] = cut["before_row"]
-        with pytest.raises(ValueError, match="nearest logical row"):
-            trial.case_evidence.inspect(report, path, codec=trial.rest.decoder())
-    elif fault == "wrong-old-pixel-count":
-        exceptional["survivor"]["old_crop_alignment"]["changed_pixels"] = 2
-        with pytest.raises(ValueError, match="decoded changed pixel count"):
-            trial.case_evidence.inspect(report, path, codec=trial.rest.decoder())
-    elif fault == "no-alignment-capture":
-        (path / exceptional["survivor"]["old_crop_alignment"]["before_png"]).unlink()
-    elif fault == "ordinary-alignment":
-        generation = marks["recover-start"]["published_generation"]
-        pub = next(
-            e for e in report["publication_trace"] if e.get("publication_succeeded") == generation
-        )
-        pub["old_crop_alignment"] = exceptional["survivor"]["old_crop_alignment"]
-        with pytest.raises(ValueError, match="only on the exceptional"):
-            trial.case_evidence.inspect(report, path, codec=trial.rest.decoder())
+            for e in r.trace
+            if e["event_kind"] == "semantic_prepare" and e["prepared_generation"] == 3
+        )["prior_frame_id"] = 1
+    elif fault == "wrong-source":
+        pub["source_generation"] -= 1
+    elif fault == "old-buffer":
+        ready["output_index"] ^= 1
+    elif fault == "old-sample":
+        pub["pose_sample_ms"] -= 1
+    elif fault == "no-composed-target":
+        del composition["sampled_shift_px"]
+    elif fault == "wrong-front":
+        rest["published_shift_px"] = 3
+    elif fault == "stale-frame":
+        rest["published_frame_id"] -= 1
+    elif fault == "wrong-receipt":
+        ready["sampled_shift_px"] = pub["sampled_shift_px"] = 3
+    elif fault == "coherent-wrong-target":
+        for e in (composition, ready, pub):
+            e["sampled_shift_px"] = 0.25
+        pub["phase_shift"] = 0.25
+        for m in (rest, idle):
+            m["published_shift_px"] = m["shift_px"] = 0.25
+    elif fault == "logical-only":
+        r.trace[-1]["event_kind"] = "settled_without_publication"
+    elif fault == "idle-work":
+        idle["counts"]["pose_draws"] += 1
+        r.report["counters"] = idle["counts"].copy()
+    elif fault == "missing-counters":
+        del r.report["counters"]
+    elif fault == "missing-landmarks":
+        del r.report["milestones"]
+    elif fault == "missing-trace":
+        del r.report["publication_trace"]
+    elif fault == "cleanup-error":
+        r.report["cleanup_error"] = "still bound"
+    elif fault == "missing-canonical-readback":
+        rest["validation"]["canonical_compared_bytes"] = None
+    elif fault == "wrong-slot-target":
+        r.marks[3]["layout"]["blocks"][0]["logical_top"] += 4
+    elif fault == "wrong-visible-cue":
+        r.report["cue"]["layout"]["blocks"][0]["secondary_line"] = "OFF"
+    elif fault == "missing-rendered-update":
+        r.marks[3]["layout"]["blocks"][1]["primary_lines"] = ["stale"]
     else:
-        (path / "exception.png").unlink()
-    trial.save(path / "report.json", report)
-    with pytest.raises(ValueError, match="ink-exception"):
-        trial.checked_artifact(path.parent.parent, attempt, attempt, 1)
+        r.marks[3]["slots"][0]["secondary"] = ""
+    with pytest.raises(ValueError):
+        r.inspect()
 
 
-def test_exception_reference_compares_only_canonical_poses_but_never_omits_the_static_fallback(
-    case_artifact, tmp_path, monkeypatch
-):
-    artifacts = {}
-    for variant in ("off", "scroll"):
-        report, path, _ = case_artifact("ink-exception", variant)
-        artifacts[("ink-exception", variant)] = [(path, report)]
-    expected = {"pair", "exception", "exception-hold", "recover-rest", "idle"}
-    monkeypatch.setattr(trial.rest, "EXPECTED", {"ink-exception": expected})
-    codec = trial.rest.decoder()
-    good = trial.rest.compare(tmp_path, artifacts, codec=codec)
-    assert good["status"] == "passed" and {f["milestone"] for f in good["frames"]} == expected
-    # Moving frames were purposefully different; now remove a visible pixel from the held fallback.
-    capture = path / "exception-hold.png"
-    with Image.open(capture) as src:
-        altered = src.copy()
-    with altered:
-        altered.putpixel((16, 25), (0, 0, 0, 0))
-        altered.save(capture)
-    bad = trial.rest.compare(tmp_path, artifacts, codec=codec)
-    assert bad["status"] == "failed" and "ink-exception/exception-hold" in bad["failure"]
-
-
-def delayed_live_trace(case, latency, *, revision_latency=5, wake_lag=3):
-    """Controlled publisher, frame wakeup and API-return clocks; no OpenVR or wall sleeps."""
-    intervals = {
-        "revision": [("half-up", "rest")],
-        "divider": [
-            ("push", "rest"),
-            ("seam-forward", "forward-hold"),
-            ("seam-reverse", "reverse-hold"),
-        ],
-        "ink-exception": [("recover-start", "recover-rest")],
-    }[case]
-    steps, trace, marks = [], [], {}
-    generation = 0
-    nominal = 100
-    input_time = nominal
-    previous = None
-
-    def mark(name, at, anchor, due, observed, origin, shift, semantic=False):
-        steps.append(
-            {"name": name, "ms": at, "after_publication": anchor, "input": [] if semantic else None}
-        )
-        marks[name] = {
-            "scheduled_ms": at,
-            "ms": observed,
-            "due_ms": due,
-            "anchor_generation": marks[anchor]["published_generation"] if anchor else 0,
-            "published_generation": generation,
-            "phase_origin_ms": origin,
-            "next_due_ms": observed + 10 if origin is not None else None,
-            "shift_px": shift,
-        }
-
-    for start, rest in intervals:
-        generation += 1
-        published = input_time + latency
-        deadline = published + 220
-        trace.append(
-            {
-                "event_kind": "publication",
-                "publication_succeeded": generation,
-                "ms": published,
-                "input_ms": input_time,
-                "phase_origin_ms": published,
-                "phase_shift": 100,
-            }
-        )
-        mark(start, nominal, previous, input_time, published, published, 100, True)
-        if case == "revision":
-            generation += 1
-            update_in = published + 90
-            update_out = update_in + revision_latency
-            expired = update_out >= deadline
-            trace.append(
-                {
-                    "event_kind": "publication",
-                    "publication_succeeded": generation,
-                    "ms": update_out,
-                    "input_ms": update_in,
-                    "phase_origin_ms": None if expired else published,
-                    "phase_shift": 0 if expired else 17,
-                    "terminal_deadline_ms": deadline if expired else None,
-                    "bounds_requested": True,
-                    "requested_at_ms": update_out + 1,
-                }
-            )
-            mark(
-                "updated",
-                nominal + 90,
-                start,
-                update_in,
-                update_out + 1,
-                None if expired else published,
-                0 if expired else 17,
-                True,
-            )
-        if case == "revision" and expired:
-            return_time = update_out + 1
-        else:
-            # A wakeup is not necessarily at the target instant; a request is not complete at wakeup.
-            returned = deadline + wake_lag + 1
-            trace.append(
-                {
-                    "event_kind": "bounds_tick",
-                    "published_generation": generation,
-                    "ms": deadline + wake_lag,
-                    "phase_shift": 0,
-                    "terminal_deadline_ms": deadline,
-                    "requested_at_ms": returned,
-                }
-            )
-            return_time = returned
-        mark(rest, nominal + 220, start, deadline, return_time, None, 0)
-        previous = start
-        nominal += 500
-        input_time = published + 500
-    mark("idle", nominal, previous, input_time, input_time + 1, None, 0)
-    return {
-        "case": case,
-        "duration_ms": 220,
-        "input_steps": steps,
-        "publication_trace": trace,
-    }, marks
+@pytest.mark.parametrize("latency", [5, 13.107, 17])
+def test_live_observation_needs_anchor_deadline_and_returned_zero_texture(tmp_path, latency):
+    r = revision(tmp_path, live=True, latency=latency)
+    assert r.inspect() is None
+    start, rest = r.marks[1], r.marks[-2]
+    assert rest["due_ms"] == pytest.approx(start["ms"] + 220)
+    settled_at = rest["ms"]
+    rest["ms"] = rest["due_ms"]
+    with pytest.raises(ValueError):
+        r.inspect()
+    rest["ms"] = settled_at
+    rest["due_ms"] = rest["scheduled_ms"]
+    with pytest.raises(ValueError, match="successful anchor"):
+        r.inspect()
 
 
 @pytest.mark.parametrize(
-    "case,rest", [("revision", "rest"), ("divider", "rest"), ("ink-exception", "recover-rest")]
+    "fault",
+    [
+        None,
+        "discard-published",
+        "no-redraw-ready",
+        "wrong-deadline",
+        "discarded-wrong-frame",
+        "stale-retimed-pose",
+        "wrong-gen",
+        "rest-before-unchanged-front-return",
+        "late-pending-timer",
+    ],
 )
-@pytest.mark.parametrize("latency", [5, 13.107, 17])
-def test_live_rest_requires_publication_clock_and_completed_final_bounds(case, rest, latency):
-    report, marks = delayed_live_trace(case, latency)
-    clock = trial.case_evidence.live_clock
-    clock(report, marks)
-    true_due = marks[rest]["due_ms"]
-    assert true_due - marks[rest]["scheduled_ms"] == pytest.approx(latency)
-    # Old scheduler: a nominally "settled" receipt taken before the real deadline.
-    marks[rest]["ms"] = marks[rest]["due_ms"] = marks[rest]["scheduled_ms"]
-    with pytest.raises(ValueError, match="successful anchor"):
-        clock(report, marks)
-    # Not sufficient to correct the nominal timestamp: the final API call must have returned.
-    marks[rest]["ms"] = marks[rest]["due_ms"] = true_due
-    with pytest.raises(ValueError, match="before its terminal request returned"):
-        clock(report, marks)
-
-
-@pytest.mark.parametrize("fault", ["restart", "unfinished", "second-tick", "idle-timer"])
-def test_live_revision_and_idle_cannot_hide_a_restart_or_an_unsettled_request(fault):
-    report, marks = delayed_live_trace("revision", 17)
-    update, finish = report["publication_trace"][-2:]
-    if fault == "restart":
-        update["phase_origin_ms"] = marks["updated"]["phase_origin_ms"] = update["ms"]
-    elif fault == "unfinished":
-        finish["phase_shift"] = 0.2
-    elif fault == "second-tick":
-        report["publication_trace"].append(dict(finish, ms=finish["ms"] + 8))
-    else:
-        marks["idle"]["next_due_ms"] = marks["idle"]["ms"] + 10
-    with pytest.raises(ValueError, match="restart|settle|pending"):
-        trial.case_evidence.live_clock(report, marks)
-
-
-def test_late_semantic_publication_can_itself_deliver_terminal_request_without_a_new_tick():
-    report, marks = delayed_live_trace("revision", 17, revision_latency=150)
-    publish = report["publication_trace"][-1]
-    assert publish["ms"] > publish["terminal_deadline_ms"]
-    trial.case_evidence.live_clock(report, marks)
-    publish["terminal_deadline_ms"] = publish["ms"] + 220
-    with pytest.raises(ValueError, match="original deadline"):
-        trial.case_evidence.live_clock(report, marks)
-
-
-@pytest.mark.parametrize("semantic", [False, True], ids=["settlement-tick", "late-revision"])
-def test_no_bounds_at_settlement_needs_a_prior_successful_request_at_the_same_row(semantic):
-    report, marks = delayed_live_trace("revision", 13, revision_latency=150 if semantic else 5)
-    trace = report["publication_trace"]
-    final = trace[-1]
-    if not semantic:
-        final["event_kind"] = "settled_without_bounds"
-    final.update(requested_at_ms=None, bounds_requested=False, requested_row=24.0)
-    # The last useful update wrote the terminal row. Retirement does not write it again.
-    at = final["terminal_deadline_ms"] - 0.001
-    if semantic:
-        final["input_ms"] = at
-    trace.insert(
-        -1,
-        {
-            "event_kind": "bounds_tick",
-            "published_generation": trace[-2]["publication_succeeded"],
-            "ms": at,
-            "requested_at_ms": at,
-            "requested_row": 24.0,
-            "phase_shift": 0.0,
-        },
+def test_late_revision_discards_overdue_frame_and_publishes_real_zero_before_idle(tmp_path, fault):
+    r = revision(tmp_path, live=True, latency=17, delay=145)
+    old, old_ready, discard, new, new_ready, pub = r.trace[-6:]
+    assert (
+        pub["ms"] >= old_ready["ms"] > pub["terminal_deadline_ms"] and pub["sampled_shift_px"] == 0
     )
-    trial.case_evidence.live_clock(report, marks)
-    trace[-2]["requested_row"] = 23.0
-    with pytest.raises(ValueError, match="no successful prior request"):
-        trial.case_evidence.live_clock(report, marks)
+    if fault is None:
+        assert r.inspect() is None
+        return
+    if fault == "discard-published":
+        pub["frame_id"] = old["frame_id"]
+    elif fault == "no-redraw-ready":
+        r.trace.remove(new_ready)
+    elif fault == "wrong-deadline":
+        pub["terminal_deadline_ms"] += 1
+    elif fault == "discarded-wrong-frame":
+        discard["frame_id"] = new["frame_id"]
+    elif fault == "stale-retimed-pose":
+        for e in (new, new_ready, pub):
+            e["pose_sample_ms"] = old["pose_sample_ms"]
+        for m in r.marks[-3:]:
+            m["published_pose_sample_ms"] = old["pose_sample_ms"]
+    elif fault == "wrong-gen":
+        for e in (new, new_ready, pub):
+            e["source_generation"] -= 1
+    elif fault == "rest-before-unchanged-front-return":
+        r.marks[-2]["ms"] = pub["ms"] - 1
+    else:
+        r.marks[-1]["next_due_ms"] = r.marks[-1]["ms"] + 10
+    with pytest.raises(ValueError):
+        r.inspect()
+
+
+@pytest.mark.parametrize("fault", ["not-sampled", "restarted", "early-rest"])
+def test_same_turn_revision_keeps_original_easing_clock(tmp_path, fault):
+    r = revision(tmp_path)
+    updated = r.marks[3]
+    triple = [e for e in r.trace if e.get("frame_id") == updated["published_frame_id"]]
+    pub = triple[-1]
+    if fault == "not-sampled":
+        for e in triple:
+            e["sampled_shift_px"] = r.marks[2]["published_shift_px"]
+        updated["shift_px"] = updated["published_shift_px"] = pub["phase_shift"] = triple[0][
+            "sampled_shift_px"
+        ]
+    elif fault == "restarted":
+        updated["phase_origin_ms"] = pub["phase_origin_ms"] = pub["ms"]
+    else:
+        pub["terminal_deadline_ms"] = r.marks[1]["ms"] + 220
+    with pytest.raises(ValueError):
+        r.inspect()
+
+
+@pytest.mark.parametrize(
+    "fault", ["missing-bbox", "core-in-margin", "invisible-on-moving-frame", "missing-direction"]
+)
+def test_divider_evidence_is_stationary_ink_in_the_actual_moving_frame(tmp_path, fault):
+    r = divider(tmp_path)
+    m = r.marks[2]
+    v = m["validation"]
+    if fault == "missing-bbox":
+        del v["fixed_divider_bbox"]
+    elif fault == "core-in-margin":
+        v["divider_core"]["rect"] = [0, 0, 4, 1]
+    elif fault == "invisible-on-moving-frame":
+        path = tmp_path / v["png"]
+        with Image.open(path) as image:
+            pixels = image.copy()
+        with pixels:
+            with pixels.crop((900, 30, 2100, 33)) as rule:
+                pixels.paste((0, 0, 0, 0), (900, 30, 2100, 33))
+                pixels.paste(rule, (900, 34))
+            pixels.save(path)
+    else:
+        r.marks[4]["name"] = r.steps[4]["name"] = "repeated-forward"
+    with pytest.raises(ValueError):
+        r.inspect()
+
+
+@pytest.mark.parametrize("off", [False, True])
+def test_measured_exception_preserves_caption_and_requires_immediate_recovery(tmp_path, off):
+    r = exceptional(tmp_path, off)
+    r.inspect()
+    mark = r.marks[3]
+    old = mark["slots"][1]["main"]
+    mark["slots"][1]["main"] = old[:1]
+    mark["layout"]["blocks"][1]["primary_lines"] = [old[:1]]
+    with pytest.raises(ValueError):
+        r.inspect()
+
+
+def test_missing_ink_overflow_cannot_disable_an_ordinary_revision(tmp_path):
+    r = exceptional(tmp_path)
+    r.marks[3]["ink_policy"]["required_rows"] = 80
+    with pytest.raises(ValueError, match="overflow"):
+        r.inspect()
+
+
+def test_retarget_uses_last_successful_pixel_pose_not_a_new_elapsed_estimate(tmp_path):
+    r = Receipt(tmp_path, "reuse", live=True, latency=5)
+    r.mark("pair", 0, slots=[A, B], shift=0)
+    r.mark("full-up", 500, slots=[B, C], shift=20, start=True)
+    x, y = cubic(0.25)
+    r.mark("mid-scroll", 500 + x, shift=20 * y)
+    r.mark("retarget", 620, slots=[C, D], shift=20 + 20 * y, start=True)
+    r.mark("second-rest", 840, shift=0, terminal=True)
+    r.mark("idle", 1600)
+    r.inspect()
+    ret = r.marks[3]
+    triple = [e for e in r.trace if e.get("frame_id") == ret["published_frame_id"]]
+    wrong = 20 + 20 * cubic(0.55)[1]
+    for e in triple:
+        e["sampled_shift_px"] = wrong
+    ret["published_shift_px"] = ret["shift_px"] = triple[-1]["phase_shift"] = wrong
+    with pytest.raises(ValueError, match="stale pose"):
+        r.inspect()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "unattributed-output",
+        "missing-source",
+        "flat-fill",
+        "lost-component",
+        "displaced",
+        "no-visible-claim",
+        "shortened-region",
+        "wrong-frame",
+        "missing-comparison",
+    ],
+)
+def test_matched_rest_cannot_waive_a_different_or_missing_survivor_comparison(tmp_path, fault):
+    r = revision(tmp_path)
+    h = r.marks[1]["survivor"]
+    attribution = h["attribution"]
+    if fault == "unattributed-output":
+        h.update(changed_pixels=1, max_channel_delta=1, bounds=[15, 20, 16, 21])
+        attribution["unexplained_channels"] = 1
+    elif fault == "missing-source":
+        attribution["source"] = None
+    elif fault in ("flat-fill", "lost-component", "displaced"):
+        key = {
+            "flat-fill": "flat_channel_changes",
+            "lost-component": "unmatched_components",
+            "displaced": "displaced_components",
+        }[fault]
+        attribution["source"][key] = 1
+    elif fault == "no-visible-claim":
+        h.update(ink=0, visible_handoff="no_unoccluded_visible_ink")
+    elif fault == "shortened-region":
+        h["compared_bytes"] -= 4 * 3072
+    elif fault == "wrong-frame":
+        h["prior_frame_id"] = r.marks[1]["published_frame_id"]
+    else:
+        del r.marks[1]["survivor"]
+    with pytest.raises(ValueError):
+        r.inspect()
+
+
+def test_edge_change_at_new_semantic_source_is_not_a_color_threshold(tmp_path):
+    r = revision(tmp_path)
+    h = r.marks[1]["survivor"]
+    h.update(changed_pixels=1, max_channel_delta=16, bounds=[15, 20, 16, 21])
+    a = h["attribution"]
+    a["equal_neighbor_channels"] -= 1
+    a["unequal_neighbor_channels"] = 1
+    a["source"].update(changed_pixels=1, max_channel_delta=16, gained_nonzero=1)
+    assert r.inspect()
+    a["unequal_neighbor_channels"] = 0
+    a["equal_neighbor_channels"] += 1
+    with pytest.raises(ValueError, match="attribution"):
+        r.inspect()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "wrong-row",
+        "stale-source",
+        "blank-oracle",
+        "unexplained",
+        "wrong-front-capture",
+        "no-oracle",
+    ],
+)
+def test_pose_clock_and_matching_tags_do_not_replace_actual_pixel_comparison(tmp_path, fault):
+    r = revision(tmp_path)
+    event = r.trace[-1]
+    proof = event["source_oracle"]
+    if fault == "wrong-row":
+        proof["expected_shift_px"] = 1
+    elif fault == "stale-source":
+        proof["source_generation"] -= 1
+    elif fault == "blank-oracle":
+        proof["compared_bytes"] = 0
+    elif fault == "unexplained":
+        proof["unexplained_channels"] = 1
+    elif fault == "wrong-front-capture":
+        r.marks[-1]["validation"]["source_oracle"]["frame_id"] -= 1
+    else:
+        del event["source_oracle"]
+    if fault not in ("wrong-front-capture", "no-oracle"):
+        for mark in r.marks[-2:]:
+            mark["validation"]["source_oracle"] = deepcopy(proof)
+    with pytest.raises(ValueError):
+        r.inspect()
+
+
+def image_ledger(width, height, column):
+    rows = [
+        dict(name=name, id=id, width=width, height=h, bytes=4 * width * h)
+        for name, id, h in (
+            ("primary", "a", height),
+            ("alternate", "b", height),
+            ("column", "c", column),
+            ("submitted_front", "a", height),
+            ("offline_readback", "s", column),
+        )
+    ]
+    total = 4 * width * (2 * height + 2 * column)
+    return dict(
+        offline_readback_bytes=4 * width * column,
+        steady_image_bytes=total,
+        peak_owned_image_bytes=total + 4 * width * height,
+        snapshots=[dict(stage="after_submit", images=rows, unique_image_bytes=total)],
+    )
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "alias-double-count", "oversized-output", "unowned-front", "hidden-staging"]
+)
+def test_resource_summary_counts_unique_output_images_not_live_vram(fault):
+    ledger = image_ledger(10, 10, 11)
+    rows = ledger["snapshots"][0]["images"]
+    report = dict(
+        case="static",
+        mode="offline",
+        geometry=dict(viewport=[10, 10], ink_capacity_rows=11),
+        allocations=ledger,
+    )
+    if fault is None:
+        assert trial.resource_summary(report)["steady_two_outputs_and_column_bytes"] == 1240
+        return
+    if fault == "alias-double-count":
+        ledger["snapshots"][0]["unique_image_bytes"] += 400
+    elif fault == "oversized-output":
+        rows[0]["height"] += 1
+    elif fault == "unowned-front":
+        rows[3]["id"] = "unknown"
+    else:
+        rows[4]["id"] = "a"
+    with pytest.raises(ValueError, match="producer allocation evidence"):
+        trial.resource_summary(report)
+
+
+@pytest.mark.parametrize("fault", ["old-generation", "not-canonical", "missing-milestones"])
+def test_prepared_report_and_matching_hash_cannot_credit_the_wrong_final_texture(tmp_path, fault):
+    case = {"case": "revision", "variant": "scroll", "number": 1}
+    attempt = {
+        **case,
+        "attempt": 1,
+        "status": "completed",
+        "process_reaped": True,
+        "native_cleanup_confirmed": True,
+        "wearer": trial.UNOBSERVED,
+        "exit_code": 0,
+    }
+    run = trial.attempt_dir(tmp_path, attempt)
+    run.mkdir()
+    r = revision(run / "native")
+    r.report["geometry"]["ink_capacity_rows"] = 100
+    r.report["allocations"] = image_ledger(3072, 64, 100)
+    attempt["case_captures_sha256"] = r.inspect()
+    attempt["producer_allocations"] = trial.resource_summary(r.report)
+    event = {"case": "revision", "variant": "scroll", "mode": "offline"}
+    with (run / "events.jsonl").open("w", encoding="utf-8") as f:
+        for detail in (
+            {"event": "case_started"},
+            {"event": "milestone", "name": "cue_complete"},
+            {
+                "event": "case_complete",
+                "status": "passed",
+                "physical_observed": False,
+                "cleanup_complete": True,
+            },
+        ):
+            print(json.dumps({**event, **detail}), file=f)
+
+    def admit():
+        p = r.path / "report.json"
+        trial.save(p, r.report)
+        attempt["native_report_sha256"] = trial.sha256(p)
+        trial.checked_artifact(tmp_path, attempt, case, 1)
+
+    admit()
+    terminal = r.trace[-1]
+    if fault == "missing-milestones":
+        del r.report["milestones"]
+    elif fault == "old-generation":
+        for e in r.trace[-3:]:
+            e["source_generation"] -= 1
+        terminal["publication_succeeded"] -= 1
+        for m in r.marks[-2:]:
+            m["published_generation"] -= 1
+    else:
+        for e in r.trace[-3:]:
+            e["sampled_shift_px"] = 100
+        terminal["phase_shift"] = 100
+        for m in r.marks[-2:]:
+            m["published_shift_px"] = m["shift_px"] = 100
+    with pytest.raises(ValueError):
+        admit()

@@ -135,6 +135,92 @@ async fn viewport_half_sample_composites_overlapping_stock_ink_as_one_column() {
     }
 }
 
+#[tokio::test]
+async fn same_source_signed_poses_and_fixed_divider_match_across_real_outputs() {
+    let g = Geometry::new(1.);
+    let r = CaptionRenderer::new_for_scroll_view(None, g).unwrap();
+    r.set_presentation(CaptionPresentation { speaker_divider: true, ..Default::default() });
+    let source = r.prepare_scroll_source(scene(g, vec![text("upper", "Same source"), text("lower", "일본어 日本語")]), g).unwrap();
+    let band = source.layout().speaker_divider.unwrap();
+    let x = ((band.left_px + band.right_px) * SCALE * 0.5) as usize;
+    let y = ((band.top_px + band.bottom_px) * SCALE * 0.5) as usize;
+    let center = 4 * (y * WIDTH as usize + x);
+    let mut stable_outputs = None;
+    let mut previous_pixels = None;
+    for requested in [31., -47.625, 18.25] {
+        let a = r.compose_scroll_pose(&source, requested).unwrap();
+        ready(&r).await;
+        r.commit_scroll_frame(&a);
+        let before = pixels(&r, &a);
+        let b = r.compose_scroll_pose(&source, requested).unwrap();
+        ready(&r).await;
+        assert!(!r.scroll_frame_is_pending(&a) && r.scroll_frame_is_pending(&b));
+        r.commit_scroll_frame(&b);
+        let id = |f: &RenderedFrame| f.d3d11_texture().unwrap().cast::<windows::core::IUnknown>().unwrap().as_raw() as usize;
+        let ids = [id(&a), id(&b)];
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(ids, *stable_outputs.get_or_insert(ids));
+        assert!(before == pixels(&r, &b), "different outputs for unchanged source and pose {requested}");
+        assert_eq!(&before[center..center + 4], &[230, 230, 230, 255]);
+        assert!(before[..(y - 12) * WIDTH as usize * 4].chunks_exact(4).any(|v| v[3] != 0));
+        assert!(previous_pixels.as_ref() != Some(&before), "different poses must move visible ink");
+        previous_pixels = Some(before);
+    }
+}
+
+#[tokio::test]
+async fn unpublished_and_superseded_sources_preserve_actual_front_pixels() {
+    let g = Geometry::new(1.);
+    let r = CaptionRenderer::new_for_scroll_view(None, g).unwrap();
+    let prepare = |id, value| r.prepare_scroll_source(scene(g, vec![text(id, value)]), g).unwrap();
+    let first = prepare("front", "Keep these actual pixels");
+    let front = r.compose_scroll_pose(&first, 0.).unwrap();
+    ready(&r).await;
+    r.commit_scroll_frame(&front);
+    let before = pixels(&r, &front);
+    assert!(before.chunks_exact(4).any(|v| v[3] != 0));
+    let cancelled = prepare("abandoned", "This must never replace the front");
+    let abandoned = r.compose_scroll_pose(&cancelled, -29.5).unwrap();
+    let stop = ReadinessCancellation::default();
+    stop.cancel();
+    assert_eq!(r.prepare_frame_for_submission(&stop).await, ReadinessOutcome::Cancelled);
+    let unpublished = pixels(&r, &front);
+    assert!(before == unpublished);
+    let latest = prepare("latest", "New admissible image");
+    let old_pose = r.compose_scroll_pose(&latest, 37.25).unwrap();
+    let frame = r.compose_scroll_pose(&latest, 0.).unwrap();
+    ready(&r).await;
+    let rejected_source_pending = r.scroll_frame_is_pending(&abandoned);
+    let rejected_pose_pending = r.scroll_frame_is_pending(&old_pose);
+    let latest_pending = r.scroll_frame_is_pending(&frame);
+    assert!(!rejected_source_pending && !rejected_pose_pending && latest_pending);
+    assert!(r.compose_scroll_pose(&cancelled, 0.).is_err());
+    assert_ne!(front.texture_ptr(), frame.texture_ptr());
+    assert_eq!(abandoned.texture_ptr(), frame.texture_ptr());
+    assert_ne!(old_pose.pose_serial(), frame.pose_serial());
+    let superseded = pixels(&r, &front);
+    assert!(before == superseded);
+    assert!(before != pixels(&r, &frame), "rejected comparisons need a genuinely different pending image");
+    r.commit_scroll_frame(&frame);
+    assert!(!r.scroll_frame_is_pending(&frame));
+    if let Some(root) = std::env::var_os("PURIPULY_TRIAL_QUALITY_EVIDENCE") {
+        let dir = std::path::PathBuf::from(root).join("stale_front");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, bytes) in [("front_before.bgra", &before), ("front_unpublished.bgra", &unpublished), ("front_superseded.bgra", &superseded)] {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let observed = serde_json::json!({
+            "kind":"stale_front", "case":"renderer::backend::viewport_tests::unpublished_and_superseded_sources_preserve_actual_front_pixels",
+            "fixture":"same-geometry-cancel-and-replace","scale":1.0,"width":WIDTH,"height":g.height,
+            "source_before":first.generation(),"source_rejected":cancelled.generation(),"source_after":latest.generation(),
+            "front_index":front.output_index(),"pending_index":frame.output_index(),"front_bytes":before.len(),
+            "cancelled":stop.is_cancelled(),"rejected_source_pending":rejected_source_pending,"rejected_pose_pending":rejected_pose_pending,"latest_pending":latest_pending,
+            "raw":{"front_before":"front_before.bgra","front_unpublished":"front_unpublished.bgra","front_superseded":"front_superseded.bgra"}
+        });
+        std::fs::write(dir.join("stale_front.json"), serde_json::to_vec_pretty(&observed).unwrap()).unwrap();
+    }
+}
+
 #[test]
 fn viewport_extent_admits_previous_full_column_and_limits_only_device_axis() {
     for limit in [8192,16384] {
@@ -171,6 +257,7 @@ async fn viewport_semantic_preparation_short_and_wrapped_observations() {
                 if name=="wrapped" { assert!(lines.iter().any(|n|*n>1)); }
                 println!("{}",serde_json::json!({"stage":"semantic_sample","input":name,"warm":warm,"scale":scale,"source_cpu_us":prepare.as_micros(),"through_ready_us":elapsed.as_micros(),"primary_lines":lines,"line_cache_misses":source.diagnostics().line_cache_misses}));
                 r.commit_scroll_frame(&frame);
+                if warm && name == "wrapped" { record(&r, &[("submitted", &frame)], "steady_wrapped_warm", scale); }
             }
         }
     }

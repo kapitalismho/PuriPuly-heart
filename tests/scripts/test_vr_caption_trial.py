@@ -47,14 +47,16 @@ if a.behavior == "partial":
     del terminal["cleanup_complete"]
 if a.behavior != "no-report":
     duration = 219 if a.behavior == "wrong-duration" else 220
-    motion = {"motion_contract":"basic-scroll-v1", "duration_ms":duration}
+    motion = {"motion_contract":"basic-scroll-v1", "duration_ms":duration, "presentation_contract":"fixed-viewport-column-v1", "pixel_proof_contract":"viewport-source-oracle-v1"}
     if a.behavior == "old-contract":
         motion = {"push_duration_ms":220}
-    geometry = {"pitch_px":378,"viewport":[3072,792],"submitted_texture":[3072,2800 if a.variant == "scroll" else 792]}
+    if a.behavior == "stale-atlas":
+        del motion["presentation_contract"]
+    geometry = {"pitch_px":378,"viewport":[3072,792],"submitted_texture":[3072,792],"full_uv":[0,0,1,1]}
     payload = {**identity, **terminal, **motion, "geometry":geometry}
     if a.behavior.startswith("rest-"):
         from PIL import Image, PngImagePlugin
-        geometry.update(pitch_px=2, viewport=[3072, 6], submitted_texture=[3072, 12 if a.variant=="scroll" else 6])
+        geometry.update(pitch_px=2, viewport=[3072, 6], submitted_texture=[3072, 6])
         names = ["pair", "extra-rest", "second-rest", "idle"]
         payload["input_steps"] = [{"name":n} for n in names]
         payload["milestones"] = []
@@ -65,7 +67,7 @@ if a.behavior != "no-report":
             meta = PngImagePlugin.PngInfo()
             meta.add_text("description", a.variant)
             im.save(a.output / (n+".png"), pnginfo=meta)
-            payload["milestones"].append({"name":n, "phase_origin_ms":None, "shift_px":0, "validation":{"png":n+".png"}})
+            payload["milestones"].append({"name":n, "phase_origin_ms":None, "shift_px":0, "published_shift_px":0, "validation":{"png":n+".png"}})
     (a.output / "report.json").write_text(json.dumps(payload), encoding="utf-8")
 sys.exit(1 if aborted or a.behavior == "nonzero" else 0)
 """,
@@ -121,6 +123,7 @@ def await_state(op, **wanted):
         "false-observation",
         "wrong-duration",
         "old-contract",
+        "stale-atlas",
     ],
 )
 def test_exit_and_matched_complete_evidence_required(native, behavior):
@@ -216,8 +219,7 @@ def test_changed_candidate_rejects_live_run_before_runtime_access(native, tmp_pa
     trial.save(
         prepared / "report.json",
         {
-            "motion_contract": "basic-scroll-v1",
-            "duration_ms": 220,
+            **trial.MOTION,
             "mode": "offline",
             "status": "completed",
             "fingerprints": {"exe_sha256": "older"},
@@ -251,7 +253,17 @@ def test_descriptor_rejects_superseded_motion_at_the_same_duration():
     descriptor = {"schema_version": 1, "cases": cases, "duration_ms": 220}
     with pytest.raises(ValueError, match="basic-scroll-v1"):
         trial.build_plan({**descriptor, "motion_contract": "simplified-push"})
-    current = {**descriptor, "motion_contract": "basic-scroll-v1"}
+    with pytest.raises(ValueError, match="fixed-viewport-column-v1"):
+        trial.build_plan({**descriptor, "motion_contract": "basic-scroll-v1"})
+    with pytest.raises(ValueError, match="viewport-source-oracle-v1"):
+        trial.build_plan(
+            {
+                **descriptor,
+                "motion_contract": "basic-scroll-v1",
+                "presentation_contract": "fixed-viewport-column-v1",
+            }
+        )
+    current = {**descriptor, **trial.MOTION}
     assert [
         (c["case"], c["variant"]) for c in trial.build_plan(current) if c["case"] == "placement"
     ] == [("placement", "off"), ("placement", "scroll")]
@@ -299,7 +311,7 @@ def test_same_fingerprints_cannot_admit_stale_motion_evidence(native, stale):
             },
             {},
             "bottom-expired-recenter",
-            "shift_px",
+            "published_shift_px",
             0,
         ),
         (
@@ -315,7 +327,7 @@ def test_same_fingerprints_cannot_admit_stale_motion_evidence(native, stale):
             {"reverse": -45, "fast-retarget": 820, "empty-viewport": 815, "re-entry": 180},
             {"empty-viewport": 0, "clear": 0},
             "fast-retarget",
-            "shift_px",
+            "published_shift_px",
             378,
         ),
     ],
@@ -326,8 +338,8 @@ def test_completed_landmarks_need_matching_signed_motion_and_pixels(
     marks = {
         name: {
             "name": name,
-            "shift_px": displacements.get(name, 0),
-            "validation": {"exact_crop_bytes": 3072 * 792 * 4, "visible_ink": inks.get(name, 10)},
+            "published_shift_px": displacements.get(name, 0),
+            "validation": {"output_bytes": 3072 * 792 * 4, "visible_ink": inks.get(name, 10)},
         }
         for name in trial.LANDMARKS[case]
     }
@@ -336,7 +348,12 @@ def test_completed_landmarks_need_matching_signed_motion_and_pixels(
         "variant": "scroll",
         "mode": "offline",
         "milestones": list(marks.values()),
-        "geometry": {"pitch_px": 378, "viewport": [3072, 792], "submitted_texture": [3072, 2800]},
+        "geometry": {
+            "pitch_px": 378,
+            "viewport": [3072, 792],
+            "submitted_texture": [3072, 792],
+            "full_uv": [0, 0, 1, 1],
+        },
     }
     trial.check_landmarks(report)
     target = marks[broken]["validation"] if field == "visible_ink" else marks[broken]
@@ -345,20 +362,49 @@ def test_completed_landmarks_need_matching_signed_motion_and_pixels(
         trial.check_landmarks(report)
 
 
-@pytest.mark.parametrize(
-    ("variant", "rows", "wrong_rows"), [("off", 792, 2400), ("scroll", 2400, 792)]
-)
-def test_static_comparison_requires_a_normal_texture_vs_taller_crop(variant, rows, wrong_rows):
+@pytest.mark.parametrize("variant", ["off", "scroll"])
+def test_static_comparison_rejects_a_taller_submitted_texture_for_either_arm(variant):
     report = {
         "case": "static",
         "variant": variant,
         "mode": "offline",
-        "geometry": {"pitch_px": 378, "viewport": [3072, 792], "submitted_texture": [3072, rows]},
+        "geometry": {
+            "pitch_px": 378,
+            "viewport": [3072, 792],
+            "submitted_texture": [3072, 792],
+            "full_uv": [0, 0, 1, 1],
+        },
     }
     trial.check_landmarks(report)
-    report["geometry"]["submitted_texture"][1] = wrong_rows
+    report["geometry"]["submitted_texture"][1] = 2794
     with pytest.raises(ValueError, match="3072"):
         trial.check_landmarks(report)
+
+
+def test_build_source_hash_changes_block_preparation_with_unchanged_executable(tmp_path):
+    names = [
+        "native/overlay/" + p
+        for p in ("Cargo.toml", "Cargo.lock", "build.rs", "examples/caption_motion_trial/main.rs")
+    ]
+    stage = tmp_path / "stage"
+    (stage / "checks").mkdir(parents=True)
+    for name in names:
+        source = tmp_path / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("at-build")
+    (stage / "checks/source.sha256").write_text(
+        "".join(f"{trial.sha256(tmp_path / name)}  {name}\n" for name in names)
+    )
+    assert trial.producer_fingerprint(stage, tmp_path) == trial.sha256(
+        stage / "checks/source.sha256"
+    )
+    added = (tmp_path / names[-1]).with_name("new_renderer.rs")
+    added.write_text("new compiled module")
+    with pytest.raises(ValueError, match="omits .*new_renderer.rs"):
+        trial.producer_fingerprint(stage, tmp_path)
+    (tmp_path / names[-1]).write_text("modified after build")
+    with pytest.raises(ValueError, match="changed since the candidate build"):
+        trial.producer_fingerprint(stage, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -370,7 +416,7 @@ def test_all_native_children_passing_is_not_sufficient_for_live_admission(
     plan = [
         {
             "number": 1,
-            "case": "large",
+            "case": "paired-fixture",
             "variant": "scroll",
             "estimated_seconds": 1,
             "title": "Large calibration",
@@ -380,7 +426,8 @@ def test_all_native_children_passing_is_not_sufficient_for_live_admission(
     hashes = {"exe_sha256": "synthetic"}
     monkeypatch.setattr(trial, "fingerprints", lambda _: hashes)
     monkeypatch.setattr(trial, "playlist", lambda *_: plan)
-    monkeypatch.setattr(trial.rest, "EXPECTED", {"large": {"pair", "second-rest", "idle"}})
+    monkeypatch.setattr(trial, "OFFLINE_REFERENCES", {"paired-fixture"})
+    monkeypatch.setattr(trial.rest, "EXPECTED", {"paired-fixture": {"pair", "second-rest", "idle"}})
     operator_type = trial.Operator
 
     def operator_fixture(command, *args):
@@ -398,7 +445,7 @@ def test_all_native_children_passing_is_not_sufficient_for_live_admission(
     r = trial.load(directory / "report.json")
     assert (
         r["attempts"][0]["native_status"]
-        == r["offline_companions"]["large"]["native_status"]
+        == r["offline_companions"]["paired-fixture"]["native_status"]
         == "passed"
     )
     comparison = r["paired_rest"]
@@ -441,7 +488,13 @@ def test_omitting_same_settled_frame_on_both_sides_cannot_hide_it():
     report = {
         "input_steps": [{"name": n} for n in names],
         "milestones": [
-            {"name": n, "phase_origin_ms": None, "shift_px": 0, "validation": {"png": n + ".png"}}
+            {
+                "name": n,
+                "phase_origin_ms": None,
+                "shift_px": 0,
+                "published_shift_px": 0,
+                "validation": {"png": n + ".png"},
+            }
             for n in names
         ],
     }

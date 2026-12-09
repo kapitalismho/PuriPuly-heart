@@ -89,7 +89,7 @@ async fn direct_viewport_and_surviving_arabic_descenders_match_before_motion() -
             difference::exact(&before, &after, &format!("surviving-descender-{i}"), |y| {
                 y <= last
             }),
-            difference::exact(&expected, &after, &format!("raw-descender-{i}"), |_| true),
+            content::stock(&format!("descender-{i}"), &expected, &after, false),
         ] {
             if let Err(e) = result {
                 errors.push(e.to_string());
@@ -127,7 +127,7 @@ async fn stock_stroked_combining_marks_match_full_viewport() -> Result<()> {
         let view = canonical(&mut gpu, b.clone(), false).await?;
         let expected = raw(&mut reference, b, false).await?;
         assert!(expected.chunks_exact(4).any(|p| p[3] == 255));
-        if let Err(e) = difference::exact(&expected, &view, &format!("raw-stock-{i}"), |_| true) {
+        if let Err(e) = content::stock(&format!("stock-{i}"), &expected, &view, false) {
             errors.push(e.to_string());
         }
     }

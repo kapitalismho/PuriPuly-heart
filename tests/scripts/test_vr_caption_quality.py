@@ -1,0 +1,264 @@
+"""Small independent files exercise stage admission; even internally matching hashes are not enough."""
+
+import pytest
+
+from scripts import vr_caption_trial as trial
+
+
+def bundle(root, fault):
+    prod = root / "PuriPulyHeartOverlay.exe"
+    prod.write_bytes(b"production fixture")
+    exe = root / "caption_motion_trial.exe"
+    exe.write_bytes(b"trial fixture")
+    src = "0" * 64
+    manifest = dict(
+        schema="basic-scroll-quality-evidence-v1",
+        status="passed",
+        source_pin="1" * 40,
+        source_manifest_sha256=src,
+        trial_exe_sha256=trial.sha256(exe),
+        production_exe_sha256=trial.sha256(prod),
+        oracles={},
+    )
+
+    def checksum(p):
+        return {"path": p.relative_to(root).as_posix(), "sha256": trial.sha256(p)}
+
+    def stock():
+        return dict(
+            compared_bytes=32,
+            ink=5,
+            changed_pixels=0,
+            max_channel_delta=0,
+            lost_nonzero=0,
+            gained_nonzero=0,
+            lost_opaque=0,
+            gained_opaque=0,
+            flat_channel_changes=0,
+            unmatched_components=0,
+            displaced_components=0,
+        )
+
+    def frame(n, generation=2):
+        return dict(
+            frame_id=n,
+            source_generation=generation,
+            unexplained_channels=0,
+            output_index=n % 2,
+            expected_shift_px=0.25,
+            sampled_shift_px=0.25,
+            compared_bytes=32,
+            visible_ink=5,
+        )
+
+    raw_bytes = bytes((50, 50, 50, 255)) * 8
+    for kind in sorted(trial.quality.GROUPS):
+        cases = [f"check::{kind}"]
+        rawroot = root / "checks/quality/raw" / kind
+        rawroot.mkdir(parents=True)
+        log = rawroot / "result.log"
+        executed = cases[0] if fault != "not-executed" else "unrelated::test"
+        log.write_text(f"test {executed} ... ok\ntest result: ok. 1 passed; 0 failed\n")
+        oracle = dict(
+            schema="basic-scroll-native-oracle-v1",
+            id=kind,
+            status="passed",
+            cases=cases,
+            raw_logs=[checksum(log)],
+            observations=[],
+        )
+        if kind == "same_source_fronts":
+            targets = [("divider-fractional", 1)]
+        elif kind == "stale_front":
+            targets = [("same-geometry-cancel-and-replace", 1)]
+        elif kind == "active_self":
+            targets = [
+                ("wrapped-active-secondary", s)
+                for s in (1, 1.2000000476837158)
+                if s == 1 or fault != "missing-large"
+            ]
+        else:
+            fixtures = [
+                *(f"stock-{i}" for i in range(6)),
+                *(f"descender-{i}" for i in range(4)),
+                *(
+                    f"exception-upper-{a}-secondary-{b}"
+                    for a in ("true", "false")
+                    for b in ("true", "false")
+                ),
+                *(
+                    f"fresh-companion-after-clear-{a}-{b}"
+                    for a in ("true", "false")
+                    for b in ("true", "false")
+                ),
+                "recovery-unoccluded",
+            ]
+            targets = [
+                (f, 1)
+                for f in fixtures
+                if f != "recovery-unoccluded" or fault != "missing-recovery"
+            ]
+        for fixture, scale in targets:
+            folder = rawroot / (fixture + "-" + str(scale))
+            folder.mkdir()
+            m = dict(kind=kind, case=cases[0], fixture=fixture, scale=scale, width=4, height=2)
+            if kind == "stale_front":
+                roles = ["front_before", "front_unpublished", "front_superseded"]
+                m.update(
+                    front_bytes=32,
+                    source_before=1,
+                    source_rejected=2,
+                    source_after=3,
+                    front_index=0,
+                    pending_index=1,
+                    rejected_source_pending=False,
+                    rejected_pose_pending=False,
+                    latest_pending=True,
+                )
+            elif kind == "same_source_fronts":
+                roles = ["a", "b"]
+                m.update(
+                    generation=2,
+                    frames=[frame(1), frame(2)],
+                    changed_pixels=0,
+                    negative_controls={
+                        k: dict(rejected=True, error="actual GPU pixels differed")
+                        for k in ("wrong_row", "stale_source", "equal_neighbor")
+                    },
+                )
+                if fault == "unexercised-negative":
+                    m["negative_controls"]["wrong_row"]["rejected"] = False
+            elif kind == "active_self":
+                roles = [
+                    "source_before",
+                    "source_after",
+                    "output_before",
+                    "output_after",
+                    "stock",
+                    "stock_before",
+                    "settled",
+                ]
+                m.update(
+                    variant="ActiveSelf",
+                    primary_lines=["wrapped", "primary"],
+                    secondary_text="secondary",
+                    full_primary_ink=5,
+                    full_secondary_ink=5,
+                    moving_primary_ink=3,
+                    moving_secondary_ink=2,
+                    source=stock(),
+                    stock={
+                        "primary": stock(),
+                        "secondary": stock(),
+                        "moving_primary_ink": 3,
+                        "moving_secondary_ink": 2,
+                    },
+                    stock_before={
+                        "primary": stock(),
+                        "secondary": stock(),
+                        "moving_primary_ink": 3,
+                        "moving_secondary_ink": 2,
+                    },
+                    matched_rest_bytes=32,
+                    frames=[frame(1, 1), frame(2, 2)],
+                    attribution={
+                        "old_generation": 1,
+                        "new_generation": 2,
+                        "old_frame_id": 1,
+                        "new_frame_id": 2,
+                        "source": stock(),
+                        "equal_neighbor_channels": 32,
+                        "unexplained_channels": 0,
+                    },
+                )
+                if fault == "secondary-empty":
+                    m["stock"]["secondary"]["ink"] = 0
+                if fault == "before-role-missing":
+                    del m["stock_before"]["secondary"]
+            else:
+                roles = ["reference", "candidate"]
+                m.update(comparison=stock(), exact_required=fixture.startswith("exception-upper-"))
+                if fault == "direct-no-reference" and fixture.startswith("exception-upper-"):
+                    m["exact_required"] = False
+            m["raw"] = {k: k + ".bgra" for k in roles}
+            refs = []
+            for k, file in m["raw"].items():
+                p = folder / file
+                differs = (
+                    fault == "changed-front"
+                    and k == "front_unpublished"
+                    or fault == "different-buffer-pixels"
+                    and k == "b"
+                    or fault == "different-exception-pixels"
+                    and k == "candidate"
+                    and fixture.startswith("exception-upper-")
+                )
+                p.write_bytes(bytes(32) if differs else raw_bytes)
+                refs.append(checksum(p))
+                if fault == "changed-after-hashing" and k == "front_unpublished":
+                    p.write_bytes(bytes(32))
+            mp = folder / "measurement.json"
+            if fault == "borrowed-test":
+                m["case"] = "another::test"
+            trial.save(mp, m)
+            obs = dict(
+                fixture=fixture, scale=scale, case=cases[0], measurement=checksum(mp), raw=refs
+            )
+            if fault == "traversal" and kind == "active_self":
+                obs["raw"][0]["path"] = "../" + refs[0]["path"]
+            if fault == "empty-evidence" and kind == "same_source_fronts":
+                obs = {}
+            oracle["observations"].append(obs)
+        op = root / f"checks/quality/{kind}.json"
+        trial.save(op, oracle)
+        rp = root / (
+            "checks/runners/viewport-lib-tests.exe"
+            if kind == "stale_front"
+            else "checks/runners/viewport-trial-tests.exe"
+        )
+        rp.parent.mkdir(exist_ok=True)
+        rp.write_bytes(rp.name.encode())
+        manifest["oracles"][kind] = dict(
+            artifact=checksum(op)["path"],
+            sha256=trial.sha256(op),
+            cases=cases,
+            runner=checksum(rp)["path"],
+            runner_sha256=trial.sha256(rp),
+        )
+    if fault == "wrong-product":
+        prod.write_bytes(b"other product")
+    out = root / "checks/quality-proof.json"
+    trial.save(out, manifest)
+    return exe, src, out
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "missing-large",
+        "missing-recovery",
+        "unexercised-negative",
+        "secondary-empty",
+        "direct-no-reference",
+        "before-role-missing",
+        "different-buffer-pixels",
+        "different-exception-pixels",
+        "changed-front",
+        "changed-after-hashing",
+        "empty-evidence",
+        "traversal",
+        "borrowed-test",
+        "not-executed",
+        "wrong-product",
+    ],
+)
+def test_admission_binds_actual_runner_raws_and_all_native_witnesses(tmp_path, fault):
+    exe, src, receipt = bundle(tmp_path, fault)
+    if fault is None:
+        assert trial.quality.verify(
+            tmp_path, trial.sha256(exe), src, trial.load, trial.sha256
+        ) == trial.sha256(receipt)
+        return
+    with pytest.raises(ValueError):
+        trial.quality.verify(tmp_path, trial.sha256(exe), src, trial.load, trial.sha256)

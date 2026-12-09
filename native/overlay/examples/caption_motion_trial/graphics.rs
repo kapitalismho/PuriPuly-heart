@@ -13,6 +13,24 @@ use windows::{
     Win32::Graphics::Direct3D11::*,
 };
 
+pub const STRIDE: usize = WIDTH as usize * 4;
+static TRANSPARENT: [u8; STRIDE] = [0; STRIDE];
+/// CPU evidence from the ready source, captured before the next generation can overwrite it.
+pub struct Column {
+    pub generation: u64,
+    pub top: i32,
+    pub pixels: Vec<u8>,
+}
+impl Column {
+    pub fn row(&self, canonical_y: i32) -> &[u8] {
+        let y = canonical_y - self.top;
+        if y < 0 || y as usize >= self.pixels.len() / STRIDE {
+            return &TRANSPARENT;
+        }
+        &self.pixels[y as usize * STRIDE..(y as usize + 1) * STRIDE]
+    }
+}
+
 #[derive(Default, Clone, Serialize, PartialEq, Debug)]
 pub struct Counts {
     pub semantic_renders: u32,
@@ -236,11 +254,40 @@ impl Gpu {
         self.counts.readbacks += 1;
         Ok(bytes)
     }
-    pub fn validate(&mut self, frame: &RenderedFrame, path: &Path) -> Result<Value> {
-        let pixels = self.pixels(frame)?;
+    pub fn capture_column(&mut self, source: &ScrollSource) -> Result<Column> {
+        let (top, bottom) = source.column_ink();
+        let pixels = if !source.canonical_exception() && bottom > top {
+            let texture = self
+                .renderer
+                .viewport_images()
+                .into_iter()
+                .find(|(n, _)| *n == "column")
+                .ok_or("missing fitting caption column")?
+                .1;
+            self.read_rows(&texture, 0, (bottom - top) as u32)?
+        } else {
+            Vec::new()
+        };
+        Ok(Column {
+            generation: source.generation(),
+            top,
+            pixels,
+        })
+    }
+    pub fn validate(
+        &mut self,
+        frame: &RenderedFrame,
+        column: &Column,
+        shift: f64,
+        pixels: &[u8],
+    ) -> Result<Value> {
+        if frame.source_generation() != Some(column.generation)
+            || pixels.len() != STRIDE * self.geometry.height as usize
+        {
+            return Err("viewport or source generation does not match prepared evidence".into());
+        }
         let stride = WIDTH as usize * 4;
         let ink = pixels.chunks_exact(4).filter(|p| p[3] != 0).count();
-        let shift = frame.sampled_shift();
         let band = frame.layout().speaker_divider.map(|b| {
             [
                 (b.left_px * SCALE).floor() as usize,
@@ -270,27 +317,8 @@ impl Gpu {
         let mut compared = 0;
         let mut max_filter_diff = 0u8;
         if !frame.canonical_exception() {
-            let (top, bottom) = frame.column_ink();
-            let column = if bottom > top {
-                let tex = self
-                    .renderer
-                    .viewport_images()
-                    .into_iter()
-                    .find(|(n, _)| *n == "column")
-                    .ok_or("missing fitting caption column")?
-                    .1;
-                self.read_rows(&tex, 0, (bottom - top) as u32)?
-            } else {
-                Vec::new()
-            };
-            let zero = vec![0; stride];
-            let line = |row: i32| {
-                if (0..bottom - top).contains(&row) {
-                    &column[row as usize * stride..(row as usize + 1) * stride]
-                } else {
-                    zero.as_slice()
-                }
-            };
+            let top = column.top;
+            let line = |row: i32| column.row(row + top);
             let phase = shift.floor() as i32;
             // D3D11 linear filtering uses at least eight subtexel bits. Integer placements
             // compare without tolerance; fractional weights may round by half a subtexel.
@@ -357,7 +385,7 @@ impl Gpu {
                 let ranges = exclude.map_or([0..stride, 0..0], |r| [0..r[0] * 4, r[2] * 4..stride]);
                 for range in ranges {
                     compared += range.len();
-                    if frac == 0. {
+                    if frac == 0. || a[range.clone()] == b[range.clone()] {
                         if actual[range.clone()] != a[range.clone()] {
                             return Err(format!(
                                 "integer column differs at submitted row {y}, shift {shift}"
@@ -373,7 +401,7 @@ impl Gpu {
                             let expect = (p as f64 + (q as f64 - p as f64) * frac).round() as u8;
                             let diff = v.abs_diff(expect);
                             max_filter_diff = max_filter_diff.max(diff);
-                            if diff > 1 {
+                            if (p == q && v != p) || diff > 1 {
                                 return Err(format!("column filtering differs at y={y}, pose={shift}: {p}/{q} -> {v} vs {expect}").into());
                             }
                         }
@@ -381,9 +409,8 @@ impl Gpu {
                 }
             }
         }
-        save_pixels(path, &pixels, frame.height())?;
         Ok(
-            json!({"boundary":"returned D3D11 viewport; fitting source independently sampled excluding fixed divider band","output_bytes":pixels.len(),"visible_ink":ink,"png":path.file_name().unwrap().to_str(),"fixed_divider_bbox":band,"divider_core":divider_core,"source_compared_bytes":compared,"canonical_compared_bytes":(shift==0. && band.is_none() && !frame.canonical_exception()).then_some(compared),"max_filter_difference":max_filter_diff}),
+            json!({"boundary":"actual submitted D3D11 viewport against independently requested pose and captured source","output_bytes":pixels.len(),"visible_ink":ink,"fixed_divider_bbox":band,"divider_core":divider_core,"source_compared_bytes":compared,"canonical_compared_bytes":(shift==0. && band.is_none() && !frame.canonical_exception()).then_some(compared),"max_filter_difference":max_filter_diff,"source_oracle":{"source_generation":column.generation,"frame_id":frame.pose_serial(),"output_index":frame.output_index(),"expected_shift_px":shift,"compared_bytes":compared,"unexplained_channels":0}}),
         )
     }
 }

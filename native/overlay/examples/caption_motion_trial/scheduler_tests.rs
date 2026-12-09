@@ -146,7 +146,7 @@ async fn live_clock_observes_successful_publications_and_terminal_pixels() -> Re
             fs::write(
                 opt.out.join("clock.json"),
                 serde_json::to_vec_pretty(
-                    &json!({"boundary":"paused Tokio live scheduling; real D3D11 returned pixels, controlled submit, no OpenVR","presentation_contract":PRESENTATION,"case":id,"variant":"scroll","delay_ms":delay,"input_steps":script,"milestones":run.milestones,"publication_trace":run.trace,"counters":run.gpu.counts}),
+                    &json!({"boundary":"paused Tokio live scheduling; real D3D11 returned pixels, controlled submit, no OpenVR","presentation_contract":PRESENTATION,"pixel_proof_contract":PIXEL_PROOF,"case":id,"variant":"scroll","delay_ms":delay,"input_steps":script,"milestones":run.milestones,"publication_trace":run.trace,"counters":run.gpu.counts}),
                 )?,
             )?;
         }
