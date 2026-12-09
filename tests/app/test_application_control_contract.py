@@ -2498,6 +2498,46 @@ async def test_activation_notice_cli_catalog_apply_and_durable_reload(
         await restarted.stop()
 
 
+@pytest.mark.asyncio
+async def test_chatbox_format_cli_apply_remembers_custom_template(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(path)
+    app = compose_headless_application(path)
+    key = "chatbox.source.format"
+    custom = "[{translation}]\\n{original}"
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("chatbox-format-control")
+        catalog = await control.query("settings.choices", {})
+        assert catalog["field_schemas"][key] == {"type": "string", "free_form": False}
+
+        async def apply(value: object, request_id: str) -> tuple[str, dict]:
+            submitted = await control.submit(
+                "settings.apply", {"changes": {key: value}}, request_id=request_id
+            )
+            result = await control.wait(submitted["operation_id"], timeout=5)
+            osc = (await control.query("settings.current", {}))["settings"]["intent"]["osc"]
+            return result["status"], osc
+
+        status, osc = await apply(custom, "custom-format")
+        assert status == "applied"
+        assert (osc["chatbox_source_format"], osc["chatbox_custom_format"]) == (custom, custom)
+
+        status, osc = await apply("{original} ({translation})", "standard-format")
+        assert status == "applied"
+        assert osc["chatbox_source_format"] == "{original} ({translation})"
+        assert osc["chatbox_custom_format"] == custom
+
+        for index, invalid in enumerate(("{original}", "{translation}" + "x" * 120, None, 1)):
+            status, after = await apply(invalid, f"invalid-format-{index}")
+            assert status == "rejected"
+            assert after == osc
+    finally:
+        await app.stop()
+
+
 class _ManagedStatusApplication(UiManagedRuntimeAdapter):
     def state(self):
         return SimpleNamespace(peer_translation_eula_accepted=False)

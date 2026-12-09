@@ -347,6 +347,7 @@ def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
         photo_route=intent.photo.route,
         photo_delete_translated=intent.photo.delete_translated,
         chatbox_source_format=intent.osc.chatbox_source_format,
+        chatbox_custom_format=intent.osc.chatbox_custom_format,
     )
 
 
@@ -605,7 +606,11 @@ def materialize_immediate_settings_intent(
     elif isinstance(intent, ChatboxSourceFormatSettingsIntent):
         updated = _with_intent(
             updated,
-            osc=replace(updated.intent.osc, chatbox_source_format=intent.format),
+            osc=replace(
+                updated.intent.osc,
+                chatbox_source_format=intent.format,
+                chatbox_custom_format=intent.custom_format,
+            ),
         )
     elif isinstance(intent, ActivationNoticeSettingsIntent):
         updated = _with_intent(

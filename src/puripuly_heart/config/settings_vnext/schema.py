@@ -24,6 +24,7 @@ from puripuly_heart.config.resolved import normalize_legacy_vad_onset_threshold
 from puripuly_heart.config.service_endpoints import DEFAULT_OPENROUTER_BROKER_BASE_URL
 from puripuly_heart.config.vad_defaults import DEFAULT_LOW_LATENCY_VAD_HANGOVER_MS
 from puripuly_heart.core.chatbox_format import (
+    DEFAULT_CHATBOX_CUSTOM_FORMAT,
     DEFAULT_CHATBOX_SOURCE_FORMAT,
     normalize_chatbox_source_format,
 )
@@ -737,6 +738,7 @@ class OscIntent:
     vrc_mic_intercept: bool = False
     chatbox_include_source: bool = False
     chatbox_source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
+    chatbox_custom_format: str = DEFAULT_CHATBOX_CUSTOM_FORMAT
     activation_notice_enabled: bool = True
 
     def __post_init__(self) -> None:
@@ -771,6 +773,13 @@ class OscIntent:
             self,
             "chatbox_source_format",
             normalize_chatbox_source_format(self.chatbox_source_format),
+        )
+        object.__setattr__(
+            self,
+            "chatbox_custom_format",
+            normalize_chatbox_source_format(
+                self.chatbox_custom_format, DEFAULT_CHATBOX_CUSTOM_FORMAT
+            ),
         )
         object.__setattr__(self, "port", send_port)
         object.__setattr__(self, "send_port", send_port)

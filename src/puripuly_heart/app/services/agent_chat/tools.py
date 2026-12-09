@@ -72,6 +72,7 @@ def _approval_groups(changes: dict) -> list[dict]:
                 for pair in (
                     ("translation.model", "translation.connection"),
                     ("audio.input_host_api", "audio.input_device"),
+                    ("chatbox.source.enabled", "chatbox.source.format"),
                 )
                 if key in pair
             ),

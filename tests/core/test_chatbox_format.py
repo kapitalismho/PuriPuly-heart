@@ -14,8 +14,10 @@ from puripuly_heart.app.wiring.wiring_provider_runtime import (
 from puripuly_heart.config.settings_vnext import serialization
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, OscIntent
 from puripuly_heart.core.chatbox_format import (
+    DEFAULT_CHATBOX_CUSTOM_FORMAT,
     DEFAULT_CHATBOX_SOURCE_FORMAT,
     MAX_CHATBOX_SOURCE_FORMAT_CHARS,
+    chatbox_output_mode,
     format_chatbox_source,
     normalize_chatbox_source_format,
     valid_chatbox_source_format,
@@ -55,15 +57,45 @@ def test_format_validation() -> None:
 
 def test_osc_settings_default_and_normalize_format() -> None:
     assert OscIntent().chatbox_source_format == DEFAULT_CHATBOX_SOURCE_FORMAT
-    assert OscIntent(chatbox_source_format="{original}").chatbox_source_format == (
-        DEFAULT_CHATBOX_SOURCE_FORMAT
+    assert OscIntent().chatbox_custom_format == DEFAULT_CHATBOX_CUSTOM_FORMAT
+    osc = OscIntent(chatbox_source_format="{original}", chatbox_custom_format="{original}")
+    assert osc.chatbox_source_format == DEFAULT_CHATBOX_SOURCE_FORMAT
+    assert osc.chatbox_custom_format == DEFAULT_CHATBOX_CUSTOM_FORMAT
+
+
+@pytest.mark.parametrize(
+    ("include_source", "source_format", "expected"),
+    [
+        (False, "[{translation}] {original}", "off"),
+        (True, DEFAULT_CHATBOX_SOURCE_FORMAT, "on"),
+        (True, "{original}", "on"),
+        (True, "[{translation}] {original}", "custom"),
+    ],
+)
+def test_chatbox_output_mode(include_source: bool, source_format: str, expected: str) -> None:
+    assert chatbox_output_mode(include_source, source_format) == expected
+
+
+def test_custom_format_survives_preset_selection_and_reload() -> None:
+    settings = materialize_immediate_settings_intent(
+        AppSettingsVNext(),
+        ChatboxSourceFormatSettingsIntent(
+            DEFAULT_CHATBOX_SOURCE_FORMAT, "[{translation}] {original}"
+        ),
     )
+
+    restored = serialization.from_dict(serialization.to_dict(settings))
+
+    assert restored.intent.osc.chatbox_source_format == DEFAULT_CHATBOX_SOURCE_FORMAT
+    assert restored.intent.osc.chatbox_custom_format == "[{translation}] {original}"
 
 
 def test_format_setting_round_trips_and_reaches_runtime() -> None:
     settings = materialize_immediate_settings_intent(
         AppSettingsVNext(),
-        ChatboxSourceFormatSettingsIntent("{original}\\n{translation}"),
+        ChatboxSourceFormatSettingsIntent(
+            "{original}\\n{translation}", "{original}\\n{translation}"
+        ),
     )
 
     assert settings.intent.osc.chatbox_source_format == "{original}\\n{translation}"
@@ -76,10 +108,12 @@ def test_format_setting_round_trips_and_reaches_runtime() -> None:
 def test_settings_without_format_use_default() -> None:
     data = serialization.to_dict(AppSettingsVNext())
     del data["intent"]["osc"]["chatbox_source_format"]
+    del data["intent"]["osc"]["chatbox_custom_format"]
 
     restored = serialization.from_dict(data)
 
     assert restored.intent.osc.chatbox_source_format == DEFAULT_CHATBOX_SOURCE_FORMAT
+    assert restored.intent.osc.chatbox_custom_format == DEFAULT_CHATBOX_CUSTOM_FORMAT
     assert replace(restored.intent.osc, chatbox_source_format="x").chatbox_source_format == (
         DEFAULT_CHATBOX_SOURCE_FORMAT
     )

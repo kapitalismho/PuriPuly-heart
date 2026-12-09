@@ -94,6 +94,13 @@ describe('app protocol contracts', () => {
     expect(offered(8).properties.changes.properties['overlay.vr_compatibility_mode']).toEqual({ type: 'boolean' });
   });
 
+  it.each([[7, false], [8, true]] as const)('offers the chatbox format template only to compatible apps (protocol %i)', (protocol, offered) => {
+    const parameters = contracts.get(protocol)!.tools.find(({ name }) => name === 'manage_proposal')?.parameters;
+    const field = ['properties', 'changes', 'properties', 'chatbox.source.format'];
+    if (offered) expect(parameters).toHaveProperty(field, { type: 'string' });
+    else expect(parameters).not.toHaveProperty(field);
+  });
+
   it.each(supportedProtocols)('serves recorded protocol %i app requests with that protocol contract', async (protocol) => {
     const contract = contracts.get(protocol)!;
     const names = contract.tools.map((tool) => tool.name);
