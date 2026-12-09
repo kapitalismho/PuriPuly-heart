@@ -1901,6 +1901,9 @@ impl WindowsCaptionRenderer {
                 top_px: 0.,
                 bottom_px: pixel_height as f32 / self.raster_scale,
             };
+        } else {
+            damage_band.top_px = damage_band.top_px.floor().clamp(0., pixel_height as f32);
+            damage_band.bottom_px = damage_band.bottom_px.ceil().clamp(0., pixel_height as f32);
         }
         let clip = D2D_RECT_F {
             left: 0.,
@@ -1915,27 +1918,14 @@ impl WindowsCaptionRenderer {
                     .SetDpi(96. * self.raster_scale, 96. * self.raster_scale);
             }
             self.d2d_context.BeginDraw();
-            self.d2d_context.PushAxisAlignedClip(
-                &D2D_RECT_F {
-                    left: 0.0,
-                    top: damage_band.top_px,
-                    right: layout.surface_width_px as f32,
-                    bottom: damage_band.bottom_px,
-                },
-                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-            );
+            self.d2d_context
+                .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             self.d2d_context.Clear(Some(&D2D1_COLOR_F {
                 r: 0.0,
                 g: 0.0,
                 b: 0.0,
                 a: clear_alpha,
             }));
-            self.d2d_context.PopAxisAlignedClip();
-        }
-
-        unsafe {
-            self.d2d_context
-                .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         }
         let render_result = (|| {
             for block in &layout.visible_blocks {
@@ -2979,12 +2969,20 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn windows_graphics_caption_motion_pixels() {
+        for geometry in [None, Some(super::Geometry::new(1.))] {
+            assert_caption_motion_pixels(geometry);
+        }
+    }
+
+    #[cfg(windows)]
+    fn assert_caption_motion_pixels(geometry: Option<super::Geometry>) {
         let policy = CaptionLayoutPolicy::default();
         let presentation = CaptionPresentation {
             speaker_divider: true,
             ..Default::default()
         };
-        let mut renderer = super::WindowsCaptionRenderer::new(None, None).unwrap();
+        let mut renderer = super::WindowsCaptionRenderer::new(None, geometry).unwrap();
+        let raster = renderer.raster_scale;
         let (width, height) = policy.surface_size_for_presentation(&presentation);
         let top = 40.0;
         let lower_top = top + policy.stable_block_height_px(true, 1.0) + 36.0;
@@ -3011,8 +3009,34 @@ mod tests {
             .unwrap();
         let original_texture = baseline.texture_ptr();
         let baseline_pixels = texture_pixels(&renderer);
-        let bands = [(48, 398), (870, height as usize)];
-        let stride = width as usize * 4;
+        let px = |dip: f32| (dip * raster).round() as usize;
+        assert_eq!(
+            (baseline.width() as usize, baseline.height() as usize),
+            (px(width as f32), px(height as f32))
+        );
+        let shift = 6;
+        let bands = [
+            (px(48.), px(392.) + shift),
+            (px(870.), baseline.height() as usize),
+        ];
+        let stride = baseline.width() as usize * 4;
+        let band = baseline.layout().speaker_divider.unwrap();
+        let x = px((band.left_px + band.right_px) * 0.5);
+        let y = px((band.top_px + band.bottom_px) * 0.5);
+        assert_eq!(
+            &baseline_pixels[y * stride + x * 4..y * stride + x * 4 + 4],
+            &[230, 230, 230, 255]
+        );
+        let secondary = baseline.layout().visible_blocks[0]
+            .secondary_line
+            .as_ref()
+            .unwrap()
+            .visual_bounds;
+        assert!(
+            baseline_pixels[px(secondary.top_px) * stride..px(secondary.bottom_px) * stride]
+                .chunks_exact(4)
+                .any(|p| p[3] == 255)
+        );
         for (index, (start, end)) in bands.into_iter().enumerate() {
             let rest = &baseline.layout().visible_blocks[index];
             let font_size = if index == 0 {
@@ -3022,8 +3046,7 @@ mod tests {
                 rest.secondary_line.as_ref().unwrap().font_size_px
             };
             let mut moving = blocks.clone();
-            let shift = 6;
-            moving[index].main_slide_remaining = shift as f32 / (0.09 * font_size);
+            moving[index].main_slide_remaining = shift as f32 / (raster * 0.09 * font_size);
             let moved = renderer
                 .render(
                     &policy,
@@ -3055,6 +3078,8 @@ mod tests {
                 .unwrap();
             let full_pixels = texture_pixels(&renderer);
             if moved_pixels != full_pixels {
+                let width = moved.width();
+                let height = moved.height();
                 let mut extent = [width as usize, height as usize, 0, 0];
                 let mut counts = [0usize; 3];
                 let mut first = [None; 3];
@@ -3100,7 +3125,8 @@ mod tests {
                     }
                 }
                 if let Some(dir) = std::env::var_os("PURIPULY_TRIAL_DIFF_EVIDENCE") {
-                    let dir = std::path::PathBuf::from(dir).join(format!("slide-damage-{index}"));
+                    let dir =
+                        std::path::PathBuf::from(dir).join(format!("slide-damage-{width}-{index}"));
                     std::fs::create_dir_all(&dir).unwrap();
                     for (label, pixels) in [
                         ("baseline", &baseline_pixels),
@@ -3125,16 +3151,37 @@ mod tests {
             );
             expected[(start + shift) * stride..end * stride]
                 .copy_from_slice(&baseline_pixels[start * stride..line_end * stride]);
-            let first_mismatch = moved_pixels.iter().zip(&expected).enumerate().find(
-                |(byte, (actual, expected))| {
-                    let tolerance = u8::from((start..end).contains(&(byte / stride)));
-                    actual.abs_diff(**expected) > tolerance
-                },
-            );
-            assert!(
-                first_mismatch.is_none(),
-                "slot {index}: unexpected pixel {first_mismatch:?}"
-            );
+            if raster == 1. {
+                let first_mismatch = moved_pixels.iter().zip(&expected).enumerate().find(
+                    |(byte, (actual, expected))| {
+                        let tolerance = u8::from((start..end).contains(&(byte / stride)));
+                        actual.abs_diff(**expected) > tolerance
+                    },
+                );
+                assert!(
+                    first_mismatch.is_none(),
+                    "slot {index}: unexpected pixel {first_mismatch:?}"
+                );
+            } else {
+                assert!(
+                    moved_pixels[..start * stride] == expected[..start * stride]
+                        && moved_pixels[end * stride..] == expected[end * stride..],
+                    "3072 slot {index}: stationary pixels changed"
+                );
+                let occupied_rows = |p: &[u8]| {
+                    let mut rows = p[start * stride..end * stride]
+                        .chunks_exact(stride)
+                        .enumerate()
+                        .filter_map(|(y, row)| row.chunks_exact(4).any(|p| p[3] != 0).then_some(y));
+                    let first = rows.next().unwrap();
+                    (first, rows.next_back().unwrap_or(first))
+                };
+                assert_eq!(
+                    occupied_rows(&moved_pixels),
+                    occupied_rows(&expected),
+                    "3072 slot {index}: main ink did not move {shift} physical rows"
+                );
+            }
 
             let settled = renderer
                 .render(
