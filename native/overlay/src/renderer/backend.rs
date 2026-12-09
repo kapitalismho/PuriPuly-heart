@@ -3026,7 +3026,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_graphics_ruby_layout_replays_retained_glyphs_after_intervening_plain_scene() {
-        let renderer = super::WindowsCaptionRenderer::new(None).unwrap();
+        let renderer = super::WindowsCaptionRenderer::new(None, None).unwrap();
         let policy = CaptionLayoutPolicy::default();
         let presentation = CaptionPresentation::default();
         let mut plain = CaptionBlock::new("peer", "도쿄역에서 만나요.");

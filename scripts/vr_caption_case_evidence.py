@@ -459,9 +459,9 @@ def reading_sequence(report, marks):
                 "reading changed the fixed slot bounds",
             )
             for row in (*primary, *([secondary] if secondary else []), *rows["guides"]):
-                l, t, r, b = row["ink_bounds"]
+                left, t, r, b = row["ink_bounds"]
                 require(
-                    0 <= l * scale <= r * scale <= report["geometry"]["viewport"][0]
+                    0 <= left * scale <= r * scale <= report["geometry"]["viewport"][0]
                     and top <= math.floor(t * scale) <= math.ceil(b * scale) <= top + height,
                     "shaped base or guide is outside its protected reading slot",
                 )

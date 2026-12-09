@@ -81,10 +81,15 @@ Future<List<_InkBand>> _scanSlot(WidgetTester tester, Key key) async {
   return bands;
 }
 
-Future<List<_InkBand>> _observeSlot(WidgetTester tester, Key key, List<int> roles) async {
+Future<List<_InkBand>> _observeSlot(
+  WidgetTester tester,
+  Key key,
+  List<int> roles,
+) async {
   for (var attempt = 0; attempt < 12; attempt++) {
     final observed = await _scanSlot(tester, key);
-    if (listEquals(observed.map((b) => b.role).toList(), roles)) return observed;
+    if (listEquals(observed.map((b) => b.role).toList(), roles))
+      return observed;
     await tester.pump();
   }
   fail('No frame with complete ink bands $roles');
@@ -309,105 +314,195 @@ void main() {
       backend.dispose();
     },
   );
-  testWidgets('fixed slot keeps complete base rows and prefers secondary guides when both compete',
-      (tester) async {
-    const width = 260;
-    const frame = ValueKey('fixed-caption-frame');
-    ReadingParagraph role(bool main, bool guided, {bool pending = false}) {
-      final base = main ? '田\n田' : '口';
-      return ReadingParagraph(
-        text: base,
-        runs: !guided || pending ? const [] : main
-            ? const [('田', 'HH'), ('\n', null), ('田', 'HH')]
-            : const [('口', 'HHH')],
-        style: TextStyle(fontFamily: font, height: 1.24, fontSize: main ? 36.9 : 25,
-            color: main ? const Color(0xffff0000) : const Color(0xff0000ff)),
-        align: TextAlign.center, maxLines: main ? 2 : 1,
-        readingSize: main ? 22 : 18, readingBand: !guided ? 0 : main ? 30 : 25,
-      );
-    }
+  testWidgets(
+    'fixed slot keeps complete base rows and prefers secondary guides when both compete',
+    (tester) async {
+      const width = 260;
+      const frame = ValueKey('fixed-caption-frame');
+      ReadingParagraph role(bool main, bool guided, {bool pending = false}) {
+        final base = main ? '田\n田' : '口';
+        return ReadingParagraph(
+          text: base,
+          runs: !guided || pending
+              ? const []
+              : main
+              ? const [('田', 'HH'), ('\n', null), ('田', 'HH')]
+              : const [('口', 'HHH')],
+          style: TextStyle(
+            fontFamily: font,
+            height: 1.24,
+            fontSize: main ? 36.9 : 25,
+            color: main ? const Color(0xffff0000) : const Color(0xff0000ff),
+          ),
+          align: TextAlign.center,
+          maxLines: main ? 2 : 1,
+          readingSize: main ? 22 : 18,
+          readingBand: !guided
+              ? 0
+              : main
+              ? 30
+              : 25,
+        );
+      }
 
-    Future<void> mount(int height, bool main, bool secondary,
-        {bool pending = false, ReadingParagraph? overrideMain}) =>
-        tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: MediaQuery(
-          data: const MediaQueryData(devicePixelRatio: 1),
-          child: Center(child: RepaintBoundary(key: frame, child: SizedBox(
-            width: width.toDouble(), height: height.toDouble(), child: FixedCaptionSlot(
-              primary: overrideMain ?? role(true, main, pending: pending),
-              secondary: role(false, secondary, pending: pending),
+      Future<void> mount(
+        int height,
+        bool main,
+        bool secondary, {
+        bool pending = false,
+        ReadingParagraph? overrideMain,
+      }) => tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: MediaQuery(
+            data: const MediaQueryData(devicePixelRatio: 1),
+            child: Center(
+              child: RepaintBoundary(
+                key: frame,
+                child: SizedBox(
+                  width: width.toDouble(),
+                  height: height.toDouble(),
+                  child: FixedCaptionSlot(
+                    primary: overrideMain ?? role(true, main, pending: pending),
+                    secondary: role(false, secondary, pending: pending),
+                  ),
+                ),
+              ),
             ),
-          ))),
-        )));
+          ),
+        ),
+      );
 
-    Future<List<_InkBand>> observe(List<int> expected) => _observeSlot(tester, frame, expected);
+      Future<List<_InkBand>> observe(List<int> expected) =>
+          _observeSlot(tester, frame, expected);
 
-    await mount(220, true, true, pending: true);
-    expect((await _scanSlot(tester, frame)).map((b) => b.role), [0, 0, 1]);
-    await mount(220, true, true);
-    final both = await observe([0, 0, 0, 0, 1, 1]);
-    await mount(163, false, true);
-    final secondary = await observe([0, 0, 1, 1]);
-    await mount(163, true, false);
-    final primary = await observe([0, 0, 0, 0, 1]);
-    int minHeight(List<_InkBand> bands) =>
-        bands.fold<int>(0, (h, b) => h + b.rgba.length ~/ (width * 4)) + 4 + 2 * (bands.length - 1) + 1;
-    final competition = minHeight(primary) > minHeight(secondary) ? minHeight(primary) : minHeight(secondary);
-    expect(competition, lessThan(minHeight(both)));
-    await mount(competition, true, true);
-    final winning = await observe([0, 0, 1, 1]);
-    expect(winning.map((b) => b.rgba), equals(secondary.map((b) => b.rgba)));
+      await mount(220, true, true, pending: true);
+      expect((await _scanSlot(tester, frame)).map((b) => b.role), [0, 0, 1]);
+      await mount(220, true, true);
+      final both = await observe([0, 0, 0, 0, 1, 1]);
+      await mount(163, false, true);
+      final secondary = await observe([0, 0, 1, 1]);
+      await mount(163, true, false);
+      final primary = await observe([0, 0, 0, 0, 1]);
+      int minHeight(List<_InkBand> bands) =>
+          bands.fold<int>(0, (h, b) => h + b.rgba.length ~/ (width * 4)) +
+          4 +
+          2 * (bands.length - 1) +
+          1;
+      final competition = minHeight(primary) > minHeight(secondary)
+          ? minHeight(primary)
+          : minHeight(secondary);
+      expect(competition, lessThan(minHeight(both)));
+      await mount(competition, true, true);
+      final winning = await observe([0, 0, 1, 1]);
+      expect(winning.map((b) => b.rgba), equals(secondary.map((b) => b.rgba)));
 
-    await mount(220, true, true, pending: true);
-    await mount(220, true, true);
-    final cached = await _scanSlot(tester, frame);
-    expect(cached.map((b) => b.rgba), equals(both.map((b) => b.rgba)));
+      await mount(220, true, true, pending: true);
+      await mount(220, true, true);
+      final cached = await _scanSlot(tester, frame);
+      expect(cached.map((b) => b.rgba), equals(both.map((b) => b.rgba)));
 
-    final base = role(true, true);
-    await mount(163, true, true, overrideMain: ReadingParagraph(
-      text: base.text, runs: [(base.text, 'HH')], style: base.style, readingSize: base.readingSize,
-      readingBand: base.readingBand, align: base.align, maxLines: 2,
-    ));
-    final recovered = await observe([0, 0, 1, 1]);
-    expect(recovered.map((b) => b.rgba), equals(secondary.map((b) => b.rgba)));
-  });
-  testWidgets('Flet legacy main slide carries its guide but not the secondary role', (tester) async {
-    const frame = ValueKey('legacy-main-slide');
-    final backend = FletBackend(pageUri: Uri.parse('http://127.0.0.1/'), assetsDir: '',
-        multiView: false, extensions: [Extension()]);
-    final control = Control.fromMap({
-      '_i': 1, '_c': 'PuriCaptionSlot', 'compact': true, 'width': 260, 'height': 220,
-      'controls': [
-        for (var i = 0; i < 2; i++) {
-          '_i': 2 + 2 * i, '_c': 'Container', 'height': i == 0 ? 100 : 32, 'width': 260,
-          'content': {
-            '_i': 3 + 2 * i, '_c': 'PuriReadingText', 'font_family': font,
-            'size': i == 0 ? 36.9 : 25, 'color': i == 0 ? '#ff0000' : '#0000ff',
-            'text_align': 'center', 'max_lines': i == 0 ? 2 : 1,
-            'value': i == 0 ? '田' : '口', 'reserve_readings': true,
-            'reading_size': i == 0 ? 22 : 18, 'reading_band': i == 0 ? 30 : 25,
-            'reading_runs': [[i == 0 ? '田' : '口', 'HH']],
-          },
-        },
-      ],
-    }, backend);
-    await tester.pumpWidget(ChangeNotifierProvider<FletBackend>.value(
-      value: backend,
-      child: material.MaterialApp(home: material.Scaffold(body: MediaQuery(
-        data: const MediaQueryData(devicePixelRatio: 1),
-        child: Center(child: RepaintBoundary(key: frame, child: ControlWidget(control: control))),
-      ))),
-    ));
-    final before = await _observeSlot(tester, frame, [0, 0, 1, 1]);
-    final main = control.children('controls').first;
-    main.properties['offset'] = {'x': 0, 'y': -4 / 100, 'transform_hit_tests': false};
-    main.notifyListeners();
-    await tester.pump();
-    final after = await _scanSlot(tester, frame);
-    expect(after.map((b) => b.top), before.map((b) => b.top - (b.role == 0 ? 4 : 0)));
-    expect(after.map((b) => b.rgba), equals(before.map((b) => b.rgba)));
-    await tester.pumpWidget(const SizedBox.shrink());
-    backend.dispose();
-  });
+      final base = role(true, true);
+      await mount(
+        163,
+        true,
+        true,
+        overrideMain: ReadingParagraph(
+          text: base.text,
+          runs: [(base.text, 'HH')],
+          style: base.style,
+          readingSize: base.readingSize,
+          readingBand: base.readingBand,
+          align: base.align,
+          maxLines: 2,
+        ),
+      );
+      final recovered = await observe([0, 0, 1, 1]);
+      expect(
+        recovered.map((b) => b.rgba),
+        equals(secondary.map((b) => b.rgba)),
+      );
+    },
+  );
+  testWidgets(
+    'Flet legacy main slide carries its guide but not the secondary role',
+    (tester) async {
+      const frame = ValueKey('legacy-main-slide');
+      final backend = FletBackend(
+        pageUri: Uri.parse('http://127.0.0.1/'),
+        assetsDir: '',
+        multiView: false,
+        extensions: [Extension()],
+      );
+      final control = Control.fromMap({
+        '_i': 1,
+        '_c': 'PuriCaptionSlot',
+        'compact': true,
+        'width': 260,
+        'height': 220,
+        'controls': [
+          for (var i = 0; i < 2; i++)
+            {
+              '_i': 2 + 2 * i,
+              '_c': 'Container',
+              'height': i == 0 ? 100 : 32,
+              'width': 260,
+              'content': {
+                '_i': 3 + 2 * i,
+                '_c': 'PuriReadingText',
+                'font_family': font,
+                'size': i == 0 ? 36.9 : 25,
+                'color': i == 0 ? '#ff0000' : '#0000ff',
+                'text_align': 'center',
+                'max_lines': i == 0 ? 2 : 1,
+                'value': i == 0 ? '田' : '口',
+                'reserve_readings': true,
+                'reading_size': i == 0 ? 22 : 18,
+                'reading_band': i == 0 ? 30 : 25,
+                'reading_runs': [
+                  [i == 0 ? '田' : '口', 'HH'],
+                ],
+              },
+            },
+        ],
+      }, backend);
+      await tester.pumpWidget(
+        ChangeNotifierProvider<FletBackend>.value(
+          value: backend,
+          child: material.MaterialApp(
+            home: material.Scaffold(
+              body: MediaQuery(
+                data: const MediaQueryData(devicePixelRatio: 1),
+                child: Center(
+                  child: RepaintBoundary(
+                    key: frame,
+                    child: ControlWidget(control: control),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final before = await _observeSlot(tester, frame, [0, 0, 1, 1]);
+      final main = control.children('controls').first;
+      main.properties['offset'] = {
+        'x': 0,
+        'y': -4 / 100,
+        'transform_hit_tests': false,
+      };
+      main.notifyListeners();
+      await tester.pump();
+      final after = await _scanSlot(tester, frame);
+      expect(
+        after.map((b) => b.top),
+        before.map((b) => b.top - (b.role == 0 ? 4 : 0)),
+      );
+      expect(after.map((b) => b.rgba), equals(before.map((b) => b.rgba)));
+      await tester.pumpWidget(const SizedBox.shrink());
+      backend.dispose();
+    },
+  );
   test('approved two-line height fits wrapped primary pairs at each preset and fallback', () {
     for (final base in [20.0, 29.0, 35.0, 41.0, 50.0, 56.0]) {
       final reading = (base * 22 / 41).clamp(18.0, double.infinity);

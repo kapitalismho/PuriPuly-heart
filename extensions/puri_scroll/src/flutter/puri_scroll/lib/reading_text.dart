@@ -20,7 +20,8 @@ class CaptionSlotControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!control.getBool('compact', false)!) return ColumnControl(control: control);
+    if (!control.getBool('compact', false)!)
+      return ColumnControl(control: control);
     final regions = control.children('controls', visibleOnly: false);
     final texts = [for (final region in regions) region.child('content')!];
     return LayoutControl(
@@ -29,11 +30,15 @@ class CaptionSlotControl extends StatelessWidget {
         listenable: Listenable.merge([...regions, ...texts]),
         builder: (context, _) {
           ReadingParagraph role(int i) => ReadingTextControl.paragraphOf(
-            context, texts[i], ReadingTextControl.runsOf(texts[i]),
+            context,
+            texts[i],
+            ReadingTextControl.runsOf(texts[i]),
           );
           return FixedCaptionSlot(
             primary: role(0),
-            secondary: regions.length > 1 && regions[1].visible ? role(1) : null,
+            secondary: regions.length > 1 && regions[1].visible
+                ? role(1)
+                : null,
             wrapPrimary: (child, size) => Align(
               alignment: Alignment.topCenter,
               child: LayoutControl(
@@ -63,7 +68,8 @@ class ReadingTextControl extends StatelessWidget {
       control.getList<ReadingRun>('reading_runs', (e) {
         final pair = e as List;
         return (pair[0] as String, pair[1] as String?);
-      }) ?? const <ReadingRun>[];
+      }) ??
+      const <ReadingRun>[];
 
   static ReadingParagraph paragraphOf(
     BuildContext context,
@@ -84,7 +90,8 @@ class ReadingTextControl extends StatelessWidget {
       runs: runs,
       style: style,
       readingSize: control.getDouble('reading_size', 14)!,
-      readingBand: control.getBool('reserve_readings', false)! || runs.isNotEmpty
+      readingBand:
+          control.getBool('reserve_readings', false)! || runs.isNotEmpty
           ? control.getDouble('reading_band', 18)!
           : 0,
       align: control.getTextAlign('text_align', TextAlign.start)!,
@@ -309,7 +316,10 @@ class ReadingLayout {
             maxLines: limit,
           )
           ..setPlaceholderDimensions(dimensions)
-          ..layout(minWidth: minWidth, maxWidth: singlePhysicalRow ? double.infinity : box.maxWidth);
+          ..layout(
+            minWidth: minWidth,
+            maxWidth: singlePhysicalRow ? double.infinity : box.maxWidth,
+          );
     var metrics = paragraph.computeLineMetrics();
     truncated = paragraph.didExceedMaxLines;
     if (truncated) {

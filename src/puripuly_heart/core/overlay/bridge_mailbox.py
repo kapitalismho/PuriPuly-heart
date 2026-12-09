@@ -216,14 +216,16 @@ class OverlayBridgeMailbox:
             if (omit_primary and not primary) or (omit_secondary and not secondary):
                 continue
             blocks = [
-                replace(
-                    b,
-                    primary_readings=None if omit_primary else b.primary_readings,
-                    secondary_readings=None if omit_secondary else b.secondary_readings,
+                (
+                    replace(
+                        b,
+                        primary_readings=None if omit_primary else b.primary_readings,
+                        secondary_readings=None if omit_secondary else b.secondary_readings,
+                    )
+                    if (omit_primary and b.primary_readings is not None)
+                    or (omit_secondary and b.secondary_readings is not None)
+                    else b
                 )
-                if (omit_primary and b.primary_readings is not None)
-                or (omit_secondary and b.secondary_readings is not None)
-                else b
                 for b in snapshot.blocks
             ]
             envelope = self.make_scene(

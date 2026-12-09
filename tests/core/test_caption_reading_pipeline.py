@@ -1291,7 +1291,9 @@ async def test_empty_secondary_reservation_changes_without_extending_source_life
         await timeline.advance(1)
         before = surface.snapshots[-1]
         await presenter.emit(
-            replace(source, event_id="pending", seq=3, caption_revision=2, translation_expected=True)
+            replace(
+                source, event_id="pending", seq=3, caption_revision=2, translation_expected=True
+            )
         )
         await timeline.advance(0)
         scene = surface.snapshots[-1]

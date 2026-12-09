@@ -274,12 +274,12 @@ def reading_measurement(m, raws, paths):
             and (e["role"], e["text"]) == (role, guide["text"]),
             "guide shrunk below its independent size or belongs to the wrong row",
         )
-        l, t, r, b = guide["ink_bounds"]
+        left, t, r, b = guide["ink_bounds"]
         box = e["bbox"]
         require(
             box
             == [
-                math.floor(l * 0.75),
+                math.floor(left * 0.75),
                 math.floor(t * 0.75),
                 math.ceil(r * 0.75),
                 math.ceil(b * 0.75),
