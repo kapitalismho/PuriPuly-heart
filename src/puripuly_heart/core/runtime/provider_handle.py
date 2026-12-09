@@ -198,7 +198,15 @@ class ProviderRuntimeHandle:
             self._start_event_loop_if_needed()
             return True
 
-    async def replace_provider(self, provider: object | None, *, start: bool) -> object | None:
+    async def replace_provider(
+        self,
+        provider: object | None,
+        *,
+        start: bool,
+        authorize_publication: Callable[[], None] | None = None,
+    ) -> object | None:
+        """Replace the provider; authorize the caller-owned candidate immediately before assignment."""
+
         async with self._lock:
             if self._is_qwen_provider(provider):
                 await self._reclaim_qwen_resources_locked(
@@ -207,8 +215,12 @@ class ProviderRuntimeHandle:
                 )
             await self._cancel_idle_release_task()
             old_provider = self._provider
-            self._generation += 1
+            if authorize_publication is None:
+                self._generation += 1
             await self._cancel_event_task()
+            if authorize_publication is not None:
+                authorize_publication()
+                self._generation += 1
             self._provider = provider
             self._closed = False
             self._bind_scoped_event_sink(provider, self._generation)

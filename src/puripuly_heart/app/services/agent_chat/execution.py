@@ -65,6 +65,10 @@ CARD_COMMANDS = frozenset({"secrets.delete", "auth.logout", "overlay.position.re
 CLI_ONLY_COMMANDS = frozenset(
     {
         "app.stop",
+        "voice_input.set",
+        "presets.save",
+        "presets.rename",
+        "presets.apply",
         "audio.test",
         "audio.target.set",
         "models.install",
@@ -85,7 +89,16 @@ CLI_ONLY_COMMANDS = frozenset(
         "overlay.calibrate",
     }
 )
-CLI_ONLY_QUERIES = frozenset({"audio.processes", "audio.target", "photo.status"})
+CLI_ONLY_QUERIES = frozenset(
+    {
+        "audio.processes",
+        "audio.target",
+        "photo.status",
+        "presets.inspect",
+        "voice_input.status",
+        "voice_input.interpret",
+    }
+)
 QUERY_DOMAINS = {
     "app.status": "app",
     "settings.current": "settings",

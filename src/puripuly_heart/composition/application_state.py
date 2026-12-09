@@ -26,6 +26,7 @@ class ApplicationUiStateAdapter:
     managed: ManagedAccountComponents
     calibration: OverlayCalibrationApplicationOwner
     audio_test: Callable[[], AudioTestRuntime | None]
+    translation_provider_bound: Callable[[AppSettingsVNext], bool]
 
     @property
     def compatibility_settings(self) -> AppSettingsVNext | None:
@@ -39,7 +40,10 @@ class ApplicationUiStateAdapter:
     @property
     def translation_runtime_ready(self) -> bool | None:
         runtime = self.pipeline.llm_runtime
-        return runtime.provider is not None if runtime is not None else None
+        if runtime is None:
+            return None
+        current = self.settings.committed_settings
+        return current is not None and self.translation_provider_bound(current)
 
     @property
     def stt_state(self) -> object | None:

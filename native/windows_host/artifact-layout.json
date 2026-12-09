@@ -15,6 +15,7 @@
   "llama_runtime_root": "_runtime/llama.cpp-b12774",
   "local_sherpa_runtime_root": "site-packages/onnxruntime/capi",
   "overlay_executable": "PuriPulyHeartOverlay.exe",
+  "voice_input_executable": "PuriPulyHeartVoiceInput.exe",
   "asr_worker_executable": "PuriPulyHeartASRWorker.exe",
   "openvr_dll": "openvr_api.dll",
   "artifact_manifest": "native-artifact-manifest.json"

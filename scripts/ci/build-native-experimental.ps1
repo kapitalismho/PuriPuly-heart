@@ -447,6 +447,7 @@ serious_python_windows = "$($spec.versions.serious_python)"
     Invoke-Checked -FilePath $cargoCommand -ArgumentList @(
         "build", "--manifest-path", (Join-Path $repoRoot "native\overlay\Cargo.toml"), "--locked", "--release", "--bin", "PuriPulyHeartOverlay", "--target-dir", $overlayTarget
     ) -WorkingDirectory $repoRoot
+    & (Join-Path $PSScriptRoot "build-voice-input-release.ps1") -TargetDir $overlayTarget -OutputDir $artifactRoot
     & (Join-Path $PSScriptRoot "build-asr-worker-release.ps1") -TargetDir $asrTarget -OutputDir $artifactRoot
     Copy-Item -LiteralPath (Join-Path $overlayTarget "release\PuriPulyHeartOverlay.exe") -Destination $artifactRoot -Force
     Copy-Item -LiteralPath (Join-Path $repoRoot "third_party\openvr\win64\openvr_api.dll") -Destination $artifactRoot -Force

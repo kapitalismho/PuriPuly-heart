@@ -55,7 +55,7 @@ def _request(order: int) -> STTProviderTurnRequest:
     return STTProviderTurnRequest(identity=identity, settings=settings, channel="self")
 
 
-def _session(*, drain_timeout_s: float = 1.0) -> _DeepgramSDKSession:
+def _session(*, drain_timeout_s: float = 1.0, command: bool = False) -> _DeepgramSDKSession:
     session = _DeepgramSDKSession(
         api_key="key",
         model="nova-3",
@@ -64,7 +64,7 @@ def _session(*, drain_timeout_s: float = 1.0) -> _DeepgramSDKSession:
         connect_timeout_s=1.0,
         keyterms=[],
         drain_timeout_s=drain_timeout_s,
-        projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch"),
+        projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch", command=command),
     )
     return session
 
@@ -684,3 +684,34 @@ async def test_installed_sdk_terminal_service_error_preserves_known_attribution(
     finally:
         await wire.close()
         await session.close()
+
+
+@pytest.mark.parametrize("acknowledged", [False, True])
+async def test_command_final_requires_wire_barrier_not_close_after_stored_prefix(
+    monkeypatch, acknowledged
+):
+    session = _session(drain_timeout_s=0.01, command=True)
+    request = _request(1)
+
+    async def write(_session, payload):
+        if payload is _CLOSE_STREAM:
+            _session._scoped_transport_end(True, "deepgram_connection_closed")
+            raise ConnectionError("lost while writing CloseStream")
+
+    monkeypatch.setattr(_DeepgramSDKSession, "_write_payload", write)
+    await session.begin_turn(request)
+    session._build_transcript_event(_result("prefix"))
+    await _seal(session, request)
+    if acknowledged:
+        session._build_transcript_event(_result(" command", top_level_ack=True))
+    while not isinstance(event := await _next(session), STTProviderTurnTerminal):
+        pass
+    assert event.identity == request.identity
+    if acknowledged:
+        assert (event.outcome, event.text_authority, event.text) == (
+            "final",
+            "authoritative",
+            "prefix command",
+        )
+    else:
+        assert (event.outcome, event.text_authority) == ("degraded", "degraded")

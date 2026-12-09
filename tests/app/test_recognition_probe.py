@@ -23,6 +23,7 @@ from puripuly_heart.app.wiring.wiring_local_asr_provider_runtime import SharedST
 from puripuly_heart.core.clock import SystemClock
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
 from puripuly_heart.core.runtime.local_asr_provider_runtime import LocalASRProviderRuntimeOwner
+from puripuly_heart.core.storage.secrets import InMemorySecretStore
 from puripuly_heart.providers.stt.local_session import LocalOfflineSTTBackend
 from puripuly_heart.runtime_layout import current_runtime_layout
 from tests.core.runtime.test_local_asr_provider_runtime import FakeGpuRuntime, _resolved_config
@@ -89,7 +90,16 @@ class ProbeRuntime:
             return backend
 
         monkeypatch.setattr(runtime_wiring, "create_stt_backend_from_resolved_config", create)
-        self.factory = SharedSTTProviderFactory(SimpleNamespace(), SystemClock(), 1, None)
+        secrets = InMemorySecretStore()
+        for key in (
+            "deepgram_api_key",
+            "gemini_api_key",
+            "elevenlabs_scribe_api_key",
+            "soniox_api_key",
+            "alibaba_api_key_beijing",
+        ):
+            secrets.set(key, "controlled")
+        self.factory = SharedSTTProviderFactory(secrets, SystemClock(), 1, None)
         self.runtime = LocalASRProviderRuntimeOwner(
             provider_factory=self.factory,
             gpu_runtime_factory=FakeGpuRuntime,
@@ -666,7 +676,7 @@ async def test_rolling_receipt_identifies_only_the_exercised_member(tmp_path, mo
     )
     fixture = ProbeRuntime(tmp_path, monkeypatch, lambda config: rolling)
     fixture.requests[channel] = request(channel, "rolling_free")
-    before = dict(rolling._states)
+    before = rolling.statuses()
     try:
         result = await fixture.submit(channel)
         assert_isolated(result)
@@ -675,7 +685,7 @@ async def test_rolling_receipt_identifies_only_the_exercised_member(tmp_path, mo
         assert result["exercised_provider"] == "gemini_transcribe"
         assert result["recognition_scope"] == "single_eligible_rolling_member"
         assert result["final_event"] == "final_recognition_unit"
-        assert rolling._states == before and rolling._last_failures == {}
+        assert rolling.statuses() == before
         assert transport.closed
     finally:
         await fixture.close()

@@ -1,0 +1,20 @@
+{
+  "default_bindings": [
+    { "controller_type": "oculus_touch", "binding_url": "oculus_touch.json" }
+  ],
+  "action_sets": [
+    { "name": "/actions/voice", "usage": "leftright" }
+  ],
+  "actions": [
+    { "name": "/actions/voice/in/trigger", "type": "boolean" },
+    { "name": "/actions/voice/in/grip", "type": "boolean" }
+  ],
+  "localization": [
+    {
+      "language_tag": "en_us",
+      "/actions/voice": "Voice Control",
+      "/actions/voice/in/trigger": "Trigger",
+      "/actions/voice/in/grip": "Grip"
+    }
+  ]
+}

@@ -90,6 +90,23 @@ describe('Discord issue gate', () => {
     vi.useRealTimers();
   });
 
+  it('rejects voice decision issuance without consuming the Discord authorization', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+    const started = await startDiscordSession('install-discord-post-release-only');
+    const before = await readSessionByState(started.env, started.state);
+    const discordApi = mockDiscordApi();
+    for (const overrides of [{ reason: 'decision_start' }, { model: 'perplexity/pplx-decider-v1.3:free' }]) {
+      const denied = await postDiscordIssue(started.env, await signedIssueRequest(started, overrides));
+      expect(denied.status).toBe(400);
+      expect(discordApi.fetchMock).not.toHaveBeenCalled();
+    }
+    expect(await readSessionByState(started.env, started.state)).toEqual(before);
+    const allowed = await postDiscordIssue(started.env, await signedIssueRequest(started));
+    expect(allowed.status).toBe(200);
+    expect(discordApi.openRouterGuardrailCalls).toHaveLength(1);
+  });
+
   it.each(['ml-dsa-44', 'ed25519'] as const)('activates one managed key for %s, with PKCE, monitoring and session consumption', async (algorithm) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(NOW_ISO));

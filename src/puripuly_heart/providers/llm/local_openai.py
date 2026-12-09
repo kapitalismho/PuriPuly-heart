@@ -49,7 +49,7 @@ def _default_timeout() -> httpx.Timeout:
     return httpx.Timeout(connect=5.0, read=30.0, write=10.0, pool=5.0)
 
 
-def _normalize_base_url(value: str) -> str:
+def normalize_local_llm_base_url(value: str) -> str:
     try:
         parsed = urlsplit(value.strip())
         _ = parsed.port
@@ -90,6 +90,16 @@ def _assert_extra_body_is_safe(extra_body: Mapping[str, object]) -> None:
             ) from exc
 
 
+def validate_local_llm_configuration(
+    *, base_url: str, model: str, extra_body: Mapping[str, object]
+) -> str:
+    normalized_url = normalize_local_llm_base_url(base_url)
+    if not model.strip():
+        raise ValueError("invalid local LLM model")
+    _assert_extra_body_is_safe(extra_body)
+    return normalized_url
+
+
 def _build_system_prompt(*, system_prompt: str, source_language: str, target_language: str) -> str:
     return (
         system_prompt.format(source_language=source_language, target_language=target_language)
@@ -128,11 +138,10 @@ class HttpxLocalOpenAIClient:
     _client_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock, repr=False)
 
     def __post_init__(self) -> None:
-        self.base_url = _normalize_base_url(self.base_url)
-        if not self.model.strip():
-            raise ValueError("invalid local LLM model")
+        self.base_url = validate_local_llm_configuration(
+            base_url=self.base_url, model=self.model, extra_body=self.extra_body
+        )
         self.api_key = self.api_key.strip()
-        _assert_extra_body_is_safe(self.extra_body)
 
     def _build_http_client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(timeout=self.timeout, trust_env=False, follow_redirects=False)

@@ -73,6 +73,7 @@ jobs:
           for filename in (
               "pyproject.toml",
               "native/overlay/Cargo.toml",
+              "native/voice_input/Cargo.toml",
               "native/asr_worker/Cargo.toml",
           ):
               payload = tomllib.loads((root / filename).read_text(encoding="utf-8"))
@@ -163,7 +164,7 @@ jobs:
         id: compiler-cache
         shell: pwsh
         env:
-          NATIVE_BUILD_CONFIG: ${{ hashFiles('rust-toolchain.toml', '.cargo/config', '.cargo/config.toml', 'scripts/ci/build-native-experimental.ps1', 'scripts/ci/build-asr-worker-release.ps1', 'native/asr_worker/build.rs', 'native/asr_worker/cmake/**', 'native/overlay/build.rs', 'native/windows_version.rs') }}
+          NATIVE_BUILD_CONFIG: ${{ hashFiles('rust-toolchain.toml', '.cargo/config', '.cargo/config.toml', 'scripts/ci/build-native-experimental.ps1', 'scripts/ci/build-asr-worker-release.ps1', 'scripts/ci/build-voice-input-release.ps1', 'native/asr_worker/build.rs', 'native/asr_worker/cmake/**', 'native/overlay/build.rs', 'native/voice_input/build.rs', 'native/windows_version.rs') }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -197,7 +198,7 @@ jobs:
               or name in ("CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS", "CL", "_CL_", "LINK", "_LINK_")
           })
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-              for crate, target_dir in (("asr_worker", "asr"), ("overlay", "overlay-target")):
+              for crate, target_dir in (("asr_worker", "asr"), ("overlay", "overlay-target"), ("voice_input", "overlay-target")):
                   root = Path("native") / crate
                   manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
                   lock = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))
@@ -223,11 +224,11 @@ jobs:
             ${{ env.CARGO_HOME }}\git\checkouts\transcribe.cpp-*
           key: native-release-asr-v1-${{ steps.compiler-cache.outputs.asr_worker }}
 
-      - name: Cache overlay compilation
+      - name: Cache overlay and voice input compilation
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ env.NATIVE_BUILD_ROOT }}\overlay-target
-          key: native-release-overlay-v1-${{ steps.compiler-cache.outputs.overlay }}
+          key: native-release-overlay-v1-${{ steps.compiler-cache.outputs.overlay }}-${{ steps.compiler-cache.outputs.voice_input }}
 
       - name: Prepare pinned portable Inno Setup
         shell: pwsh

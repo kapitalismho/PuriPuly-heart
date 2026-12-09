@@ -209,6 +209,8 @@ class _DeepgramSDKSession(STTBackendSession):
         init=False, default_factory=list, repr=False
     )
     _scoped_close_sent: bool = field(init=False, default=False, repr=False)
+    _close_summary: bool = field(init=False, default=False, repr=False)
+    _close_written: bool = field(init=False, default=False, repr=False)
     _scoped_drain_task: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
     _drain_tasks: set[asyncio.Task[None]] = field(init=False, default_factory=set, repr=False)
     _failure_diagnostics: ErrorDiagnostics | None = field(init=False, default=None, repr=False)
@@ -405,7 +407,12 @@ class _DeepgramSDKSession(STTBackendSession):
         identity = self._event_projection.active_identity
         provider_turn_id = identity.provider_turn_id if identity is not None else None
         if identity is not None:
-            if orderly and self._scoped_close_sent and self._event_projection.sealed:
+            if (
+                orderly
+                and self._scoped_close_sent
+                and self._event_projection.sealed
+                and (not self.projection.command or (self._close_written and self._close_summary))
+            ):
                 self._terminalize_scoped(
                     epoch_disposition="retire",
                     empty_is_success=True,
@@ -586,6 +593,7 @@ class _DeepgramSDKSession(STTBackendSession):
                         await connection.send_finalize()
                     elif payload is _CLOSE_STREAM:
                         await connection.send_close_stream()
+                        self._close_written = True
                     elif isinstance(payload, bytes):
                         await connection.send_media(payload)
                 self._resolve_write(getattr(data, "completion", None), None)
@@ -620,6 +628,8 @@ class _DeepgramSDKSession(STTBackendSession):
         if self._stopped:
             return
         try:
+            if _field(result, "type") == "Metadata" and self._scoped_close_sent:
+                self._close_summary = True
             if _field(result, "type") == "Error":
                 exc = _sdk_failure(result)
                 self._report_error(exc)

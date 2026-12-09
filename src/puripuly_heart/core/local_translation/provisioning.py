@@ -461,6 +461,7 @@ async def ensure_gemma_installed(
     source: str | None = None,
     locale: str | None = None,
     verify_existing_checksums: bool = False,
+    allow_download: bool = True,
 ) -> InstalledGemmaManifest:
     if cancel_event is None:
         cancel_event = threading.Event()
@@ -497,6 +498,7 @@ async def ensure_gemma_installed(
             source=source,
             locale=locale,
             verify_existing_checksums=verify_existing_checksums,
+            allow_download=allow_download,
         )
     except BaseException as exc:
         primary_failure = exc
@@ -537,6 +539,7 @@ async def _ensure_gemma_installed_with_lease(
     source: str | None,
     locale: str | None,
     verify_existing_checksums: bool,
+    allow_download: bool,
 ) -> InstalledGemmaManifest:
     resolved = install_dir
     if source is not None and source not in {*MODEL_DOWNLOAD_SOURCES, "local"}:
@@ -579,6 +582,11 @@ async def _ensure_gemma_installed_with_lease(
             total_bytes=total_bytes,
         )
         return state.manifest
+    if not allow_download:
+        raise GemmaProvisioningError(
+            "Installed Gemma model is unavailable",
+            failure_code="missing_file" if state.status == "missing" else "invalid_install",
+        )
 
     if source == "local" and not isinstance(downloader, LocalGemmaDownloadAdapter):
         log_feature("ModelDownload", "preflight", "missing_file")

@@ -116,6 +116,20 @@ class ProviderRuntimeBuildRequest:
     def provider_id(self) -> str:
         return self.config.provider
 
+    def same_backend(self, other: ProviderRuntimeBuildRequest) -> bool:
+        return (
+            self.provider_signature == other.provider_signature
+            and self.runtime_signature == other.runtime_signature
+            and self.recognition_projection == other.recognition_projection
+            and self.model_id == other.model_id
+            and (
+                self.provider_id not in LOCAL_GPU_PROVIDERS
+                or self.gpu_device_id == other.gpu_device_id
+            )
+            and self.session_options == other.session_options
+            and self.config == other.config
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ProviderRuntimeRecoveryChannel:
@@ -291,6 +305,7 @@ class ProviderRuntimeProviderFactoryPort(Protocol):
         *,
         gpu_runtime: ProviderGpuRuntimePort,
         on_terminal_failure: ProviderRuntimeTerminalFailureSink | None = None,
+        isolated: bool = False,
     ) -> object: ...
 
 
@@ -357,10 +372,12 @@ class LocalASRProviderRuntimePort(Protocol):
         self, channel: ProviderRuntimeChannel
     ) -> ProviderRuntimeHandle: ...
 
-    def recognition_probe_provider(
+    def isolated_recognition_provider(
         self,
         channel: ProviderRuntimeChannel,
         request: ProviderRuntimeBuildRequest | None,
+        *,
+        revoke_command: Callable[[], None] | None = None,
     ) -> AbstractAsyncContextManager[tuple[object | None, int]]: ...
 
     async def handle_vad_event(

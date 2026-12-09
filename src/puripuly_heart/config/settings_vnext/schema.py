@@ -22,6 +22,7 @@ from puripuly_heart.config.provider_values import (
 )
 from puripuly_heart.config.resolved import normalize_legacy_vad_onset_threshold
 from puripuly_heart.config.service_endpoints import DEFAULT_OPENROUTER_BROKER_BASE_URL
+from puripuly_heart.config.settings_vnext.preset_schema import PresetSettings
 from puripuly_heart.config.vad_defaults import DEFAULT_LOW_LATENCY_VAD_HANGOVER_MS
 from puripuly_heart.core.chatbox_format import (
     DEFAULT_CHATBOX_CUSTOM_FORMAT,
@@ -865,6 +866,7 @@ class UserIntentSettings:
     telemetry: TelemetryIntent = field(default_factory=TelemetryIntent)
     prompts: PromptIntent = field(default_factory=PromptIntent)
     photo: PhotoIntent = field(default_factory=PhotoIntent)
+    presets: PresetSettings = field(default_factory=PresetSettings)
 
 
 @dataclass(frozen=True, slots=True)

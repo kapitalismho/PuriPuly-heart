@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from puripuly_heart.app.ports.capture_vad_runtime import (
     PeerCaptureVadEventRuntime,
@@ -40,6 +40,7 @@ from puripuly_heart.core.self_capture import (
     SelfCaptureSessionSnapshot,
 )
 from puripuly_heart.core.stt.diagnostics import recognition_cause
+from puripuly_heart.core.voice_input.microphone import SharedMicrophone
 
 from .root import (
     compose_peer_capture_session_owner,
@@ -136,6 +137,19 @@ class CaptureOwnerFactory:
     peer_state_sink: Callable[[PeerCaptureSessionSnapshot], None]
     peer_diagnostic_sink: Callable[[PeerCaptureDiagnostic], None]
     local_asr_diagnostic_sink: Callable[[object], None]
+    microphone: SharedMicrophone = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "microphone",
+            SharedMicrophone(
+                create_self_capture_source_adapter(
+                    log_diagnostic=self.log_diagnostic,
+                    wrap_source=self.source_wrapper,
+                )
+            ),
+        )
 
     def compose_self(
         self,
@@ -149,10 +163,7 @@ class CaptureOwnerFactory:
             channel_reset=channel_reset,
             admission=self.self_admission,
             provider_request_factory=self.self_provider_request,
-            source_factory=create_self_capture_source_adapter(
-                log_diagnostic=self.log_diagnostic,
-                wrap_source=self.source_wrapper,
-            ),
+            source_factory=self.microphone,
             vad_factory=create_self_capture_vad_adapter(),
             run_audio_loop=create_self_capture_audio_loop_adapter(
                 audio_gate_provider=lambda: audio_gate,

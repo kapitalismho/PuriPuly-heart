@@ -330,6 +330,24 @@ describe('minimal production Broker deployment', { timeout: 20000 }, () => {
     }
   });
 
+  it('rejects a deployed voice decision route that permits provider fallback', async () => {
+    const policy = FOUNDATION_RESPONSE.managedTrialPolicy;
+    const routes = policy.postReleaseRoutes;
+    const decision = routes.voiceDecision;
+    const value = scenario();
+    const result = await runDeployWorkflow(value, {
+      '/v1/foundation': { body: {
+        ...FOUNDATION_RESPONSE,
+        managedTrialPolicy: { ...policy, postReleaseRoutes: {
+          ...routes, voiceDecision: { ...decision, provider: { ...decision.provider, allow_fallbacks: true } },
+        } },
+      } },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Deployed Broker public contract did not match.');
+    expect(result.stdout).not.toContain('public foundation verified');
+  });
+
   it.each([
     { '/healthz': { status: 503 } },
     { '/healthz': { status: 201 } },

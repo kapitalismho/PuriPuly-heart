@@ -29,6 +29,7 @@ from puripuly_heart.app.wiring.wiring_stt_factory import (
     build_self_capture_session_config_from_vnext,
     build_self_stt_provider_request_from_config,
 )
+from puripuly_heart.composition import application_runtime
 from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.resolved import (
     ResolvedCredentialRequirement,
@@ -60,6 +61,7 @@ from puripuly_heart.core.self_capture import (
     SelfCaptureSessionConfig,
     SelfCaptureSessionState,
 )
+from puripuly_heart.core.storage.secrets import InMemorySecretStore
 from puripuly_heart.core.stt.backend import (
     PermanentSTTScopedSessionError,
     STTProviderTurnTerminal,
@@ -77,6 +79,7 @@ from puripuly_heart.core.stt.scoped_event_buffer import STTProviderEventBuffer
 from puripuly_heart.core.vad.gating import SpeechEnd, SpeechStart
 from puripuly_heart.providers.stt.custom import _OfflineOpenAITranscriptionSession
 from puripuly_heart.providers.stt.local_cpp import LocalCppSTTBackend
+from tests.app import test_index_translation_composed as headless
 from tests.app.test_gpu_runtime_interaction import _owner as gpu_interaction
 from tests.app.test_stt_provider_apply_vertical import _ChannelReset, _settings
 from tests.core.runtime.test_gpu_asr import (
@@ -97,6 +100,8 @@ from tests.core.runtime.test_self_capture_session import (
 )
 from tests.providers.test_local_cpp_backend import WorkerFactory
 from tests.providers.test_local_cpu_backends import _ready_snapshot
+
+composed_app = headless.composed
 
 
 class _RuntimeLogging:
@@ -181,8 +186,10 @@ async def test_managed_provider_factory_uses_scoped_projection_for_both_channels
     )
     observer = object()
     runtime_logging = _RuntimeLogging()
+    secrets = InMemorySecretStore()
+    secrets.set("deepgram_api_key", "offline")
     factory = SharedSTTProviderFactory(
-        secrets=object(),
+        secrets=secrets,
         clock=FakeClock(),
         reset_deadline_s=300.0,
         gpu_model_path=Path("gpu.gguf"),
@@ -1058,6 +1065,81 @@ async def test_dormant_gpu_activation_cleans_up_without_opening_source(tmp_path,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("initial", "target"),
+    [("local_qwen_gpu", "local_cohere_gpu"), ("local_cohere_gpu", "local_qwen_gpu")],
+)
+async def test_same_device_preset_replaces_only_demanded_gpu_model_and_keeps_recognizing(
+    composed_app, tmp_path, monkeypatch, initial, target
+):
+    _, http, create = composed_app
+    assets = MutableProvisioningBackend(_all_states())
+    monkeypatch.setattr(
+        application_runtime,
+        "create_local_asr_provisioning_owner",
+        lambda **kwargs: provisioning_owner(assets, model_root=tmp_path, **kwargs),
+    )
+    first, second = FakeASRWorkerClient(), FakeASRWorkerClient()
+    workers = FakeASRWorkerFactory([FakeASRWorkerClient(), first, second])
+    monkeypatch.setattr(runtime_wiring, "DefaultASRWorkerProcessFactory", lambda: workers)
+    monkeypatch.setattr(
+        runtime_wiring, "local_gpu_model_path", lambda *, model_id: tmp_path / model_id
+    )
+    loop = LoopHarness()
+    app, presentation = create()
+    await app.start()
+    control = app.control()
+    capture = control.pipeline.self_capture
+    monkeypatch.setattr(capture, "_source_factory", lambda _: RecordingSource())
+    monkeypatch.setattr(capture, "_vad_factory", lambda _: object())
+    monkeypatch.setattr(capture, "_run_audio_loop", loop.run)
+    old = app.compatibility_settings()
+    active = replace(old, intent=replace(old.intent, stt=replace(old.intent.stt, provider=initial)))
+    assert (await app.apply_preset_candidate(active)).applied
+    opened = await headless.operation(
+        app, "capture.set", {"channel": "self", "enabled": True}, "talk"
+    )
+    assert opened["status"] == "applied"
+    await asyncio.wait_for(loop.started.wait(), 1)
+    runtime = control.pipeline.local_asr_runtime
+    assert runtime.snapshot.gpu.active_channels == {"self"}
+    assert runtime.snapshot.gpu.configured_model_id == LOCAL_GPU_MODEL_BY_PROVIDER[initial]
+    before = (await control.query("capture.channels", {}))["channels"]
+    assert before["self"]["desired_active"] and before["self"]["effective_active"]
+    assert not before["peer"]["desired_active"] and not before["peer"]["effective_active"]
+
+    current = app.compatibility_settings()
+    candidate = replace(
+        current, intent=replace(current.intent, stt=replace(current.intent.stt, provider=target))
+    )
+    applied = await app.apply_preset_candidate(candidate)
+    assert applied.saved and applied.applied
+    assert app.preset_runtime_converged(candidate)
+    assert runtime.snapshot.gpu.configured_model_id == LOCAL_GPU_MODEL_BY_PROVIDER[target]
+    assert runtime.snapshot.gpu.configured_device_id == active.intent.stt.gpu_device_id
+    assert runtime.snapshot.gpu.active_channels == {"self"} and first.is_closed
+    after = (await control.query("capture.channels", {}))["channels"]
+    assert after["self"]["desired_active"] and after["self"]["effective_active"]
+    assert after["peer"] == before["peer"]
+
+    sink = loop.calls[-1]["sink"]
+    utterance = uuid4()
+    pcm = np.ones(1600, dtype=np.float32)
+    await sink.handle_vad_event(SpeechStart(utterance, pcm[:0], pcm))
+    await sink.handle_vad_event(SpeechEnd(utterance))
+    await headless.wait_until(lambda: presentation.dashboard.transcript == "self-1")
+    assert not first.transcribe_calls and len(second.transcribe_calls) == 1
+    assert second.activate_calls == [
+        (tmp_path / LOCAL_GPU_MODEL_BY_PROVIDER[target], active.intent.stt.gpu_device_id)
+    ]
+    engine = runtime.current_provider("self")
+    assert (await app.apply_preset_candidate(candidate)).applied
+    assert runtime.current_provider("self") is engine and not second.is_closed
+    assert workers.modes == ["discovery", "persistent", "persistent"]
+    assert not assets.install_calls and not http.requests
+
+
+@pytest.mark.asyncio
 async def test_conflicting_peer_model_cannot_preempt_self_or_hijack_queued_recognition(tmp_path):
     first, second = FakeASRWorkerClient(), FakeASRWorkerClient()
     owner, workers, self_events, peer_events = _production_gpu_owner(tmp_path, first, second)
@@ -1374,8 +1456,6 @@ async def test_production_cancelled_same_channel_candidate_preserves_live_prepar
 async def test_cpu_backend_preparation_drains_without_constructing_cancelled_provider(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str, provider_id: str
 ) -> None:
-    from puripuly_heart.core.storage.secrets import InMemorySecretStore
-
     loop = asyncio.get_running_loop()
     loop_thread = threading.get_ident()
     entered = asyncio.Event()
@@ -1647,7 +1727,7 @@ async def test_rolling_startup_cleanup_debt_reaches_runtime_close_and_rebind_gat
         runtime_wiring, "create_stt_backend_from_resolved_config", lambda *args, **kwargs: rolling
     )
     factory = SharedSTTProviderFactory(
-        secrets=object(),
+        secrets=InMemorySecretStore(),
         clock=FakeClock(),
         reset_deadline_s=300,
         gpu_model_path=Path("synthetic-unused.gguf"),

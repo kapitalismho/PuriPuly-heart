@@ -61,6 +61,7 @@ class GpuProviderRecoveryApplicationRequest:
     refresh_peer: GpuProviderRecoveryAsyncEffect = field(repr=False)
     should_refresh_self: bool = False
     should_refresh_peer: bool = False
+    active_channels_only: bool = False
 
 
 GpuProviderRecoveryApplicationRequestFactory = Callable[
@@ -131,11 +132,13 @@ class GpuProviderRecoveryApplicationOwner:
     ) -> frozenset[ProviderRuntimeChannel]:
         desired: set[ProviderRuntimeChannel] = set()
         if request.self_gpu_selected and (
-            request.self_desired or "self" in snapshot.gpu.active_channels
+            request.self_desired
+            or (not request.active_channels_only and "self" in snapshot.gpu.active_channels)
         ):
             desired.add("self")
         if request.peer_gpu_selected and (
-            request.peer_enabled or "peer" in snapshot.gpu.active_channels
+            request.peer_enabled
+            or (not request.active_channels_only and "peer" in snapshot.gpu.active_channels)
         ):
             desired.add("peer")
         return frozenset(desired)

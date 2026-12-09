@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from puripuly_heart.app.ports.preset_readiness import ModelAssetReadinessSnapshot
 from puripuly_heart.app.services.model_assets_catalog import ModelAssetChoice, model_asset_choices
 from puripuly_heart.core.diagnostics import serialize_diagnostics
 from puripuly_heart.core.feature_diagnostics import log_feature
@@ -112,7 +113,21 @@ class ModelAssetsApplication:
     _secondaries: dict[str, tuple[ErrorDiagnostics, ...]] = field(init=False, default_factory=dict)
     _inspection_diagnostics: dict[str, ErrorDiagnostics] = field(init=False, default_factory=dict)
     _operation: _Operation | None = field(init=False, default=None)
+    _asset_generations: dict[str, int] = field(init=False, default_factory=dict)
     _cancel_requested: bool = field(init=False, default=False)
+
+    def readiness_snapshot(self) -> ModelAssetReadinessSnapshot:
+        operation = self._operation
+        return ModelAssetReadinessSnapshot(
+            invalid_model_ids=frozenset(
+                model_id for model_id, status in self._integrity.items() if status == "invalid"
+            ),
+            in_progress_model_ids=frozenset((operation.model_id,)) if operation else frozenset(),
+            missing_model_ids=frozenset(
+                model_id for model_id, status in self._integrity.items() if status == "missing"
+            ),
+            asset_generations=self._asset_generations.copy(),
+        )
 
     def entries(self) -> tuple[ModelAssetEntry, ...]:
         entries: list[ModelAssetEntry] = []
@@ -226,6 +241,9 @@ class ModelAssetsApplication:
         if self._operation is not None:
             raise ModelAssetsError("Another model task is active", failure_code="task_busy")
         self._operation = _Operation(choice.model_id, kind, 0 if kind != "delete" else None)
+        self._asset_generations[choice.model_id] = (
+            self._asset_generations.get(choice.model_id, 0) + 1
+        )
         self._cancel_requested = False
         self._failures.pop(choice.model_id, None)
         self._failure_diagnostics.pop(choice.model_id, None)

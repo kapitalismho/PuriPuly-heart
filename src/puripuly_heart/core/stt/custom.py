@@ -130,7 +130,7 @@ def normalize_custom_stt_extra(
     """
     if value is None:
         return {}
-    if not isinstance(value, dict):
+    if not isinstance(value, Mapping):
         raise CustomSTTConfigurationError("Custom STT extra must be a JSON object")
     normalized: dict[str, object] = {}
     for raw_key, raw_value in value.items():
@@ -176,14 +176,14 @@ def validate_peer_custom_stt_configuration(
 def _copy_custom_stt_extra_value(value: object) -> object:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         copied: dict[str, object] = {}
         for key, child in value.items():
             if not isinstance(key, str):
                 raise CustomSTTConfigurationError("Custom STT extra mapping keys must be strings")
             copied[key] = _copy_custom_stt_extra_value(child)
         return copied
-    if isinstance(value, list):
+    if isinstance(value, list | tuple):
         return [_copy_custom_stt_extra_value(item) for item in value]
     raise CustomSTTConfigurationError(
         "Custom STT extra values must be JSON-like scalars, mappings, or lists"

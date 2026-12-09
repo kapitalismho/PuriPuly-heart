@@ -5,7 +5,7 @@ import errno
 import json
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -21,8 +21,11 @@ _GEMINI_API_KEY = "gemini_api_key"
 _GEMINI_LEGACY_KEYS = ("gemini_transcribe_api_key", "google_api_key")
 
 
-class SecretStore(Protocol):
+class SecretReader(Protocol):
     def get(self, key: str) -> str | None: ...
+
+
+class SecretStore(SecretReader, Protocol):
     def set(self, key: str, value: str) -> None: ...
     def delete(self, key: str) -> None: ...
 
@@ -129,6 +132,24 @@ class EncryptedFileSecretStore:
                 return None
             return self._decrypt(token)
 
+    @staticmethod
+    def snapshot_reader(path: Path, *, passphrase: str) -> Callable[[str], str | None]:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return lambda _key: None
+        items = raw["items"]
+        if not isinstance(items, dict):
+            raise ValueError("invalid secrets file")
+        salt = base64.b64decode(raw["salt"], validate=True)
+        fernet = Fernet(_derive_key(passphrase=passphrase, salt=salt))
+
+        def read(key: str) -> str | None:
+            token = items.get(key)
+            return None if token is None else _decrypt_secret(fernet, token)
+
+        return read
+
     def set(self, key: str, value: str) -> None:
         token = self._fernet.encrypt(value.encode("utf-8")).decode("ascii")
         with _secret_file_lock(self.path):
@@ -163,17 +184,21 @@ class EncryptedFileSecretStore:
                 _atomic_write_json(self.path, raw)
 
     def _decrypt(self, token: str) -> str:
-        try:
-            plaintext = self._fernet.decrypt(token.encode("ascii"))
-        except InvalidToken as exc:
-            raise ValueError("invalid passphrase or corrupted secrets file") from exc
-        return plaintext.decode("utf-8")
+        return _decrypt_secret(self._fernet, token)
 
     def _read(self) -> dict[str, Any]:
         raw = json.loads(self.path.read_text(encoding="utf-8"))
         if raw["salt"] != self._salt_b64:
             raise ValueError("secrets file salt changed")
         return raw
+
+
+def _decrypt_secret(fernet: Fernet, token: str) -> str:
+    try:
+        plaintext = fernet.decrypt(token.encode("ascii"))
+    except InvalidToken as exc:
+        raise ValueError("invalid passphrase or corrupted secrets file") from exc
+    return plaintext.decode("utf-8")
 
 
 @contextmanager

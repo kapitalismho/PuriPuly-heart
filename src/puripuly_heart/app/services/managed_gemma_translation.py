@@ -237,6 +237,8 @@ class ManagedGemmaTranslationOwner:
     async def prepare(
         self,
         selection: ManagedGemmaTranslationSelection,
+        *,
+        existing_only: bool = False,
     ) -> ManagedGemmaActivation:
         backend = selection.backend
         identity = current_diagnostic_operation()
@@ -285,6 +287,7 @@ class ManagedGemmaTranslationOwner:
                         "on_status": on_status,
                         "spec": spec,
                         "locale": selection.locale,
+                        **({"allow_download": False} if existing_only else {}),
                     },
                 )
 

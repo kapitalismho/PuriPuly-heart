@@ -38,6 +38,8 @@ For comparisons, hold input, configuration and environment constant and name the
 
 In an isolated instance, apply a harmless change through Settings or [`settings apply`](cli.md#settings-and-runtime-state). Compare the terminal operation result, saved value and effective state, then restart on the same state. Persistence does not establish provider readiness; inspect [account controls](cli.md#credentials-authorization-and-consent) and model availability separately when relevant.
 
+Discover preset controls with `presets --help`.
+
 For an incoming [OSC setting](vrchat-osc.md), use owned loopback ports and echo the advertised initial value before sending the edit; startup synchronization can otherwise ignore it. Compare saved state with the wire reply, not with an assumed VRChat menu state. For a UI control, exercise it in the assembled client: a visible anchor surviving a scroll or tab switch answers a different question from callback counts.
 
 ## Speech recognition and translation
@@ -71,6 +73,69 @@ Protocol version 1 retains the complete four-language, six-model-per-language ma
 Meaning accounting first separates failed/blank delivery, then uncertain references, then exact whole-string matches on clear references; other hypotheses require both judgments. Do not use WER/CER normalization as an exact-match shortcut. Disagreements remain unjudgeable, wrong-language output is reported separately, and deduplicated judgments still count every original observation. Continuous replay must retain its source timeline: mix tracks only when their clocks are established, recording the gains. A single-source track is not a fully observed two-party dialogue, and source-original audio need not have a quiet recording environment.
 
 For Vulkan comparisons, pin `--device` to the same discovered device and inspect the activation's actual backend/device. GPU `--mode replay --replay-channels self-peer` submits the same frozen endpoint events to both channels on the shared GPU queue: this is controlled contention, not independent microphone/game capture. Preserve raw native output, app suppression and failed/truncated speech separately; failures remain in the accuracy denominator. CPU/process-tree RAM and sampled worker GPU-memory counters describe the benchmark boundary, not full-app or VRChat cost. Compare promising models in the running app and a comparable VRChat scene before claiming game responsiveness; record unavailable access or measurements explicitly.
+
+**SteamVR voice input (Windows):** For either source build below, use the pinned Rust toolchain, x64 Visual Studio C++ tools and Windows SDK. From the checkout root, prepare the native dependencies in PowerShell:
+
+```powershell
+uv sync --locked --extra build
+$env:Path = (Resolve-Path '.venv/Scripts').Path + ';' + $env:Path
+$env:LIBCLANG_PATH = (Resolve-Path '.venv/Lib/site-packages/clang/native').Path
+$env:CMAKE_POLICY_VERSION_MINIMUM = '3.5'
+```
+
+For the app, run `pwsh -File scripts/ci/build-voice-input-release.ps1 -TargetDir "$env:TEMP\puri-vi"` to stage the worker in `build/overlay/`. Installed hosts use the packaged worker and need no build. Use an isolated host with Captions and Photo off. Start with `voice-input status`, then run `voice-input set on` and inspect status again. A started process is not evidence of tracked input. With SteamVR unavailable it must not start SteamVR, a renderer, or microphone capture.
+
+With Steam VRChat focused and the dashboard closed, release both selected-hand buttons before starting. Follow one candidate through admission, release or cancellation, and full release. Native admission alone must not report microphone readiness. Change hands with `voice-input set on --hand right`; the old session must no longer supply events. Use `voice-input set off` or stop the host while a turn is outstanding: the turn loses authority without submission and the input child exits. Enabling input is local to the running host; no always-on microphone, desktop control, or spoken command execution is implied.
+
+If the worker stalls during a hold (`turn_timeout`), or events arrive too late (`stale_input`), expect loss rather than release. Run `voice-input set on` again to start a new session, then release both buttons. Waiting for a missing SteamVR runtime does not require restarting the session.
+
+**Buffered voice-command capture:** Use the isolated host and native input setup above. Select the Self recognition provider and source language before the check; prepare any required local model separately. A command must not download or repair a model, enable Talk, or change saved MuteSync. Keep captions and translation outputs off or direct them to owned test sinks.
+
+Start with Talk off and a cold provider. Hold a fresh chord, wait for capture Ready, then speak a short known phrase and release. Ready means the microphone can buffer command audio, not that recognition has connected or loaded. Follow the same session/turn through capture readiness, capture end, and its terminal transcript or failure. Release ends microphone use immediately; recognition may finish later. Repeat with a warm Talk microphone. Check that streaming sends during the hold, while a local provider decodes the sealed utterance once after release.
+
+For automated application checks, the `voice_command_sink` argument to `compose_application_runtime` receives typed command outcomes, including transcript text; `voice-input status` exposes command metadata without text. A controlled native-event producer and synthetic audio source can exercise these handoffs without a headset. A local WebSocket peer exercises the streaming adapter, not the external speech service. Record every replaced boundary; actual microphone acquisition, headset interaction, provider recognition, and ordinary conversation delivery require their own observations.
+
+Cancel while held, keep speaking, then release fully and make a fresh command. The cancelled tail and any late recognition result must not become a command or ordinary conversation. Also stop voice input during a hold: losing the input session must restore current ordinary capture intent without submission or an indefinite wait for release. Exercise the six-second cap, a short brush, unavailable microphone/provider, and provider failure after some audio has been sent. None may publish a partial command.
+
+Repeat representative commands with Talk on, muted with MuteSync off, MuteSync-muted, and Talk off. Change Talk or MuteSync while a released command is still processing, then send a distinct ordinary phrase. Check both the command outcome and that ordinary phrase: recovery follows current settings, not the values at press time. Command audio and text must stay out of ordinary translation, Chatbox typing/input, history, and translation context. Keep an ordinary local Self session open for one check so a command cannot pass merely because the test closed the session first.
+
+**Voice-command interpretation (read-only):** On the same isolated host, discover `voice-input interpret --help`. Send plain transcript text through `voice-input interpret --stdin`, not process arguments, a generic query, or manual-text submission. The limit is 512 characters. This reaches the shared interpreter without exercising microphone capture or recognition. With the Python client setup above:
+
+```python
+env["PYTHONUTF8"] = "1"
+result = subprocess.run(
+    [*client, "voice-input", "interpret", "--stdin"],
+    input="Turn captions on, then report status.", encoding="utf-8", env=env,
+    capture_output=True, timeout=10,
+)
+```
+
+Inspect both the terminal result and exit code: accepted is 0, rejected or unavailable is 4, and cancelled is 6. Accepted means classified, **not executed**. Compare the complete ordered plan with the intended effects; HTTP 200 and the right number of operations do not establish correct operands or ordering. Exercise one through five surviving requests, corrections and an actual sixth request, aliases and supported languages, repeated effects, ALL exceptions, KEEP versus OFF, Status boundaries, negation, ambiguity and unsupported tails. Classification must leave settings and ordinary conversation/output state unchanged.
+
+Qualify each connection separately with a supported compound request and a whole-request rejection. Use existing verified Gemini or BYOK credentials, and a separately identified existing managed connection; disposable settings alone do not isolate credentials. Classification must not issue, repair or switch accounts. A selected translation model is not proof of an active fallback: enable translation through the CLI, inspect effective readiness and the attached backend, then distinguish active from inactive behavior. A declared Broker policy or authenticated request does not prove deployed managed model access or correct classification.
+
+With controlled provider responses, distinguish transient fallback from terminal rejection, malformed output and certificate failure. Hold transport cleanup after a terminal response; it must not authorize another model. Exhaust the shared attempt deadline and send a fresh command while the old response is late. For native checks, observe `voice_decision_sink` on `compose_application_runtime`: follow the original session/turn through recognition into classification, revoke its epoch or disable the session during inference, and distinguish suppressed stale output from a fresh accepted outcome. An intervening read-only query must not cancel genuine native work. Routine status/events must omit transcript and plan; explicit diagnostic results are a separate boundary. Record simulated transport, native input, audio and recognition boundaries, all failed attempts, and unknown metering rather than treating them as live success or zero cost.
+
+**SteamVR voice-input experiment (Windows):** Build the [standalone probe](../native/overlay/probes/passive_input/Cargo.toml) and rehearse the [Korean operator guide](../native/overlay/probes/passive_input/guided.ps1) before putting on the headset. Rehearsal does not sample VR input.
+
+```powershell
+$target = Join-Path $env:TEMP 'puripuly-passive-input-probe'
+cargo build --locked --manifest-path native/overlay/probes/passive_input/Cargo.toml --target-dir $target
+if (-not $?) { throw 'Input probe build failed.' }
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\native\overlay\probes\passive_input\guided.ps1 -Rehearse
+```
+
+For the live session, turn **Captions and Photo translation off** (or leave PuriPuly closed). Route normal Windows playback to the headset for the spoken instructions. On the operator's single start signal run the same PowerShell command **without `-Rehearse`**, once. Enter VRChat through SteamVR, close the dashboard, and release both left-hand buttons. The probe waits up to ten minutes for game focus, tracking and neutral input, then observes for up to four minutes. Follow the Korean instructions without returning to chat. This test narration is **not** a microphone Ready cue. Without headset playback, use the steps below; `-TextOnly` suppresses narration.
+
+With the left controller just forward of the left ear, near but not touching the headset:
+
+1. Hold Trigger, add Grip, release Trigger, then release Grip. Pause about a second at each state.
+2. Tap both buttons together briefly, then release both. Count a brush when the same turn in the same uninterrupted session reports `Candidate → Cancelled(Brush) → Rearmed`, without `Admitted` or `Released`. Use the recognizer's clock tests for the 150 ms admission boundary. Controller polling cannot establish the exact physical press duration; do not repeat a qualifying hardware observation to obtain a sub-150 ms timestamp.
+3. Hold both for a second, then lower the hand to the waist and return to the temple **without releasing**. Release both. Make a fresh normal hold and release at the temple. This distinguishes physical cancellation from a valid next turn.
+4. At the waist, press both first. Bring the still-held chord to the temple, pause, then release. Moving into the zone must not activate it.
+5. At the temple, hold both for at least seven seconds, then release fully. This checks the six-second hold limit.
+
+After the spoken course, keep the dashboard closed. If time remains and a gesture was missed, the guide can prompt for it again in the same run. A fresh hold after cancellation may require repeating the cancellation first. Read the per-case results in the UTF-8 file printed as `guide_log`; completed cases survive interruptions, but an unfinished gesture is not a successful release. Record the controller profile, whether Captions/Photo stayed off, and whether VRChat also responded. These measurements exercise the **probe's** recognizer, not app capture, ASR, headset audio delivery or the product's idle cost. For button-only diagnosis, run `& (Join-Path $target 'debug/puripuly-passive-input-probe.exe') left 45`.
 
 ## Captions and output
 

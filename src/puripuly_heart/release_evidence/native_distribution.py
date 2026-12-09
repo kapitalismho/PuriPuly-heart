@@ -101,6 +101,7 @@ class NativeArtifactLayout:
             "llama_runtime_root",
             "local_sherpa_runtime_root",
             "overlay_executable",
+            "voice_input_executable",
             "asr_worker_executable",
             "openvr_dll",
             "artifact_manifest",
@@ -433,11 +434,17 @@ def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -
             "python_archive",
             "stdlib_archive",
             "overlay_executable",
+            "voice_input_executable",
             "asr_worker_executable",
             "openvr_dll",
         )
     }
+    voice_actions = (
+        layout.resolve(target_root, "application_root")
+        / "puripuly_heart/data/voice_input/actions.json"
+    )
     required = [
+        voice_actions,
         *required_paths.values(),
         target_root / "app/product_bootstrap.pyc",
         *(
@@ -472,6 +479,12 @@ def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -
             for name in ("OFL.txt", "README.md")
         ),
     ]
+    if voice_actions.is_file():
+        manifest = json.loads(voice_actions.read_text(encoding="utf-8"))
+        required.extend(
+            voice_actions.parent / _safe_relative(binding["binding_url"])
+            for binding in manifest["default_bindings"]
+        )
     missing = sorted(str(path) for path in required if not path.is_file())
     if missing:
         raise FileNotFoundError(f"native artifact is incomplete: {missing}")

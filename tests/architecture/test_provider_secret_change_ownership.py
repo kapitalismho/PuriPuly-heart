@@ -15,6 +15,7 @@ from puripuly_heart.core.messages import TRANSACTION_STATUS_SETTINGS_COMMIT_FAIL
 from puripuly_heart.core.runtime.local_asr_provider_runtime import LocalASRProviderRuntimeOwner
 from puripuly_heart.providers.stt import sdk_network
 from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
+from puripuly_heart.providers.stt.elevenlabs_scribe import ElevenLabsScribeSTTBackend
 from tests.app.test_canonical_settings_persistence import (
     MemorySecretStore,
     _provider_settings_owner,
@@ -82,6 +83,26 @@ async def _open_ordinary_session(engine):
     await session.close()
 
 
+def _rolling_request(channel, members=("deepgram",)):
+    return ProviderRuntimeBuildRequest(
+        config=replace(
+            _resolved_config(channel, "rolling_free"),
+            provider_options={"members": members},
+        ),
+        recognition_projection="scoped",
+        provider_signature=("rolling_free",),
+        runtime_signature=(channel,),
+    )
+
+
+async def _open_private_command(runtime, request, epoch):
+    async with runtime.isolated_recognition_provider(
+        "self", request, revoke_command=pytest.fail
+    ) as (private, _):
+        session = await private.command_session_factory(private.probe_settings, epoch)
+        await session.close()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("retained_self", [True, False], ids=["retained-self", "cold-first-bind"])
 async def test_cold_peer_during_rejected_secret_save_uses_only_committed_credentials(
@@ -94,31 +115,24 @@ async def test_cold_peer_during_rejected_secret_save_uses_only_committed_credent
         opened.append((backend.stream_label, await backend.resolve_api_key()))
         return _TerminalBatchSession()
 
-    def request(channel):
-        return ProviderRuntimeBuildRequest(
-            config=replace(
-                _resolved_config(channel, "rolling_free"),
-                provider_options={"members": ("deepgram",)},
-            ),
-            recognition_projection="scoped",
-            provider_signature=("rolling_free",),
-            runtime_signature=(channel,),
-        )
-
     monkeypatch.setattr(DeepgramRealtimeSTTBackend, "open_session", connect)
+    self_request = _rolling_request("self")
     original = None
     if retained_self:
-        assert (await runtime.replace_provider(request("self"), start=True)).status == "applied"
+        assert (await runtime.replace_provider(self_request, start=True)).status == "applied"
         original = runtime.current_provider("self")
     async with _rejected_save(monkeypatch, settings, store, "second"):
-        async with runtime.recognition_probe_provider("peer", request("peer")) as (peer, _):
+        async with runtime.isolated_recognition_provider("peer", _rolling_request("peer")) as (
+            peer,
+            _,
+        ):
             session, member = await peer.probe_session_factory(peer.probe_settings, "probe")
             assert member == "deepgram"
             await session.close()
         assert runtime.current_provider("peer") is None
         assert opened == [("peer", "first")]
     if original is None:
-        assert (await runtime.replace_provider(request("self"), start=True)).status == "applied"
+        assert (await runtime.replace_provider(self_request, start=True)).status == "applied"
         original = runtime.current_provider("self")
     await _open_ordinary_session(original)
     assert await settings.change_secret(_KEY, "second")
@@ -137,8 +151,7 @@ def _direct_request(channel):
 
 
 @pytest.fixture
-async def prepared_direct_self(credential_runtime, monkeypatch):
-    runtime, _, _ = credential_runtime
+def deepgram_handshakes(monkeypatch):
     handshakes = []
 
     @asynccontextmanager
@@ -151,9 +164,57 @@ async def prepared_direct_self(credential_runtime, monkeypatch):
             await wire.close()
 
     monkeypatch.setattr(sdk_network, "deepgram_listen_connect", connect)
+    return handshakes
+
+
+@pytest.mark.asyncio
+async def test_private_rolling_command_handshake_uses_only_committed_keys(
+    credential_runtime, deepgram_handshakes, monkeypatch
+) -> None:
+    runtime, settings, store = credential_runtime
+    request = _rolling_request("self")
+
+    async with _rejected_save(monkeypatch, settings, store, "staged"):
+        await _open_private_command(runtime, request, "while-staged")
+        assert deepgram_handshakes == ["first"]
+    assert await settings.change_secret(_KEY, "committed")
+    await _open_private_command(runtime, request, "after-commit")
+    assert deepgram_handshakes == ["first", "committed"]
+    assert runtime.current_provider("self") is None
+
+
+@pytest.mark.asyncio
+async def test_private_rolling_command_can_open_and_close_without_reading_unused_fallback(
+    credential_runtime, monkeypatch
+) -> None:
+    runtime, _, store = credential_runtime
+    store.set("elevenlabs_scribe_api_key", "available")
+    get = store.get
+    opened, fallback_reads = [], []
+
+    def unavailable_fallback(key):
+        if key == _KEY:
+            fallback_reads.append(key)
+            raise OSError("fallback vault unavailable")
+        return get(key)
+
+    async def connect(backend, *, projection):
+        opened.append((backend.api_key, projection.command))
+        return _TerminalBatchSession()
+
+    monkeypatch.setattr(store, "get", unavailable_fallback)
+    monkeypatch.setattr(ElevenLabsScribeSTTBackend, "open_session", connect)
+    request = _rolling_request("self", ("elevenlabs_scribe", "deepgram"))
+    await _open_private_command(runtime, request, "primary-only")
+    assert opened == [("available", True)] and not fallback_reads
+
+
+@pytest.fixture
+async def prepared_direct_self(credential_runtime, deepgram_handshakes):
+    runtime, _, _ = credential_runtime
     result = await runtime.replace_provider(_direct_request("self"), start=True)
     assert result.status == "applied"
-    return runtime.current_provider("self"), handshakes
+    return runtime.current_provider("self"), deepgram_handshakes
 
 
 @pytest.mark.asyncio
@@ -174,7 +235,10 @@ async def test_direct_deepgram_uses_saved_key_during_and_after_compensated_edit(
         monkeypatch.setenv("DEEPGRAM_API_KEY", expected)
     async with _rejected_save(monkeypatch, settings, store, pending):
         await _open_ordinary_session(original)
-        async with runtime.recognition_probe_provider("peer", _direct_request("peer")) as (peer, _):
+        async with runtime.isolated_recognition_provider("peer", _direct_request("peer")) as (
+            peer,
+            _,
+        ):
             session, _member = await peer.probe_session_factory(peer.probe_settings, "probe")
             await session.close()
         assert handshakes == [expected, expected]
@@ -217,10 +281,11 @@ async def test_committed_direct_deepgram_edits_apply_on_next_connection_without_
 
 
 @pytest.mark.asyncio
-async def test_direct_deepgram_rechecks_a_vault_read_that_spanned_a_compensated_edit(
-    credential_runtime, prepared_direct_self, monkeypatch
+@pytest.mark.parametrize("private", [False, True], ids=["retained-direct", "private-rolling"])
+async def test_deepgram_handshake_discards_a_vault_read_that_spanned_a_compensated_edit(
+    credential_runtime, prepared_direct_self, monkeypatch, private
 ) -> None:
-    _runtime, settings, store = credential_runtime
+    runtime, settings, store = credential_runtime
     original, handshakes = prepared_direct_self
     began, sample, sampled, release = (threading.Event() for _ in range(4))
     get = store.get
@@ -238,7 +303,11 @@ async def test_direct_deepgram_rechecks_a_vault_read_that_spanned_a_compensated_
         return value
 
     monkeypatch.setattr(store, "get", read_secret)
-    opening = asyncio.create_task(_open_ordinary_session(original))
+    opening = asyncio.create_task(
+        _open_private_command(runtime, _rolling_request("self"), "overlapping-edit")
+        if private
+        else _open_ordinary_session(original)
+    )
     try:
         assert await asyncio.to_thread(began.wait, 3)
         async with _rejected_save(monkeypatch, settings, store, "second"):

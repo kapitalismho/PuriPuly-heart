@@ -46,6 +46,7 @@ from puripuly_heart.app.services.provider.provider_verification_binding import (
     ProviderVerificationBindingOwner,
 )
 from puripuly_heart.app.services.settings.settings_application import (
+    SettingsApplicationOwner,
     settings_view_surface_snapshots,
 )
 from puripuly_heart.app.services.settings.settings_transaction_result import (
@@ -70,7 +71,11 @@ from puripuly_heart.app.wiring.wiring_stt_factory import (
     build_self_capture_session_config_from_vnext,
 )
 from puripuly_heart.app.wiring.wiring_translation_backend import create_translation_backend
-from puripuly_heart.config.provider_values import OpenRouterSelectionAlias, STTProviderName
+from puripuly_heart.config.provider_values import (
+    LOCAL_GPU_PROVIDERS,
+    OpenRouterSelectionAlias,
+    STTProviderName,
+)
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationConnection, TranslationModel
 from puripuly_heart.core.clock import SystemClock
@@ -90,7 +95,9 @@ from puripuly_heart.core.peer_capture import (
 from puripuly_heart.core.runtime.local_asr_provider_runtime import LocalASRProviderRuntimeOwner
 from puripuly_heart.core.runtime.provider_handle import ProviderRuntimeHandle
 from puripuly_heart.core.storage.secrets import InMemorySecretStore
+from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine
 from puripuly_heart.core.translation_backend import LlmTranslationBackend
+from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
 from puripuly_heart.providers.stt.local_gpu import LocalGpuSTTBackend
 from tests.app import test_active_byok_secret_application as active_byok
 from tests.app.test_active_byok_secret_application import (
@@ -390,9 +397,8 @@ async def composed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         return GpuProviderRecoveryApplicationRequest(
             device_id=settings.intent.stt.gpu_device_id,
             reason="settings_restart",
-            self_gpu_selected=settings.intent.stt.provider == STTProviderName.LOCAL_QWEN_GPU.value,
-            peer_gpu_selected=settings.intent.peer_stt.provider
-            == STTProviderName.LOCAL_QWEN_GPU.value,
+            self_gpu_selected=settings.intent.stt.provider in LOCAL_GPU_PROVIDERS,
+            peer_gpu_selected=settings.intent.peer_stt.provider in LOCAL_GPU_PROVIDERS,
             self_desired=self_capture.snapshot.desired_active,
             peer_enabled=peer.desired_active(peer_state(settings)),
             self_config_factory=lambda: self_config,
@@ -404,6 +410,7 @@ async def composed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             refresh_peer=refresh_peer_bound,
             should_refresh_self=plan.should_refresh_self_stt,
             should_refresh_peer=plan.should_refresh_peer,
+            active_channels_only=plan.preset,
         )
 
     async def recover_gpu(settings, plan):
@@ -1093,3 +1100,155 @@ async def test_failed_provider_commit_does_not_apply_runtime_and_can_retry(compo
     _assert_reference(context, REFERENCE)
     await _managed(context, LATER_REFERENCE)
     await _locale(context)
+
+
+def _active_peer_preset_owner(context):
+    context.configuration.transform(
+        lambda value: replace(value, translation_enabled=False, peer_translation_enabled=True)
+    )
+    context.components.signatures.sync_llm(context.owner.require_committed(), context.llm)
+    return SettingsApplicationOwner(
+        settings=context.owner,
+        projection=SimpleNamespace(remember_all=lambda settings: None),
+        runtime_effects=SimpleNamespace(
+            apply_preset_configuration=_nothing,
+            preset_configuration_converged=lambda settings: True,
+        ),
+        sync_ui=lambda: None,
+        mutation_service_provider=lambda: None,
+        consume_superseded_settings=lambda settings: False,
+        active_local_asr_change=lambda *_: False,
+        provider_runtime=context.components.runtime,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["deepgram", "soniox"])
+async def test_preset_updates_the_active_peer_recognizer_drain_timeout(composed, provider):
+    context = composed
+    context.secrets.set(f"{provider}_api_key", "synthetic-peer-key")
+    old = context.owner.require_committed()
+    active = context.owner.commit_delta(
+        old,
+        replace(
+            old,
+            intent=replace(old.intent, peer_stt=replace(old.intent.peer_stt, provider=provider)),
+        ),
+    )
+    context.owner.set_peer_translation_enabled(True)
+    await context.peer.refresh_runtime()
+
+    def active_peer_with_timeout(expected: float) -> ScopedRecognitionEngine:
+        assert context.peer_capture.snapshot.effective_active
+        engine = context.runtime.current_provider("peer")
+        assert isinstance(engine, ScopedRecognitionEngine)
+        assert engine.probe_settings is not None
+        assert engine.event_drain_timeout_s == expected
+        watchdogs = engine.watchdog_resolver(engine.probe_settings)
+        assert watchdogs.drain_timeout_s == expected
+        if provider == "deepgram":
+            assert watchdogs.final_timeout_s == expected * 2 + 5
+        return engine
+
+    original = active_peer_with_timeout(active.intent.stt.drain_timeout_s)
+    if provider == "deepgram":
+        assert isinstance(context.backends[-1], DeepgramRealtimeSTTBackend)
+        assert context.backends[-1].drain_timeout_s == active.intent.stt.drain_timeout_s
+    application = _active_peer_preset_owner(context)
+    llm_generation = context.llm.generation
+    self_capture_before = context.self_capture.snapshot
+    self_provider_before = context.runtime.snapshot.channel_for("self")
+    candidate = replace(
+        active,
+        intent=replace(active.intent, stt=replace(active.intent.stt, drain_timeout_s=3.5)),
+    )
+
+    result = await application.apply_preset_candidate(candidate)
+    assert result.status == "settings_commit_success_runtime_applied"
+    updated = active_peer_with_timeout(3.5)
+    assert updated is not original
+    if provider == "deepgram":
+        assert isinstance(context.backends[-1], DeepgramRealtimeSTTBackend)
+        assert context.backends[-1].drain_timeout_s == 3.5
+    assert application.preset_runtime_converged(candidate)
+
+    saved = context.owner.path.read_bytes()
+    source = context.sources[-1]
+    reapplied = await application.apply_preset_candidate(candidate)
+    assert reapplied.status == "settings_commit_success_runtime_applied"
+    assert active_peer_with_timeout(3.5) is updated
+    assert context.sources[-1] is source
+    assert context.owner.path.read_bytes() == saved
+    assert context.runtime.snapshot.channel_for("self") == self_provider_before
+    assert context.self_capture.snapshot.generation == self_capture_before.generation
+    assert not context.self_capture.snapshot.effective_active
+    assert context.llm.provider is context.old_llm and context.llm.generation == llm_generation
+    translation = context.configuration.snapshot().value
+    assert not translation.translation_enabled and translation.peer_translation_enabled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["local_qwen_gpu", "local_cohere_gpu"])
+async def test_interrupted_preset_retries_gpu_change_against_active_device(
+    composed, monkeypatch, provider
+):
+    context = composed
+    second = replace(GPU_DEVICE, device_id="gpu-second")
+    discover = ControlledGpu.discover_devices
+
+    async def discover_two(self):
+        return (*await discover(self), second)
+
+    monkeypatch.setattr(ControlledGpu, "discover_devices", discover_two)
+    old = context.owner.require_committed()
+    active = context.owner.commit_delta(
+        old,
+        replace(
+            old,
+            intent=replace(
+                old.intent,
+                stt=replace(old.intent.stt, gpu_device_id=GPU_DEVICE.device_id),
+                peer_stt=replace(old.intent.peer_stt, provider=provider),
+            ),
+        ),
+    )
+    context.owner.set_peer_translation_enabled(True)
+    await context.peer.refresh_runtime()
+    assert context.peer_capture.snapshot.effective_active
+    assert context.runtime.snapshot.gpu.configured_device_id == GPU_DEVICE.device_id
+    old_provider = context.runtime.current_provider("peer")
+    old_source = context.sources[-1]
+    application = _active_peer_preset_owner(context)
+    candidate = replace(
+        active,
+        intent=replace(
+            active.intent,
+            stt=replace(active.intent.stt, gpu_device_id=second.device_id),
+            translation=replace(active.intent.translation, concurrency_limit=4),
+        ),
+    )
+    replace_provider = context.llm.replace_provider
+
+    async def interrupt_retirement(provider, *, start):
+        if provider is None:
+            raise asyncio.CancelledError
+        return await replace_provider(provider, start=start)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(context.llm, "replace_provider", interrupt_retirement)
+        interrupted = await application.apply_preset_candidate(candidate)
+    assert interrupted.status == "settings_commit_success_runtime_interrupted"
+    assert context.owner.require_committed().intent.stt.gpu_device_id == second.device_id
+    assert context.runtime.snapshot.gpu.configured_device_id == GPU_DEVICE.device_id
+    assert context.peer_capture.snapshot.effective_active
+    assert not application.preset_runtime_converged(candidate)
+
+    applied = await application.apply_preset_candidate(candidate)
+    assert applied.status == "settings_commit_success_runtime_applied"
+    assert context.runtime.snapshot.gpu.configured_device_id == second.device_id
+    assert context.runtime.current_provider("peer") is not old_provider
+    assert old_source.close_calls == 1
+    assert context.peer_capture.snapshot.effective_active
+    assert ("peer", second.device_id) in context.native_instances[-1].activation_calls
+    assert context.runtime.current_provider("self") is None
+    assert application.preset_runtime_converged(candidate)

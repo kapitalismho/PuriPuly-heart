@@ -5,11 +5,15 @@ import inspect
 import logging
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
-from dataclasses import replace
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
+from dataclasses import dataclass, field, replace
 from typing import Protocol, cast
 
-from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS
+from puripuly_heart.config.provider_values import (
+    LOCAL_GPU_PROVIDERS,
+    is_cloud_final_stt_provider,
+    is_custom_stt_provider,
+)
 from puripuly_heart.core.audio.ownership import (
     AudioSegmentSettingsSnapshot,
     OwnedStreamInput,
@@ -45,7 +49,10 @@ from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_P
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.runtime.gpu_asr import GpuASRDiagnostic
 from puripuly_heart.core.runtime.provider_handle import ProviderRuntimeHandle
-from puripuly_heart.core.stt.diagnostics import recognition_failure_diagnostics
+from puripuly_heart.core.stt.diagnostics import (
+    recognition_cleanup_failure,
+    recognition_failure_diagnostics,
+)
 from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine
 from puripuly_heart.domain.recognition import RecognitionStreamIdentity
 
@@ -86,6 +93,27 @@ class _ScopedRecognitionProvider(Protocol):
         *,
         reason: str,
     ) -> None: ...
+
+
+@dataclass(slots=True)
+class _PrivateCloudSlot:
+    provider_id: str
+    drain_timeout_s: float
+    active: bool = True
+    retry: asyncio.Task[Exception | None] | None = None
+
+    def retry_settled(self, _task: asyncio.Task[Exception | None]) -> None:
+        self.retry = None
+
+
+@dataclass(slots=True)
+class _CommandBackend:
+    engine: ScopedRecognitionEngine
+    request: ProviderRuntimeBuildRequest
+    revoke: Callable[[], None]
+    gpu_runtime: ProviderGpuRuntimePort | None
+    settled: asyncio.Event = field(default_factory=asyncio.Event)
+    releasing: bool = False
 
 
 class LocalASRProviderRuntimeOwner:
@@ -166,7 +194,10 @@ class LocalASRProviderRuntimeOwner:
         self._provider_build_tasks: dict[ProviderRuntimeChannel, set[asyncio.Task[object]]] = {}
         self._callback_tasks: set[asyncio.Task[object]] = set()
         self._probe_locks = {channel: asyncio.Lock() for channel in _CHANNELS}
+        self._private_cloud: dict[ProviderRuntimeChannel, _PrivateCloudSlot] = {}
         self._probe_handles: dict[ProviderRuntimeChannel, ProviderRuntimeHandle] = {}
+        self._commands: dict[ProviderRuntimeChannel, _CommandBackend] = {}
+        self._command_workers: set[asyncio.Task] = set()
         self._scope = LifecycleScope("local-asr-provider-runtime")
         self._gpu_generation = 0
         self._gpu_phase: ProviderRuntimeGpuPhase = "inactive"
@@ -532,43 +563,173 @@ class LocalASRProviderRuntimeOwner:
         return self._handles[channel]
 
     @asynccontextmanager
-    async def recognition_probe_provider(
+    async def isolated_recognition_provider(
         self,
         channel: ProviderRuntimeChannel,
         request: ProviderRuntimeBuildRequest | None,
+        *,
+        revoke_command: Callable[[], None] | None = None,
     ):
-        self._require_open("probe recognition")
+        self._require_open("isolated recognition")
         self._validate_channel(channel)
-        async with self._probe_locks[channel]:
-            async with self._operation():
-                self._require_open("probe recognition")
-                if channel in self._probe_handles or self._channel_phases[channel] == "building":
-                    yield None, self._handles[channel].generation
+        handle = self._handles[channel]
+        command = revoke_command is not None
+        gpu_command = command and request is not None and request.provider_id in LOCAL_GPU_PROVIDERS
+        async with self._operation(command=command), AsyncExitStack() as capacity:
+            slot = self._private_cloud.get(channel)
+            if command and slot is not None and not slot.active:
+                await self._close_probe_handle(channel)
+            if gpu_command:
+                if self._gpu_recovery_lock.locked():
+                    yield None, handle.generation
                     return
-                handle = self._handles[channel]
-                with handle.retain_current_provider() as (provider, generation):
-                    if provider is not None or request is None or handle.has_resources:
-                        yield provider, generation
+                await capacity.enter_async_context(self._gpu_recovery_lock)
+            with ExitStack() as retained:
+                await capacity.enter_async_context(self._probe_locks[channel])
+                self._require_open("isolated recognition")
+                if (
+                    channel in self._private_cloud
+                    or channel in self._probe_handles
+                    or self._channel_phases[channel] == "building"
+                ):
+                    yield None, handle.generation
+                    return
+                provider, generation = retained.enter_context(handle.retain_current_provider())
+                if command:
+                    if request is None:
+                        yield None, generation
                         return
+                    if (
+                        gpu_command
+                        and self._gpu_runtime.active_channels
+                        and (
+                            self._gpu_runtime.configured_model_id
+                            != LOCAL_GPU_MODEL_BY_PROVIDER[request.provider_id]
+                            or self._gpu_runtime.configured_device_id != request.gpu_device_id
+                        )
+                    ):
+                        yield None, generation
+                        return
+                    if (
+                        isinstance(provider, ScopedRecognitionEngine)
+                        and request.provider_id in provider.exclusive_provider_ids
+                    ):
+                        attached = self._last_requests.get(channel)
+                        if attached is not None and not attached.same_backend(request):
+                            yield None, generation
+                            return
+                        provider = provider.fork_backend(None)
+                        retained.close()
+                    elif provider is None and handle.has_resources:
+                        yield None, generation
+                        return
+                    else:
+                        retained.close()
+                        if is_cloud_final_stt_provider(
+                            request.provider_id
+                        ) or is_custom_stt_provider(request.provider_id):
+                            self._private_cloud[channel] = _PrivateCloudSlot(
+                                request.provider_id, request.config.drain_timeout_s
+                            )
+                            retained.callback(self._release_private_cloud, channel)
+                            await capacity.aclose()
+                        provider = await self._provider_factory.create(
+                            request, gpu_runtime=self._gpu_runtime, isolated=True
+                        )
+                elif provider is not None or request is None or handle.has_resources:
+                    yield provider, generation
+                    return
+                else:
                     provider = await self._provider_factory.create(
-                        request, gpu_runtime=self._gpu_runtime
+                        request, gpu_runtime=self._gpu_runtime, isolated=True
                     )
-                    temporary = ProviderRuntimeHandle(
-                        name=f"{channel}_recognition_probe", provider=provider
+                self._probe_handles[channel] = ProviderRuntimeHandle(
+                    name=f"{channel}_isolated_recognition", provider=provider
+                )
+                shared = None
+                if (
+                    revoke_command is not None
+                    and isinstance(provider, ScopedRecognitionEngine)
+                    and request is not None
+                ):
+                    shared = self._commands[channel] = _CommandBackend(
+                        provider,
+                        request,
+                        revoke_command,
+                        self._gpu_runtime if gpu_command else None,
                     )
-                    self._probe_handles[channel] = temporary
+                    await capacity.aclose()
+                try:
+                    self._require_open("isolated recognition")
+                    yield provider, generation
+                finally:
+                    if shared is not None:
+                        shared.releasing = True
                     try:
-                        yield provider, generation
-                    finally:
                         await self._close_probe_handle(channel)
+                    finally:
+                        if shared is not None:
+                            del self._commands[channel]
+                            shared.settled.set()
+
+    def _release_private_cloud(self, channel: ProviderRuntimeChannel) -> None:
+        if channel in self._probe_handles:
+            self._private_cloud[channel].active = False
+        else:
+            del self._private_cloud[channel]
 
     async def _close_probe_handle(self, channel: ProviderRuntimeChannel) -> None:
+        slot = self._private_cloud.get(channel)
+        if slot is None or slot.active:
+            await self._close_isolated_handle(channel)
+            return
+        if slot.retry is None:
+            slot.retry = start_lifecycle_task(
+                self._scope,
+                self._retry_private_cloud_close(channel, slot.provider_id),
+                name=f"{channel}-private-cloud-cleanup",
+            )
+            slot.retry.add_done_callback(slot.retry_settled)
+        async with asyncio.timeout(slot.drain_timeout_s):
+            failure = await asyncio.shield(slot.retry)
+        if failure is not None:
+            raise failure
+
+    async def _retry_private_cloud_close(
+        self, channel: ProviderRuntimeChannel, provider_id: str
+    ) -> Exception | None:
+        try:
+            await self._close_isolated_handle(channel)
+        except Exception as exc:
+            diagnostics = getattr(exc, "failure_diagnostics", None)
+            if not isinstance(diagnostics, ErrorDiagnostics):
+                diagnostics = recognition_cleanup_failure(
+                    exc, provider=provider_id, channel=channel
+                )
+            await self._emit_diagnostic(
+                ProviderRuntimeDiagnostic(
+                    event="private_cloud_cleanup",
+                    outcome="failed",
+                    channel=channel,
+                    provider_id=provider_id,
+                    failure_type=type(exc).__name__,
+                    failure_code=diagnostics.code,
+                    failure_diagnostics=diagnostics,
+                )
+            )
+            return exc
+        return None
+
+    async def _close_isolated_handle(self, channel: ProviderRuntimeChannel) -> None:
         handle = self._probe_handles[channel]
         provider = handle.provider
         if isinstance(provider, ScopedRecognitionEngine):
             await provider.close_backend_and_wait()
         await handle.close()
         self._probe_handles.pop(channel)
+        slot = self._private_cloud.get(channel)
+        if slot is not None and not slot.active:
+            del self._private_cloud[channel]
 
     async def replace_prebuilt_provider(
         self,
@@ -1089,6 +1250,15 @@ class LocalASRProviderRuntimeOwner:
         targets = {item.request.channel: item for item in request.channels}
         async with self._gpu_recovery_lock:
             async with self._operation():
+                for channel, command in tuple(self._commands.items()):
+                    if command.gpu_runtime is not self._gpu_runtime:
+                        continue
+                    command.releasing = True
+                    command.revoke()
+                    async with asyncio.timeout(command.request.config.drain_timeout_s):
+                        await command.settled.wait()
+                    if channel in self._probe_handles:
+                        raise RuntimeError("GPU command resource cleanup incomplete")
                 unavailable_phase: ProviderRuntimeGpuPhase | None = None
                 unavailable_failure_code: str | None = None
                 if targets:
@@ -1236,6 +1406,11 @@ class LocalASRProviderRuntimeOwner:
             for channel in _CHANNELS:
                 self._channel_phases[channel] = "closed"
             await self._publish_state()
+            if self._command_workers:
+                _, pending = await asyncio.wait(tuple(self._command_workers), timeout=1.0)
+                if pending:
+                    self._closing = False
+                    raise TimeoutError("isolated command cleanup incomplete")
             current = asyncio.current_task()
             operation_tasks = tuple(
                 task for task in self._operation_tasks if task is not current and not task.done()
@@ -1300,10 +1475,11 @@ class LocalASRProviderRuntimeOwner:
                 failures.extend(
                     result for result in callback_results if isinstance(result, Exception)
                 )
-            try:
-                await self._scope.close()
-            except Exception as exc:
-                failures.append(exc)
+            if not self._private_cloud:
+                try:
+                    await self._scope.close()
+                except Exception as exc:
+                    failures.append(exc)
             self._closing = False
             if failures:
                 raise ExceptionGroup("Local ASR provider runtime close failed", failures)
@@ -1418,8 +1594,28 @@ class LocalASRProviderRuntimeOwner:
         failure_stage = "provider_build"
         try:
             await self._publish_state()
-            retained_probe = self._probe_handles.get(channel)
-            if retained_probe is not None:
+            command = self._commands.get(channel)
+            if (
+                command is not None
+                and command.request.provider_id in command.engine.exclusive_provider_ids
+                and request.provider_id in command.engine.exclusive_provider_ids
+            ):
+                if (
+                    not command.releasing
+                    and (command.gpu_runtime is None or command.gpu_runtime is self._gpu_runtime)
+                    and command.request.same_backend(request)
+                ):
+                    provider = command.engine.fork_backend(on_terminal_failure)
+                else:
+                    failure_stage = "provider_reclaim"
+                    async with asyncio.timeout(request.config.drain_timeout_s):
+                        await command.settled.wait()
+            if (
+                provider is None
+                and channel not in self._commands
+                and channel not in self._private_cloud
+                and channel in self._probe_handles
+            ):
                 failure_stage = "provider_reclaim"
                 await self._close_probe_handle(channel)
             if request.provider_id == "qwen_audio":
@@ -1432,12 +1628,13 @@ class LocalASRProviderRuntimeOwner:
                     )
                 )
             failure_stage = "provider_build"
-            result = self._provider_factory.create(
-                request,
-                gpu_runtime=self._gpu_runtime,
-                on_terminal_failure=on_terminal_failure,
-            )
-            provider = await result if inspect.isawaitable(result) else result
+            if provider is None:
+                result = self._provider_factory.create(
+                    request,
+                    gpu_runtime=self._gpu_runtime,
+                    on_terminal_failure=on_terminal_failure,
+                )
+                provider = await result if inspect.isawaitable(result) else result
             if provider is None:
                 raise RuntimeError("provider factory returned no provider")
             if isinstance(provider, ScopedRecognitionEngine) and isinstance(
@@ -1831,15 +2028,19 @@ class LocalASRProviderRuntimeOwner:
             )
 
     @asynccontextmanager
-    async def _operation(self):
+    async def _operation(self, *, command: bool = False):
         task = asyncio.current_task()
         if task is not None:
             self._operation_tasks[task] = self._operation_tasks.get(task, 0) + 1
+            if command:
+                self._command_workers.add(task)
         try:
             self._require_open("continue provider runtime operation")
             yield
         finally:
             if task is not None:
+                if command:
+                    self._command_workers.discard(task)
                 depth = self._operation_tasks.get(task, 0)
                 if depth <= 1:
                     self._operation_tasks.pop(task, None)

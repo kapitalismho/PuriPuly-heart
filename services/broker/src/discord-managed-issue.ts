@@ -63,6 +63,7 @@ import {
 } from './openrouter-management';
 import { deriveManagedOpenRouterUserId } from './openrouter-user-id';
 import {
+  MANAGED_TRANSLATION_START_MODELS,
   MANAGED_TRIAL_BUDGET_POLICY,
   MANAGED_TRIAL_POLICY,
   TRIAL_PROVIDER_POLICY,
@@ -75,13 +76,8 @@ const DISCORD_AUTH_START_ENDPOINT = 'POST /v1/auth/discord/start';
 const DISCORD_OPENROUTER_ISSUE_METHOD = 'POST';
 const DISCORD_OPENROUTER_ISSUE_PATH = '/v1/providers/openrouter/discord/issue';
 const DISCORD_ISSUE_MAX_CLOCK_SKEW_SECONDS = 60;
-const DISCORD_ISSUE_REASON = 'llm_start';
+const DISCORD_ISSUE_REASON = TRIAL_PROVIDER_POLICY.managedFreeTrial.startupReason;
 const DISCORD_ACCOUNT_MIN_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-const MANAGED_TRIAL_ALLOWED_MODEL_SET = new Set<string>(
-  TRIAL_PROVIDER_POLICY.managedFreeTrial.models,
-);
-const MANAGED_TRIAL_ALLOWED_MODEL_LIST =
-  TRIAL_PROVIDER_POLICY.managedFreeTrial.models.join(', ');
 
 const textEncoder = new TextEncoder();
 const DISCORD_USER_REF_VERSION = 1;
@@ -1007,12 +1003,12 @@ function validateDiscordIssuePublicInput(
     };
   }
 
-  if (!MANAGED_TRIAL_ALLOWED_MODEL_SET.has(model)) {
+  if (!MANAGED_TRANSLATION_START_MODELS.includes(model)) {
     return {
       ok: false,
       response: invalidRequestResponse(
         c,
-        `model must be one of ${MANAGED_TRIAL_ALLOWED_MODEL_LIST}`,
+        `model must be one of ${MANAGED_TRANSLATION_START_MODELS.join(', ')}`,
       ),
     };
   }
