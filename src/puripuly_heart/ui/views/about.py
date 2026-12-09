@@ -146,6 +146,11 @@ SPECIAL_THANKS_ENTRIES: tuple[SpecialThanksEntry, ...] = (
         "koz39.png",
         "https://github.com/KOZ39",
     ),
+    SpecialThanksEntry(
+        "about.special_thanks.name.cornerfish",
+        "cornerfish.png",
+        "https://space.bilibili.com/15157346",
+    ),
 )
 
 
