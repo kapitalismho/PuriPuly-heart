@@ -160,6 +160,7 @@ from puripuly_heart.core.voice_input.decision_owner import DecisionOwner
 if TYPE_CHECKING:
     from puripuly_heart.app.services.preset_readiness import PresetReadiness
     from puripuly_heart.app.services.ui_application import UiApplicationBoundary
+    from puripuly_heart.core.peer_capture import PeerCaptureSessionConfig
 
 
 TERMINAL = frozenset(
@@ -817,7 +818,7 @@ class ApplicationControlOwner:
     voice_input: VoiceInputRuntime = field(default_factory=VoiceInputRuntime)
     decisions: DecisionOwner | None = None
     translation_control_state: Callable[[], tuple[bool, bool, bool]] | None = None
-    voice_peer_target_problem: Callable[[AppSettingsVNext], Awaitable[str | None]] | None = None
+    voice_peer_config: Callable[[AppSettingsVNext], PeerCaptureSessionConfig] | None = None
     voice_execution: VoiceCommandExecution = field(init=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resource_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -851,8 +852,6 @@ class ApplicationControlOwner:
                 self._lock_owner = None
 
     def new_voice_receipt(self, identity: VoiceInputIdentity, rows: list[dict]) -> dict:
-        if len(self._operations) >= 256:
-            self._evict_terminal()
         receipt = self._new_receipt(uuid4().hex)
         receipt.update(
             session=identity.session,
@@ -861,6 +860,14 @@ class ApplicationControlOwner:
             status="pending",
             occurrences=rows,
         )
+        if not self._admit_operation():
+            receipt.update(
+                operation_id=None,
+                status="rejected",
+                terminal=True,
+                reason="operation_capacity_reached",
+            )
+            return receipt
         self._operations[receipt["operation_id"]] = _Operation(receipt)
         self._requests[receipt["request_id"]] = receipt["operation_id"]
         return receipt
@@ -1077,6 +1084,7 @@ class ApplicationControlOwner:
         )
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        await self.voice_execution.drain()
         if not self._open and self.decisions is not None:
             await self.decisions.close()
 
@@ -1949,7 +1957,7 @@ class ApplicationControlOwner:
             if prior.request_signature != signature:
                 raise InvalidArgumentsError("request identity reused with different mutation")
             return dict(prior.receipt)
-        if len(self._operations) >= 256 and not self._evict_terminal():
+        if not self._admit_operation():
             raise RuntimeError("application operation capacity reached")
         receipt = self._new_receipt(request_id)
         operation_id = receipt["operation_id"]
@@ -2017,6 +2025,9 @@ class ApplicationControlOwner:
             receipt, command, self._execute(command, arguments, expected_revision, operation_id)
         )
         return dict(receipt)
+
+    def _admit_operation(self) -> bool:
+        return len(self._operations) < 256 or self._evict_terminal()
 
     def _evict_terminal(self) -> bool:
         for key, operation in self._operations.items():
@@ -3683,15 +3694,28 @@ class ApplicationControlOwner:
         revision: int,
         *,
         slot: PresetSlot | None = None,
-        checkpoint: Callable[[], None] | None = None,
     ) -> dict:
+        evidence = await self._inspect_candidate(candidate, slot)
+        return await self._apply_checked_candidate(current, candidate, revision, *evidence)
+
+    async def _inspect_candidate(
+        self, candidate: AppSettingsVNext, slot: PresetSlot | None
+    ) -> tuple[LoadedHttpExtension | None, tuple[str, ...]]:
         extension = self._selected_http_extension(candidate)
         problem = (
             self._preset_extension_problem(slot, candidate, extension) if slot is not None else None
         )
         reasons = (problem,) if problem else await self.validate_preset_candidate(candidate)
-        if checkpoint is not None:
-            checkpoint()
+        return extension, reasons
+
+    async def _apply_checked_candidate(
+        self,
+        current: AppSettingsVNext,
+        candidate: AppSettingsVNext,
+        revision: int,
+        extension: LoadedHttpExtension | None,
+        reasons: tuple[str, ...],
+    ) -> dict:
         actual_revision = self._current_revision()
         if revision != actual_revision:
             return {

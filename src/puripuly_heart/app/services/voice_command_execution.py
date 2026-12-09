@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
 from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -31,12 +32,13 @@ from puripuly_heart.core.voice_input.decision import (
 
 if TYPE_CHECKING:
     from puripuly_heart.app.services.application_control import ApplicationControlOwner
+    from puripuly_heart.core.peer_capture import PeerCaptureSessionConfig
 
 
 EXECUTION_TIMEOUT = 60.0
 _RESOURCE_GROUPS = {
     "talk": ("Self",),
-    "listen": ("Peer", "Translation"),
+    "listen": ("Peer",),
     "translation": ("Translation",),
     "captions": (),
 }
@@ -131,7 +133,7 @@ def _step(op: Operation, current: AppSettingsVNext, consent: bool) -> _Step:
         return _Step(materialize_preset(current, slot.configuration), slot)
     if op.intent.value.startswith("toggle_"):
         values = (
-            tuple((key, v) for key in CONTROLS if type(v := getattr(arg, key)) is bool)
+            tuple((key, on) for on in (False, True) for key in CONTROLS if getattr(arg, key) is on)
             if isinstance(arg, AllPatch)
             else ((op.intent.value.removeprefix("toggle_"), arg),)
         )
@@ -221,6 +223,9 @@ class VoiceCommandExecution:
         receipt = self.control.new_voice_receipt(identity, rows)
         loop = asyncio.get_running_loop()
         run = _Run(identity, receipt, self.revision, plan, loop.time() + EXECUTION_TIMEOUT)
+        if receipt["terminal"]:
+            self._finish(run, receipt["status"], receipt["reason"])
+            return
         if self.identity != identity or self.reason or not self.control._open:
             self._finish(run, "cancelled", self.reason or "input_retired")
             return
@@ -234,6 +239,29 @@ class VoiceCommandExecution:
         run.task = task
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    async def _read[T](self, run: _Run, work: Coroutine[object, object, T]) -> T:
+        task = asyncio.create_task(work, name=f"voice-read:{run.receipt['operation_id']}")
+        try:
+            value = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if not task.done():
+                task.cancel()
+                self._tasks.discard(run.task)
+                self._tasks.add(task)
+                task.add_done_callback(self._read_finished)
+            raise
+        self._guard(run)
+        return value
+
+    def _read_finished(self, task: asyncio.Task) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled():
+            task.exception()
+
+    async def drain(self) -> None:
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
 
     def _publish(self, run: _Run) -> None:
         receipt = run.receipt
@@ -265,6 +293,7 @@ class VoiceCommandExecution:
         self._publish(run)
         if self.current is run:
             self.current = None
+        if self.current is None and self.identity == run.identity:
             self.identity = None
 
     def _guard(self, run: _Run) -> None:
@@ -287,6 +316,14 @@ class VoiceCommandExecution:
                 continue
             desired = control.settings.peer_translation_enabled() if peer else ch["desired_active"]
             ready = capture_ready(ch)
+            if peer and ready and desired:
+                attached = self._attached_peer()
+                requested = self._peer_config(control.settings.require_committed())
+                ready = (
+                    attached is not None
+                    and requested is not None
+                    and attached.runtime_signature == requested.runtime_signature
+                )
             converged = (
                 ready and ch["desired_active"]
                 if desired
@@ -382,7 +419,7 @@ class VoiceCommandExecution:
                 ):
                     raise _Denied("gpu_device_unavailable")
         if (
-            step.candidate is not None or enabling & {"translation", "listen"}
+            step.candidate is not None or "translation" in enabling
         ) and control.pipeline.translation_runtime_configuration is None:
             raise _Denied("translation_runtime_unavailable")
         if "captions" in enabling:
@@ -398,12 +435,46 @@ class VoiceCommandExecution:
             group for key, on in step.controls if on for group in _RESOURCE_GROUPS[key]
         )
 
-    async def _check_target(self, current: AppSettingsVNext, step: _Step) -> None:
-        if ("listen", True) in step.controls:
-            if self.control.voice_peer_target_problem is None:
-                raise _Denied("peer_capture_unavailable")
-            if reason := await self.control.voice_peer_target_problem(current):
+    def _peer_capture(self):
+        pipeline = self.control.pipeline.current
+        return pipeline.peer_capture if pipeline is not None else None
+
+    def _attached_peer(self) -> PeerCaptureSessionConfig | None:
+        peer = self._peer_capture()
+        return peer.running_config if peer is not None else None
+
+    def _peer_config(self, current: AppSettingsVNext) -> PeerCaptureSessionConfig | None:
+        if self.control.voice_peer_config is None:
+            return None
+        try:
+            return self.control.voice_peer_config(current)
+        except TypeError, ValueError:
+            return None
+
+    async def _project_peer(
+        self,
+        run: _Run,
+        current: AppSettingsVNext,
+        step: _Step,
+        listen: bool,
+        attached: PeerCaptureSessionConfig | None,
+    ) -> PeerCaptureSessionConfig | None:
+        if not listen:
+            return None
+        if step.candidate is None and ("listen", True) not in step.controls:
+            return attached
+        peer = self._peer_capture()
+        if peer is None:
+            raise _Denied("peer_capture_unavailable")
+        config = self._peer_config(current)
+        if config is None:
+            raise _Denied(
+                "configuration_unavailable", ("Peer recognition settings are incompatible.",)
+            )
+        if not config.retains_source(attached):
+            if reason := await self._read(run, peer.target_problem(config)):
                 raise _Denied(reason)
+        return config
 
     async def _preflight(self, run: _Run, ops: tuple[Operation, ...], rows: list[dict]) -> None:
         control = self.control
@@ -427,6 +498,7 @@ class VoiceCommandExecution:
                 raise
         validate_plan(run.plan.blocks)
         desired = {key: state.desired for key, state in self._states().items()}
+        attached = self._attached_peer() if desired["listen"] else None
         consent = control.application.state().peer_translation_eula_accepted is True
         checks = []
         candidates = []
@@ -443,7 +515,7 @@ class VoiceCommandExecution:
                         self._owners(current, desired, _Step(controls=((key, on),)))
                 else:
                     self._owners(current, desired, step)
-                await self._check_target(current, step)
+                attached = await self._project_peer(run, current, step, desired["listen"], attached)
                 resources = self._resources(step)
                 if resources is None or resources:
                     checks.append((row, step))
@@ -451,8 +523,9 @@ class VoiceCommandExecution:
             if candidates:
                 if control.preset_readiness is None:
                     raise _Denied("readiness_unavailable")
-                readiness = await control.preset_readiness.inspect_scopes(candidates)
-                self._guard(run)
+                readiness = await self._read(
+                    run, control.preset_readiness.inspect_scopes(candidates)
+                )
                 for (row, step), reasons in zip(checks, readiness, strict=True):
                     if step.slot:
                         problem = control._preset_extension_problem(
@@ -528,15 +601,19 @@ class VoiceCommandExecution:
         desired.update(step.controls)
         self._owners(step.candidate or current, desired, step)
         if step.candidate is not None:
-            row["status"] = "pending"
+            extension, reasons = await self._read(
+                run, control._inspect_candidate(step.candidate, step.slot)
+            )
+            if not reasons:
+                await self._project_peer(
+                    run, step.candidate, step, desired["listen"], self._attached_peer()
+                )
+                self._owners(step.candidate, desired, step)
+            self._guard(run)
             with control.results.capture(revision=control._current_revision) as captured:
                 try:
-                    result = await control._apply_validated_candidate(
-                        current,
-                        step.candidate,
-                        run.revision,
-                        slot=step.slot,
-                        checkpoint=lambda: self._guard(run),
+                    result = await control._apply_checked_candidate(
+                        current, step.candidate, run.revision, extension, reasons
                     )
                 finally:
                     if captured.committed_revision is not None:
@@ -551,11 +628,16 @@ class VoiceCommandExecution:
                     row["status"], row["status"]
                 )
             return
-        await self._check_target(current, step)
         if required := self._resources(step):
-            reasons = (await control.preset_readiness.inspect((current,), resources=required))[0]
+            reasons = (
+                await self._read(
+                    run, control.preset_readiness.inspect((current,), resources=required)
+                )
+            )[0]
             if reasons:
                 raise _Denied("configuration_unavailable", reasons)
+        if ("listen", True) in step.controls:
+            await self._project_peer(run, current, step, True, self._attached_peer())
         self._guard(run)
         self._owners(current, desired, step)
         facts = row["controls"] = {
@@ -568,6 +650,7 @@ class VoiceCommandExecution:
                 "reason": "desktop_peer_consent_required",
                 "unchanged": asdict(self._states(("listen",))["listen"]),
             }
+        dispatched = False
         for key, enabled in step.controls:
             self._guard(run)
             before = self._states((key,))[key]
@@ -578,6 +661,13 @@ class VoiceCommandExecution:
             row["status"] = "pending"
             fact["status"] = "pending"
             try:
+                if dispatched and key == "listen" and enabled:
+                    try:
+                        await self._project_peer(run, current, step, True, self._attached_peer())
+                    except _Denied as exc:
+                        fact.update(status="rejected", reason=exc.code)
+                        raise
+                dispatched = True
                 with control.results.capture(revision=control._current_revision) as captured:
                     try:
                         result = await control.dispatch_voice_toggle(

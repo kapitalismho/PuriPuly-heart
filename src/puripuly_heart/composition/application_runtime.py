@@ -2452,14 +2452,6 @@ def compose_application_runtime(
         ),
     )
 
-    async def voice_peer_target_problem(current: AppSettingsVNext) -> str | None:
-        runtime = pipeline.current
-        if runtime is None or runtime.peer_capture is None:
-            return "peer_capture_unavailable"
-        return await runtime.peer_capture.target_problem(
-            build_peer_capture_session_config_from_vnext(current)
-        )
-
     def on_decision(outcome: VoiceDecisionOutcome) -> None:
         control_events.publish({"topic": "voice_input", **outcome.metadata()})
         control.voice_execution.decision(outcome)
@@ -2531,7 +2523,7 @@ def compose_application_runtime(
         results=settings_owner.results,
         voice_input=voice_input,
         decisions=decisions,
-        voice_peer_target_problem=voice_peer_target_problem,
+        voice_peer_config=build_peer_capture_session_config_from_vnext,
         translation_control_state=translation_control_state,
         events=control_events,
         provisioning=lambda: provisioning,

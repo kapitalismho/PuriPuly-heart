@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 import pytest
 
+from puripuly_heart.app.wiring.wiring_stt_factory import (
+    build_peer_capture_session_config_from_vnext,
+)
 from puripuly_heart.cli.commands import _status_code
 from puripuly_heart.core.voice_input.authority import VoiceInputIdentity
 from puripuly_heart.core.voice_input.decision import (
@@ -44,7 +48,11 @@ class VoiceHarness(PresetHarness):
         self.control.pipeline = SimpleNamespace(
             self_capture=SimpleNamespace(snapshot=self.recognition["self"]),
             current=SimpleNamespace(
-                peer_capture=SimpleNamespace(snapshot=self.recognition["peer"])
+                peer_capture=SimpleNamespace(
+                    snapshot=self.recognition["peer"],
+                    running_config=None,
+                    target_problem=self.target_problem,
+                )
             ),
             local_asr_runtime=SimpleNamespace(
                 snapshot=SimpleNamespace(
@@ -64,7 +72,7 @@ class VoiceHarness(PresetHarness):
             self.translation,
             self.translation_ready,
         )
-        self.control.voice_peer_target_problem = self.target_problem
+        self.control.voice_peer_config = build_peer_capture_session_config_from_vnext
         self.control.preset_readiness = self
         self.turn = 0
 
@@ -143,6 +151,20 @@ class VoiceHarness(PresetHarness):
         state = self.recognition[channel]
         state.desired_active = value
         state.effective_active = state.has_source = value and channel not in self.unready
+        if value:
+            settings = self.settings.require_committed()
+            state.provider_id = (
+                settings.intent.stt if channel == "self" else settings.intent.peer_stt
+            ).provider
+            next(
+                c
+                for c in self.control.pipeline.local_asr_runtime.snapshot.channels
+                if c.channel == channel
+            ).provider_id = state.provider_id
+        if channel == "peer":
+            self.control.pipeline.current.peer_capture.running_config = (
+                self.control.voice_peer_config(settings) if state.effective_active else None
+            )
         state.provider_status = "ready" if state.effective_active else "inactive"
         state.failure_reason = "provider_failed" if value and not state.effective_active else None
 
@@ -610,6 +632,7 @@ async def test_timed_out_preflights_cannot_accumulate_or_start_late_mutations(
         r = await h.control.wait(operation, 2)
         assert r["status"] == "cancelled" and r["reason"] == "execution_timeout"
         assert r["occurrences"][0]["status"] == "unattempted"
+    await h.control.drain_operations()
     fresh = await h.execute([("toggle_captions", True)])
     assert fresh["status"] == "applied" and h.activations == [("captions", True)]
     assert h.settings.require_committed().intent.languages.target_language == "en"
@@ -664,3 +687,285 @@ async def test_known_gpu_model_conflict_in_later_step_is_not_an_activation_attem
     )
     assert r["status"] == "rejected" and r["reason"] == "model_change_requires_quiesce"
     assert not h.activations and before == h.settings.path.read_bytes()
+
+
+@pytest.mark.parametrize("op", [[("set_self_target", "ja")], [("toggle_talk", True)]])
+async def test_dispatch_owned_thread_read_retires_before_cleanup_and_releases_control(tmp_path, op):
+    from puripuly_heart.core.owned_thread import run_owned_thread_call
+
+    h = VoiceHarness(tmp_path / "settings.json")
+    entered, release, exited = asyncio.Event(), threading.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def slow_read():
+        loop.call_soon_threadsafe(entered.set)
+        release.wait()
+        exited.set()
+
+    async def inspect(candidates, *, resources=None):
+        await run_owned_thread_call(slow_read)
+        return [() for _ in candidates]
+
+    h.inspect = inspect
+    old = h.accept(h.admit(), h.plan(op, STATUS))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        new = await h.execute([("toggle_captions", True)], STATUS)
+        r = await asyncio.wait_for(h.control.wait(old), 2)
+        assert r["terminal"] and r["status"] == "cancelled" and r["reason"] == "superseded"
+        assert [row["status"] for row in r["occurrences"]] == ["cancelled", "unattempted"]
+        assert (
+            new["status"] == "applied"
+            and new["occurrences"][1]["observation"]["controls"]["captions"]["effective"]
+        )
+        submitted = await h.control.submit(
+            "overlay.set", {"enabled": False}, request_id="ordinary-stop"
+        )
+        ordinary = await asyncio.wait_for(h.control.wait(submitted["operation_id"]), 2)
+        assert ordinary["terminal"] and ordinary["status"] == "applied"
+        assert not exited.is_set()
+    finally:
+        release.set()
+        await h.control.drain_operations()
+    assert exited.is_set() and h.activations == [("captions", True), ("captions", False)]
+    assert h.settings.require_committed().intent.languages.target_language == "en"
+
+
+@pytest.mark.parametrize("previous,next_", [("listen", "talk"), ("talk", "listen")])
+async def test_all_hands_incompatible_gpu_between_explicit_channels_only(tmp_path, previous, next_):
+    h = VoiceHarness(tmp_path / "settings.json")
+    cfg = h.settings.require_committed().intent
+    h.change_intent(
+        stt=replace(cfg.stt, provider="local_qwen_gpu"),
+        peer_stt=replace(cfg.peer_stt, provider="local_cohere_gpu"),
+    )
+    h.consent = True
+    patch = dict.fromkeys(ALL_ON, "keep")
+    assert (await h.execute([(f"toggle_{previous}", True)]))["status"] == "applied"
+    for retained in ("keep", True):
+        r = await h.execute([("toggle_all", {**patch, previous: retained, next_: True})])
+        assert r["status"] == "rejected" and r["reason"] == "model_change_requires_quiesce"
+    r = await h.execute([("toggle_all", {**patch, previous: False, next_: True})], STATUS)
+    assert r["status"] == "applied"
+    observed = r["occurrences"][1]["observation"]["controls"]
+    assert observed[next_]["effective"] and not observed[previous]["effective"]
+    assert h.activations == [(previous, True), (previous, False), (next_, True)]
+
+
+async def test_shared_operation_saturation_refuses_native_without_a_phantom_operation(tmp_path):
+    h = VoiceHarness(tmp_path / "settings.json")
+    ids = []
+    for i in range(256):
+        receipt = await h.control.submit(
+            "presets.save", {"slot": 1}, request_id=f"ordinary-{i}", expected_revision=0
+        )
+        ids.append(receipt["operation_id"])
+    refused = h.accept(h.admit(), h.plan([("toggle_captions", True)]))
+    meta = (await h.control.query("voice_input.status", {}))["last_execution"]
+    assert refused is None and meta["operation_id"] is None and meta["request_id"]
+    assert (
+        meta["terminal"]
+        and meta["status"] == "rejected"
+        and meta["reason"] == "operation_capacity_reached"
+    )
+    assert meta["turn"] == 1 and not h.activations and set(h.control._operations) == set(ids)
+    assert len(h.control._requests) == 256 and meta["request_id"] not in h.control._requests
+    await h.control.drain_operations()
+    r = await h.execute([("toggle_captions", True)], STATUS)
+    assert (
+        r["status"] == "applied"
+        and r["turn"] == 2
+        and len(h.control._operations) == len(h.control._requests) == 256
+    )
+    assert r["operation_id"] in h.control._operations and ids[0] not in h.control._operations
+
+
+@pytest.mark.parametrize("candidate", [[("set_peer_source", "ja")], [("apply_preset", 1)]])
+async def test_peer_attachment_projection_reuses_ambiguous_running_process_but_requires_restart_target(
+    tmp_path, candidate
+):
+    from puripuly_heart.config.process_capture_resolution import (
+        ProcessCaptureResolver,
+        ProcessSnapshot,
+    )
+    from puripuly_heart.config.settings_vnext.schema import (
+        CaptureTargetIntent,
+        ProcessCaptureTargetIntent,
+    )
+    from puripuly_heart.core.peer_capture import (
+        PeerCaptureResolvedTarget,
+        PeerCaptureTargetResolution,
+        PeerCaptureTargetStatus,
+    )
+    from tests.core.runtime.test_peer_capture_session import make_owner, wait_until
+
+    h = VoiceHarness(tmp_path / "settings.json")
+    h.consent = True
+    exe = r"C:\synthetic\peer.exe"
+    target = ProcessCaptureTargetIntent.generic_executable(exe)
+    survivors = [ProcessSnapshot(123, None, True, exe, "first")]
+    inventory = ProcessCaptureResolver(
+        SimpleNamespace(snapshots=lambda: survivors), lambda: SimpleNamespace(available=True)
+    )
+    queries = []
+
+    async def resolve(intent):
+        queries.append(intent)
+        if reason := inventory.resolve_for_start(target).unavailable_reason:
+            return PeerCaptureTargetResolution(PeerCaptureTargetStatus.UNAVAILABLE, reason=reason)
+        return PeerCaptureTargetResolution(
+            PeerCaptureTargetStatus.RESOLVED, target=PeerCaptureResolvedTarget(intent=intent)
+        )
+
+    ended = asyncio.Event()
+
+    async def run_loop(**_):
+        await ended.wait()
+
+    peer, _, _, _, sources, _ = make_owner(
+        resolver=SimpleNamespace(resolve=resolve), run_audio_loop=run_loop
+    )
+    h.control.pipeline.current.peer_capture = peer
+    canonical = h.settings.require_committed()
+    h.change_intent(
+        desktop_audio=replace(
+            canonical.intent.desktop_audio,
+            capture_target=CaptureTargetIntent(kind="process", process=target),
+        )
+    )
+
+    async def listen(enabled, *, enable_captions=True):
+        assert not enabled or not enable_captions
+        h.settings.set_peer_translation_enabled(enabled)
+        await peer.apply_policy(
+            config=h.control.voice_peer_config(h.settings.require_committed()),
+            desired_active=enabled,
+        )
+
+    h.set_peer_translation_enabled = listen
+    persist = h.apply_preset_candidate
+
+    async def converge(config, **kwargs):
+        result = await persist(config, **kwargs)
+        await peer.apply_policy(
+            config=h.control.voice_peer_config(config),
+            desired_active=h.settings.peer_translation_enabled(),
+        )
+        return result
+
+    h.apply_preset_candidate = converge
+    try:
+        h.change_language("fr")
+        await h.operation("save", {"slot": 1})
+        h.change_language("en")
+        assert (await h.execute([("toggle_listen", True)]))["status"] == "applied"
+        n = len(queries)
+        survivors.append(ProcessSnapshot(456, None, True, exe, "second"))
+        assert (await h.execute([("toggle_listen", True)]))["status"] == "noop"
+        assert (await h.execute([("set_peer_source", "fr")]))["status"] == "applied"
+        assert len(queries) == n and len(sources) == 1 and not sources[0].close_calls
+        sources[0].terminal_reason = "target_exited"
+        ended.set()
+        await wait_until(lambda: peer.snapshot.state.value == "faulted")
+        ended.clear()
+        assert h.settings.peer_translation_enabled() and not peer.snapshot.effective_active
+        before = h.settings.path.read_bytes()
+        r = await h.execute([("toggle_captions", True)], candidate, STATUS)
+        assert r["status"] == "rejected" and r["reason"] == "ambiguous"
+        assert all(row["status"] == "unattempted" for row in r["occurrences"])
+        assert before == h.settings.path.read_bytes() and not h.overlay
+        survivors.pop(0)
+        r = await h.execute(candidate, STATUS)
+        assert (
+            r["status"] == "applied"
+            and r["occurrences"][1]["observation"]["controls"]["listen"]["effective"]
+        )
+        assert len(sources) == 2 and not sources[1].close_calls
+    finally:
+        await peer.close()
+
+
+async def test_running_peer_with_incompatible_signature_is_not_a_listen_noop(tmp_path):
+    h = VoiceHarness(tmp_path / "settings.json")
+    h.consent = True
+    cfg = h.settings.require_committed().intent
+    h.change_intent(peer_stt=replace(cfg.peer_stt, provider="qwen_audio"))
+    assert (await h.execute([("toggle_listen", True)]))["status"] == "applied"
+    h.change_intent(languages=replace(cfg.languages, peer_source_language="ja"))
+    h.target_reason = "ambiguous"
+    state = (await h.execute(STATUS))["occurrences"][0]["observation"]["controls"]["listen"]
+    assert state["desired"] and state["effective"] and not state["converged"]
+    blocked = await h.execute([("toggle_captions", True)], [("toggle_listen", True)])
+    assert blocked["status"] == "rejected" and blocked["reason"] == "ambiguous" and not h.overlay
+    h.target_reason = None
+    fixed = await h.execute([("toggle_listen", True)], STATUS)
+    assert fixed["occurrences"][0]["status"] == "applied"
+    assert fixed["occurrences"][1]["observation"]["controls"]["listen"]["converged"]
+    assert h.activations == [("listen", True), ("listen", True)]
+
+
+async def test_two_cancelled_dispatch_workers_hold_their_slots_until_the_reads_exit(tmp_path):
+    from puripuly_heart.core.owned_thread import run_owned_thread_call
+
+    h = VoiceHarness(tmp_path / "settings.json")
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Queue()
+
+    def wait_read():
+        loop.call_soon_threadsafe(entered.put_nowait, True)
+        release.wait()
+
+    async def inspect(candidates, **kwargs):
+        await run_owned_thread_call(wait_read)
+        return [() for _ in candidates]
+
+    h.inspect = inspect
+    try:
+        for _ in range(2):
+            op = h.accept(h.admit(), h.plan([("set_self_target", "ja")]))
+            await asyncio.wait_for(entered.get(), 2)
+            await h.control.cancel(op)
+            result = await asyncio.wait_for(h.control.wait(op), 2)
+            assert (
+                result["terminal"]
+                and result["status"] == "cancelled"
+                and result["reason"] == "cancelled"
+            )
+        refused = await h.execute([("toggle_captions", True)])
+        assert refused["status"] == "rejected" and refused["reason"] == "execution_cleanup_busy"
+        assert refused["occurrences"][0]["status"] == "unattempted" and not h.activations
+    finally:
+        release.set()
+        await h.control.drain_operations()
+    assert (await h.execute([("toggle_captions", True)]))["status"] == "applied"
+    assert h.settings.require_committed().intent.languages.target_language == "en"
+
+
+async def test_lost_peer_start_eligibility_between_all_coordinates_stops_after_release(tmp_path):
+    h = VoiceHarness(tmp_path / "settings.json")
+    h.consent = True
+    assert (await h.execute([("toggle_talk", True)]))["status"] == "applied"
+    talk = h.set_stt_enabled
+
+    async def stop(value):
+        await talk(value)
+        h.target_reason = "target_exited"
+
+    h.set_stt_enabled = stop
+    r = await h.execute(
+        [
+            (
+                "toggle_all",
+                {"talk": False, "listen": True, "translation": "keep", "captions": "keep"},
+            )
+        ],
+        STATUS,
+    )
+    first, tail = r["occurrences"]
+    assert r["status"] == "rejected" and r["reason"] == "target_exited"
+    assert (
+        first["controls"]["talk"]["status"] == "applied"
+        and first["controls"]["listen"]["status"] == "rejected"
+    )
+    assert h.activations == [("talk", True), ("talk", False)] and tail["status"] == "unattempted"

@@ -789,6 +789,12 @@ class PeerCaptureSessionOwner:
     def state(self) -> PeerChannelRuntimeState:
         return self._state
 
+    @property
+    def running_config(self) -> PeerCaptureSessionConfig | None:
+        if self._desired_active and self._state is PeerCaptureSessionState.RUNNING:
+            return self._config
+        return None
+
     async def target_problem(self, config: PeerCaptureSessionConfig) -> str | None:
         resolution = await self._target_resolver.resolve(config.capture_target)
         if resolution.status is PeerCaptureTargetStatus.RESOLVED and resolution.target is not None:
@@ -1094,11 +1100,7 @@ class PeerCaptureSessionOwner:
         async with self._lock:
             if self._closed:
                 raise RuntimeError("PeerCaptureSessionOwner is closed")
-            invalidate_qwen = (
-                self._config is not None
-                and self._config.provider_id == "qwen_audio"
-                and self._config.runtime_signature != config.runtime_signature
-            )
+            invalidate_qwen = config.invalidates_provider(self._config)
             restart = restart or invalidate_qwen
             self._requested_config = config
             requested_profile, _threshold = self._delivery_policy_for_config(config)
@@ -1106,8 +1108,7 @@ class PeerCaptureSessionOwner:
                 self._smart_turn_owner.request_prepare()
             if (
                 enabled
-                and self._desired_active
-                and self._state is PeerCaptureSessionState.RUNNING
+                and self.running_config is not None
                 and not restart
                 and self._signature == config.runtime_signature
             ):
@@ -1115,15 +1116,7 @@ class PeerCaptureSessionOwner:
                 self._rebind_capture_generation(self._generation)
                 self._notify_state_changed()
                 return self.snapshot
-            current_config = self._config
-            if (
-                enabled
-                and self._desired_active
-                and self._state is PeerCaptureSessionState.RUNNING
-                and not restart
-                and current_config is not None
-                and current_config.capture_signature == config.capture_signature
-            ):
+            if enabled and not restart and config.retains_source(self.running_config):
                 transition_only = True
                 generation = self._generation
                 setup_to_cancel = self._provider_setup_task
@@ -1233,11 +1226,7 @@ class PeerCaptureSessionOwner:
                 or self._loop_task is not None
             ):
                 return self.snapshot
-            invalidate_qwen = (
-                self._config is not None
-                and self._config.provider_id == "qwen_audio"
-                and self._config.runtime_signature != config.runtime_signature
-            )
+            invalidate_qwen = config.invalidates_provider(self._config)
             self._generation += 1
             generation = self._generation
             provider_operation = current_diagnostic_operation()

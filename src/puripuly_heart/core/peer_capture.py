@@ -141,6 +141,23 @@ class PeerCaptureSessionConfig:
     endpoint_language: PeerCaptureLanguageFacts | None = None
     gpu_device_id: str = "auto"
 
+    def invalidates_provider(self, previous: PeerCaptureSessionConfig | None) -> bool:
+        return (
+            previous is not None
+            and previous.provider_id == "qwen_audio"
+            and previous.runtime_signature != self.runtime_signature
+        )
+
+    def retains_source(self, previous: PeerCaptureSessionConfig | None) -> bool:
+        return (
+            previous is not None
+            and not self.invalidates_provider(previous)
+            and (
+                previous.runtime_signature == self.runtime_signature
+                or previous.capture_signature == self.capture_signature
+            )
+        )
+
     @property
     def backend(self) -> object | None:
         return self.provider_context

@@ -842,3 +842,58 @@ async def test_presets_do_not_redirect_existing_keys_even_for_dormant_endpoints(
     assert updated.stt.custom.endpoint == preset.intent.stt.custom.endpoint
     assert updated.stt.soniox.endpoint == preset.intent.stt.soniox.endpoint
     assert updated.local_llm.base_url == preset.intent.local_llm.base_url
+
+
+@pytest.mark.parametrize("all_patch", [False, True])
+async def test_listen_without_selected_translation_extension_preserves_source_capture(
+    tmp_path, settings, installed_nano, all_patch
+):
+    from tests.app.test_voice_command_execution import STATUS, VoiceHarness
+
+    h = VoiceHarness(tmp_path / "voice-settings.json")
+    selected = _translation(settings, "custom_http", "custom_http", http_extension_id="absent")
+    h.change_intent(
+        stt=selected.intent.stt,
+        peer_stt=selected.intent.peer_stt,
+        languages=selected.intent.languages,
+        translation=selected.intent.translation,
+        secrets=selected.intent.secrets,
+    )
+    directory = tmp_path / "extensions"
+    directory.mkdir()
+    registry = HttpExtensionRegistry(directory)
+    registry.reload()
+    h.extensions = HttpExtensionRegistryService(registry)
+    h.control.preset_readiness = PresetReadiness(
+        _Application(h.settings.path, h.extensions),
+        preset_readiness_runtime(),
+        h.settings.require_committed,
+    )
+    h.consent = True
+    for command in [[("set_self_target", "ja")], [("toggle_translation", True)]]:
+        denied = await h.execute([("toggle_captions", True)], command)
+        assert denied["status"] == "rejected" and denied["reason"] == "configuration_unavailable"
+        assert any(
+            "HTTP translation extension" in s
+            for s in denied["occurrences"][1]["preflight_error"]["reasons"]
+        )
+        assert not h.activations
+    h.control.pipeline.translation_runtime_configuration = None
+    listen = (
+        [
+            (
+                "toggle_all",
+                {"talk": "keep", "listen": True, "translation": "keep", "captions": "keep"},
+            )
+        ]
+        if all_patch
+        else [("toggle_listen", True)]
+    )
+    r = await h.execute(listen, STATUS)
+    assert r["status"] == "applied" and h.activations == [("listen", True)]
+    controls = r["occurrences"][1]["observation"]["controls"]
+    assert (
+        controls["listen"]["effective"]
+        and not controls["translation"]["desired"]
+        and not controls["translation"]["effective"]
+    )
