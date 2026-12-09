@@ -56,6 +56,11 @@ class VoiceHarness(PresetHarness):
             ),
             local_asr_runtime=SimpleNamespace(
                 snapshot=SimpleNamespace(
+                    gpu=SimpleNamespace(
+                        active_channels=frozenset(),
+                        configured_device_id=None,
+                        configured_model_id=None,
+                    ),
                     closed=False,
                     channels=[
                         SimpleNamespace(

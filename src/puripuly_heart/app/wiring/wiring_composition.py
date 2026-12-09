@@ -3,6 +3,10 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from importlib import import_module
 
+from puripuly_heart.app.adapters.peer_capture.peer_capture_target_resolver import (
+    PeerCaptureTargetResolverAdapter,
+    ProcessInventoryReadOwner,
+)
 from puripuly_heart.app.ports.audio_test import AudioTestCapturePort
 from puripuly_heart.app.ports.desktop_overlay import (
     DesktopOverlayPolicy,
@@ -397,10 +401,9 @@ def create_peer_capture_source_adapter(
     )
 
 
-def create_peer_capture_target_resolver_adapter() -> PeerCaptureTargetResolverPort:
-    from puripuly_heart.app.adapters.peer_capture.peer_capture_target_resolver import (
-        PeerCaptureTargetResolverAdapter,
-    )
+def create_peer_capture_target_resolver_adapter(
+    *, own_inventory_read: ProcessInventoryReadOwner | None = None
+) -> PeerCaptureTargetResolverPort:
     from puripuly_heart.config.process_capture_resolution import ProcessCaptureResolver
     from puripuly_heart.core.audio.process_identity import (
         default_current_user_process_snapshots,
@@ -409,7 +412,7 @@ def create_peer_capture_target_resolver_adapter() -> PeerCaptureTargetResolverPo
     def create_process_resolver() -> ProcessCaptureResolver:
         return ProcessCaptureResolver(snapshots=default_current_user_process_snapshots())
 
-    return PeerCaptureTargetResolverAdapter(resolver_factory=create_process_resolver)
+    return PeerCaptureTargetResolverAdapter(create_process_resolver, own_inventory_read)
 
 
 def create_peer_capture_vad_adapter() -> PeerCaptureVadFactory:

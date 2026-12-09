@@ -91,3 +91,16 @@ async def test_sync_lingers_when_demand_is_off() -> None:
     )
 
     assert events == [("deactivate", True)]
+
+
+async def test_optional_peer_preparation_does_not_hide_unexpected_runtime_errors():
+    async def prepare(selection):
+        raise TypeError("unexpected selection")
+
+    with pytest.raises(TypeError, match="unexpected selection"):
+        await sync_managed_gemma_demand(
+            managed_gemma=SimpleNamespace(prepare=prepare),
+            settings=_managed_gemma_settings(),
+            desired=True,
+            required=False,
+        )

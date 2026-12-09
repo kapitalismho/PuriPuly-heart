@@ -11,6 +11,7 @@ from puripuly_heart.app.ports.translation_runtime_configuration import (
     TranslationRuntimeSettingsValues,
 )
 from puripuly_heart.app.services.canonical_settings_persistence import SettingsOwner
+from puripuly_heart.app.services.gpu_provider_recovery import GpuCaptureSelection
 from puripuly_heart.app.services.managed_gemma_translation import ManagedGemmaTranslationOwner
 from puripuly_heart.app.services.peer_application import PeerApplicationOwner, PeerApplicationState
 from puripuly_heart.app.services.provider.provider_runtime_apply import (
@@ -32,7 +33,6 @@ from puripuly_heart.config.vad_defaults import DEFAULT_STABLE_VAD_HANGOVER_MS
 from puripuly_heart.core.chatgpt.session import ChatGptAccessTokenPort
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry, LoadedHttpExtension
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import LocalASRProviderRuntimePort
-from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.observability import ProviderObservationPort
 from puripuly_heart.core.orchestrator.configuration import (
     TranslationRuntimeConfigurationPort,
@@ -509,28 +509,8 @@ def compose_provider_runtime(
         owner = self_capture_provider()
         self_desired = owner is not None and owner.snapshot.desired_active
         peer_desired = peer().desired_active(peer_state(current))
-        if ("self" in gpu.active_channels and not self_desired) or (
-            "peer" in gpu.active_channels and not peer_desired
-        ):
-            return False
-        self_model = (
-            LOCAL_GPU_MODEL_BY_PROVIDER.get(current.intent.stt.provider) if self_desired else None
-        )
-        peer_model = (
-            LOCAL_GPU_MODEL_BY_PROVIDER.get(current.intent.peer_stt.provider)
-            if peer_desired
-            else None
-        )
-        if self_model and peer_model and self_model != peer_model:
-            return False
-        requested_model = self_model or peer_model
-        return requested_model is not None and (
-            (gpu.configured_model_id is not None and gpu.configured_model_id != requested_model)
-            or (
-                gpu.configured_device_id is not None
-                and gpu.configured_device_id != current.intent.stt.gpu_device_id
-            )
-        )
+        requested = GpuCaptureSelection.requested(current, self_desired, peer_desired)
+        return GpuCaptureSelection.active(gpu).needs_restart(requested, self_desired, peer_desired)
 
     def translation_provider_matches(current: AppSettingsVNext) -> bool:
         return signature_state.llm_matches(llm_signature(current), llm_runtime_provider())

@@ -29,6 +29,7 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureDiagnostic,
     PeerCaptureSessionConfig,
     PeerCaptureSessionSnapshot,
+    PeerCaptureTargetResolverPort,
 )
 from puripuly_heart.core.runtime.peer_channel import PeerCaptureSessionOwner
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
@@ -137,6 +138,7 @@ class CaptureOwnerFactory:
     peer_state_sink: Callable[[PeerCaptureSessionSnapshot], None]
     peer_diagnostic_sink: Callable[[PeerCaptureDiagnostic], None]
     local_asr_diagnostic_sink: Callable[[object], None]
+    peer_target_resolver: PeerCaptureTargetResolverPort | None = None
     microphone: SharedMicrophone = field(init=False)
 
     def __post_init__(self) -> None:
@@ -190,7 +192,8 @@ class CaptureOwnerFactory:
                 ),
                 ensure_local_ready=self.admit_peer_local,
             ),
-            target_resolver=create_peer_capture_target_resolver_adapter(),
+            target_resolver=self.peer_target_resolver
+            or create_peer_capture_target_resolver_adapter(),
             clock=self.clock,
             provider_request_factory=self.peer_provider_request,
             source_factory=create_peer_capture_source_adapter(

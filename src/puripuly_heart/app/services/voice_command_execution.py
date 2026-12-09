@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING
 
+from puripuly_heart.app.services.gpu_provider_recovery import GpuCaptureSelection
 from puripuly_heart.config.settings_vnext.preset_projection import (
     materialize_preset,
     preset_matches,
@@ -13,6 +14,7 @@ from puripuly_heart.config.settings_vnext.preset_schema import PresetSlot
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core.diagnostics import diagnostic_operation
 from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
+from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.voice_input.authority import VoiceInputIdentity
 from puripuly_heart.core.voice_input.decision import (
     CONTROLS,
@@ -240,10 +242,27 @@ class VoiceCommandExecution:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    async def own_inventory_read[T](self, operation: Callable[[], T]) -> T:
+        task = asyncio.current_task()
+        run = self.current
+        if run is None or run.task is not task:
+            if task in self._tasks:
+                raise asyncio.CancelledError
+            return await run_owned_thread_call(operation)
+        self._guard_authority(run)
+        result = await self._owned_read(run, run_owned_thread_call(operation))
+        self._guard_authority(run)
+        return result
+
     async def _read[T](self, run: _Run, work: Coroutine[object, object, T]) -> T:
+        value = await self._owned_read(run, work)
+        self._guard(run)
+        return value
+
+    async def _owned_read[T](self, run: _Run, work: Coroutine[object, object, T]) -> T:
         task = asyncio.create_task(work, name=f"voice-read:{run.receipt['operation_id']}")
         try:
-            value = await asyncio.shield(task)
+            return await asyncio.shield(task)
         except asyncio.CancelledError:
             if not task.done():
                 task.cancel()
@@ -251,8 +270,6 @@ class VoiceCommandExecution:
                 self._tasks.add(task)
                 task.add_done_callback(self._read_finished)
             raise
-        self._guard(run)
-        return value
 
     def _read_finished(self, task: asyncio.Task) -> None:
         self._tasks.discard(task)
@@ -296,12 +313,15 @@ class VoiceCommandExecution:
         if self.current is None and self.identity == run.identity:
             self.identity = None
 
-    def _guard(self, run: _Run) -> None:
+    def _guard_authority(self, run: _Run) -> None:
         if self.current is not run or run.reason or not self.control._open:
             raise asyncio.CancelledError
         if asyncio.get_running_loop().time() >= run.deadline:
             run.reason = "execution_timeout"
             raise asyncio.CancelledError
+
+    def _guard(self, run: _Run) -> None:
+        self._guard_authority(run)
         if run.revision != self.control._current_revision():
             raise _Denied("revision_conflict")
 
@@ -451,6 +471,33 @@ class VoiceCommandExecution:
         except TypeError, ValueError:
             return None
 
+    def _active_gpu(self) -> GpuCaptureSelection:
+        runtime = self.control.pipeline.local_asr_runtime
+        return (
+            GpuCaptureSelection.active(runtime.snapshot.gpu)
+            if runtime is not None
+            else GpuCaptureSelection()
+        )
+
+    @staticmethod
+    def _after_preset(
+        gpu: GpuCaptureSelection,
+        requested: GpuCaptureSelection,
+        desired: dict[str, bool],
+        attached: PeerCaptureSessionConfig | None,
+    ) -> PeerCaptureSessionConfig | None:
+        if (
+            attached is not None
+            and (
+                "peer" in requested.channels
+                or attached.provider_id in LOCAL_GPU_MODEL_BY_PROVIDER
+                or "peer" in gpu.channels
+            )
+            and gpu.needs_restart(requested, desired["talk"], desired["listen"])
+        ):
+            return None
+        return attached
+
     async def _project_peer(
         self,
         run: _Run,
@@ -499,6 +546,7 @@ class VoiceCommandExecution:
         validate_plan(run.plan.blocks)
         desired = {key: state.desired for key, state in self._states().items()}
         attached = self._attached_peer() if desired["listen"] else None
+        gpu = self._active_gpu()
         consent = control.application.state().peer_translation_eula_accepted is True
         checks = []
         candidates = []
@@ -513,8 +561,18 @@ class VoiceCommandExecution:
                     for key, on in step.controls:
                         desired[key] = on
                         self._owners(current, desired, _Step(controls=((key, on),)))
+                        if key in {"talk", "listen"}:
+                            gpu = gpu.after_capture(
+                                "self" if key == "talk" else "peer", current, on
+                            )
                 else:
                     self._owners(current, desired, step)
+                if step.candidate is not None:
+                    requested = GpuCaptureSelection.requested(
+                        current, desired["talk"], desired["listen"]
+                    )
+                    attached = self._after_preset(gpu, requested, desired, attached)
+                    gpu = requested
                 attached = await self._project_peer(run, current, step, desired["listen"], attached)
                 resources = self._resources(step)
                 if resources is None or resources:
@@ -570,7 +628,9 @@ class VoiceCommandExecution:
                         status = (
                             "partial"
                             if any(r["status"] == "partial" for r in rows)
-                            else "noop" if all(r["status"] == "noop" for r in rows) else "applied"
+                            else "noop"
+                            if all(r["status"] == "noop" for r in rows)
+                            else "applied"
                         )
                         reason = "desktop_peer_consent_required" if status == "partial" else None
         except _Denied as exc:
@@ -605,9 +665,13 @@ class VoiceCommandExecution:
                 run, control._inspect_candidate(step.candidate, step.slot)
             )
             if not reasons:
-                await self._project_peer(
-                    run, step.candidate, step, desired["listen"], self._attached_peer()
+                requested = GpuCaptureSelection.requested(
+                    step.candidate, desired["talk"], desired["listen"]
                 )
+                attached = self._after_preset(
+                    self._active_gpu(), requested, desired, self._attached_peer()
+                )
+                await self._project_peer(run, step.candidate, step, desired["listen"], attached)
                 self._owners(step.candidate, desired, step)
             self._guard(run)
             with control.results.capture(revision=control._current_revision) as captured:
@@ -684,7 +748,9 @@ class VoiceCommandExecution:
                     fact["status"] = (
                         "applied"
                         if after.matches(enabled)
-                        else "cancelled" if run.reason else "failed"
+                        else "cancelled"
+                        if run.reason
+                        else "failed"
                     )
             if result["status"] != "applied" or not after.matches(enabled):
                 status = {
@@ -707,7 +773,9 @@ class VoiceCommandExecution:
             row["status"] = (
                 "partial"
                 if step.consent_blocked
-                else "applied" if any(f["status"] == "applied" for f in facts.values()) else "noop"
+                else "applied"
+                if any(f["status"] == "applied" for f in facts.values())
+                else "noop"
             )
             if step.consent_blocked:
                 row["reason"] = "desktop_peer_consent_required"

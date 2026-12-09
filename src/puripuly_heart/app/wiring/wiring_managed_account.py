@@ -384,7 +384,7 @@ def compose_managed_account(
     diagnostic_warning_sink: Callable[[str, BaseException | None], None],
     runtime_state_changed: Callable[[], None] | None = None,
     managed_gemma: ManagedGemmaTranslationOwner | None = None,
-    sync_local_translation_demand: Callable[[], Awaitable[None]] | None = None,
+    sync_local_translation_demand: Callable[[bool], Awaitable[None]] | None = None,
     installation_auth: InstallationAuth | None = None,
 ) -> ManagedAccountComponents:
     auth_owner: ManagedAuthOwner | None = None
@@ -474,7 +474,7 @@ def compose_managed_account(
             and managed_gemma is not None
         ):
             if sync_local_translation_demand is not None:
-                await sync_local_translation_demand()
+                await sync_local_translation_demand(True)
             else:
                 await managed_gemma.prepare(managed_gemma_selection(current))
             return
@@ -482,7 +482,7 @@ def compose_managed_account(
 
     async def teardown_translation() -> None:
         if sync_local_translation_demand is not None:
-            await sync_local_translation_demand()
+            await sync_local_translation_demand(False)
             return
         if managed_gemma is not None:
             await managed_gemma.deactivate(linger=True)

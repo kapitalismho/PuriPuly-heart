@@ -8,6 +8,7 @@ import os
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -183,6 +184,7 @@ from puripuly_heart.app.wiring.wiring_composition import (
     create_gpu_runtime_interaction_owner,
     create_local_asr_diagnostics_owner,
     create_manual_typing_owner,
+    create_peer_capture_target_resolver_adapter,
     create_provider_credential_verification_interaction_owner,
     create_vrchat_osc_presence_probe_owner,
     create_windows_desktop_work_area,
@@ -656,19 +658,21 @@ def compose_application_runtime(
         )
         return desired, settings_value
 
-    async def sync_local_translation_demand() -> None:
+    async def sync_local_translation_demand(required: bool) -> None:
         desired, settings_value = _managed_gemma_demand()
         if (
             settings_value is not None
             and settings.peer_translation_enabled()
             and settings_value.state.peer_translation.eula_accepted
         ):
-            await provider_runtime.ensure_selected_translation()
+            if not await provider_runtime.ensure_selected_translation() and not required:
+                return
             desired, settings_value = _managed_gemma_demand()
         await sync_managed_gemma_demand(
             managed_gemma=managed_gemma,
             settings=settings_value,
             desired=desired,
+            required=required,
         )
 
     def schedule_local_translation_demand() -> None:
@@ -865,7 +869,7 @@ def compose_application_runtime(
                 settings_presentation_sink=(presentation.refresh_settings_loopback_capture_target),
                 log_basic=log_basic,
                 log_diagnostic=log_diagnostic,
-                translation_demand_sink=sync_local_translation_demand,
+                translation_demand_sink=partial(sync_local_translation_demand, required=False),
                 stop_audio_test=lambda: require_audio_test().stop(),
                 transaction_result_sink=lambda result: require_settings_application().results.set(
                     result
@@ -1304,7 +1308,9 @@ def compose_application_runtime(
                     peer_capture_provider=peer_capture_session,
                     set_peer_enabled=set_peer_capture_enabled,
                     temporary_microphone=lambda: capture_factory.microphone.temporary_usage,
-                    interrupt_microphone=lambda: capture_factory.microphone.interrupt_temporary_usage(),
+                    interrupt_microphone=lambda: (
+                        capture_factory.microphone.interrupt_temporary_usage()
+                    ),
                 ),
                 log_sink=log_basic,
                 log_diagnostic=log_diagnostic,
@@ -1789,6 +1795,9 @@ def compose_application_runtime(
             effect_sink=(require_local_asr().adapters.effects.apply_self_admission),
         ),
         admit_peer_local=lambda: require_local_asr().readiness.admit_peer(),
+        peer_target_resolver=create_peer_capture_target_resolver_adapter(
+            own_inventory_read=lambda work: control.voice_execution.own_inventory_read(work)
+        ),
         clock=clock,
         log_basic=log_basic,
         log_diagnostic=log_diagnostic,
@@ -1946,9 +1955,7 @@ def compose_application_runtime(
 
     photo_owner = PhotoApplicationOwner(
         resolve_route=resolve_photo_route,
-        enabled=lambda: (
-            settings.canonical is not None and settings.canonical.intent.photo.enabled
-        ),
+        enabled=lambda: settings.canonical is not None and settings.canonical.intent.photo.enabled,
         discard_translated=discard_translated_photo,
         target_language=lambda: (
             settings.canonical.intent.languages.source_language
