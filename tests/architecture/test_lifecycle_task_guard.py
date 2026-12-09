@@ -66,7 +66,7 @@ TASK_CREATION_REVIEWS = (
     ),
     *_reviews(
         "app/services/voice_command_execution.py",
-        {"VoiceCommandExecution._read": 1},
+        {"VoiceCommandExecution._owned_read": 1},
         "One read per executing command; retirement transfers its bounded slot to cleanup, which observes completion and is joined by the control drain",
     ),
     *_reviews(

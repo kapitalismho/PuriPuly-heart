@@ -628,9 +628,7 @@ class VoiceCommandExecution:
                         status = (
                             "partial"
                             if any(r["status"] == "partial" for r in rows)
-                            else "noop"
-                            if all(r["status"] == "noop" for r in rows)
-                            else "applied"
+                            else "noop" if all(r["status"] == "noop" for r in rows) else "applied"
                         )
                         reason = "desktop_peer_consent_required" if status == "partial" else None
         except _Denied as exc:
@@ -748,9 +746,7 @@ class VoiceCommandExecution:
                     fact["status"] = (
                         "applied"
                         if after.matches(enabled)
-                        else "cancelled"
-                        if run.reason
-                        else "failed"
+                        else "cancelled" if run.reason else "failed"
                     )
             if result["status"] != "applied" or not after.matches(enabled):
                 status = {
@@ -773,9 +769,7 @@ class VoiceCommandExecution:
             row["status"] = (
                 "partial"
                 if step.consent_blocked
-                else "applied"
-                if any(f["status"] == "applied" for f in facts.values())
-                else "noop"
+                else "applied" if any(f["status"] == "applied" for f in facts.values()) else "noop"
             )
             if step.consent_blocked:
                 row["reason"] = "desktop_peer_consent_required"

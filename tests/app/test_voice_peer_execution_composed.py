@@ -6,6 +6,7 @@ import threading
 from dataclasses import replace
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from puripuly_heart.app.services import preset_readiness
@@ -33,6 +34,7 @@ from puripuly_heart.core.voice_input.decision import (
     VoiceDecisionOutcome,
     decode_plan,
 )
+from puripuly_heart.providers.llm.managed_gemma import HttpxManagedGemmaTransport
 from tests.app import test_index_translation_composed as headless
 from tests.app.test_preset_readiness import _install_model, _test_manifest
 from tests.app.test_wiring_local_asr_provider_runtime import _ledger_speech_events
@@ -77,7 +79,8 @@ async def peer_host(composed, tmp_path, monkeypatch):
     sources = []
     history = []
 
-    async def start(*, gemma=False):
+    async def start(*, gemma=None, replace_translation=False, extra_workers=0):
+        workers.clients.extend(FakeASRWorkerClient() for _ in range(extra_workers))
         base = load_vnext_settings(path).settings
         intent = replace(
             base.intent,
@@ -99,12 +102,14 @@ async def peer_host(composed, tmp_path, monkeypatch):
             intent = replace(
                 intent,
                 translation=replace(
-                    intent.translation, model=TranslationModel.MANAGED_GEMMA.value, connection="cpu"
+                    intent.translation, model=TranslationModel.MANAGED_GEMMA.value, connection=gemma
                 ),
             )
         next_intent = replace(
             intent, peer_stt=replace(intent.peer_stt, provider="local_cohere_gpu")
         )
+        if replace_translation:
+            next_intent = replace(next_intent, translation=base.intent.translation)
         slot = PresetSlot(1, configuration=snapshot_preset(replace(base, intent=next_intent)))
         settings = replace(
             base,
@@ -351,15 +356,18 @@ async def test_listen_survives_managed_model_prepare_failure_and_publishes_ordin
     )
     provision = runtime._provisioner
     attempts = []
+    started, proceed = asyncio.Event(), asyncio.Event()
 
     async def unavailable(**kwargs):
         attempts.append(kwargs["spec"].model_id)
+        started.set()
+        await proceed.wait()
         raise GemmaProvisioningError(
             "synthetic preparation failure", failure_code="download_failed"
         )
 
     monkeypatch.setattr(runtime, "_provisioner", unavailable)
-    host = await peer_host(gemma=True)
+    host = await peer_host(gemma="cpu")
     result = await host.execute(
         ("toggle_all", {"listen": True, "talk": "keep", "translation": "keep", "captions": False}),
         STATUS,
@@ -372,11 +380,8 @@ async def test_listen_survives_managed_model_prepare_failure_and_publishes_ordin
         and not state["captions"]["desired"]
     )
     gemma = host.control.gemma()
-    assert (
-        attempts
-        and gemma.snapshot.state == "failed"
-        and gemma.snapshot.failure_diagnostics is not None
-    )
+    await asyncio.wait_for(started.wait(), 2)
+    assert gemma.snapshot.state in {"checking", "downloading", "preparing"}
     assert host.capture.snapshot.effective_active and not transports
     await asyncio.wait_for(host.loop.started.wait(), 2)
     call = host.loop.calls[-1]
@@ -393,10 +398,28 @@ async def test_listen_survives_managed_model_prepare_failure_and_publishes_ordin
         )
     )
     assert not transports and not host.app.state().translation_enabled
+    proceed.set()
+    await headless.wait_until(lambda: gemma.snapshot.state == "failed")
+    assert gemma.snapshot.failure_diagnostics is not None
+    started.clear()
+    proceed.clear()
     before = len(attempts)
-    failed = await headless.operation(
-        host.app, "translation.set", {"enabled": True}, "strict-gemma"
+    receipt = await host.control.submit(
+        "translation.set", {"enabled": True}, request_id="strict-gemma"
     )
+    try:
+        async with asyncio.timeout(3):
+            await started.wait()
+            assert not (await host.control.operation(receipt["operation_id"]))["terminal"]
+            peer = host.control.peer().owner
+            await peer.set_enabled(False, enable_captions=False)
+            assert not host.capture.snapshot.effective_active
+            assert not (await host.control.operation(receipt["operation_id"]))["terminal"]
+            await peer.set_enabled(True, enable_captions=False)
+            assert host.capture.snapshot.effective_active
+    finally:
+        proceed.set()
+    failed = await host.control.wait(receipt["operation_id"], timeout=3)
     assert (
         failed["terminal"]
         and failed["status"] not in {"noop", "applied"}
@@ -417,7 +440,129 @@ async def test_listen_survives_managed_model_prepare_failure_and_publishes_ordin
     )["status"] == "applied"
     await headless.wait_until(lambda: host.presentation.dashboard.translation == "translated")
     assert (
-        transports[0].translations
+        any(
+            "ordinary text" in message
+            for transport in transports
+            for _, message in transport.translations
+        )
         and host.capture.snapshot.effective_active
         and not host.http.requests
     )
+
+
+async def test_listen_reports_source_only_through_gpu_and_cpu_template_failures(
+    peer_host, tmp_path, monkeypatch
+):
+    requests = []
+
+    def fail_template(request):
+        requests.append(request.url.path)
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok"})
+        assert request.url.path == "/apply-template"
+        return httpx.Response(503, json={"error": "unavailable"})
+
+    def transport(url):
+        result = HttpxManagedGemmaTransport(url)
+        result._client = httpx.AsyncClient(
+            base_url=url, transport=httpx.MockTransport(fail_template)
+        )
+        return result
+
+    runtime, commands, _, _, _, _ = gemma_runtime(tmp_path, transport_builder=transport)
+    monkeypatch.setattr(
+        application_runtime, "create_managed_gemma_runtime", lambda **kwargs: runtime
+    )
+    host = await peer_host(gemma="gpu")
+    result = await host.execute(LISTEN, STATUS)
+    assert (
+        result["status"] == "applied"
+        and result["occurrences"][1]["observation"]["controls"]["listen"]["effective"]
+    )
+    gemma = host.control.gemma()
+    await headless.wait_until(lambda: gemma.snapshot.state == "failed")
+    assert [cmd[0] for cmd in commands] == [
+        str(tmp_path / mode / "llama-server.exe") for mode in ("gpu", "cpu")
+    ]
+    assert requests.count("/apply-template") == 2
+    failure = gemma.snapshot.failure_diagnostics
+    assert failure.category == "lifecycle" and failure.code == "model_assets.runtime_failed"
+    assert any(
+        cause.category == "service_unavailable" and cause.status_code == 503
+        for cause in failure.causes
+    )
+    assert not host.app.state().translation_enabled
+    await asyncio.wait_for(host.loop.started.wait(), 2)
+    call = host.loop.calls[-1]
+    for event in _ledger_speech_events(call["segment_ledger"], content_samples=1600):
+        await call["sink"].handle_owned_vad_event(event)
+    await headless.wait_until(
+        lambda: any(
+            r.speaker_channel == "peer"
+            and r.transcript_text == "peer-1"
+            and r.translation_text is None
+            and r.metadata["disposition"] == "source_only"
+            for r in host.history
+        )
+    )
+
+
+@pytest.mark.parametrize("retire", ["replace", "close", "off"])
+async def test_optional_listen_preparation_retirement_never_launches_old_runtime(
+    peer_host, tmp_path, monkeypatch, retire
+):
+    runtime, commands, _, _, _, _ = gemma_runtime(tmp_path)
+    entered, cancelled, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    attempts = []
+
+    async def provision(**kwargs):
+        attempts.append(kwargs["cancel_event"])
+        if len(attempts) == 1:
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                await finish.wait()
+
+    monkeypatch.setattr(runtime, "_provisioner", provision)
+    monkeypatch.setattr(
+        application_runtime, "create_managed_gemma_runtime", lambda **kwargs: runtime
+    )
+    host = await peer_host(
+        gemma="cpu", replace_translation=True, extra_workers=2 if retire == "off" else 0
+    )
+    assert (await host.execute(LISTEN, STATUS))["status"] == "applied"
+    await asyncio.wait_for(entered.wait(), 2)
+    gemma = host.control.gemma()
+    task = None
+    try:
+        if retire == "replace":
+            task = asyncio.create_task(host.execute(("apply_preset", 1), STATUS))
+        elif retire == "close":
+            task = asyncio.create_task(host.app.stop())
+        else:
+            for _ in range(3):
+                assert (await host.execute(("toggle_listen", False)))["status"] == "applied"
+                assert (await host.execute(LISTEN))["status"] == "applied"
+        await asyncio.wait_for(cancelled.wait(), 2)
+        assert len(attempts) == 1 and attempts[0].is_set() and not commands
+    finally:
+        finish.set()
+        result = await asyncio.wait_for(task, 5) if task is not None else None
+    if retire == "off":
+        await headless.wait_until(lambda: gemma.snapshot.state == "ready")
+        assert len(attempts) == 2 and len(commands) == 1 and host.capture.snapshot.effective_active
+        assert (await host.execute(("toggle_listen", False)))["status"] == "applied"
+        await headless.wait_until(lambda: gemma.snapshot.state == "idle")
+    else:
+        assert not commands and gemma.snapshot.state != "ready"
+        if retire == "replace":
+            assert result["status"] == "applied", result
+            assert host.capture.snapshot.effective_active
+            assert (
+                load_vnext_settings(host.path).settings.intent.translation.model
+                != TranslationModel.MANAGED_GEMMA
+            )
+        else:
+            assert not host.capture.snapshot.effective_active

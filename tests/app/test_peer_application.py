@@ -233,7 +233,7 @@ class Harness:
             translation_demand_sink=self._notify_translation_demand,
         )
 
-    async def _notify_translation_demand(self) -> None:
+    def _notify_translation_demand(self) -> None:
         self.events.append("demand")
         self.translation_demands.append(self.settings.ui.peer_translation_enabled)
 
@@ -394,33 +394,6 @@ async def test_peer_enable_starts_overlay_before_waiting_for_local_ready() -> No
     assert harness.events.index("demand") < harness.events.index(("ready", 1))
 
     harness.readiness_release.set()
-    await enabling
-
-
-@pytest.mark.asyncio
-async def test_peer_enable_starts_overlay_before_waiting_for_translation_demand() -> None:
-    harness = Harness(overlay_state="off")
-    harness.settings.ui.peer_translation_eula_accepted = True
-    demand_entered = asyncio.Event()
-    demand_release = asyncio.Event()
-
-    async def slow_demand() -> None:
-        harness.events.append("demand")
-        harness.translation_demands.append(harness.settings.ui.peer_translation_enabled)
-        demand_entered.set()
-        await demand_release.wait()
-
-    harness._notify_translation_demand = slow_demand
-    owner = harness.owner()
-
-    enabling = asyncio.create_task(owner.set_enabled(True))
-    await demand_entered.wait()
-
-    assert harness.settings.ui.overlay_enabled is True
-    assert "overlay_start" in harness.events
-    assert harness.events.index("overlay_start") < harness.events.index("demand")
-
-    demand_release.set()
     await enabling
 
 

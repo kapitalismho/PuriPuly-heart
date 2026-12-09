@@ -64,7 +64,6 @@ PeerApplicationEffectiveSink = Callable[[bool, bool], None]
 PeerApplicationLogSink = Callable[[str], object]
 PeerApplicationSupersededSink = Callable[[], None]
 PeerApplicationLifecycleTraceSink = Callable[[str, dict[str, object]], None]
-PeerApplicationTranslationDemandSink = Callable[[], Awaitable[None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +100,7 @@ class PeerApplicationOwner:
         default=None,
         repr=False,
     )
-    translation_demand_sink: PeerApplicationTranslationDemandSink | None = field(
+    translation_demand_sink: PeerApplicationEffect | None = field(
         default=None,
         repr=False,
     )
@@ -446,7 +445,6 @@ class PeerApplicationOwner:
             self.disable_intent()
             self.sync_effective_flags()
             self.presentation_changed()
-            await self._notify_translation_demand()
             return
         if enabled and enable_captions and not state.overlay_intent_enabled:
             self.overlay_intent_sink(True)
@@ -464,7 +462,7 @@ class PeerApplicationOwner:
                 if generation != self._activation_generation:
                     return
         self.presentation_changed()
-        await self._notify_translation_demand()
+        self._notify_translation_demand()
         ready = False
         if enabled:
             current = self.state_provider()
@@ -537,15 +535,16 @@ class PeerApplicationOwner:
             self.disclosure_sink()
         self.presentation_changed()
 
-    async def _notify_translation_demand(self) -> None:
+    def _notify_translation_demand(self) -> None:
         sink = self.translation_demand_sink
         if sink is None:
             return
-        await sink()
+        sink()
 
     def disable_intent(self) -> None:
         if self.state_provider().settings_available:
             self.peer_intent_sink(False)
+            self._notify_translation_demand()
         self._last_intent_enabled = False
         self._last_activation_requested = False
         self._activation_starting = False

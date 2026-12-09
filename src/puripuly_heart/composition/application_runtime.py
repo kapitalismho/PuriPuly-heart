@@ -8,7 +8,6 @@ import os
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
-from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -203,7 +202,6 @@ from puripuly_heart.app.wiring.wiring_managed_account import (
 from puripuly_heart.app.wiring.wiring_managed_gemma import (
     create_managed_gemma_runtime,
     managed_gemma_selection,
-    managed_gemma_translation_desired,
     sync_managed_gemma_demand,
 )
 from puripuly_heart.app.wiring.wiring_peer_application import (
@@ -217,6 +215,7 @@ from puripuly_heart.app.wiring.wiring_provider_runtime import (
     compose_provider_runtime,
 )
 from puripuly_heart.app.wiring.wiring_provider_runtime_policy import (
+    build_llm_provider_signature,
     provider_llm_for_translation,
 )
 from puripuly_heart.app.wiring.wiring_runtime_composition import RuntimeCompositionComponents
@@ -647,41 +646,50 @@ def compose_application_runtime(
         ),
     )
 
-    def _managed_gemma_demand() -> tuple[bool, object | None]:
-        settings_value = current_settings()
-        config = pipeline.translation_runtime_configuration
-        desired = managed_gemma_translation_desired(
-            translation_enabled=bool(
-                config is not None and config.snapshot().value.translation_enabled
-            ),
-            peer_translation_enabled=bool(settings.peer_translation_enabled()),
-        )
-        return desired, settings_value
-
-    async def sync_local_translation_demand(required: bool) -> None:
-        desired, settings_value = _managed_gemma_demand()
+    def optional_demand_key() -> tuple | None:
+        current = current_settings()
         if (
-            settings_value is not None
-            and settings.peer_translation_enabled()
-            and settings_value.state.peer_translation.eula_accepted
+            current is None
+            or ingress.frozen
+            or (managed_account is not None and managed_account.translation.intent_enabled)
         ):
-            if not await provider_runtime.ensure_selected_translation() and not required:
-                return
-            desired, settings_value = _managed_gemma_demand()
-        await sync_managed_gemma_demand(
-            managed_gemma=managed_gemma,
-            settings=settings_value,
-            desired=desired,
-            required=required,
-        )
+            return None
+        if settings.peer_translation_enabled() and current.state.peer_translation.eula_accepted:
+            return (True, build_llm_provider_signature(current, http_extensions=http_extensions))
+        return (False,)
 
     def schedule_local_translation_demand() -> None:
-        desired, settings_value = _managed_gemma_demand()
-        selection = None
-        if desired and settings_value is not None:
-            with contextlib.suppress(ValueError):
-                selection = managed_gemma_selection(settings_value)
-        managed_gemma.schedule_demand_sync(desired=desired, selection=selection)
+        key = optional_demand_key()
+        if key is None:
+            managed_gemma.retire_demand_sync()
+            return
+
+        async def synchronize() -> None:
+            if not key[0]:
+                await managed_gemma.release_optional_demand()
+                return
+            if not await provider_runtime.ensure_selected_translation(
+                managed_gemma.require_current_demand
+            ):
+                return
+            managed_gemma.require_current_demand()
+            current = settings.require_committed()
+            if not provider_runtime.translation_provider_ready(current):
+                await sync_managed_gemma_demand(
+                    managed_gemma=managed_gemma, settings=current, desired=True
+                )
+
+        managed_gemma.schedule_demand_sync(
+            key=key, is_current=lambda: optional_demand_key() == key, synchronize=synchronize
+        )
+
+    async def sync_local_translation_demand(required: bool) -> None:
+        if not required and settings.peer_translation_enabled():
+            schedule_local_translation_demand()
+            return
+        await sync_managed_gemma_demand(
+            managed_gemma=managed_gemma, settings=current_settings(), desired=required
+        )
 
     def require_runtime_components() -> RuntimeCompositionComponents:
         if runtime_components is None:
@@ -869,7 +877,7 @@ def compose_application_runtime(
                 settings_presentation_sink=(presentation.refresh_settings_loopback_capture_target),
                 log_basic=log_basic,
                 log_diagnostic=log_diagnostic,
-                translation_demand_sink=partial(sync_local_translation_demand, required=False),
+                translation_demand_sink=schedule_local_translation_demand,
                 stop_audio_test=lambda: require_audio_test().stop(),
                 transaction_result_sink=lambda result: require_settings_application().results.set(
                     result
@@ -2559,7 +2567,12 @@ def compose_application_runtime(
         ),
         osc_discovery_retry=lambda: require_vrc_mic_sync().retry_automatic_discovery(),
     )
-    managed_account.translation.intent_recorded = control.voice_execution.competing_mutation
+
+    def translation_intent_recorded() -> None:
+        managed_gemma.retire_demand_sync()
+        control.voice_execution.competing_mutation()
+
+    managed_account.translation.intent_recorded = translation_intent_recorded
     application.attach_control(control)
     agent_chat = AgentChatOwner(
         control,
@@ -2572,12 +2585,19 @@ def compose_application_runtime(
     application.attach_agent_chat(agent_chat)
 
     def on_settings_committed(snapshot: AppSettingsVNext) -> None:
+        managed_gemma.retire_obsolete_demand()
         photo_owner.notify_policy_changed()
         control._publish_committed(snapshot)
 
     settings.observe_commits(on_settings_committed)
     application.register_application_shutdown_callbacks(
         (
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_FREEZE_INGRESS,
+                owner_name="ManagedGemmaTranslationOwner",
+                callback_name="retire_demand_sync",
+                callback=managed_gemma.retire_demand_sync,
+            ),
             application_shutdown_callback(
                 phase=SHUTDOWN_PHASE_FREEZE_INGRESS,
                 owner_name="PhotoApplicationOwner",

@@ -93,7 +93,7 @@ async def test_sync_lingers_when_demand_is_off() -> None:
     assert events == [("deactivate", True)]
 
 
-async def test_optional_peer_preparation_does_not_hide_unexpected_runtime_errors():
+async def test_required_model_preparation_propagates_unexpected_runtime_errors():
     async def prepare(selection):
         raise TypeError("unexpected selection")
 
@@ -102,5 +102,4 @@ async def test_optional_peer_preparation_does_not_hide_unexpected_runtime_errors
             managed_gemma=SimpleNamespace(prepare=prepare),
             settings=_managed_gemma_settings(),
             desired=True,
-            required=False,
         )

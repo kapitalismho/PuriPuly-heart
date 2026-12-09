@@ -694,6 +694,9 @@ class ManagedGemmaRuntimeOwner:
         return task
 
     def _ensure_accepting(self) -> None:
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise asyncio.CancelledError
         if self._closed:
             raise ManagedGemmaRuntimeClosedError("managed Gemma runtime is closed")
         if self._releasing:
