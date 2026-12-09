@@ -324,7 +324,7 @@ def test_shared_setup_action_preserves_release_default_and_rejects_stale_pr_lock
         assert "lockfile" in invoked.stderr and "--locked" in invoked.stderr
 
 
-@pytest.mark.parametrize("mismatch", [None, "tag", "identity-version"])
+@pytest.mark.parametrize("mismatch", [None, "tag", "identity-version", "voice-input-version"])
 def test_native_release_version_gate_reads_identity_include_and_rejects_mismatches(
     tmp_path: Path, mismatch: str | None
 ) -> None:
@@ -340,6 +340,7 @@ def test_native_release_version_gate_reads_identity_include_and_rejects_mismatch
     for relative in (
         "pyproject.toml",
         "native/overlay/Cargo.toml",
+        "native/voice_input/Cargo.toml",
         "native/asr_worker/Cargo.toml",
         "src/puripuly_heart/__init__.py",
         "installer.iss",
@@ -360,6 +361,14 @@ def test_native_release_version_gate_reads_identity_include_and_rejects_mismatch
                 f'#define MyAppVersion "{version}"',
                 f'#define MyAppVersion "{different_version}"',
                 1,
+            ),
+            encoding="utf-8",
+        )
+    elif mismatch == "voice-input-version":
+        manifest = checkout / "native/voice_input/Cargo.toml"
+        manifest.write_text(
+            manifest.read_text(encoding="utf-8").replace(
+                f'version = "{version}"', f'version = "{different_version}"', 1
             ),
             encoding="utf-8",
         )

@@ -119,6 +119,7 @@ from puripuly_heart.app.services.overlay.overlay_calibration_application import 
     OverlayCalibrationApplicationOwner,
 )
 from puripuly_heart.app.services.photo_application import PhotoApplicationOwner
+from puripuly_heart.app.services.preset_readiness import PresetReadiness
 from puripuly_heart.app.services.provider.provider_credential_verification import (
     ProviderCredentialVerificationInteractionOwner,
 )
@@ -207,6 +208,7 @@ from puripuly_heart.app.wiring.wiring_peer_application import (
     PeerApplicationRuntime,
     compose_peer_application,
 )
+from puripuly_heart.app.wiring.wiring_preset_readiness import preset_readiness_runtime
 from puripuly_heart.app.wiring.wiring_provider_runtime import (
     ProviderRuntimeComponents,
     ProviderRuntimeSignatures,
@@ -225,6 +227,7 @@ from puripuly_heart.app.wiring.wiring_stt_factory import STTCredentials
 from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
     replace_translation_runtime_enabled,
 )
+from puripuly_heart.app.wiring.wiring_voice_decision import compose_decisions
 from puripuly_heart.app.wiring.wiring_vrc_mic_sync import compose_vrc_mic_sync
 from puripuly_heart.composition.application_startup import (
     ApplicationStartupAdapter,
@@ -256,6 +259,7 @@ from puripuly_heart.core.installation_auth import InstallationAuth
 from puripuly_heart.core.lifecycle import (
     SHUTDOWN_PHASE_FREEZE_INGRESS,
     SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL,
+    SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
 )
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimePort,
@@ -286,6 +290,7 @@ from puripuly_heart.core.runtime.vrchat_osc_presence import (
 )
 from puripuly_heart.core.runtime_logging import RuntimeLoggingSinks
 from puripuly_heart.core.self_capture import (
+    SelfCaptureSessionConfig,
     SelfCaptureSessionSnapshot,
 )
 from puripuly_heart.core.telemetry import (
@@ -293,6 +298,9 @@ from puripuly_heart.core.telemetry import (
     HttpAppActiveDayTelemetryClient,
 )
 from puripuly_heart.core.translation_policy import FIXED_TRANSLATION_POLICY
+from puripuly_heart.core.voice_input import VoiceInputRuntime
+from puripuly_heart.core.voice_input.capture import VoiceCommandCapture, VoiceCommandOutcome
+from puripuly_heart.core.voice_input.decision import VoiceDecisionOutcome
 from puripuly_heart.runtime_layout import current_runtime_layout
 
 STT_RESET_DEADLINE_S = 300.0
@@ -463,6 +471,9 @@ def compose_application_runtime(
     config_path: Path,
     runtime_logging_sinks: RuntimeLoggingSinks | None = None,
     vrchat_osc_presence: VrchatOscPresencePort | None = None,
+    voice_input: VoiceInputRuntime | None = None,
+    voice_command_sink: Callable[[VoiceCommandOutcome], None] | None = None,
+    voice_decision_sink: Callable[[VoiceDecisionOutcome], None] | None = None,
     local_asr_evidence_sink: (
         Callable[[LocalASRProductionCompositionAccessPort], None] | None
     ) = None,
@@ -647,6 +658,13 @@ def compose_application_runtime(
 
     async def sync_local_translation_demand() -> None:
         desired, settings_value = _managed_gemma_demand()
+        if (
+            settings_value is not None
+            and settings.peer_translation_enabled()
+            and settings_value.state.peer_translation.eula_accepted
+        ):
+            await provider_runtime.ensure_selected_translation()
+            desired, settings_value = _managed_gemma_demand()
         await sync_managed_gemma_demand(
             managed_gemma=managed_gemma,
             settings=settings_value,
@@ -1285,6 +1303,8 @@ def compose_application_runtime(
                     peer_owner_provider=lambda: peer.owner if peer is not None else None,
                     peer_capture_provider=peer_capture_session,
                     set_peer_enabled=set_peer_capture_enabled,
+                    temporary_microphone=lambda: capture_factory.microphone.temporary_usage,
+                    interrupt_microphone=lambda: capture_factory.microphone.interrupt_temporary_usage(),
                 ),
                 log_sink=log_basic,
                 log_diagnostic=log_diagnostic,
@@ -1457,32 +1477,10 @@ def compose_application_runtime(
         return settings_application
 
     def merge_provider_settings(pending):
-        value = current_settings()
+        value = settings.committed_settings or current_settings()
         if value is None:
             return copy.deepcopy(pending)
         merged = _copy_provider_prompt_apply_fields(pending, copy.deepcopy(value))
-        config_owner = pipeline.translation_runtime_configuration
-        if config_owner is not None:
-            configuration = config_owner.snapshot().value
-            merged = replace(
-                merged,
-                intent=replace(
-                    merged.intent,
-                    languages=replace(
-                        merged.intent.languages,
-                        source_language=configuration.source_language,
-                        target_language=configuration.target_language,
-                        secondary_target_language=(
-                            configuration.self_target_languages[1]
-                            if len(configuration.self_target_languages) > 1
-                            else ""
-                        ),
-                        peer_source_language=configuration.peer_source_language,
-                        peer_target_language=configuration.peer_target_language,
-                        peer_source_mode=configuration.peer_source_mode,
-                    ),
-                ),
-            )
         if (
             not stt_supports_auto_language_detection(
                 merged.intent.peer_stt.provider,
@@ -1525,7 +1523,7 @@ def compose_application_runtime(
         if provider is None:
             signatures.mark_llm_retry()
         else:
-            signatures.sync_llm(value)
+            signatures.sync_llm(value, pipeline.llm_runtime)
         sync_non_provider_signatures()
 
     def require_provider_verifier() -> ProviderVerifierPort:
@@ -1730,6 +1728,7 @@ def compose_application_runtime(
             ),
             should_refresh_self=bool(plan is not None and plan.should_refresh_self_stt),
             should_refresh_peer=bool(plan is not None and plan.should_refresh_peer),
+            active_channels_only=bool(plan is not None and plan.preset),
         )
 
     async def suspend_gpu_consumers(
@@ -2041,6 +2040,12 @@ def compose_application_runtime(
         managed_gemma=managed_gemma,
         signatures=signatures,
         chatgpt_session=chatgpt_session,
+        translation_intent_enabled=lambda: bool(
+            managed_account is not None and managed_account.translation.intent_enabled
+        ),
+        reconcile_prepared_translation=lambda: (
+            require_managed_account().translation.reconcile_prepared_runtime()
+        ),
     )
 
     def apply_managed_usage_view(state) -> None:
@@ -2077,6 +2082,7 @@ def compose_application_runtime(
                 lambda: pipeline.translation_runtime_configuration
             ),
             rebuild_llm=provider_runtime.llm_rebuild.rebuild,
+            ensure_selected=provider_runtime.ensure_selected_translation,
         ),
         ingress_provider=lambda: ingress.frozen,
         pending_sink=presentation.set_dashboard_managed_auth_pending,
@@ -2415,6 +2421,7 @@ def compose_application_runtime(
                 managed=managed_account,
                 calibration=calibration_owner,
                 audio_test=lambda: audio_test,
+                translation_provider_ready=provider_runtime.translation_provider_ready,
             ),
         ),
         runtime_shutdown=runtime_shutdown,
@@ -2445,11 +2452,67 @@ def compose_application_runtime(
         ),
     )
 
+    def on_decision(outcome: VoiceDecisionOutcome) -> None:
+        control_events.publish({"topic": "voice_input", **outcome.metadata()})
+        if voice_decision_sink is not None:
+            voice_decision_sink(outcome)
+
+    def active_decision_runtime(current: AppSettingsVNext):
+        configuration = pipeline.translation_runtime_configuration
+        if configuration is None:
+            return None
+        value = configuration.snapshot().value
+        if not (value.translation_enabled or value.peer_translation_enabled):
+            return None
+        return (
+            pipeline.llm_runtime if provider_runtime.translation_provider_ready(current) else None
+        )
+
+    decisions = compose_decisions(
+        settings=lambda: settings.committed_settings,
+        config_path=config_path,
+        active_runtime=active_decision_runtime,
+        observe=on_decision,
+    )
+
+    if voice_input is None:
+
+        def on_command(event: VoiceCommandOutcome) -> None:
+            decisions.capture_outcome(event)
+            control_events.publish({"topic": "voice_input", **event.metadata()})
+            if voice_command_sink is not None:
+                voice_command_sink(event)
+
+        def command_config() -> SelfCaptureSessionConfig:
+            if audio_test is not None and (
+                audio_test.active
+                or (
+                    audio_test.owner_if_created is not None
+                    and audio_test.owner_if_created.diagnosing
+                )
+            ):
+                raise RuntimeError("microphone is reserved for an audio test")
+            return build_self_capture_session_config_from_vnext(current_canonical())
+
+        commands = VoiceCommandCapture(
+            microphone=capture_factory.microphone,
+            configuration=command_config,
+            provider_request=capture_factory.self_provider_request,
+            runtime=local_asr_runtime,
+            acknowledge=lambda identity, **facts: voice_input.acknowledge_capture(
+                identity, **facts
+            ),
+            observe=on_command,
+        )
+        voice_input = VoiceInputRuntime(capture=commands, decisions=decisions)
+
     control = ApplicationControlOwner(
         application=application,
         settings=settings,
         pipeline=pipeline,
         results=settings_owner.results,
+        voice_input=voice_input,
+        decisions=decisions,
         events=control_events,
         provisioning=lambda: provisioning,
         gpu=lambda: gpu,
@@ -2460,6 +2523,13 @@ def compose_application_runtime(
         locale_choices=presentation.available_locales(),
         localize=presentation.localize,
         gemma_selection=managed_gemma_selection,
+        preset_readiness=PresetReadiness(
+            application,
+            preset_readiness_runtime(
+                provisioning=lambda: provisioning, model_assets=model_assets.readiness_snapshot
+            ),
+            settings.require_committed,
+        ),
         recognition_probe_request=lambda canonical, channel: (
             build_self_stt_provider_request_from_vnext(canonical)
             if channel == "self"
@@ -2535,6 +2605,12 @@ def compose_application_runtime(
                 owner_name="ApplicationControlOwner",
                 callback_name="drain_operations",
                 callback=control.drain_operations,
+            ),
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
+                owner_name="VoiceInputRuntime",
+                callback_name="close",
+                callback=control.voice_input.close,
             ),
             application_shutdown_callback(
                 phase=SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL,

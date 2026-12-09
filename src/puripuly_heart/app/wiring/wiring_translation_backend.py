@@ -11,6 +11,7 @@ from puripuly_heart.core.chatgpt.session import ChatGptAccessTokenPort
 from puripuly_heart.core.http_extensions import (
     HttpExtensionConfigurationError,
     HttpExtensionRegistry,
+    LoadedHttpExtension,
 )
 from puripuly_heart.core.local_translation.runtime import ManagedGemmaRuntimeOwner
 from puripuly_heart.core.observability import ProviderObservationPort
@@ -29,6 +30,7 @@ def create_translation_backend(
     runtime_input: RuntimeResolutionInput | None = None,
     extras: LlmFactoryResolvedExtras | None = None,
     http_extension_id: str | None = None,
+    http_extension: LoadedHttpExtension | None = None,
     concurrency_limit: int = 10,
     managed_release_service: object | None = None,
     managed_delegate_ready: Callable[[], object] | None = None,
@@ -55,8 +57,8 @@ def create_translation_backend(
             )
         )
 
-    loaded = http_extensions.snapshot.get(http_extension_id)
-    if loaded is None:
+    loaded = http_extension or http_extensions.snapshot.get(http_extension_id)
+    if loaded is None or loaded.definition.id != http_extension_id:
         raise HttpExtensionConfigurationError("selected HTTP extension is unavailable")
     return HttpExtensionTranslationBackend(
         extension=loaded.definition,

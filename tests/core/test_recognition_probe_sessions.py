@@ -217,11 +217,10 @@ async def test_rolling_probe_uses_one_eligible_member_without_fallback_or_exclus
             RollingProviderDefinition(STTProviderName.DEEPGRAM, OtherBackend, lambda: True),
         )
     )
-    before = dict(rolling._states)
+    before = rolling.statuses()
     with pytest.raises(ConnectionError):
         await rolling.open_probe_session(projection=STTSessionProjection("scoped", "probe"))
-    assert calls == ["first"] and rolling._states == before
-    assert rolling._last_failures == {}
+    assert calls == ["first"] and rolling.statuses() == before
 
 
 @pytest.mark.parametrize("channel", ["self", "peer"])

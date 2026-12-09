@@ -51,7 +51,7 @@ from puripuly_heart.core.stt.backend import (
 )
 from puripuly_heart.core.stt.custom import validate_peer_custom_stt_configuration
 from puripuly_heart.core.stt.notifications import FinalTranscriptSuppressedNotification
-from puripuly_heart.core.stt.rolling import RollingSTTBackend
+from puripuly_heart.core.stt.rolling import RollingCredentialPolicy, RollingSTTBackend
 from puripuly_heart.core.stt.scoped_engine import (
     ScopedRecognitionEngine,
     STTRecognitionWatchdogs,
@@ -70,6 +70,8 @@ from .wiring_stt_factory import (
     STTCredentials,
     create_stt_backend_from_resolved_config,
     prepare_local_stt_backend_dependencies,
+    prepare_rolling_stt_credentials,
+    resolve_stt_credentials,
 )
 
 FinalTranscriptSuppressedSink = Callable[[FinalTranscriptSuppressedNotification], object]
@@ -140,6 +142,9 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
     asr_process_factory: ASRWorkerProcessFactoryPort | None = None
     cpu_model_root: Path | None = None
     stt_credentials: STTCredentials = field(default_factory=STTCredentials)
+    _rolling_policies: dict[str, RollingCredentialPolicy] = field(
+        init=False, default_factory=dict, repr=False
+    )
 
     async def create(
         self,
@@ -147,6 +152,7 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
         *,
         gpu_runtime: ProviderGpuRuntimePort,
         on_terminal_failure: ProviderRuntimeTerminalFailureSink | None = None,
+        isolated: bool = False,
     ) -> object:
         config = request.config
         provider_name = STTProviderName(config.provider)
@@ -167,9 +173,33 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
             gpu_model_path = await run_owned_thread_call(
                 partial(local_gpu_model_path, model_id=LOCAL_GPU_MODEL_BY_PROVIDER[config.provider])
             )
+        credentials = None
+        rolling = provider_name is STTProviderName.ROLLING_FREE
+        policy = None
+        if rolling:
+            home = (
+                self._rolling_policies.get(config.channel) if isolated else None
+            ) or RollingCredentialPolicy()
+            policy = (
+                (lambda: self._rolling_policies.get(config.channel, home)) if isolated else home
+            )
+            if not isolated:
+                await prepare_rolling_stt_credentials(config, self.secrets, self.stt_credentials)
+        elif config.provider not in _LOCAL_PROVIDER_IDS:
+            credentials = await run_owned_thread_call(
+                partial(
+                    resolve_stt_credentials,
+                    config,
+                    self.secrets,
+                    stt_credentials=self.stt_credentials,
+                )
+            )
         backend = create_stt_backend_from_resolved_config(
             config,
             secrets=self.secrets,
+            resolved_credentials=credentials,
+            rolling_policy=policy,
+            rolling_lazy=isolated and rolling,
             gpu_runtime=cast(SharedGpuASRRuntime, gpu_runtime),
             gpu_model_path=gpu_model_path,
             stt_credentials=self.stt_credentials,
@@ -185,6 +215,13 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
                 )
             ),
         )
+        if rolling:
+            if isolated:
+                self._rolling_policies.setdefault(config.channel, home)
+            else:
+                self._rolling_policies[config.channel] = home
+        elif not isolated:
+            self._rolling_policies.pop(config.channel, None)
         if isinstance(backend, QwenAudioStreamingSTTBackend):
             backend.monotonic_clock = self.clock.now
         if isinstance(backend, LocalGpuSTTBackend):
@@ -198,9 +235,13 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
         async def open_scoped_session(
             _settings: AudioSegmentSettingsSnapshot,
             provider_epoch_id: str,
+            *,
+            isolated: bool = False,
+            command: bool = False,
         ) -> STTScopedTurnSession:
-            session = await backend.open_session(
-                projection=STTSessionProjection("scoped", provider_epoch_id)
+            open_session = backend.open_isolated_session if isolated else backend.open_session
+            session = await open_session(
+                projection=STTSessionProjection("scoped", provider_epoch_id, command=command)
             )
             if isinstance(session, STTScopedTurnSession) and isinstance(
                 getattr(session, "inner", session),
@@ -218,6 +259,11 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
             _settings: AudioSegmentSettingsSnapshot,
             provider_epoch_id: str,
         ) -> tuple[STTScopedTurnSession, str]:
+            if config.provider in LOCAL_CPU_PROVIDERS:
+                return (
+                    await open_scoped_session(_settings, provider_epoch_id, isolated=True),
+                    config.provider,
+                )
             open_session = getattr(backend, "open_probe_session", backend.open_session)
             opened = await open_session(
                 projection=STTSessionProjection("scoped", provider_epoch_id)
@@ -269,6 +315,9 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
         return ScopedRecognitionEngine(
             channel=config.channel,
             session_factory=open_scoped_session,
+            command_session_factory=partial(
+                open_scoped_session, isolated=config.provider in LOCAL_CPU_PROVIDERS, command=True
+            ),
             probe_session_factory=open_probe_session,
             probe_settings=AudioSegmentSettingsSnapshot(
                 provider_id=config.provider,

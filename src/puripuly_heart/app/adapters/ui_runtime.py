@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
@@ -86,9 +86,11 @@ from puripuly_heart.config.prompts import resolve_system_prompt
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import provider_llm_for_translation
 from puripuly_heart.core.http_extensions import (
+    LoadedHttpExtension,
     http_extension_secret_key_prefix,
 )
 from puripuly_heart.core.local_translation.devices import list_llama_vulkan_devices
+from puripuly_heart.core.messages import TransactionResult
 from puripuly_heart.core.openrouter.openrouter_handoff import is_effectively_exhausted
 from puripuly_heart.core.orchestrator.self_translation_channel import TextSubmissionAdmission
 from puripuly_heart.core.telemetry import (
@@ -379,6 +381,22 @@ class UiSettingsRuntimeAdapter:
     application: SettingsApplicationOwner
     merge_provider_settings: Callable[[AppSettingsVNext], AppSettingsVNext]
     telemetry_enabled_settings: Callable[[AppSettingsVNext, bool], AppSettingsVNext]
+
+    def preset_runtime_converged(self, candidate: AppSettingsVNext) -> bool:
+        return self.application.preset_runtime_converged(candidate)
+
+    async def apply_preset_candidate(
+        self,
+        candidate: AppSettingsVNext,
+        *,
+        http_extension: LoadedHttpExtension | None = None,
+        publish_runtime_state: Callable[[], Awaitable[None]] | None = None,
+    ) -> TransactionResult:
+        return await self.application.apply_preset_candidate(
+            candidate,
+            http_extension=http_extension,
+            publish_runtime_state=publish_runtime_state,
+        )
 
     async def on_dashboard_language_change(
         self,

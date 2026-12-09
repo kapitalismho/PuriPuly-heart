@@ -121,7 +121,7 @@ class LocalOfflineSTTBackend(STTBackend):
         self._session_handoff_tail = session.handoff_complete_event
         return session
 
-    async def open_probe_session(self, *, projection: STTSessionProjection) -> STTBackendSession:
+    async def open_isolated_session(self, *, projection: STTSessionProjection) -> STTBackendSession:
         await self._ensure_recognizer()
         if self._closed:
             raise RuntimeError("Local STT backend is closed")
@@ -333,6 +333,13 @@ class LocalOfflineSTTSession(STTBackendSession):
         _ = source_ranges, context_only
         self._event_projection.validate_payload(identity, payload_sequence)
         await self.send_audio(pcm16le)
+        self._event_projection.payload_written(identity, payload_sequence)
+
+    async def send_turn_audio_f32(
+        self, identity: STTProviderTurnIdentity, samples: np.ndarray, *, payload_sequence: int
+    ) -> None:
+        self._event_projection.validate_payload(identity, payload_sequence)
+        self._buffer_f32.append(samples)
         self._event_projection.payload_written(identity, payload_sequence)
 
     async def seal_turn(

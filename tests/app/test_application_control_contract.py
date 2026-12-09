@@ -63,6 +63,7 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureTargetStatus,
 )
 from puripuly_heart.core.storage.secrets import EncryptedFileSecretStore
+from puripuly_heart.core.voice_input import VoiceInputRuntime
 from puripuly_heart.core.vrchat_scene_service import VrchatSceneService
 from puripuly_heart.domain.events import (
     SelfTurnPresentation,
@@ -187,6 +188,65 @@ async def test_failed_shared_control_publication_holds_settings_until_osc_receiv
         assert discover(settings) is None
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as contender:
             contender.bind(address)
+
+
+@pytest.mark.asyncio
+async def test_voice_input_failure_is_not_activation_and_invalid_edits_preserve_other_domains(
+    tmp_path, monkeypatch, memory_osc_transports
+) -> None:
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(path)
+    voice_input = VoiceInputRuntime()
+    presentation = HeadlessApplicationPresentation()
+    app = application_runtime.compose_application_runtime(
+        presentation=presentation, config_path=path, voice_input=voice_input
+    )
+    presentation.application = app
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("voice-input-control")
+        resources = ("settings.current", "capture.channels", "overlay.status", "photo.status")
+        before = [await control.query(name, {}) for name in resources]
+
+        async def set_input(arguments):
+            accepted = await control.submit("voice_input.set", arguments, request_id=uuid4().hex)
+            result = await control.wait(accepted["operation_id"], timeout=5)
+            assert result["terminal"] is True
+            return result
+
+        initial = await control.query("voice_input.status", {})
+        assert initial["enabled"] is False and initial["worker_running"] is False
+        for invalid in (
+            {"enabled": 1},
+            {"enabled": True, "hand": []},
+            {"enabled": True, "ready": True},
+            {"hand": "left"},
+        ):
+            assert (await set_input(invalid))["status"] == "rejected"
+        assert await control.query("voice_input.status", {}) == initial
+
+        with monkeypatch.context() as stage:
+            stage.setenv("PURIPULY_HEART_NATIVE_RESOURCE_ROOT", str(tmp_path / "no-assets"))
+            failed = await set_input({"enabled": True})
+        assert failed["status"] == "failed"
+        attempted = failed["voice_input"]
+        assert attempted["enabled"] is True and attempted["hand"] == "left"
+        assert attempted["worker_running"] is False and attempted["ready"] is False
+        assert attempted["reason"] == "actions_missing"
+        assert (await control.query("voice_input.status", {}))["session"] == attempted["session"]
+        disabled = await set_input({"enabled": False})
+        assert disabled["status"] == "applied"
+        assert disabled["voice_input"]["enabled"] is False
+        assert disabled["voice_input"]["session"] is None
+        assert [await control.query(name, {}) for name in resources] == before
+    finally:
+        await app.stop()
+    with monkeypatch.context() as stage:
+        stage.setenv("PURIPULY_HEART_NATIVE_RESOURCE_ROOT", str(tmp_path / "no-assets"))
+        with pytest.raises(RuntimeError, match="closed"):
+            await voice_input.configure(enabled=True)
 
 
 class ObservedLock(asyncio.Lock):

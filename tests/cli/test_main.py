@@ -112,6 +112,7 @@ def test_unsupported_cancel_does_not_report_success_or_complete_operation(monkey
         ("action_required", False, 5),
         ("action_required", True, 5),
         ("applied", True, 0),
+        ("noop", True, 0),
         ("degraded", True, 4),
         ("rejected", True, 4),
         ("persistence_failed", True, 4),
@@ -167,8 +168,22 @@ def test_operation_wait_rejects_invalid_terminal_status(monkeypatch, capsys, sta
     assert json.loads(output.err)["error"]["code"] == "malformed_response"
 
 
+@pytest.mark.parametrize(
+    ("argv", "command", "values"),
+    [
+        (["capture", "set", "self", "off"], "capture.set", {"channel": "self", "enabled": False}),
+        (
+            ["voice-input", "set", "on", "--hand", "right"],
+            "voice_input.set",
+            {"enabled": True, "hand": "right"},
+        ),
+        (["voice-input", "set", "off"], "voice_input.set", {"enabled": False}),
+    ],
+)
 @pytest.mark.parametrize("no_wait", [False, True], ids=["wait", "no-wait"])
-def test_submission_distinguishes_acceptance_from_terminal_completion(monkeypatch, capsys, no_wait):
+def test_submission_distinguishes_acceptance_from_terminal_completion(
+    monkeypatch, capsys, argv, command, values, no_wait
+):
     record = SimpleNamespace(instance_id="session")
     accepted = {
         "status": "accepted",
@@ -184,17 +199,15 @@ def test_submission_distinguishes_acceptance_from_terminal_completion(monkeypatc
         assert actual_record is record
         calls.append(method)
         if method == "submit":
-            assert arguments["name"] == "capture.set"
-            assert arguments["values"] == {"channel": "self", "enabled": False}
+            assert arguments["name"] == command
+            assert arguments["values"] == values
             return accepted
         assert method == "wait"
         assert arguments["operation_id"] == accepted["operation_id"]
         return running
 
     monkeypatch.setattr(commands, "request", fake_request)
-    argv = ["capture", "set", "self", "off"]
-    if no_wait:
-        argv.append("--no-wait")
+    argv = [*argv, "--no-wait"] if no_wait else argv
 
     assert cli.main(argv) == (0 if no_wait else 7)
 

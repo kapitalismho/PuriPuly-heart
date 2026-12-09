@@ -223,6 +223,31 @@ async def test_missing_install_downloads_pinned_files_and_promotes_atomically(
 
 
 @pytest.mark.asyncio
+async def test_installed_only_activation_does_not_download_missing_assets(tmp_path, monkeypatch):
+    contents = _pin_small_assets(monkeypatch)
+    downloader = FakeDownloader(contents)
+    install_dir = tmp_path / "gemma"
+
+    with pytest.raises(provisioning.GemmaProvisioningError) as failed:
+        await provisioning.ensure_gemma_installed(
+            downloader=downloader, install_dir=install_dir, allow_download=False
+        )
+    assert failed.value.failure_code == "missing_file"
+    assert downloader.requests == []
+    assert not install_dir.exists()
+
+    installed = await provisioning.ensure_gemma_installed(
+        downloader=downloader, install_dir=install_dir
+    )
+    downloader.requests.clear()
+    reused = await provisioning.ensure_gemma_installed(
+        downloader=downloader, install_dir=install_dir, allow_download=False
+    )
+    assert reused == installed
+    assert downloader.requests == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("failure", "code"),
     [

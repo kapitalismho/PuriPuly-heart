@@ -37,13 +37,14 @@ import {
 } from './openrouter-management';
 import { deriveManagedOpenRouterUserId } from './openrouter-user-id';
 import {
+  MANAGED_TRANSLATION_START_MODELS,
   MANAGED_TRIAL_BUDGET_POLICY,
   MANAGED_TRIAL_POLICY,
   TRIAL_PROVIDER_POLICY,
 } from './trial-policy';
 
 const ISSUE_MAX_CLOCK_SKEW_SECONDS = 60;
-const ISSUE_REQUEST_REASON = 'llm_start';
+const ISSUE_REQUEST_REASON = TRIAL_PROVIDER_POLICY.managedFreeTrial.startupReason;
 const ISSUE_SIGNATURE_PAYLOAD_FIELDS = [
   'installation_id',
   'device_public_key',
@@ -55,11 +56,6 @@ const ISSUE_SIGNATURE_PAYLOAD_FIELDS = [
   'signed_at',
 ] as const;
 const ISSUE_SINGLE_FLIGHT_LOCK_PREFIX = '__issue_lock__:';
-const MANAGED_TRIAL_ALLOWED_MODEL_SET = new Set<string>(
-  TRIAL_PROVIDER_POLICY.managedFreeTrial.models,
-);
-const MANAGED_TRIAL_ALLOWED_MODEL_LIST =
-  TRIAL_PROVIDER_POLICY.managedFreeTrial.models.join(', ');
 
 class PostActivationMonitoringStateError extends Error {
   constructor(cause: unknown) {
@@ -156,12 +152,12 @@ export async function handleOpenRouterIssue(
     );
   }
 
-  if (!MANAGED_TRIAL_ALLOWED_MODEL_SET.has(model)) {
+  if (!MANAGED_TRANSLATION_START_MODELS.includes(model)) {
     return errorResponse(
       c,
       400,
       'invalid_request',
-      `model must be one of ${MANAGED_TRIAL_ALLOWED_MODEL_LIST}`,
+      `model must be one of ${MANAGED_TRANSLATION_START_MODELS.join(', ')}`,
     );
   }
 

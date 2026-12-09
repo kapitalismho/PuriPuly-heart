@@ -213,7 +213,7 @@ class RollingMemberCredential:
 class RollingMemberBinding:
     name: STTProviderName
     build: Callable[[str], STTBackend]
-    credential: RollingMemberCredential
+    credential: RollingMemberCredential | Callable[[], Awaitable[RollingMemberCredential]]
     backend: STTBackend | None = field(init=False, default=None)
     _revision: int = field(init=False, default=-1)
     _retired_backends: list[STTBackend] = field(init=False, default_factory=list, repr=False)
@@ -222,9 +222,11 @@ class RollingMemberBinding:
     def __post_init__(self) -> None:
         self.refresh()
 
-    def refresh(self) -> bool:
+    def refresh(self) -> int | None:
+        if not isinstance(self.credential, RollingMemberCredential):
+            return None
         if self._revision == self.credential.revision:
-            return False
+            return self._revision
         key = self.credential.value
         backend = self.build(key) if key else None
         if self.backend is not None and self._backend_used:
@@ -232,9 +234,11 @@ class RollingMemberBinding:
         self._revision = self.credential.revision
         self.backend = backend
         self._backend_used = False
-        return True
+        return self._revision
 
-    def is_configured(self) -> bool:
+    def is_configured(self) -> bool | None:
+        if not isinstance(self.credential, RollingMemberCredential):
+            return None
         return self.backend is not None
 
     def build_backend(self) -> STTBackend:
@@ -244,12 +248,18 @@ class RollingMemberBinding:
         return self.backend
 
     async def prepare_backend(self) -> None:
+        if not isinstance(self.credential, RollingMemberCredential):
+            self.credential = await self.credential()
+        self.refresh()
+        await self._close_retired()
+
+    async def _close_retired(self) -> None:
         for backend in tuple(self._retired_backends):
             await _close_backend(backend)
             self._retired_backends.remove(backend)
 
     async def close(self) -> None:
-        await self.prepare_backend()
+        await self._close_retired()
         if self.backend is not None:
             await _close_backend(self.backend)
         self._backend_used = False
@@ -263,16 +273,40 @@ async def _close_backend(backend: STTBackend) -> None:
             await result
 
 
+@dataclass(slots=True, eq=False)
+class RollingMemberEligibility:
+    state: RollingProviderState | None = None
+    failure: ErrorDiagnostics | None = None
+
+
+@dataclass(slots=True)
+class RollingCredentialPolicy:
+    _current: dict[STTProviderName, tuple[int, RollingMemberEligibility]] = field(
+        init=False, default_factory=dict, repr=False
+    )
+
+    def for_revision(self, name: STTProviderName, revision: int) -> RollingMemberEligibility:
+        current = self._current.get(name)
+        if current is not None and current[0] == revision:
+            return current[1]
+        eligibility = RollingMemberEligibility()
+        self._current[name] = (revision, eligibility)
+        return eligibility
+
+
 @dataclass(frozen=True, slots=True)
 class RollingProviderDefinition:
     name: STTProviderName
     build_backend: Callable[[], STTBackend]
-    is_configured: Callable[[], bool]
+    is_configured: Callable[[], bool | None]
     session_deadline_s: float | None = None
     classify_error: Callable[[BaseException], str] | None = None
-    refresh: Callable[[], bool] | None = None
+    refresh: Callable[[], int | None] | None = None
     prepare_backend: Callable[[], Awaitable[None]] | None = None
     close_backend: Callable[[], Awaitable[None]] | None = None
+    eligibility: RollingMemberEligibility = field(
+        default_factory=RollingMemberEligibility, compare=False
+    )
 
     def classifier(self) -> Callable[[BaseException], str]:
         if self.classify_error is not None:
@@ -292,11 +326,8 @@ class RollingSTTBackend(STTBackend):
     clock: Clock = field(default_factory=SystemClock)
     channel: str | None = None
 
-    _states: dict[STTProviderName, RollingProviderState | None] = field(
-        init=False, default_factory=dict, repr=False
-    )
-    _last_failures: dict[STTProviderName, ErrorDiagnostics] = field(
-        init=False, default_factory=dict, repr=False
+    policy: RollingCredentialPolicy | Callable[[], RollingCredentialPolicy] = field(
+        default_factory=RollingCredentialPolicy, repr=False
     )
     _fallback_cause: ErrorDiagnostics | None = field(init=False, default=None, repr=False)
     _member_backends: list[STTBackend] = field(init=False, default_factory=list, repr=False)
@@ -321,7 +352,6 @@ class RollingSTTBackend(STTBackend):
                 )
             ),
         )
-        self._states = {definition.name: None for definition in self.providers}
 
     def status(self, name: STTProviderName) -> RollingProviderStatus:
         definition = self._definition(name)
@@ -330,7 +360,7 @@ class RollingSTTBackend(STTBackend):
             name=name,
             state=state,
             observability=RollingQuotaObservability.UNKNOWN,
-            last_failure_diagnostics=self._last_failures.get(name),
+            last_failure_diagnostics=definition.eligibility.failure,
         )
 
     def statuses(self) -> tuple[RollingProviderStatus, ...]:
@@ -339,28 +369,34 @@ class RollingSTTBackend(STTBackend):
     def _definition(self, name: STTProviderName) -> RollingProviderDefinition:
         for definition in self.providers:
             if definition.name == name:
-                if definition.refresh is None or not definition.refresh():
+                revision = definition.refresh() if definition.refresh is not None else 0
+                if revision is None:
                     return definition
-                current = replace(definition)
+                policy = (
+                    self.policy
+                    if isinstance(self.policy, RollingCredentialPolicy)
+                    else self.policy()
+                )
+                eligibility = policy.for_revision(name, revision)
+                if eligibility is definition.eligibility:
+                    return definition
+                current = replace(definition, eligibility=eligibility)
                 self.providers = tuple(
                     current if member is definition else member for member in self.providers
                 )
-                self._states[name] = None
-                self._last_failures.pop(name, None)
                 return current
         raise KeyError(name)
 
-    def _mark(self, name: STTProviderName, state: RollingProviderState) -> None:
-        if self._states.get(name) == state:
-            return
-        self._states[name] = state
-
-    def _provider_state(self, definition: RollingProviderDefinition) -> RollingProviderState:
-        return self._effective_state(definition)
+    def _failures(self) -> tuple[ErrorDiagnostics, ...]:
+        return tuple(
+            failure
+            for member in self.providers
+            if (failure := member.eligibility.failure) is not None
+        )
 
     def _effective_state(self, definition: RollingProviderDefinition) -> RollingProviderState:
         name = definition.name
-        raw = self._states.get(name)
+        raw = definition.eligibility.state
         if not definition.is_configured():
             if raw is not None:
                 logger.warning(
@@ -368,20 +404,17 @@ class RollingSTTBackend(STTBackend):
                     name.value,
                 )
             return RollingProviderState.NOT_CONFIGURED
-        if raw is None:
-            self._states[name] = RollingProviderState.AVAILABLE
-            return RollingProviderState.AVAILABLE
-        return raw
+        return raw or RollingProviderState.AVAILABLE
 
     def _is_eligible(self, definition: RollingProviderDefinition) -> bool:
-        return self._provider_state(definition) is RollingProviderState.AVAILABLE
+        return self._effective_state(definition) is RollingProviderState.AVAILABLE
 
     async def _prepare_member(
         self, definition: RollingProviderDefinition
     ) -> RollingProviderDefinition:
         if definition.prepare_backend is not None:
             await definition.prepare_backend()
-            return self._definition(definition.name)
+            definition = self._definition(definition.name)
         return definition
 
     def _build_member_backend(self, definition: RollingProviderDefinition) -> STTBackend:
@@ -424,16 +457,10 @@ class RollingSTTBackend(STTBackend):
     ) -> tuple[STTBackendSession, str]:
         for member in self.providers:
             definition = self._definition(member.name)
-            if definition.is_configured() and self._states.get(definition.name) in {
-                None,
-                RollingProviderState.AVAILABLE,
-            }:
+            if definition.is_configured() is None or self._is_eligible(definition):
                 prepared = await self._prepare_member(definition)
-                if not prepared.is_configured() or self._states.get(prepared.name) not in {
-                    None,
-                    RollingProviderState.AVAILABLE,
-                }:
-                    break
+                if not self._is_eligible(prepared):
+                    continue
                 backend = self._build_member_backend(prepared)
                 session = await backend.open_session(projection=projection)
                 return session, definition.name.value
@@ -449,7 +476,7 @@ class RollingSTTBackend(STTBackend):
         ambiguous: tuple[RollingProviderDefinition, ...] = ()
         for member in self.providers:
             definition = self._definition(member.name)
-            if not self._is_eligible(definition):
+            if definition.is_configured() is not None and not self._is_eligible(definition):
                 continue
             try:
                 definition = await self._prepare_member(definition)
@@ -509,9 +536,7 @@ class RollingSTTBackend(STTBackend):
             operation="readiness",
             reason="provider_not_ready",
         )
-        return sanitize_diagnostics(
-            replace(diagnostics, causes=tuple(self._last_failures.values()))
-        )
+        return sanitize_diagnostics(replace(diagnostics, causes=self._failures()))
 
     def _handle_open_error(
         self,
@@ -532,15 +557,15 @@ class RollingSTTBackend(STTBackend):
             },
         )
         exc.failure_diagnostics = diagnostics
-        self._last_failures[definition.name] = diagnostics
+        definition.eligibility.failure = diagnostics
         self._fallback_cause = self._fallback_cause or diagnostics
         emit_failure(
             logger, diagnostics, severity="warning", disposition="degraded", stage="readiness"
         )
         if kind == _ERROR_KIND_AUTH:
-            self._mark(definition.name, RollingProviderState.AUTH_FAILED)
+            definition.eligibility.state = RollingProviderState.AUTH_FAILED
         elif kind in _PERSISTENT_EXHAUSTION_STATES:
-            self._mark(definition.name, RollingProviderState.FREE_QUOTA_EXHAUSTED)
+            definition.eligibility.state = RollingProviderState.FREE_QUOTA_EXHAUSTED
         return diagnostics
 
     def _handle_session_error(
@@ -566,13 +591,13 @@ class RollingSTTBackend(STTBackend):
             },
         )
         exc.failure_diagnostics = diagnostics
-        self._last_failures[definition.name] = diagnostics
+        definition.eligibility.failure = diagnostics
         self._fallback_cause = self._fallback_cause or diagnostics
         if kind == _ERROR_KIND_AUTH:
-            self._mark(definition.name, RollingProviderState.AUTH_FAILED)
+            definition.eligibility.state = RollingProviderState.AUTH_FAILED
             return
         if kind in _PERSISTENT_EXHAUSTION_STATES:
-            self._mark(definition.name, RollingProviderState.FREE_QUOTA_EXHAUSTED)
+            definition.eligibility.state = RollingProviderState.FREE_QUOTA_EXHAUSTED
 
     def _observe_terminal(
         self,
@@ -589,12 +614,12 @@ class RollingSTTBackend(STTBackend):
             diagnostics = event.failure_diagnostics
             excluded = False
             if current and diagnostics is not None:
-                self._last_failures[definition.name] = diagnostics
+                definition.eligibility.failure = diagnostics
                 if diagnostics.category == "auth":
-                    self._mark(definition.name, RollingProviderState.AUTH_FAILED)
+                    definition.eligibility.state = RollingProviderState.AUTH_FAILED
                     excluded = True
                 elif diagnostics.category == "quota":
-                    self._mark(definition.name, RollingProviderState.FREE_QUOTA_EXHAUSTED)
+                    definition.eligibility.state = RollingProviderState.FREE_QUOTA_EXHAUSTED
                     excluded = True
             ambiguous_payment = _ambiguous_payment(definition.name, diagnostics)
             if (
@@ -628,7 +653,7 @@ class RollingSTTBackend(STTBackend):
                     recovered,
                     code="stt.recovered",
                     cause_id=self._fallback_cause.diagnostic_id,
-                    causes=tuple(self._last_failures.values()),
+                    causes=self._failures(),
                 ),
                 severity="info",
                 disposition="recovered",

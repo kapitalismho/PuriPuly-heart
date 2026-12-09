@@ -174,6 +174,8 @@ function Assert-NativeInstalledRuntime {
     Write-Host (Invoke-Headless -RuntimeRoot $RuntimeRoot -StateRoot $StateRoot -ArgumentList @("gui-startup-check"))
     [void](Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot "PuriPulyHeartOverlay.exe") `
         -ArgumentList @("--check-startup-contract") -StateRoot $StateRoot)
+    [void](Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot "PuriPulyHeartVoiceInput.exe") `
+        -ArgumentList @("--help") -StateRoot $StateRoot)
     $gpu = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot "PuriPulyHeartASRWorker.exe") `
         -ArgumentList @("--version") -StateRoot $StateRoot
     if ($gpu.Output -ne $appVersion) { throw "$Label ASR worker version mismatch." }
@@ -484,6 +486,7 @@ try {
     Invoke-Checked -FilePath $ToolPython -ArgumentList @(
         "-c", $metadataCheck, $appVersion, $hostExe,
         (Join-Path $OutputDir "PuriPulyHeartOverlay.exe"),
+        (Join-Path $OutputDir "PuriPulyHeartVoiceInput.exe"),
         (Join-Path $OutputDir "PuriPulyHeartASRWorker.exe")
     )
     New-Item -ItemType Directory -Path $smokeRoot | Out-Null

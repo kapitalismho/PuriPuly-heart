@@ -32,6 +32,7 @@ from puripuly_heart.core.self_capture import (
     SelfCaptureProviderMutationStatus,
     SelfCaptureProviderStatus,
     SelfCaptureSessionConfig,
+    SelfCaptureSessionSnapshot,
     SelfCaptureSessionState,
 )
 from puripuly_heart.core.stt.backend import (
@@ -307,6 +308,7 @@ def build_owner(
     sink: RecordingSink | None = None,
     diagnostics: list[SelfCaptureDiagnostic] | None = None,
     gate_resets: list[str] | None = None,
+    snapshots: list[SelfCaptureSessionSnapshot] | None = None,
 ) -> tuple[
     SelfCaptureSessionOwner,
     RecordingAdmission,
@@ -338,6 +340,7 @@ def build_owner(
         run_audio_loop=loop.run,
         vad_sink=sink,
         diagnostic_sink=(diagnostics.append if diagnostics is not None else None),
+        state_changed=snapshots.append if snapshots is not None else None,
         audio_gate_reset=(
             (lambda: gate_resets.append("reset")) if gate_resets is not None else None
         ),
@@ -2030,15 +2033,21 @@ async def test_prepare_provider_reuses_ready_provider_with_same_identity() -> No
 async def test_prepared_provider_rejects_missing_configuration_then_recovers_without_detach(
     detach_first,
 ):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
     class Provider(RecordingProvider):
         configured = True
 
         async def validate_configuration(self):
             if not self.configured:
+                entered.set()
+                await release.wait()
                 raise ValueError("missing credential")
 
     provider = Provider()
-    owner, _, _, sources, _, _ = build_owner(provider=provider)
+    snapshots = []
+    owner, _, _, sources, _, _ = build_owner(provider=provider, snapshots=snapshots)
     selected = config()
     try:
         await owner.prepare_provider(selected)
@@ -2046,7 +2055,19 @@ async def test_prepared_provider_rejects_missing_configuration_then_recovers_wit
             assert (await owner.apply_intent(selected, enabled=True)).effective_active
             await owner.apply_intent(selected, enabled=False, explicit_toggle_off=True)
         provider.configured = False
-        failed = await owner.apply_intent(selected, enabled=True)
+        snapshots.clear()
+        enabling = asyncio.create_task(owner.apply_intent(selected, enabled=True))
+        try:
+            await asyncio.wait_for(entered.wait(), 1)
+            assert owner.snapshot.provider_status is SelfCaptureProviderStatus.PENDING
+            assert {
+                s.provider_status for s in snapshots if s.state is SelfCaptureSessionState.STARTING
+            } == {SelfCaptureProviderStatus.PENDING}
+            assert not owner.snapshot.effective_active and len(sources) == int(detach_first)
+        finally:
+            release.set()
+            failed = await asyncio.wait_for(enabling, 1)
+        assert failed.provider_status is SelfCaptureProviderStatus.FAILED
         assert failed.failure_reason is SelfCaptureFailureReason.PROVIDER_FAILED
         assert not failed.desired_active and not failed.effective_active
         assert len(sources) == len(provider.release_calls) == int(detach_first)
@@ -2054,6 +2075,7 @@ async def test_prepared_provider_rejects_missing_configuration_then_recovers_wit
         provider.configured = True
         recovered = await owner.apply_intent(selected, enabled=True)
         assert recovered.effective_active
+        assert recovered.provider_status is SelfCaptureProviderStatus.READY
         assert len(sources) == 1 + int(detach_first)
         assert provider.replace_calls == [(("provider-one", False), False)] * (
             1 + int(detach_first)

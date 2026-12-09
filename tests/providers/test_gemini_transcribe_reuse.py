@@ -21,6 +21,7 @@ from puripuly_heart.core.stt.backend import (
     STTProviderInputTerminal,
     STTProviderTurnIdentity,
     STTProviderTurnRequest,
+    STTProviderTurnTerminal,
     STTRecognitionUnit,
     STTSessionProjection,
 )
@@ -998,5 +999,76 @@ async def test_generic_sdk_payment_status_does_not_claim_exhausted_quota() -> No
         assert terminal.failure_diagnostics.status_code == 402
         assert terminal.failure_diagnostics.category == "invalid_response"
         assert "PRIVATE_PAYMENT_BODY" not in repr(terminal.failure_diagnostics)
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize(
+    "delivery", ["standalone", "reordered", "failed_end", "prefix_only", "segmented"]
+)
+async def test_manual_command_requires_one_final_for_successfully_ended_speech_turn(delivery):
+    from google.genai import types
+
+    live = _Live()
+    factory = _LiveFactory(live)
+    backend = GeminiTranscribeSTTBackend(api_key="offline-key", live_connect_factory=factory)
+    session = await backend.open_session(projection=STTSessionProjection("scoped", "epoch", True))
+    request = replace(_request(1), channel="self")
+    send = live.send_realtime_input
+
+    async def wire(**packet):
+        await send(**packet)
+        if "activity_end" in packet and delivery == "failed_end":
+            session._handle_message(_message(final="racing final", include_final=True))
+            raise ConnectionError("activity end write failed")
+
+    live.send_realtime_input = wire
+    try:
+        assert factory.calls[0][1].realtime_input_config.automatic_activity_detection.disabled
+        await session.begin_turn(request)
+        await session.send_turn_audio(
+            request.identity,
+            b"\0\0" * 5,
+            payload_sequence=1,
+            source_ranges=_span(0, 5),
+            context_only=False,
+        )
+        session._handle_message(_interim("unconfirmed"))
+        if delivery in ("prefix_only", "segmented"):
+            session._handle_message(_message(final="prefix", include_final=True))
+        if delivery == "failed_end":
+            with pytest.raises(ConnectionError):
+                await _seal(session, request)
+            event = await _next(session)
+            assert event.identity == request.identity and event.outcome == "failed"
+        else:
+            await _seal(session, request)
+            if delivery in ("reordered", "prefix_only"):
+                session._handle_message(
+                    types.LiveServerMessage(
+                        server_content=types.LiveServerContent(turn_complete=True)
+                    )
+                )
+            if delivery == "prefix_only":
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(anext(session.turn_events()), timeout=0.03)
+            else:
+                session._handle_message(_message(final="whole command", include_final=True))
+                event = await _next(session)
+                assert event.identity == request.identity
+                if delivery == "segmented":
+                    assert event.outcome == "failed"
+                else:
+                    assert isinstance(event, STTProviderTurnTerminal)
+                    assert (event.outcome, event.text_authority, event.text) == (
+                        "final",
+                        "authoritative",
+                        "whole command",
+                    )
+        assert [next(iter(item)) for item in live.sent] == [
+            "activity_start",
+            "audio",
+            "activity_end",
+        ]
     finally:
         await session.close()

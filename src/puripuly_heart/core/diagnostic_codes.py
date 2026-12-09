@@ -194,6 +194,7 @@ DOMAIN_CODES = (
             "overlay_osc_output_runtime_apply_exception",
             "ui_prompt_clipboard_state_runtime_apply_exception",
             "provider_runtime_apply_exception",
+            "preset_http_extension_changed",
             "settings_runtime_apply_exception",
             "self_stt_runtime_apply_not_converged",
             "stt_runtime_apply_not_converged",

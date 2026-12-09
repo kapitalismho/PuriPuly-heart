@@ -79,6 +79,7 @@ from puripuly_heart.config.alibaba_connection import AlibabaEndpointMode, Alibab
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import provider_llm_for_translation
 from puripuly_heart.core.diagnostics import emit_failure, safe_exception_fields
+from puripuly_heart.core.http_extensions import LoadedHttpExtension
 from puripuly_heart.core.lifecycle import (
     SHUTDOWN_PHASE_FREEZE_INGRESS,
     SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
@@ -940,6 +941,23 @@ class UiApplicationBoundary:
                 saved=True if raw is True or intent is None else None,
                 applied=raw is True,
             )
+        return SettingsApplyOutcome(
+            saved=result.status.startswith("settings_commit_success_"),
+            applied=result.status == "settings_commit_success_runtime_applied",
+            transaction=result,
+        )
+
+    def preset_runtime_converged(self, candidate: AppSettingsVNext) -> bool:
+        return self._settings.preset_runtime_converged(candidate)
+
+    async def apply_preset_candidate(
+        self, candidate: AppSettingsVNext, *, http_extension: LoadedHttpExtension | None = None
+    ) -> SettingsApplyOutcome:
+        result = await self._settings.apply_preset_candidate(
+            candidate,
+            http_extension=http_extension,
+            publish_runtime_state=self._publish_osc_state,
+        )
         return SettingsApplyOutcome(
             saved=result.status.startswith("settings_commit_success_"),
             applied=result.status == "settings_commit_success_runtime_applied",

@@ -34,4 +34,5 @@
 #endif
 #define MyCliExeName "puripuly.exe"
 #define MyOverlayExeName "PuriPulyHeartOverlay.exe"
+#define MyVoiceInputExeName "PuriPulyHeartVoiceInput.exe"
 #define MyASRWorkerExeName "PuriPulyHeartASRWorker.exe"

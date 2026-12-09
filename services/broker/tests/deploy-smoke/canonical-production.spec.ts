@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { brokerDeployment, isExactOrigin } from '../../../worker-deployment.mjs';
 import { BROKER_SERVICE_NAME } from '../../src/contract';
-import { MANAGED_TRIAL_ALLOWED_MODELS } from '../../src/trial-policy';
+import { MANAGED_TRANSLATION_START_MODELS, MANAGED_TRIAL_POLICY } from '../../src/trial-policy';
 import {
   TRIAL_STATUS_SIGNATURE_HEADER,
   TRIAL_STATUS_TIMESTAMP_HEADER,
@@ -16,9 +16,12 @@ import {
 
 const ISSUE_REASON = 'llm_start';
 const ISSUE_BUDGET_USD = 0.07;
-const MANAGED_ALLOWLIST_MODELS = [...MANAGED_TRIAL_ALLOWED_MODELS] as const;
-const ISSUE_MODEL = MANAGED_ALLOWLIST_MODELS[0];
-const POSITIVE_ROUTING_PROBE_MODELS = MANAGED_ALLOWLIST_MODELS.filter(
+const MANAGED_ALLOWLIST_MODELS = [
+  ...MANAGED_TRANSLATION_START_MODELS,
+  MANAGED_TRIAL_POLICY.postReleaseRoutes.voiceDecision.model,
+];
+const ISSUE_MODEL = MANAGED_TRANSLATION_START_MODELS[0];
+const POSITIVE_ROUTING_PROBE_MODELS = MANAGED_TRANSLATION_START_MODELS.filter(
   (model) => model !== ISSUE_MODEL,
 );
 const EMPTY_CONTENT_ALLOWED_POSITIVE_ROUTING_MODELS = new Set([
@@ -160,6 +163,9 @@ describe('broker deploy smoke helpers', () => {
         MANAGED_ALLOWLIST_MODELS,
         true,
       ),
+    ).toThrow(/must differ from the managed allowlisted models/i);
+    expect(() =>
+      normalizeDisallowedModel('perplexity/pplx-decider-v1.3:free', MANAGED_ALLOWLIST_MODELS, true),
     ).toThrow(/must differ from the managed allowlisted models/i);
   });
 
@@ -402,8 +408,9 @@ describeDeploySmoke('broker direct deploy smoke', () => {
     );
     expect(
       foundation.body.trialProviderPolicy?.managedFreeTrial?.models,
-      'Deployed broker allowlist must match the source policy before live issuance',
-    ).toEqual(MANAGED_ALLOWLIST_MODELS);
+      'Deployed translation startup policy must match before live issuance',
+    ).toEqual(MANAGED_TRANSLATION_START_MODELS);
+    expect(foundation.body.managedTrialPolicy?.postReleaseRoutes).toEqual(MANAGED_TRIAL_POLICY.postReleaseRoutes);
 
     const qqIdentity = `deploy-smoke-qq-${crypto.randomUUID()}`;
     const qqCredential = await computeHmacSha256Hex(

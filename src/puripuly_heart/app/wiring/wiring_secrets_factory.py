@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from puripuly_heart.config.paths import STABLE_APP_DIR_NAME
@@ -56,9 +57,7 @@ def create_secret_store(
     elif backend == SecretsBackend.ENCRYPTED_FILE.value:
         if not passphrase:
             raise SecretStoreCreationError("secret_store_passphrase_missing")
-        path = Path(settings.encrypted_file_path)
-        if not path.is_absolute():
-            path = config_path.parent / path
+        path = _encrypted_secrets_path(settings, config_path)
         try:
             store = EncryptedFileSecretStore(path=path, passphrase=passphrase)
         except Exception as exc:
@@ -71,6 +70,27 @@ def create_secret_store(
     except Exception as exc:
         raise SecretStoreCreationError("settings_secret_failed", exc) from None
     return store
+
+
+def _encrypted_secrets_path(settings: SecretsIntent, config_path: Path) -> Path:
+    path = Path(settings.encrypted_file_path)
+    return path if path.is_absolute() else config_path.parent / path
+
+
+def read_secret_snapshot(
+    settings: SecretsIntent, *, config_path: Path
+) -> Callable[[str], str | None]:
+    backend = _secrets_backend_value(settings.backend)
+    if backend == SecretsBackend.KEYRING.value:
+        return KeyringSecretStore(service_name=STABLE_KEYRING_SERVICE_NAME).get
+    if backend != SecretsBackend.ENCRYPTED_FILE.value:
+        raise SecretStoreCreationError("secret_store_backend_unsupported")
+    passphrase = os.getenv(SECRETS_PASSPHRASE_ENV)
+    if not passphrase:
+        raise SecretStoreCreationError("secret_store_passphrase_missing")
+    return EncryptedFileSecretStore.snapshot_reader(
+        _encrypted_secrets_path(settings, config_path), passphrase=passphrase
+    )
 
 
 def _secrets_backend_value(value: object) -> str:

@@ -365,6 +365,8 @@ class _LocalGpuSTTSession(STTBackendSession):
                     timeout=self.backend.active_decode_timeout_s,
                 )
                 if not done:
+                    if self.projection.command:
+                        await self.backend.runtime.withdraw_pending_turn(turn)
                     await self.backend._quarantine(self)
                     self._terminalize_scoped(
                         scoped_identity,
@@ -464,6 +466,12 @@ class _LocalGpuSTTSession(STTBackendSession):
     async def close(self) -> None:
         if self._closed:
             return
+        if self.projection.command:
+            self._stopping = True
+            for identity in tuple(self._pending_turns):
+                await self.abort_turn(identity, reason="command_retired")
+            if self._tasks:
+                await asyncio.wait(tuple(self._tasks))
         self._closed = True
         self._pcm_buffer.clear()
         self._buffer.clear()

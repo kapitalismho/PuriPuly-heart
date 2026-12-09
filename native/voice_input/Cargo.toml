@@ -1,0 +1,22 @@
+[package]
+name = "puripuly-heart-voice-input"
+version = "2.13.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "PuriPulyHeartVoiceInput"
+path = "src/main.rs"
+
+[dependencies]
+openvr_sys = "=2.1.4"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+serde_json = "1"

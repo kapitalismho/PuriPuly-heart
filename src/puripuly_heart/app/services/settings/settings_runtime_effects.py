@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from puripuly_heart.app.ports.desktop_overlay import DesktopOverlayRuntimeEffectsPort
 from puripuly_heart.app.ports.overlay_calibration import (
@@ -46,6 +46,7 @@ from puripuly_heart.app.wiring.wiring_stt_factory import (
     build_self_stt_runtime_signature_from_vnext,
 )
 from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
+    build_translation_runtime_config,
     replace_translation_runtime_settings,
 )
 from puripuly_heart.config.prompts import resolve_system_prompt
@@ -69,6 +70,7 @@ from .settings_projection import SettingsProjectionOwner
 @dataclass(slots=True)
 class SettingsRuntimeEffectsState:
     audio_test_signature: object | None = None
+    preset_language_cleanup: set[str] = field(default_factory=set)
 
 
 def managed_gemma_prefix_refresh_required(
@@ -405,6 +407,37 @@ class SettingsRuntimeEffectsAdapter:
 
     def sync_stt_signatures(self, settings: AppSettingsVNext) -> None:
         self._sync_stt_signatures(settings)
+
+    def preset_configuration_converged(self, settings: AppSettingsVNext) -> bool:
+        owner = self._pipeline.translation_runtime_configuration
+        if owner is None or self._state.preset_language_cleanup:
+            return False
+        current = owner.snapshot().value
+        return current == build_translation_runtime_config(
+            project_translation_runtime_settings_from_vnext(self._canonical_settings(settings)),
+            current=current,
+        )
+
+    async def apply_preset_configuration(self, settings: AppSettingsVNext) -> None:
+        owner = self._pipeline.translation_runtime_configuration
+        if owner is None:
+            return
+        current = owner.snapshot().value
+        next_config = build_translation_runtime_config(
+            project_translation_runtime_settings_from_vnext(self._canonical_settings(settings)),
+            current=current,
+        )
+        pending = self._state.preset_language_cleanup
+        if next_config != current:
+            change = owner.replace(next_config)
+            if change.self_language_changed:
+                pending.add("self")
+            if change.peer_language_changed:
+                pending.add("peer")
+        for channel in ("self", "peer"):
+            if channel in pending:
+                await self._clear_language_runtime_state(channel, strict_runtime_errors=True)
+                pending.remove(channel)
 
     def _self_runtime_converged(self, settings: AppSettingsVNext) -> bool | None:
         capture_provider = getattr(self, "_self_capture", None)

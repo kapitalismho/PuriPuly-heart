@@ -10,7 +10,7 @@ from puripuly_heart.core.managed_credential import (
     ManagedCredentialBinding,
     credential_binding_secret,
 )
-from puripuly_heart.core.storage.secrets import SecretStore
+from puripuly_heart.core.storage.secrets import SecretReader, SecretStore
 
 OPENROUTER_BYOK_API_KEY_SECRET = "openrouter_api_key"
 OPENROUTER_MANAGED_API_KEY_SECRET = "openrouter_managed_api_key"
@@ -39,6 +39,15 @@ class OpenRouterCredentialRuntimeConfig:
     pending_managed_operation_source: str | None = None
     pending_delivery_ack_source: str | None = None
 
+    def pending_for(self, source: str) -> bool:
+        return bool(
+            (
+                self.pending_managed_operation_id
+                and self.pending_managed_operation_source in {None, source}
+            )
+            or self.pending_delivery_ack_source == source
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class OpenRouterCredentialResolution:
@@ -63,7 +72,7 @@ class OpenRouterManagedRecoveryResult:
 def resolve_openrouter_credentials(
     config: OpenRouterCredentialRuntimeConfig,
     *,
-    secrets: SecretStore,
+    secrets: SecretReader,
     request_intent: str | None = None,
 ) -> OpenRouterCredentialResolution:
     selected_source = config.selected_source
@@ -89,11 +98,7 @@ def resolve_openrouter_credentials(
         if receipt is not None:
             binding = ManagedCredentialBinding.decode(receipt)
             if (
-                (
-                    config.pending_managed_operation_id
-                    and config.pending_managed_operation_source in {None, source}
-                )
-                or config.pending_delivery_ack_source == source
+                config.pending_for(source)
                 or not config.active_managed_credential_ref
                 or binding is None
                 or not binding.matches(
@@ -176,7 +181,7 @@ def normalize_managed_openrouter_user_identifier(value: object) -> str | None:
 def load_managed_openrouter_user_identifier(
     config: OpenRouterCredentialRuntimeConfig,
     *,
-    secrets: SecretStore,
+    secrets: SecretReader,
 ) -> str | None:
     current_installation_id = _normalize_secret(config.installation_id)
     if current_installation_id is None:
@@ -268,7 +273,7 @@ def handle_managed_release_error(
     )
 
 
-def _get_byok_api_key(secrets: SecretStore) -> str | None:
+def _get_byok_api_key(secrets: SecretReader) -> str | None:
     stored_key = _normalize_secret(secrets.get(OPENROUTER_BYOK_API_KEY_SECRET))
     if stored_key is not None:
         return stored_key

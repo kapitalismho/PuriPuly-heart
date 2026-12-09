@@ -156,12 +156,12 @@ class LocalCPUAutoSTTBackend(STTBackend):
                 raise RuntimeError("CPU Auto backend is closed")
             return session
 
-    async def open_probe_session(self, *, projection: STTSessionProjection) -> STTBackendSession:
+    async def open_isolated_session(self, *, projection: STTSessionProjection) -> STTBackendSession:
         async with self._load_lock:
             delegate = await self._ensure_delegate_locked()
             if not isinstance(delegate, LocalOfflineSTTBackend):
-                raise TypeError("CPU recognition probe requires the configured offline backend")
-            return await delegate.open_probe_session(projection=projection)
+                raise TypeError("isolated CPU recognition requires the configured offline backend")
+            return await delegate.open_isolated_session(projection=projection)
 
     async def reconfigure_session_options(self, options: LocalASRSessionOptions) -> None:
         async with self._load_lock:

@@ -997,6 +997,7 @@ class SelfCaptureSessionOwner:
                 result_status = SelfCaptureProviderMutationStatus.APPLIED
                 failure_reason = None
             else:
+                self._attached_scope = None
                 attachment_token = object()
                 try:
                     result = await self._provider.replace(
@@ -1016,7 +1017,7 @@ class SelfCaptureSessionOwner:
             if self._is_superseded(generation):
                 return self.snapshot
             if result_status is SelfCaptureProviderMutationStatus.APPLIED:
-                self._attached_scope = self._recognition_scope(config)
+                self._attached_scope = config.provider_configuration_scope
                 self._commit_provider_attachment(attachment_token)
                 self._provider_status = SelfCaptureProviderStatus.READY
                 self._state = SelfCaptureSessionState.STOPPED
@@ -1099,7 +1100,7 @@ class SelfCaptureSessionOwner:
 
         on_terminal_failure = self._provider_failure_handler(attachment_token)
         self._pending_provider_recoveries[on_terminal_failure] = (
-            self._recognition_scope(config),
+            config.provider_configuration_scope,
             attachment_token,
             None,
         )
@@ -1119,7 +1120,7 @@ class SelfCaptureSessionOwner:
     ) -> SelfCaptureSessionSnapshot:
         async with self._activation_lock:
             pending = self._pending_provider_recoveries.get(on_terminal_failure)
-            if pending is None or pending[0] != self._recognition_scope(config):
+            if pending is None or pending[0] != config.provider_configuration_scope:
                 if self._provider.is_ready(config):
                     await self._release_provider(mode="abort")
                 raise RuntimeError("recovered Self provider has no matching owner callback")
@@ -1134,7 +1135,7 @@ class SelfCaptureSessionOwner:
                 if self._source is not None or self._loop_task is not None:
                     raise RuntimeError("Self provider recovery requires suspended capture")
                 self._config = config
-                self._attached_scope = self._recognition_scope(config)
+                self._attached_scope = config.provider_configuration_scope
                 self._commit_provider_attachment(
                     attachment_token,
                     recovery_handler=on_terminal_failure,
@@ -1273,6 +1274,7 @@ class SelfCaptureSessionOwner:
         config: SelfCaptureSessionConfig,
     ) -> None:
         self._state = SelfCaptureSessionState.STARTING
+        self._provider_status = SelfCaptureProviderStatus.PENDING
         self._failure_reason = None
         self._admission_reason = None
         self._config = config
@@ -1310,9 +1312,8 @@ class SelfCaptureSessionOwner:
         attachment_token = self._provider_attachment_token
         provider_was_ready = self._attached_provider_matches(config)
         if not provider_was_ready:
+            self._attached_scope = None
             attachment_token = object()
-            self._provider_status = SelfCaptureProviderStatus.PENDING
-            self._notify_state_changed()
             try:
                 result = await self._provider.replace(
                     self._provider_build_request(
@@ -1354,7 +1355,7 @@ class SelfCaptureSessionOwner:
                     mutation=result,
                 )
                 return
-            self._attached_scope = self._recognition_scope(config)
+            self._attached_scope = config.provider_configuration_scope
             self._commit_provider_attachment(attachment_token)
         elif config.local_gpu:
             try:
@@ -1535,7 +1536,7 @@ class SelfCaptureSessionOwner:
                     settings=self._segment_settings(config),
                 )
             self._reconfigure_vad(config)
-            self._attached_scope = self._recognition_scope(config)
+            self._attached_scope = config.provider_configuration_scope
             self._provider_status = SelfCaptureProviderStatus.READY
             self._failure_reason = None
             self._emit(SelfCaptureDiagnosticEvent.PROVIDER_CHANGED, generation=generation)
@@ -2027,13 +2028,10 @@ class SelfCaptureSessionOwner:
         if not any(item is source for item in self._retired_sources):
             self._retired_sources.append(source)
 
-    @staticmethod
-    def _recognition_scope(config: SelfCaptureSessionConfig) -> tuple[object, ...]:
-        return (config.provider_id, config.provider_signature, config.runtime_signature)
-
     def _attached_provider_matches(self, config: SelfCaptureSessionConfig) -> bool:
-        return self._provider.is_ready(config) and self._attached_scope == self._recognition_scope(
-            config
+        return (
+            self._provider.is_ready(config)
+            and self._attached_scope == config.provider_configuration_scope
         )
 
     def _release_plan(

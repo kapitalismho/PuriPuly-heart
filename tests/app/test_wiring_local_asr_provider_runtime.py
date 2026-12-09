@@ -60,6 +60,7 @@ from puripuly_heart.core.self_capture import (
     SelfCaptureSessionConfig,
     SelfCaptureSessionState,
 )
+from puripuly_heart.core.storage.secrets import InMemorySecretStore
 from puripuly_heart.core.stt.backend import (
     PermanentSTTScopedSessionError,
     STTProviderTurnTerminal,
@@ -181,8 +182,10 @@ async def test_managed_provider_factory_uses_scoped_projection_for_both_channels
     )
     observer = object()
     runtime_logging = _RuntimeLogging()
+    secrets = InMemorySecretStore()
+    secrets.set("deepgram_api_key", "offline")
     factory = SharedSTTProviderFactory(
-        secrets=object(),
+        secrets=secrets,
         clock=FakeClock(),
         reset_deadline_s=300.0,
         gpu_model_path=Path("gpu.gguf"),
@@ -1374,8 +1377,6 @@ async def test_production_cancelled_same_channel_candidate_preserves_live_prepar
 async def test_cpu_backend_preparation_drains_without_constructing_cancelled_provider(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str, provider_id: str
 ) -> None:
-    from puripuly_heart.core.storage.secrets import InMemorySecretStore
-
     loop = asyncio.get_running_loop()
     loop_thread = threading.get_ident()
     entered = asyncio.Event()
@@ -1647,7 +1648,7 @@ async def test_rolling_startup_cleanup_debt_reaches_runtime_close_and_rebind_gat
         runtime_wiring, "create_stt_backend_from_resolved_config", lambda *args, **kwargs: rolling
     )
     factory = SharedSTTProviderFactory(
-        secrets=object(),
+        secrets=InMemorySecretStore(),
         clock=FakeClock(),
         reset_deadline_s=300,
         gpu_model_path=Path("synthetic-unused.gguf"),

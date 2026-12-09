@@ -396,6 +396,22 @@ class ManagedGemmaRuntimeOwner:
             return None
         return self._readiness
 
+    def serves(self, *, model_id: str, backend: GemmaBackend, vulkan_device: str) -> bool:
+        process = self._process
+        return (
+            process is not None
+            and process.returncode is None
+            and self._transport is not None
+            and not self._unsettled
+            and not self._transitioning
+            and not self._releasing
+            and not self._closed
+            and self._active_spec is not None
+            and self._active_spec.model_id == model_id
+            and self._requested_backend == backend
+            and self._requested_vulkan_device == (vulkan_device if backend == "gpu" else None)
+        )
+
     def lifecycle_owner_snapshot(self) -> dict[str, object]:
         return {
             "owner": type(self).__name__,

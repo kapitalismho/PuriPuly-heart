@@ -270,6 +270,19 @@ class _RollingFailedAudio:
 
 
 @dataclass(slots=True)
+class _SharedBackendClose:
+    physical_close: Callable[[], Awaitable[None] | None] | None
+    owners: int = 1
+
+    async def __call__(self) -> None:
+        if self.owners == 1 and self.physical_close is not None:
+            result = self.physical_close()
+            if inspect.isawaitable(result):
+                await result
+        self.owners -= 1
+
+
+@dataclass(slots=True)
 class ScopedRecognitionEngine:
     session_factory: STTScopedSessionFactory
     channel: Literal["self", "peer"] = "peer"
@@ -291,6 +304,7 @@ class ScopedRecognitionEngine:
     ) = None
     session_lifetime_enabled: bool = True
     probe_session_factory: STTProbeSessionFactory | None = None
+    command_session_factory: STTScopedSessionFactory | None = None
     probe_settings: AudioSegmentSettingsSnapshot | None = None
     provider_activation: object | None = field(init=False, default=None, repr=False)
     probe_sessions: list[STTScopedTurnSession] = field(init=False, default_factory=list, repr=False)
@@ -437,17 +451,39 @@ class ScopedRecognitionEngine:
     def is_at_turn_boundary(self) -> bool:
         return not self._turns
 
+    def fork_backend(
+        self,
+        terminal_failure_sink: (
+            Callable[[Exception | ErrorDiagnostics], Awaitable[None] | None] | None
+        ),
+    ) -> ScopedRecognitionEngine:
+        if (
+            self._backend_closed
+            or self._backend_close_task is not None
+            or self._retired_session_debt
+        ):
+            raise RuntimeError("provider_resource_quarantined")
+        lease = self.backend_close
+        if not isinstance(lease, _SharedBackendClose):
+            lease = self.backend_close = _SharedBackendClose(lease)
+        child = replace(self, event_sink=None, terminal_failure_sink=terminal_failure_sink)
+        lease.owners += 1
+        return child
+
     @property
-    def cleanup_debt(self) -> int:
-        session_debt = (
+    def _retired_session_debt(self) -> int:
+        return (
             sum(not task.done() for task in self._cleanup_tasks)
-            + sum(not task.done() for task in self._factory_tasks)
             + int(self._quarantined_session is not None)
             + len(self.probe_sessions)
         )
-        if session_debt:
-            return session_debt
-        return int(self._backend_close_task is not None)
+
+    @property
+    def cleanup_debt(self) -> int:
+        session_debt = self._retired_session_debt + sum(
+            not task.done() for task in self._factory_tasks
+        )
+        return session_debt or int(self._backend_close_task is not None)
 
     @property
     def is_at_utterance_boundary(self) -> bool:

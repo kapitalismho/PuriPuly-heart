@@ -276,38 +276,34 @@ jobs:
               foundation_status="$(curl --disable --silent --show-error --max-time 10 \
                 --output "$probe_dir/foundation.json" --write-out '%{http_code}' \
                 "$origin/v1/foundation")" || foundation_status=0
-              if [[ "$health_status" == '200' && "$foundation_status" == '200' ]] && python3 - "$probe_dir" <<'PY'
-          import ast
-          import json
-          import re
-          import sys
-          from pathlib import Path
+              if [[ "$health_status" == '200' && "$foundation_status" == '200' ]] && node --input-type=module - "$probe_dir" <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { MANAGED_TRIAL_POLICY, TRIAL_PROVIDER_POLICY } from './services/broker/src/trial-policy.ts';
 
-          try:
-              root = Path(sys.argv[1])
-              health = json.loads((root / 'health.json').read_text(encoding='utf-8'))
-              foundation = json.loads((root / 'foundation.json').read_text(encoding='utf-8'))
-              assert health['ok'] is True
-              assert health['service'] == foundation['service'] == 'puripuly-heart-broker'
-              assert foundation['runtime']['runtime'] == 'Cloudflare Workers'
-              assert foundation['runtime']['database'] == 'Cloudflare D1'
-              assert foundation['bindings']['d1'] == 'BROKER_DB'
-              assert foundation['serviceBoundary'] == {
-                  'role': 'trial-credential-broker',
-                  'proxiesTranslationText': False,
-                  'inferencePath': 'app-direct-to-openrouter',
-              }
-              trial = foundation['trialProviderPolicy']['managedFreeTrial']
-              assert trial['provider'] == 'OpenRouter'
-              expected_models = ast.literal_eval(re.search(
-                  r'export const MANAGED_TRIAL_ALLOWED_MODELS = (\[.*?\]) as const;',
-                  Path('services/broker/src/trial-policy.ts').read_text(encoding='utf-8'),
-                  re.S,
-              ).group(1))
-              assert isinstance(trial['models'], list) and set(trial['models']) == set(expected_models)
-          except (AssertionError, KeyError, TypeError, ValueError):
-              raise SystemExit('Deployed Broker public contract did not match.')
-          PY
+          try {
+            const read = (name) => JSON.parse(readFileSync(join(process.argv[2], name), 'utf8'));
+            const health = read('health.json');
+            const foundation = read('foundation.json');
+            assert.equal(health.ok, true);
+            assert.equal(health.service, 'puripuly-heart-broker');
+            assert.equal(foundation.service, health.service);
+            assert.equal(foundation.runtime.runtime, 'Cloudflare Workers');
+            assert.equal(foundation.runtime.database, 'Cloudflare D1');
+            assert.equal(foundation.bindings.d1, 'BROKER_DB');
+            assert.deepEqual(foundation.serviceBoundary, {
+              role: 'trial-credential-broker',
+              proxiesTranslationText: false,
+              inferencePath: 'app-direct-to-openrouter',
+            });
+            assert.deepEqual(foundation.trialProviderPolicy, TRIAL_PROVIDER_POLICY);
+            assert.deepEqual(foundation.managedTrialPolicy, MANAGED_TRIAL_POLICY);
+          } catch {
+            console.error('Deployed Broker public contract did not match.');
+            process.exitCode = 1;
+          }
+          JS
               then
                 echo "Deployed Broker health and public foundation verified. Origin: $origin"
                 return 0

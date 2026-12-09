@@ -40,6 +40,11 @@ describe('POST /v1/providers/openrouter/issue policy enforcement', () => {
       message: 'reason must be llm_start',
     },
     {
+      name: 'decision start',
+      overrides: { reason: 'decision_start' },
+      message: 'reason must be llm_start',
+    },
+    {
       name: 'lower budget_usd',
       overrides: {
         budget_usd: 0.06,
@@ -54,6 +59,7 @@ describe('POST /v1/providers/openrouter/issue policy enforcement', () => {
       message: 'budget_usd must equal 0.07',
     },
     ...[
+      'perplexity/pplx-decider-v1.3:free',
       'openai/gpt-4.1-mini',
       'deepseek/deepseek-v4-flash-0731',
       'deepseek/deepseek-v4-flash',

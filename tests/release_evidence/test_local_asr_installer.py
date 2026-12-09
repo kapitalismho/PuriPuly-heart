@@ -827,6 +827,7 @@ def test_full_setup_compiles_current_model_include_and_emits_canonical_product_m
         "PuriPulyHeart.exe",
         "puripuly.exe",
         "PuriPulyHeartOverlay.exe",
+        "PuriPulyHeartVoiceInput.exe",
         "PuriPulyHeartASRWorker.exe",
     ):
         payload = f"nonexecuted packaging fixture {name}".encode()

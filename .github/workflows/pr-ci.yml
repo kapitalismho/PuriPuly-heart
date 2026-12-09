@@ -198,6 +198,15 @@ jobs:
       - name: Cargo test deterministic
         run: cargo test --locked --manifest-path native/overlay/Cargo.toml -- --skip windows_graphics_
 
+      - name: Test voice input and its passive probe without SteamVR
+        shell: pwsh
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked --manifest-path native/voice_input/Cargo.toml
+          cargo test --locked --manifest-path native/overlay/probes/passive_input/Cargo.toml
+
       - name: Assemble graphics test font resources
         run: |
           $fontDir = Join-Path $env:CARGO_TARGET_DIR 'debug/deps/puripuly_heart/data/fonts'

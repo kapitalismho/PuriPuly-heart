@@ -25,6 +25,7 @@ from puripuly_heart.core.stt.backend import (
     STTProviderInputTerminal,
     STTProviderTurnIdentity,
     STTProviderTurnRequest,
+    STTProviderTurnTerminal,
     STTRecognitionUnit,
     STTSessionProjection,
 )
@@ -411,6 +412,9 @@ class _GeminiTranscribeLiveSession(STTBackendSession):
     _cleanup_retry: list[Callable[[], Any]] = field(init=False, default_factory=list, repr=False)
     _cleanup_errors: list[Exception] = field(init=False, default_factory=list, repr=False)
     _scoped_request: STTProviderTurnRequest | None = field(init=False, default=None, repr=False)
+    _command_text: str | None = field(init=False, default=None, repr=False)
+    _command_end_writing: bool = field(init=False, default=False)
+    _command_segmented: bool = field(init=False, default=False)
     _sealing: bool = field(init=False, default=False)
     allows_sealed_turn_overlap: ClassVar[bool] = True
     accepts_stream_input: ClassVar[bool] = True
@@ -462,6 +466,12 @@ class _GeminiTranscribeLiveSession(STTBackendSession):
         self._client_resources = resources
         executor.shutdown(wait=False)
         try:
+            if self.projection.command:
+                from google.genai import types
+
+                resources.config.realtime_input_config.automatic_activity_detection = (
+                    types.AutomaticActivityDetection(disabled=True)
+                )
             factory = self.live_connect_factory
             if factory is None:
                 factory = resources.client.aio.live.connect
@@ -649,7 +659,11 @@ class _GeminiTranscribeLiveSession(STTBackendSession):
                     request = item.request
                     written_at_s = None
                     if self._audio_since_fence:
-                        await self._send_realtime(audio_stream_end=True)
+                        if self.projection.command:
+                            self._command_end_writing = True
+                            await self._send_realtime(activity_end={})
+                        else:
+                            await self._send_realtime(audio_stream_end=True)
                         if request is not None and request.recognition_fence_clock is not None:
                             written_at_s = request.recognition_fence_clock()
                         self._audio_since_fence = False
@@ -786,6 +800,15 @@ class _GeminiTranscribeLiveSession(STTBackendSession):
                 raise error
             if self._event_projection.is_legacy:
                 self._put_event(STTBackendTranscriptEvent(text=text, is_final=True))
+            elif self.projection.command:
+                request = self._scoped_request
+                if request is not None and getattr(final, "finished", None) is not False:
+                    if not self._command_end_writing or self._command_text is not None:
+                        self._command_segmented = True
+                    else:
+                        self._command_text = text.strip()
+                    if self._event_projection.sealed:
+                        self._finish_command(request)
             elif self._stream is not None:
                 self._publish_transcription(
                     final,
@@ -999,6 +1022,8 @@ class _GeminiTranscribeLiveSession(STTBackendSession):
         await self.begin_stream(stream)
         self._event_projection.begin(request)
         self._scoped_request = request
+        if self.projection.command:
+            await self._send_realtime(activity_start={})
 
     async def _enqueue(self, item: _AudioWrite | _EndStream) -> None:
         if self._stopped or self._protocol_failed:
@@ -1090,6 +1115,9 @@ class _GeminiTranscribeLiveSession(STTBackendSession):
             raise RuntimeError("Gemini sealed input contains unsubmitted audio")
         identity = request.identity
         self._event_projection.seal(identity)
+        if self.projection.command:
+            self._finish_command(request)
+            return
         self._event_projection.terminal(
             STTProviderInputTerminal(
                 identity,
@@ -1107,6 +1135,22 @@ class _GeminiTranscribeLiveSession(STTBackendSession):
         )
         self._scoped_request = None
         self._sealing = False
+
+    def _finish_command(self, request: STTProviderTurnRequest) -> None:
+        text = self._command_text
+        if text is None:
+            return
+        if self._command_segmented:
+            self._scoped_transport_failure("gemini_ambiguous_command_transcription")
+            return
+        self._event_projection.terminal(
+            STTProviderTurnTerminal(
+                request.identity, "final" if text else "empty", text, text_authority="authoritative"
+            )
+        )
+        self._command_text = None
+        self._command_end_writing = self._sealing = False
+        self._scoped_request = None
 
     async def end_stream(self, *, reason: str) -> None:
         await self._enqueue(_EndStream(reason, asyncio.get_running_loop().create_future()))
