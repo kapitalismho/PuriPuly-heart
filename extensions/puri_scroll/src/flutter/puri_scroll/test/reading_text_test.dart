@@ -769,30 +769,34 @@ void main() {
           ),
         ),
       );
-      await mount(46, false);
-      final row = (await _scanSlot(tester, key)).single;
-      final rail = row.top + plain.up;
-      final just =
-          rail -
-          base.up +
-          base.rgba.length ~/ (4 * width) +
-          2 +
-          guide.rgba.length ~/ (4 * width) +
-          2;
-      await mount(just, true);
-      final fitted = await _observeSlot(tester, key, [1, 1]);
-      expect(fitted.first.top + base.up, rail);
-      expect(fitted.first.rgba, orderedEquals(base.rgba));
-      expect(fitted.last.rgba, orderedEquals(guide.rgba));
-      expect(fitted.last.top + guide.rgba.length ~/ (4 * width), just - 2);
-      await mount(just - 1, true);
-      for (var i = 0; i < 12; i++) {
-        await _scanSlot(tester, key);
-        await tester.pump();
+      final baseHeight = base.rgba.length ~/ (4 * width);
+      final guideHeight = guide.rgba.length ~/ (4 * width);
+      for (final (panel, expectedSpare) in [(66, 0), (65, -1)]) {
+        await mount(panel, false);
+        final first = (await _scanSlot(tester, key)).single;
+        expect(first.rgba, orderedEquals(plain.rgba));
+        final rail = first.top + plain.up;
+        final guideTop = rail - base.up + baseHeight + 2;
+        final spare = panel - 2 - guideTop - guideHeight;
+        expect(spare, expectedSpare);
+
+        await mount(panel, true);
+        if (spare == 0) {
+          final fitted = await _observeSlot(tester, key, [1, 1]);
+          expect(fitted.first.top + base.up, rail);
+          expect(fitted.first.rgba, orderedEquals(base.rgba));
+          expect(fitted.last.top, guideTop);
+          expect(fitted.last.rgba, orderedEquals(guide.rgba));
+        } else {
+          for (var i = 0; i < 12; i++) {
+            await _scanSlot(tester, key);
+            await tester.pump();
+          }
+          final kept = (await _scanSlot(tester, key)).single;
+          expect(kept.top + plain.up, rail);
+          expect(kept.rgba, orderedEquals(plain.rgba));
+        }
       }
-      final kept = (await _scanSlot(tester, key)).single;
-      expect(kept.top + plain.up, rail);
-      expect(kept.rgba, orderedEquals(plain.rgba));
     },
   );
   testWidgets(
