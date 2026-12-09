@@ -35,6 +35,8 @@ pub(super) struct Run<'a> {
     pub epoch: Instant,
     #[cfg(test)]
     pub semantic_delay: Option<u64>,
+    #[cfg(test)]
+    pub last_pose_submit_delay: Option<Duration>,
 }
 impl<'a> Run<'a> {
     pub fn new(
@@ -63,6 +65,8 @@ impl<'a> Run<'a> {
             epoch: Instant::now(),
             #[cfg(test)]
             semantic_delay,
+            #[cfg(test)]
+            last_pose_submit_delay: None,
         }
     }
     fn clock(&self, logical: Instant) -> Instant {
@@ -125,6 +129,16 @@ impl<'a> Run<'a> {
                 l.text.submit_frame(&f)?;
                 self.gpu.counts.openvr_submits += 1;
             } else {
+                #[cfg(test)]
+                if let Some(delay) = self.last_pose_submit_delay {
+                    if input.is_none()
+                        && f.sampled_shift() != 0.
+                        && deadline.is_some_and(|end| ready < end && ready + delay > end)
+                    {
+                        self.last_pose_submit_delay = None;
+                        tokio::time::advance(delay).await;
+                    }
+                }
                 self.gpu.counts.controlled_publications += 1;
             }
             let at = self.clock(logical);
@@ -398,6 +412,7 @@ impl<'a> Run<'a> {
             .checked_sub(anchor.nominal_ms)
             .ok_or("invalid schedule offset")?;
         let due = anchor.at + Duration::from_millis(offset);
+        let terminal_observation = step.input.is_none() && offset >= DURATION;
         let arrival = loop {
             if self.stop.is_cancelled() {
                 return Err("stop requested".into());
@@ -410,6 +425,10 @@ impl<'a> Run<'a> {
             self.tick(now).await?;
             let now = self.clock(now);
             if now >= due {
+                if terminal_observation && self.scene.deadline().is_some_and(|end| end <= now) {
+                    self.tick(now).await?;
+                    break self.clock(now);
+                }
                 break now;
             }
             let next = self.scene.next_due.map_or(due, |t| t.min(due));
@@ -435,7 +454,7 @@ impl<'a> Run<'a> {
             });
             pose
         } else {
-            if offset >= DURATION
+            if terminal_observation
                 && (self.scene.next_due.is_some()
                     || self.front.as_ref().unwrap().frame.sampled_shift() != 0.)
             {

@@ -5255,6 +5255,138 @@ async fn production_owner_surviving_peer_transition_never_hides_with_delayed_obs
     server.await.unwrap();
 }
 
+#[derive(Debug, PartialEq)]
+enum TrackingReceipt {
+    Reanchor(SpatialReanchorOutcome),
+    Submit(Vec<String>, f64, tokio::time::Instant),
+}
+
+struct TrackingProbe {
+    outcomes: VecDeque<SpatialReanchorOutcome>,
+    receipts: tokio::sync::mpsc::UnboundedSender<TrackingReceipt>,
+    clock_paused: bool,
+}
+
+impl OverlayFrameSubmitter for TrackingProbe {
+    fn reanchor_spatial_locked(&mut self) -> Result<SpatialReanchorOutcome, OpenVrError> {
+        let outcome = self.outcomes.pop_front().expect("unexpected reanchor");
+        self.receipts.send(TrackingReceipt::Reanchor(outcome)).unwrap();
+        Ok(outcome)
+    }
+
+    fn submit_frame(&mut self, frame: &RenderedFrame) -> Result<(), OpenVrError> {
+        let shift = frame.sampled_shift();
+        if shift != 0. && !self.clock_paused {
+            tokio::time::pause();
+            self.clock_paused = true;
+        }
+        let ids = frame.layout().visible_blocks.iter().map(|b| b.id.clone()).collect();
+        self.receipts.send(TrackingReceipt::Submit(ids, shift, tokio::time::Instant::now())).unwrap();
+        Ok(())
+    }
+
+    fn set_overlay_visible(&mut self, _: bool) -> Result<(), OpenVrError> {
+        Ok(())
+    }
+}
+
+async fn receive_tracking(receipts: &mut tokio::sync::mpsc::UnboundedReceiver<TrackingReceipt>) -> TrackingReceipt {
+    tokio::time::timeout(Duration::from_secs(2), receipts.recv()).await
+        .expect("current scene was not handed off without another snapshot").unwrap()
+}
+
+async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
+    use puripuly_heart_overlay::basic_scroll::{progress, Geometry};
+    use SpatialReanchorOutcome::{Applied, PoseUnavailable};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut manifest = test_manifest();
+    manifest.bridge_url = format!("ws://{}", listener.local_addr().unwrap());
+    let (tx, mut receipts) = tokio::sync::mpsc::unbounded_channel();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(stream).await.unwrap();
+        ws.next().await.unwrap().unwrap();
+        let a = slot_block("self:a", "a", 1, "self", "resident", "", true);
+        let b = slot_block("peer:b", "b", 2, "peer", "recovered", "", true);
+        let c = slot_block("self:c", "c", 3, "self", "fresh", "", true);
+        let snapshot = |revision, blocks| json!({"type":"snapshot", "payload": {
+            "revision":revision, "calibration":spatial_calibration(), "blocks":blocks
+        }});
+        ws.send(Message::Text(snapshot(1, vec![a.clone()]).to_string().into())).await.unwrap();
+        wait_for_owner_ready(&mut ws).await;
+        assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(Applied));
+        assert!(matches!(receive_tracking(&mut receipts).await, TrackingReceipt::Submit(ids, 0., _) if ids == ["self:a"]));
+        let mut update = snapshot(2, vec![a, b.clone()]);
+        if scheduled_loss {
+            update["payload"]["native_fresh_render_generations"] = json!({"peer":1});
+            update["payload"]["native_fresh_render_targets"] = json!({"peer":"peer:b"});
+        }
+        ws.send(Message::Text(update.to_string().into())).await.unwrap();
+        assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(PoseUnavailable));
+        if scheduled_loss {
+            assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(PoseUnavailable));
+        }
+        assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(Applied));
+        assert!(matches!(receive_tracking(&mut receipts).await, TrackingReceipt::Submit(ids, 0., _) if ids == ["self:a", "peer:b"]));
+        assert!(tokio::time::timeout(Duration::from_millis(240), receipts.recv()).await.is_err(),
+            "recovery replayed motion or renewed a retry episode");
+
+        ws.send(Message::Text(snapshot(3, vec![b, c]).to_string().into())).await.unwrap();
+        assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(Applied));
+        let TrackingReceipt::Submit(ids, shift, start) = receive_tracking(&mut receipts).await else { panic!("missing new arrangement") };
+        assert_eq!(ids, ["peer:b", "self:c"]);
+        assert_eq!(shift, f64::from(Geometry::new(1.).pitch));
+        let mut saw_intermediate = false;
+        loop {
+            let TrackingReceipt::Submit(current, sampled, at) = receive_tracking(&mut receipts).await else { panic!("motion unexpectedly reanchored") };
+            assert_eq!(current, ids);
+            let elapsed = (at - start).as_secs_f64() * 1000.;
+            assert!((sampled - shift * (1. - progress(elapsed))).abs() < 1e-6);
+            if sampled == 0. {
+                assert!((220.0..=221.001).contains(&elapsed), "terminal handoff at {elapsed} ms");
+                break;
+            }
+            saw_intermediate |= sampled > 0. && sampled < shift;
+        }
+        assert!(saw_intermediate);
+        tokio::time::resume();
+        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into())).await.unwrap();
+        ws
+    });
+    let (mut bridge, initial) = BridgeClient::connect(&manifest).await.unwrap();
+    let mut outcomes = VecDeque::from([Applied, PoseUnavailable]);
+    if scheduled_loss { outcomes.push_back(PoseUnavailable); }
+    outcomes.extend([Applied, Applied]);
+    let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
+        initial, CaptionRenderer::new_for_test().unwrap(),
+        TrackingProbe { outcomes, receipts: tx, clock_paused: false },
+        Duration::from_millis(80), Duration::from_millis(500), 1,
+    );
+    owner.set_basic_scroll_for_test(Duration::from_millis(11));
+    owner.set_readiness_no_progress_timeout_for_test(Duration::from_millis(50));
+    let logger = test_logger("tracking-recovery").await;
+    let result = tokio::time::timeout(Duration::from_secs(5), owner.run(&mut bridge, &logger)).await;
+    let _socket = server.await.unwrap();
+    result.expect("owner did not complete shutdown").unwrap();
+    assert!(owner.resources_released());
+    if scheduled_loss {
+        let audit = owner.fresh_retry_audit_for_test();
+        assert_eq!(audit.iter().filter(|(_, _, event, _, _)| *event == "due").count(), 2);
+        assert_eq!(audit.iter().filter(|(_, _, event, _, _)| *event == "completed").count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn production_owner_spatial_scroll_snapshot_loss_recovers_current_scene_without_replay() {
+    exercise_spatial_scroll_recovery(false).await;
+}
+
+#[tokio::test]
+async fn production_owner_spatial_scroll_scheduled_loss_recovers_current_scene_without_replay() {
+    exercise_spatial_scroll_recovery(true).await;
+}
+
 #[tokio::test]
 async fn production_owner_pose_wait_outlives_no_progress_budget_then_handoffs_same_occupant() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

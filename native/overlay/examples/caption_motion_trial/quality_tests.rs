@@ -253,7 +253,7 @@ async fn moving_active_self_secondary_is_bound_to_both_sources_stock_roles_and_f
             let mut checked = json!({});
             for (role, (top, bottom)) in [("primary", (ink.0, cut)), ("secondary", (cut, ink.1))] {
                 let src = registered(&o.column, (top, bottom));
-                let r = content::qualify(
+                let r = content::independent_stock_role(
                     &reference[top as usize * STRIDE..bottom as usize * STRIDE],
                     &src,
                 )?;

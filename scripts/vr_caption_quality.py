@@ -52,6 +52,13 @@ def structural(s, *, nonempty, exact=False):
     )
 
 
+def stock_role(measurement):
+    # Independent ActiveSelf reference (before/after, primary/secondary): a raster edge may
+    # gain coverage or lose opacity, but no observed stock ink may disappear altogether.
+    structural(measurement, nonempty=True)
+    require(measurement["lost_nonzero"] == 0, "missing independently observed stock ink")
+
+
 def frame(f, size):
     require(
         positive(f["frame_id"])
@@ -135,7 +142,7 @@ def measured(kind, m, raws):
         structural(m["source"], nonempty=True)
         for role in ("primary", "secondary"):
             for stock in ("stock_before", "stock"):
-                structural(m[stock][role], nonempty=True)
+                stock_role(m[stock][role])
                 require(
                     positive(m[stock]["moving_" + role + "_ink"]), f"missing {stock} moving {role}"
                 )
@@ -202,10 +209,43 @@ def measured(kind, m, raws):
             )
 
 
+def passed_tests(text):
+    """Read serial Rust libtest records; --nocapture may put an observation before its outcome."""
+    passed = set()
+    run = set()
+    pending = None
+    for line in text.splitlines():
+        if line.startswith("test result:"):
+            footer = re.fullmatch(
+                r"test result: ok\. ([1-9]\d*) passed; 0 failed; 0 ignored;.*", line
+            )
+            require(
+                footer and pending is None and len(run) == int(footer[1]),
+                "native run is incomplete, ignored a test or reported a failure",
+            )
+            passed.update(run)
+            run.clear()
+            continue
+        if line.startswith("running "):
+            require(pending is None and not run, "native run has no passing footer")
+            continue
+        if header := re.fullmatch(r"test ([a-zA-Z0-9_:]+) \.\.\.(?: (.*))?", line):
+            require(pending is None and header[1] not in run, "unresolved or duplicate native test")
+            pending, line = header[1], header[2] or ""
+        if line == "FAILED" or line == "ignored" or line.startswith("ignored,"):
+            raise ValueError("native witness failed or was ignored")
+        if line == "ok":
+            require(pending is not None, "unbound native test outcome")
+            run.add(pending)
+            pending = None
+    require(passed and not run and pending is None, "missing complete passing native test run")
+    return passed
+
+
 def verify(stage, trial_sha, source_sha, load, sha256):
     stage = stage.resolve()
     hashed = {}
-    log_text = {}
+    executed_by_log = {}
 
     def path(name):
         if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_./-]+", name):
@@ -268,15 +308,9 @@ def verify(stage, trial_sha, source_sha, load, sha256):
             executed = set()
             for log in oracle["raw_logs"]:
                 p = checked(log["path"], log["sha256"])
-                if p not in log_text:
-                    text = p.read_text(encoding="utf-8")
-                    require(
-                        re.search(r"test result: ok\. [1-9]\d* passed; 0 failed", text)
-                        and not re.search(r"test result: FAILED|^\s*failures:\s*$", text, re.M),
-                        "no successful native test execution in bound log",
-                    )
-                    log_text[p] = set(re.findall(r"\btest ([a-zA-Z0-9_:]+) \.\.\.", text))
-                executed.update(log_text[p])
+                if p not in executed_by_log:
+                    executed_by_log[p] = passed_tests(p.read_text(encoding="utf-8"))
+                executed.update(executed_by_log[p])
             require(set(cases) <= executed, f"{kind}: named native test was not executed")
             covered = set()
             for obs in oracle["observations"]:

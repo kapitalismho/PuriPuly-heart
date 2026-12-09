@@ -58,7 +58,25 @@ def bundle(root, fault):
         rawroot.mkdir(parents=True)
         log = rawroot / "result.log"
         executed = cases[0] if fault != "not-executed" else "unrelated::test"
-        log.write_text(f"test {executed} ... ok\ntest result: ok. 1 passed; 0 failed\n")
+        footer = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+        record = f'test {executed} ... {{"fixture":"captured"}}\n{{"pixels":8}}\nok\n'
+        unrelated = "test unrelated::fresh_run ... ok\n"
+        if fault in (
+            "ignored-witness",
+            "failed-witness",
+            "unresolved-witness",
+            "duplicate-witness",
+        ):
+            outcome = {
+                "ignored-witness": "ignored",
+                "failed-witness": "FAILED",
+                "unresolved-witness": '{"pending":true}',
+                "duplicate-witness": "ignored",
+            }[fault]
+            # Retain every original hash-bound image and measurement. A different test passed.
+            older = record + footer if fault == "duplicate-witness" else ""
+            record = older + f"test {executed} ... {outcome}\n" + unrelated
+        log.write_text(record + footer)
         oracle = dict(
             schema="basic-scroll-native-oracle-v1",
             id=kind,
@@ -173,6 +191,10 @@ def bundle(root, fault):
                 )
                 if fault == "secondary-empty":
                     m["stock"]["secondary"]["ink"] = 0
+                if fault == "stock-role-lost":
+                    m["stock_before"]["secondary"].update(
+                        changed_pixels=1, max_channel_delta=1, lost_nonzero=1
+                    )
                 if fault == "before-role-missing":
                     del m["stock_before"]["secondary"]
             else:
@@ -239,6 +261,11 @@ def bundle(root, fault):
         "missing-large",
         "missing-recovery",
         "unexercised-negative",
+        "ignored-witness",
+        "failed-witness",
+        "unresolved-witness",
+        "duplicate-witness",
+        "stock-role-lost",
         "secondary-empty",
         "direct-no-reference",
         "before-role-missing",
@@ -262,3 +289,72 @@ def test_admission_binds_actual_runner_raws_and_all_native_witnesses(tmp_path, f
         return
     with pytest.raises(ValueError):
         trial.quality.verify(tmp_path, trial.sha256(exe), src, trial.load, trial.sha256)
+
+
+def test_independent_stock_roles_reject_moved_connected_stroke_but_allow_antialiased_edges():
+    width, height = 12, 11
+
+    def glyph(bar):
+        return [
+            (
+                255
+                if (
+                    x == 2
+                    and 1 <= y <= 9
+                    or y in (1, 9)
+                    and 2 <= x <= 9
+                    or y == bar
+                    and 3 <= x <= 8
+                )
+                else 0
+            )
+            for y in range(height)
+            for x in range(width)
+        ]
+
+    reference = glyph(4)
+
+    def compare(candidate):
+        pairs = list(zip(reference, candidate, strict=True))
+        changed = [i for i, (r, c) in enumerate(pairs) if r != c]
+
+        def flat(alpha, i):
+            x, y = i % width, i // width
+            return all(
+                alpha[y1 * width + x1] == alpha[i]
+                for y1 in range(max(0, y - 1), min(height, y + 2))
+                for x1 in range(max(0, x - 1), min(width, x + 2))
+            )
+
+        return dict(
+            compared_bytes=len(pairs) * 4,
+            ink=sum(bool(r or c) for r, c in pairs),
+            changed_pixels=len(changed),
+            max_channel_delta=max(abs(r - c) for r, c in pairs),
+            lost_nonzero=sum(r != 0 and c == 0 for r, c in pairs),
+            gained_nonzero=sum(r == 0 and c != 0 for r, c in pairs),
+            lost_opaque=sum(r == 255 and c != 255 for r, c in pairs),
+            gained_opaque=sum(r != 255 and c == 255 for r, c in pairs),
+            flat_channel_changes=sum(flat(reference, i) or flat(candidate, i) for i in changed),
+            unmatched_components=0,
+            displaced_components=0,
+        )  # one connected E, same exact extent
+
+    moved = compare(glyph(5))
+    assert (
+        moved["lost_nonzero"],
+        moved["gained_nonzero"],
+        moved["changed_pixels"],
+        moved["flat_channel_changes"],
+    ) == (6, 6, 12, 0)
+    with pytest.raises(ValueError, match="missing independently observed stock ink"):
+        trial.quality.stock_role(moved)
+    aa = reference.copy()
+    aa[4 * width + 8] = 254
+    aa[4 * width + 9] = 1
+    diagnostic = compare(aa)
+    trial.quality.stock_role(diagnostic)
+    assert (
+        diagnostic["lost_nonzero"] == 0
+        and diagnostic["gained_nonzero"] == diagnostic["lost_opaque"] == 1
+    )

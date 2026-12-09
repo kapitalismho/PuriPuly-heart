@@ -381,29 +381,44 @@ def test_static_comparison_rejects_a_taller_submitted_texture_for_either_arm(var
         trial.check_landmarks(report)
 
 
-def test_build_source_hash_changes_block_preparation_with_unchanged_executable(tmp_path):
+@pytest.mark.parametrize(
+    "fault", ["shared-missing", "shared-changed", "sibling", "traversal", "duplicate", "new-module"]
+)
+def test_build_source_hash_changes_block_preparation_with_unchanged_executable(tmp_path, fault):
     names = [
         "native/overlay/" + p
         for p in ("Cargo.toml", "Cargo.lock", "build.rs", "examples/caption_motion_trial/main.rs")
     ]
+    shared = "native/windows_version.rs"
+    names.insert(0, shared)
     stage = tmp_path / "stage"
     (stage / "checks").mkdir(parents=True)
     for name in names:
         source = tmp_path / name
         source.parent.mkdir(parents=True, exist_ok=True)
         source.write_text("at-build")
-    (stage / "checks/source.sha256").write_text(
-        "".join(f"{trial.sha256(tmp_path / name)}  {name}\n" for name in names)
-    )
-    assert trial.producer_fingerprint(stage, tmp_path) == trial.sha256(
-        stage / "checks/source.sha256"
-    )
-    added = (tmp_path / names[-1]).with_name("new_renderer.rs")
-    added.write_text("new compiled module")
-    with pytest.raises(ValueError, match="omits .*new_renderer.rs"):
-        trial.producer_fingerprint(stage, tmp_path)
-    (tmp_path / names[-1]).write_text("modified after build")
-    with pytest.raises(ValueError, match="changed since the candidate build"):
+    manifest = stage / "checks/source.sha256"
+    lines = [f"{trial.sha256(tmp_path/name)}  {name}\n" for name in names]
+    manifest.write_text("".join(lines))
+    assert trial.producer_fingerprint(stage, tmp_path) == trial.sha256(manifest)
+    if fault == "shared-missing":
+        manifest.write_text("".join(lines[1:]))
+        reason = "omits native/windows_version.rs"
+    elif fault == "shared-changed":
+        (tmp_path / shared).write_text("version source changed")
+        reason = "changed since the candidate build"
+    elif fault in ("sibling", "traversal", "duplicate"):
+        alias = {
+            "sibling": "native/unrelated.rs",
+            "traversal": "native/overlay/../windows_version.rs",
+            "duplicate": shared,
+        }[fault]
+        manifest.write_text("".join(lines) + lines[0].replace(shared, alias))
+        reason = "invalid or duplicate"
+    else:
+        (tmp_path / names[-1]).with_name("new_renderer.rs").write_text("new compiled module")
+        reason = "omits .*new_renderer.rs"
+    with pytest.raises(ValueError, match=reason):
         trial.producer_fingerprint(stage, tmp_path)
 
 

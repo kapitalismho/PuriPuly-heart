@@ -115,15 +115,16 @@ def producer_fingerprint(stage, root):
     manifest = stage / "checks" / "source.sha256"
     data = manifest.read_bytes()
     native = (root / "native" / "overlay").resolve()
+    shared = native.parent / "windows_version.rs"  # imported by overlay/build.rs
     sources = set()
     for line in data.decode("ascii").splitlines():
-        match = re.fullmatch(r"([0-9a-f]{64})  (native/overlay/[a-zA-Z0-9_./-]+)", line)
+        match = re.fullmatch(r"([0-9a-f]{64})  (native/[a-zA-Z0-9_./-]+)", line)
         if not match:
             raise ValueError("invalid producer source manifest")
         digest, name = match.groups()
         path = (root / name).resolve()
         if (
-            not path.is_relative_to(native)
+            (path != shared and not path.is_relative_to(native))
             or name != path.relative_to(root).as_posix()
             or name in sources
         ):
@@ -140,6 +141,7 @@ def producer_fingerprint(stage, root):
             "examples/caption_motion_trial/main.rs",
         )
     }
+    required.add(shared)
     for subtree in ("src", "examples/caption_motion_trial"):
         required.update((native / subtree).rglob("*.rs"))
     missing = sorted({p.relative_to(root).as_posix() for p in required} - sources)

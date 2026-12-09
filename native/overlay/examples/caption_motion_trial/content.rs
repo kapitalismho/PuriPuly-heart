@@ -119,6 +119,16 @@ pub(super) fn qualify(a: &[u8], b: &[u8]) -> Result<Value> {
     Ok(r)
 }
 #[cfg(test)]
+pub(super) fn independent_stock_role(reference: &[u8], captured: &[u8]) -> Result<Value> {
+    let comparison = qualify(reference, captured)?;
+    if comparison["lost_nonzero"] != 0 {
+        return Err(
+            format!("independent stock ink missing from captured role: {comparison}").into(),
+        );
+    }
+    Ok(comparison)
+}
+#[cfg(test)]
 pub(super) fn receipt(
     kind: &str,
     fixture: &str,
@@ -193,4 +203,23 @@ fn content_gate_rejects_deleted_faint_mark_changed_fill_and_displaced_stroke() {
         b[y * w * 4..(y + 1) * w * 4].rotate_right(4);
     }
     assert!(qualify(&a, &b).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn independent_stock_role_rejects_displaced_middle_bar_of_connected_glyph() {
+    let w = WIDTH as usize;
+    let mut stock = vec![0; w * 9 * 4];
+    for y in 1..=7 {
+        let end = if [1, 4, 7].contains(&y) { 17 } else { 11 };
+        stock[(y * w + 10) * 4..(y * w + end) * 4].fill(255);
+    }
+    let mut displaced = stock.clone();
+    displaced[(4 * w + 11) * 4..(4 * w + 17) * 4].fill(0);
+    displaced[(5 * w + 11) * 4..(5 * w + 17) * 4].fill(255);
+    let structural = qualify(&stock, &displaced).unwrap();
+    assert_eq!(structural["changed_pixels"], 12);
+    assert_eq!(structural["lost_nonzero"], 6);
+    assert_eq!(structural["gained_nonzero"], 6);
+    assert!(independent_stock_role(&stock, &displaced).is_err());
 }

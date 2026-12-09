@@ -30,19 +30,24 @@ async fn live_clock_observes_successful_publications_and_terminal_pixels() -> Re
         || std::env::temp_dir().join(format!("caption-clock-{}", std::process::id())),
         PathBuf::from,
     );
-    for (id, delay, start, rest) in [
-        ("revision", 5, "half-up", "rest"),
-        ("revision", 17, "half-up", "rest"),
-        ("revision", 145, "half-up", "rest"),
-        ("divider", 17, "push", "rest"),
-        ("ink-exception", 17, "recover-start", "recover-rest"),
-        ("reuse", 17, "retarget", "second-rest"),
-        ("interrupt", 17, "empty-viewport", "re-entry"),
+    for (id, delay, start, rest, submit_delay) in [
+        ("revision", 5, "half-up", "rest", 0),
+        ("revision", 17, "half-up", "rest", 0),
+        ("revision", 17, "half-up", "rest", 6),
+        ("revision", 145, "half-up", "rest", 0),
+        ("divider", 17, "push", "rest", 0),
+        ("ink-exception", 17, "recover-start", "recover-rest", 0),
+        ("reuse", 17, "retarget", "second-rest", 0),
+        ("interrupt", 17, "empty-viewport", "re-entry", 0),
     ] {
         let opt = Options {
             id: id.into(),
             variant: "scroll".into(),
-            out: root.join(format!("{id}-{delay}")),
+            out: root.join(if submit_delay == 0 {
+                format!("{id}-{delay}")
+            } else {
+                format!("{id}-{delay}-submit-{submit_delay}")
+            }),
             live: true,
         };
         fs::create_dir_all(&opt.out)?;
@@ -59,6 +64,9 @@ async fn live_clock_observes_successful_publications_and_terminal_pixels() -> Re
         for step in &script {
             if step.input.is_some() {
                 run.semantic_delay = Some(delay);
+            }
+            if step.name == rest && submit_delay != 0 {
+                run.last_pose_submit_delay = Some(Duration::from_millis(submit_delay));
             }
             run.step(step, &mut logical).await?;
         }
@@ -120,6 +128,44 @@ async fn live_clock_observes_successful_publications_and_terminal_pixels() -> Re
                     near(num(update, "phase_origin_ms"), origin);
                     assert!(num(update, "published_shift_px") > 0.);
                     assert_eq!(terminal["event_kind"], "pose_publication");
+                    if submit_delay != 0 {
+                        let sequence = run
+                            .trace
+                            .windows(5)
+                            .find(|events| {
+                                events[4]["event_kind"] == "pose_publication"
+                                    && events[4]["frame_id"] == target["published_frame_id"]
+                            })
+                            .unwrap();
+                        let [ready, late, draw, final_ready, returned] = sequence else {
+                            unreachable!()
+                        };
+                        assert_eq!(ready["event_kind"], "ready");
+                        assert_eq!(late["event_kind"], "pose_publication");
+                        assert_eq!(draw["event_kind"], "composition");
+                        assert_eq!(final_ready["event_kind"], "ready");
+                        assert_eq!(ready["frame_id"], late["frame_id"]);
+                        assert_eq!(draw["frame_id"], returned["frame_id"]);
+                        assert_eq!(final_ready["frame_id"], returned["frame_id"]);
+                        assert_ne!(late["output_index"], returned["output_index"]);
+                        assert_ne!(late["frame_id"], returned["frame_id"]);
+                        assert_eq!(late["source_generation"], update["published_generation"]);
+                        assert_eq!(returned["source_generation"], late["source_generation"]);
+                        assert!(num(late, "sampled_shift_px") > 0.);
+                        near(num(late, "ms") - num(ready, "ms"), submit_delay as f64);
+                        assert!(
+                            num(ready, "ms") < num(target, "due_ms")
+                                && num(late, "ms") > num(target, "due_ms")
+                        );
+                        assert!(num(draw, "pose_sample_ms") >= num(late, "ms"));
+                        assert!(num(returned, "ms") >= num(final_ready, "ms"));
+                        assert_eq!(
+                            returned["source_oracle"],
+                            target["validation"]["source_oracle"]
+                        );
+                        assert_eq!(returned["source_oracle"]["expected_shift_px"], 0.);
+                        assert!(run.last_pose_submit_delay.is_none());
+                    }
                 }
             }
         }
@@ -146,7 +192,7 @@ async fn live_clock_observes_successful_publications_and_terminal_pixels() -> Re
             fs::write(
                 opt.out.join("clock.json"),
                 serde_json::to_vec_pretty(
-                    &json!({"boundary":"paused Tokio live scheduling; real D3D11 returned pixels, controlled submit, no OpenVR","presentation_contract":PRESENTATION,"pixel_proof_contract":PIXEL_PROOF,"case":id,"variant":"scroll","delay_ms":delay,"input_steps":script,"milestones":run.milestones,"publication_trace":run.trace,"counters":run.gpu.counts}),
+                    &json!({"boundary":"paused Tokio live scheduling; real D3D11 returned pixels, controlled submit, no OpenVR","presentation_contract":PRESENTATION,"pixel_proof_contract":PIXEL_PROOF,"case":id,"variant":"scroll","delay_ms":delay,"submit_delay_ms":submit_delay,"input_steps":script,"milestones":run.milestones,"publication_trace":run.trace,"counters":run.gpu.counts}),
                 )?,
             )?;
         }
@@ -199,4 +245,50 @@ async fn cancellation_keeps_successful_front_pixels_and_phase() -> Result<()> {
         true
     })?;
     Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn input_at_late_submit_return_replaces_nonterminal_front_without_observing_old_rest(
+) -> Result<()> {
+    let opt = Options {
+        id: "revision".into(),
+        variant: "scroll".into(),
+        out: PathBuf::new(),
+        live: true,
+    };
+    let mut sink = None;
+    let mut run = Run::new(
+        &opt,
+        Gpu::new(None, 1., true, false)?,
+        &mut sink,
+        Duration::from_secs_f64(1. / 90.),
+        ReadinessCancellation::default(),
+    );
+    let mut logical = run.epoch;
+    for mut step in steps("revision") {
+        if step.name == "rest" {
+            step.input = Some(vec![]);
+            run.last_pose_submit_delay = Some(Duration::from_millis(6));
+            run.step(&step, &mut logical).await?;
+            let clear = run.milestones.last().unwrap();
+            let mut submitted = run
+                .trace
+                .iter()
+                .rev()
+                .filter(|e| e["publication_succeeded"].is_number());
+            let replaced = submitted.next().unwrap();
+            let prior = submitted.next().unwrap();
+            assert_eq!(replaced["frame_id"], clear["published_frame_id"]);
+            assert_eq!(replaced["sampled_shift_px"], 0.);
+            assert_ne!(replaced["source_generation"], prior["source_generation"]);
+            assert!(num(prior, "sampled_shift_px") > 0. && num(prior, "ms") > num(clear, "due_ms"));
+            assert!(run.last_pose_submit_delay.is_none());
+            return Ok(());
+        }
+        if step.input.is_some() {
+            run.semantic_delay = Some(17);
+        }
+        run.step(&step, &mut logical).await?;
+    }
+    Err("missing revision deadline landmark".into())
 }

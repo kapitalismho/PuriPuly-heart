@@ -1109,6 +1109,9 @@ impl PresentationRuntime {
                     Ok(SpatialReanchorOutcome::PoseUnavailable) => {
                         self.spatial_pose_unavailable = true;
                         self.redraw_requested = true;
+                        if let Some(scroll) = &mut self.scroll {
+                            scroll.cancel_motion();
+                        }
                         self.retain_failed_presentation_causes(presentation_correlation);
                         self.pending_spatial_diagnostics.push(SpatialDiagnostic(format!(
                             "spatial_reanchor_pose_unavailable reason={} revision={scene_generation}",
@@ -1271,13 +1274,13 @@ impl PresentationRuntime {
                 }
             };
             if let Some(message) = message {
-                let (continue_running, preempted_message) = self
-                    .handle_bridge_message(message, renderer, openvr, bridge, logger)
-                    .await?;
-                if !continue_running {
+                if self.admit_bridge_message(message, bridge, logger).await? {
+                    pending_message = self.submit_frame_if_needed_with_timing(
+                        renderer, openvr, bridge, logger, true,
+                    ).await?.pending_message();
+                } else if self.stopped {
                     return Ok(());
                 }
-                pending_message = preempted_message;
             }
         }
     }
@@ -1289,49 +1292,37 @@ impl PresentationRuntime {
         bridge: &mut BridgeClient,
         logger: &OverlayLogger,
     ) -> Result<(), RuntimeFailure> {
-        let mut pending_message = match self
-            .submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true)
-            .await?
-        {
-            FrameCycleOutcome::Preempted(message) => Some(message),
-            FrameCycleOutcome::Submitted
-            | FrameCycleOutcome::CachedFrameRehandoff
-            | FrameCycleOutcome::NoWork => None,
-        };
-        while let Some(message) = pending_message.take() {
-            let (continue_running, next_message) = self
-                .handle_bridge_message(message, renderer, openvr, bridge, logger)
-                .await?;
-            if !continue_running {
-                return Ok(());
-            }
-            pending_message = if next_message.is_some() || !self.redraw_requested {
-                next_message
-            } else {
-                match self
-                    .submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true)
-                    .await?
-                {
-                    FrameCycleOutcome::Preempted(message) => Some(message),
-                    FrameCycleOutcome::Submitted
-                    | FrameCycleOutcome::CachedFrameRehandoff
-                    | FrameCycleOutcome::NoWork => None,
-                }
-            };
-        }
-        Ok(())
+        self.submit_initial_frame_cycle(renderer, openvr, bridge, logger).await.map(drop)
     }
 
-    async fn handle_bridge_message<S: OverlayFrameSubmitter>(
+    async fn submit_initial_frame_cycle<S: OverlayFrameSubmitter>(
         &mut self,
-        message: Result<BridgeIncoming, BridgeError>,
         renderer: &CaptionRenderer,
         openvr: &mut S,
         bridge: &mut BridgeClient,
         logger: &OverlayLogger,
-    ) -> Result<(bool, Option<Result<BridgeIncoming, BridgeError>>), RuntimeFailure> {
+    ) -> Result<FrameCycleOutcome, RuntimeFailure> {
+        loop {
+            match self.submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true).await? {
+                FrameCycleOutcome::Preempted(message) => {
+                    self.admit_bridge_message(message, bridge, logger).await?;
+                    if self.stopped {
+                        return Ok(FrameCycleOutcome::NoWork);
+                    }
+                }
+                outcome => return Ok(outcome),
+            }
+        }
+    }
+
+    async fn admit_bridge_message(
+        &mut self,
+        message: Result<BridgeIncoming, BridgeError>,
+        bridge: &mut BridgeClient,
+        logger: &OverlayLogger,
+    ) -> Result<bool, RuntimeFailure> {
         match message {
-            Ok(BridgeIncoming::Heartbeat) => Ok((true, None)),
+            Ok(BridgeIncoming::Heartbeat) => Ok(false),
             Ok(BridgeIncoming::HealthChallenge(challenge)) => {
                 self.emit_owner_status(
                     bridge,
@@ -1344,24 +1335,15 @@ impl PresentationRuntime {
                     None,
                 )
                 .await?;
-                Ok((true, None))
+                Ok(false)
             }
             Ok(BridgeIncoming::Snapshot(snapshot)) => {
                 self.apply_snapshot(snapshot);
-                let pending = self
-                    .submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true)
-                    .await?;
-                Ok((true, pending.pending_message()))
+                Ok(true)
             }
             Ok(BridgeIncoming::Event(event)) => {
                 self.handle_event(event).await?;
-                if self.stopped {
-                    return Ok((false, None));
-                }
-                let pending = self
-                    .submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true)
-                    .await?;
-                Ok((true, pending.pending_message()))
+                Ok(!self.stopped)
             }
             Err(BridgeError::Disconnected) => {
                 logger
@@ -1543,7 +1525,6 @@ pub struct NativePresentationOwner<S: OverlayFrameSubmitter> {
     readiness_no_progress_timeout: Duration,
     readiness_no_progress_deadline: Option<Instant>,
     readiness_retry_due: Option<Instant>,
-    pose_wait_suspended: bool,
     next_status_due: Instant,
     last_retry_diagnostic_sequence: u64,
     runtime_stop_reason: Option<RuntimeStopReason>,
@@ -1585,7 +1566,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             readiness_no_progress_timeout: NATIVE_READINESS_NO_PROGRESS_TIMEOUT,
             readiness_no_progress_deadline: None,
             readiness_retry_due: None,
-            pose_wait_suspended: false,
             next_status_due: Instant::now(),
             last_retry_diagnostic_sequence: 0,
             runtime_stop_reason: None,
@@ -1617,6 +1597,11 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
     #[doc(hidden)]
     pub fn set_handoff_experiment_for_test(&mut self, experiment: HandoffExperiment) {
         self.runtime.configure_handoff_experiment(experiment);
+    }
+
+    #[doc(hidden)]
+    pub fn set_basic_scroll_for_test(&mut self, cadence: Duration) {
+        self.runtime.use_basic_scroll(cadence);
     }
 
     #[doc(hidden)]
@@ -2172,20 +2157,25 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         Ok(())
     }
 
-    async fn complete_frame_cycle(
+    async fn present_due_frame(
+        &mut self,
+        bridge: &mut BridgeClient,
+        logger: &OverlayLogger,
+    ) -> Result<Option<FrameCycleOutcome>, RuntimeFailure> {
+        let renderer = self.renderer.as_ref().expect("active renderer");
+        let openvr = self.openvr.as_mut().expect("active OpenVR session");
+        let result = self.runtime.submit_frame_if_needed_with_timing(
+            renderer, openvr, bridge, logger, true,
+        ).await;
+        self.complete_frame_cycle(result)
+    }
+
+    fn complete_frame_cycle(
         &mut self,
         result: Result<FrameCycleOutcome, RuntimeFailure>,
-        _logger: &OverlayLogger,
     ) -> Result<Option<FrameCycleOutcome>, RuntimeFailure> {
-        if self.pose_wait_suspended && !self.runtime.spatial_pose_retry_pending() {
-            self.pose_wait_suspended = false;
-        }
         match result {
             Ok(FrameCycleOutcome::NoWork) if self.runtime.spatial_pose_retry_pending() => {
-                if let Some(scroll) = &mut self.runtime.scroll {
-                    scroll.cancel_motion();
-                }
-                self.pose_wait_suspended = true;
                 self.complete_due_progress();
                 self.readiness_retry_due = Some(Instant::now() + self.retry_policy.cadence);
                 Ok(Some(FrameCycleOutcome::NoWork))
@@ -2312,19 +2302,10 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             self.runtime
                 .request_fresh_presentation_retry(schedule.channel, schedule.trigger_generation);
         }
-        let attempt = {
-            let renderer = self.renderer.as_ref().expect("active renderer");
-            let openvr = self.openvr.as_mut().expect("active OpenVR session");
-            self.runtime
-                .submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true)
-                .await
-        };
-        let outcome = match attempt {
-            Ok(outcome) => outcome,
-            Err(RuntimeFailure::ReadinessTimedOut) => {
-                self.note_readiness_timeout()?;
-                return Ok(FrameCycleOutcome::NoWork);
-            }
+        let outcome = match self.present_due_frame(bridge, logger).await {
+            Ok(Some(outcome)) => outcome,
+            Ok(None) => return Ok(FrameCycleOutcome::NoWork),
+            Err(RuntimeFailure::ReadinessStalled) => return Err(RuntimeFailure::ReadinessStalled),
             Err(primary_failure) => {
                 for schedule in due {
                     if let Some(active) = self.retry_episodes.fail_matching(&schedule) {
@@ -2483,28 +2464,18 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             let renderer = self.renderer.as_ref().expect("active renderer");
             let openvr = self.openvr.as_mut().expect("active OpenVR session");
             self.runtime
-                .submit_initial_frame_message_aware(renderer, openvr, bridge, logger)
+                .submit_initial_frame_cycle(renderer, openvr, bridge, logger)
                 .await
         };
-        let initial_timed_out = matches!(&initial_result, Err(RuntimeFailure::ReadinessTimedOut));
-        if let Err(error) = initial_result {
-            if !initial_timed_out {
-                return self.finish_run(bridge, logger, Err(error)).await;
+        match self.complete_frame_cycle(initial_result) {
+            Ok(Some(FrameCycleOutcome::Submitted | FrameCycleOutcome::CachedFrameRehandoff)) => {
+                self.capture_successful_attempt();
             }
-            if let Err(error) = self.note_readiness_timeout() {
-                return self.finish_run(bridge, logger, Err(error)).await;
-            }
-        }
-        if self.runtime.spatial_pose_retry_pending() {
-            self.pose_wait_suspended = true;
-            self.complete_due_progress();
-            self.readiness_retry_due = Some(Instant::now() + self.retry_policy.cadence);
+            Ok(_) => {}
+            Err(error) => return self.finish_run(bridge, logger, Err(error)).await,
         }
         if self.runtime.is_stopped() {
             return self.finish_run(bridge, logger, Ok(())).await;
-        }
-        if !initial_timed_out && self.runtime.frame_progress().correlation.is_some() {
-            self.capture_successful_attempt();
         }
         if let Err(error) = self.reconcile_fresh_schedules(logger).await {
             return self.finish_run(bridge, logger, Err(error)).await;
@@ -2682,16 +2653,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                                 self.arm_due_deadline();
                             }
                             self.sync_runtime_readiness_status_context();
-                            let result = {
-                                let renderer = self.renderer.as_ref().expect("active renderer");
-                                let openvr = self.openvr.as_mut().expect("active OpenVR session");
-                                self.runtime
-                                    .submit_frame_if_needed_with_timing(
-                                        renderer, openvr, bridge, logger, true,
-                                    )
-                                    .await
-                            };
-                            if let Some(outcome) = self.complete_frame_cycle(result, logger).await? {
+                            if let Some(outcome) = self.present_due_frame(bridge, logger).await? {
                                 if matches!(&outcome, FrameCycleOutcome::Submitted) {
                                     self.capture_successful_attempt();
                                 }
@@ -2716,15 +2678,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                         }
                         self.sync_runtime_readiness_status_context();
                         self.runtime.request_native_presentation_retry();
-                        let renderer = self.renderer.as_ref().expect("active renderer");
-                        let openvr = self.openvr.as_mut().expect("active OpenVR session");
-                        let result = self
-                            .runtime
-                            .submit_frame_if_needed_with_timing(
-                                renderer, openvr, bridge, logger, true,
-                            )
-                            .await;
-                        match self.complete_frame_cycle(result, logger).await? {
+                        match self.present_due_frame(bridge, logger).await? {
                             Some(outcome) => {
                                 if matches!(&outcome, FrameCycleOutcome::Submitted) {
                                     self.capture_successful_attempt();
@@ -2770,19 +2724,17 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                     Ok(BridgeIncoming::Snapshot(snapshot))
                         if snapshot.revision > self.runtime.state().snapshot().revision
                 );
-                let message = match message {
-                    Ok(BridgeIncoming::Snapshot(snapshot)) => {
-                        self.runtime.apply_snapshot(snapshot);
-                        if current_handoff_due && self.runtime.has_accepted_due_work() {
-                            self.arm_due_deadline();
-                        }
-                        self.reconcile_fresh_schedules(logger).await?;
-                        None
+                if !self.runtime.admit_bridge_message(message, bridge, logger).await? {
+                    if self.runtime.is_stopped() {
+                        return Ok(());
                     }
-                    other => Some(other),
-                };
+                    continue;
+                }
+                if current_handoff_due && self.runtime.has_accepted_due_work() {
+                    self.arm_due_deadline();
+                }
+                self.reconcile_fresh_schedules(logger).await?;
                 self.sync_runtime_readiness_status_context();
-                let previous_submission = self.runtime.frame_progress().correlation;
                 let captured_schedules =
                     self.submission_eligible_fresh_schedules(Instant::now(), current_handoff_due);
                 for schedule in &captured_schedules {
@@ -2793,22 +2745,9 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                             PresentationCauseKind::ActiveRetryIntent,
                         ));
                 }
-                let renderer = self.renderer.as_ref().expect("active renderer");
-                let openvr = self.openvr.as_mut().expect("active OpenVR session");
-                let handled = if let Some(message) = message {
-                    self.runtime
-                        .handle_bridge_message(message, renderer, openvr, bridge, logger)
-                        .await
-                } else {
-                    self.runtime
-                        .submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true)
-                        .await
-                        .map(|outcome| (true, outcome.pending_message()))
-                };
-                let (continue_running, preempted_message) = match handled {
-                    Ok(handled) => handled,
-                    Err(RuntimeFailure::ReadinessTimedOut) => {
-                        self.note_readiness_timeout()?;
+                let outcome = match self.present_due_frame(bridge, logger).await {
+                    Ok(Some(outcome)) => outcome,
+                    Ok(None) => {
                         self.remove_temporary_intent_causes(&captured_schedules);
                         continue;
                     }
@@ -2817,17 +2756,11 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                         return Err(error);
                     }
                 };
-                if !continue_running {
-                    self.remove_temporary_intent_causes(&captured_schedules);
-                    return Ok(());
-                }
-                pending_message = preempted_message;
                 if self.runtime.has_accepted_due_work() {
                     self.arm_due_deadline();
                 }
                 self.reconcile_fresh_schedules(logger).await?;
-                let current_submission = self.runtime.frame_progress().correlation;
-                if current_submission != previous_submission && current_submission.is_some() {
+                if matches!(outcome, FrameCycleOutcome::Submitted | FrameCycleOutcome::CachedFrameRehandoff) {
                     self.capture_successful_attempt();
                     self.satisfy_schedules_from_last_submission(
                         logger,
@@ -2838,6 +2771,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                 } else {
                     self.remove_temporary_intent_causes(&captured_schedules);
                 }
+                pending_message = outcome.pending_message();
             }
         }
     }
