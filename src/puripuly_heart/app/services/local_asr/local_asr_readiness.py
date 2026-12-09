@@ -69,10 +69,8 @@ LocalASRReadinessChannelProvider = Callable[
     [],
     ProviderRuntimeChannelSnapshot | None,
 ]
-LocalASRReadinessGpuValidator = Callable[[], Awaitable[bool]]
-LocalASRReadinessGpuStateProvider = Callable[[], str | None]
+LocalASRReadinessGpuValidator = Callable[[], Awaitable[str]]
 LocalASRReadinessChannel = Literal["self", "peer"]
-LocalASRReadinessGpuPendingSink = Callable[[LocalASRReadinessChannel], None]
 LocalASRReadinessLoadLogSink = Callable[..., None]
 LocalASRReadinessProvisioningProvider = Callable[[], LocalASRProvisioningPort]
 
@@ -88,8 +86,6 @@ class LocalASRReadinessOwner:
     rebuild_self_provider: LocalASRReadinessAsyncEffect = field(repr=False)
     probe_self_provider: LocalASRReadinessAsyncEffect = field(repr=False)
     validate_gpu_activation: LocalASRReadinessGpuValidator = field(repr=False)
-    gpu_state_provider: LocalASRReadinessGpuStateProvider = field(repr=False)
-    retain_gpu_pending: LocalASRReadinessGpuPendingSink = field(repr=False)
     load_log_sink: LocalASRReadinessLoadLogSink = field(repr=False)
 
     @property
@@ -249,15 +245,7 @@ class LocalASRReadinessOwner:
             ).supported:
                 self._emit(LocalASRReadinessEffectType.DISABLE_PEER_UNSUPPORTED)
                 return False
-            ready = await self.validate_gpu_activation()
-            if not ready and self.gpu_state_provider() in {
-                "not_installed",
-                "invalid",
-                "install_failed",
-                "installing",
-            }:
-                self.retain_gpu_pending("peer")
-            return ready
+            return await self.validate_gpu_activation() == "ready"
         if not state.settings_available or not state.peer_requested:
             return True
         if state.peer_provider is None:
@@ -362,8 +350,6 @@ __all__ = [
     "LocalASRReadinessEffect",
     "LocalASRReadinessEffectSink",
     "LocalASRReadinessEffectType",
-    "LocalASRReadinessGpuPendingSink",
-    "LocalASRReadinessGpuStateProvider",
     "LocalASRReadinessGpuValidator",
     "LocalASRReadinessLoadLogSink",
     "LocalASRReadinessOwner",

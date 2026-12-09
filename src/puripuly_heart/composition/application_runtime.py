@@ -9,7 +9,7 @@ import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 from puripuly_heart.app.adapters.application_runtime_shutdown import (
     ApplicationRuntimeShutdownAdapter,
@@ -973,17 +973,33 @@ def compose_application_runtime(
         if provisioning is None:
             provisioning = create_local_asr_provisioning_owner(
                 state_changed=on_provisioning_state,
+                gpu_install_result=lambda result: require_gpu().resume_installed(
+                    result, resume_gpu_channel
+                ),
                 diagnostic_sink=on_provisioning_diagnostic,
             )
         return provisioning
 
-    async def validate_gpu_activation(channel: str) -> bool:
+    async def resume_gpu_channel(channel: GpuASRChannel, model_id: str) -> None:
+        value = current_settings()
+        if value is None:
+            return
+        provider = (value.intent.stt if channel == "self" else value.intent.peer_stt).provider
+        if LOCAL_GPU_MODEL_BY_PROVIDER.get(provider) != model_id:
+            return
+        if channel == "self":
+            if pipeline.self_capture is not None and pipeline.self_capture.snapshot.desired_active:
+                await require_self_application().run_switch(desired=True)
+        elif peer_activation_requested():
+            await refresh_overlay_runtime_dependencies()
+
+    async def validate_gpu_activation(channel: GpuASRChannel) -> str:
         settings = current_settings()
         if settings is None:
-            return False
+            return "gpu_unavailable"
         provider = (settings.intent.stt if channel == "self" else settings.intent.peer_stt).provider
         return await require_gpu().validate_activation(
-            model_id=LOCAL_GPU_MODEL_BY_PROVIDER[provider]
+            channel, model_id=LOCAL_GPU_MODEL_BY_PROVIDER[provider]
         )
 
     async def resume_self_after_cpu_repair() -> bool:
@@ -1041,10 +1057,6 @@ def compose_application_runtime(
                 self_capture_provider=lambda: pipeline.self_capture,
                 peer_provider=lambda: require_peer().owner,
                 provisioning_provider=require_provisioning,
-                gpu_state_provider=lambda: require_gpu().snapshot.ui_state,
-                retain_gpu_pending=lambda channel: require_gpu().retain_pending(
-                    cast(GpuASRChannel, channel)
-                ),
                 validate_gpu_activation=lambda: validate_gpu_activation("peer"),
                 dashboard_enabled_sink=presentation.set_dashboard_stt_enabled,
                 dashboard_needs_key_sink=presentation.set_dashboard_stt_needs_key,

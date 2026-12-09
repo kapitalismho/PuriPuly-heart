@@ -11,16 +11,24 @@ import numpy as np
 import pytest
 
 import puripuly_heart.app.wiring.wiring_local_asr_provider_runtime as runtime_wiring
+from puripuly_heart.app.adapters.self_capture.self_capture_admission import (
+    SelfCaptureAdmissionAdapter,
+)
 from puripuly_heart.app.adapters.self_capture.self_capture_provider import (
     SelfCaptureProviderAdapter,
 )
 from puripuly_heart.app.ports.asr_worker import ASRWorkerActivation, ASRWorkerRequestError
+from puripuly_heart.app.ports.self_capture_admission import SelfCaptureAdmissionState
 from puripuly_heart.app.wiring.wiring_local_asr_provider_runtime import (
     LocalASRProviderRuntimeFactory,
     SharedSTTProviderFactory,
     _recognition_retention_profile,
 )
-from puripuly_heart.app.wiring.wiring_stt_factory import build_peer_stt_provider_request
+from puripuly_heart.app.wiring.wiring_stt_factory import (
+    build_peer_stt_provider_request,
+    build_self_capture_session_config_from_vnext,
+    build_self_stt_provider_request_from_config,
+)
 from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.resolved import (
     ResolvedCredentialRequirement,
@@ -31,8 +39,10 @@ from puripuly_heart.core.audio.ownership import AudioSegmentSettingsSnapshot, Pe
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.diagnostics import DIAGNOSTIC_RECORD_ATTRIBUTE
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
+from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRInstallRequest
 from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_GPU_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     LOCAL_QWEN_GPU_MODEL_ID,
 )
 from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
@@ -44,7 +54,12 @@ from puripuly_heart.core.peer_capture import (
 from puripuly_heart.core.runtime.gpu_asr import SharedGpuASRRuntime
 from puripuly_heart.core.runtime.local_asr_provider_runtime import LocalASRProviderRuntimeOwner
 from puripuly_heart.core.runtime.local_asr_transition import LocalASRSessionOptions
-from puripuly_heart.core.self_capture import SelfCaptureSessionConfig
+from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
+from puripuly_heart.core.self_capture import (
+    SelfCaptureFailureReason,
+    SelfCaptureSessionConfig,
+    SelfCaptureSessionState,
+)
 from puripuly_heart.core.stt.backend import (
     PermanentSTTScopedSessionError,
     STTProviderTurnTerminal,
@@ -61,6 +76,9 @@ from puripuly_heart.core.stt.scoped_engine import (
 from puripuly_heart.core.stt.scoped_event_buffer import STTProviderEventBuffer
 from puripuly_heart.core.vad.gating import SpeechEnd, SpeechStart
 from puripuly_heart.providers.stt.custom import _OfflineOpenAITranscriptionSession
+from puripuly_heart.providers.stt.local_cpp import LocalCppSTTBackend
+from tests.app.test_gpu_runtime_interaction import _owner as gpu_interaction
+from tests.app.test_stt_provider_apply_vertical import _ChannelReset, _settings
 from tests.core.runtime.test_gpu_asr import (
     DEVICE,
     FakeASRWorkerClient,
@@ -70,6 +88,15 @@ from tests.core.runtime.test_local_asr_provider_runtime import (
     FakeProvisioningPort,
     _resolved_config,
 )
+from tests.core.runtime.test_local_asr_provisioning import MutableProvisioningBackend, _all_states
+from tests.core.runtime.test_local_asr_provisioning import _owner as provisioning_owner
+from tests.core.runtime.test_self_capture_session import (
+    LoopHarness,
+    RecordingAdmission,
+    RecordingSource,
+)
+from tests.providers.test_local_cpp_backend import WorkerFactory
+from tests.providers.test_local_cpu_backends import _ready_snapshot
 
 
 class _RuntimeLogging:
@@ -656,6 +683,8 @@ def _production_gpu_owner(
     tmp_path: Path,
     client: FakeASRWorkerClient,
     *next_clients: FakeASRWorkerClient,
+    provisioning=None,
+    cpu_workers=None,
 ) -> tuple[LocalASRProviderRuntimeOwner, FakeASRWorkerFactory, asyncio.Queue, asyncio.Queue]:
     worker_factory = FakeASRWorkerFactory([FakeASRWorkerClient(), client, *next_clients])
     self_events = asyncio.Queue()
@@ -666,12 +695,14 @@ def _production_gpu_owner(
             clock=FakeClock(),
             reset_deadline_s=300.0,
             gpu_model_path=tmp_path / "model.gguf",
+            asr_process_factory=cpu_workers,
+            cpu_model_root=tmp_path,
         ),
         gpu_runtime_factory=lambda sink: SharedGpuASRRuntime(
             process_factory=worker_factory,
             diagnostic_sink=sink,
         ),
-        provisioning=FakeProvisioningPort(),
+        provisioning=provisioning or FakeProvisioningPort(),
         self_event_handler=self_events.put,
         peer_event_handler=peer_events.put,
     )
@@ -692,6 +723,308 @@ async def _recognize_gpu_speech(
     await owner.handle_owned_vad_event(channel, start)
     await owner.handle_owned_vad_event(channel, end)
     return await asyncio.wait_for(events.get(), timeout=1)
+
+
+def _self_gpu_capture(runtime, provider, source_factory, *, admission=None):
+    config = SelfCaptureSessionConfig(
+        provider_id=provider,
+        provider_signature=(provider,),
+        capture_signature=("microphone",),
+        runtime_signature=(provider,),
+        target_sample_rate_hz=16000,
+        local_gpu=True,
+    )
+    capture, loop = _capture_with_runtime(
+        runtime,
+        source_factory,
+        lambda config, warmup: _gpu_build_request(
+            "self", provider=config.provider_id, warmup=warmup
+        ),
+        admission=admission,
+    )
+    return capture, config, loop
+
+
+def _capture_with_runtime(runtime, source_factory, build_request, *, admission=None):
+    loop = LoopHarness()
+    capture = SelfCaptureSessionOwner(
+        admission=admission or RecordingAdmission(),
+        provider=SelfCaptureProviderAdapter(runtime, _ChannelReset()),
+        provider_request_factory=build_request,
+        source_factory=source_factory,
+        vad_factory=lambda _config: object(),
+        run_audio_loop=loop.run,
+        vad_sink=SimpleNamespace(
+            handle_vad_event=lambda event: runtime.handle_owned_vad_event("self", event)
+        ),
+    )
+    return capture, loop
+
+
+async def _first_self_terminal(loop, events):
+    await asyncio.wait_for(loop.started.wait(), timeout=1)
+    sink = loop.calls[0]["sink"]
+    utterance = uuid4()
+    pcm = np.ones(1600, dtype=np.float32)
+    await sink.handle_vad_event(SpeechStart(utterance, pcm[:0], pcm))
+    await sink.handle_vad_event(SpeechEnd(utterance))
+    return await asyncio.wait_for(events.get(), timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_cpu_auto_dormant_language_change_recognizes_with_new_nano_hint(
+    tmp_path, monkeypatch
+):
+    # Installed bytes and the decoder process are boundaries; exercise actual scope, asset
+    # selection, backend options, WAV dispatch and capture-owned terminal publication.
+    class ImmediateWorkers(WorkerFactory):
+        async def start(self, **options):
+            worker = await super().start(**options)
+            worker.finish.set()
+            return worker
+
+    cpu_workers = ImmediateWorkers()
+    monkeypatch.setattr(
+        "puripuly_heart.providers.stt.local_cpu.inspect_required_cpu_model_installs",
+        lambda *args, **kwargs: _ready_snapshot(),
+    )
+    monkeypatch.setattr(LocalCppSTTBackend, "_validate_runtime_assets", lambda self: None)
+    runtime, _, events, _ = _production_gpu_owner(
+        tmp_path, FakeASRWorkerClient(), cpu_workers=cpu_workers
+    )
+    capture, loop = _capture_with_runtime(
+        runtime,
+        lambda _: RecordingSource(),
+        lambda config, warmup: build_self_stt_provider_request_from_config(config, warmup=warmup),
+    )
+    korean = _settings("local_cpu_auto")
+    english = replace(
+        korean,
+        intent=replace(
+            korean.intent, languages=replace(korean.intent.languages, source_language="en")
+        ),
+    )
+    en = build_self_capture_session_config_from_vnext(english)
+    ko = build_self_capture_session_config_from_vnext(korean)
+    try:
+        await runtime.start()
+        assert en.model_id == ko.model_id == COHERE_NANO_MODEL_ID
+        await capture.prepare_provider(en)
+        attached = runtime.current_provider("self")
+        assert attached is not None
+        await capture.prepare_provider(en)
+        assert runtime.current_provider("self") is attached
+        await capture.prepare_provider(ko)
+        assert not cpu_workers.workers and not loop.started.is_set()
+        assert (await capture.apply_intent(ko, enabled=True)).effective_active
+        terminal = await _first_self_terminal(loop, events)
+        assert (terminal.outcome, terminal.text) == ("final", "completed speech")
+        (worker,) = cpu_workers.workers
+        assert worker.language_hints == ["ko"]
+    finally:
+        await capture.close()
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "first_origin,keep_waiting",
+    [("activation", True), ("model_assets", True), ("model_assets", False)],
+)
+async def test_install_completion_resumes_only_matching_still_waiting_capture(
+    tmp_path, first_origin, keep_waiting
+):
+    gate = asyncio.Event()
+    store = MutableProvisioningBackend(_all_states("missing"), release_install=gate)
+    completed = asyncio.Event()
+    resumed = []
+
+    async def resume(channel, model_id):
+        resumed.append((channel, model_id))
+        await capture.apply_intent(config, enabled=True)
+
+    async def install_result(result):
+        await interaction.resume_installed(result, resume)
+        completed.set()
+
+    installs = provisioning_owner(
+        store,
+        model_root=tmp_path,
+        gpu_install_result=install_result,
+        state_changed=lambda state: interaction.observe_provisioning(state),
+    )
+    client = FakeASRWorkerClient()
+    runtime, _, events, _ = _production_gpu_owner(tmp_path, client, provisioning=installs)
+    interaction, _ = gpu_interaction(runtime, installs)
+    admission = SelfCaptureAdmissionAdapter(
+        state_provider=lambda _: SelfCaptureAdmissionState(True, True, True, "ready", 1),
+        validate_gpu_activation=lambda: interaction.validate_activation(
+            "self", model_id=COHERE_GPU_MODEL_ID
+        ),
+        effect_sink=lambda effect: pytest.fail(str(effect)),
+    )
+    capture, config, loop = _self_gpu_capture(
+        runtime, "local_cohere_gpu", lambda _: RecordingSource(), admission=admission
+    )
+    try:
+        await runtime.start()
+        if first_origin == "model_assets":
+            installs.start_install(
+                LocalASRInstallRequest(
+                    backend="gpu",
+                    model_ids=(COHERE_GPU_MODEL_ID,),
+                    locale="en",
+                    origin=first_origin,
+                    explicit_gpu_intent=True,
+                )
+            )
+            await asyncio.wait_for(store.install_started.wait(), timeout=1)
+        waiting = await capture.apply_intent(config, enabled=True)
+        assert waiting.state is SelfCaptureSessionState.ADMISSION_PENDING and waiting.desired_active
+        await asyncio.wait_for(store.install_started.wait(), timeout=1)
+        assert (
+            await interaction.validate_activation("peer", model_id=LOCAL_QWEN_GPU_MODEL_ID)
+            == "task_busy"
+        )
+        assert interaction.snapshot.pending_channels == {"self"}
+        if not keep_waiting:
+            interaction.clear_pending("self")
+            await capture.apply_intent(config, enabled=False)
+        gate.set()
+        await asyncio.wait_for(completed.wait(), timeout=2)
+        assert store.install_calls == [COHERE_GPU_MODEL_ID]
+        assert not interaction.snapshot.pending_channels
+        if keep_waiting:
+            assert resumed == [("self", COHERE_GPU_MODEL_ID)]
+            assert (
+                runtime.snapshot.gpu.active_channels == {"self"}
+                and capture.snapshot.effective_active
+            )
+            terminal = await _first_self_terminal(loop, events)
+            assert (terminal.outcome, terminal.text) == ("final", "self-1")
+        else:
+            assert not resumed and not runtime.snapshot.gpu.model_resident
+    finally:
+        gate.set()
+        await installs.close()
+        await capture.close()
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["local_qwen_gpu", "local_cohere_gpu"])
+@pytest.mark.parametrize("peer_active", [False, True])
+async def test_activate_dormant_gpu_selection_before_source_open(tmp_path, provider, peer_active):
+    client = FakeASRWorkerClient()
+    runtime, workers, events, peer_events = _production_gpu_owner(tmp_path, client)
+    opened = []
+
+    def source_factory(_config):
+        opened.append(
+            (runtime.snapshot.gpu.configured_model_id, runtime.snapshot.gpu.active_channels)
+        )
+        return RecordingSource()
+
+    capture, config, loop = _self_gpu_capture(runtime, provider, source_factory)
+    model_id = LOCAL_GPU_MODEL_BY_PROVIDER[provider]
+    settings = _retention_settings(provider)
+    try:
+        await runtime.start()
+        await capture.prepare_provider(config)
+        attached = runtime.current_provider("self")
+        assert attached is not None
+        assert workers.modes == ["discovery"]
+        assert not opened and not runtime.snapshot.gpu.model_resident
+        if peer_active:
+            peer = await runtime.replace_provider(
+                _gpu_build_request("peer", provider=provider, warmup=True), start=True
+            )
+            assert peer.status == "applied"
+        active = await capture.apply_intent(config, enabled=True)
+        assert active.effective_active
+        assert opened == [(model_id, {"self", "peer"} if peer_active else {"self"})]
+        assert runtime.current_provider("self") is attached
+        assert workers.modes == ["discovery", "persistent"]
+        assert len(client.activate_calls) == 1
+        terminal = await _first_self_terminal(loop, events)
+        assert (terminal.outcome, terminal.text) == ("final", "self-1")
+        await capture.apply_intent(config, enabled=False)
+        if peer_active:
+            assert runtime.snapshot.gpu.active_channels == {"peer"}
+            other = await _recognize_gpu_speech(runtime, "peer", peer_events, settings=settings)
+            assert (other.outcome, other.text) == ("final", "peer-2")
+        else:
+            assert not runtime.snapshot.gpu.model_resident
+    finally:
+        await capture.close()
+        await runtime.close()
+    assert client.close_calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["cancel", "worker_failure", "conflict"])
+async def test_dormant_gpu_activation_cleans_up_without_opening_source(tmp_path, outcome):
+    gate = asyncio.Event()
+    client = FakeASRWorkerClient(
+        activation_gate=gate if outcome == "cancel" else None,
+        activation_error=(
+            ASRWorkerRequestError("out_of_memory") if outcome == "worker_failure" else None
+        ),
+    )
+    runtime, workers, _, peer_events = _production_gpu_owner(tmp_path, client)
+    capture, config, _ = _self_gpu_capture(
+        runtime, "local_cohere_gpu", lambda _: pytest.fail("source opened before GPU ready")
+    )
+    task = None
+    try:
+        await runtime.start()
+        await capture.prepare_provider(config)
+        if outcome == "conflict":
+            peer = await runtime.replace_provider(
+                _gpu_build_request("peer", warmup=True), start=True
+            )
+            assert peer.status == "applied"
+            interaction, presentations = gpu_interaction(runtime)
+            interaction.observe_runtime(runtime.snapshot)
+            interaction.set_ui_state("ready", origin="activation")
+            healthy = interaction.snapshot
+            interaction.retry_activation = lambda: pytest.fail("must not restart healthy Peer")
+            assert (
+                await interaction.validate_activation("self", model_id=COHERE_GPU_MODEL_ID)
+                == "model_change_requires_quiesce"
+            )
+            assert interaction.snapshot == healthy
+            assert presentations[-1].state == "ready" and presentations[-1].notice is None
+            await interaction.handle_notice_action("restart")
+        task = asyncio.create_task(capture.apply_intent(config, enabled=True))
+        if outcome == "cancel":
+            await asyncio.wait_for(client.activation_started.wait(), timeout=1)
+            stopped = await asyncio.wait_for(capture.apply_intent(config, enabled=False), timeout=1)
+            assert stopped.state is SelfCaptureSessionState.STOPPED
+            await task
+        else:
+            failed = await task
+            assert failed.state is SelfCaptureSessionState.FAULTED
+            assert failed.failure_reason is SelfCaptureFailureReason.PROVIDER_FAILED
+        assert not capture.snapshot.effective_active
+        assert runtime.current_provider("self") is None
+        if outcome == "conflict":
+            assert runtime.snapshot.gpu.active_channels == {"peer"}
+            assert runtime.snapshot.gpu.configured_model_id == LOCAL_QWEN_GPU_MODEL_ID
+            terminal = await _recognize_gpu_speech(runtime, "peer", peer_events)
+            assert (terminal.outcome, terminal.text) == ("final", "peer-1")
+            assert client.close_calls == 0
+        else:
+            assert not runtime.snapshot.gpu.active_channels
+            assert runtime.snapshot.gpu.worker_pid is None
+            assert client.is_closed
+        assert workers.modes == ["discovery", "persistent"]
+    finally:
+        gate.set()
+        if task is not None:
+            await asyncio.gather(task, return_exceptions=True)
+        await capture.close()
+        await runtime.close()
 
 
 @pytest.mark.asyncio

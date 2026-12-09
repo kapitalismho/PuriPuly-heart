@@ -10,6 +10,7 @@ from puripuly_heart.app.services.gpu_runtime_interaction import (
     GpuRuntimeInteractionOwner,
     GpuRuntimeInteractionState,
 )
+from puripuly_heart.app.services.model_assets import ModelAssetsApplication, ModelAssetsError
 from puripuly_heart.core.asr_worker import ASRWorkerDevice
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimeSnapshot,
@@ -23,7 +24,17 @@ from puripuly_heart.core.local_asr.local_asr_provisioning import (
     LocalASRProvisioningActivity,
     LocalASRProvisioningSnapshot,
 )
-from puripuly_heart.core.local_asr.local_stt_assets import LOCAL_QWEN_GPU_MODEL_ID
+from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_GPU_MODEL_ID,
+    LOCAL_QWEN_GPU_MODEL_ID,
+)
+from puripuly_heart.core.local_asr.local_stt_runtime_installer import LocalSTTRuntimeInstallError
+from tests.core.runtime.test_local_asr_provisioning import (
+    MutableProvisioningBackend,
+    _all_states,
+    _state,
+)
+from tests.core.runtime.test_local_asr_provisioning import _owner as provisioning_owner
 
 
 def _gpu_snapshot(
@@ -153,9 +164,24 @@ def _owner(
 
 @pytest.mark.asyncio
 async def test_validate_activation_keeps_active_download_in_installing_state() -> None:
-    owner, presentations = _owner(PhaseRuntime("installing", failure_code="downloading"))
+    provisioning = RecordingProvisioning()
+    provisioning._snapshot = replace(
+        provisioning.snapshot,
+        activities=(
+            LocalASRProvisioningActivity(
+                backend="gpu",
+                model_id=LOCAL_QWEN_GPU_MODEL_ID,
+                origin="model_assets",
+                progress_percent=41,
+                generation=1,
+            ),
+        ),
+    )
+    owner, presentations = _owner(
+        PhaseRuntime("installing", failure_code="downloading"), provisioning
+    )
 
-    assert await owner.validate_activation() is False
+    assert await owner.validate_activation("self", model_id=LOCAL_QWEN_GPU_MODEL_ID) == "installing"
     assert owner.snapshot.ui_state == "installing"
     assert presentations[-1].state == "installing"
     assert presentations[-1].notice is not None
@@ -171,7 +197,7 @@ async def test_validate_activation_starts_install_when_model_is_missing(
     provisioning = RecordingProvisioning()
     owner, presentations = _owner(PhaseRuntime(phase), provisioning)
 
-    assert await owner.validate_activation() is False
+    assert await owner.validate_activation("self", model_id=LOCAL_QWEN_GPU_MODEL_ID) == "installing"
     assert owner.snapshot.ui_state == "installing"
     assert presentations[-1].state == "installing"
     await asyncio.sleep(0)
@@ -197,21 +223,24 @@ async def test_validate_activation_starts_install_when_model_is_missing(
         ("invalid", "cancelled", "invalid", None),
     ],
 )
-def test_model_manager_gpu_download_settles_dashboard_notice(
+@pytest.mark.asyncio
+async def test_model_manager_gpu_download_settles_dashboard_notice(
     integrity: str,
     operation: str,
     expected_state: str,
     expected_notice: str | None,
 ) -> None:
-    owner, presentations = _owner(PhaseRuntime("inactive"))
+    provisioning = RecordingProvisioning()
+    owner, presentations = _owner(PhaseRuntime("inactive"), provisioning)
     model = LocalASRModelProvisioningState(
-        model_id=LOCAL_QWEN_GPU_MODEL_ID,
+        model_id=COHERE_GPU_MODEL_ID,
         backend="gpu",
         integrity="missing",
         operation="downloading",
     )
+    selected = replace(model, model_id=LOCAL_QWEN_GPU_MODEL_ID, integrity="ready", operation="idle")
     snapshot = LocalASRProvisioningSnapshot(
-        models=(model,),
+        models=(selected, model),
         required_cpu_model_ids=(),
         gpu_model_id=LOCAL_QWEN_GPU_MODEL_ID,
     )
@@ -222,7 +251,7 @@ def test_model_manager_gpu_download_settles_dashboard_notice(
                 activities=(
                     LocalASRProvisioningActivity(
                         backend="gpu",
-                        model_id=LOCAL_QWEN_GPU_MODEL_ID,
+                        model_id=COHERE_GPU_MODEL_ID,
                         origin="model_assets",
                         progress_percent=percent,
                         generation=1,
@@ -232,11 +261,67 @@ def test_model_manager_gpu_download_settles_dashboard_notice(
         )
         assert presentations[-1].notice.progress_percent == percent
 
-    owner.observe_provisioning(
-        replace(snapshot, models=(replace(model, integrity=integrity, operation=operation),))
+    provisioning._snapshot = replace(
+        snapshot, models=(selected, replace(model, integrity=integrity, operation=operation))
     )
+    owner.observe_provisioning(provisioning.snapshot)
 
     assert presentations[-1].state == expected_state
     notice = presentations[-1].notice
     assert (notice.status if notice is not None else None) == expected_notice
     assert presentations[-1].publish_notice is (expected_notice is not None)
+    assert owner.snapshot.ui_state == expected_state
+    assert owner.idle_ui_state() == "installed"
+    if expected_notice == "install_failed":
+        await owner.handle_notice_action("repair")
+        assert provisioning.requests[-1].model_ids == (COHERE_GPU_MODEL_ID,)
+
+
+@pytest.mark.asyncio
+async def test_worker_failure_still_offers_and_routes_restart():
+    owner, presentations = _owner(PhaseRuntime("failed", failure_code="worker_crashed"))
+    recovered = asyncio.Event()
+
+    async def retry():
+        recovered.set()
+
+    owner.retry_activation = retry
+    reason = await owner.validate_activation("self", model_id=LOCAL_QWEN_GPU_MODEL_ID)
+    assert reason == "activation_failed"
+    notice = presentations[-1].notice
+    assert notice.status == reason and notice.action == "restart"
+    await owner.handle_notice_action(notice.action)
+    assert recovered.is_set()
+
+
+@pytest.mark.asyncio
+async def test_unselected_asset_command_failure_reaches_asset_entry_and_gpu_status(tmp_path):
+    states = _all_states()
+    states[COHERE_GPU_MODEL_ID] = _state("missing", COHERE_GPU_MODEL_ID)
+    store = MutableProvisioningBackend(
+        states, failure=LocalSTTRuntimeInstallError("unreachable", failure_code="connection_failed")
+    )
+    installs = provisioning_owner(
+        store, model_root=tmp_path, state_changed=lambda state: gpu.observe_provisioning(state)
+    )
+    gpu, presented = _owner(PhaseRuntime("inactive"), installs)
+    assets = ModelAssetsApplication(
+        provisioning=lambda: installs, gemma=lambda: None, locale=lambda: "en", model_root=tmp_path
+    )
+    try:
+        await installs.inspect_gpu(
+            explicit_intent=True, model_ids=(LOCAL_QWEN_GPU_MODEL_ID, COHERE_GPU_MODEL_ID)
+        )
+        assert gpu.idle_ui_state() == "installed"
+        with pytest.raises(ModelAssetsError) as failed:
+            await assets.download(COHERE_GPU_MODEL_ID)
+        assert (
+            failed.value.failure_code
+            == assets.entry(COHERE_GPU_MODEL_ID).failure_code
+            == "connection_failed"
+        )
+        assert store.install_calls == [COHERE_GPU_MODEL_ID]
+        assert gpu.snapshot.ui_state == presented[-1].notice.status == "install_failed"
+        assert gpu.idle_ui_state() == "installed"
+    finally:
+        await installs.close()

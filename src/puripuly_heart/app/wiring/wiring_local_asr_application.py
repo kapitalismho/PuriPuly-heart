@@ -95,9 +95,7 @@ def compose_local_asr_application(
     self_capture_provider: Callable[[], SelfCaptureSessionOwner | None],
     peer_provider: Callable[[], PeerApplicationOwner],
     provisioning_provider: Callable[[], LocalASRProvisioningPort],
-    gpu_state_provider: Callable[[], str],
-    retain_gpu_pending: Callable[[LocalASRChannel], None],
-    validate_gpu_activation: Callable[[], Awaitable[bool]],
+    validate_gpu_activation: Callable[[], Awaitable[str]],
     dashboard_enabled_sink: Callable[[bool], None],
     dashboard_needs_key_sink: Callable[[bool], None],
     message_sink: Callable[[str], None],
@@ -127,7 +125,6 @@ def compose_local_asr_application(
         runtime_available=lambda: runtime_provider() is not None,
         self_capture_provider=self_capture_provider,
         peer=peer_provider,
-        gpu_state_provider=gpu_state_provider,
         provisioning_snapshot=lambda: provisioning_provider().snapshot,
     )
     notice = LocalASRNoticeProjector(
@@ -148,7 +145,6 @@ def compose_local_asr_application(
         self_capture_provider=self_capture_provider,
         peer=peer_provider,
         cpu_repair=repair,
-        retain_gpu_pending=retain_gpu_pending,
         repair_request=lambda status, channel, generation: repair().request_repair(
             LocalASRCpuRepairRequest(
                 status=status,
@@ -185,8 +181,6 @@ def compose_local_asr_application(
         rebuild_self_provider=rebuild_self_provider,
         probe_self_provider=probe_self_provider,
         validate_gpu_activation=validate_gpu_activation,
-        gpu_state_provider=gpu_state_provider,
-        retain_gpu_pending=retain_gpu_pending,
         load_log_sink=load_log_sink,
     )
     return LocalASRApplicationRuntime(

@@ -15,14 +15,6 @@ from puripuly_heart.core.self_capture import (
     SelfCaptureSessionConfig,
 )
 
-_GPU_PENDING_STATUSES = frozenset(
-    {
-        "not_installed",
-        "invalid",
-        "install_failed",
-        "installing",
-    }
-)
 _LOCAL_REPAIR_STATUSES = frozenset({"missing", "invalid", "download_failed"})
 
 
@@ -52,25 +44,14 @@ class SelfCaptureAdmissionAdapter:
             )
 
         if config.local_gpu:
-            if await self.validate_gpu_activation():
+            status = await self.validate_gpu_activation()
+            if status == "ready":
                 return SelfCaptureAdmission(SelfCaptureAdmissionStatus.ADMITTED)
-            state = self.state_provider(config)
-            if state.gpu_status in _GPU_PENDING_STATUSES:
-                self.effect_sink(
-                    SelfCaptureAdmissionEffect(
-                        SelfCaptureAdmissionEffectType.RETAIN_GPU_PENDING_INTENT,
-                        status=state.gpu_status,
-                    )
-                )
+            if status == "installing":
                 return SelfCaptureAdmission(
-                    SelfCaptureAdmissionStatus.PENDING,
-                    reason=state.gpu_status,
-                    retain_intent=True,
+                    SelfCaptureAdmissionStatus.PENDING, reason=status, retain_intent=True
                 )
-            return SelfCaptureAdmission(
-                SelfCaptureAdmissionStatus.REJECTED,
-                reason=state.gpu_status or "gpu_unavailable",
-            )
+            return SelfCaptureAdmission(SelfCaptureAdmissionStatus.REJECTED, reason=status)
 
         if not config.local_cpu:
             return self._runtime_admission(state.runtime_available)

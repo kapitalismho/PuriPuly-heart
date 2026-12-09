@@ -295,7 +295,10 @@ class LocalASRDiagnosticsOwner:
                     origin=self.gpu_discovery_origin_provider(),
                 )
             )
-        elif diagnostic.event in {"activation_failed", "worker_failed"}:
+        elif (
+            diagnostic.event in {"activation_failed", "worker_failed"}
+            and diagnostic.failure_code != "model_change_requires_quiesce"
+        ):
             self.gpu_effect_sink(
                 LocalASRDiagnosticsGpuEffect(
                     state="activation_failed",

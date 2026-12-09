@@ -63,8 +63,6 @@ from puripuly_heart.app.services.local_asr.local_asr_readiness import (
     LocalASRReadinessAsyncEffect,
     LocalASRReadinessChannelProvider,
     LocalASRReadinessEffectSink,
-    LocalASRReadinessGpuPendingSink,
-    LocalASRReadinessGpuStateProvider,
     LocalASRReadinessGpuValidator,
     LocalASRReadinessLoadLogSink,
     LocalASRReadinessOwner,
@@ -253,8 +251,6 @@ def create_local_asr_readiness_owner(
     rebuild_self_provider: LocalASRReadinessAsyncEffect,
     probe_self_provider: LocalASRReadinessAsyncEffect,
     validate_gpu_activation: LocalASRReadinessGpuValidator,
-    gpu_state_provider: LocalASRReadinessGpuStateProvider,
-    retain_gpu_pending: LocalASRReadinessGpuPendingSink,
     load_log_sink: LocalASRReadinessLoadLogSink,
 ) -> LocalASRReadinessOwner:
     return LocalASRReadinessOwner(
@@ -267,8 +263,6 @@ def create_local_asr_readiness_owner(
         rebuild_self_provider=rebuild_self_provider,
         probe_self_provider=probe_self_provider,
         validate_gpu_activation=validate_gpu_activation,
-        gpu_state_provider=gpu_state_provider,
-        retain_gpu_pending=retain_gpu_pending,
         load_log_sink=load_log_sink,
     )
 

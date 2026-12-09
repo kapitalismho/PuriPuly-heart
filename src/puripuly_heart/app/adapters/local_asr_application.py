@@ -67,7 +67,6 @@ class LocalASRApplicationStateAdapter:
     runtime_available: Callable[[], bool]
     self_capture_provider: Callable[[], SelfCaptureSessionOwner | None]
     peer: Callable[[], PeerApplicationOwner]
-    gpu_state_provider: Callable[[], str]
     provisioning_snapshot: Callable[[], LocalASRProvisioningSnapshot]
 
     def cpu_repair(self) -> LocalASRCpuRepairRuntimeState:
@@ -120,7 +119,6 @@ class LocalASRApplicationStateAdapter:
         return SelfCaptureAdmissionState(
             settings_available=settings is not None,
             runtime_available=self.runtime_available(),
-            gpu_status=self.gpu_state_provider(),
             local_supported=bool(decision is None or decision.supported),
             local_runtime_status=(
                 local_asr_status_for_provider(
@@ -143,7 +141,6 @@ class LocalASRApplicationEffectsAdapter:
     self_capture_provider: Callable[[], SelfCaptureSessionOwner | None]
     peer: Callable[[], PeerApplicationOwner]
     cpu_repair: Callable[[], LocalASRCpuRepairOwner]
-    retain_gpu_pending: Callable[[str], None]
     repair_request: Callable[[str, str, int | None], bool]
     dashboard_enabled_sink: Callable[[bool], None]
     dashboard_needs_key_sink: Callable[[bool], None]
@@ -189,9 +186,6 @@ class LocalASRApplicationEffectsAdapter:
         raise ValueError(f"Unsupported Local ASR readiness effect: {effect.type}")
 
     def apply_self_admission(self, effect: SelfCaptureAdmissionEffect) -> None:
-        if effect.type is SelfCaptureAdmissionEffectType.RETAIN_GPU_PENDING_INTENT:
-            self.retain_gpu_pending("self")
-            return
         if effect.type is SelfCaptureAdmissionEffectType.REJECT_UNSUPPORTED_LANGUAGE:
             self.dashboard_enabled_sink(False)
             self.dashboard_needs_key_sink(False)

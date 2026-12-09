@@ -115,6 +115,7 @@ class LocalASRProvisioningOwner:
         *,
         model_root: Path | None = None,
         state_changed: ProvisioningStateChanged | None = None,
+        gpu_install_result: LocalASRInstallResultHandler | None = None,
         diagnostic_sink: ProvisioningDiagnosticSink | None = None,
         diagnostics_capacity: int = 256,
         cpu_model_inspector: CPUModelInspector = inspect_local_cpu_model_installs,
@@ -129,6 +130,7 @@ class LocalASRProvisioningOwner:
         if diagnostics_capacity < 1:
             raise ValueError("diagnostics_capacity must be positive")
         self._model_root = model_root
+        self._gpu_install_result = gpu_install_result
         self._state_changed = state_changed
         self._diagnostic_sink = diagnostic_sink
         self._cpu_model_inspector = cpu_model_inspector
@@ -279,13 +281,16 @@ class LocalASRProvisioningOwner:
                 diagnostic_identity=diagnostic_identity,
             ),
         )
-        if result_handler is not None:
-            task.add_done_callback(
-                lambda completed: self._schedule_install_result_delivery(
-                    completed,
-                    result_handler=result_handler,
+        for handler in (
+            result_handler,
+            self._gpu_install_result if request.backend == "gpu" else None,
+        ):
+            if handler is not None:
+                task.add_done_callback(
+                    lambda completed, handler=handler: self._schedule_install_result_delivery(
+                        completed, result_handler=handler
+                    )
                 )
-            )
         return task
 
     async def report_model_validation_failure(

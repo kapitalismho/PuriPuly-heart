@@ -114,8 +114,6 @@ async def test_cpu_readiness_preserves_selection_and_only_repairs_asset_failures
         rebuild_self_provider=idle,
         probe_self_provider=probe,
         validate_gpu_activation=idle,
-        gpu_state_provider=lambda: None,
-        retain_gpu_pending=lambda _channel: pytest.fail("CPU readiness cannot activate GPU"),
         load_log_sink=lambda **fields: logs.append(fields),
     )
 
