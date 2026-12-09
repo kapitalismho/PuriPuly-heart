@@ -3053,10 +3053,65 @@ mod tests {
             renderer
                 .render(&policy, &presentation, moving, width, height, None, None)
                 .unwrap();
-            assert!(
-                texture_pixels(&renderer) == moved_pixels,
-                "slot {index}: damage draw differs from full draw"
-            );
+            let full_pixels = texture_pixels(&renderer);
+            if moved_pixels != full_pixels {
+                let mut extent = [width as usize, height as usize, 0, 0];
+                let mut counts = [0usize; 3];
+                let mut first = [None; 3];
+                let mut strongest = (0, 0, 0, [[0u8; 4]; 3]);
+                for (p, (partial, full)) in moved_pixels
+                    .chunks_exact(4)
+                    .zip(full_pixels.chunks_exact(4))
+                    .enumerate()
+                {
+                    if partial == full {
+                        continue;
+                    }
+                    let (x, y) = (p % width as usize, p / width as usize);
+                    extent = [
+                        extent[0].min(x),
+                        extent[1].min(y),
+                        extent[2].max(x + 1),
+                        extent[3].max(y + 1),
+                    ];
+                    let y0 = y as f32;
+                    let zone = if y0 + 1. <= damage.top_px || y0 >= damage.bottom_px {
+                        0
+                    } else if y0 < damage.top_px || y0 + 1. > damage.bottom_px {
+                        1
+                    } else {
+                        2
+                    };
+                    let samples: [[u8; 4]; 3] = [
+                        baseline_pixels[p * 4..p * 4 + 4].try_into().unwrap(),
+                        partial.try_into().unwrap(),
+                        full.try_into().unwrap(),
+                    ];
+                    counts[zone] += 1;
+                    first[zone].get_or_insert((x, y, samples));
+                    let delta = partial
+                        .iter()
+                        .zip(full)
+                        .map(|(a, b)| a.abs_diff(*b))
+                        .max()
+                        .unwrap();
+                    if delta > strongest.0 {
+                        strongest = (delta, x, y, samples);
+                    }
+                }
+                if let Some(dir) = std::env::var_os("PURIPULY_TRIAL_DIFF_EVIDENCE") {
+                    let dir = std::path::PathBuf::from(dir).join(format!("slide-damage-{index}"));
+                    std::fs::create_dir_all(&dir).unwrap();
+                    for (label, pixels) in [
+                        ("baseline", &baseline_pixels),
+                        ("partial", &moved_pixels),
+                        ("full", &full_pixels),
+                    ] {
+                        std::fs::write(dir.join(format!("{label}.bgra")), pixels).unwrap();
+                    }
+                }
+                panic!("slot {index}: damage draw differs from full draw; {width}x{height}, band={damage:?}, diff={extent:?}, counts[outside,edge,inside]={counts:?}, first[baseline,partial,full]={first:?}, strongest={strongest:?}, blocks={:?}, divider={:?}", moved.layout().visible_blocks, moved.layout().speaker_divider);
+            }
             let mut expected = baseline_pixels.clone();
             let main_pixels = &baseline_pixels[start * stride..end * stride];
             assert!(main_pixels.iter().any(|byte| *byte != 0));
