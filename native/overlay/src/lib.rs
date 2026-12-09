@@ -6,6 +6,7 @@ pub mod manifest;
 pub mod openvr;
 pub mod photo;
 pub mod presentation;
+pub mod readings;
 pub mod renderer;
 mod retry_episode;
 pub mod runtime;

@@ -2447,7 +2447,7 @@ def test_gpu_card_click_opens_column_modal_and_refresh_requests_discovery(
             opened.append(current)
 
     monkeypatch.setattr(settings_view, "SettingsModal", CapturingModal)
-    view.on_open_model_assets = lambda: requests.append("model_assets")
+    view.on_open_model_assets = lambda _model_id: requests.append("model_assets")
     view._on_gpu_device_click(None)
     view._on_llm_gpu_device_click(None)
     view._on_model_assets_click(None)
@@ -4632,6 +4632,51 @@ def test_desktop_gui_background_transparency_card_clamps_to_zero_and_one(
         == pytest.approx(1.0)
     )
     assert view._desktop_overlay_background_alpha_value_text.value == "0%"
+
+
+@pytest.mark.parametrize("locale", ["en", "ko", "ja", "ru", "zh-CN"])
+def test_reading_manager_reachable_with_cloud_providers(monkeypatch, settings_events, locale):
+    from tests.ui.test_model_assets_selection import Application, _dialog, _texts
+
+    old_locale = i18n_module.get_locale()
+    try:
+        i18n_module.set_locale(locale)
+        settings = _vnext(stt_provider="deepgram", peer_stt_provider="deepgram")
+        view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
+        assert not view._gpu_device_row.visible
+        model_id = "unidic-lite-1.0.8"
+        app = Application()
+        app.set(model_id, status="downloading", progress_percent=35)
+        dialog = _dialog(app, [])
+        view.on_open_model_assets = dialog.open
+        card = next(
+            card
+            for row in _subtab_controls(view, "general")
+            if row.visible
+            for card in _layout_cards(row)
+            if card.visible and _card_title(card) == t("settings.model_assets")
+        )
+        _wrapped_card_column(card).controls[1].content.on_click(None)
+        assert dialog.selected_model_id == model_id
+        assert t("model_assets.status.downloading", percent=35) in _texts(dialog.dialog.content)
+        assert t("model_assets.action.cancel") in _texts(dialog.dialog.content)
+    finally:
+        i18n_module.set_locale(old_locale)
+
+
+def test_caption_readings_toggle_independently_and_reload(monkeypatch, settings_events) -> None:
+    view, _ = _make_settings_view(monkeypatch, settings_events, settings=AppSettingsVNext())
+    buttons = view._reading_buttons
+    for key in ("korean_romanization", "japanese_furigana", "mandarin_pinyin", "japanese_furigana"):
+        buttons[key].on_click(None)
+
+    saved = settings_events.settings
+    assert saved.intent.readings.korean_romanization and saved.intent.readings.mandarin_pinyin
+    assert not saved.intent.readings.japanese_furigana
+    settings_events.load(view, saved, config_path=Path("settings.json"))
+    assert buttons["korean_romanization"].content.value == t("settings.option.on")
+    assert buttons["mandarin_pinyin"].content.value == t("settings.option.on")
+    assert buttons["japanese_furigana"].content.value == t("settings.option.off")
 
 
 @pytest.fixture

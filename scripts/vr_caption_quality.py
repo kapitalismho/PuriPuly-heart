@@ -6,7 +6,21 @@ import math
 import re
 from pathlib import PurePosixPath
 
-GROUPS = {"same_source_fronts", "stale_front", "active_self", "stock_content"}
+GROUPS = {"same_source_fronts", "stale_front", "active_self", "stock_content", "reading_content"}
+READING_FIXTURES = {
+    "both-fit",
+    "primary-pending",
+    "primary-ready",
+    "secondary-school",
+    "primary-school-promoted",
+    "primary-zh",
+    "secondary-zh",
+    "crlf-secondary",
+    "double-cr",
+    "pressure-primary-only",
+    "pressure-secondary-only",
+    "pressure-priority",
+}
 
 
 def require(condition, message):
@@ -73,7 +87,218 @@ def frame(f, size):
     )
 
 
-def measured(kind, m, raws):
+def guide_tokens(rows):
+    result = {"primary": [], "secondary": []}
+    for g in rows["guides"]:
+        tokens = g["text"].split()
+        require(tokens and g["role"] in result, "empty guide line or unbound role")
+        result[g["role"]].extend(tokens)
+    return result
+
+
+def guide_pixels(paths, width, box):
+    counts = [0, 0, 0, 0]
+    left, top, right, bottom = box
+    with (
+        paths["stock"].open("rb") as stock,
+        paths["source"].open("rb") as source,
+        paths["without_guides"].open("rb") as plain,
+    ):
+        for y in range(top, bottom):
+            at = 4 * (y * width + left)
+            for stream in (stock, source, plain):
+                stream.seek(at)
+            refs, actual, bases = (
+                stream.read(4 * (right - left))[3::4] for stream in (stock, source, plain)
+            )
+            for s, c, b in zip(refs, actual, bases, strict=True):
+                counts[0] += bool(s)
+                counts[1] += bool(b)
+                counts[2] += bool(s) and not b
+                counts[3] += bool(s) and not c
+    return tuple(counts)
+
+
+def reading_pair(m, paths):
+    pair = m["display_pair"]
+    name, ids = {
+        "both-fit": ("reference-pair", ["R:both", "R:zh"]),
+        "pressure-priority": ("overflow", ["R:pressure", "R:cue"]),
+    }[m["fixture"]]
+    w, h = m["width"], m["height"]
+    end, start = pair["divider_safe_rows"]
+    oracle = pair["source_oracle"]
+    x0, y0, x1, y1 = pair["fixed_divider_bbox"]
+    require(
+        pair["case_landmark"] == name
+        and pair["turn_ids"] == ids
+        and [b["id"] for b in pair["layout"]["blocks"]] == ids
+        and 0 < end < start < h
+        and 0 <= x0 < x1 <= w
+        and 0 <= y0 < y1 <= h
+        and y0 < start
+        and end < y1
+        and positive(pair["source_generation"])
+        and oracle["source_generation"] == pair["source_generation"]
+        and oracle["unexplained_channels"] == 0
+        and oracle["expected_shift_px"] == 0
+        and oracle["compared_bytes"] == (w * h - (x1 - x0) * (y1 - y0)) * 4,
+        "displayed pair not tied to canonical divider, source, or both visible occupants",
+    )
+    table = bytes([0] + [1] * 255)
+    for half, key, a, b in (("upper", "stock", 0, end), ("lower", "partner_stock", start, h)):
+        comparison = pair[half]
+        independent_stock(comparison)
+        require(
+            comparison["compared_bytes"] == (b - a) * w * 4,
+            "stock reading half viewport incomplete",
+        )
+        visible = 0
+        with paths[key].open("rb") as ref, paths["pair"].open("rb") as actual:
+            ref.seek(a * w * 4)
+            actual.seek(a * w * 4)
+            for y in range(a, b, 32):
+                size = min(b - y, 32) * w * 4
+                support = ref.read(size)[3::4].translate(table)
+                actual_support = actual.read(size)[3::4].translate(table)
+                visible += sum(support)
+                require(
+                    not (
+                        int.from_bytes(support, "little")
+                        & ~int.from_bytes(actual_support, "little")
+                    ),
+                    "registered displayed pair lost independently measured guide or caption ink",
+                )
+        require(visible > 0, "displayed role has no independent stock ink")
+
+
+def reading_word_witnesses(m, stock):
+    words = m["unit_removals"]
+    if m["scale"] != 1 or m["fixture"] not in ("both-fit", "secondary-school"):
+        require(words == [], "unbound individual reading witness")
+        return
+    source = m["input"].get("secondary_reading_text") or m["input"]["secondary"]
+    requested = [u for u in m["input"]["secondary_readings"] if u.get("reading")]
+    require(requested and len(requested) == len(words), "missing individual guide evidence")
+    with stock.open("rb") as pixels:
+        for unit, word in zip(requested, words, strict=True):
+            x, y = word["witness"]
+            require(
+                word["role"] == "secondary"
+                and word["reading"] == unit["reading"]
+                and (word["start"], word["end"]) == (unit["start"], unit["end"])
+                and source[unit["start"] : unit["end"]] == word["base"] == unit["text"]
+                and 0 <= x < m["width"]
+                and 0 <= y < m["height"]
+                and positive(word["changed_ink"])
+                and word["with"][3] > 0
+                and word["without"][3] == 0,
+                "missing or detached individual guide rendering",
+            )
+            pixels.seek(4 * (y * m["width"] + x))
+            require(
+                pixels.read(4) == bytes(word["with"]),
+                "per-word witness is absent from stock pixels",
+            )
+
+
+def reading_measurement(m, raws, paths):
+    w, h = m["width"], m["height"]
+    block = m["layout"]
+    rows = block["rows"]
+    expected = m["expected"]
+    fonts = m["fonts"]
+    pair = m["fixture"] in ("both-fit", "pressure-priority")
+    roles = {"stock", "source", "without_guides"} | ({"pair", "partner_stock"} if pair else set())
+    require(
+        set(raws) == roles and all(size == 4 * w * h for _, size in raws.values()),
+        "missing registered reading reference, received column or unguided companion",
+    )
+    if pair:
+        reading_pair(m, paths)
+    reading_word_witnesses(m, paths["stock"])
+    independent_stock(m["stock"])
+    require(
+        0 < m["stock"]["compared_bytes"] <= 4 * w * h
+        and positive(m["source_generation"])
+        and 0 < m["region_height_px"] <= h
+        and math.isclose(block["logical_top"] * 0.75, m["expected_anchor"], abs_tol=0.001),
+        "unbound reading viewport, region or canonical anchor",
+    )
+    ordinary, secondary, preset = (
+        fonts[k] for k in ("ordinary_primary", "ordinary_secondary", "preset_main")
+    )
+    require(
+        all(math.isfinite(f) and f > 0 for f in (ordinary, secondary, preset)),
+        "missing independent font fit controls",
+    )
+    main = min(ordinary, 0.9 * preset)
+    primary = rows["primary"]
+    sub = rows["secondary"]
+    require(
+        0 < len(primary) <= 2
+        and [r["text"] for r in primary] == expected["primary_lines"]
+        and (sub["text"] if sub else "") == (expected["secondary_text"] or "")
+        and all(math.isclose(r["font"], main, abs_tol=0.001) for r in primary)
+        and (not sub or math.isclose(sub["font"], secondary, abs_tol=0.001)),
+        "reading fit dropped base text or changed stock base sizes",
+    )
+    tokens = guide_tokens(rows)
+    require(
+        tokens == expected["guide_tokens"],
+        "rendered guides differ from independent role/unit reference",
+    )
+    roles = {k for k, t in tokens.items() if t}
+    fixture = m["fixture"]
+    prescribed = {
+        "primary-pending": set(),
+        "both-fit": {"primary", "secondary"},
+        "primary-ready": {"primary"},
+        "secondary-school": {"secondary"},
+        "primary-school-promoted": {"primary"},
+        "secondary-zh": {"secondary"},
+        "primary-zh": {"primary"},
+        "crlf-secondary": {"secondary"},
+        "double-cr": {"primary"},
+        "pressure-primary-only": {"primary"},
+        "pressure-secondary-only": {"secondary"},
+        "pressure-priority": {"secondary"},
+    }
+    if fixture in prescribed:
+        require(roles == prescribed[fixture], f"{fixture}: reading role priority not demonstrated")
+    for guide, e in zip(rows["guides"], m["guide_witnesses"], strict=True):
+        role = guide["role"]
+        guide_font = ordinary * 22 / 41 if role == "primary" else secondary * 18 / 25
+        require(
+            math.isclose(guide["font"], guide_font, abs_tol=0.001)
+            and (e["role"], e["text"]) == (role, guide["text"]),
+            "guide shrunk below its independent size or belongs to the wrong row",
+        )
+        l, t, r, b = guide["ink_bounds"]
+        box = e["bbox"]
+        require(
+            box
+            == [
+                math.floor(l * 0.75),
+                math.floor(t * 0.75),
+                math.ceil(r * 0.75),
+                math.ceil(b * 0.75),
+            ]
+            and 0 <= box[0] < box[2] <= w
+            and 0 <= box[1] < box[3] <= h,
+            "unbound or clipped reading ink region",
+        )
+        independent_stock(e["comparison"])
+        require(
+            e["comparison"]["compared_bytes"] == (box[3] - box[1]) * w * 4
+            and e["guide_only_ink"] > 0
+            and guide_pixels(paths, w, box)
+            == (e["ink"], e["without_guides_ink"], e["guide_only_ink"], 0),
+            "actual independent guide ink missing, unexplained or also present without guides",
+        )
+
+
+def measured(kind, m, raws, *, paths=None):
     """Read substantive test measurements, not merely a passing process exit."""
     size = 4 * m["width"] * m["height"] if "width" in m and "height" in m else None
     if kind == "stale_front":
@@ -190,6 +415,8 @@ def measured(kind, m, raws):
             == [m["attribution"][k + "_frame_id"] for k in ("old", "new")],
             "active primary/secondary not witnessed during fractional movement",
         )
+    elif kind == "reading_content":
+        reading_measurement(m, raws, paths)
     else:
         independent_stock(m["comparison"], exact=m["exact_required"])
         require(
@@ -242,21 +469,20 @@ def passed_tests(text):
     return passed
 
 
-def verify(stage, trial_sha, source_sha, load, sha256):
+def bound_files(stage, sha256):
     stage = stage.resolve()
     hashed = {}
-    executed_by_log = {}
 
     def path(name):
         if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_./-]+", name):
-            raise ValueError("unsafe native proof path")
+            raise ValueError("unsafe evidence path")
         p = PurePosixPath(name)
         if p.is_absolute() or ".." in p.parts or p.as_posix() != name:
-            raise ValueError("unsafe native proof path")
+            raise ValueError("unsafe evidence path")
         resolved = (stage / name).resolve(strict=True)
         require(
             resolved.is_relative_to(stage) and resolved.is_file(),
-            "native proof escapes the stage or is not a file",
+            "evidence escapes its root or is not a file",
         )
         return resolved
 
@@ -264,8 +490,15 @@ def verify(stage, trial_sha, source_sha, load, sha256):
         p = path(name)
         if p not in hashed:
             hashed[p] = sha256(p)
-        require(digest == hashed[p], f"native proof hash mismatch: {name}")
+        require(digest == hashed[p], f"evidence hash mismatch: {name}")
         return p
+
+    return path, checked
+
+
+def verify(stage, trial_sha, source_sha, load, sha256):
+    path, checked = bound_files(stage, sha256)
+    executed_by_log = {}
 
     try:
         file = path("checks/quality-proof.json")
@@ -350,7 +583,16 @@ def verify(stage, trial_sha, source_sha, load, sha256):
                     and len(names) == len(by_name),
                     "missing/aliased native raw roles",
                 )
-                measured(kind, m, {k: by_name[v] for k, v in names.items()})
+                measured(
+                    kind,
+                    m,
+                    {k: by_name[v] for k, v in names.items()},
+                    paths=(
+                        {k: mp.parent / v for k, v in names.items()}
+                        if kind == "reading_content"
+                        else None
+                    ),
+                )
             if kind == "active_self":
                 require(
                     all(
@@ -362,6 +604,15 @@ def verify(stage, trial_sha, source_sha, load, sha256):
                         for target in (1, 1.2)
                     ),
                     "missing normal/large active text witness",
+                )
+            elif kind == "reading_content":
+                require(
+                    READING_FIXTURES <= {f for f, s in covered if s == 1}
+                    and any(
+                        f == "secondary-school" and math.isclose(s, 1.2, abs_tol=1e-6)
+                        for f, s in covered
+                    ),
+                    "missing stock reading fit, role, projection or priority control",
                 )
             elif kind == "stock_content":
                 fixtures = {fixture for fixture, scale in covered if scale == 1}

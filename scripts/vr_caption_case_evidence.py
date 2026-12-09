@@ -300,6 +300,200 @@ def remaining(fraction):
     return 1.0 - bezier((lo + hi) / 2, 0.61, 1.0)
 
 
+def reading_units(slot, role):
+    source = slot.get(role + "_reading_text") or slot["main" if role == "primary" else "secondary"]
+    spans = slot.get(role + "_readings")
+    if spans is None:
+        return ()
+    require(isinstance(spans, list) and spans, "empty serialized reading annotation")
+    offset = 0
+    units = []
+    for s in spans:
+        base = s["text"]
+        require(
+            isinstance(base, str)
+            and base
+            and s["start"] == offset
+            and s["end"] == offset + len(base)
+            and source.startswith(base, offset),
+            f"{role}: reading unit detached from its caption source",
+        )
+        offset += len(base)
+        if s.get("reading") is not None:
+            require(
+                isinstance(s["reading"], str)
+                and s["reading"].strip()
+                and (s["language"], s["scheme"])
+                in {("ko", "rr"), ("ja", "furigana"), ("zh", "pinyin")},
+                f"{role}: missing reading text, language or scheme",
+            )
+            units.append((base, s["reading"], s["language"], s["scheme"]))
+    require(offset == len(source) and units, f"{role}: incomplete source-aligned annotation")
+    return tuple(units)
+
+
+def reading_region(geometry, slots, index):
+    viewport = geometry["viewport"][1]
+    scale = geometry["raster_scale"]
+    require(scale == 0.75, "unexpected reading probe raster scale")
+    center = (
+        2 * geometry["top_px"] + geometry["pitch_px"] + geometry["ordinary_block_height_px"]
+    ) / (2 * scale)
+    divider = math.floor(center - 6 + 0.5)
+    end, start = math.floor(divider * scale), math.ceil((divider + 12) * scale)
+    h = min(end, viewport - start)
+    require(0 < h and end < start < viewport, "reading viewport has no protected fixed slot")
+    if len(slots) == 1 and not slots[0]["peer"]:
+        top = (viewport - h + 1) // 2
+    elif len(slots) == 2 and index == 0:
+        top = (end - h) // 2
+    else:
+        top = start + (viewport - start - h) // 2
+    return top, h
+
+
+def reading_sequence(report, marks):
+    pending, half, ready, revised, settled, promoted, expiry = (
+        marks[name]
+        for name in (
+            "lone-pending",
+            "half-up",
+            "guide-ready",
+            "text-revision",
+            "half-rest",
+            "promoted",
+            "retarget-expiry",
+        )
+    )
+    (lone,) = pending["slots"]
+    before, school = half["slots"]
+    annotated, same_school = ready["slots"]
+    translated, still_school = revised["slots"]
+    promoted_school, chinese = promoted["slots"]
+    require(
+        lone == before
+        and not before["peer"]
+        and before.get("primary_reading_eligible") is True
+        and not reading_units(before, "primary")
+        and len(pending["layout"]["blocks"][0]["primary_lines"]) == 2,
+        "pending reading must show the two-row Self base before conversion",
+    )
+    require(
+        before["id"] == annotated["id"] == translated["id"]
+        and school == same_school == still_school
+        and before["main"] == annotated["main"] == translated["main"]
+        and before["secondary"] == annotated["secondary"]
+        and translated["secondary"] != annotated["secondary"]
+        and settled["slots"] == revised["slots"],
+        "guide completion revised an unrelated caption, base text or identity",
+    )
+    korean = reading_units(annotated, "primary")
+    japanese = reading_units(school, "secondary")
+    mandarin = reading_units(chinese, "secondary")
+    require(
+        {u[1] for u in korean} >= {"gachi", "hakgyo"}
+        and all(u[2] == "ko" for u in korean)
+        and reading_units(translated, "primary") == korean
+        and not reading_units(annotated, "secondary")
+        and japanese
+        and all(u[2] == "ja" for u in japanese)
+        and not reading_units(school, "primary")
+        and promoted_school["id"] == school["id"]
+        and reading_units(promoted_school, "primary") == japanese
+        and not reading_units(promoted_school, "secondary")
+        and mandarin
+        and all(u[2] == "zh" for u in mandarin)
+        and not reading_units(chinese, "primary"),
+        "missing or misassigned Korean, Japanese promoted, or Chinese secondary reading units",
+    )
+    require(
+        expiry["slots"] == [promoted_school]
+        and marks["retarget-rest"]["slots"] == expiry["slots"]
+        and not marks["clear"]["slots"]
+        and not marks["idle"]["slots"],
+        "expired reading or base remains present",
+    )
+    first_pair = marks["reference-pair"]["slots"]
+    full, lower = marks["overflow"]["slots"]
+    require(
+        len(first_pair) == 2
+        and all(reading_units(first_pair[0], role) for role in ("primary", "secondary"))
+        and all(reading_units(full, role) for role in ("primary", "secondary"))
+        and reading_units(lower, "primary") == mandarin
+        and marks["overflow-hold"]["slots"] == [full, lower],
+        "missing both-fit, pressure-priority or one-sided promoted Pinyin scene",
+    )
+    for name, m in marks.items():
+        for i, (slot, block) in enumerate(zip(m["slots"], m["layout"]["blocks"], strict=True)):
+            rows = block["rows"]
+            wanted = {
+                role: [word for u in reading_units(slot, role) for word in u[1].split()]
+                for role in ("primary", "secondary")
+            }
+            if name in ("overflow", "overflow-hold") and i == 0:
+                wanted["primary"] = []
+            require(
+                quality.guide_tokens(rows) == wanted,
+                "visible guides did not match the surviving role and source units",
+            )
+            base = slot.get("primary_reading_text") or slot["main"]
+            sub = slot.get("secondary_reading_text") or slot["secondary"]
+            primary = rows["primary"]
+            secondary = rows["secondary"]
+            require(
+                0 < len(primary) <= 2
+                and [row["text"] for row in primary] == block["primary_lines"]
+                and "".join("".join(block["primary_lines"]).split()) == "".join(base.split())
+                and (secondary["text"] if secondary else "")
+                == (block["secondary_line"] or "")
+                == sub
+                and not block["truncated_primary"]
+                and not block["truncated_secondary"],
+                "missing base text or exceeded two-primary/one-secondary reading budget",
+            )
+            top, height = reading_region(report["geometry"], m["slots"], i)
+            scale = report["geometry"]["raster_scale"]
+            require(
+                math.isclose(block["logical_top"] * scale, top, abs_tol=0.001)
+                and math.isclose(block["logical_bottom"] * scale, top + height, abs_tol=0.001),
+                "reading changed the fixed slot bounds",
+            )
+            for row in (*primary, *([secondary] if secondary else []), *rows["guides"]):
+                l, t, r, b = row["ink_bounds"]
+                require(
+                    0 <= l * scale <= r * scale <= report["geometry"]["viewport"][0]
+                    and top <= math.floor(t * scale) <= math.ceil(b * scale) <= top + height,
+                    "shaped base or guide is outside its protected reading slot",
+                )
+    for start, end in (
+        ("reference-pair", "lone-pending"),
+        ("half-rest", "promoted"),
+        ("retarget-rest", "overflow"),
+        ("overflow", "clear"),
+        ("clear", "idle"),
+    ):
+        require(
+            marks[end]["scheduled_ms"] - marks[start]["scheduled_ms"] >= 1000,
+            "reading condition is scheduled too briefly for observation",
+        )
+    if report["variant"] == "scroll" and report["mode"] == "offline":
+        require(
+            half["published_shift_px"]
+            > ready["published_shift_px"]
+            > revised["published_shift_px"]
+            > 0
+            and half["phase_origin_ms"] == ready["phase_origin_ms"] == revised["phase_origin_ms"]
+            and settled["anchor_generation"] == half["published_generation"]
+            and ns(settled["due_ms"]) == ns(half["phase_origin_ms"]) + ns(report["duration_ms"])
+            and settled["published_shift_px"] == marks["retarget-rest"]["published_shift_px"] == 0,
+            "guide callback or same-turn text revision restarted the original motion clock",
+        )
+
+
+def has_divider(case, mark):
+    return case == "divider" or (case == "readings" and len(mark["slots"]) == 2)
+
+
 def handoff_evidence(report, previous, current, prior_frame, publication, key, old_y, new_y):
     """Different semantic sources may rasterize glyph edges differently; they may not move ink."""
     old_i = next(i for i, t in enumerate(previous["slots"]) if t["id"] == key)
@@ -332,7 +526,7 @@ def handoff_evidence(report, previous, current, prior_frame, publication, key, o
 
     old_other = rows(previous, 1 - old_i, prior)
     new_other = rows(current, 1 - new_i, shift)
-    with_rule = report["case"] == "divider"
+    with_rule = has_divider(report["case"], previous) or has_divider(report["case"], current)
     count = sum(
         y not in old_other and y not in new_other and (not with_rule or abs(y - height // 2) >= 10)
         for y in rows(previous, old_i, prior)
@@ -390,7 +584,7 @@ def source_oracle(report, mark, event, expected):
     size = math.prod(report["geometry"]["viewport"]) * 4
     if mark["ink_policy"]["canonical_exception"]:
         size = 0  # Direct canonical rendering is checked by matched rests and the independent stock witness.
-    elif report["case"] == "divider":
+    elif has_divider(report["case"], mark):
         x0, y0, x1, y1 = mark["validation"]["fixed_divider_bbox"]
         size -= (x1 - x0) * (y1 - y0) * 4
     require(
@@ -439,6 +633,11 @@ def motion_clock(report, marks, publications, *, verify_pixels=False):
             for i, slot in enumerate(mark["slots"]):
                 rank = i if len(ids) == 2 else (1 if slot["peer"] else 0.5)
                 canonical = report["geometry"]["top_px"] + rank * report["geometry"]["pitch_px"]
+                if report["case"] == "readings" and any(
+                    slot.get(role + "_reading_eligible") or slot.get(role + "_readings")
+                    for role in ("primary", "secondary")
+                ):
+                    canonical, _ = reading_region(report["geometry"], mark["slots"], i)
                 require(
                     abs(positions[slot["id"]] - canonical) <= 0.5,
                     "source slot is not at its canonical placement",
@@ -622,6 +821,7 @@ def inspect(report, directory, *, codec=None, previous=None):
         "divider",
         "large",
         "ink-exception",
+        "readings",
     ):
         return None
     offline = report["mode"] == "offline"
@@ -652,6 +852,8 @@ def inspect(report, directory, *, codec=None, previous=None):
         publications, fronts = successful_fronts(report, marks)
         motion_clock(report, marks, publications, verify_pixels=offline)
         publication_clock(report, by_name, publications)
+        if case == "readings":
+            reading_sequence(report, by_name)
         if case == "revision":
             revision(by_name, compare_moving_samples=offline and report["variant"] == "scroll")
         if case == "ink-exception":
@@ -699,7 +901,7 @@ def inspect(report, directory, *, codec=None, previous=None):
             )
             canonical = (
                 v["source_oracle"]["expected_shift_px"] == 0
-                and case != "divider"
+                and not has_divider(case, m)
                 and not m["ink_policy"]["canonical_exception"]
             )
             require(
@@ -724,7 +926,8 @@ def inspect(report, directory, *, codec=None, previous=None):
                 f"{name}: missing or incorrect full submitted viewport readback",
             )
             captures[name] = rest.png_digest(directory / name)
-            if case == "divider":
+            rule = has_divider(case, m)
+            if rule:
                 box = v["fixed_divider_bbox"]
                 core = v["divider_core"]
                 x0, y0, x1, y1 = box
@@ -740,12 +943,17 @@ def inspect(report, directory, *, codec=None, previous=None):
                     "fixed divider position, extent or color changed",
                 )
                 fixed = box, core
+            elif case == "readings":
+                require(
+                    v["fixed_divider_bbox"] is None and v["divider_core"] is None,
+                    f"{name}: unexpected divider on an empty or one-turn reading scene",
+                )
             if codec is not None:
                 with codec[0].open(directory / name, formats=["PNG"]) as image:
                     require(
                         list(image.size) == view and image.mode == "RGBA", "invalid case viewport"
                     )
-                    if fixed:
+                    if rule:
                         with image.crop(tuple(fixed[1]["rect"])) as pixels:
                             expected = tuple((v, v) for v in fixed[1]["rgba"])
                             require(

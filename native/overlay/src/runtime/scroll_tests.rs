@@ -46,6 +46,179 @@ fn graphics_scroll_renderer() -> CaptionRenderer {
     CaptionRenderer::new_for_scroll_view(None, Geometry::new(1.)).unwrap()
 }
 
+fn station_guide() -> Arc<[crate::readings::ReadingSpan]> {
+    Arc::from([crate::readings::ReadingSpan {
+        start: 0,
+        end: 1,
+        text: "駅".into(),
+        reading: Some("えき".into()),
+        language: Some("ja".into()),
+        scheme: Some("furigana".into()),
+    }])
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn basic_scroll_owner_guided_peer_keeps_submitted_ink_at_its_reflow_origin() {
+    let mut peer = slot_block("peer:p", "p", 1, "peer", "Station");
+    peer.secondary_text = "駅".into();
+    peer.secondary_language = Some("ja".into());
+    peer.readings.secondary_reading_eligible = true;
+    let mut h = MotionHarness::configured(
+        graphics_scroll_renderer(), QuietTailProfile::default(), false, peer.clone(), true,
+    ).await;
+    let pixels = |h: &MotionHarness| {
+        let front = &h.owner.runtime.retained_frame.as_ref().unwrap().frame;
+        assert_eq!((front.width(), front.height()), (3072, 792));
+        h.owner.renderer.as_ref().unwrap().viewport_pixels_for_test(front)
+    };
+    let before = pixels(&h);
+    let initial = h.submitted_scroll();
+    peer.readings.secondary_readings = Some(station_guide());
+    h.scroll_admit(vec![peer.clone()]);
+    h.scroll_submit(true).await.unwrap();
+    let guided = pixels(&h);
+    assert_ne!(h.submitted_scroll().source, initial.source);
+    assert_eq!(h.submitted_scroll().shift, 0.);
+    assert!(h.owner.next_scroll_due().is_none());
+    let frame = &h.owner.runtime.retained_frame.as_ref().unwrap().frame;
+    assert!(frame.layout().visible_blocks[0].reading_lines.iter().any(|l| l.text.contains("えき")));
+    assert!(before != guided, "guide completion did not repaint the submitted texture");
+    let submissions: Vec<_> = h.owner.runtime.presentation_diagnostics().records().iter()
+        .filter(|r| r.stage == crate::presentation::PresentationStage::SubmissionReturned)
+        .map(|r| r.logical_revision)
+        .collect();
+    assert!(matches!(submissions.as_slice(), [base, ready] if base == ready));
+
+    async fn publish_pair(h: &mut MotionHarness, upper: &OverlayPresentationBlock, lower: serde_json::Value) {
+        let revision = h.owner.runtime.state().snapshot().revision + 1;
+        send_motion_socket(&mut h.ws, json!({"type":"snapshot","payload":{
+            "revision":revision, "blocks":[upper, lower]
+        }})).await;
+        let message = h.bridge.next_message().await;
+        assert!(h.owner.runtime.admit_bridge_message(message, &mut h.bridge, &h.logger).await.unwrap());
+        assert!(matches!(h.owner.present_due_frame(&mut h.bridge, &h.logger).await.unwrap(),
+            Some(FrameCycleOutcome::Submitted)));
+    }
+    tokio::time::pause();
+    let active = json!({
+        "id":"peer:preview", "occupant_key":"peer:school", "appearance_seq":2, "channel":"peer",
+        "block_variant":"active_peer", "primary_text":"", "secondary_text":"学校", "secondary_language":"ja"
+    });
+    publish_pair(&mut h, &peer, active).await;
+    assert_eq!(h.submitted_scroll().shift, 401.);
+    let ink_rows = |p: &[u8]| -> Vec<usize> {
+        p.chunks_exact(3072 * 4).enumerate().skip(402)
+            .filter_map(|(y, row)| row.chunks_exact(4).any(|px| px[3] >= 128).then_some(y))
+            .collect()
+    };
+    let old_rows = ink_rows(&guided);
+    assert!(!old_rows.is_empty());
+    assert_eq!(ink_rows(&pixels(&h)), old_rows, "the surviving base or its guide jumped");
+    let deadline = h.owner.runtime.scroll.as_ref().unwrap().deadline().unwrap();
+    let entry = h.owner.runtime.state().scene().slots()[1].as_ref().unwrap().slot_entry_order;
+    let ink_center = |p: &[u8], line: &crate::CaptionLineLayout, shift: f64| {
+        let bounds = line.visual_bounds;
+        let y0 = (f64::from(bounds.top_px) * 0.75 + shift).floor() as usize;
+        let y1 = (f64::from(bounds.bottom_px) * 0.75 + shift).ceil() as usize;
+        let mut extent = None;
+        for row in p.chunks_exact(3072 * 4).take(y1).skip(y0) {
+            for (x, px) in row.chunks_exact(4).enumerate() {
+                if px[3] > 192 && px[..3].iter().any(|&v| v > 150) {
+                    let (left, right) = extent.get_or_insert((x, x));
+                    *left = (*left).min(x);
+                    *right = (*right).max(x);
+                }
+            }
+        }
+        let (lo, hi) = extent.expect("missing submitted glyph ink");
+        (lo + hi) as f32 / 2.
+    };
+    tokio::time::advance(Duration::from_millis(140)).await;
+    h.owner.runtime.redraw_requested = true;
+    h.scroll_submit(true).await.unwrap();
+    let preview = h.submitted_scroll();
+    let lower = &h.owner.runtime.retained_frame.as_ref().unwrap().frame.layout().visible_blocks[1];
+    assert!(lower.primary_lines.iter().all(|l| l.text.is_empty()) && lower.reading_lines.is_empty());
+    let source = lower.secondary_line.as_ref().unwrap();
+    assert_eq!(source.text, "学校");
+    ink_center(&pixels(&h), source, preview.shift);
+
+    tokio::time::advance(Duration::from_millis(15)).await;
+    publish_pair(&mut h, &peer, json!({
+        "id":"peer:final", "occupant_key":"peer:school", "appearance_seq":2, "channel":"peer",
+        "block_variant":"finalized", "peer_primary_is_source":true, "primary_language":"ja",
+        "primary_text":"学\n校", "primary_reading_text":"学校", "primary_reading_eligible":true,
+        "primary_readings":[{"start":0,"end":2,"text":"学校","reading":"がっこう","language":"ja","scheme":"furigana"}],
+        "secondary_enabled":false
+    })).await;
+    let promoted = h.submitted_scroll();
+    assert_ne!(promoted.source, preview.source);
+    assert!(promoted.shift > 0. && promoted.shift < preview.shift);
+    assert_eq!(h.owner.runtime.scroll.as_ref().unwrap().deadline(), Some(deadline));
+    assert_eq!(h.owner.runtime.state().scene().slots()[1].as_ref().unwrap().slot_entry_order, entry);
+    let lower = &h.owner.runtime.retained_frame.as_ref().unwrap().frame.layout().visible_blocks[1];
+    assert!(lower.secondary_line.is_none());
+    let [base] = lower.primary_lines.as_slice() else { panic!("promoted base was split") };
+    let [guide] = lower.reading_lines.as_slice() else { panic!("missing source-aligned guide") };
+    assert_eq!((base.text.as_str(), guide.text.as_str()), ("学校", "がっこう"));
+    assert!(base.visual_bounds.bottom_px <= guide.visual_bounds.top_px
+        || guide.visual_bounds.bottom_px <= base.visual_bounds.top_px);
+    let output = pixels(&h);
+    assert!((ink_center(&output, base, promoted.shift) - ink_center(&output, guide, promoted.shift)).abs()
+        < guide.font_size_px * 0.75 * 0.25);
+    tokio::time::advance(deadline - Instant::now()).await;
+    h.owner.runtime.redraw_requested = true;
+    h.scroll_submit(true).await.unwrap();
+    assert_eq!(h.submitted_scroll().shift, 0.);
+    assert!(h.owner.next_scroll_due().is_none());
+    tokio::time::resume();
+    h.shutdown().await;
+}
+
+#[tokio::test]
+async fn basic_scroll_owner_same_turn_eligibility_and_late_guide_keep_the_original_deadline() {
+    let mut a = slot_block("self:a", "a", 1, "self", "Station");
+    let b = slot_block("peer:b", "b", 2, "peer", "Next");
+    let mut h = MotionHarness::configured(
+        CaptionRenderer::new_for_test().unwrap(), QuietTailProfile::default(), false, a.clone(), true,
+    ).await;
+    tokio::time::pause();
+    h.scroll_admit(vec![a.clone(), b.clone()]);
+    h.scroll_submit(true).await.unwrap();
+    let opening = h.submitted_scroll();
+    assert_eq!(opening.shift, 189.);
+    let deadline = h.owner.runtime.scroll.as_ref().unwrap().deadline().unwrap();
+    a.secondary_text = "駅".into();
+    a.secondary_language = Some("ja".into());
+    a.readings.secondary_reading_eligible = true;
+    let mut previous = opening;
+    for (ms, ready) in [(40, false), (80, true)] {
+        tokio::time::advance(Duration::from_millis(40)).await;
+        if ready { a.readings.secondary_readings = Some(station_guide()); }
+        h.scroll_admit(vec![a.clone(), b.clone()]);
+        h.scroll_submit(true).await.unwrap();
+        let submitted = h.submitted_scroll();
+        assert_ne!(submitted.source, previous.source);
+        let expected = opening.shift * (1. - crate::basic_scroll::progress(f64::from(ms)));
+        assert!((submitted.shift - expected).abs() < 1e-6);
+        assert_eq!(h.owner.runtime.scroll.as_ref().unwrap().deadline(), Some(deadline));
+        previous = submitted;
+    }
+    tokio::time::advance(deadline - Instant::now()).await;
+    h.owner.runtime.redraw_requested = true;
+    h.scroll_submit(true).await.unwrap();
+    assert_eq!(h.submitted_scroll().shift, 0.);
+    assert!(h.owner.next_scroll_due().is_none());
+    a.readings = Default::default();
+    h.scroll_admit(vec![a, b]);
+    h.scroll_submit(true).await.unwrap();
+    assert_eq!(h.submitted_scroll().shift, 0.);
+    assert!(h.owner.next_scroll_due().is_none());
+    tokio::time::resume();
+    h.shutdown().await;
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn basic_scroll_owner_waits_for_actual_pixels_and_gates_terminal_redraw() {
@@ -200,7 +373,9 @@ async fn basic_scroll_owner_clear_preempts_exception_and_hides_before_draining()
 #[tokio::test]
 async fn basic_scroll_owner_retargets_from_actual_front_across_failed_and_coalesced_sources() {
     let a = slot_block("self:a", "a", 1, "self", "old");
-    let b = slot_block("peer:b", "b", 2, "peer", "survivor");
+    let mut b = slot_block("peer:b", "b", 2, "peer", "駅");
+    b.readings.primary_reading_eligible = true;
+    b.secondary_text = "Station".into();
     let c = slot_block("self:c", "c", 3, "self", "newest");
     let mut h = MotionHarness::configured(CaptionRenderer::new_for_test().unwrap(), QuietTailProfile::P05, false, a.clone(), true).await;
     h.scroll_admit(vec![a, b.clone()]);
@@ -215,9 +390,10 @@ async fn basic_scroll_owner_retargets_from_actual_front_across_failed_and_coales
     h.owner.openvr.as_mut().unwrap().reject_next = true;
     assert!(matches!(h.scroll_submit(true).await, Err(RuntimeFailure::OpenVr(_))));
     assert_eq!(h.submitted_scroll(), front);
+    b.readings.primary_readings = Some(station_guide());
     h.scroll_admit(vec![b.clone(), c.clone()]);
     h.scroll_submit(true).await.unwrap();
-    assert_eq!(h.submitted_scroll().shift, front.shift + f64::from(Geometry::new(1.).pitch));
+    assert_eq!(h.submitted_scroll().shift, front.shift + 401.);
     h.scroll_admit(vec![c]);
     h.scroll_admit(vec![b]);
     h.scroll_submit(true).await.unwrap();

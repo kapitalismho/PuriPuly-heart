@@ -20,6 +20,7 @@ from puripuly_heart.app.ports.ui_presentation import (
     UIEventBridgePort,
     UiPresentationPort,
 )
+from puripuly_heart.core.readings import ReadingService
 from puripuly_heart.ui.event_bridge import (
     AppDashboardEventDestination,
     AppHistoryEventDestination,
@@ -106,10 +107,12 @@ class FletUiPresentationAdapter:
         *,
         event_queue: object,
         runtime_logging: object,
+        reading_service: ReadingService | None = None,
     ) -> UIEventBridgePort:
         return UIEventBridge(
             event_queue=event_queue,
             runtime_logging=runtime_logging,
+            reading_service=reading_service,
             dashboard_destination=AppDashboardEventDestination(
                 getattr(self._app, "view_dashboard", None)
             ),

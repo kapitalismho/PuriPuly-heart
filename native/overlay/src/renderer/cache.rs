@@ -88,12 +88,14 @@ pub(crate) struct CachedLineLayoutTemplate {
     pub origin_y: f32,
     pub font_size_px: f32,
     pub visual_bounds: VisualBounds,
+    pub retained: Option<super::types::RetainedLine>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CachedBlockLayoutTemplate {
     pub primary_lines: Vec<CachedLineLayoutTemplate>,
     pub secondary_line: Option<CachedLineLayoutTemplate>,
+    pub reading_lines: Vec<CachedLineLayoutTemplate>,
     pub secondary_reserved: bool,
     pub bounds: BlockBounds,
     pub visual_bounds: VisualBounds,
@@ -217,6 +219,7 @@ mod tests {
         LayoutCacheKey {
             primary_text: format!("primary {seed}"),
             secondary_text: format!("secondary {seed}"),
+            readings: Default::default(),
             primary_style_key: style_key("ko"),
             secondary_style_key: style_key("ja"),
             channel: None,
@@ -243,8 +246,10 @@ mod tests {
                 origin_y: 20.0,
                 font_size_px: 128.0,
                 visual_bounds: VisualBounds::new(0.0, 0.0, 100.0, 140.0),
+                retained: None,
             }],
             secondary_line: None,
+            reading_lines: Vec::new(),
             secondary_reserved: true,
             bounds: BlockBounds::new(0.0, 0.0, 200.0, 240.0),
             visual_bounds: VisualBounds::new(0.0, 0.0, 200.0, 240.0),

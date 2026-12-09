@@ -2,11 +2,10 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::readings::CaptionReadings;
 use crate::renderer::CaptionLayoutPolicy;
 
 pub(crate) const SLOT_COUNT: usize = 2;
-const SLOT_TOP_PADDING_PX: f32 = 40.0;
-const SLOT_SPACING_PX: f32 = 36.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OverlayPresentationCalibration {
@@ -50,6 +49,7 @@ pub enum OverlayPresentationBlockVariant {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(remote = "Self")]
 pub struct OverlayPresentationBlock {
     pub id: String,
     pub occupant_key: String,
@@ -67,6 +67,8 @@ pub struct OverlayPresentationBlock {
     pub primary_language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secondary_language: Option<String>,
+    #[serde(flatten)]
+    pub readings: CaptionReadings,
     #[serde(default)]
     pub update_id: Option<String>,
     #[serde(default)]
@@ -84,6 +86,25 @@ pub struct OverlayPresentationBlock {
     #[serde(default)]
     pub speaker_style: Option<String>,
 }
+
+impl Serialize for OverlayPresentationBlock {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for OverlayPresentationBlock {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut block = Self::deserialize(deserializer)?;
+        let finalized_peer = block.channel == "peer"
+            && block.block_variant == OverlayPresentationBlockVariant::Finalized;
+        block
+            .readings
+            .validate(&block.primary_text, &block.secondary_text, finalized_peer);
+        Ok(block)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NativeFreshRenderGenerations {
     #[serde(default, rename = "self", skip_serializing_if = "Option::is_none")]
@@ -241,6 +262,7 @@ pub struct OverlaySlot {
     pub secondary_enabled: bool,
     pub primary_language: Option<String>,
     pub secondary_language: Option<String>,
+    pub readings: CaptionReadings,
     pub update_id: Option<String>,
     pub origin_wall_clock_ms: Option<u64>,
     pub session_scope: Option<String>,
@@ -267,6 +289,7 @@ impl OverlaySlot {
             secondary_enabled: block.secondary_enabled,
             primary_language: block.primary_language.clone(),
             secondary_language: block.secondary_language.clone(),
+            readings: block.readings.clone(),
             update_id: block.update_id.clone(),
             origin_wall_clock_ms: block.origin_wall_clock_ms,
             session_scope: block.session_scope.clone(),
@@ -286,6 +309,7 @@ impl OverlaySlot {
         self.secondary_enabled = block.secondary_enabled;
         self.primary_language = block.primary_language.clone();
         self.secondary_language = block.secondary_language.clone();
+        self.readings.clone_from(&block.readings);
         self.update_id = block.update_id.clone();
         self.origin_wall_clock_ms = block.origin_wall_clock_ms;
         self.session_scope = block.session_scope.clone();
@@ -417,23 +441,25 @@ impl OverlayScene {
     }
 
     fn recompute_slot_anchors(&mut self, text_scale: f32) {
+        let count = self.slots.iter().flatten().count();
         if self.canonical_scroll {
             let geometry = crate::basic_scroll::Geometry::new(text_scale);
-            let count = self.slots.iter().flatten().count();
             for (index, slot) in self.slots.iter_mut().flatten().enumerate() {
-                let (slot_index, row) = geometry.anchor(count, index, slot.channel == "peer");
+                let (slot_index, row) = geometry.effective_anchor(count, index, slot.channel == "peer",
+                    slot.readings.eligible(&slot.primary_text, slot.secondary_enabled));
                 slot.slot_index = slot_index;
                 slot.anchor_top_px = row as f32 / crate::basic_scroll::SCALE;
             }
             return;
         }
-        let slot_height_px =
-            CaptionLayoutPolicy::default().stable_block_height_px(true, text_scale);
+        let policy = CaptionLayoutPolicy::default();
+        let region = policy.native_reading_region(text_scale);
         for (slot_index, slot) in self.slots.iter_mut().enumerate() {
             if let Some(slot) = slot {
                 slot.slot_index = slot_index;
-                slot.anchor_top_px =
-                    SLOT_TOP_PADDING_PX + slot_index as f32 * (slot_height_px + SLOT_SPACING_PX);
+                slot.anchor_top_px = if slot.readings.eligible(&slot.primary_text, slot.secondary_enabled) {
+                    region.anchor(slot_index, count == 1 && slot.channel != "peer") as f32
+                } else { policy.ordinary_slot_top(slot_index,text_scale) };
             }
         }
     }

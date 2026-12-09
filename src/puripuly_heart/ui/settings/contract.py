@@ -53,7 +53,7 @@ class SettingsProviderIntents:
     settings_secrets: SettingsSecretsPort
     custom_stt_secret_changed: Callable[[], None] | None = None
     chatgpt: SettingsChatGptIntents | None = None
-    open_model_assets: Callable[[], None] | None = None
+    open_model_assets: Callable[[str | None], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,8 +248,9 @@ class SettingsGeneralSurfaceSlots:
     vrchat_mic_intercept: ft.Control
     telemetry_enabled: ft.Control
     activation_notice: ft.Control
-    activation_notice_middle: ft.Control
+    model_assets: ft.Control
     activation_notice_trailing: ft.Control
+    readings: tuple[ft.Control, ft.Control, ft.Control]
 
 
 @dataclass(frozen=True, slots=True)

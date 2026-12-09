@@ -86,6 +86,7 @@ from puripuly_heart.domain.events import (
     UIEventType,
 )
 from puripuly_heart.domain.models import Transcript, Translation
+from puripuly_heart.domain.readings import ReadingContext, merge_reading_contexts
 from puripuly_heart.domain.recognition import RecognitionTextOrigin
 
 _PROMO_INTERVAL_SEC = 300.0
@@ -163,6 +164,9 @@ class SelfTranslationChannelOwner:
     )
     _scoped_publication_ids: dict[STTProviderTurnIdentity, UUID] = field(default_factory=dict)
     _scoped_publication_text: dict[STTProviderTurnIdentity, str] = field(default_factory=dict)
+    _scoped_reading_contexts: dict[STTProviderTurnIdentity, ReadingContext] = field(
+        default_factory=dict
+    )
     _scoped_publication_origins: dict[
         STTProviderTurnIdentity, tuple[RecognitionTextOrigin, ...]
     ] = field(default_factory=dict)
@@ -399,10 +403,14 @@ class SelfTranslationChannelOwner:
         operation_identity = current_diagnostic_operation()
         utterance_id = uuid4()
         self.runtime.remember_source(utterance_id, source)
+        config = self.config_snapshot().value
         transcript = Transcript(
             utterance_id=utterance_id,
             text=text,
             is_final=True,
+            reading_context=ReadingContext(
+                source_mode="explicit", source_language=config.source_language
+            ),
             created_at=self.clock.now(),
         )
         await self._handle_transcript(
@@ -533,19 +541,19 @@ class SelfTranslationChannelOwner:
         if isinstance(event, STTProviderTurnUpdate):
             if event.stability != "stable":
                 return
-            text, origins = self._stt_consumption.consume_with_origins(event)
+            text, origins, context = self._stt_consumption.consume_with_evidence(event)
             if not text:
                 return
             if low_latency_mode:
-                await self._apply_scoped_contribution(event.identity, text, origins)
+                await self._apply_scoped_contribution(event.identity, text, origins, context)
             return
 
-        text, origins = self._stt_consumption.consume_with_origins(event)
+        text, origins, context = self._stt_consumption.consume_with_evidence(event)
         try:
             if low_latency_mode:
                 if text:
-                    await self._apply_scoped_contribution(event.identity, text, origins)
-                await self._settle_scoped_terminal(event.identity)
+                    await self._apply_scoped_contribution(event.identity, text, origins, context)
+                await self._settle_scoped_terminal(event)
             elif event.text and event.text_authority != "none":
                 utterance_id = event.identity.segment.segment_id
                 transcript = Transcript(
@@ -555,6 +563,10 @@ class SelfTranslationChannelOwner:
                     created_at=self.clock.now(),
                     channel="self",
                     final_language_runs=event.final_language_runs,
+                    reading_context=replace(
+                        event.identity.reading_context,
+                        detected_language=event.reading_detected_language,
+                    ),
                     final_speaker_runs=event.final_speaker_runs,
                     recognition_origins=event.recognition_origins,
                 )
@@ -620,12 +632,14 @@ class SelfTranslationChannelOwner:
             self._scoped_publication_ids.pop(event.identity, None)
             self._scoped_publication_text.pop(event.identity, None)
             self._scoped_publication_origins.pop(event.identity, None)
+            self._scoped_reading_contexts.pop(event.identity, None)
 
     async def _apply_scoped_contribution(
         self,
         identity: STTProviderTurnIdentity,
         text: str,
-        origins: tuple[RecognitionTextOrigin, ...] = (),
+        origins: tuple[RecognitionTextOrigin, ...],
+        context: ReadingContext,
     ) -> None:
         recognition_scope = self._recognition_scope(identity)
         self._settle_acoustic_continuation(identity.segment)
@@ -647,10 +661,22 @@ class SelfTranslationChannelOwner:
             self._scoped_publication_ids[identity] = publication_id
             self._scoped_publication_text[identity] = ""
             self._scoped_publication_origins[identity] = ()
+            self._scoped_reading_contexts.pop(identity, None)
         acoustic_id = identity.segment.segment_id
         self._scoped_endpoint_publication_ids[acoustic_id] = publication_id
         cumulative = self._scoped_publication_text.get(identity, "") + text
         offset = len(self._scoped_publication_text.get(identity, ""))
+        if offset:
+            context = merge_reading_contexts(
+                (
+                    (
+                        self._scoped_publication_text[identity],
+                        self._scoped_reading_contexts[identity],
+                    ),
+                    (text, context),
+                )
+            )
+        self._scoped_reading_contexts[identity] = context
         self._scoped_publication_origins[identity] = self._scoped_publication_origins.get(
             identity, ()
         ) + tuple(
@@ -676,13 +702,15 @@ class SelfTranslationChannelOwner:
                 is_final=True,
                 created_at=self.clock.now(),
                 channel="self",
+                reading_context=context,
                 recognition_origins=self._scoped_publication_origins[identity],
             ),
             recognition_scope=recognition_scope,
             source_identity=identity.segment,
         )
 
-    async def _settle_scoped_terminal(self, identity: STTProviderTurnIdentity) -> None:
+    async def _settle_scoped_terminal(self, terminal: STTProviderTurnTerminal) -> None:
+        identity = terminal.identity
         acoustic_id = identity.segment.segment_id
         self._settle_acoustic_continuation(identity.segment)
         buffer = self.merge_buffer
@@ -694,6 +722,27 @@ class SelfTranslationChannelOwner:
         if publication_id is None:
             await self._evaluate_speculative_next_action(buffer)
             return
+        if (
+            (terminal.reading_detected_language or terminal.final_language_runs)
+            and self._scoped_publication_text.get(identity) == terminal.text
+            and publication_id in buffer.reading_contexts
+        ):
+            # Stable text may already have been consumed. Bind the final evidence without
+            # re-admitting that text, launching a translation, or reopening a closed turn.
+            context = buffer.reading_contexts[publication_id]
+            if terminal.reading_detected_language:
+                context = replace(context, detected_language=terminal.reading_detected_language)
+            if (
+                any(run.language for run in terminal.final_language_runs)
+                and "".join(run.text for run in terminal.final_language_runs) == terminal.text
+            ):
+                context = replace(context, language_runs=terminal.final_language_runs)
+                if not buffer.recognition_origins.get(publication_id):
+                    start = len(terminal.text) - len(terminal.text.lstrip())
+                    context = context.sliced(
+                        terminal.text, start, start + len(terminal.text.strip())
+                    )
+            buffer.reading_contexts[publication_id] = context
         if acoustic_id in self.runtime.speech_ended_ids:
             self.runtime.speech_ended_ids.add(publication_id)
             end_time = self.runtime.utterance_start_times.get(acoustic_id)
@@ -759,6 +808,7 @@ class SelfTranslationChannelOwner:
         self._scoped_publication_ids.clear()
         self._scoped_publication_text.clear()
         self._scoped_publication_origins.clear()
+        self._scoped_reading_contexts.clear()
         self._scoped_endpoint_publication_ids.clear()
 
     async def handle_retired_stt_event(self, event: object) -> None:
@@ -1337,6 +1387,18 @@ class SelfTranslationChannelOwner:
             text += part
         return origins
 
+    def _merged_reading_context(self, buffer: _MergeBuffer) -> ReadingContext:
+        parts = []
+        previous = ""
+        for uid, part in zip(buffer.utterance_ids, buffer.parts, strict=True):
+            context = buffer.reading_contexts.get(uid, ReadingContext())
+            if previous and self._needs_space(previous, part):
+                parts.append((" ", replace(context, language_runs=(), detected_language="")))
+                previous += " "
+            parts.append((part, context))
+            previous += part
+        return merge_reading_contexts(tuple(parts))
+
     @staticmethod
     def _needs_space(left: str, right: str) -> bool:
         if not left or not right:
@@ -1640,6 +1702,11 @@ class SelfTranslationChannelOwner:
         if buffer.resume_utterance_id == acoustic_id:
             self._clear_resume_state(buffer)
         self._upsert_merge_part(buffer, transcript.utterance_id, text)
+        context = transcript.reading_context
+        if text != transcript.text:
+            start = len(transcript.text) - len(transcript.text.lstrip())
+            context = context.sliced(transcript.text, start, start + len(text))
+        buffer.reading_contexts[transcript.utterance_id] = context
         if transcript.recognition_origins:
             buffer.recognition_origins[transcript.utterance_id] = transcript.recognition_origins
 
@@ -1719,6 +1786,7 @@ class SelfTranslationChannelOwner:
                         buffer.start_time if buffer.start_time is not None else self.clock.now()
                     ),
                     channel="self",
+                    reading_context=self._merged_reading_context(buffer),
                     recognition_origins=self._merged_origins(buffer),
                 ),
                 source="Mic",

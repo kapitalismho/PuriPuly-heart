@@ -27,6 +27,7 @@ from puripuly_heart.app.ports.settings_secrets import (
     SettingsSecretsPort,
 )
 from puripuly_heart.app.ports.settings_view import (
+    READING_SETTINGS,
     ActivationNoticeSettingsIntent,
     AudioInputSettingsIntent,
     AudioSettingsIntent,
@@ -73,6 +74,8 @@ from puripuly_heart.app.ports.settings_view import (
     QwenBeijingApiHostEdit,
     QwenRegionEdit,
     QwenSingaporeApiHostEdit,
+    ReadingSetting,
+    ReadingSettingsIntent,
     ScribeSpeakerDiarizationEdit,
     SelfSttProviderEdit,
     SelfVadSettingsIntent,
@@ -141,6 +144,7 @@ from puripuly_heart.config.translation_values import (
 from puripuly_heart.core.diagnostics import exception_diagnostics
 from puripuly_heart.core.http_extensions import http_extension_secret_key
 from puripuly_heart.core.language import get_stt_compatibility_warning
+from puripuly_heart.core.readings.assets import READING_DICTIONARY_ID
 from puripuly_heart.core.stt.custom import (
     CustomSTTConfigurationError,
     normalize_custom_stt_extra,
@@ -528,7 +532,7 @@ class SettingsView(ft.Column):
         self.on_open_agent: Callable[[], None] | None = None
         self.on_start_audio_test: Callable[[], None] | None = None
         self.on_gpu_discovery_requested: Callable[[], object] | None = None
-        self.on_open_model_assets: Callable[[], None] | None = None
+        self.on_open_model_assets: Callable[[str | None], None] | None = None
         self.on_telemetry_enabled_change: Callable[[bool], None] | None = None
         self.on_list_loopback_capture_options: Callable[[], object] | None = None
         self.on_list_loopback_process_options: Callable[[], object] | None = None
@@ -944,6 +948,8 @@ class SettingsView(ft.Column):
             self._chatbox_source_text,
             self._osc_connection_text,
             self._clipboard_auto_translate_text,
+            *self._reading_buttons.values(),
+            *(button for _, button in self._model_assets_labels),
             self._activation_notice_button,
             self._audio_test_text,
             self._vrc_mic_text,
@@ -1611,6 +1617,27 @@ class SettingsView(ft.Column):
             value=self._clipboard_auto_translate_text,
         )
 
+        self._model_assets_labels: list[tuple[ft.Text, ft.Container]] = []
+        self._reading_titles = {}
+        self._reading_buttons = {}
+        reading_cards = []
+        for setting in READING_SETTINGS:
+            title = ft.Text(
+                t(f"settings.readings.{setting}"),
+                size=24,
+                weight=ft.FontWeight.BOLD,
+                color=COLOR_SECONDARY,
+            )
+            button = self._build_clickable_text(
+                t("settings.option.off"),
+                lambda e, key=setting: self._toggle_reading(key),
+                toggle=True,
+            )
+            button.tooltip = t(f"settings.description.readings.{setting}")
+            self._reading_titles[setting] = title
+            self._reading_buttons[setting] = button
+            reading_cards.append(self._wrap_unit_card(title=title, value=button))
+
         self._telemetry_enabled_text = self._build_clickable_text(
             t("settings.telemetry.state.off"),
             self._on_telemetry_enabled_click,
@@ -1828,8 +1855,9 @@ class SettingsView(ft.Column):
                 vrchat_mic_intercept=vrc_mic_card,
                 telemetry_enabled=self._telemetry_enabled_card,
                 activation_notice=self._activation_notice_card,
-                activation_notice_middle=self._wrap_empty_unit_card(),
+                model_assets=self._build_model_assets_card(READING_DICTIONARY_ID),
                 activation_notice_trailing=self._wrap_empty_unit_card(),
+                readings=tuple(reading_cards),
             ),
             placeholder_factory=lambda: self._vrchat_osc_card,
         )
@@ -1884,20 +1912,7 @@ class SettingsView(ft.Column):
             title=self._gpu_llm_title,
             value=self._gpu_llm_text,
         )
-        self._model_assets_title = ft.Text(
-            t("settings.model_assets"),
-            size=24,
-            weight=ft.FontWeight.BOLD,
-            color=COLOR_SECONDARY,
-        )
-        self._model_assets_text = self._build_clickable_text(
-            t("settings.model_assets.action"),
-            self._on_model_assets_click,
-        )
-        self._model_assets_card = self._wrap_unit_card(
-            title=self._model_assets_title,
-            value=self._model_assets_text,
-        )
+        self._model_assets_card = self._build_model_assets_card()
 
         self._overlay_translation_title = ft.Text(
             t("settings.overlay.show_translation"),
@@ -3069,9 +3084,19 @@ class SettingsView(ft.Column):
             on_select=self._on_llm_gpu_device_selected,
         )
 
-    def _on_model_assets_click(self, _event) -> None:
+    def _build_model_assets_card(self, model_id: str | None = None) -> SettingsUnitCard:
+        title = ft.Text(
+            t("settings.model_assets"), size=24, weight=ft.FontWeight.BOLD, color=COLOR_SECONDARY
+        )
+        button = self._build_clickable_text(
+            t("settings.model_assets.action"), lambda e: self._on_model_assets_click(e, model_id)
+        )
+        self._model_assets_labels.append((title, button))
+        return self._wrap_unit_card(title=title, value=button)
+
+    def _on_model_assets_click(self, _event, model_id: str | None = None) -> None:
         if self.on_open_model_assets is not None:
-            self.on_open_model_assets()
+            self.on_open_model_assets(model_id)
 
     def _on_gpu_device_selected(self, value: str) -> None:
         if self._provider_snapshot is None:
@@ -4125,6 +4150,7 @@ class SettingsView(ft.Column):
             if general.clipboard_auto_translate_enabled
             else "settings.clipboard_auto_translate.off"
         )
+        self._sync_reading_cards()
         self._sync_telemetry_enabled_card(general)
         self._sync_activation_notice_card()
         self._sync_photo_setting_cards()
@@ -7199,6 +7225,25 @@ class SettingsView(ft.Column):
             )
         )
 
+    def _toggle_reading(self, setting: ReadingSetting) -> None:
+        if self._general_snapshot is None:
+            return
+        enabled = not getattr(self._general_snapshot, setting)
+        self._general_snapshot = replace(self._general_snapshot, **{setting: enabled})
+        button = self._reading_buttons[setting]
+        button.content.value = t("settings.option.on" if enabled else "settings.option.off")
+        self._animate_toggle(button, enabled)
+        self._emit_settings_changed(ReadingSettingsIntent(setting, enabled))
+
+    def _sync_reading_cards(self) -> None:
+        for setting, button in self._reading_buttons.items():
+            enabled = self._general_snapshot is not None and getattr(
+                self._general_snapshot, setting
+            )
+            button.content.value = t("settings.option.on" if enabled else "settings.option.off")
+            button.tooltip = t(f"settings.description.readings.{setting}")
+            self._reading_titles[setting].value = t(f"settings.readings.{setting}")
+
     def _on_clipboard_auto_translate_click(self, e) -> None:
         """Toggle clipboard auto-translate immediately from the unit card."""
         if self._general_snapshot is None:
@@ -7444,6 +7489,7 @@ class SettingsView(ft.Column):
         self._osc_connection_title.value = t("settings.osc.connection.title")
         self._chatbox_source_title.value = t("settings.chatbox_include_source")
         self._clipboard_auto_translate_title.value = t("settings.clipboard_auto_translate")
+        self._sync_reading_cards()
         self._photo_enabled_title.value = t("settings.photo.enabled.title")
         self._photo_model_title.value = t("settings.photo.model.title")
         self._photo_route_title.value = t("settings.photo.route.title")
@@ -7456,11 +7502,9 @@ class SettingsView(ft.Column):
         self._peer_provider_title.value = t("settings.section.peer_stt")
         self._gpu_device_title.value = t("settings.gpu_device.asr")
         self._gpu_llm_title.value = t("settings.gpu_device.llm")
-        self._model_assets_title.value = t("settings.model_assets")
-        self._set_unit_card_value_text(
-            self._model_assets_text,
-            t("settings.model_assets.action"),
-        )
+        for title, button in self._model_assets_labels:
+            title.value = t("settings.model_assets")
+            self._set_unit_card_value_text(button, t("settings.model_assets.action"))
         self._overlay_target_title.value = t("settings.overlay.caption_location")
         self._overlay_translation_title.value = t("settings.overlay.show_translation")
         self._overlay_peer_original_title.value = t("settings.overlay.show_peer_original")

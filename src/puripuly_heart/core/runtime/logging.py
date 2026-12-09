@@ -9,6 +9,7 @@ from typing import Literal, Protocol
 
 from puripuly_heart.core.messages import DiagnosticFieldValue, ErrorDiagnostics
 from puripuly_heart.core.observability import ConversationRecord, ConversationRecordChannel
+from puripuly_heart.domain.readings import ReadingContext
 
 LIVE_AUDIENCE_RECORD_ATTRIBUTE = "_puripuly_heart_live_audience"
 LIVE_AUDIENCE_BASIC = "basic"
@@ -136,6 +137,7 @@ class RuntimeLoggingAdapterPort(Protocol):
         target_language: str | None,
         metadata: Mapping[str, DiagnosticFieldValue] | None = None,
         correlation_id: str | None = None,
+        reading_context: ReadingContext = ReadingContext(),
     ) -> None: ...
 
     def record_request_context(
@@ -370,6 +372,7 @@ class RuntimeLoggingService:
         target_language: str | None,
         metadata: Mapping[str, DiagnosticFieldValue] | None = None,
         correlation_id: str | None = None,
+        reading_context: ReadingContext = ReadingContext(),
     ) -> None:
         if self._closed:
             return
@@ -382,6 +385,7 @@ class RuntimeLoggingService:
             target_language=target_language,
             metadata=metadata,
             correlation_id=correlation_id,
+            reading_context=reading_context,
         )
 
     def record_request_context(

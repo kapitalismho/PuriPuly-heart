@@ -224,7 +224,7 @@ async fn unpublished_and_superseded_sources_preserve_actual_front_pixels() {
 #[test]
 fn viewport_extent_admits_previous_full_column_and_limits_only_device_axis() {
     for limit in [8192,16384] {
-        let g=Geometry{height:limit,capacity:limit,pitch:0,top:0};
+        let g=Geometry{height:limit,capacity:limit,pitch:0,top:0,..Geometry::new(1.)};
         assert!(g.check_viewport_extent(limit).is_ok());
         assert_eq!(Geometry{height:limit+1,capacity:limit+1,..g}.check_viewport_extent(limit).unwrap_err().native_failure().native_stage,"scroll_viewport_extent");
     }

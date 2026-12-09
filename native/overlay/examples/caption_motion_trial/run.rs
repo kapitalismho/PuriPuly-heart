@@ -228,7 +228,7 @@ impl<'a> Run<'a> {
         let mut candidate = self.scene.prepare(&blocks, g, self.gpu.scroll);
         let source = self
             .gpu
-            .prepare(blocks, self.opt.id == "divider" && turns.len() == 2)?;
+            .prepare(blocks, matches!(self.opt.id.as_str(), "divider" | "readings") && turns.len() == 2)?;
         if source.canonical_exception() {
             candidate.settle_canonical();
         }
@@ -242,8 +242,8 @@ impl<'a> Run<'a> {
                     .position(|old| old.id == t.id && old.peer == t.peer)
                     .map(|j| (i, j, t))
             }) {
-                let old_anchor = oracle::anchor(g, &self.turns, old_i);
-                let new_anchor = oracle::anchor(g, turns, new_i);
+                let old_anchor = oracle::anchor(g, self.gpu.scale, &self.turns, old_i);
+                let new_anchor = oracle::anchor(g, self.gpu.scale, turns, new_i);
                 let from = old_anchor as f64 + old.frame.sampled_shift();
                 let to = new_anchor as f64 + candidate.shift;
                 handoff = json!({"id":t.id,"old_anchor":old_anchor,"new_anchor":new_anchor,"prior_frame_id":old.frame.pose_serial(),"prior_shift_px":old.frame.sampled_shift(),"prior_pose_rows":from,"prepared_pose_rows":to,"canonical_cut":source.canonical_exception()});
@@ -374,9 +374,17 @@ impl<'a> Run<'a> {
             secondary: label,
             languages: ["en", "en"],
             peer: false,
+            readings: None,
         };
         self.input(&[turn], self.epoch).await?;
         let obs = self.observe("cue")?;
+        let cue = &self.front.as_ref().unwrap().frame.layout().visible_blocks;
+        if cue.len() != 1 || cue[0].id != "cue" || cue[0].primary_lines.is_empty() || cue[0].secondary_line.is_none() {
+            return Err("case cue must occupy a separate single-caption frame".into());
+        }
+        if self.gpu.capturing() && obs["visible_ink"] == 0 {
+            return Err("case cue has no visible pixels".into());
+        }
         self.cue = json!({"producer":"isolated canonical cue renderer; only submitted texture survives until first case publication","case_label":id,"variant_label":label,"live_hold_ms":2000,"validation":obs,"layout":graphics::layout(&self.front.as_ref().unwrap().frame),"publication_trace":std::mem::take(&mut self.trace),"counters":self.gpu.counts,"allocations":self.gpu.allocations});
         if self.opt.live {
             let end = Instant::now() + Duration::from_secs(2);
@@ -464,6 +472,23 @@ impl<'a> Run<'a> {
             }
             Value::Null
         };
+        if self.opt.id == "readings" {
+            let front = self.front.as_ref().unwrap();
+            let layout = front.frame.layout();
+            if layout.visible_blocks.len() != self.turns.len() {
+                return Err("unexpected caption or cue in displayed reading scene".into());
+            }
+            if self.turns.is_empty() && front.observed.as_ref().is_some_and(|o| o.pixels.iter().any(|&b| b != 0)) {
+                return Err("reading clear retained caption or cue pixels".into());
+            }
+            reading_expect::milestone(step.name, &self.turns, &layout.visible_blocks)?;
+            for (i, (t, b)) in self.turns.iter().zip(&layout.visible_blocks).enumerate() {
+                let expected = oracle::anchor(self.gpu.geometry, self.gpu.scale, &self.turns, i);
+                if b.id != t.id || (b.bounds.top_px * 0.75 - expected as f32).abs() > 0.001 {
+                    return Err(format!("{}: returned canonical root differs from independent slot {expected}", t.id).into());
+                }
+            }
+        }
         let validation = self.observe(step.name)?;
         let elapsed = self.ms(self.clock(arrival));
         let front = self.front.as_ref().unwrap();

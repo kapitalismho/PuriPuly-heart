@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 pub use puripuly_heart_overlay::basic_scroll::{CONTRACT, DURATION_MS as DURATION, WIDTH};
 pub const PRESENTATION: &str = "fixed-viewport-column-v1";
 pub const PIXEL_PROOF: &str = "viewport-source-oracle-v1";
-pub const CASES: [(&str, &str, &str); 8] = [
+pub const CASES: [(&str, &str, &str); 9] = [
     ("static", "Held caption at canonical placement", "Compare visibility, outline and physical size at unchanged settings. Hold until deliberate clear; no later submit should be needed."),
     ("reuse", "Full scroll and mid-motion retarget", "Watch the moving survivor continue from its current pose on the second arrival; watch both settle."),
     ("revision", "Secondary fill and revised translation", "The new texts appear promptly without restarting the half-slot movement."),
@@ -13,11 +13,12 @@ pub const CASES: [(&str, &str, &str); 8] = [
     ("divider", "Fixed speaker divider during signed motion", "Watch the single rule stay fixed while captions overlap, move upward and reverse."),
     ("large", "Large 1.2 calibration", "Check readable wrapped text, edges and two-slot clipping; compare panel footprint at 1.2, not normal size."),
     ("ink-exception", "Very tall ink and immediate scroll recovery", "A deliberately tall stack of accent marks settles the column without animation. Watch the next ordinary arrangement scroll immediately."),
+    ("readings", "Reading guides during scroll and revision", "Compare the base text and word guides during arrival, a late guide update, translation revision and expiry. The divider must stay near the middle; guides travel with their caption."),
 ];
 
 pub fn describe() -> Value {
     let allocation = "Two ordinary full-UV 3072-wide viewport outputs and one fixed full-width caption column. Column capacity = 2*max(930, viewport height) - viewport height. Out-of-capacity measured ink renders directly at canonical placement; fitting motion resumes on the next eligible arrangement.";
-    json!({"schema_version":1,"motion_contract":CONTRACT,"presentation_contract":PRESENTATION,"pixel_proof_contract":PIXEL_PROOF,"duration_ms":DURATION,"allocation_policy":allocation,"curve":{"name":"Flutter easeOutCubic","bezier":[0.215,0.61,0.355,1.0]},"cases":CASES.map(|(id,title,observation)| json!({"id":id,"title":title,"observation":observation,"variants":["off","scroll"],"estimated_seconds":steps(id).last().unwrap().ms / 1000 + 2})),"variant_semantics":{"off":"Matched 3072-wide canonical column producer without motion; not the application's 4096 off baseline","scroll":"Production Basic scroll: sample precomposed caption column into inactive viewport, draw fixed divider, ready and submit","slide":"Available separately via the production executable and original measurement probe"},"evidence_limitations":["Synthetic semantic inputs, not app admission, real expiry or compatibility retries.","Offline D3D11 pixels; live records successful OpenVR requests, not compositor or HMD visibility.","No live readback or PNG encoding. No readings, extra entry or translation effects."]})
+    json!({"schema_version":1,"motion_contract":CONTRACT,"presentation_contract":PRESENTATION,"pixel_proof_contract":PIXEL_PROOF,"readings_contract":super::reading_cases::CONTRACT,"duration_ms":DURATION,"allocation_policy":allocation,"curve":{"name":"Flutter easeOutCubic","bezier":[0.215,0.61,0.355,1.0]},"cases":CASES.map(|(id,title,observation)| json!({"id":id,"title":title,"observation":observation,"variants":["off","scroll"],"estimated_seconds":steps(id).last().unwrap().ms / 1000 + 2})),"variant_semantics":{"off":"Matched 3072-wide canonical column producer without motion; not the application's 4096 off baseline","scroll":"Production Basic scroll: sample precomposed caption column into inactive viewport, draw fixed divider, ready and submit","slide":"Available separately via the production executable and original measurement probe"},"evidence_limitations":["Synthetic semantic inputs, not app admission, real expiry or compatibility retries.","Reading fixtures replay frozen converted word units; they do not run a converter or extend a turn's TTL.","Offline D3D11 pixels; live records successful OpenVR requests, not compositor or HMD visibility.","No live readback or PNG encoding."]})
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -27,6 +28,8 @@ pub struct Turn {
     pub secondary: &'static str,
     pub languages: [&'static str; 2],
     pub peer: bool,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub readings: Option<&'static puripuly_heart_overlay::readings::CaptionReadings>,
 }
 const A: Turn = Turn {
     id: "A:1",
@@ -34,6 +37,7 @@ const A: Turn = Turn {
     secondary: "",
     languages: ["ko", "en"],
     peer: false,
+    readings: None,
 };
 const B: Turn = Turn {
     id: "B:1",
@@ -41,6 +45,7 @@ const B: Turn = Turn {
     secondary: "",
     languages: ["ko", "ja"],
     peer: false,
+    readings: None,
 };
 const BB: Turn = Turn {
     secondary: "次の駅で会いましょう。",
@@ -52,6 +57,7 @@ const C: Turn = Turn {
     secondary: "请在下一站下车，然后一起看地图。",
     languages: ["ja", "zh"],
     peer: true,
+    readings: None,
 };
 const CC: Turn = Turn {
     main: "C  訂正：目的地は次の駅ではなく、その先にある公園の入口です。一緒に歩いて行きましょう。",
@@ -63,6 +69,7 @@ const D: Turn = Turn {
     secondary: "새로운 문장이에요.",
     languages: ["zh", "ko"],
     peer: true,
+    readings: None,
 };
 const E: Turn = Turn {
     id: "E:1",
@@ -70,6 +77,7 @@ const E: Turn = Turn {
     secondary: "Fresh after clear",
     languages: ["ko", "en"],
     peer: false,
+    readings: None,
 };
 const PB: Turn = Turn { peer: true, ..BB };
 
@@ -125,6 +133,24 @@ fn mark_after(ms: u64, name: &'static str, anchor: &'static str) -> Step {
 }
 pub fn steps(id: &str) -> Vec<Step> {
     let mut script = match id {
+        "readings" => {
+            use super::reading_cases::{both, chinese, chinese_cue, controls::pressure, korean, school};
+            vec![
+                input(0, "reference-pair", &[both(), chinese()]),
+                input(2800, "lone-pending", &[korean(false, false)]),
+                input(4500, "half-up", &[korean(false, false), school(false)]),
+                input(4570, "guide-ready", &[korean(true, false), school(false)]),
+                input(4630, "text-revision", &[korean(true, true), school(false)]),
+                mark_after(4500 + DURATION, "half-rest", "half-up"),
+                input(7600, "promoted", &[school(true), chinese()]),
+                input(7696, "retarget-expiry", &[school(true)]),
+                mark_after(7696 + DURATION, "retarget-rest", "retarget-expiry"),
+                input(10800, "overflow", &[pressure(true, true), chinese_cue()]),
+                mark(13700, "overflow-hold"),
+                input(14600, "clear", &[]),
+                mark(16100, "idle"),
+            ]
+        },
         "ink-exception" => vec![
             input(0, "pair", &[A, B]),
             input(500, "moving", &[B, C]),

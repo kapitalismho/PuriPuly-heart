@@ -824,3 +824,146 @@ def test_prepared_report_and_matching_hash_cannot_credit_the_wrong_final_texture
             m["published_shift_px"] = m["shift_px"] = 100
     with pytest.raises(ValueError):
         admit()
+
+
+def reading_scene():
+    def role(text, parts, language):
+        i = 0
+        units = []
+        for base, guide in parts:
+            unit = dict(start=i, end=i + len(base), text=base)
+            if guide:
+                unit.update(
+                    reading=guide,
+                    language=language,
+                    scheme={"ko": "rr", "ja": "furigana", "zh": "pinyin"}[language],
+                )
+            units.append(unit)
+            i += len(base)
+        return text, units
+
+    ko = role("같이\n학교", [("같이", "gachi"), ("\n", None), ("학교", "hakgyo")], "ko")
+    ja = role("学校", [("学校", "がっこう")], "ja")
+    zh = role("北京", [("北京", "běi jīng")], "zh")
+
+    def slot(key, main, sub, peer=False):
+        s = dict(id=key, peer=peer)
+        for r, k, v in (("primary", "main", main), ("secondary", "secondary", sub)):
+            if isinstance(v, tuple):
+                s[k], s[r + "_readings"] = v
+                s[r + "_reading_eligible"] = True
+            else:
+                s[k] = v
+        return s
+
+    ko_ready = slot("k", ko, "first")
+    pending = dict(ko_ready, primary_readings=None)
+    revised = dict(ko_ready, secondary="new")
+    school = slot("s", "gate", ja, True)
+    promoted = slot("s", ja, "gate", True)
+    family = slot("z", "family", zh)
+    ref = slot("both", ko, zh)
+    pressure = slot("pressure", ja, zh, True)
+    cue = slot("cue", zh, "limit")
+    playlist = [
+        ("reference-pair", 0, [ref, family]),
+        ("lone-pending", 2800, [pending]),
+        ("half-up", 4500, [pending, school]),
+        ("guide-ready", 4570, [ko_ready, school]),
+        ("text-revision", 4630, [revised, school]),
+        ("half-rest", 4720, [revised, school]),
+        ("promoted", 7600, [promoted, family]),
+        ("retarget-expiry", 7696, [promoted]),
+        ("retarget-rest", 7916, [promoted]),
+        ("overflow", 10800, [pressure, cue]),
+        ("overflow-hold", 13700, [pressure, cue]),
+        ("clear", 14600, []),
+        ("idle", 16100, []),
+    ]
+    marks = {}
+    for name, ms, slots in playlist:
+        blocks = []
+        for i, s in enumerate(slots):
+            top = (23 if not s["peer"] else 45) if len(slots) == 1 else (0 if i == 0 else 45)
+
+            def row(text, y, role):
+                return {
+                    "text": text,
+                    "role": role,
+                    "ink_bounds": [0, (top + y) / 0.75, 4, (top + y + 1) / 0.75],
+                }
+
+            primary = [row(x, j * 4, "primary") for j, x in enumerate(s["main"].splitlines())]
+            guides = [
+                row(u["reading"], 10 + j, r)
+                for r in ("primary", "secondary")
+                for j, u in enumerate(s.get(r + "_readings") or [])
+                if u.get("reading") and not (s["id"] == "pressure" and r == "primary")
+            ]
+            blocks.append(
+                dict(
+                    primary_lines=s["main"].splitlines(),
+                    secondary_line=s["secondary"],
+                    truncated_primary=False,
+                    truncated_secondary=False,
+                    logical_top=top / 0.75,
+                    logical_bottom=(top + 35) / 0.75,
+                    rows=dict(
+                        primary=primary,
+                        secondary=row(s["secondary"], 8, "secondary"),
+                        guides=guides,
+                    ),
+                )
+            )
+        marks[name] = dict(scheduled_ms=ms, slots=slots, layout={"blocks": blocks})
+    return (
+        dict(
+            variant="off",
+            mode="offline",
+            geometry={
+                "viewport": [3072, 80],
+                "raster_scale": 0.75,
+                "top_px": 10,
+                "pitch_px": 36,
+                "ordinary_block_height_px": 24,
+            },
+        ),
+        marks,
+    )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "lost-guide",
+        "swapped-role",
+        "competition",
+        "outside-panel",
+        "short-dwell",
+        "late-slot-change",
+    ],
+)
+def test_reading_sequence_checks_rendered_guide_priority_geometry_and_dwell(fault):
+    report, marks = reading_scene()
+    if fault == "lost-guide":
+        marks["guide-ready"]["layout"]["blocks"][0]["rows"]["guides"].pop()
+    if fault == "swapped-role":
+        marks["promoted"]["layout"]["blocks"][0]["rows"]["guides"][0]["role"] = "secondary"
+    if fault == "competition":
+        marks["overflow"]["layout"]["blocks"][0]["rows"]["guides"].append(
+            dict(role="primary", text="がっこう", ink_bounds=[0, 0, 1, 1])
+        )
+    if fault == "outside-panel":
+        marks["reference-pair"]["layout"]["blocks"][0]["rows"]["guides"][0]["ink_bounds"][3] = (
+            79 / 0.75
+        )
+    if fault == "short-dwell":
+        marks["clear"]["scheduled_ms"] = marks["overflow"]["scheduled_ms"] + 60
+    if fault == "late-slot-change":
+        marks["guide-ready"]["layout"]["blocks"][0]["logical_top"] += 1
+    if fault is None:
+        evidence.reading_sequence(report, marks)
+    else:
+        with pytest.raises(ValueError):
+            evidence.reading_sequence(report, marks)

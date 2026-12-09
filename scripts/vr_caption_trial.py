@@ -14,10 +14,12 @@ from pathlib import Path
 
 if __package__:
     from . import vr_caption_case_evidence as case_evidence
+    from . import vr_caption_qualification as qualification
     from . import vr_caption_quality as quality
     from . import vr_caption_rest as rest
 else:
     import vr_caption_case_evidence as case_evidence
+    import vr_caption_qualification as qualification
     import vr_caption_quality as quality
     import vr_caption_rest as rest
 
@@ -34,8 +36,9 @@ PLAYLIST = (
     ("divider", "scroll"),
     ("large", "scroll"),
     ("ink-exception", "scroll"),
+    ("readings", "scroll"),
 )
-OFFLINE_REFERENCES = {"interrupt", "divider", "large", "ink-exception"}
+OFFLINE_REFERENCES = {"interrupt", "divider", "large", "ink-exception", "readings"}
 FONTS = (
     "NotoSansCJK-Medium.ttc",
     "NotoSans-Medium.ttf",
@@ -55,6 +58,7 @@ MOTION = {
     "duration_ms": 220,
     "presentation_contract": "fixed-viewport-column-v1",
     "pixel_proof_contract": "viewport-source-oracle-v1",
+    "readings_contract": "fixed-panel-readings-v1",
 }
 LANDMARKS = {
     "placement": (
@@ -138,11 +142,14 @@ def producer_fingerprint(stage, root):
             "Cargo.toml",
             "Cargo.lock",
             "build.rs",
+            "src/readings.rs",
+            "src/renderer/ruby.rs",
             "examples/caption_motion_trial/main.rs",
+            "examples/caption_motion_trial/reading-fixtures.json",
         )
     }
     required.add(shared)
-    for subtree in ("src", "examples/caption_motion_trial"):
+    for subtree in ("src", "examples/caption_motion_trial", "tests"):
         required.update((native / subtree).rglob("*.rs"))
     missing = sorted({p.relative_to(root).as_posix() for p in required} - sources)
     if missing:
@@ -159,11 +166,16 @@ def fingerprints(executable):
         raise ValueError("staged OpenVR DLL does not match its sidecar")
     entry = Path(__file__).with_name("measure_vr_caption_motion.py")
     trial_sha = sha256(executable)
-    sources_sha = producer_fingerprint(stage, Path(__file__).resolve().parent.parent)
+    root = Path(__file__).resolve().parent.parent
+    sources_sha = producer_fingerprint(stage, root)
+    native_proof = quality.verify(stage, trial_sha, sources_sha, load, sha256)
     return {
         "exe_sha256": trial_sha,
         "native_source_manifest_sha256": sources_sha,
-        "native_quality_proof_sha256": quality.verify(stage, trial_sha, sources_sha, load, sha256),
+        "native_quality_proof_sha256": native_proof,
+        "combined_qualification_sha256": qualification.verify(
+            stage, root, sources_sha, trial_sha, native_proof, load, sha256
+        ),
         "resources_sha256": hashes,
         "operator_sha256": {
             p.name: sha256(p)
@@ -173,16 +185,16 @@ def fingerprints(executable):
                 Path(rest.__file__),
                 Path(case_evidence.__file__),
                 Path(quality.__file__),
+                Path(qualification.__file__),
             )
         },
     }
 
 
 def require_motion(evidence, source):
-    if any(evidence.get(k) != v for k, v in MOTION.items()):
-        raise ValueError(
-            f"{source} must identify basic-scroll-v1 at 220 ms, fixed-viewport-column-v1 and viewport-source-oracle-v1"
-        )
+    for key, expected in MOTION.items():
+        if evidence.get(key) != expected:
+            raise ValueError(f"{source} must identify {key}={expected}")
 
 
 def playlist(executable, directory):

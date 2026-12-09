@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections import OrderedDict, deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -150,12 +150,18 @@ class OverlayBridgeMailbox:
                 writer_required=False,
             )
         self.last_snapshot_revision = snapshot.revision
-        envelope = self.make_scene(
+        if isinstance(startup_runtime_controls, Iterator):
+            startup_runtime_controls = tuple(startup_runtime_controls)
+        envelope: SceneEnvelope | None = self.make_scene(
             snapshot,
             block_expirations,
             startup_runtime_controls=startup_runtime_controls,
         )
         if len(envelope.message.encode("utf-8")) > self._scene_byte_limit:
+            envelope = self._fit_without_guides(
+                snapshot, block_expirations, startup_runtime_controls
+            )
+        if envelope is None:
             safety_snapshot = replace(
                 snapshot,
                 blocks=[],
@@ -178,7 +184,7 @@ class OverlayBridgeMailbox:
                 cause="scene_payload_exhausted",
             )
         else:
-            self.snapshot = snapshot
+            self.snapshot = envelope.snapshot
             self.current_scene = envelope
             if self.pending_scene is not None:
                 self.record_delivery(
@@ -197,6 +203,35 @@ class OverlayBridgeMailbox:
             stored_snapshot=self.snapshot,
             writer_required=True,
         )
+
+    def _fit_without_guides(
+        self,
+        snapshot: OverlayPresentationSnapshot,
+        expirations: Mapping[str, float | None],
+        controls: Iterable[Mapping[str, Any]] | None,
+    ) -> SceneEnvelope | None:
+        primary = any(b.primary_readings is not None for b in snapshot.blocks)
+        secondary = any(b.secondary_readings is not None for b in snapshot.blocks)
+        for omit_primary, omit_secondary in ((True, False), (False, True), (True, True)):
+            if (omit_primary and not primary) or (omit_secondary and not secondary):
+                continue
+            blocks = [
+                replace(
+                    b,
+                    primary_readings=None if omit_primary else b.primary_readings,
+                    secondary_readings=None if omit_secondary else b.secondary_readings,
+                )
+                if (omit_primary and b.primary_readings is not None)
+                or (omit_secondary and b.secondary_readings is not None)
+                else b
+                for b in snapshot.blocks
+            ]
+            envelope = self.make_scene(
+                replace(snapshot, blocks=blocks), expirations, startup_runtime_controls=controls
+            )
+            if len(envelope.message.encode("utf-8")) <= self._scene_byte_limit:
+                return envelope
+        return None
 
     def enqueue_control(
         self,

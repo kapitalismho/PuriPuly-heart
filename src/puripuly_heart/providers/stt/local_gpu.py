@@ -254,6 +254,7 @@ class _LocalGpuSTTSession(STTBackendSession):
         outcome: SegmentTerminalOutcome,
         text: str = "",
         final_language_runs: tuple[FinalLanguageRun, ...] = (),
+        reading_detected_language: str = "",
         failure_reason: str | None = None,
         retire: bool = False,
         exception: BaseException | None = None,
@@ -267,6 +268,7 @@ class _LocalGpuSTTSession(STTBackendSession):
                 outcome=outcome,
                 text=text,
                 final_language_runs=final_language_runs,
+                reading_detected_language=reading_detected_language,
                 text_authority="authoritative" if outcome in ("final", "empty") else "none",
                 failure_reason=failure_reason,
                 epoch_disposition="retire" if retire else "reuse",
@@ -430,6 +432,15 @@ class _LocalGpuSTTSession(STTBackendSession):
                     outcome="final" if text else "empty",
                     text=text,
                     final_language_runs=final_language_runs,
+                    reading_detected_language=(
+                        detected_language
+                        if detected_language.casefold().replace("_", "-").split("-")[0]
+                        != (self.backend.language_hint or "")
+                        .casefold()
+                        .replace("_", "-")
+                        .split("-")[0]
+                        else ""
+                    ),
                 )
 
     async def stop(self) -> None:

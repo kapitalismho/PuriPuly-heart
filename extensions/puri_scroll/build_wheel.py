@@ -42,6 +42,9 @@ def main() -> None:
             "src/puri_scroll/__init__.py",
             "src/flutter/puri_scroll/pubspec.yaml",
             "src/flutter/puri_scroll/lib/puri_scroll.dart",
+            "src/flutter/puri_scroll/lib/reading_text.dart",
+            "src/flutter/puri_scroll/lib/caption_slot.dart",
+            "src/flutter/puri_scroll/lib/reading_selection.dart",
         ):
             dest = staging / relative
             dest.parent.mkdir(parents=True, exist_ok=True)

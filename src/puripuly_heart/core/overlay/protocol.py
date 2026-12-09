@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Literal
 
+from puripuly_heart.core.readings import ReadingAnnotation
+
 ChannelId = Literal["self", "peer"]
 U64_MAX = (1 << 64) - 1
 NATIVE_SELF_SCENE_TARGET = "scene:self"
@@ -74,6 +76,12 @@ class OverlayPresentationBlock:
     publication_index: int | None = None
     speaker_style: SpeakerStyle | None = None
     peer_primary_is_source: bool = False
+    primary_readings: ReadingAnnotation | None = None
+    secondary_readings: ReadingAnnotation | None = None
+    primary_reading_eligible: bool = False
+    secondary_reading_eligible: bool = False
+    primary_reading_text: str | None = None
+    secondary_reading_text: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -114,6 +122,15 @@ class OverlayPresentationBlock:
             payload["speaker_style"] = self.speaker_style
         if self.peer_primary_is_source:
             payload["peer_primary_is_source"] = True
+        for line in ("primary", "secondary"):
+            alias = getattr(self, f"{line}_reading_text")
+            if alias is not None:
+                payload[f"{line}_reading_text"] = alias
+            if getattr(self, f"{line}_reading_eligible"):
+                payload[f"{line}_reading_eligible"] = True
+            annotation = getattr(self, f"{line}_readings")
+            if annotation is not None:
+                payload[f"{line}_readings"] = annotation.to_payload()
         return payload
 
     @classmethod
@@ -134,14 +151,19 @@ class OverlayPresentationBlock:
         if not occupant_key:
             raise ValueError("occupant_key must be a non-empty string")
         appearance_seq = _require_non_negative_int_field(data, "appearance_seq")
+        primary = _require_string_field(data, "primary_text")
+        secondary = _require_string_field(data, "secondary_text")
+        allow_alias = channel == "peer" and block_variant == "finalized"
+        primary_group = _reading_group(data, "primary", primary, allow_alias)
+        secondary_group = _reading_group(data, "secondary", secondary, allow_alias)
         return cls(
             id=_require_string_field(data, "id"),
             occupant_key=occupant_key,
             appearance_seq=appearance_seq,
             channel=channel,
             block_variant=block_variant,
-            primary_text=_require_string_field(data, "primary_text"),
-            secondary_text=_require_string_field(data, "secondary_text"),
+            primary_text=primary,
+            secondary_text=secondary,
             secondary_enabled=_require_bool_field(data, "secondary_enabled"),
             primary_language=_optional_string_field(data, "primary_language"),
             secondary_language=_optional_string_field(data, "secondary_language"),
@@ -159,6 +181,12 @@ class OverlayPresentationBlock:
             peer_primary_is_source=_optional_bool_field(
                 data, "peer_primary_is_source", default=False
             ),
+            primary_reading_text=primary_group[0],
+            primary_readings=primary_group[1],
+            primary_reading_eligible=primary_group[2],
+            secondary_reading_text=secondary_group[0],
+            secondary_readings=secondary_group[1],
+            secondary_reading_eligible=secondary_group[2],
         )
 
 
@@ -397,6 +425,47 @@ class OverlayPresentationSnapshot:
             ],
             speaker_divider=_optional_bool_field(data, "speaker_divider", default=False),
         )
+
+
+def _reading_group(
+    data: dict[str, object], line: str, text: str, allow_alias: bool
+) -> tuple[str | None, ReadingAnnotation | None, bool]:
+    eligible = data.get(f"{line}_reading_eligible") is True
+    alias = data.get(f"{line}_reading_text")
+    if alias is None:
+        return None, _optional_readings(data, line, text), eligible
+    if not (allow_alias and isinstance(alias, str) and alias and _same_reading_base(text, alias)):
+        return None, None, False
+    annotation = _optional_readings(data, line, alias)
+    if data.get(f"{line}_readings") is not None and annotation is None:
+        return None, None, False
+    if not eligible and not (annotation and any(span.reading for span in annotation.spans)):
+        return None, None, False
+    return alias, annotation, eligible
+
+
+def _same_reading_base(ordinary: str, source: str) -> bool:
+    # Planner-inserted soft LFs may be absent, source CR/CRLF may be restored,
+    # and a final source terminator may have been stripped. No other edits.
+    ordinary = ordinary.replace("\r\n", "\n").replace("\r", "\n")
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
+    pos = 0
+    for char in ordinary:
+        if pos < len(source) and char == source[pos]:
+            pos += 1
+        elif char != "\n":
+            return False
+    return pos == len(source) or (pos == len(source) - 1 and source[pos] == "\n")
+
+
+def _optional_readings(data: dict[str, object], line: str, text: str) -> ReadingAnnotation | None:
+    payload = data.get(f"{line}_readings")
+    if payload is None:
+        return None
+    try:
+        return ReadingAnnotation.from_payload(text, payload)
+    except ValueError:
+        return None
 
 
 def _require_string_field(data: dict[str, object], key: str) -> str:

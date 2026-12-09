@@ -38,7 +38,27 @@ impl Motion {
         }
     }
 }
-pub(super) fn anchor(g: Geometry, turns: &[Turn], i: usize) -> i32 {
+pub(super) fn ordinary_block_height(scale: f32) -> f32 {
+    puripuly_heart_overlay::CaptionLayoutPolicy::default()
+        .measured_block_height_px(true, scale, 1.) * 0.75
+}
+pub(super) fn protected_rows(g: Geometry, scale: f32) -> (i32, i32) {
+    let center = (2. * g.top as f32 + g.pitch as f32 + ordinary_block_height(scale)) / 1.5;
+    let top = (center - 6.).round();
+    ((top * 0.75).floor() as i32, ((top + 12.) * 0.75).ceil() as i32)
+}
+pub(super) fn anchor(g: Geometry, scale: f32, turns: &[Turn], i: usize) -> i32 {
+    if turns[i].readings.is_some() {
+        let (end, start) = protected_rows(g, scale);
+        let h = end.min(g.height as i32 - start);
+        return if turns.len() == 1 && !turns[i].peer {
+            (g.height as i32 - h + 1) / 2
+        } else if i == 0 && turns.len() > 1 {
+            (end - h) / 2
+        } else {
+            start + (g.height as i32 - start - h) / 2
+        };
+    }
     g.top
         + if turns.len() == 1 {
             if turns[i].peer {

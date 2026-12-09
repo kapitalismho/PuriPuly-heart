@@ -10,7 +10,7 @@ import re
 import time
 from collections import OrderedDict, deque
 from collections.abc import Awaitable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 from pathlib import Path
 from threading import RLock
@@ -73,6 +73,7 @@ from puripuly_heart.core.runtime.logging import (
     LIVE_AUDIENCE_RECORD_ATTRIBUTE,
 )
 from puripuly_heart.core.speech_boundary import SpeechBoundaryReason
+from puripuly_heart.domain.readings import ReadingContext
 
 MAIN_LOG_FILENAME = "puripuly_heart.log"
 MAIN_LOG_BACKUP_FILENAME = "puripuly_heart.backup.log"
@@ -1726,6 +1727,7 @@ class SessionRuntimeLoggingService:
         visibility: DiagnosticVisibility = DIAGNOSTIC_VISIBILITY_BASIC,
         content_policy: ContentPolicy = CONTENT_POLICY_RAW_USER_TEXT_ALLOWED,
         correlation_id: str | None = None,
+        reading_context: ReadingContext = ReadingContext(),
     ) -> None:
         if self._closed:
             return
@@ -1791,7 +1793,11 @@ class SessionRuntimeLoggingService:
             line,
             extra={_CONTENT_CATEGORY_ATTR: _CONVERSATION_CATEGORY},
         )
-        self._publish_conversation_history(record)
+        self._publish_conversation_history(
+            replace(record, reading_context=reading_context)
+            if not source_redacted and reading_context != ReadingContext()
+            else record
+        )
         self._dispatch_observability(
             self._conversation_record_sink,
             lambda sink: sink.record_conversation(record),

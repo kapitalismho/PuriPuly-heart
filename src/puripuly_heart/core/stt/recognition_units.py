@@ -33,6 +33,7 @@ def recognition_transcript(
         created_at=created_at,
         channel=unit.identity.stream.channel,
         final_language_runs=unit.final_language_runs,
+        reading_context=unit.reading_context,
         final_speaker_runs=unit.final_speaker_runs,
         publication_generation=(
             unit.identity.stream.activation_generation if publication_order is not None else None

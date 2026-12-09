@@ -97,6 +97,10 @@ def bundle(root, fault):
                 for s in (1, 1.2000000476837158)
                 if s == 1 or fault != "missing-large"
             ]
+        elif kind == "reading_content":
+            targets = [(name, 1) for name in sorted(trial.quality.READING_FIXTURES)]
+            if fault != "missing-large-reading":
+                targets.append(("secondary-school", 1.2))
         else:
             fixtures = [
                 *(f"stock-{i}" for i in range(6)),
@@ -199,6 +203,110 @@ def bundle(root, fault):
                     )
                 if fault == "before-role-missing":
                     del m["stock_before"]["secondary"]
+            elif kind == "reading_content":
+                roles = ["stock", "source", "without_guides"]
+                expected_roles = {
+                    "both-fit": ["primary", "secondary"],
+                    "primary-pending": [],
+                    "primary-ready": ["primary"],
+                    "secondary-school": ["secondary"],
+                    "primary-school-promoted": ["primary"],
+                    "secondary-zh": ["secondary"],
+                    "primary-zh": ["primary"],
+                    "crlf-secondary": ["secondary"],
+                    "double-cr": ["primary"],
+                    "pressure-primary-only": ["primary"],
+                    "pressure-secondary-only": ["secondary"],
+                    "pressure-priority": ["secondary"],
+                }[fixture]
+                tokens = {k: [k] if k in expected_roles else [] for k in ("primary", "secondary")}
+                rows = {
+                    "primary": [{"text": "base", "font": 36.9}],
+                    "secondary": {"text": "translation", "font": 25},
+                    "guides": [],
+                }
+                witnesses = []
+                for index, role in enumerate(expected_roles):
+                    box = [index, 0, index + 1, 1]
+                    rows["guides"].append(
+                        {
+                            "role": role,
+                            "text": role,
+                            "font": 22 if role == "primary" else 18,
+                            "ink_bounds": [v / 0.75 for v in box],
+                        }
+                    )
+                    witnesses.append(
+                        {
+                            "role": role,
+                            "text": role,
+                            "bbox": box,
+                            "ink": 1,
+                            "without_guides_ink": 0,
+                            "guide_only_ink": 1,
+                            "comparison": dict(stock(), compared_bytes=16, ink=4),
+                        }
+                    )
+                m.update(
+                    source_generation=1,
+                    expected_anchor=0,
+                    region_height_px=2,
+                    expected={
+                        "guide_tokens": tokens,
+                        "primary_lines": ["base"],
+                        "secondary_text": "translation",
+                    },
+                    fonts={"ordinary_primary": 41, "ordinary_secondary": 25, "preset_main": 41},
+                    layout={"logical_top": 0, "rows": rows},
+                    guide_witnesses=witnesses,
+                    stock=stock(),
+                )
+                m["unit_removals"] = []
+                if scale == 1 and fixture in ("both-fit", "secondary-school"):
+                    unit = dict(start=0, end=1, text="東", reading="とう")
+                    m["input"] = {"secondary": "東", "secondary_readings": [unit]}
+                    m["unit_removals"] = [
+                        dict(
+                            role="secondary",
+                            base="東",
+                            reading="とう",
+                            start=0,
+                            end=1,
+                            changed_ink=1,
+                            witness=[0, 0],
+                            **{"with": [50, 50, 50, 255], "without": [0, 0, 0, 0]},
+                        )
+                    ]
+                    if fault == "missing-single-word":
+                        m["unit_removals"].clear()
+                if fixture in ("both-fit", "pressure-priority"):
+                    m["height"] = 4
+                    roles += ["pair", "partner_stock"]
+                    label, ids = (
+                        ("reference-pair", ["R:both", "R:zh"])
+                        if fixture == "both-fit"
+                        else ("overflow", ["R:pressure", "R:cue"])
+                    )
+                    m["display_pair"] = dict(
+                        case_landmark=label,
+                        turn_ids=ids,
+                        source_generation=2,
+                        divider_safe_rows=[1, 3],
+                        fixed_divider_bbox=[0, 1, 4, 3],
+                        source_oracle=dict(
+                            source_generation=2,
+                            expected_shift_px=0,
+                            compared_bytes=32,
+                            unexplained_channels=0,
+                        ),
+                        upper=dict(stock(), compared_bytes=16, ink=4),
+                        lower=dict(stock(), compared_bytes=16, ink=4),
+                        layout={"blocks": [{"id": ident} for ident in ids]},
+                    )
+                if fixture == "pressure-priority" and fault == "shrunk-guide":
+                    rows["guides"][0]["font"] -= 1
+                if fixture == "secondary-school" and fault == "detached-guide":
+                    rows["guides"][0]["text"] = "unrelated"
             else:
                 roles = ["reference", "candidate"]
                 m.update(comparison=stock(), exact_required=fixture.startswith("exception-upper-"))
@@ -216,8 +324,16 @@ def bundle(root, fault):
                     or fault == "different-exception-pixels"
                     and k == "candidate"
                     and fixture.startswith("exception-upper-")
+                    or k == "without_guides"
+                    and fault != "no-guide-only-ink"
+                    or kind == "reading_content"
+                    and k == "source"
+                    and fault == "erased-guide"
+                    or k == "pair"
+                    and fault == "hidden-paired-cue"
                 )
-                p.write_bytes(bytes(32) if differs else raw_bytes)
+                size = 4 * m["width"] * m["height"]
+                p.write_bytes(bytes(size) if differs else (raw_bytes * 2)[:size])
                 refs.append(checksum(p))
                 if fault == "changed-after-hashing" and k == "front_unpublished":
                     p.write_bytes(bytes(32))
@@ -280,6 +396,13 @@ def bundle(root, fault):
         "borrowed-test",
         "not-executed",
         "wrong-product",
+        "erased-guide",
+        "detached-guide",
+        "no-guide-only-ink",
+        "shrunk-guide",
+        "missing-large-reading",
+        "hidden-paired-cue",
+        "missing-single-word",
     ],
 )
 def test_admission_binds_actual_runner_raws_and_all_native_witnesses(tmp_path, fault):

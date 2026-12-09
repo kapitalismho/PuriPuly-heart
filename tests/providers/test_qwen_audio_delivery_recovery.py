@@ -512,7 +512,7 @@ def test_empty_terminal_removes_text_ranges_without_weakening_consumption(
     assert terminal.included_contributions == ()
     assert terminal.recognition_origins == ()
     assert terminal.final_language_runs == () and terminal.final_speaker_runs == ()
-    assert ledger.consume_with_origins(terminal) == ("", ())
+    assert ledger.consume_with_evidence(terminal) == ("", (), terminal.identity.reading_context)
     ledger.retire(identity)
     malformed = replace(terminal, included_contributions=(stable.contribution,))
     with pytest.raises(ValueError, match="invalid assembled contribution range"):
@@ -670,11 +670,11 @@ async def test_source_gap_does_not_cancel_work_already_admitted_by_consumption(m
         entered, release = asyncio.Event(), asyncio.Event()
         original = SelfTranslationChannelOwner._apply_scoped_contribution
 
-        async def hold(self, identity, text, origins=()):
+        async def hold(self, identity, text, origins, context):
             if self is env.harness.self_owner and text == "Consumed before gap.":
                 entered.set()
                 await release.wait()
-            await original(self, identity, text, origins)
+            await original(self, identity, text, origins, context)
 
         monkeypatch.setattr(SelfTranslationChannelOwner, "_apply_scoped_contribution", hold)
         try:

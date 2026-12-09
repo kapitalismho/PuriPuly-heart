@@ -680,12 +680,12 @@ class TranslatorApp:
         self.layout = shell.layout
         self.page.add(shell.root)
 
-    def _open_model_assets(self) -> None:
+    def _open_model_assets(self, model_id: str | None = None) -> None:
         if getattr(self, "_model_assets_dialog", None) is None:
             self._model_assets_dialog = ModelAssetsDialog(
                 self.page, self.application, self._run_page_task
             )
-        self._model_assets_dialog.open()
+        self._model_assets_dialog.open(model_id)
 
     def _build_debug_preview_panel(self) -> DebugPreviewPanel:
         return DebugPreviewPanel(

@@ -1,3 +1,4 @@
+use crate::readings::CaptionReadings;
 use thiserror::Error;
 
 #[cfg(windows)]
@@ -108,6 +109,7 @@ pub struct CaptionBlock {
     pub secondary_enabled: bool,
     pub primary_language: Option<String>,
     pub secondary_language: Option<String>,
+    pub readings: CaptionReadings,
     pub block_variant: CaptionBlockVariant,
     pub channel: Option<CaptionChannel>,
     pub speaker_style: SpeakerStyle,
@@ -174,6 +176,10 @@ impl SpeakerStyle {
 }
 
 impl CaptionBlock {
+    pub fn reading_eligible(&self) -> bool {
+        self.readings.eligible(&self.primary_text, self.secondary_enabled)
+    }
+
     pub fn new(id: impl Into<String>, primary_text: impl Into<String>) -> Self {
         let id = id.into();
         Self {
@@ -185,6 +191,7 @@ impl CaptionBlock {
             secondary_enabled: true,
             primary_language: None,
             secondary_language: None,
+            readings: CaptionReadings::default(),
             block_variant: CaptionBlockVariant::Finalized,
             channel: None,
             speaker_style: SpeakerStyle::Gray,
@@ -234,6 +241,10 @@ impl CaptionBlock {
     ) -> Self {
         self.primary_language = primary_language.and_then(clean_language_option);
         self.secondary_language = secondary_language.and_then(clean_language_option);
+        self
+    }
+    pub fn with_readings(mut self, readings: CaptionReadings) -> Self {
+        self.readings = readings;
         self
     }
 
@@ -376,6 +387,8 @@ impl VisualBounds {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CaptionLineLayout {
     pub text: String,
+    pub role: LineRole,
+    pub visual_bounds: VisualBounds,
     pub width_px: f32,
     pub origin_x: f32,
     pub origin_y: f32,
@@ -415,6 +428,7 @@ pub struct VisibleCaptionBlock {
     pub block_variant: CaptionBlockVariant,
     pub primary_lines: Vec<CaptionLineLayout>,
     pub secondary_line: Option<CaptionLineLayout>,
+    pub reading_lines: Vec<CaptionLineLayout>,
     pub secondary_reserved: bool,
     pub bounds: BlockBounds,
     pub visual_bounds: VisualBounds,
@@ -518,6 +532,17 @@ impl CaptionDebugOverlay {
 pub enum LineRole {
     Primary,
     Secondary,
+    PrimaryReading,
+    SecondaryReading,
+}
+
+pub type SpacingKey = std::sync::Arc<[(u32, u32, u32, u32)]>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RetainedLine {
+    pub spacing: SpacingKey,
+    #[cfg(windows)]
+    pub layout: windows::Win32::Graphics::DirectWrite::IDWriteTextLayout,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -531,6 +556,8 @@ pub struct ResolvedLineLayout {
     pub origin_y: f32,
     pub font_size_px: f32,
     pub visual_bounds: VisualBounds,
+    pub(crate) retained: Option<RetainedLine>,
+    pub(crate) local_origin: (f32, f32),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -542,6 +569,7 @@ pub struct ResolvedBlockLayout {
     pub block_variant: CaptionBlockVariant,
     pub primary_lines: Vec<ResolvedLineLayout>,
     pub secondary_line: Option<ResolvedLineLayout>,
+    pub reading_lines: Vec<ResolvedLineLayout>,
     pub secondary_reserved: bool,
     pub bounds: BlockBounds,
     pub visual_bounds: VisualBounds,
@@ -567,12 +595,17 @@ impl ResolvedBlockLayout {
         }
     }
 
+    pub(crate) fn moves_with_main(&self, role: LineRole) -> bool {
+        let main = self.main_line_role();
+        role == main || matches!((main,role), (LineRole::Primary,LineRole::PrimaryReading) | (LineRole::Secondary,LineRole::SecondaryReading))
+    }
+
     pub(crate) fn rendered_main_bounds(&self) -> impl Iterator<Item = BlockBounds> + '_ {
-        let role = self.main_line_role();
         self.primary_lines
             .iter()
             .chain(self.secondary_line.iter())
-            .filter(move |line| line.role == role && !line.text.trim().is_empty())
+            .chain(&self.reading_lines)
+            .filter(move |line| self.moves_with_main(line.role) && !line.text.trim().is_empty())
             .map(|line| {
                 line.visual_bounds
                     .as_block_bounds()
@@ -599,13 +632,14 @@ impl ResolvedBlockLayout {
                 .primary_lines
                 .iter()
                 .chain(self.secondary_line.iter())
-                .map(|line| {
-                    (
-                        line.text.clone(),
-                        line.role,
-                        line.style_key,
-                        line.font_size_px.to_bits(),
-                    )
+                .chain(&self.reading_lines)
+                .map(|line| BlockLineKey {
+                    text: line.text.clone(),
+                    role: line.role,
+                    style: line.style_key,
+                    size: line.font_size_px.to_bits(),
+                    spacing: line.retained.as_ref().map(|r| r.spacing.clone()),
+                    origin: (line.local_origin.0.to_bits(), line.local_origin.1.to_bits()),
                 })
                 .collect(),
             channel: self.channel,
@@ -632,6 +666,8 @@ impl From<ResolvedLineLayout> for CaptionLineLayout {
     fn from(value: ResolvedLineLayout) -> Self {
         Self {
             text: value.text,
+            role: value.role,
+            visual_bounds: value.visual_bounds,
             width_px: value.width_px,
             origin_x: value.origin_x,
             origin_y: value.origin_y,
@@ -649,6 +685,7 @@ impl From<ResolvedBlockLayout> for VisibleCaptionBlock {
             block_variant: value.block_variant,
             primary_lines: value.primary_lines.into_iter().map(Into::into).collect(),
             secondary_line: value.secondary_line.map(Into::into),
+            reading_lines: value.reading_lines.into_iter().map(Into::into).collect(),
             secondary_reserved: value.secondary_reserved,
             bounds: value.bounds,
             visual_bounds: value.visual_bounds,
@@ -677,6 +714,7 @@ impl From<ResolvedFrameLayout> for CaptionLayoutResult {
 pub struct LayoutCacheKey {
     pub primary_text: String,
     pub secondary_text: String,
+    pub readings: CaptionReadings,
     pub primary_style_key: TextStyleKey,
     pub secondary_style_key: TextStyleKey,
     pub channel: Option<CaptionChannel>,
@@ -694,6 +732,7 @@ pub struct LayoutCacheKey {
 pub struct LineCacheKey {
     pub text: String,
     pub role: LineRole,
+    pub spacing: Option<SpacingKey>,
     pub style_key: TextStyleKey,
     pub channel: Option<CaptionChannel>,
     pub speaker_style: SpeakerStyle,
@@ -704,8 +743,18 @@ pub struct LineCacheKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct BlockLineKey {
+    text: String,
+    role: LineRole,
+    style: TextStyleKey,
+    size: u32,
+    spacing: Option<SpacingKey>,
+    origin: (u32, u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BlockCacheKey {
-    pub lines: Vec<(String, LineRole, TextStyleKey, u32)>,
+    pub lines: Vec<BlockLineKey>,
     pub channel: Option<CaptionChannel>,
     pub speaker_style: SpeakerStyle,
     pub block_variant: CaptionBlockVariant,
@@ -799,6 +848,12 @@ pub(crate) fn fill_color_for_channel(
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn outline_offsets_px() -> [(f32, f32); 4] {
     TEXT_OUTLINE_OFFSETS_PX
+}
+
+#[cfg(windows)]
+pub(crate) fn outline_stroke_width_px() -> f32 {
+    let offsets = outline_offsets_px();
+    offsets[0].0.abs().max(offsets[2].1.abs()) * 2.
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]

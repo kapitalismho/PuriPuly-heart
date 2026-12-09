@@ -88,7 +88,8 @@ impl WindowsCaptionRenderer {
         } else {
             for (role,line) in block_lines(block).filter(|(_,line)| !line.text.trim().is_empty()) {
                 let image=self.prepared_line_visual(prepared,block,line,role)?;
-                let y=stable_line_origin_y(block,line)*block.render_height_scale + if role==block.main_line_role() {block.main_offset_y_px} else {0.};
+                let slide = block.main_offset_y_px;
+                let y = line.local_origin.1 * block.render_height_scale + if slide != 0. && block.moves_with_main(role) { slide } else { 0. };
                 include(&image,y)?;
             }
         }

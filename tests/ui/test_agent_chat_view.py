@@ -22,6 +22,7 @@ from puripuly_heart.app.ports.agent_chat import (
     AgentTurnResult,
 )
 from puripuly_heart.core.conversation_history import ConversationHistory
+from puripuly_heart.core.readings import ReadingAnnotation, ReadingSpan
 from puripuly_heart.domain.events import (
     SelfTurnPresentation,
     SelfTurnTargetPresentation,
@@ -894,6 +895,58 @@ def test_history_keeps_visible_representative_across_duplicate_and_split(
     assert texts(still_retained) == ["42"]
     assert still_retained is existing and still_retained.opacity == 1
     assert still_retained.content.font_family == font_for_language("ko")
+
+
+def test_history_late_two_target_readings_keep_rows_scroll_and_plain_text(timed_chat, monkeypatch):
+    make, advance = timed_chat
+    history = ConversationHistory()
+    held = {}
+    jumps = []
+
+    async def scroll_to(_listing, *, offset, duration, curve):
+        jumps.append(offset)
+
+    monkeypatch.setattr(agent_chat.PuriScrollView, "scroll_to", scroll_to)
+
+    def subscribe(text, context, ready):
+        held[context.target_language] = ready
+        return SimpleNamespace(cancel=lambda: None)
+
+    history.bind_readings(SimpleNamespace(
+        generation=1, eligible=lambda text, ctx: text == "東京", subscribe=subscribe,
+    ))
+    utterance = uuid4()
+    turn = SelfTurnPresentation(
+        utterance, 1, 1, 1, 1, "Tokyo", "en", True, "complete",
+        tuple(SelfTurnTargetPresentation(lang, 1, "ready", Translation(utterance, "東京"))
+              for lang in ("ja", "zh-CN")),
+        0.0,
+    )
+    history.update_self_turn(turn, source="Manual")
+    view, _, _ = make(Owner(snapshot()), conversation_history=history, run_tasks=True)
+    view._open_history()
+    (row,) = view._history_content.controls
+    entry = view._history_rows[row.key]
+    jp, cn = entry.translations.values()
+    assert all(label.content.reserve_readings and not label.content.reading_runs for label in (jp, cn))
+    view._history_list.on_size_change(SimpleNamespace(height=200))
+    view._history_content.on_size_change(SimpleNamespace(height=700))
+    advance(51)
+    advance(0)
+    scroll_event(view, 123, 500, -377, viewport=200)
+
+    held["zh-CN"](ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "dōng jīng", "zh", "pinyin"),)))
+    advance(250)
+    assert cn.content.reading_runs == [("東京", "dōng jīng")] and not jp.content.reading_runs
+    held["ja"](ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),)))
+    advance(250)
+    assert jp.content.reading_runs == [("東京", "とうきょう")]
+    assert view._history_content.controls == [row]
+    assert tuple(entry.translations.values()) == (jp, cn)
+    assert jp.opacity == cn.opacity == 1 and jp.content.value == cn.content.value == "東京"
+    assert not view._history_scroll.at_end and view._history_scroll.offset == 123
+    assert jumps == [-1]
+    assert [record.translated_text for record in history.conversation_records] == ["東京", "東京"]
 
 
 @pytest.mark.parametrize("reading_older", [False, True], ids=["at-latest", "reading-older"])

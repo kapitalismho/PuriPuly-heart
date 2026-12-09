@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from puripuly_heart.config.desktop_overlay_values import (
     DESKTOP_FLET_DEFAULT_BACKGROUND_ALPHA,
@@ -11,6 +11,9 @@ from puripuly_heart.config.desktop_overlay_values import (
 from puripuly_heart.core.overlay.protocol import OverlayPresentationSnapshot
 from puripuly_heart.ui.fonts import FONT_FAMILY_NOTO_SANS_CJK_JP
 from puripuly_heart.ui.theme import COLOR_BACKGROUND
+
+if TYPE_CHECKING:
+    from puripuly_heart.core.readings import ReadingAnnotation
 
 _DESKTOP_CAPTION_WHITE = "#FFFFFF"
 
@@ -316,8 +319,16 @@ class DesktopCaptionLine:
     weight: str = "semibold"
     promoted: bool = False
     active: bool = False
-    font_scale: float = 1.0
+    width_scale: float = 1.0
     is_translation: bool = False
+    readings: ReadingAnnotation | None = None
+    reading_eligible: bool = False
+    reading_text: str | None = None
+    reading_size: float = 18.0
+
+    @property
+    def display_text(self) -> str:
+        return self.reading_text if self.reading_text is not None else self.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,6 +343,10 @@ class DesktopCaptionSlot:
     card_width: float = 0.0
     card_text_width: float = 0.0
     active: bool = False
+
+    @property
+    def reading_eligible(self) -> bool:
+        return any(line.reading_eligible for line in self.lines)
 
 
 @dataclass(frozen=True, slots=True)

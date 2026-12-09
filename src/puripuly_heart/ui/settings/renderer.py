@@ -128,11 +128,18 @@ def compose_settings_general_surface(
     )
     activation_notice_row = compose_settings_triple_row(
         slots.activation_notice,
-        slots.activation_notice_middle,
+        slots.model_assets,
         slots.activation_notice_trailing,
     )
     return SettingsGeneralSurfaceRegions(
-        rows=(primary_row, audio_row, vad_row, clipboard_row, activation_notice_row),
+        rows=(
+            primary_row,
+            audio_row,
+            vad_row,
+            clipboard_row,
+            activation_notice_row,
+            compose_settings_triple_row(*slots.readings),
+        ),
         primary_row=primary_row,
         audio_row=audio_row,
         vad_row=vad_row,

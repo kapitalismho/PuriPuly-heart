@@ -2160,7 +2160,7 @@ class FletDesktopRendererWindow:
         for slot in fitted_plan.slots:
             for line in slot.lines:
                 key = (slot.occupant_key, slot.appearance_seq, line.slot)
-                self._caption_font_scale_ceiling_by_region[key] = line.font_scale
+                self._caption_font_scale_ceiling_by_region[key] = line.width_scale
         return fitted_plan
 
     def _emit_render_transition(self, trace: _DesktopRenderTrace) -> None:

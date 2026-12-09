@@ -7,6 +7,7 @@ from typing import Protocol
 from uuid import UUID
 
 from puripuly_heart.core.messages import DiagnosticFieldValue
+from puripuly_heart.domain.readings import ReadingContext
 
 
 def _freeze_metadata(
@@ -26,6 +27,7 @@ class PeerSubtitlePublication:
     metadata: Mapping[str, DiagnosticFieldValue]
     peer_caption_revision: int = 0
     peer_superseded_unit_ids: tuple[UUID, ...] = ()
+    reading_context: ReadingContext = ReadingContext()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "metadata", _freeze_metadata(self.metadata))

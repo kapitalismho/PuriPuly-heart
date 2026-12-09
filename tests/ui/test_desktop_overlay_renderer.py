@@ -12,11 +12,13 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import flet as ft
 import pytest
 import websockets
 
+from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.core.overlay.bridge import OverlayBridge
 from puripuly_heart.core.overlay.manifest import (
     OVERLAY_CONTRACT_VERSION,
@@ -24,11 +26,16 @@ from puripuly_heart.core.overlay.manifest import (
     OVERLAY_SPEAKER_IDENTITY_CONTRACT,
     OverlayLaunchManifest,
 )
+from puripuly_heart.core.overlay.presenter import OverlayPresenter
 from puripuly_heart.core.overlay.protocol import (
     OverlayPresentationBlock,
     OverlayPresentationCalibration,
     OverlayPresentationSnapshot,
 )
+from puripuly_heart.core.overlay.sink import OverlayEventAdapter
+from puripuly_heart.core.readings import ReadingAnnotation, ReadingSpan
+from puripuly_heart.domain.models import Transcript
+from puripuly_heart.domain.readings import ReadingContext
 from puripuly_heart.ui import desktop_overlay, desktop_window_zorder, flet_desktop_runtime
 from puripuly_heart.ui.desktop_overlay_surface import motion as desktop_caption_motion
 from puripuly_heart.ui.desktop_overlay_surface.contract import (
@@ -44,6 +51,8 @@ from puripuly_heart.ui.desktop_overlay_surface.contract import (
 )
 from puripuly_heart.ui.fonts import assets_dir
 from puripuly_heart.ui.theme import COLOR_BACKGROUND
+from tests.core.test_caption_reading_pipeline import HeldReadings
+from tests.core.test_peer_overlay_policy import Surface, Timeline, caption
 
 
 def _manifest(**overrides: object) -> OverlayLaunchManifest:
@@ -989,6 +998,467 @@ def test_desktop_overlay_secondary_enabled_empty_slots_reserve_secondary_region(
     assert reserved_secondary_region.alignment == ft.Alignment.CENTER
     assert reserved_secondary_region.content.value == ""
     assert reserved_secondary_region.content.max_lines == 1
+
+
+def test_desktop_readings_follow_projection_not_identical_text_or_display_slot() -> None:
+    zh = ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "dōng jīng", "zh", "pinyin"),))
+    ja = ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),))
+    peer = replace(
+        _block(
+            "peer-reading",
+            channel="peer",
+            block_variant="finalized",
+            appearance_seq=1,
+            primary_text="東京",
+            secondary_text="東京",
+            secondary_enabled=True,
+        ),
+        primary_readings=zh,
+        secondary_readings=ja,
+        primary_reading_eligible=True,
+        secondary_reading_eligible=True,
+    )
+
+    def lines(block, *, swap=False):
+        return desktop_overlay.build_desktop_caption_plan(
+            OverlayPresentationSnapshot(blocks=[block]),
+            window_width=1344,
+            window_height=336,
+            visual_state=desktop_overlay.DesktopCaptionVisualState(swap_caption_languages=swap),
+        ).lines
+
+    assert [line.readings for line in lines(peer)] == [zh, ja]
+    assert [line.readings for line in lines(peer, swap=True)] == [ja, zh]
+    (promoted,) = lines(replace(peer, primary_text="", primary_readings=None))
+    assert promoted.promoted and promoted.slot == "primary" and promoted.readings == ja
+    assert [line.readings for line in lines(replace(peer, secondary_enabled=False))] == [zh]
+
+
+@pytest.mark.asyncio
+async def test_desktop_reading_peer_soft_break_keeps_admission_and_ordinary_font_fit() -> None:
+    timeline, bridge, service = Timeline(), Surface(), HeldReadings()
+    service.enabled = False
+    presenter = OverlayPresenter(
+        OverlayCalibration(),
+        bridge=bridge,
+        clock=timeline.clock,
+        sleep=timeline.sleep,
+        reading_service=service,
+    )
+    text = "都" * 27 + "学校" + "都" * 13
+
+    def project(*, swapped=False):
+        wire = OverlayPresentationSnapshot.from_dict(presenter.snapshot().to_dict())
+        return wire.blocks[0], desktop_overlay.build_desktop_caption_plan(
+            wire,
+            window_width=1000,
+            window_height=336,
+            visual_state=desktop_overlay.DesktopCaptionVisualState(swap_caption_languages=swapped),
+        )
+
+    try:
+        await presenter.emit(replace(caption(1, uuid4(), text), target_language="ja"))
+        admitted, off = project()
+        assert "学\n校" in admitted.primary_text
+        ordinary = _caption_text_control(
+            desktop_overlay.build_desktop_caption_surface(off), admitted.primary_text
+        )
+        deadline = bridge.expirations[admitted.id]
+        assert not ordinary.reserve_readings
+
+        service.enabled = True
+        service.generation += 1
+        await presenter.refresh_readings()
+        pending, on = project()
+        assert pending.primary_reading_text == text
+        assert pending.primary_text == admitted.primary_text and pending.id == admitted.id
+        model = desktop_overlay._build_retained_desktop_caption_surface(
+            ft,
+            on,
+            empty_lock_label="Lock",
+            on_empty_lock=None,
+            include_drag_area=False,
+        )
+        primary = model.primary_texts[0]
+        assert primary.value == text and primary.reserve_readings and not primary.reading_runs
+        assert primary.size == min(ordinary.size, 0.9 * on.primary_font_size)
+
+        spans = (
+            ReadingSpan(0, 27, text[:27]),
+            ReadingSpan(27, 29, "学校", "がっこう", "ja", "furigana"),
+            ReadingSpan(29, len(text), text[29:]),
+        )
+        ready = next(callback for source, _, callback in service.pending if source == text)
+        ready(ReadingAnnotation(text, spans))
+        await timeline.advance(0)
+        final, annotated = project()
+        desktop_overlay._apply_retained_desktop_caption_plan(
+            ft, model, annotated, empty_lock_label="Lock"
+        )
+        assert final.primary_text == admitted.primary_text and final.id == admitted.id
+        assert bridge.expirations[final.id] == deadline
+        assert primary.reading_runs == [(text[:27], None), ("学校", "がっこう"), (text[29:], None)]
+        assert primary.size == min(ordinary.size, 0.9 * on.primary_font_size)
+        assert annotated.window_height == on.window_height == 336
+        _, swapped = project(swapped=True)
+        guide = _caption_text_control(desktop_overlay.build_desktop_caption_surface(swapped), text)
+        assert guide.max_lines == 1 and guide.reading_runs == primary.reading_runs
+    finally:
+        await presenter.close()
+
+
+@pytest.mark.asyncio
+async def test_desktop_reading_promotes_closed_peer_source_after_enabling_translation() -> None:
+    timeline, bridge, service = Timeline(), Surface(), HeldReadings()
+    presenter = OverlayPresenter(
+        OverlayCalibration(),
+        bridge=bridge,
+        clock=timeline.clock,
+        sleep=timeline.sleep,
+        translation_enabled=False,
+        reading_service=service,
+    )
+    adapter = OverlayEventAdapter(clock=timeline.clock)
+    uid = uuid4()
+    source = "都" * 27 + "学校" + "都" * 13
+    transcript = Transcript(
+        uid, source, True, channel="peer", reading_context=ReadingContext("explicit", "ja")
+    )
+
+    def frame():
+        snapshot = OverlayPresentationSnapshot.from_dict(presenter.snapshot().to_dict())
+        return snapshot.blocks[0], desktop_overlay.build_desktop_caption_plan(
+            snapshot, window_width=1000, window_height=336
+        )
+
+    try:
+        await presenter.emit(
+            adapter.transcript_final(transcript, source_language="ja", target_language="en")
+        )
+        await presenter.emit(adapter.utterance_closed(utterance_id=uid, channel="peer"))
+        first, initial_plan = frame()
+        assert first.primary_text == source and not first.secondary_text
+        initial = _caption_text_control(
+            desktop_overlay.build_desktop_caption_surface(initial_plan), source
+        )
+        assert initial.reserve_readings
+
+        ready = next(callback for text, _, callback in reversed(service.pending) if text == source)
+        await presenter.update_translation_enabled(True)
+        promoted, pending_plan = frame()
+        assert promoted.primary_text == "" and "学\n校" in promoted.secondary_text
+        assert promoted.id == first.id and promoted.secondary_reading_text == source
+        deadline = bridge.expirations[promoted.id]
+        ordinary = replace(promoted, secondary_reading_eligible=False, secondary_reading_text=None)
+        ordinary_plan = desktop_overlay.build_desktop_caption_plan(
+            OverlayPresentationSnapshot(blocks=[ordinary]), window_width=1000, window_height=336
+        )
+        model = desktop_overlay._build_retained_desktop_caption_surface(
+            ft,
+            pending_plan,
+            empty_lock_label="Lock",
+            on_empty_lock=None,
+            include_drag_area=False,
+        )
+        displayed = model.primary_texts[0]
+        assert (displayed.value, displayed.max_lines) == (source, 2)
+        assert displayed.size == min(
+            ordinary_plan.lines[0].font_size, 0.9 * pending_plan.primary_font_size
+        )
+        assert displayed.reserve_readings and not displayed.reading_runs
+        ready(
+            ReadingAnnotation(
+                source,
+                (
+                    ReadingSpan(0, 27, source[:27]),
+                    ReadingSpan(27, 29, "学校", "がっこう", "ja", "furigana"),
+                    ReadingSpan(29, len(source), source[29:]),
+                ),
+            )
+        )
+        await timeline.advance(0)
+        final, final_plan = frame()
+        desktop_overlay._apply_retained_desktop_caption_plan(
+            ft, model, final_plan, empty_lock_label="Lock"
+        )
+        assert final.secondary_text == promoted.secondary_text and final.id == first.id
+        assert model.primary_texts[0] is displayed
+        assert displayed.value == source and displayed.reading_runs == [
+            (source[:27], None),
+            ("学校", "がっこう"),
+            (source[29:], None),
+        ]
+        assert final_plan.window_height == pending_plan.window_height
+        assert bridge.expirations[first.id] == deadline
+    finally:
+        await presenter.close()
+
+
+@pytest.mark.parametrize("malformed", [False, True])
+def test_desktop_reading_secondary_alias_and_guide_follow_swap_or_fail_open(malformed) -> None:
+    ordinary = "같이\n학\n교"
+    alias = "같이\r\n학교"
+    annotation = ReadingAnnotation(
+        alias,
+        (
+            ReadingSpan(0, 2, "같이", "gachi", "ko", "rr"),
+            ReadingSpan(2, 4, "\r\n"),
+            ReadingSpan(4, 6, "학교", "hakgyo", "ko", "rr"),
+        ),
+    )
+    base = replace(
+        _block(
+            "peer",
+            channel="peer",
+            block_variant="finalized",
+            appearance_seq=1,
+            primary_text="東京",
+            secondary_text=ordinary,
+            secondary_enabled=True,
+        ),
+        primary_readings=ReadingAnnotation(
+            "東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),)
+        ),
+    )
+    payload = base.to_dict() | {
+        "secondary_reading_text": alias if not malformed else alias.replace("학교", "도시"),
+        "secondary_readings": annotation.to_payload(),
+        "secondary_reading_eligible": True,
+    }
+    snapshot = OverlayPresentationSnapshot(blocks=[OverlayPresentationBlock.from_dict(payload)])
+    for swap in (False, True):
+        plan = desktop_overlay.build_desktop_caption_plan(
+            snapshot,
+            visual_state=desktop_overlay.DesktopCaptionVisualState(swap_caption_languages=swap),
+        )
+        controls = desktop_overlay.build_desktop_caption_surface(plan)
+        source = _caption_text_control(controls, ordinary if malformed else alias)
+        translated = _caption_text_control(controls, "東京")
+        assert source.max_lines == (2 if swap else 1)
+        assert translated.max_lines == (1 if swap else 2)
+        assert translated.reading_runs == [("東京", "とうきょう")]
+        assert source.reserve_readings is (not malformed)
+        assert source.reading_runs == (
+            [] if malformed else [("같이", "gachi"), ("\r\n", None), ("학교", "hakgyo")]
+        )
+
+
+@pytest.mark.parametrize(
+    ("reading", "eligible", "reserve"),
+    [(None, False, False), ("とうきょう", False, True), (None, True, True)],
+)
+def test_desktop_reading_wire_annotation_reserves_without_resizing(
+    reading, eligible, reserve
+) -> None:
+    annotation = (
+        ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", reading, "ja", "furigana"),))
+        if reading is not None
+        else ReadingAnnotation.plain("東京")
+    )
+    block = replace(
+        _block(
+            "peer",
+            channel="peer",
+            block_variant="finalized",
+            appearance_seq=1,
+            primary_text="Tokyo",
+            secondary_text="東京",
+            secondary_enabled=True,
+        ),
+        secondary_readings=annotation,
+        secondary_reading_eligible=eligible,
+    )
+    plan = desktop_overlay.build_desktop_caption_plan(
+        OverlayPresentationSnapshot(blocks=[OverlayPresentationBlock.from_dict(block.to_dict())])
+    )
+    text = _caption_text_control(desktop_overlay.build_desktop_caption_surface(plan), "東京")
+    assert text.reserve_readings is reserve
+    assert text.reading_runs == ([("東京", reading)] if reading is not None else [])
+    assert plan.window_height == 336
+
+
+@pytest.mark.parametrize(
+    ("primary", "secondary", "secondary_expected", "secondary_text"),
+    [
+        (False, True, True, "東京"),
+        (True, False, False, ""),
+        (True, False, True, ""),
+        (True, True, True, "東京"),
+        (False, False, True, "東京"),
+    ],
+)
+def test_desktop_reading_reserves_only_displayed_roles_and_expected_secondary(
+    primary, secondary, secondary_expected, secondary_text
+) -> None:
+    block = replace(
+        _block(
+            "self",
+            channel="self",
+            block_variant="finalized",
+            appearance_seq=1,
+            primary_text="学校",
+            secondary_text=secondary_text,
+            secondary_enabled=secondary_expected,
+        ),
+        primary_reading_eligible=primary,
+        secondary_reading_eligible=secondary,
+    )
+    plan = desktop_overlay.build_desktop_caption_plan(OverlayPresentationSnapshot(blocks=[block]))
+    card = desktop_overlay.build_desktop_caption_surface(plan).content.controls[0].controls[0]
+    regions = card.content.content.content.controls
+    assert plan.window_width == 1344
+    assert plan.window_height == 336
+    assert card.height == 163
+    assert len(regions) == 1 + int(secondary_expected)
+    assert regions[0].content.reserve_readings is primary
+    assert regions[0].content.size == pytest.approx(36.9 if primary or secondary else 41)
+    assert regions[0].content.max_lines == 2
+    if secondary_expected:
+        assert regions[1].content.reserve_readings is secondary
+        assert (regions[1].content.size, regions[1].content.max_lines) == (25, 1)
+
+
+@pytest.mark.parametrize("length", [2, 80])
+def test_desktop_reading_cap_preserves_width_fit_and_restores_ordinary_main(length) -> None:
+    window = desktop_overlay.FletDesktopRendererWindow()
+    ordinary = _block(
+        "width-fit", channel="self", block_variant="finalized", appearance_seq=1,
+        primary_text="田" * length, secondary_text="口", secondary_enabled=True,
+    )
+
+    def main(block):
+        plan = desktop_overlay.build_desktop_caption_plan(
+            OverlayPresentationSnapshot(blocks=[block]), interaction_mode="edit"
+        )
+        return window._plan_with_caption_fitting(plan).lines[0]
+
+    before = main(ordinary)
+    reading = main(replace(ordinary, secondary_reading_eligible=True))
+    assert before.font_size == pytest.approx(41 if length == 2 else 32.8)
+    assert reading.font_size == pytest.approx(min(before.font_size, 36.9))
+    assert main(ordinary).font_size == before.font_size
+
+
+@pytest.mark.parametrize("preset", _DESKTOP_CAPTION_SIZE_PRESETS)
+def test_desktop_reading_sizes_follow_display_roles_after_swap_and_promotion(preset) -> None:
+    dimensions = _DESKTOP_CAPTION_SIZE_PRESETS[preset]
+    ja = ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),))
+    peer = replace(
+        _block(
+            "peer",
+            channel="peer",
+            block_variant="finalized",
+            appearance_seq=1,
+            primary_text="Tokyo",
+            secondary_text="東京",
+            secondary_enabled=True,
+            speaker_style="gold",
+        ),
+        secondary_readings=ja,
+    )
+    for swapped, promoted in [(False, False), (True, False), (False, True)]:
+        block = replace(peer, primary_text="") if promoted else peer
+        plan = desktop_overlay.build_desktop_caption_plan(
+            OverlayPresentationSnapshot(blocks=[block]),
+            window_width=dimensions.window_width,
+            window_height=dimensions.window_height,
+            visual_state=desktop_overlay.DesktopCaptionVisualState(swap_caption_languages=swapped),
+        )
+        surface = desktop_overlay.build_desktop_caption_surface(plan)
+        text = _caption_text_control(surface, ja.text)
+        primary = swapped or promoted
+        size = dimensions.primary_font_size if primary else dimensions.secondary_font_size
+        assert (text.max_lines, text.color) == (2 if primary else 1, "#FFD700")
+        assert text.size == pytest.approx(size * (0.9 if primary else 1.0))
+        assert text.reading_size == pytest.approx(max(18, size * (22 / 41 if primary else 18 / 25)))
+        assert text.reading_runs == [("東京", "とうきょう")]
+        if promoted:
+            assert _caption_text_control(surface, "").max_lines == 1
+
+
+@pytest.mark.asyncio
+async def test_desktop_reading_repaint_retains_regions_and_reports_only_user_base_bounds() -> None:
+    app = FakeFletApp()
+    sink = RecordingLifecycleSink()
+    placement = RecordingWindowZOrderPort()
+    window = desktop_overlay.FletDesktopRendererWindow(
+        app_runner=app.run,
+        event_sink=sink.emit,
+        bounds_debounce_s=0,
+        window_z_order_port=placement,
+        window_process_info_provider=lambda: None,
+    )
+    window.prime_startup_runtime_controls(
+        ({"command": "apply_window_bounds", "x": 80, "y": 90, "width": 1344, "height": 336},)
+    )
+    suffix = " 👩‍👩‍👧‍👦 e\u0301 ㅋㅋ " + "long text " * 20 + "END"
+    annotation = ReadingAnnotation(
+        "東京" + suffix,
+        (
+            ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),
+            ReadingSpan(2, 2 + len(suffix), suffix),
+        ),
+    )
+    base = _overflow_pair_snapshot(1, speaker_divider=True)
+    block = replace(base.blocks[0], secondary_text=annotation.text, secondary_reading_eligible=True)
+    pending = replace(base, blocks=[block, base.blocks[1]])
+    ready = replace(
+        pending, revision=2, blocks=[replace(block, secondary_readings=annotation), base.blocks[1]]
+    )
+    try:
+        await window.start(pending)
+        model = window._retained_caption_surface
+        assert model is not None
+        secondary = model.secondary_regions[0].content
+        assert secondary.value == annotation.text and not secondary.reading_runs
+        assert secondary.reserve_readings
+
+        def geometry():
+            return (
+                app.page.window.width,
+                app.page.window.height,
+                model.slot_column.height,
+                model.cards[0].height,
+                model.cards[1].height,
+                model.speaker_divider.top,
+                model.primary_regions[0].height,
+                model.secondary_regions[0].height,
+                secondary.size,
+            )
+
+        reserved = geometry()
+        assert reserved[:5] == (1344, 336, 336, 163, 163)
+        assert placement.placement_calls[0][1:] == (80, 90, *reserved[:2])
+        assert model.speaker_divider.visible
+        assert model.speaker_divider.top + model.speaker_divider.height / 2 == reserved[3] + 5
+        await window.dispatch_snapshot(ready)
+        assert geometry() == reserved
+        assert model.secondary_regions[0].content is secondary
+        assert secondary.reading_runs == [("東京", "とうきょう"), (suffix, None)]
+        assert secondary.max_lines == 1 and secondary.overflow == ft.TextOverflow.ELLIPSIS
+
+        app.page.window.on_event(FakeWindowEvent(ft.WindowEventType.RESIZED))
+        await _await_bounds_sample_completion(window, app)
+        assert not sink.events
+        app.page.window.left = 130
+        app.page.window.on_event(FakeWindowEvent(ft.WindowEventType.MOVED))
+        await _await_bounds_sample_completion(window, app)
+        assert [(e["payload"]["x"], e["payload"]["height"]) for e in sink.events] == [(130, 336)]
+        await window.dispatch_runtime_control(
+            {"command": "apply_window_bounds", "x": 70, "y": 20, "width": 640, "height": 160}
+        )
+        assert (app.page.window.width, app.page.window.height) == (640, 160)
+        assert secondary.reading_size == 18 and model.primary_texts[0].size == 18
+        app.page.window.on_event(FakeWindowEvent(ft.WindowEventType.RESIZED))
+        await _await_bounds_sample_completion(window, app)
+        assert len(sink.events) == 1
+        await window.dispatch_snapshot(replace(base, revision=3))
+        assert app.page.window.height == 160
+        assert not secondary.reserve_readings and not secondary.reading_runs
+        await window.dispatch_snapshot(ready)
+        assert app.page.window.height == 160 and secondary.value == base.blocks[0].secondary_text
+    finally:
+        await window.close()
 
 
 def test_desktop_overlay_secondary_only_promoted_lines_do_not_reserve_secondary_region() -> None:
@@ -6900,6 +7370,23 @@ async def test_basic_scroll_survivors_retarget_from_the_current_column_without_r
         assert column.animate_offset.curve == ft.AnimationCurve.EASE_OUT_CUBIC
         old_anchor = column.top + pitch
         target = column.offset
+        pending = replace(peer, secondary_reading_eligible=True)
+        await show(own, pending)
+        geometry = (model.cards[1].height, model.speaker_divider.top, model.primary_texts[1].size)
+        await show(
+            own,
+            replace(
+                pending,
+                secondary_readings=ReadingAnnotation(
+                    "日本語", (ReadingSpan(0, 3, "日本語", "にほんご", "ja", "furigana"),)
+                ),
+            ),
+        )
+        assert model.secondary_texts[1].reading_runs == [("日本語", "にほんご")]
+        assert (
+            model.cards[1].height, model.speaker_divider.top, model.primary_texts[1].size
+        ) == geometry
+        assert clip.content.controls[0] is column and column.offset is target
         revised = replace(peer, primary_text="最新", secondary_text="수정", speaker_style="gold")
         await show(own, revised)
         assert model.primary_texts[1].value == "最新"

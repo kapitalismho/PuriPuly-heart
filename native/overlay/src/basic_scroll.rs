@@ -13,6 +13,23 @@ pub struct Geometry {
     pub capacity: u32,
     pub pitch: i32,
     pub top: i32,
+    pub(crate) reading_region: crate::renderer::ReadingRegion,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Placement {
+    Center,
+    Slot(usize),
+}
+
+impl Placement {
+    fn for_turn(count: usize, index: usize, peer: bool) -> Self {
+        if count == 1 {
+            if peer { Self::Slot(1) } else { Self::Center }
+        } else {
+            Self::Slot(index)
+        }
+    }
 }
 
 impl Geometry {
@@ -29,28 +46,41 @@ impl Geometry {
         let capacity = height_for(1.2).max(height);
         let block = policy.measured_block_height_px(true, scale, 1.0) * SCALE;
         let pitch = (block + policy.block_spacing() as f32 * SCALE).round() as i32;
+        let top = ((height as f32 - block - pitch as f32) / 2.).round() as i32;
+        let divider_center = (top as f32 + (top + pitch) as f32 + block) / (2. * SCALE);
         Self {
             height,
             capacity,
             pitch,
-            top: ((height as f32 - block - pitch as f32) / 2.).round() as i32,
+            top,
+            reading_region: crate::renderer::ReadingRegion::new(height, SCALE, divider_center),
         }
     }
 
     pub fn anchor(self, count: usize, index: usize, peer: bool) -> (usize, i32) {
-        let slot = if count == 1 && peer { 1 } else { index };
-        let rows = if count == 1 && !peer {
-            self.pitch / 2 + self.pitch % 2
+        self.effective_anchor(count, index, peer, false)
+    }
+
+    pub fn effective_anchor(self, count: usize, index: usize, peer: bool, eligible: bool) -> (usize, i32) {
+        let position = Placement::for_turn(count, index, peer);
+        let slot = match position { Placement::Slot(i) => i, Placement::Center => 0 };
+        let y = if eligible {
+            self.reading_region.anchor(slot, position == Placement::Center)
         } else {
-            slot as i32 * self.pitch
+            self.top + match position {
+                Placement::Center => self.pitch / 2 + self.pitch % 2,
+                Placement::Slot(i) => i as i32 * self.pitch,
+            }
         };
-        (slot, self.top + rows)
+        (slot, y)
     }
 
     pub fn place(self, blocks: &mut [CaptionBlock]) {
         let count = blocks.len();
         for (i, b) in blocks.iter_mut().enumerate() {
-            let (slot, y) = self.anchor(count, i, b.channel == Some(CaptionChannel::PeerChannel));
+            let (slot, y) = self.effective_anchor(
+                count, i, b.channel == Some(CaptionChannel::PeerChannel), b.reading_eligible(),
+            );
             b.slot_index = slot;
             b.slot_top_px = y as f32 / SCALE;
             b.slot_assigned = true;
@@ -78,6 +108,7 @@ struct Anchor {
     channel: Option<CaptionChannel>,
     key: String,
     appearance: u64,
+    position: Placement,
     y: i64,
 }
 impl Anchor {
@@ -119,11 +150,14 @@ impl ScrollScene {
 
     pub fn prepare(&self, blocks: &[CaptionBlock], geometry: Geometry, animate: bool) -> Self {
         let y = |b: &CaptionBlock| (b.slot_top_px * SCALE).round() as i64;
+        let position = |b: &CaptionBlock| Placement::for_turn(
+            blocks.len(), b.slot_index, b.channel == Some(CaptionChannel::PeerChannel),
+        );
         let survivor = blocks.iter().find_map(|b| {
             self.anchors
                 .iter()
                 .find(|a| a.matches(b))
-                .map(|a| a.y - y(b))
+                .map(|a| if a.position == position(b) { 0 } else { a.y - y(b) })
         });
         let anchors = blocks
             .iter()
@@ -131,6 +165,7 @@ impl ScrollScene {
                 channel: b.channel,
                 key: b.occupant_key.clone(),
                 appearance: b.occupant_generation,
+                position: position(b),
                 y: y(b),
             })
             .collect();

@@ -9,6 +9,11 @@ mod graphics;
 #[cfg(windows)]
 mod live;
 mod model;
+mod reading_cases;
+#[cfg(windows)]
+mod reading_expect;
+#[cfg(all(test, windows))]
+mod reading_tests;
 #[cfg(windows)]
 mod oracle;
 #[cfg(all(test, windows))]
@@ -123,6 +128,7 @@ async fn execute(opt: &Options) -> Result<bool> {
     )?;
     let mut report = json!({"schema_version":1,"motion_contract":CONTRACT,"presentation_contract":PRESENTATION,"duration_ms":DURATION,"case":opt.id,"variant":opt.variant,"mode":opt.mode(),"curve":[0.215,0.61,0.355,1.0],"input_steps":steps,"physical_observed":false,"evidence_limitations":describe()["evidence_limitations"],"executed_binary":std::env::current_exe()?.file_name().unwrap_or_default().to_string_lossy()});
     report["pixel_proof_contract"] = json!(PIXEL_PROOF);
+    report["readings_contract"] = json!(reading_cases::CONTRACT);
     let mut live = None;
     let outcome:Result<()>=async{
         if stop.is_cancelled(){return Err("stop requested".into());}if opt.live{live=Some(Live::new(scale)?);}
@@ -138,6 +144,7 @@ async fn execute(opt: &Options) -> Result<bool> {
         let gpu=Gpu::new(adapter.as_ref(),scale,opt.variant=="scroll",!opt.live)?;
         let g=gpu.geometry;
         report["geometry"]=json!({"viewport":[WIDTH,g.height],"submitted_texture":[WIDTH,g.height],"full_uv":[0,0,1,1],"ink_capacity_rows":g.ink_rows(),"pitch_px":g.pitch,"top_px":g.top,"calibration":scale,"raster_scale":0.75,"expected_world_width_m":1.0667*scale,"expected_world_height_m":1.0667*scale*g.height as f32/WIDTH as f32});
+        report["geometry"]["ordinary_block_height_px"] = json!(oracle::ordinary_block_height(scale));
         report["producer"]=json!({"backend":gpu.renderer.presentation_backend(),"adapter":gpu.renderer.adapter_identity(),"source":"production CaptionRenderer, shared ScrollScene, ordinary D3D11"});
         let mut run=Run::new(opt,gpu,&mut live,period,stop.clone());
         run.held_cue=held_cue;

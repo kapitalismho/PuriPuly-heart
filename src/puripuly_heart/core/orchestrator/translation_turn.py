@@ -34,6 +34,7 @@ from puripuly_heart.domain.models import (
     Transcript,
     Translation,
 )
+from puripuly_heart.domain.readings import ReadingContext
 from puripuly_heart.domain.recognition import slice_recognition_origins
 
 if TYPE_CHECKING:
@@ -296,6 +297,9 @@ def _final_transcript_fragment(
         is_final=True,
         created_at=transcript.created_at,
         channel=transcript.channel,
+        reading_context=transcript.reading_context.sliced(
+            transcript.text, segment.source_text_start, segment.source_text_end
+        ),
         final_language_runs=(FinalLanguageRun(segment.text, segment.language),),
         final_speaker_runs=speaker_runs,
         publication_generation=transcript.publication_generation,
@@ -441,6 +445,7 @@ class TranslationOutputSubmission:
     peer_history_after: UUID | None = None
     peer_history_removals: tuple[UUID, ...] = ()
     failure_diagnostics: ErrorDiagnostics | None = None
+    reading_context: ReadingContext = ReadingContext()
 
     def __post_init__(self) -> None:
         if self.outcome == "translated" and self.translation is None:
@@ -995,6 +1000,7 @@ class TranslationTurnLifecycleOwner:
                 status,
                 tuple(targets),
                 request.transcript.created_at,
+                request.transcript.reading_context,
             ),
             request,
         )
@@ -1886,6 +1892,14 @@ class TranslationTurnLifecycleOwner:
             )
         if isinstance(result, str):
             return TranslationTurnProcessResult(result)
+        if (
+            result.output is not None
+            and result.output.reading_context != child.transcript.reading_context
+        ):
+            return replace(
+                result,
+                output=replace(result.output, reading_context=child.transcript.reading_context),
+            )
         return result
 
     def _record_child_failure(
@@ -2072,6 +2086,7 @@ class TranslationTurnLifecycleOwner:
                                 channel=child.channel,
                                 source=child.source,
                                 source_text=child.transcript.text,
+                                reading_context=child.transcript.reading_context,
                                 source_language=child.detected_language,
                                 target_language=child.target_language,
                                 outcome="source_only",

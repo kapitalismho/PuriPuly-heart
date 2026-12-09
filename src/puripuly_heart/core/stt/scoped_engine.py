@@ -60,6 +60,7 @@ from puripuly_heart.core.stt.scoped_normalizer import (
     STTScopedTurnNormalizer,
 )
 from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart
+from puripuly_heart.domain.readings import ReadingContext
 from puripuly_heart.domain.recognition import RecognitionStreamIdentity
 
 logger = logging.getLogger(__name__)
@@ -310,6 +311,7 @@ class ScopedRecognitionEngine:
     _session_opened_at_s: float | None = field(init=False, default=None, repr=False)
     _session_scope: tuple[object, ...] | None = field(init=False, default=None, repr=False)
     _provider_epoch_id: str | None = field(init=False, default=None, repr=False)
+    _recognition_reading_context: ReadingContext = field(init=False, default=ReadingContext())
     _recognition_stream: RecognitionStreamIdentity | None = field(
         init=False, default=None, repr=False
     )
@@ -784,6 +786,7 @@ class ScopedRecognitionEngine:
     def _register_recognition_stream(
         self, stream: RecognitionStreamIdentity, settings: AudioSegmentSettingsSnapshot
     ) -> None:
+        self._recognition_reading_context = settings.reading_context
         if self._recognition_stream != stream:
             self._estimated_speech_scope = None
             self._estimated_last_speech_at = None
@@ -1227,6 +1230,7 @@ class ScopedRecognitionEngine:
             provider_turn_id=uuid4().hex,
             settings_scope=self._settings_scope(settings),
             recognizer_id=self._recognizer_id(session),
+            reading_context=settings.reading_context,
         )
         loop = asyncio.get_running_loop()
         independent = isinstance(session, STTIndependentRecognitionSession) and (
@@ -2093,6 +2097,7 @@ class ScopedRecognitionEngine:
                     if not event.is_final:
                         await self._emit(event)
                         continue
+                    event = replace(event, reading_context=self._recognition_reading_context)
                     self._episode_failures = 0
                     self._recovery_backoff_pending = False
                     self._episode_cause = None

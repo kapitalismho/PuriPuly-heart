@@ -8,6 +8,7 @@ from uuid import UUID
 from puripuly_heart.core.messages import ErrorDiagnostics, UserErrorReport, UserMessageRef
 
 from .models import ChannelId, Transcript, Translation
+from .readings import ReadingContext
 
 
 def _validate_channel(channel: str) -> None:
@@ -118,6 +119,7 @@ class SelfTurnPresentation:
     status: Literal["active", "complete", "failed", "cancelled", "expired"]
     targets: tuple[SelfTurnTargetPresentation, ...]
     created_at: float
+    reading_context: ReadingContext = ReadingContext()
 
 
 class UIEventDeliveryAuthority(Protocol):

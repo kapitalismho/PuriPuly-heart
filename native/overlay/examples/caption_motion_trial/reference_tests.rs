@@ -8,6 +8,7 @@ pub(super) fn plain(id: &'static str, peer: bool) -> Turn {
         secondary: "Companion",
         languages: ["en", "en"],
         peer,
+        readings: None,
     }
 }
 pub(super) async fn compose(g: &mut Gpu, s: &ScrollSource, shift: f64) -> Result<RenderedFrame> {

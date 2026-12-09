@@ -10,6 +10,7 @@ from puripuly_heart.core.clock import Clock, SystemClock
 from puripuly_heart.core.messages import DiagnosticFieldValue
 from puripuly_heart.core.output.subtitle import PeerSubtitlePublication
 from puripuly_heart.domain.models import ChannelId, SpeakerAssignment, Transcript
+from puripuly_heart.domain.readings import ReadingContext
 
 AppliedContextMode = Literal["integrated"]
 OverlayTurnKind = Literal["manual", "self", "peer"]
@@ -63,6 +64,9 @@ class OverlayEvent:
     retained_payload_bytes: int = 0
     operation_id: str | None = None
     request_id: str | None = None
+    reading_context: ReadingContext = ReadingContext()
+    reading_target_language: str | None = None
+    translation_expected: bool | None = None
 
     EVENT_TYPE: ClassVar[str] = "overlay_event"
 
@@ -298,6 +302,7 @@ class OverlayEventAdapter:
         logical_turn_key: str | None = None,
         output_scope: OverlayPublicationScope | None = None,
         speaker_assignment: SpeakerAssignment | None = None,
+        translation_expected: bool | None = None,
     ) -> SelfTranscriptFinal | PeerTranscriptFinal:
         common = self._common_event_fields(
             utterance_id=transcript.utterance_id,
@@ -316,9 +321,11 @@ class OverlayEventAdapter:
         return event_cls(
             **common,
             text=transcript.text,
+            reading_context=transcript.reading_context,
+            translation_expected=translation_expected,
             source_language=source_language,
             target_language=target_language,
-            is_final=True,
+            is_final=transcript.is_final,
         )
 
     def translation_stream_update(
@@ -330,6 +337,7 @@ class OverlayEventAdapter:
         source_text: str = "",
         source_language: str,
         target_language: str,
+        reading_target_language: str | None = None,
         applied_context_mode: AppliedContextMode | None,
         created_at: float | None = None,
         update_id: str | None = None,
@@ -361,6 +369,7 @@ class OverlayEventAdapter:
             source_text=source_text,
             source_language=source_language,
             target_language=target_language,
+            reading_target_language=reading_target_language,
             is_final=False,
             applied_context_mode=applied_context_mode,
             peer_caption_revision=peer_caption_revision,
@@ -377,6 +386,9 @@ class OverlayEventAdapter:
         source_language: str = "",
         target_language: str = "",
         created_at: float | None = None,
+        reading_context: ReadingContext = ReadingContext(),
+        reading_target_language: str | None = None,
+        translation_expected: bool | None = None,
         update_id: str | None = None,
         origin_wall_clock_ms: int | None = None,
         session_scope: str | None = None,
@@ -406,6 +418,9 @@ class OverlayEventAdapter:
                 turn_order=turn_order,
             ),
             text=text,
+            reading_context=reading_context,
+            reading_target_language=reading_target_language,
+            translation_expected=translation_expected,
             secondary_text=secondary_text,
             occupant_key=occupant_key,
             source_language=source_language,
@@ -468,6 +483,8 @@ class OverlayEventAdapter:
         text: str,
         source_text: str = "",
         source_language: str,
+        reading_context: ReadingContext = ReadingContext(),
+        reading_target_language: str | None = None,
         target_language: str,
         applied_context_mode: AppliedContextMode | None,
         created_at: float | None = None,
@@ -497,6 +514,8 @@ class OverlayEventAdapter:
                 output_scope=output_scope,
             ),
             text=text,
+            reading_context=reading_context,
+            reading_target_language=reading_target_language,
             source_text=source_text,
             source_language=source_language,
             target_language=target_language,
@@ -608,6 +627,11 @@ class SubtitleOverlayOutputAdapter:
                     text=translation_text,
                     source_text=source_text,
                     source_language=source_language,
+                    **(
+                        {"reading_context": publication.reading_context}
+                        if publication.is_final
+                        else {}
+                    ),
                     target_language=target_language,
                     applied_context_mode=self.applied_context_mode,
                     peer_caption_revision=publication.peer_caption_revision,
@@ -624,6 +648,7 @@ class SubtitleOverlayOutputAdapter:
                     text=source_text,
                     is_final=publication.is_final,
                     channel="peer",
+                    reading_context=publication.reading_context,
                 ),
                 source_language=source_language,
                 target_language=target_language,

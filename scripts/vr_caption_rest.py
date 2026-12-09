@@ -14,6 +14,16 @@ EXPECTED = {
     "divider": {"pair", "rest", "overlap-rest", "forward-hold", "reverse-hold", "idle"},
     "large": {"pair", "second-rest", "idle"},
     "ink-exception": {"pair", "exception", "exception-hold", "recover-rest", "idle"},
+    "readings": {
+        "reference-pair",
+        "lone-pending",
+        "half-rest",
+        "retarget-rest",
+        "overflow",
+        "overflow-hold",
+        "clear",
+        "idle",
+    },
 }
 METHOD = "decoded-rgba8-exact-v1"
 

@@ -55,6 +55,7 @@ from puripuly_heart.domain.models import (
     SpeakerKey,
     Transcript,
 )
+from puripuly_heart.domain.readings import ReadingContext, merge_reading_contexts
 
 PeerRequestKind = Literal["final", "preview", "repair", "continuation"]
 _SCRIBE_SOURCE = "elevenlabs_scribe"
@@ -205,6 +206,7 @@ class _Caption:
     history_removals: tuple[UUID, ...] = ()
     preview_lifetime: PeerPreviewLifetime | None = None
     translating_task: asyncio.Task[None] | None = field(default=None, repr=False)
+    reading_context: ReadingContext = ReadingContext()
 
 
 @dataclass(slots=True)
@@ -839,6 +841,7 @@ class PeerCaptionOwner:
         caption.speaker_assignment = assignment
         caption.native_speakers = native_speakers
         caption.source_runs = transcript.final_speaker_runs
+        caption.reading_context = transcript.reading_context
         caption.continuity_key = assignment.attribution.key
         languages = {run.language for run in transcript.final_language_runs if run.language}
         caption.source_language = next(iter(languages)) if len(languages) == 1 else None
@@ -917,6 +920,18 @@ class PeerCaptionOwner:
                         *((_ScribePart(None, 0, 1),) if separator else ()),
                         *caption.scribe_parts,
                     )
+                previous.reading_context = merge_reading_contexts(
+                    (
+                        (previous.source, previous.reading_context),
+                        (
+                            separator,
+                            replace(
+                                caption.reading_context, language_runs=(), detected_language=""
+                            ),
+                        ),
+                        (source, caption.reading_context),
+                    )
+                )
                 caption = previous
                 source = merged
                 kind = "repair"
@@ -1146,6 +1161,9 @@ class PeerCaptionOwner:
             final_speaker_runs=tuple(run for part in parts for run in part.runs(scope)),
             publication_generation=root.generation,
             source_order=root.source_order,
+            reading_context=merge_reading_contexts(
+                tuple((c.source, c.reading_context) for c in old)
+            ),
         )
         live = tuple(self._scribe_member_is_live(caption) for caption in old)
         groups = self._revised_source_groups(aggregate, old, ranges, live)
@@ -1251,6 +1269,7 @@ class PeerCaptionOwner:
                 caption.scribe_continues = overlaps[0].scribe_continues
                 caption.revision += 1
                 caption.source = fragment.text
+                caption.reading_context = fragment.reading_context
                 caption.source_language = fragment.final_language_runs[0].language or None
                 start, end = fragment.source_text_range or (0, len(fragment.text))
                 caption.scribe_parts = self._slice_scribe_parts(parts, start, end)
@@ -1603,6 +1622,7 @@ class PeerCaptionOwner:
         epoch = self._epoch
         scribe_plan = caption.scribe_family is not None
         required_members = caption.required_lineage_members
+        reading_context = caption.reading_context
 
         def is_current() -> bool:
             return (
@@ -1679,6 +1699,7 @@ class PeerCaptionOwner:
                 assignment = caption.speaker_assignment
             submission = replace(
                 submission,
+                reading_context=reading_context,
                 speaker_assignment=assignment,
                 peer_history_after=caption.history_after if scribe_plan else None,
                 peer_history_removals=caption.history_removals if scribe_plan else (),

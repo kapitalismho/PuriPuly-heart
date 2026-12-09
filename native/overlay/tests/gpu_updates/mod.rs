@@ -1,4 +1,5 @@
 use super::*;
+mod reading;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_STAGING,

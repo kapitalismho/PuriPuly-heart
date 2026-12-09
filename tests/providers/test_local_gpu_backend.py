@@ -176,6 +176,47 @@ def _scoped_request(
     )
 
 
+@pytest.mark.parametrize("detected, retained", [(None, ""), ("ja", ""), ("zh", "zh")])
+async def test_scoped_manual_gpu_distinguishes_empty_metadata_and_hint_echo_from_actual_detection(
+    tmp_path, detected, retained
+):
+    runtime = FakeSharedGpuRuntime()
+    runtime.detected_language = detected
+    backend = LocalGpuSTTBackend(
+        runtime=runtime,
+        channel="peer",
+        model_path=tmp_path / "model.gguf",
+        model_id="gpu-model",
+        device_id="vk:0",
+        source_mode="manual",
+        language_hint="ja",
+    )
+    session = await backend.open_session(projection=SCOPED_PROJECTION)
+    try:
+        turn = _scoped_request(1)
+        await session.begin_turn(turn)
+        await session.send_turn_audio(
+            turn.identity,
+            b"\x00\x40" * 160,
+            payload_sequence=1,
+            source_ranges=(),
+            context_only=False,
+        )
+        await session.seal_turn(
+            turn.identity,
+            sealed_content_ranges=(),
+            seal_reason="silence",
+            observed_trailing_silence_ms=800,
+        )
+        terminal = await asyncio.wait_for(anext(session.turn_events()), 1)
+        assert terminal.text == "hello" and terminal.outcome == "final"
+        assert terminal.reading_detected_language == retained
+        assert terminal.final_language_runs == () and runtime.submissions[0][3] == "ja"
+    finally:
+        await session.close()
+        await backend.close()
+
+
 async def test_gpu_scoped_terminal_preserves_identity_and_expiry_is_not_empty(
     tmp_path: Path,
 ) -> None:

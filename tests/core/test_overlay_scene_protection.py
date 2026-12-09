@@ -18,6 +18,7 @@ from puripuly_heart.core.overlay.protocol import (
     OverlayPresentationBlock,
     OverlayPresentationSnapshot,
 )
+from puripuly_heart.core.readings import ReadingAnnotation, ReadingSpan
 
 
 def block(identity: str, *, active: bool = False) -> OverlayPresentationBlock:
@@ -34,11 +35,11 @@ def block(identity: str, *, active: bool = False) -> OverlayPresentationBlock:
     )
 
 
-def mailbox(clock: FakeClock) -> OverlayBridgeMailbox:
+def mailbox(clock: FakeClock, *, scene_byte_limit: int = 65536) -> OverlayBridgeMailbox:
     return OverlayBridgeMailbox(
         initial_snapshot=OverlayPresentationSnapshot(),
         clock=clock,
-        scene_byte_limit=65536,
+        scene_byte_limit=scene_byte_limit,
         control_byte_limit=4096,
         control_slot_limit=8,
         delivery_receipt_limit=16,
@@ -420,3 +421,76 @@ async def test_actual_presenter_recovery_keeps_survivor_coverage_and_original_tt
     for case in ("hidden", "empty", "expired", "cleared"):
         assert cases[case]["recovered"]["blocks"] == []
     assert cases["disabled"]["recovered"]["blocks"] == cases["disabled"]["before"]["blocks"]
+
+
+@pytest.mark.parametrize(
+    ("boundary", "over", "delivered"),
+    [
+        ("both", 0, "both"),
+        ("both", 1, "secondary"),
+        ("secondary", 1, "primary"),
+        ("primary", 1, "plain"),
+        ("plain", 1, None),
+    ],
+)
+def test_wire_budget_sheds_guides_before_base_text(boundary, over, delivered):
+    clock = FakeClock()
+    source = ReadingAnnotation(
+        "같이\r\n학교",
+        (
+            ReadingSpan(0, 2, "같이", "gachi", "ko", "rr"),
+            ReadingSpan(2, 4, "\r\n"),
+            ReadingSpan(4, 6, "학교", "hakgyo", "ko", "rr"),
+        ),
+    )
+    target = ReadingAnnotation("学校", (ReadingSpan(0, 2, "学校", "がっこう", "ja", "furigana"),))
+    guided = replace(
+        block("peer:B"),
+        appearance_seq=2,
+        primary_text="学\n校",
+        primary_reading_text=target.text,
+        primary_reading_eligible=True,
+        primary_readings=target,
+        secondary_text="같이\n학교",
+        secondary_reading_text=source.text,
+        secondary_reading_eligible=True,
+        secondary_readings=source,
+    )
+    variants = {
+        "both": guided,
+        "primary": replace(guided, secondary_readings=None),
+        "secondary": replace(guided, primary_readings=None),
+        "plain": replace(guided, primary_readings=None, secondary_readings=None),
+    }
+    neighbor = replace(block("self:A"), primary_text="neighbor " * 40)
+    scene = OverlayPresentationSnapshot(revision=1, blocks=[neighbor, guided])
+    controls = [{"command": "apply_interaction_mode", "mode": "pass_through"}]
+    edge = replace(scene, blocks=[neighbor, variants[boundary]])
+    packet = {"type": "snapshot", "payload": edge.to_dict(), "startup_runtime_controls": controls}
+    limit = len(json.dumps(packet, separators=(",", ":"), ensure_ascii=False).encode()) - over
+    outbox = mailbox(clock, scene_byte_limit=limit)
+    result = outbox.admit_scene(
+        scene, {neighbor.id: 8, guided.id: 9}, startup_runtime_controls=iter(controls)
+    )
+    envelope = outbox.take_scene_for_write()
+    message = outbox.revalidated_scene_message(envelope)
+    sent = json.loads(message)
+    assert len(message.encode()) <= limit and sent["startup_runtime_controls"] == controls
+    if delivered is None:
+        assert result.receipt.cause == "scene_payload_exhausted"
+        assert sent["payload"]["blocks"] == []
+    else:
+        assert result.receipt.outcome == "admitted"
+        assert OverlayPresentationSnapshot.from_dict(sent["payload"]) == replace(
+            scene, blocks=[neighbor, variants[delivered]]
+        )
+        clock.advance(8)
+        assert json.loads(outbox.revalidated_scene_message(envelope))["payload"]["blocks"] == [
+            variants[delivered].to_dict()
+        ]
+    outbox.admit_scene(replace(scene, revision=2, blocks=[guided]), {guided.id: 9})
+    fresh = outbox.take_scene_for_write()
+    assert OverlayPresentationSnapshot.from_dict(json.loads(fresh.message)["payload"]).blocks == [
+        guided
+    ]
+    assert guided.primary_readings == target and guided.secondary_readings == source

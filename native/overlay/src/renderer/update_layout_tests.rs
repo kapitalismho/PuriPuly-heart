@@ -72,6 +72,40 @@ fn windows_graphics_measurement_formats_preserve_configuration_and_reconstruct_a
 }
 
 #[test]
+fn windows_graphics_caption_wrap_and_ellipsis_end_only_at_grapheme_boundaries() {
+    let engine = DirectWriteLayoutEngine::new_for_test().unwrap();
+    let policy = CaptionLayoutPolicy::default();
+    let text = " A👩‍👩‍👧‍👦한🇰🇷कि e\u{301} \u{301}日本語";
+    let source = text.trim_start();
+    let style = engine.resolve_text_style(&policy, Some("ja"), text);
+    let ends = source
+        .grapheme_indices(true)
+        .map(|(start, cluster)| start + cluster.len())
+        .collect::<Vec<_>>();
+    for width in (80..800).step_by(30) {
+        let (prefix, _) = engine
+            .longest_fitting_prefix(&policy, &style, text, width as f32, 48.0)
+            .unwrap();
+        assert!(
+            source.starts_with(prefix) && ends.contains(&prefix.len()),
+            "{prefix:?}"
+        );
+        let clipped = engine
+            .ellipsize_text(&policy, &style, text, width as f32, 48.0)
+            .unwrap();
+        let prefix = clipped.strip_suffix("...").unwrap();
+        assert!(
+            source.starts_with(prefix) && (prefix.is_empty() || ends.contains(&prefix.len())),
+            "{prefix:?}"
+        );
+    }
+    let (lines, _) = engine
+        .wrap_primary_text(&policy, &style, "  \u{301}好", 800.0, 48.0, 2)
+        .unwrap();
+    assert_eq!(lines[0].0, " \u{301}好");
+}
+
+#[test]
 fn windows_graphics_exact_wrapping_reuse_matches_sequential_boundaries_and_stays_bounded() {
     let engine = DirectWriteLayoutEngine::new_for_test().unwrap();
     let oracle = DirectWriteLayoutEngine::new_for_test().unwrap();

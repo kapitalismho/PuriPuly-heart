@@ -75,7 +75,7 @@ use super::layout::DirectWriteLayoutEngine;
 use super::layout::{resolved_layout_has_drawable_text, CaptionLayoutPolicy};
 #[cfg(windows)]
 use super::types::{
-    effective_background_alpha, fill_color_for_channel, outline_offsets_px,
+    effective_background_alpha, fill_color_for_channel, outline_stroke_width_px,
     BlockCacheKey, CaptionBlockVariant, CaptionChannel, LineCacheKey, LineRole,
     ResolvedBlockLayout, ResolvedLineLayout, ResolvedTextStyle, SpeakerDividerBand,
     DEFAULT_FONT_SIZE_PX, DEFAULT_SURFACE_HEIGHT_PX, DEFAULT_SURFACE_WIDTH_PX,
@@ -877,6 +877,8 @@ impl WindowsCaptionRenderer {
             .as_ref()
             .map_or(system_font_fallback, |bundled| bundled.font_fallback().clone());
         let layout_engine = DirectWriteLayoutEngine::from_shared_resources(
+            &d2d_factory,
+            geometry.map_or(1., |_| SCALE),
             &dwrite_factory,
             &system_font_collection,
             &font_fallback,
@@ -1112,6 +1114,7 @@ impl WindowsCaptionRenderer {
     ) -> LineCacheKey {
         LineCacheKey {
             text: line.text.clone(),
+            spacing: line.retained.as_ref().map(|r| r.spacing.clone()),
             role,
             style_key: line.style_key,
             channel: block.channel,
@@ -1213,24 +1216,24 @@ impl WindowsCaptionRenderer {
             fill_brush.SetOpacity(1.0);
             outline_brush.SetOpacity(1.0);
         }
-        let text_layout = self.create_text_layout_for_line_style(
-            &line.style,
-            line.text.trim(),
-            line.font_size_px,
-            block.content_width_px,
-            line.font_size_px * 1.15,
-        )?;
+        let text_layout = if let Some(retained) = &line.retained {
+            retained.layout.clone()
+        } else {
+            self.create_text_layout_for_line_style(
+                &line.style,
+                &line.text,
+                line.font_size_px,
+                block.content_width_px,
+                line.font_size_px * 1.15,
+            )?
+        };
         render_text_layout_to_command_list(
             &self.d2d_context,
             &self.d2d_factory,
             &text_layout,
             &fill_brush,
             &outline_brush,
-            outline_offsets_px()[0]
-                .0
-                .abs()
-                .max(outline_offsets_px()[2].1.abs())
-                * 2.0,
+            outline_stroke_width_px(),
         )
     }
 
@@ -1291,8 +1294,12 @@ impl WindowsCaptionRenderer {
                 }
                 let cached = self.prepared_line_visual(prepared, block, line, role)?;
                 let offset = Vector2 {
-                    X: policy.strip_horizontal_padding_px() as f32,
-                    Y: stable_line_origin_y(block, line),
+                    X: if line.retained.is_some() {
+                        line.local_origin.0
+                    } else {
+                        policy.strip_horizontal_padding_px() as f32
+                    },
+                    Y: line.local_origin.1,
                 };
                 unsafe {
                     self.d2d_context.DrawImage(
@@ -1376,11 +1383,7 @@ impl WindowsCaptionRenderer {
             &text_layout,
             &self.cache_self_text_brush,
             &self.cache_outline_brush,
-            outline_offsets_px()[0]
-                .0
-                .abs()
-                .max(outline_offsets_px()[2].1.abs())
-                * 2.0,
+            outline_stroke_width_px(),
         );
         unsafe {
             self.cache_self_text_brush.SetOpacity(1.0);
@@ -1500,12 +1503,13 @@ impl WindowsCaptionRenderer {
         if let Some(cached) = self.cacheable_block(block).then(|| prepared.blocks.get(&self.block_cache_key(block))).flatten() {
             return self.draw_cached_command_list_with_state(cached, block.bounds.left_px, local_top.unwrap_or(block.bounds.top_px), block.opacity, block.render_height_scale);
         }
-        let main_role = (block.main_offset_y_px != 0.).then(||block.main_line_role());
+        let slide = block.main_offset_y_px;
         for (role,line) in block_lines(block).filter(|(_,line)|!line.text.trim().is_empty()) {
             let visual = self.prepared_line_visual(prepared,block,line,role)?;
-            let y = local_top.map_or(line.origin_y, |top|top + stable_line_origin_y(block,line)*block.render_height_scale);
-            let offset = if Some(role)==main_role {block.main_offset_y_px} else {0.};
-            self.draw_cached_command_list_with_state(&visual, block.bounds.left_px+policy.strip_horizontal_padding_px() as f32, y+offset, block.opacity, block.render_height_scale)?;
+            let y = local_top.map_or(line.origin_y, |top|top + line.local_origin.1*block.render_height_scale);
+            let offset = if slide != 0. && block.moves_with_main(role) { slide } else { 0. };
+            let x = if line.retained.is_some() { line.origin_x } else { block.bounds.left_px+policy.strip_horizontal_padding_px() as f32 };
+            self.draw_cached_command_list_with_state(&visual, x, y+offset, block.opacity, block.render_height_scale)?;
         }
         Ok(())
     }
@@ -1514,7 +1518,7 @@ impl WindowsCaptionRenderer {
         &mut self,
         policy: &CaptionLayoutPolicy,
         presentation: &CaptionPresentation,
-        blocks: Vec<super::types::CaptionBlock>,
+        mut blocks: Vec<super::types::CaptionBlock>,
         width: u32,
         height: u32,
         debug_overlay: Option<CaptionDebugOverlay>,
@@ -1525,6 +1529,22 @@ impl WindowsCaptionRenderer {
             self.prepare_viewport(geometry)?;
         } else {
             self.ensure_surface_size(pixel_width, pixel_height)?;
+        }
+        if blocks.iter().any(|b| b.reading_eligible()) && blocks.iter().any(|b| !b.slot_assigned) {
+            let count = blocks.len();
+            let scale = presentation.text_scale;
+            let region = self.layout_engine.reading_region(policy, scale);
+            let geometry = (self.raster_scale == SCALE).then(|| Geometry::new(scale));
+            for (i,b) in blocks.iter_mut().enumerate().filter(|(_,b)| !b.slot_assigned) {
+                let peer = b.channel == Some(CaptionChannel::PeerChannel);
+                let slot = if count == 1 { usize::from(peer) } else { i };
+                b.slot_index = slot;
+                b.slot_top_px = if b.reading_eligible() {
+                    region.anchor(slot, count == 1 && !peer) as f32 / self.raster_scale
+                } else if let Some(g) = geometry { g.anchor(count,i,peer).1 as f32 / SCALE }
+                else { policy.ordinary_slot_top(slot,scale) };
+                b.slot_assigned = true;
+            }
         }
         self.frame_text_format_cache_hits = 0;
         self.frame_text_format_cache_misses = 0;
@@ -1541,6 +1561,7 @@ impl WindowsCaptionRenderer {
                 diagnostics.directwrite_layout_success_count += 1;
                 layout
             }
+            Err(error) if blocks.iter().any(|b| b.reading_eligible()) => return Err(CaptionRenderError::from_windows("reading_layout", error)),
             Err(_error) => {
                 diagnostics.heuristic_layout_fallback_count += 1;
                 policy.resolve_blocks_for_presentation(blocks, width, height, presentation)
@@ -2291,11 +2312,6 @@ fn identity_matrix() -> Matrix3x2 {
 }
 
 #[cfg(windows)]
-fn stable_line_origin_y(block: &ResolvedBlockLayout, line: &ResolvedLineLayout) -> f32 {
-    (line.origin_y - block.bounds.top_px) / block.render_height_scale.max(f32::EPSILON)
-}
-
-#[cfg(windows)]
 fn prefix_render_error(stage: &str, error: CaptionRenderError) -> CaptionRenderError {
     match error {
         CaptionRenderError::Init(message) => {
@@ -2319,13 +2335,9 @@ fn block_lines(
     block
         .primary_lines
         .iter()
-        .map(|line| (LineRole::Primary, line))
-        .chain(
-            block
-                .secondary_line
-                .iter()
-                .map(|line| (LineRole::Secondary, line)),
-        )
+        .chain(block.secondary_line.iter())
+        .chain(&block.reading_lines)
+        .map(|line| (line.role, line))
 }
 
 fn prepare_layout_for_render(
@@ -2344,6 +2356,7 @@ fn style_bucket_source_counts(layout: &ResolvedFrameLayout) -> Vec<StyleBucketSo
             .primary_lines
             .iter()
             .chain(block.secondary_line.iter())
+            .chain(&block.reading_lines)
             .filter(|line| !line.text.trim().is_empty())
         {
             counts[bucket_index(line.style_key.bucket)][source_index(line.style_key.source)] += 1;
@@ -3012,6 +3025,65 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn windows_graphics_ruby_layout_replays_retained_glyphs_after_intervening_plain_scene() {
+        let renderer = super::WindowsCaptionRenderer::new(None).unwrap();
+        let policy = CaptionLayoutPolicy::default();
+        let presentation = CaptionPresentation::default();
+        let mut plain = CaptionBlock::new("peer", "도쿄역에서 만나요.");
+        plain.secondary_enabled = true;
+        plain.secondary_text = "東京駅で会いましょう。".into();
+        let mut annotated = plain.clone();
+        annotated.readings = serde_json::from_value(serde_json::json!({"secondary_readings":[
+            {"start":0,"end":2,"text":"東京","reading":"とうきょう","language":"ja","scheme":"furigana"},
+            {"start":2,"end":3,"text":"駅","reading":"えき","language":"ja","scheme":"furigana"},
+            {"start":3,"end":4,"text":"で"},
+            {"start":4,"end":5,"text":"会","reading":"あ","language":"ja","scheme":"furigana"},
+            {"start":5,"end":11,"text":"いましょう。"}
+        ]})).unwrap();
+        annotated
+            .readings
+            .validate(&annotated.primary_text, &annotated.secondary_text, true);
+        let mut cache = crate::renderer::cache::LayoutCache::with_capacity(2);
+        let mut retained = None;
+        for (scene, block, hit) in [
+            ("off", &plain, false),
+            ("on", &annotated, false),
+            ("off", &plain, true),
+            ("on", &annotated, true),
+        ] {
+            let mut diagnostics = super::RenderDiagnostics::default();
+            let start = std::time::Instant::now();
+            let layout = policy
+                .resolve_blocks_for_presentation_windows_cached(
+                    std::slice::from_ref(block),
+                    4096,
+                    1400,
+                    &presentation,
+                    &renderer.layout_engine,
+                    Some((&mut cache, &mut diagnostics)),
+                )
+                .unwrap();
+            println!(
+                "bundled DirectWrite layout-only scene={scene} hit={hit} elapsed={:?}",
+                start.elapsed()
+            );
+            assert_eq!(diagnostics.layout_cache_hits, u32::from(hit));
+            let readings = &layout.visible_blocks[0].reading_lines;
+            if scene == "on" {
+                assert_eq!(readings[0].text, "とうきょう えき あ");
+                let actual = readings[0].retained.as_ref().unwrap().layout.clone();
+                if let Some(first) = retained {
+                    assert_eq!(actual, first);
+                }
+                retained = Some(actual);
+            } else {
+                assert!(readings.is_empty());
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn windows_graphics_large_drawing_bounds_are_not_a_memory_admission_limit() {
         let mut renderer = super::WindowsCaptionRenderer::new(None, None).unwrap();
         let policy = CaptionLayoutPolicy::default();
@@ -3122,6 +3194,7 @@ mod tests {
         LayoutCacheKey {
             primary_text: seed.to_string(),
             secondary_text: String::new(),
+            readings: Default::default(),
             primary_style_key: style_key("ko"),
             secondary_style_key: style_key("ja"),
             channel: Some(CaptionChannel::PeerChannel),
@@ -3146,6 +3219,7 @@ mod tests {
             block_variant: CaptionBlockVariant::Finalized,
             primary_lines: Vec::new(),
             secondary_line: None,
+            reading_lines: Vec::new(),
             secondary_reserved: false,
             bounds,
             visual_bounds: VisualBounds::new(
@@ -3285,6 +3359,8 @@ mod tests {
             line_style_key,
         );
         let line = ResolvedLineLayout {
+            retained: None,
+            local_origin: (0.0, 0.0),
             text: "plain latin text".into(),
             role: LineRole::Primary,
             style_key: line_style_key,

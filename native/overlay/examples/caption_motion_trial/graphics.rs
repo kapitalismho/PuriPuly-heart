@@ -48,7 +48,7 @@ pub fn blocks(turns: &[Turn], g: Geometry) -> Vec<CaptionBlock> {
     let mut blocks: Vec<_> = turns
         .iter()
         .map(|t| {
-            CaptionBlock::new(t.id, t.main)
+            let block = CaptionBlock::new(t.id, t.main)
                 .with_occupant(t.id, 1)
                 .with_secondary_text(t.secondary, true)
                 .with_primary_language(t.languages[0])
@@ -62,7 +62,12 @@ pub fn blocks(turns: &[Turn], g: Geometry) -> Vec<CaptionBlock> {
                     SpeakerStyle::Gold
                 } else {
                     SpeakerStyle::Gray
-                })
+                });
+            if let Some(readings) = t.readings {
+                block.with_readings(readings.clone())
+            } else {
+                block
+            }
         })
         .collect();
     g.place(&mut blocks);
@@ -416,7 +421,19 @@ impl Gpu {
 }
 
 pub fn layout(f: &RenderedFrame) -> Value {
-    json!({"logical_size":[f.layout().surface_width_px,f.layout().surface_height_px],"texture_size":[f.width(),f.height()],"blocks":f.layout().visible_blocks.iter().map(|b|json!({"id":b.id,"logical_top":b.bounds.top_px,"primary_lines":b.primary_lines.iter().map(|l|&l.text).collect::<Vec<_>>(),"secondary_line":b.secondary_line.as_ref().map(|l|&l.text),"truncated_primary":b.truncated_primary,"truncated_secondary":b.truncated_secondary})).collect::<Vec<_>>()})
+    json!({"logical_size":[f.layout().surface_width_px,f.layout().surface_height_px],"texture_size":[f.width(),f.height()],"blocks":f.layout().visible_blocks.iter().map(block_layout).collect::<Vec<_>>()})
+}
+pub fn block_layout(b: &puripuly_heart_overlay::VisibleCaptionBlock) -> Value {
+    use puripuly_heart_overlay::renderer::LineRole;
+    let row = |l: &puripuly_heart_overlay::CaptionLineLayout| {
+        let ink = l.visual_bounds;
+        let role = match l.role {
+            LineRole::Primary | LineRole::PrimaryReading => "primary",
+            LineRole::Secondary | LineRole::SecondaryReading => "secondary",
+        };
+        json!({"text":l.text,"x":l.origin_x,"y":l.origin_y,"width":l.width_px,"font":l.font_size_px,"role":role,"ink_bounds":[ink.left_px,ink.top_px,ink.right_px,ink.bottom_px]})
+    };
+    json!({"id":b.id,"logical_top":b.bounds.top_px,"logical_bottom":b.bounds.bottom_px,"primary_lines":b.primary_lines.iter().map(|l|&l.text).collect::<Vec<_>>(),"secondary_line":b.secondary_line.as_ref().map(|l|&l.text),"truncated_primary":b.truncated_primary,"truncated_secondary":b.truncated_secondary,"rows":{"primary":b.primary_lines.iter().map(row).collect::<Vec<_>>(),"secondary":b.secondary_line.as_ref().map(row),"guides":b.reading_lines.iter().map(row).collect::<Vec<_>>()}})
 }
 pub fn save_pixels(path: &Path, premul: &[u8], h: u32) -> Result<()> {
     let mut rgba = Vec::with_capacity(premul.len());

@@ -6,6 +6,8 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_smooth_wheel_scroll/flutter_smooth_wheel_scroll.dart';
 
+import 'reading_text.dart';
+
 const _wheelMotion = WheelMotion.spring(duration: Duration(milliseconds: 150), bounce: 0);
 final _followDefault = ImplicitAnimationDetails(
   duration: Duration(milliseconds: 240),
@@ -18,6 +20,8 @@ class Extension extends FletExtension {
   Widget? createWidget(Key? key, Control control) => switch (control.type) {
     'PuriScrollView' => PuriScrollViewControl(key: key, control: control),
     'PuriListView' => PuriListViewControl(key: key, control: control),
+    'PuriReadingText' => ReadingTextControl(key: key, control: control),
+    'PuriCaptionSlot' => CaptionSlotControl(key: key, control: control),
     _ => null,
   };
 }

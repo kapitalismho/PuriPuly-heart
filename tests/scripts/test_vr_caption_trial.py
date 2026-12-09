@@ -47,7 +47,7 @@ if a.behavior == "partial":
     del terminal["cleanup_complete"]
 if a.behavior != "no-report":
     duration = 219 if a.behavior == "wrong-duration" else 220
-    motion = {"motion_contract":"basic-scroll-v1", "duration_ms":duration, "presentation_contract":"fixed-viewport-column-v1", "pixel_proof_contract":"viewport-source-oracle-v1"}
+    motion = {"motion_contract":"basic-scroll-v1", "duration_ms":duration, "presentation_contract":"fixed-viewport-column-v1", "pixel_proof_contract":"viewport-source-oracle-v1", "readings_contract":"fixed-panel-readings-v1"}
     if a.behavior == "old-contract":
         motion = {"push_duration_ms":220}
     if a.behavior == "stale-atlas":
@@ -264,6 +264,8 @@ def test_descriptor_rejects_superseded_motion_at_the_same_duration():
             }
         )
     current = {**descriptor, **trial.MOTION}
+    with pytest.raises(ValueError, match="fixed-panel-readings-v1"):
+        trial.build_plan({k: v for k, v in current.items() if k != "readings_contract"})
     assert [
         (c["case"], c["variant"]) for c in trial.build_plan(current) if c["case"] == "placement"
     ] == [("placement", "off"), ("placement", "scroll")]
@@ -273,7 +275,11 @@ def test_descriptor_rejects_superseded_motion_at_the_same_duration():
 
 
 @pytest.mark.parametrize("stale", ["session", "native"])
-def test_same_fingerprints_cannot_admit_stale_motion_evidence(native, stale):
+@pytest.mark.parametrize(
+    ("key", "required"),
+    [("motion_contract", "basic-scroll-v1"), ("readings_contract", "fixed-panel-readings-v1")],
+)
+def test_same_fingerprints_cannot_admit_stale_motion_evidence(native, stale, key, required):
     with operator(native, "pass") as op:
         op.run()
     hashes = {"exe_sha256": "same"}
@@ -292,9 +298,9 @@ def test_same_fingerprints_cannot_admit_stale_motion_evidence(native, stale):
         "report.json" if stale == "session" else op.attempts[0]["native_report"]
     )
     older = trial.load(target)
-    older.pop("motion_contract")
+    older.pop(key)
     trial.save(target, older)
-    with pytest.raises(ValueError, match="basic-scroll-v1"):
+    with pytest.raises(ValueError, match=required):
         trial.check_prepared(op.directory, hashes, op.plan)
 
 
@@ -387,7 +393,15 @@ def test_static_comparison_rejects_a_taller_submitted_texture_for_either_arm(var
 def test_build_source_hash_changes_block_preparation_with_unchanged_executable(tmp_path, fault):
     names = [
         "native/overlay/" + p
-        for p in ("Cargo.toml", "Cargo.lock", "build.rs", "examples/caption_motion_trial/main.rs")
+        for p in (
+            "Cargo.toml",
+            "Cargo.lock",
+            "build.rs",
+            "src/readings.rs",
+            "src/renderer/ruby.rs",
+            "examples/caption_motion_trial/reading-fixtures.json",
+            "examples/caption_motion_trial/main.rs",
+        )
     ]
     shared = "native/windows_version.rs"
     names.insert(0, shared)

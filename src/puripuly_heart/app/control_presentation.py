@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from puripuly_heart.app.ports.settings_view import READING_SETTINGS
 from puripuly_heart.core.language import get_language_info
 
 
@@ -103,6 +104,8 @@ _DEFINITIONS = {
     "audio": ("settings.section.microphone_audio", "device", "general"),
     "translation": ("settings.section.translation", "provider", "api"),
 }
+for _reading in READING_SETTINGS:
+    _DEFINITIONS[f"readings.{_reading}"] = (f"settings.readings.{_reading}", "boolean", "general")
 _LANGUAGE_CODE_FIELDS = (
     "source",
     "secondary_source",
@@ -121,6 +124,7 @@ for _name in (*_LANGUAGE_CODE_FIELDS, *_LANGUAGE_MODE_FIELDS):
     )
 
 _CANONICAL_PATHS = {
+    **{f"readings.{key}": f"readings.{key}" for key in READING_SETTINGS},
     "locale": "ui.locale",
     "clipboard.enabled": "clipboard.auto_translate_enabled",
     "photo.enabled": "photo.enabled",

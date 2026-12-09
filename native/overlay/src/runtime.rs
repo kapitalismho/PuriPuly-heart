@@ -1476,6 +1476,7 @@ fn frame_content_identity(blocks: &[CaptionBlock], presentation: &CaptionPresent
         block.secondary_enabled.hash(&mut hasher);
         block.primary_language.hash(&mut hasher);
         block.secondary_language.hash(&mut hasher);
+        block.readings.hash(&mut hasher);
         block.block_variant.hash(&mut hasher);
         block.channel.hash(&mut hasher);
         block.speaker_style.hash(&mut hasher);
@@ -3170,6 +3171,7 @@ fn caption_block_for_strip(strip: &OverlaySlot) -> CaptionBlock {
             strip.primary_language.clone(),
             strip.secondary_language.clone(),
         )
+        .with_readings(strip.readings.clone())
         .with_visual_state(1.0, 0.0, 1.0)
         .with_slot(strip.slot_index, strip.anchor_top_px)
 }

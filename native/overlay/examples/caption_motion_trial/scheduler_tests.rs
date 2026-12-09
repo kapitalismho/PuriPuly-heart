@@ -33,6 +33,7 @@ async fn live_clock_observes_successful_publications_and_terminal_pixels() -> Re
     for (id, delay, start, rest, submit_delay) in [
         ("revision", 5, "half-up", "rest", 0),
         ("revision", 17, "half-up", "rest", 0),
+        ("readings", 17, "half-up", "half-rest", 0),
         ("revision", 17, "half-up", "rest", 6),
         ("revision", 145, "half-up", "rest", 0),
         ("divider", 17, "push", "rest", 0),
@@ -169,6 +170,32 @@ async fn live_clock_observes_successful_publications_and_terminal_pixels() -> Re
                 }
             }
         }
+        if id == "readings" {
+            let ready = mark("guide-ready");
+            let revision = mark("text-revision");
+            for update in [ready, revision] {
+                near(num(update, "phase_origin_ms"), origin);
+                assert!(num(update, "ms") < origin + DURATION as f64);
+                assert!(num(update, "published_shift_px") > 0.);
+                let before = &mark(start)["layout"]["blocks"][0];
+                let after = &update["layout"]["blocks"][0];
+                for key in ["logical_top", "logical_bottom", "primary_lines"] {
+                    assert_eq!(after[key], before[key]);
+                }
+                for (old, new) in before["rows"]["primary"].as_array().unwrap().iter().zip(after["rows"]["primary"].as_array().unwrap()) {
+                    assert_eq!(old["y"], new["y"]);
+                    assert_eq!(old["font"], new["font"]);
+                }
+            }
+            assert_eq!(target["published_generation"], revision["published_generation"]);
+            assert_eq!(target["validation"]["source_oracle"]["expected_shift_px"], 0.);
+            assert_eq!(target["validation"]["source_oracle"]["source_generation"], target["published_generation"]);
+            assert!(target["validation"]["source_oracle"]["compared_bytes"].as_u64().unwrap() > 0);
+            assert_ne!(ready["published_generation"], mark(start)["published_generation"]);
+            assert_ne!(revision["published_generation"], ready["published_generation"]);
+            assert_ne!(revision["layout"]["blocks"][0]["secondary_line"], ready["layout"]["blocks"][0]["secondary_line"]);
+            assert_eq!(mark("retarget-expiry")["survivor"]["visible_handoff"], "verified_source_neighbors");
+        }
         let n = run.milestones.len();
         for key in [
             "semantic_renders",
@@ -192,7 +219,7 @@ async fn live_clock_observes_successful_publications_and_terminal_pixels() -> Re
             fs::write(
                 opt.out.join("clock.json"),
                 serde_json::to_vec_pretty(
-                    &json!({"boundary":"paused Tokio live scheduling; real D3D11 returned pixels, controlled submit, no OpenVR","presentation_contract":PRESENTATION,"pixel_proof_contract":PIXEL_PROOF,"case":id,"variant":"scroll","delay_ms":delay,"submit_delay_ms":submit_delay,"input_steps":script,"milestones":run.milestones,"publication_trace":run.trace,"counters":run.gpu.counts}),
+                    &json!({"boundary":"paused Tokio live scheduling; real D3D11 returned pixels, controlled submit, no OpenVR","presentation_contract":PRESENTATION,"pixel_proof_contract":PIXEL_PROOF,"readings_contract":reading_cases::CONTRACT,"case":id,"variant":"scroll","delay_ms":delay,"submit_delay_ms":submit_delay,"input_steps":script,"milestones":run.milestones,"publication_trace":run.trace,"counters":run.gpu.counts}),
                 )?,
             )?;
         }

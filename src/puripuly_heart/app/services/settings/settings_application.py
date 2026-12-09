@@ -59,6 +59,7 @@ from puripuly_heart.app.ports.settings_view import (
     QwenBeijingApiHostEdit,
     QwenRegionEdit,
     QwenSingaporeApiHostEdit,
+    ReadingSettingsIntent,
     ScribeSpeakerDiarizationEdit,
     SelfSttProviderEdit,
     SelfVadSettingsIntent,
@@ -345,6 +346,9 @@ def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
         photo_enabled=intent.photo.enabled,
         photo_route=intent.photo.route,
         photo_delete_translated=intent.photo.delete_translated,
+        japanese_furigana=intent.readings.japanese_furigana,
+        korean_romanization=intent.readings.korean_romanization,
+        mandarin_pinyin=intent.readings.mandarin_pinyin,
     )
 
 
@@ -609,6 +613,10 @@ def materialize_immediate_settings_intent(
         updated = _with_intent(
             updated,
             clipboard=replace(updated.intent.clipboard, auto_translate_enabled=intent.enabled),
+        )
+    elif isinstance(intent, ReadingSettingsIntent):
+        updated = _with_intent(
+            updated, readings=replace(updated.intent.readings, **{intent.setting: intent.enabled})
         )
     elif isinstance(intent, PhotoEnabledSettingsIntent):
         updated = _with_intent(updated, photo=replace(updated.intent.photo, enabled=intent.enabled))

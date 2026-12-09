@@ -134,6 +134,7 @@ from puripuly_heart.app.services.provider.provider_settings import (
 from puripuly_heart.app.services.provider.provider_verification_binding import (
     ProviderVerificationBindingOwner,
 )
+from puripuly_heart.app.services.reading_application import ReadingApplicationOwner
 from puripuly_heart.app.services.settings.settings_application import (
     SettingsApplicationOwner,
     osc_control_presentation_state,
@@ -253,6 +254,7 @@ from puripuly_heart.core.clock import SystemClock
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry
 from puripuly_heart.core.installation_auth import InstallationAuth
 from puripuly_heart.core.lifecycle import (
+    SHUTDOWN_PHASE_CLOSE_PROVIDERS_OUTPUT_ADAPTERS,
     SHUTDOWN_PHASE_FREEZE_INGRESS,
     SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL,
 )
@@ -273,6 +275,8 @@ from puripuly_heart.core.orchestrator.configuration import (
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.peer_capture import PeerCaptureSessionSnapshot
 from puripuly_heart.core.photo.recycle import recycle_captured_photo
+from puripuly_heart.core.readings import ReadingService
+from puripuly_heart.core.readings.assets import READING_DICTIONARY_ID
 from puripuly_heart.core.runtime.gpu_asr import GpuASRChannel
 from puripuly_heart.core.runtime.local_asr_provider_runtime import (
     LocalASRProviderRuntimeOwner,
@@ -471,6 +475,7 @@ def compose_application_runtime(
     clock = SystemClock()
     ingress = ApplicationIngressGate()
     pipeline = RuntimePipelineHandle()
+    reading_service = ReadingService()
     control_events = ControlEvents()
     signatures = ProviderRuntimeSignatures(http_extensions=http_extensions)
     effects_state = SettingsRuntimeEffectsState()
@@ -772,6 +777,7 @@ def compose_application_runtime(
                 renderer_event_consumer=desktop_owner.consume_renderer_events,
                 edit_interaction_mode=DESKTOP_INTERACTION_MODE_EDIT,
                 clock=clock,
+                reading_service=reading_service,
                 log_basic=lambda message, level: log_basic(message, level=level),
                 log_diagnostic=lambda message, level, exception: log_diagnostic(
                     message,
@@ -2204,6 +2210,7 @@ def compose_application_runtime(
         return presentation.create_ui_event_bridge(
             event_queue=ObservedEventQueue(event_queue, control_events),
             runtime_logging=active_runtime_logging,
+            reading_service=reading_service,
         )
 
     def start_event_bridge(bridge: UIEventBridgePort) -> None:
@@ -2304,6 +2311,9 @@ def compose_application_runtime(
                 active.add(LOCAL_QWEN_GPU_MODEL_ID)
         if managed_gemma.active_model_id is not None:
             active.add(managed_gemma.active_model_id)
+        committed = settings.committed_settings
+        if committed is not None and committed.intent.readings.japanese_furigana:
+            active.add(READING_DICTIONARY_ID)
         return frozenset(active)
 
     model_assets = ModelAssetsApplication(
@@ -2315,6 +2325,17 @@ def compose_application_runtime(
         active_model_ids=model_assets_active_ids,
     )
     overlay_owner = require_overlay()
+
+    def refresh_reading_consumers() -> None:
+        overlay_owner.notify_readings_changed()
+        if event_bridge is not None:
+            event_bridge.refresh_readings()
+
+    readings = ReadingApplicationOwner(
+        reading_service, model_assets, refresh_consumers=refresh_reading_consumers
+    )
+    model_assets.reading_dictionary_will_change = readings.retire_dictionary
+    model_assets.reading_dictionary_changed = readings.dictionary_changed
     peer_runtime = require_peer()
     audio_test_runtime = require_audio_test()
     desktop_owner = require_desktop()
@@ -2445,6 +2466,11 @@ def compose_application_runtime(
         ),
     )
 
+    def on_settings_committed(snapshot: AppSettingsVNext) -> None:
+        photo_owner.notify_policy_changed()
+        readings.apply(snapshot.intent.readings)
+        control._publish_committed(snapshot)
+
     control = ApplicationControlOwner(
         application=application,
         settings=settings,
@@ -2469,6 +2495,7 @@ def compose_application_runtime(
             )
         ),
         osc_discovery_retry=lambda: require_vrc_mic_sync().retry_automatic_discovery(),
+        committed_observer=on_settings_committed,
     )
     application.attach_control(control)
     agent_chat = AgentChatOwner(
@@ -2481,13 +2508,21 @@ def compose_application_runtime(
     )
     application.attach_agent_chat(agent_chat)
 
-    def on_settings_committed(snapshot: AppSettingsVNext) -> None:
-        photo_owner.notify_policy_changed()
-        control._publish_committed(snapshot)
-
     settings.observe_commits(on_settings_committed)
     application.register_application_shutdown_callbacks(
         (
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_FREEZE_INGRESS,
+                owner_name="ReadingApplicationOwner",
+                callback_name="freeze",
+                callback=readings.freeze,
+            ),
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL,
+                owner_name="ReadingApplicationOwner",
+                callback_name="drain_assets",
+                callback=readings.drain_assets,
+            ),
             application_shutdown_callback(
                 phase=SHUTDOWN_PHASE_FREEZE_INGRESS,
                 owner_name="PhotoApplicationOwner",
@@ -2542,6 +2577,14 @@ def compose_application_runtime(
                 callback_name="wait_pending",
                 callback=calibration_owner.wait_pending,
             ),
+        )
+    )
+    application.application_lifecycle().register_callback(
+        application_shutdown_callback(
+            phase=SHUTDOWN_PHASE_CLOSE_PROVIDERS_OUTPUT_ADAPTERS,
+            owner_name="ReadingService",
+            callback_name="aclose",
+            callback=reading_service.aclose,
         )
     )
 

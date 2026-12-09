@@ -16,6 +16,7 @@ from puripuly_heart.core.audio.ownership import (
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.speech_boundary import SpeechBoundaryReason
 from puripuly_heart.domain.models import FinalLanguageRun, FinalSpeakerRun
+from puripuly_heart.domain.readings import ReadingContext
 from puripuly_heart.domain.recognition import (
     NativeTranscriptionEvidence,
     RecognitionStreamIdentity,
@@ -61,6 +62,7 @@ class STTProviderTurnIdentity:
     provider_turn_id: str
     settings_scope: tuple[object, ...] = ()
     recognizer_id: str | None = field(default=None, compare=False)
+    reading_context: ReadingContext = field(default=ReadingContext(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +166,7 @@ class STTProviderTurnTerminal:
     failure_resource_id: str | None = None
     native_segment: STTNativeSegmentRef | None = None
     observed_at: float | None = None
+    reading_detected_language: str = ""
 
     def __post_init__(self) -> None:
         if self.outcome in {"final", "empty", "suppressed", "cancelled"}:
@@ -225,19 +228,24 @@ class STTContributionConsumptionLedger:
         self,
         event: STTProviderTurnUpdate | STTProviderTurnTerminal,
     ) -> str:
-        text, _origins = self.consume_with_origins(event)
+        text, _origins, _context = self.consume_with_evidence(event)
         return text
 
-    def consume_with_origins(
+    def consume_with_evidence(
         self,
         event: STTProviderTurnUpdate | STTProviderTurnTerminal,
-    ) -> tuple[str, tuple[RecognitionTextOrigin, ...]]:
+    ) -> tuple[str, tuple[RecognitionTextOrigin, ...], ReadingContext]:
+        context = event.identity.reading_context
+        if isinstance(event, STTProviderTurnTerminal) and event.reading_detected_language:
+            context = replace(context, detected_language=event.reading_detected_language)
+        if event.final_language_runs:
+            context = replace(context, language_runs=event.final_language_runs)
         self._remember_identity(event.identity)
         ranges: list[tuple[int, int]] = []
         if isinstance(event, STTProviderTurnUpdate):
             contributions = (event.contribution,) if event.contribution is not None else ()
             if event.stability != "stable":
-                return "", ()
+                return "", (), context
             include_terminal_only = False
         else:
             contributions = event.included_contributions
@@ -245,7 +253,7 @@ class STTContributionConsumptionLedger:
             if not contributions and any(
                 identity == event.identity for identity, _item in self._consumed
             ):
-                return "", ()
+                return "", (), context
         cursor = 0
         for contribution in contributions:
             if contribution.text_start < cursor or contribution.text_end > len(event.text):
@@ -262,16 +270,21 @@ class STTContributionConsumptionLedger:
             self._consumed_terminal_tails.add(event.identity)
         text = ""
         origins: tuple[RecognitionTextOrigin, ...] = ()
+        language_runs = []
         for start, end in ranges:
             offset = len(text)
             text += event.text[start:end]
+            if context.language_runs:
+                language_runs.extend(context.sliced(event.text, start, end).language_runs)
             origins += tuple(
                 replace(
                     origin, text_start=origin.text_start + offset, text_end=origin.text_end + offset
                 )
                 for origin in slice_recognition_origins(event.recognition_origins, start, end)
             )
-        return text, origins
+        if context.language_runs:
+            context = replace(context, language_runs=tuple(language_runs))
+        return text, origins, context
 
     def retire(self, identity: STTProviderTurnIdentity) -> None:
         self._remember_identity(identity)
@@ -338,6 +351,7 @@ class STTRecognitionUnit:
     estimated_last_speech_at: float | None = None
     is_final: bool = True
     observed_at: float | None = None
+    reading_context: ReadingContext = ReadingContext()
 
     @property
     def retained_bytes(self) -> int:

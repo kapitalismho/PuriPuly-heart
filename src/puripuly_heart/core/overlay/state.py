@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from uuid import UUID, uuid5
 
-from puripuly_heart.core.overlay.peer_caption_layout import peer_translation_fragments
+from puripuly_heart.core.overlay.peer_caption_layout import CaptionFragment, peer_caption_fragments
 from puripuly_heart.core.overlay.protocol import (
     NativeFreshRenderGenerations,
     NativeFreshRenderTargets,
@@ -28,6 +28,7 @@ from puripuly_heart.core.overlay.sink import (
     UtteranceClosed,
 )
 from puripuly_heart.domain.models import SpeakerAssignment
+from puripuly_heart.domain.readings import ReadingContext
 
 OverlayEntryKey = tuple[str, UUID]
 NextAppearanceSeq = Callable[[], int]
@@ -60,6 +61,8 @@ class OverlayLogicalTurnEntry:
     original_seq: int | None = None
     translation_text: str = ""
     translation_language: str | None = None
+    reading_target_language: str | None = None
+    translation_expected: bool | None = None
     translation_update_id: str | None = None
     translation_origin_wall_clock_ms: int | None = None
     translation_session_scope: str | None = None
@@ -119,6 +122,10 @@ class OverlayLogicalTurnEntry:
     peer_registration_count: int = 0
     peer_last_visible_at: float | None = None
     peer_cached_at: float | None = None
+    reading_context: ReadingContext = ReadingContext()
+    source_readable: bool = False
+    translation_readable: bool = False
+    peer_fragment_sources: tuple[CaptionFragment, ...] = ()
 
     @property
     def block_id(self) -> str:
@@ -205,6 +212,7 @@ class PeerFragmentPlan:
     departed: frozenset[int]
     source_departed: frozenset[int]
     translation_departed: frozenset[int]
+    sources: tuple[CaptionFragment, ...] = ()
 
     @property
     def retained_bytes(self) -> int:
@@ -244,6 +252,7 @@ class OverlayEntryRemovalRecord:
 @dataclass(frozen=True, slots=True)
 class OverlayReductionResult:
     changed: bool
+    readings_changed: bool = False
 
     def __bool__(self) -> bool:
         return self.changed
@@ -406,6 +415,12 @@ class OverlayPresentationState:
             revision=True,
         )
 
+    def update_reading_blocks(
+        self, revision: int, blocks: list[OverlayPresentationBlock]
+    ) -> OverlayPresentationSnapshot:
+        self._snapshot = replace(self._snapshot, revision=revision, blocks=blocks)
+        return self._snapshot
+
     def peer_view_plan(
         self,
         entry: OverlayLogicalTurnEntry | None,
@@ -416,8 +431,8 @@ class OverlayPresentationState:
         revision: bool,
     ) -> PeerFragmentPlan:
         source_view = source_view or not translation_text.strip()
-        source_parts = peer_translation_fragments(source_text, text_scale=self.peer_text_scale)
-        translation_parts = peer_translation_fragments(
+        source_parts = peer_caption_fragments(source_text, text_scale=self.peer_text_scale)
+        translation_parts = peer_caption_fragments(
             translation_text, text_scale=self.peer_text_scale
         )
         fragments = source_parts if source_view else translation_parts
@@ -534,7 +549,8 @@ class OverlayPresentationState:
                     if position is not None:
                         mode_departed[view].add(position)
         return PeerFragmentPlan(
-            fragments=fragments,
+            fragments=tuple(fragment.text for fragment in fragments),
+            sources=fragments,
             text=source_text if source_view else translation_text,
             source=source_view,
             bindings=tuple(
@@ -660,6 +676,7 @@ class OverlayPresentationState:
         if entry.peer_cached_at is None:
             entry.peer_cached_at = now
         entry.peer_fragments = plan.fragments
+        entry.peer_fragment_sources = plan.sources
         entry.peer_partition_text = plan.text
         entry.peer_partition_scale = self.peer_text_scale
         entry.peer_partition_is_source = plan.source
@@ -755,6 +772,11 @@ class OverlayPresentationState:
         if entry is None:
             entry = self.entry_for(event.channel, event.utterance_id)
         previous_translation = self._rendered_self_translation_text(entry)
+        previous_readings = (
+            entry.reading_context,
+            entry.reading_target_language,
+            entry.translation_expected,
+        )
         previous_payload = (
             entry.original_text,
             entry.translation_text,
@@ -782,11 +804,17 @@ class OverlayPresentationState:
             entry.occupant_key = event.occupant_key
         if not entry.source_closed:
             entry.original_text = event.text
+            entry.reading_context = event.reading_context
             entry.original_language = _line_language(event.source_language, event.text)
             entry.original_seq = event.seq
             if event.caption_source_closed:
                 entry.last_meaningful_visible_at = now
         entry.source_closed = bool(event.caption_source_closed)
+        entry.source_readable = entry.translation_readable = (
+            entry.source_closed and not event.caption_cancelled
+        )
+        entry.reading_target_language = event.reading_target_language
+        entry.translation_expected = event.translation_expected
         self._refresh_entry_visibility_and_expiration(
             key,
             entry,
@@ -860,7 +888,9 @@ class OverlayPresentationState:
                 entry.source_closed,
                 self.live_self_turn_key == key,
                 entry.caption_staged,
-            )
+            ),
+            readings_changed=previous_readings
+            != (entry.reading_context, entry.reading_target_language, entry.translation_expected),
         )
 
     def promote_staged_self(
@@ -1124,6 +1154,9 @@ class OverlayPresentationState:
         previous_rendered_translation_text = self._rendered_self_translation_text(entry)
         self._remember_entry_input_seq(entry, event_seq=event.seq)
         entry.original_text = event.text
+        entry.reading_context = event.reading_context
+        entry.source_readable = event.is_final
+        entry.translation_expected = event.translation_expected
         entry.original_language = event_source_language
         entry.original_seq = event.seq
         entry.last_updated_seq = event.seq
@@ -1197,6 +1230,8 @@ class OverlayPresentationState:
             entry.retained_hidden = False
             entry.window_evicted_at = None
         entry.translation_text = event.text
+        entry.translation_readable = event.is_final
+        entry.reading_target_language = event.reading_target_language
         if event.text.strip():
             entry.translation_language = event_target_language
             entry.translation_update_id = event.update_id
@@ -1353,6 +1388,8 @@ class OverlayPresentationState:
 
         self._remember_entry_input_seq(entry, event_seq=event.seq)
         entry.original_text = event.text
+        entry.reading_context = event.reading_context
+        entry.source_readable = event.is_final
         entry.original_language = event_source_language
         first_readable_original = bool(event.text.strip()) and (
             not translation_enabled or show_peer_original
@@ -1441,6 +1478,8 @@ class OverlayPresentationState:
         self._remember_entry_input_seq(entry, event_seq=event.seq)
         if event.source_text.strip():
             entry.original_text = event.source_text
+            entry.reading_context = event.reading_context
+            entry.source_readable = event.is_final
             entry.original_language = event_source_language
             entry.original_seq = event.seq
         elif event_source_language is not None:
@@ -1453,6 +1492,8 @@ class OverlayPresentationState:
                 now=now,
             )
         entry.translation_text = event.text
+        entry.translation_readable = event.is_final
+        entry.reading_target_language = event.reading_target_language
         entry.peer_caption_revision = event.peer_caption_revision
         entry.peer_caption_final = isinstance(event, TranslationFinal)
         entry.peer_preview_lifetime = (
@@ -1788,6 +1829,12 @@ class OverlayPresentationState:
             block.logical_turn_key if include_translation_metadata else None,
             block.speaker_style,
             block.peer_primary_is_source,
+            block.primary_reading_eligible,
+            block.secondary_reading_eligible,
+            block.primary_reading_text,
+            block.secondary_reading_text,
+            block.primary_readings,
+            block.secondary_readings,
         )
 
     def rendered_blocks_signature(
@@ -1799,13 +1846,12 @@ class OverlayPresentationState:
     def visible_block_content_signature(
         self,
         block: OverlayPresentationBlock,
-    ) -> tuple[str, str, str, bool]:
+    ) -> tuple[str, str, str]:
         secondary_text = block.secondary_text if block.secondary_enabled else ""
         return (
             block.block_variant,
             block.primary_text,
             secondary_text,
-            block.secondary_enabled,
         )
 
     def entry_expiration_deadline(
