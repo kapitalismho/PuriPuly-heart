@@ -87,18 +87,18 @@ describe('app protocol contracts', () => {
     );
   });
 
+  it.each([[7, false], [8, false], [9, true]] as const)('offers the chatbox format template only to compatible apps (protocol %i)', (protocol, offered) => {
+    const parameters = contracts.get(protocol)!.tools.find(({ name }) => name === 'manage_proposal')?.parameters;
+    const field = ['properties', 'changes', 'properties', 'chatbox.source.format'];
+    if (offered) expect(parameters).toHaveProperty(field, { type: 'string' });
+    else expect(parameters).not.toHaveProperty(field);
+  });
+
   it('offers the VR compatibility setting only to apps that accept it', () => {
     const offered = (protocol: number) => contracts.get(protocol)!.tools
       .find(({ name }) => name === 'manage_proposal')?.parameters as { properties: { changes: { properties: Record<string, unknown> } } };
     expect(offered(7).properties.changes.properties).not.toHaveProperty(['overlay.vr_compatibility_mode']);
     expect(offered(8).properties.changes.properties['overlay.vr_compatibility_mode']).toEqual({ type: 'boolean' });
-  });
-
-  it.each([[7, false], [8, true]] as const)('offers the chatbox format template only to compatible apps (protocol %i)', (protocol, offered) => {
-    const parameters = contracts.get(protocol)!.tools.find(({ name }) => name === 'manage_proposal')?.parameters;
-    const field = ['properties', 'changes', 'properties', 'chatbox.source.format'];
-    if (offered) expect(parameters).toHaveProperty(field, { type: 'string' });
-    else expect(parameters).not.toHaveProperty(field);
   });
 
   it.each(supportedProtocols)('serves recorded protocol %i app requests with that protocol contract', async (protocol) => {
