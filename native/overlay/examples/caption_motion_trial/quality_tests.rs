@@ -253,9 +253,10 @@ async fn moving_active_self_secondary_is_bound_to_both_sources_stock_roles_and_f
             let mut checked = json!({});
             for (role, (top, bottom)) in [("primary", (ink.0, cut)), ("secondary", (cut, ink.1))] {
                 let src = registered(&o.column, (top, bottom));
-                let r = content::independent_stock_role(
+                let r = content::compare_stock(
                     &reference[top as usize * STRIDE..bottom as usize * STRIDE],
                     &src,
+                    false,
                 )?;
                 let y0 = (top as f64 + f.sampled_shift())
                     .round()
@@ -264,7 +265,7 @@ async fn moving_active_self_secondary_is_bound_to_both_sources_stock_roles_and_f
                     .round()
                     .clamp(0., g.height as f64) as usize;
                 let visible = count(&o.pixels[y0 * STRIDE..y1 * STRIDE]);
-                assert!(visible > 0 && r["ink"].as_u64().unwrap() > 0);
+                assert!(visible > 0);
                 checked[role] = r;
                 checked[format!("moving_{role}_ink")] = json!(visible);
             }

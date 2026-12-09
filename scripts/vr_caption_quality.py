@@ -52,10 +52,10 @@ def structural(s, *, nonempty, exact=False):
     )
 
 
-def stock_role(measurement):
-    # Independent ActiveSelf reference (before/after, primary/secondary): a raster edge may
-    # gain coverage or lose opacity, but no observed stock ink may disappear altogether.
-    structural(measurement, nonempty=True)
+def independent_stock(measurement, *, exact=False):
+    # Unlike two semantic re-rasters, this comparison has a separate reference renderer:
+    # an edge may gain coverage or lose opacity, but observed stock ink must not disappear.
+    structural(measurement, nonempty=True, exact=exact)
     require(measurement["lost_nonzero"] == 0, "missing independently observed stock ink")
 
 
@@ -142,7 +142,7 @@ def measured(kind, m, raws):
         structural(m["source"], nonempty=True)
         for role in ("primary", "secondary"):
             for stock in ("stock_before", "stock"):
-                stock_role(m[stock][role])
+                independent_stock(m[stock][role])
                 require(
                     positive(m[stock]["moving_" + role + "_ink"]), f"missing {stock} moving {role}"
                 )
@@ -191,7 +191,7 @@ def measured(kind, m, raws):
             "active primary/secondary not witnessed during fractional movement",
         )
     else:
-        structural(m["comparison"], nonempty=True, exact=m["exact_required"])
+        independent_stock(m["comparison"], exact=m["exact_required"])
         require(
             type(m["exact_required"]) is bool
             and set(raws) == {"reference", "candidate"}

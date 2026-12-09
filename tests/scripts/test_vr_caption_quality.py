@@ -1,5 +1,7 @@
 """Small independent files exercise stage admission; even internally matching hashes are not enough."""
 
+import hashlib
+
 import pytest
 
 from scripts import vr_caption_trial as trial
@@ -291,7 +293,10 @@ def test_admission_binds_actual_runner_raws_and_all_native_witnesses(tmp_path, f
         trial.quality.verify(tmp_path, trial.sha256(exe), src, trial.load, trial.sha256)
 
 
-def test_independent_stock_roles_reject_moved_connected_stroke_but_allow_antialiased_edges():
+@pytest.mark.parametrize("kind", ["active_self", "stock_content"])
+def test_independent_stock_consumers_reject_moved_connected_stroke_but_allow_antialiased_edges(
+    tmp_path, kind
+):
     width, height = 12, 11
 
     def glyph(bar):
@@ -340,6 +345,34 @@ def test_independent_stock_roles_reject_moved_connected_stroke_but_allow_antiali
             displaced_components=0,
         )  # one connected E, same exact extent
 
+    # Exercise each actual measurement consumer. Use the same connected glyph and physical
+    # grid in each, not just the shared structural helper.
+    bundle(tmp_path, None)
+    oracle = trial.load(tmp_path / f"checks/quality/{kind}.json")
+    fixture = "wrapped-active-secondary" if kind == "active_self" else "stock-0"
+    obs = next(o for o in oracle["observations"] if o["fixture"] == fixture)
+    m = trial.load(tmp_path / obs["measurement"]["path"])
+    m.update(width=width, height=height)
+    if kind == "active_self":
+        m["matched_rest_bytes"] = width * height * 4
+
+    def check(candidate, diagnostic):
+        if kind == "active_self":
+            m["stock_before"]["secondary"] = diagnostic
+        else:
+            m["comparison"] = diagnostic
+
+        def bgra(alpha):
+            pixels = b"".join(bytes([v]) * 4 for v in alpha)
+            return hashlib.sha256(pixels).hexdigest(), len(pixels)
+
+        stock_image, rendered_image = bgra(reference), bgra(candidate)
+        raws = {
+            k: (stock_image if k in {"reference", "stock_before", "stock"} else rendered_image)
+            for k in m["raw"]
+        }
+        trial.quality.measured(kind, m, raws)
+
     moved = compare(glyph(5))
     assert (
         moved["lost_nonzero"],
@@ -348,12 +381,12 @@ def test_independent_stock_roles_reject_moved_connected_stroke_but_allow_antiali
         moved["flat_channel_changes"],
     ) == (6, 6, 12, 0)
     with pytest.raises(ValueError, match="missing independently observed stock ink"):
-        trial.quality.stock_role(moved)
+        check(glyph(5), moved)
     aa = reference.copy()
     aa[4 * width + 8] = 254
     aa[4 * width + 9] = 1
     diagnostic = compare(aa)
-    trial.quality.stock_role(diagnostic)
+    check(aa, diagnostic)
     assert (
         diagnostic["lost_nonzero"] == 0
         and diagnostic["gained_nonzero"] == diagnostic["lost_opaque"] == 1

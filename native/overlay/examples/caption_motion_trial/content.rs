@@ -119,12 +119,13 @@ pub(super) fn qualify(a: &[u8], b: &[u8]) -> Result<Value> {
     Ok(r)
 }
 #[cfg(test)]
-pub(super) fn independent_stock_role(reference: &[u8], captured: &[u8]) -> Result<Value> {
+pub(super) fn compare_stock(reference: &[u8], captured: &[u8], exact: bool) -> Result<Value> {
     let comparison = qualify(reference, captured)?;
-    if comparison["lost_nonzero"] != 0 {
-        return Err(
-            format!("independent stock ink missing from captured role: {comparison}").into(),
-        );
+    if comparison["ink"] == 0 || comparison["lost_nonzero"] != 0 {
+        return Err(format!("missing independent stock ink: {comparison}").into());
+    }
+    if exact && comparison["changed_pixels"] != 0 {
+        return Err(format!("nonexact direct stock control: {comparison}").into());
     }
     Ok(comparison)
 }
@@ -166,12 +167,8 @@ pub(super) fn receipt(
 }
 #[cfg(test)]
 pub(super) fn stock(fixture: &str, reference: &[u8], actual: &[u8], exact: bool) -> Result<()> {
-    let comparison = qualify(reference, actual)?;
-    if comparison["ink"] == 0 || exact && comparison["changed_pixels"] != 0 {
-        return Err(
-            format!("{fixture}: missing content or nonexact direct control: {comparison}").into(),
-        );
-    }
+    let comparison =
+        compare_stock(reference, actual, exact).map_err(|e| format!("{fixture}: {e}"))?;
     receipt(
         "stock_content",
         fixture,
@@ -207,19 +204,29 @@ fn content_gate_rejects_deleted_faint_mark_changed_fill_and_displaced_stroke() {
 
 #[cfg(test)]
 #[test]
-fn independent_stock_role_rejects_displaced_middle_bar_of_connected_glyph() {
+fn both_stock_routes_reject_displaced_middle_bar_of_connected_glyph() {
     let w = WIDTH as usize;
-    let mut stock = vec![0; w * 9 * 4];
+    let mut reference = vec![0; w * 9 * 4];
     for y in 1..=7 {
         let end = if [1, 4, 7].contains(&y) { 17 } else { 11 };
-        stock[(y * w + 10) * 4..(y * w + end) * 4].fill(255);
+        reference[(y * w + 10) * 4..(y * w + end) * 4].fill(255);
     }
-    let mut displaced = stock.clone();
+    let mut displaced = reference.clone();
     displaced[(4 * w + 11) * 4..(4 * w + 17) * 4].fill(0);
     displaced[(5 * w + 11) * 4..(5 * w + 17) * 4].fill(255);
-    let structural = qualify(&stock, &displaced).unwrap();
+    let structural = qualify(&reference, &displaced).unwrap();
     assert_eq!(structural["changed_pixels"], 12);
     assert_eq!(structural["lost_nonzero"], 6);
     assert_eq!(structural["gained_nonzero"], 6);
-    assert!(independent_stock_role(&stock, &displaced).is_err());
+    assert!(compare_stock(&reference, &displaced, false).is_err());
+    assert!(stock("connected-stroke-negative", &reference, &displaced, false).is_err());
+
+    let mut edge = reference.clone();
+    edge[(w + 10) * 4..(w + 11) * 4].fill(254);
+    edge[(2 * w + 11) * 4..(2 * w + 12) * 4].fill(1);
+    let retained = compare_stock(&reference, &edge, false).unwrap();
+    assert_eq!(retained["lost_nonzero"], 0);
+    assert_eq!(retained["gained_nonzero"], 1);
+    assert_eq!(retained["lost_opaque"], 1);
+    assert!(compare_stock(&reference, &edge, true).is_err());
 }
