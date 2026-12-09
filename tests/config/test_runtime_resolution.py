@@ -113,7 +113,10 @@ def test_stt_runtime_resolution_resolves_qwen_region_endpoint_and_custom_terms()
 
 
 @pytest.mark.parametrize("channel", ["self", "peer"])
-def test_auto_source_mode_requires_provider_capability(channel: str) -> None:
+@pytest.mark.parametrize(
+    "manual_provider", ("local_cpu_auto", "local_cohere_nano", "local_cohere_gpu")
+)
+def test_auto_source_mode_requires_provider_capability(channel: str, manual_provider: str) -> None:
     runtime_resolution = _runtime_resolution_module()
 
     gpu = runtime_resolution.resolve_stt_config(
@@ -127,7 +130,7 @@ def test_auto_source_mode_requires_provider_capability(channel: str) -> None:
     unsupported = runtime_resolution.resolve_stt_config(
         runtime_resolution.STTRuntimeIntent(
             channel=channel,
-            provider=runtime_resolution.STT_PROVIDER_LOCAL_CPU_AUTO,
+            provider=manual_provider,
             source_language="ja",
             source_mode="auto",
         )
@@ -309,11 +312,11 @@ def test_stt_runtime_intent_normalizes_legacy_vad_floor_for_both_channels(
     ("provider", "expected_provider"),
     [
         ("local_cpu_auto", "local_cpu_auto"),
-        ("local_granite", "local_granite"),
+        ("local_cohere_gpu", "local_cohere_gpu"),
         ("local_gigaam", "local_gigaam"),
         ("local_orukeet", "local_cpu_auto"),
         ("local_fun_asr_nano", "local_fun_asr_nano"),
-        ("local_fun_asr_mlt_nano", "local_fun_asr_mlt_nano"),
+        ("local_cohere_nano", "local_cohere_nano"),
         ("local_parakeet_ja", "local_parakeet_ja"),
         ("local_qwen_gpu", "local_qwen_gpu"),
         ("local_parakeet_v3", "local_cpu_auto"),

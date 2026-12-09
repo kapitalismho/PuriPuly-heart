@@ -8,6 +8,7 @@ from puripuly_heart.app.adapters.peer_capture.peer_capture_admission import (
     PeerCaptureAdmissionAdapter,
 )
 from puripuly_heart.core.peer_capture import (
+    PeerCaptureAdmission,
     PeerCaptureAdmissionStatus,
     PeerCaptureLanguageFacts,
     PeerCaptureSessionConfig,
@@ -17,7 +18,7 @@ from puripuly_heart.core.peer_capture import (
 
 def _config(*, local_provider: bool) -> PeerCaptureSessionConfig:
     return PeerCaptureSessionConfig(
-        provider_id="local_fun_asr_mlt_nano" if local_provider else "soniox",
+        provider_id="local_cohere_nano" if local_provider else "soniox",
         provider_signature=("provider",),
         runtime_signature=("runtime",),
         capture_signature=("capture",),
@@ -38,9 +39,9 @@ def _config(*, local_provider: bool) -> PeerCaptureSessionConfig:
 async def test_adapter_rejects_unavailable_runtime_without_readiness_call() -> None:
     readiness_calls: list[bool] = []
 
-    async def ensure_local_ready() -> bool:
+    async def ensure_local_ready() -> PeerCaptureAdmission:
         readiness_calls.append(True)
-        return True
+        return PeerCaptureAdmission(PeerCaptureAdmissionStatus.ADMITTED)
 
     result = await PeerCaptureAdmissionAdapter(
         runtime_available=lambda: False,
@@ -57,9 +58,9 @@ async def test_adapter_rejects_unavailable_runtime_without_readiness_call() -> N
 async def test_adapter_admits_non_local_provider_without_readiness_call() -> None:
     readiness_calls: list[bool] = []
 
-    async def ensure_local_ready() -> bool:
+    async def ensure_local_ready() -> PeerCaptureAdmission:
         readiness_calls.append(True)
-        return False
+        return PeerCaptureAdmission(PeerCaptureAdmissionStatus.REJECTED)
 
     result = await PeerCaptureAdmissionAdapter(
         runtime_available=lambda: True,
@@ -72,40 +73,8 @@ async def test_adapter_admits_non_local_provider_without_readiness_call() -> Non
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("ready", "expected_status", "expected_reason", "retain_intent"),
-    [
-        (True, PeerCaptureAdmissionStatus.ADMITTED, None, False),
-        (False, PeerCaptureAdmissionStatus.PENDING, "provider_unavailable", True),
-    ],
-)
-async def test_adapter_maps_local_readiness_to_admission(
-    ready: bool,
-    expected_status: PeerCaptureAdmissionStatus,
-    expected_reason: str | None,
-    retain_intent: bool,
-) -> None:
-    calls = 0
-
-    async def ensure_local_ready() -> bool:
-        nonlocal calls
-        calls += 1
-        return ready
-
-    result = await PeerCaptureAdmissionAdapter(
-        runtime_available=lambda: True,
-        ensure_local_ready=ensure_local_ready,
-    ).admit(_config(local_provider=True))
-
-    assert result.status is expected_status
-    assert result.reason == expected_reason
-    assert result.retain_intent is retain_intent
-    assert calls == 1
-
-
-@pytest.mark.asyncio
 async def test_adapter_propagates_readiness_exception_and_cancellation() -> None:
-    async def fail_readiness() -> bool:
+    async def fail_readiness() -> PeerCaptureAdmission:
         raise RuntimeError("readiness failed")
 
     adapter = PeerCaptureAdmissionAdapter(
@@ -115,7 +84,7 @@ async def test_adapter_propagates_readiness_exception_and_cancellation() -> None
     with pytest.raises(RuntimeError, match="readiness failed"):
         await adapter.admit(_config(local_provider=True))
 
-    async def cancel_readiness() -> bool:
+    async def cancel_readiness() -> PeerCaptureAdmission:
         raise asyncio.CancelledError
 
     adapter = PeerCaptureAdmissionAdapter(

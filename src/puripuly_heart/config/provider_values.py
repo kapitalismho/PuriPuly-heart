@@ -44,12 +44,12 @@ LOCAL_LLM_SENSITIVE_EXTRA_BODY_KEYS = frozenset(
 
 class STTProviderName(str, Enum):
     LOCAL_CPU_AUTO = "local_cpu_auto"
-    LOCAL_GRANITE = "local_granite"
+    LOCAL_COHERE_NANO = "local_cohere_nano"
     LOCAL_GIGAAM = "local_gigaam"
     LOCAL_FUN_ASR_NANO = "local_fun_asr_nano"
-    LOCAL_FUN_ASR_MLT_NANO = "local_fun_asr_mlt_nano"
     LOCAL_PARAKEET_JAPANESE = "local_parakeet_ja"
     LOCAL_QWEN_GPU = "local_qwen_gpu"
+    LOCAL_COHERE_GPU = "local_cohere_gpu"
     DEEPGRAM = "deepgram"
     GEMINI_TRANSCRIBE = "gemini_transcribe"
     ELEVENLABS_SCRIBE = "elevenlabs_scribe"
@@ -59,6 +59,11 @@ class STTProviderName(str, Enum):
     CUSTOM = "custom"
     CUSTOM_OFFLINE = "custom_offline"
     CUSTOM_REALTIME = "custom_realtime"
+
+
+LOCAL_GPU_PROVIDERS = frozenset(
+    {STTProviderName.LOCAL_QWEN_GPU.value, STTProviderName.LOCAL_COHERE_GPU.value}
+)
 
 
 def normalize_stt_provider(value: str) -> str:

@@ -1,0 +1,326 @@
+{
+  "language": "zh",
+  "replay_window_id": "r2-zh-CTS-CN-F2F-2019-11-15-75-757",
+  "duration_s": 120,
+  "source_session": "CTS-CN-F2F-2019-11-15-75",
+  "source_start_s": 757,
+  "source_end_s": 877,
+  "source_tracks": {
+    "MDT2021S003/WAV/CTS-CN-F2F-2019-11-15-75.wav": "b21c8d39911e9580b3214e1f05df5024cea4e9f34ec2626c8c414a7d298e4d7d"
+  },
+  "mix_policy": "Original continuous mono source at unchanged offsets.",
+  "source_condition": "Publisher mixed conversation.",
+  "paths": {
+    "clean": "zh/replay-clean.wav",
+    "noise15": "zh/replay-noise15.wav"
+  },
+  "sha256": {
+    "clean": "491986d535ad5aa5342183f17728d369ade39fd3a97e4680e3ebb6d809eb8bc4",
+    "noise15": "ab93fc3f4777e4b81ccadaba564f45a45ad30567965693056da80a7aef17a90b"
+  },
+  "noise": {
+    "snr_target_db": 15,
+    "pcm16_snr_db": 14.999974702826488,
+    "joint_gain": 1.0,
+    "seed": 15799565184459750788
+  },
+  "turns": [
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0199",
+      "offset_s": 0.12000000000000455,
+      "duration_s": 2.20799999999997,
+      "speech_end_s": 2.3279999999999745,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "歼击轰炸航空兵",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:199",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0200",
+      "offset_s": 3.05600000000004,
+      "duration_s": 3.1680000000000064,
+      "speech_end_s": 6.224000000000046,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "侦查航空兵还有运输航空兵还有高",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:200",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0201",
+      "offset_s": 6.360000000000014,
+      "duration_s": 3.73599999999999,
+      "speech_end_s": 10.096000000000004,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "射炮航空兵，地空导弹兵还有雷达兵",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:201",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0202",
+      "offset_s": 10.864000000000033,
+      "duration_s": 4.192000000000007,
+      "speech_end_s": 15.05600000000004,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "反正很多很多还多得很，列举不知道有多少",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:202",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0203",
+      "offset_s": 15.416000000000054,
+      "duration_s": 5.15199999999993,
+      "speech_end_s": 20.567999999999984,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "对这些兵种的空军都是我们中国的精英部队",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:203",
+      "speaker_id": "G00000391"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0204",
+      "offset_s": 20.81600000000003,
+      "duration_s": 1.7839999999999918,
+      "speech_end_s": 22.600000000000023,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "一个个厉害得很",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:204",
+      "speaker_id": "G00000391"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0205",
+      "offset_s": 26.096000000000004,
+      "duration_s": 5.511999999999944,
+      "speech_end_s": 31.607999999999947,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "但是的话好像现在也是很多兵种，军事的话现在好像我们一定要",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:205",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0206",
+      "offset_s": 31.984000000000037,
+      "duration_s": 2.863999999999919,
+      "speech_end_s": 34.847999999999956,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "我们一定要关注中央七台的军事",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:206",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0207",
+      "offset_s": 35.855999999999995,
+      "duration_s": 2.368000000000052,
+      "speech_end_s": 38.224000000000046,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "中央七台的军事会告诉我们",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:207",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0208",
+      "offset_s": 38.224000000000046,
+      "duration_s": 6.695999999999913,
+      "speech_end_s": 44.91999999999996,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "很多还有国外还有中国的最近的一些军事方面的，有些什么什么样的一些事情，我们可以了解一下",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:208",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0209",
+      "offset_s": 44.91999999999996,
+      "duration_s": 7.687999999999988,
+      "speech_end_s": 52.60799999999995,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "对关于军事方面，我们每个人作为中国的公民都需要了解一下中国日常的军事一些",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:209",
+      "speaker_id": "G00000391"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0210",
+      "offset_s": 52.60799999999995,
+      "duration_s": 4.832000000000107,
+      "speech_end_s": 57.440000000000055,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "行动之类的比如说一些什么演练呀，我们都需要了解一下",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:210",
+      "speaker_id": "G00000391"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0211",
+      "offset_s": 57.99199999999996,
+      "duration_s": 5.064000000000078,
+      "speech_end_s": 63.05600000000004,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "但是我们身为学生，好像还是不是很了解军事这方面，但是",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:211",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0212",
+      "offset_s": 64.46400000000006,
+      "duration_s": 6.047999999999888,
+      "speech_end_s": 70.51199999999994,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "梁启超过梁启超说过少年强则中，少年强则国强。上年就是国家，好像就是",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:212",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0213",
+      "offset_s": 70.67999999999995,
+      "duration_s": 1.6960000000000264,
+      "speech_end_s": 72.37599999999998,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "意思就是扯的就是",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:213",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0214",
+      "offset_s": 72.56799999999998,
+      "duration_s": 3.6480000000000246,
+      "speech_end_s": 76.21600000000001,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "需要就是国事方面嘛，也就是军事方面",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:214",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0215",
+      "offset_s": 76.51999999999998,
+      "duration_s": 3.3600000000000136,
+      "speech_end_s": 79.88,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "军只有军事强大了祖国才会强大嘛",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:215",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0216",
+      "offset_s": 80.15999999999997,
+      "duration_s": 5.600000000000023,
+      "speech_end_s": 85.75999999999999,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "如果没有如果没有今天什么中国的军事这么强大的话，可能中国还是在",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:216",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0217",
+      "offset_s": 86.27999999999997,
+      "duration_s": 5.296000000000049,
+      "speech_end_s": 91.57600000000002,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "就是在那种任人摆布，任人宰割的那种，但是我们一定要怎么说呢",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:217",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0218",
+      "offset_s": 92.46400000000006,
+      "duration_s": 4.303999999999974,
+      "speech_end_s": 96.76800000000003,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "一定要把军事做到第一位，比如说像美国",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:218",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0219",
+      "offset_s": 97.15999999999997,
+      "duration_s": 7.392000000000053,
+      "speech_end_s": 104.55200000000002,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "就是一直基本上一直都在搞军事，而且美国都追跟中国好像借了一不少钱，借来的好像就是搞军事啊，什么的",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:219",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0220",
+      "offset_s": 104.55200000000002,
+      "duration_s": 0.9360000000000355,
+      "speech_end_s": 105.48800000000006,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "之类的这些",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:220",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0221",
+      "offset_s": 106.048,
+      "duration_s": 7.375999999999976,
+      "speech_end_s": 113.42399999999998,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "好接下来我们来说一说印度的军事历史，看看它与我们中国的军事有什么不同？",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:221",
+      "speaker_id": "G00000391"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0222",
+      "offset_s": 113.61599999999999,
+      "duration_s": 1.7839999999999918,
+      "speech_end_s": 115.39999999999998,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "然后，第一个",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:222",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0223",
+      "offset_s": 115.62400000000002,
+      "duration_s": 0.9759999999999991,
+      "speech_end_s": 116.60000000000002,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "土耳其",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:223",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0224",
+      "offset_s": 116.976,
+      "duration_s": 0.9759999999999991,
+      "speech_end_s": 117.952,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "征服者",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:224",
+      "speaker_id": "G00000392"
+    },
+    {
+      "id": "zh-CTS-CN-F2F-2019-11-15-75-L0225",
+      "offset_s": 118.22400000000005,
+      "duration_s": 0.7119999999999891,
+      "speech_end_s": 118.93600000000004,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "是",
+      "source_annotation": "MDT2021S003/TXT/CTS-CN-F2F-2019-11-15-75.txt:225",
+      "speaker_id": "G00000392"
+    }
+  ]
+}

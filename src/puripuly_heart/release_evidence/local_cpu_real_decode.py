@@ -20,10 +20,9 @@ import numpy as np
 from puripuly_heart import __version__
 from puripuly_heart.app.adapters.asr_worker_process import DefaultASRWorkerProcessFactory
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
     PARAKEET_JAPANESE_MODEL_ID,
     load_local_stt_asset_manifest,
 )
@@ -44,9 +43,9 @@ class DecodeCase:
 
 DECODE_CASES = (
     DecodeCase(
-        model_id=GRANITE_MODEL_ID,
+        model_id=COHERE_NANO_MODEL_ID,
         source_language="en",
-        audio_filename="granite-en.wav",
+        audio_filename="cohere-nano-en.wav",
         source_url=(
             "https://raw.githubusercontent.com/handy-computer/transcribe.cpp/"
             "8facde6fcd8fb9caa585a5788ab450df6e8ec7db/samples/fleurs-en.wav"
@@ -81,9 +80,9 @@ DECODE_CASES = (
         ),
     ),
     DecodeCase(
-        model_id=FUN_ASR_MLT_NANO_MODEL_ID,
+        model_id=COHERE_NANO_MODEL_ID,
         source_language="ko",
-        audio_filename="fun-asr-mlt-nano-ko.wav",
+        audio_filename="cohere-nano-ko.wav",
         source_url=(
             "https://raw.githubusercontent.com/handy-computer/transcribe.cpp/"
             "8facde6fcd8fb9caa585a5788ab450df6e8ec7db/samples/ko-short.wav"

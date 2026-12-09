@@ -232,7 +232,7 @@ def make_config(
         vad_hangover_ms=900,
         vad_pre_roll_ms=500,
         local_provider=provider_id.startswith("local_"),
-        release_backend_after=600.0 if provider_id == "local_fun_asr_mlt_nano" else None,
+        release_backend_after=600.0 if provider_id == "local_cohere_nano" else None,
     )
 
 
@@ -2993,7 +2993,7 @@ async def test_disabled_enabled_and_release_are_owned() -> None:
 
 async def test_prepared_local_provider_is_reused_when_capture_starts() -> None:
     owner, admission, resolver, provider, sources, _sink = make_owner()
-    config = make_config(provider_id="local_fun_asr_mlt_nano")
+    config = make_config(provider_id="local_cohere_nano")
 
     prepared = await owner.prepare_provider(config)
 
@@ -3003,12 +3003,12 @@ async def test_prepared_local_provider_is_reused_when_capture_starts() -> None:
     assert admission.calls == []
     assert resolver.calls == []
     assert sources == []
-    assert provider.requests == [("local_fun_asr_mlt_nano", True)]
+    assert provider.requests == [("local_cohere_nano", True)]
 
     started = await owner.apply_intent(config, enabled=True)
 
     assert started.state is PeerCaptureSessionState.RUNNING
-    assert provider.requests == [("local_fun_asr_mlt_nano", True)]
+    assert provider.requests == [("local_cohere_nano", True)]
     assert provider.start_calls == 1
     assert admission.calls == [config]
     assert resolver.calls == [config.capture_target]
@@ -3036,11 +3036,15 @@ async def test_admission_pending_and_rejected_do_not_open_resources(
     admission.result = PeerCaptureAdmission(status, reason="consent", retain_intent=False)
     owner, _admission, resolver, provider, sources, _sink = make_owner(admission=admission)
 
-    snapshot = await owner.apply_intent(make_config(), enabled=True)
+    target = PeerCaptureTargetIntent(
+        kind="process", process_kind="generic_executable", executable_identity=r"c:\apps\game.exe"
+    )
+    snapshot = await owner.apply_intent(make_config(target=target), enabled=True)
 
     assert snapshot.state is expected_state
     assert snapshot.desired_active is desired_active
     assert snapshot.admission_reason == "consent"
+    assert not snapshot.retry_available and not await owner.retry_process_capture()
     assert resolver.calls == []
     assert provider.requests == []
     assert sources == []
@@ -3768,7 +3772,7 @@ async def test_scoped_reconfiguration_handoff_retires_previous_callback() -> Non
 
 async def test_retained_local_provider_callback_remains_current_after_restart() -> None:
     owner, _admission, _resolver, provider, _sources, _sink = make_owner()
-    config = make_config(provider_id="local_fun_asr_mlt_nano")
+    config = make_config(provider_id="local_cohere_nano")
     await owner.apply_intent(config, enabled=True)
     retained_terminal = provider.terminal_handlers[-1]
 

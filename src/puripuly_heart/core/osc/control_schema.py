@@ -84,9 +84,9 @@ ASR_IDS: Final[Mapping[int, str]] = MappingProxyType(
         12: "qwen_audio",
         13: "rolling_free",
         14: "local_fun_asr_nano",
-        15: "local_fun_asr_mlt_nano",
-        16: "local_granite",
         17: "local_gigaam",
+        18: "local_cohere_gpu",
+        19: "local_cohere_nano",
     }
 )
 

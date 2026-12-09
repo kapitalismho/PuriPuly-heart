@@ -86,7 +86,7 @@ function samples() {
 }
 
 export async function exportRelayContext({ emitted, relayBuild, migrations = migrationsDefault,
-  compatibilityDate, compatibilityFlags = [], protocol = 8, museBenchmark = false }) {
+  compatibilityDate, compatibilityFlags = [], protocol = 9, museBenchmark = false }) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(compatibilityDate ?? '')
     || !Array.isArray(compatibilityFlags) || compatibilityFlags.some((flag) => typeof flag !== 'string')) {
     throw new Error('Supply the measured Worker compatibility date and flags explicitly.');
@@ -206,7 +206,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       migrations: { type: 'string' }, 'compatibility-date': { type: 'string' },
       'compatibility-flag': { type: 'string', multiple: true },
       'muse-benchmark': { type: 'boolean' },
-      protocol: { type: 'string', default: '8' },
+      protocol: { type: 'string', default: '9' },
     } });
     if (!values.emitted || !values.output) throw new Error('Use --emitted <Wrangler index.js> --output <new manifest.json> --compatibility-date <date> [--compatibility-flag <flag>] [--relay-build <expected entry SHA256>] [--migrations <directory>].');
     const manifest = await exportRelayContext({ emitted: values.emitted, relayBuild: values['relay-build'],

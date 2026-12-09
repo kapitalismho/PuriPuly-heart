@@ -23,8 +23,10 @@ from puripuly_heart.core.local_asr.local_asr_provisioning import (
 )
 from puripuly_heart.core.local_asr.local_gpu_assets import LocalGPUInstallSnapshot
 from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_GPU_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
-    GRANITE_MODEL_ID,
+    LOCAL_GPU_MODEL_IDS,
     LOCAL_QWEN_GPU_MODEL_ID,
     PARAKEET_JAPANESE_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
@@ -102,10 +104,11 @@ class MutableProvisioningBackend:
             )
         )
 
-    def inspect_gpu(self, **_kwargs) -> LocalGPUInstallSnapshot:
-        state = self.states[LOCAL_QWEN_GPU_MODEL_ID]
+    def inspect_gpu(self, *, manifest, **_kwargs) -> LocalGPUInstallSnapshot:
+        state = self.states[manifest.model_id]
         return LocalGPUInstallSnapshot(
             explicit_opt_in=True,
+            model_id=manifest.model_id,
             status=state.status,
             state=state,
         )
@@ -142,7 +145,7 @@ def _owner(backend: MutableProvisioningBackend, **kwargs) -> LocalASRProvisionin
 def _all_states(status: str = "ready") -> dict[str, LocalSTTInstallState]:
     return {
         model_id: _state(status, model_id)
-        for model_id in (*REQUIRED_CPU_LOCAL_STT_MODEL_IDS, LOCAL_QWEN_GPU_MODEL_ID)
+        for model_id in (*REQUIRED_CPU_LOCAL_STT_MODEL_IDS, *LOCAL_GPU_MODEL_IDS)
     }
 
 
@@ -157,7 +160,7 @@ async def test_owner_snapshot_keeps_independent_cpu_availability_and_cpu_auto_co
     snapshot = await owner.inspect_cpu()
 
     assert snapshot.cpu_auto_available is False
-    assert snapshot.state_for(GRANITE_MODEL_ID).status == "ready"
+    assert snapshot.state_for(COHERE_NANO_MODEL_ID).status == "ready"
     assert snapshot.state_for(FUN_ASR_NANO_MODEL_ID).status == "ready"
     assert snapshot.state_for(PARAKEET_JAPANESE_MODEL_ID).status == "invalid"
     assert snapshot.status_for((FUN_ASR_NANO_MODEL_ID,)) == "ready"
@@ -174,7 +177,7 @@ async def test_owner_marks_only_the_model_with_invalid_manifest_authority_invali
 
     def manifest_loader(model_id: str):
         if model_id == PARAKEET_JAPANESE_MODEL_ID:
-            return load_local_stt_asset_manifest(GRANITE_MODEL_ID)
+            return load_local_stt_asset_manifest(COHERE_NANO_MODEL_ID)
         return load_local_stt_asset_manifest(model_id)
 
     owner = _owner(backend, manifest_loader=manifest_loader)
@@ -182,7 +185,7 @@ async def test_owner_marks_only_the_model_with_invalid_manifest_authority_invali
     snapshot = await owner.inspect_cpu()
 
     assert snapshot.state_for(PARAKEET_JAPANESE_MODEL_ID).status == "invalid"
-    assert snapshot.state_for(GRANITE_MODEL_ID).status == "ready"
+    assert snapshot.state_for(COHERE_NANO_MODEL_ID).status == "ready"
     assert snapshot.state_for(FUN_ASR_NANO_MODEL_ID).status == "ready"
 
     await owner.close()
@@ -270,6 +273,36 @@ async def test_owner_retries_startup_cleanup_after_another_process_holds_lease()
 
 
 @pytest.mark.asyncio
+async def test_targeted_cohere_gpu_install_preserves_ready_qwen_and_verifies_its_own_receipt():
+    states = _all_states()
+    states[COHERE_GPU_MODEL_ID] = _state("missing", COHERE_GPU_MODEL_ID)
+    backend = MutableProvisioningBackend(states)
+    owner = _owner(backend)
+    try:
+        before = await owner.inspect_gpu(explicit_intent=True)
+        assert before.state_for(LOCAL_QWEN_GPU_MODEL_ID).available
+        assert not before.state_for(COHERE_GPU_MODEL_ID).available
+        result = await owner.start_install(
+            LocalASRInstallRequest(
+                backend="gpu",
+                model_ids=(COHERE_GPU_MODEL_ID,),
+                locale="en",
+                origin="manual",
+                explicit_gpu_intent=True,
+            )
+        )
+        assert result.failed_model_ids == ()
+        assert result.installed_model_ids == (COHERE_GPU_MODEL_ID,)
+        assert backend.install_calls == [COHERE_GPU_MODEL_ID]
+        assert result.snapshot.state_for(COHERE_GPU_MODEL_ID).available
+        assert result.snapshot.state_for(LOCAL_QWEN_GPU_MODEL_ID) == before.state_for(
+            LOCAL_QWEN_GPU_MODEL_ID
+        )
+    finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
 async def test_targeted_cpu_repair_preserves_valid_models_and_reports_progress() -> None:
     states = _all_states()
     states[PARAKEET_JAPANESE_MODEL_ID] = _state("invalid", PARAKEET_JAPANESE_MODEL_ID)
@@ -292,7 +325,7 @@ async def test_targeted_cpu_repair_preserves_valid_models_and_reports_progress()
     assert result.installed_model_ids == (PARAKEET_JAPANESE_MODEL_ID,)
     assert result.failed_model_ids == ()
     assert result.snapshot.cpu_auto_available is True
-    assert result.snapshot.state_for(GRANITE_MODEL_ID).status == "ready"
+    assert result.snapshot.state_for(COHERE_NANO_MODEL_ID).status == "ready"
     assert result.snapshot.state_for(FUN_ASR_NANO_MODEL_ID).status == "ready"
     progress = [
         snapshot.activity_for("cpu").progress_percent
@@ -548,7 +581,7 @@ async def test_runtime_validation_failure_is_owned_and_safely_diagnosed() -> Non
     )
 
     assert snapshot.state_for(FUN_ASR_NANO_MODEL_ID).status == "invalid"
-    assert snapshot.state_for(GRANITE_MODEL_ID).status == "ready"
+    assert snapshot.state_for(COHERE_NANO_MODEL_ID).status == "ready"
     assert owner.diagnostics[-1].event == "validation"
     assert owner.diagnostics[-1].failure_type == "LocalSTTManifestInvalidError"
 
@@ -800,7 +833,7 @@ async def test_composed_installer_failure_reconciles_results_safe_diagnostics_an
     snapshots = []
     owner = LocalASRProvisioningOwner(
         model_root=tmp_path / "models",
-        gpu_manifest_loader=lambda: manifest,
+        gpu_manifest_loader=lambda model_id: manifest,
         huggingface_downloader=downloader,
         state_changed=snapshots.append,
     )

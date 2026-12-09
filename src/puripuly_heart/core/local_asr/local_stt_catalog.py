@@ -8,10 +8,11 @@ from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.core.diagnostics import exception_diagnostics
 
 from .local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_GPU_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
+    LOCAL_QWEN_GPU_MODEL_ID,
     PARAKEET_JAPANESE_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
     LocalSTTAssetManifest,
@@ -21,63 +22,37 @@ from .local_stt_assets import (
     load_local_stt_asset_manifest,
 )
 
+LOCAL_GPU_MODEL_BY_PROVIDER = {
+    STTProviderName.LOCAL_QWEN_GPU.value: LOCAL_QWEN_GPU_MODEL_ID,
+    STTProviderName.LOCAL_COHERE_GPU.value: COHERE_GPU_MODEL_ID,
+}
+
+LOCAL_GPU_PROVIDER_BY_MODEL = {
+    model_id: provider for provider, model_id in LOCAL_GPU_MODEL_BY_PROVIDER.items()
+}
+
 LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER = {
-    STTProviderName.LOCAL_GRANITE.value: GRANITE_MODEL_ID,
+    STTProviderName.LOCAL_COHERE_NANO.value: COHERE_NANO_MODEL_ID,
     STTProviderName.LOCAL_GIGAAM.value: GIGAAM_MODEL_ID,
     STTProviderName.LOCAL_FUN_ASR_NANO.value: FUN_ASR_NANO_MODEL_ID,
-    STTProviderName.LOCAL_FUN_ASR_MLT_NANO.value: FUN_ASR_MLT_NANO_MODEL_ID,
     STTProviderName.LOCAL_PARAKEET_JAPANESE.value: PARAKEET_JAPANESE_MODEL_ID,
 }
 LOCAL_CPU_DIRECT_PROVIDER_BY_MODEL = {
     model_id: provider for provider, model_id in LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER.items()
 }
 
-GRANITE_SUPPORTED_LANGUAGE_CODES = frozenset({"en", "fr", "de", "es", "pt", "it", "ja"})
+COHERE_SUPPORTED_LANGUAGE_CODES = frozenset(
+    {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
+)
 GIGAAM_SUPPORTED_LANGUAGE_CODES = frozenset({"ru", "en"})
 FUN_ASR_NANO_SUPPORTED_LANGUAGE_CODES = frozenset({"zh"})
-FUN_ASR_MLT_NANO_SUPPORTED_LANGUAGE_CODES = frozenset(
-    {
-        "zh",
-        "en",
-        "yue",
-        "ja",
-        "ko",
-        "vi",
-        "id",
-        "th",
-        "ms",
-        "tl",
-        "ar",
-        "hi",
-        "bg",
-        "hr",
-        "cs",
-        "da",
-        "nl",
-        "et",
-        "fi",
-        "el",
-        "hu",
-        "ga",
-        "lv",
-        "lt",
-        "mt",
-        "pl",
-        "pt",
-        "ro",
-        "sk",
-        "sl",
-        "sv",
-    }
-)
 PARAKEET_JAPANESE_SUPPORTED_LANGUAGE_CODES = frozenset({"ja"})
 
 _CPU_AUTO_MODEL_PRIORITY = (
     FUN_ASR_NANO_MODEL_ID,
     PARAKEET_JAPANESE_MODEL_ID,
-    GRANITE_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    FUN_ASR_MLT_NANO_MODEL_ID,
 )
 
 
@@ -134,9 +109,9 @@ class LocalCPUAutoUnavailableError(RuntimeError):
 
 
 LOCAL_CPU_MODEL_CONTRACTS = {
-    GRANITE_MODEL_ID: LocalCPUModelContract(
-        model_id=GRANITE_MODEL_ID,
-        supported_language_codes=GRANITE_SUPPORTED_LANGUAGE_CODES,
+    COHERE_NANO_MODEL_ID: LocalCPUModelContract(
+        model_id=COHERE_NANO_MODEL_ID,
+        supported_language_codes=COHERE_SUPPORTED_LANGUAGE_CODES,
     ),
     GIGAAM_MODEL_ID: LocalCPUModelContract(
         model_id=GIGAAM_MODEL_ID,
@@ -145,10 +120,6 @@ LOCAL_CPU_MODEL_CONTRACTS = {
     FUN_ASR_NANO_MODEL_ID: LocalCPUModelContract(
         model_id=FUN_ASR_NANO_MODEL_ID,
         supported_language_codes=FUN_ASR_NANO_SUPPORTED_LANGUAGE_CODES,
-    ),
-    FUN_ASR_MLT_NANO_MODEL_ID: LocalCPUModelContract(
-        model_id=FUN_ASR_MLT_NANO_MODEL_ID,
-        supported_language_codes=FUN_ASR_MLT_NANO_SUPPORTED_LANGUAGE_CODES,
     ),
     PARAKEET_JAPANESE_MODEL_ID: LocalCPUModelContract(
         model_id=PARAKEET_JAPANESE_MODEL_ID,

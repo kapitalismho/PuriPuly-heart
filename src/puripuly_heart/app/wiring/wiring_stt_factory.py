@@ -18,6 +18,7 @@ from puripuly_heart.config.capture_target_resolution import (
 )
 from puripuly_heart.config.provider_values import (
     CUSTOM_STT_REALTIME_LEGACY,
+    LOCAL_GPU_PROVIDERS,
     STT_INTERNAL_SAMPLE_RATE_HZ,
     QwenRegion,
     STTProviderName,
@@ -47,7 +48,6 @@ from puripuly_heart.config.runtime_resolution import (
     STT_PROVIDER_GEMINI_TRANSCRIBE,
     STT_PROVIDER_LOCAL_CPU_AUTO,
     STT_PROVIDER_LOCAL_PARAKEET_JAPANESE,
-    STT_PROVIDER_LOCAL_QWEN_GPU,
     STT_PROVIDER_QWEN_AUDIO,
     STT_PROVIDER_ROLLING_FREE,
     STT_PROVIDER_SONIOX,
@@ -63,11 +63,16 @@ from puripuly_heart.core.asr_worker import ASRWorkerProcessFactoryPort
 from puripuly_heart.core.language import get_local_qwen_language_hint
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
 from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_GPU_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
-    LOCAL_QWEN_GPU_MODEL_ID,
 )
-from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER
+from puripuly_heart.core.local_asr.local_stt_catalog import (
+    LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER,
+    LOCAL_GPU_MODEL_BY_PROVIDER,
+    LocalSTTUnsupportedLanguageError,
+    canonical_local_stt_language_code,
+)
 from puripuly_heart.core.peer_capture import (
     PeerCaptureLanguageFacts,
     PeerCaptureSessionConfig,
@@ -528,14 +533,16 @@ def build_local_asr_session_options(
     source_mode: str = "manual",
     model_id: str | None = None,
 ) -> LocalASRSessionOptions:
+    if model_id in {COHERE_NANO_MODEL_ID, COHERE_GPU_MODEL_ID}:
+        hint = canonical_local_stt_language_code(source_language)
+    elif source_mode == "auto" or model_id == GIGAAM_MODEL_ID:
+        hint = None
+    else:
+        hint = get_local_qwen_language_hint(source_language)
     return LocalASRSessionOptions(
         source_language=source_language,
         source_mode=source_mode,
-        language_hint=(
-            None
-            if source_mode == "auto" or model_id in {GRANITE_MODEL_ID, GIGAAM_MODEL_ID}
-            else get_local_qwen_language_hint(source_language)
-        ),
+        language_hint=hint,
     )
 
 
@@ -570,8 +577,8 @@ def build_self_local_asr_transition_request_from_vnext(
 ) -> LocalASRTransitionRequest | None:
     provider = settings.intent.stt.provider
     source_language = settings.intent.languages.source_language
-    if provider == STTProviderName.LOCAL_QWEN_GPU.value:
-        model_id = LOCAL_QWEN_GPU_MODEL_ID
+    if provider in LOCAL_GPU_PROVIDERS:
+        model_id = LOCAL_GPU_MODEL_BY_PROVIDER[provider]
         actual_provider = provider
     elif provider in LOCAL_CPU_PROVIDERS:
         decision = resolve_local_asr_selection(provider, source_language)
@@ -665,7 +672,7 @@ def build_self_capture_session_config_from_vnext(
         expected_languages=_self_stt_languages(settings, resolved.source_mode),
         session_options=transition.session_options if transition is not None else None,
         local_cpu=runtime_provider in LOCAL_CPU_PROVIDERS,
-        local_gpu=runtime_provider == STTProviderName.LOCAL_QWEN_GPU.value,
+        local_gpu=runtime_provider in LOCAL_GPU_PROVIDERS,
         release_backend_after=(
             LOCAL_ASR_IDLE_RELEASE_SECONDS if runtime_provider in LOCAL_CPU_PROVIDERS else None
         ),
@@ -721,7 +728,7 @@ def build_self_stt_runtime_signature_from_vnext(settings: AppSettingsVNext) -> t
         intent.audio.ring_buffer_ms,
         STT_INTERNAL_SAMPLE_RATE_HZ,
         1,
-        intent.stt.gpu_device_id if provider == STTProviderName.LOCAL_QWEN_GPU.value else None,
+        intent.stt.gpu_device_id if provider in LOCAL_GPU_PROVIDERS else None,
         intent.stt.deepgram.model if provider == STTProviderName.DEEPGRAM.value else None,
         (
             intent.stt.gemini_transcribe.model
@@ -850,7 +857,7 @@ def build_self_stt_provider_signature_from_vnext(settings: AppSettingsVNext) -> 
         intent.stt.custom.model if is_custom_stt_provider(provider) else None,
         custom_extra_signature,
         custom_stt_secret_generation() if is_custom_stt_provider(provider) else None,
-        intent.stt.gpu_device_id if provider == STTProviderName.LOCAL_QWEN_GPU.value else None,
+        intent.stt.gpu_device_id if provider in LOCAL_GPU_PROVIDERS else None,
         custom_vocab_enabled,
         custom_terms,
     )
@@ -1205,7 +1212,7 @@ def create_stt_backend_from_resolved_config(
             process_factory=asr_process_factory or DefaultASRWorkerProcessFactory(),
             attempt_log_sink=basic_log_sink,
         )
-    if config.provider == STT_PROVIDER_LOCAL_QWEN_GPU:
+    if config.provider in LOCAL_GPU_PROVIDERS:
         if gpu_runtime is None:
             raise RuntimeError("Local Vulkan ASR worker is not available")
         if config.channel not in {"self", "peer"}:
@@ -1213,19 +1220,24 @@ def create_stt_backend_from_resolved_config(
         from puripuly_heart.core.local_asr.local_gpu_assets import local_gpu_model_path
         from puripuly_heart.providers.stt.local_gpu import LocalGpuSTTBackend
 
+        model_id = LOCAL_GPU_MODEL_BY_PROVIDER[config.provider]
+        if not resolve_local_asr_selection(config.provider, config.source_language).supported:
+            raise LocalSTTUnsupportedLanguageError(
+                f"Cohere does not support source language: {config.source_language}"
+            )
         return LocalGpuSTTBackend(
             runtime=gpu_runtime,
             channel=config.channel,
-            model_path=gpu_model_path or local_gpu_model_path(),
-            model_id=LOCAL_QWEN_GPU_MODEL_ID,
+            model_path=gpu_model_path or local_gpu_model_path(model_id=model_id),
+            model_id=model_id,
             device_id=gpu_device_id,
             sample_rate_hz=config.sample_rate_hz,
             source_mode=config.source_mode,
-            language_hint=(
-                None
-                if config.source_mode == "auto"
-                else get_local_qwen_language_hint(config.source_language)
-            ),
+            language_hint=build_local_asr_session_options(
+                source_language=config.source_language,
+                source_mode=config.source_mode,
+                model_id=model_id,
+            ).language_hint,
         )
 
     if config.provider == STT_PROVIDER_ROLLING_FREE:
@@ -1469,12 +1481,12 @@ def resolve_peer_stt_config(settings: AppSettingsVNext) -> ResolvedPeerSTTConfig
 
     if provider in {
         STTProviderName.LOCAL_CPU_AUTO,
-        STTProviderName.LOCAL_GRANITE,
+        STTProviderName.LOCAL_COHERE_NANO,
         STTProviderName.LOCAL_GIGAAM,
         STTProviderName.LOCAL_FUN_ASR_NANO,
-        STTProviderName.LOCAL_FUN_ASR_MLT_NANO,
         STTProviderName.LOCAL_PARAKEET_JAPANESE,
         STTProviderName.LOCAL_QWEN_GPU,
+        STTProviderName.LOCAL_COHERE_GPU,
     }:
         return ResolvedPeerSTTConfig(
             provider=provider,
@@ -1528,11 +1540,7 @@ def build_peer_stt_provider_signature_from_vnext(settings: AppSettingsVNext) -> 
         resolved.provider_options.get("language_codes"),
         resolved.provider_options.get("language_code"),
         resolved.provider_options.get("auto_language", False),
-        (
-            settings.intent.stt.gpu_device_id
-            if resolved.provider == STT_PROVIDER_LOCAL_QWEN_GPU
-            else None
-        ),
+        (settings.intent.stt.gpu_device_id if resolved.provider in LOCAL_GPU_PROVIDERS else None),
         resolved.provider_options.get("language_hints_strict", False),
         resolved.provider_options.get("mode"),
         resolved.provider_options.get("compatibility"),
@@ -1583,8 +1591,8 @@ def build_peer_capture_session_config_from_vnext(
     capture_target = resolve_desktop_audio_capture_target(desktop_audio.capture_target)
     target = build_peer_capture_target_from_vnext(settings)
     model_id = None
-    if backend.provider == STTProviderName.LOCAL_QWEN_GPU.value:
-        model_id = LOCAL_QWEN_GPU_MODEL_ID
+    if backend.provider in LOCAL_GPU_PROVIDERS:
+        model_id = LOCAL_GPU_MODEL_BY_PROVIDER[backend.provider]
     elif backend.provider in LOCAL_CPU_PROVIDERS:
         model_id = resolve_local_asr_selection(
             backend.provider,
@@ -1593,6 +1601,7 @@ def build_peer_capture_session_config_from_vnext(
     local_provider = backend.provider in {
         *LOCAL_CPU_PROVIDERS,
         STTProviderName.LOCAL_QWEN_GPU.value,
+        STTProviderName.LOCAL_COHERE_GPU.value,
     }
     session_options = (
         build_local_asr_session_options(

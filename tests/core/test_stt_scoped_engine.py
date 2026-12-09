@@ -1275,7 +1275,7 @@ def test_normalizer_bounds_private_raw_whitespace_and_cumulative_appends() -> No
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider_id", ["local_cpu_auto", "local_granite", "local_gigaam"])
+@pytest.mark.parametrize("provider_id", ["local_cpu_auto", "local_cohere_nano", "local_gigaam"])
 async def test_local_write_timeout_keeps_one_quarantined_resource(provider_id: str) -> None:
     local_settings = settings(provider_id)
     ledger = PeerAudioSegmentLedger(activation_generation=1, settings=local_settings)
@@ -3008,7 +3008,7 @@ async def test_idle_retirement_reopens_only_for_demand() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "provider_id",
-    ["custom_offline", "local_cpu_auto", "local_granite", "local_gigaam", "local_qwen_gpu"],
+    ["custom_offline", "local_cpu_auto", "local_cohere_nano", "local_gigaam", "local_qwen_gpu"],
 )
 async def test_disabled_session_lifetime_keeps_healthy_session_past_180s(
     provider_id: str,

@@ -6,6 +6,7 @@ import datetime
 import json
 import os
 import sys
+import tempfile
 import time
 import wave
 from pathlib import Path
@@ -33,16 +34,26 @@ def save(path, value):
 
 
 def model_config(config):
-    if config["adapter"] != "app":
+    if config["adapter"] == "gguf":
+        files = config.get("files", [])
+        if len(files) != 1 or files[0].get("root") != "model":
+            raise ValueError("Explicit GGUF requires one file under --model-root")
+    if "files" in config and config["adapter"] != "app":
         return config
     from puripuly_heart.core.local_asr.local_stt_assets import load_local_stt_asset_manifest
     from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_CPU_MODEL_CONTRACTS
 
     manifest = load_local_stt_asset_manifest(config["model_id"])
-    return {
+    resolved = {
         **config,
-        "languages": sorted(LOCAL_CPU_MODEL_CONTRACTS[manifest.model_id].supported_language_codes),
-        "repository": manifest.upstream_repo,
+        "languages": (
+            config["languages"]
+            if "languages" in config
+            else sorted(LOCAL_CPU_MODEL_CONTRACTS[manifest.model_id].supported_language_codes)
+        ),
+        "repository": manifest.sources["huggingface"].repo_id,
+        "upstream": manifest.upstream_repo,
+        "engine": manifest.engine,
         "revision": manifest.sources["huggingface"].revision,
         "files": [
             {
@@ -54,6 +65,44 @@ def model_config(config):
             for asset in manifest.files
         ],
     }
+    if "files" in config:
+        if any(resolved[key] != value for key, value in config.items()):
+            raise ValueError(
+                f"Frozen app model differs from the current catalog: {manifest.model_id}"
+            )
+        return config
+    return resolved
+
+
+def verify_file(path, artifact):
+    measured = {"file": artifact["path"], "bytes": path.stat().st_size, "sha256": sha256(path)}
+    if measured["bytes"] != artifact["bytes"] or measured["sha256"] != artifact["sha256"]:
+        raise ValueError(f"Model artifact integrity mismatch: {artifact['path']}")
+    return measured
+
+
+def download_explicit(config, args):
+    import shutil
+    from urllib.request import urlopen
+
+    host = "hf-mirror.com" if args.source == "hf_mirror" else "huggingface.co"
+    files = []
+    for artifact in config["files"]:
+        target = args.model_root / artifact["path"]
+        if target.exists():
+            files.append(verify_file(target, artifact))
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        url = (
+            f"https://{host}/{config['repository']}/resolve/{config['revision']}/{artifact['path']}"
+        )
+        with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+            partial = Path(directory) / target.name
+            with urlopen(url, timeout=60) as response, partial.open("wb") as output:
+                shutil.copyfileobj(response, output, length=1024 * 1024)
+            files.append(verify_file(partial, artifact))
+            partial.rename(target)
+    return files
 
 
 def verify_models(config, args):
@@ -62,26 +111,46 @@ def verify_models(config, args):
         path = (args.app_model_root if artifact["root"] == "app" else args.model_root) / artifact[
             "path"
         ]
-        measured = {"file": artifact["path"], "bytes": path.stat().st_size, "sha256": sha256(path)}
-        if measured["bytes"] != artifact["bytes"] or measured["sha256"] != artifact["sha256"]:
-            raise ValueError(f"Model artifact integrity mismatch: {path.name}")
-        files.append(measured)
+        files.append(verify_file(path, artifact))
     return files
 
 
 async def measured_decode(adapter, pcm, row, sampler, timeout):
     before = sampler.sample()
+    generation = adapter.observed.activation_generation
+    resident = adapter.resident
     start = time.perf_counter()
-    result = {**row, "text": "", "status": "ok", "error": None}
+    result = {
+        **row,
+        "text": "",
+        "raw_text": None,
+        "native": None,
+        "detected_language": None,
+        "configured_language": adapter.backend.language_hint,
+        "status": "ok",
+        "error": None,
+    }
     try:
-        result["text"] = await asyncio.wait_for(adapter.decode(pcm), timeout=timeout)
+        result["text"] = await asyncio.wait_for(adapter.decode(pcm, result), timeout=timeout)
     except TimeoutError as error:
         result.update(status="timeout", error=type(error).__name__)
     except Exception as error:
         result.update(status="failed", error=f"{type(error).__name__}: {error}")
     result["elapsed_ms"] = (time.perf_counter() - start) * 1000
     result["cpu_seconds"] = sampler.sample() - before
-    result["native"] = adapter.observed.last_native
+    current_generation = adapter.observed.activation_generation
+    reactivated = current_generation != generation
+    result["activation_generation_before"] = generation or None
+    result["activation_generation_after"] = current_generation or None
+    if reactivated:
+        result["reload_activation"] = adapter.observed.activation
+    result["residency"] = (
+        "reloaded"
+        if reactivated or (not resident and adapter.resident)
+        else "resident" if resident else "unknown"
+    )
+    if result.get("native_error", {}).get("native_reason") == "output_truncated":
+        result["status"] = "truncated"
     return result
 
 
@@ -100,9 +169,19 @@ async def execute(args, configs):
         rows = rows[: args.limit]
     elif args.mode == "smoke":
         rows = [row for row in rows if row["variant"] == "clean"][:3]
-    audio = {row["id"]: read_pcm(args.data_root / row["path"], row["sha256"]) for row in rows}
+    clean = [r for r in rows if r["variant"] == "clean"][:3]
+    audio = {
+        row["id"]: read_pcm(args.data_root / row["path"], row["sha256"])
+        for row in (clean if args.mode == "replay" else rows)
+    }
     args.output.mkdir(parents=True, exist_ok=True)
+    gpu = config["adapter"] == "gpu"
+    contention = args.replay_channels == "self-peer"
+    if contention and (not gpu or args.mode != "replay"):
+        raise ValueError("--replay-channels self-peer requires GPU replay")
     cell = f"{args.language}-{args.model}"
+    if contention:
+        cell += "-self-peer"
     tag = f"{cell}-{args.mode}"
     metadata = {
         "cell": cell,
@@ -114,18 +193,47 @@ async def execute(args, configs):
         "inputs_sha256": sha256(inputs_path),
         "model_config_sha256": sha256(args.config),
         "settings": {
-            "device": "cpu",
+            "device_requested": args.device if gpu else "cpu",
+            "backend_requested": "vulkan" if gpu else "cpu",
+            "language": args.language,
             "inference_threads": 2,
             "batch": 1,
             "resident": True,
             "serial": True,
-            "language_hint": None,
+            "replay_channels": args.replay_channels if args.mode == "replay" else None,
+            "timeout_s": args.timeout,
+            "timestamps": "none" if args.model != "sherpa-ja" else None,
+            "decoder": (
+                "sherpa-onnx NeMo CTC greedy_search"
+                if args.model == "sherpa-ja"
+                else "transcribe.cpp"
+            ),
+            "itn_policy": (
+                "not requested"
+                if gpu or args.model == "sherpa-ja"
+                else "on when supported by loaded CPU model"
+            ),
             "prompt_context_custom_vocabulary_external_correction": False,
             "warmups": 2,
             "first_decode_separate": True,
         },
-        "boundary": "Preloaded mono16k PCM16 bytes -> app decode_pcm16le -> returned text. GGUF includes float conversion, requantized temporary WAV/write/read and authenticated IPC; sherpa is resident in-process float conversion/owned thread/CTC greedy. Native GGUF decode_seconds excludes WAV/IPC and is recorded separately. File loading/hash checks excluded; native ITN follows unchanged app defaults when model advertises support.",
+        "boundary": (
+            "Preloaded mono16k PCM16 -> scoped app GPU turn, shared Vulkan queue/WAV/IPC -> terminal event."
+            if gpu
+            else "Preloaded mono16k PCM16 -> app decode_pcm16le -> returned text. "
+            "GGUF includes float conversion, temporary WAV/write/read and authenticated IPC; "
+            "sherpa is resident in-process float conversion/owned thread/CTC greedy."
+        )
+        + " Native decode_seconds excludes WAV/IPC. No translation, caption display, file loading or hashing.",
+        "resource_boundary": (
+            "From immediately before activation through owned backend shutdown; process-tree CPU is accumulated "
+            "user+system time, 50ms sampling plus row boundaries. A child that starts/exits between samples "
+            "may be missed. Lifetime working-set maxima summed across processes need not be simultaneous; "
+            "tree RSS is sampled simultaneously. Worker-only WDDM dedicated usage is sampled independently."
+        ),
         "rows": len(rows),
+        "completed_rows": 0,
+        "cleanup_status": "pending",
     }
     source_paths = [
         "benchmarks/asr/run.py",
@@ -134,11 +242,21 @@ async def execute(args, configs):
         "benchmarks/asr/resources.py",
         "benchmarks/asr/score.py",
         "native/asr_worker/Cargo.toml",
+        "native/asr_worker/Cargo.lock",
+        "native/asr_worker/src/engine.rs",
+        "native/asr_worker/src/protocol.rs",
+        "native/asr_worker/src/main.rs",
+        "src/puripuly_heart/core/asr_worker.py",
+        "src/puripuly_heart/app/adapters/asr_worker_process.py",
+        "src/puripuly_heart/core/runtime/gpu_asr.py",
+        "src/puripuly_heart/providers/stt/local_gpu.py",
+        "src/puripuly_heart/core/stt/local_qwen_hallucination.py",
         "src/puripuly_heart/providers/stt/local_cpp.py",
         "src/puripuly_heart/providers/stt/local_session.py",
         "src/puripuly_heart/providers/stt/local_decode.py",
         "src/puripuly_heart/providers/stt/local_parakeet_sherpa.py",
         "src/puripuly_heart/core/vad/gating.py",
+        "src/puripuly_heart/data/vad/silero_vad.onnx",
     ]
     metadata["source_sha256"] = {path: sha256(ROOT / path) for path in source_paths}
     metadata["thread_environment"] = {
@@ -160,24 +278,56 @@ async def execute(args, configs):
         )
         for path in sorted(native_site.glob(pattern))
     ]
-    adapter = ModelAdapter(config, args.language, args.app_model_root, args.model_root, args.worker)
+    adapter = ModelAdapter(
+        config, args.language, args.app_model_root, args.model_root, args.worker, args.device
+    )
     metadata["settings"]["language_hint"] = getattr(adapter.backend, "language_hint", None)
-    sampler = ResourceSampler()
+    metadata_path = args.output / f"{tag}-meta.json"
+    save(metadata_path, metadata)
+    sampler = (
+        ResourceSampler(worker_pid=lambda: adapter.runtime.worker_pid) if gpu else ResourceSampler()
+    )
+    metadata["resource_phases"] = {"before_load": sampler.snapshot(reset_phase=True)}
     try:
         start = time.perf_counter()
         try:
             await adapter.initialize()
             metadata["initialize_ms"] = (time.perf_counter() - start) * 1000
             metadata["activation"] = adapter.observed.activation
+            activation = adapter.observed.activation
+            metadata["actual_backend"] = (
+                activation.get("backend") if activation is not None else "sherpa-onnx CPU"
+            )
+            metadata["settings"]["style"] = (
+                "verbatim" if activation and activation.get("model_arch") == "cohere_v2" else None
+            )
+            metadata["resource_phases"]["load_and_native_warmup"] = sampler.snapshot(
+                reset_phase=True
+            )
         except Exception as error:
             metadata.update(
                 initialize_ms=(time.perf_counter() - start) * 1000,
                 initialization_error=f"{type(error).__name__}: {error}",
             )
-            save(args.output / f"{tag}-meta.json", metadata)
+            if rows and args.mode in ("primary", "smoke"):
+                with (args.output / f"{tag}.jsonl").open("w", encoding="utf-8") as stream:
+                    for row in rows:
+                        failed = {
+                            **row,
+                            "model": args.model,
+                            "phase": args.mode,
+                            "text": "",
+                            "status": "initialization_failed",
+                            "error": metadata["initialization_error"],
+                        }
+                        stream.write(json.dumps(failed, ensure_ascii=False) + "\n")
+                        metadata["completed_rows"] += 1
             raise
         warmup_rows = []
-        clean = [r for r in rows if r["variant"] == "clean"]
+        if not clean:
+            raise ValueError(
+                "At least one clean speech item is required for first decode and warmup"
+            )
         for index in range(3):
             row = clean[index % len(clean)]
             result = await measured_decode(
@@ -189,6 +339,7 @@ async def execute(args, configs):
             )
             warmup_rows.append(result)
         metadata["first_and_warmups"] = warmup_rows
+        metadata["resource_phases"]["first_and_warmups"] = sampler.snapshot(reset_phase=True)
         if args.mode in ("primary", "smoke"):
             output = args.output / f"{tag}.jsonl"
             with output.open("w", encoding="utf-8") as stream:
@@ -196,29 +347,13 @@ async def execute(args, configs):
                     result = await measured_decode(
                         adapter,
                         audio[row["id"]],
-                        {
-                            **{
-                                key: row.get(key)
-                                for key in (
-                                    "id",
-                                    "language",
-                                    "reference",
-                                    "duration_s",
-                                    "variant",
-                                    "noise_pair_id",
-                                    "path",
-                                    "sha256",
-                                    "speech_end_s",
-                                )
-                            },
-                            "model": args.model,
-                            "phase": args.mode,
-                        },
+                        {**row, "model": args.model, "phase": args.mode},
                         sampler,
                         args.timeout,
                     )
                     stream.write(json.dumps(result, ensure_ascii=False) + "\n")
                     stream.flush()
+                    metadata["completed_rows"] = index
                     print(
                         f"{tag} {index}/{len(rows)} {result['status']} {result['elapsed_ms']:.1f}ms",
                         flush=True,
@@ -227,9 +362,9 @@ async def execute(args, configs):
             del audio
             from replay import replay
 
-            manifest = json.loads(
-                (args.inputs / f"replay-{args.language}.json").read_text(encoding="utf-8")
-            )
+            manifest_path = args.inputs / f"replay-{args.language}.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            metadata["replay_manifest_sha256"] = sha256(manifest_path)
             for variant in ("clean", "noise15"):
                 pcm = read_pcm(
                     args.data_root / manifest["paths"][variant], manifest["sha256"][variant]
@@ -241,20 +376,33 @@ async def execute(args, configs):
                     ROOT,
                     variant,
                     args.output / f"{cell}-{variant}-replay.jsonl",
+                    channels=("self", "peer") if contention else ("self",),
                 )
+                summary["actual_backend"] = metadata["actual_backend"]
+                summary["pcm_file_sha256"] = manifest["sha256"][variant]
+                summary["replay_manifest_sha256"] = metadata["replay_manifest_sha256"]
                 save(args.output / f"{cell}-{variant}-replay-summary.json", summary)
                 print(f"{cell} replay {variant}: {summary['counts']}", flush=True)
+    except BaseException as error:
+        metadata["run_error"] = f"{type(error).__name__}: {error}"
+        raise
     finally:
-        metadata["resources_before_close"] = sampler.snapshot()
+        metadata["resources_before_close"] = sampler.snapshot(reset_phase=True)
         try:
             await adapter.close()
+        except Exception as error:
+            metadata["cleanup_status"] = "failed"
+            metadata["cleanup_error"] = f"{type(error).__name__}: {error}"
+            raise
+        else:
+            metadata["cleanup_status"] = "ok"
+            metadata["cleanup"] = (
+                "Owned backend closed. No settings/secrets/discovery/translation/TTS/network inference initialized."
+            )
         finally:
             metadata["resources"] = sampler.close()
-        metadata["utc_finished"] = datetime.datetime.now(datetime.UTC).isoformat()
-        metadata["cleanup"] = (
-            "Owned backend closed; worker shutdown requested and awaited; temporary WAV/worker launch directories cleaned by app API. No settings/secrets/discovery/translation/TTS/network inference initialized."
-        )
-        save(args.output / f"{tag}-meta.json", metadata)
+            metadata["utc_finished"] = datetime.datetime.now(datetime.UTC).isoformat()
+            save(metadata_path, metadata)
 
 
 def main():
@@ -265,7 +413,7 @@ def main():
     parser.add_argument(
         "--mode", choices=("download", "smoke", "primary", "replay"), default="primary"
     )
-    parser.add_argument("--data-root", type=Path, default=BENCHMARK / "data")
+    parser.add_argument("--data-root", type=Path)
     parser.add_argument("--model-root", type=Path, default=BENCHMARK / "models")
     parser.add_argument("--app-model-root", type=Path, default=BENCHMARK / "models")
     parser.add_argument(
@@ -273,10 +421,16 @@ def main():
     )
     parser.add_argument("--inputs", type=Path, default=BENCHMARK / "inputs")
     parser.add_argument("--output", type=Path, default=BENCHMARK / "results")
+    parser.add_argument(
+        "--device", default="auto", help="Vulkan device ID (default: first discovered)"
+    )
+    parser.add_argument("--replay-channels", choices=("self", "self-peer"), default="self")
     parser.add_argument("--source", choices=("huggingface", "hf_mirror"))
     parser.add_argument("--limit", type=int)
     parser.add_argument("--timeout", type=float, default=60)
     args = parser.parse_args()
+    if args.mode != "download" and args.data_root is None:
+        parser.error("Inference requires an explicit --data-root")
     configs = json.loads(args.config.read_text(encoding="utf-8"))
     if args.mode == "download":
         from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
@@ -284,8 +438,9 @@ def main():
         )
 
         config = model_config(configs["models"][args.model])
-        if config["adapter"] != "app":
-            parser.error("Place experimental GGUF files under --model-root before running")
+        if config["files"][0]["root"] != "app":
+            print(json.dumps(download_explicit(config, args)))
+            return
         installed = asyncio.run(
             ensure_local_stt_installed(
                 model_id=config["model_id"],

@@ -24,11 +24,16 @@ from puripuly_heart.core.audio.ownership import (
     AudioSegmentSettingsSnapshot,
 )
 from puripuly_heart.core.clock import FakeClock
+from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_GPU_MODEL_ID,
+    LOCAL_QWEN_GPU_MODEL_ID,
+)
 from puripuly_heart.core.runtime.gpu_asr import (
     GpuASRChannel,
     GpuASRDecodeDropped,
     GpuASRManualRetryRequired,
     GpuASRPendingTurn,
+    GpuASRRuntimeError,
     GpuASRRuntimeState,
     GpuASRWorkDiscarded,
     GpuASRWorkExpired,
@@ -210,6 +215,53 @@ async def _activate(
         model_id="qwen-gpu",
         device_id="vulkan:0",
     )
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (LOCAL_QWEN_GPU_MODEL_ID, COHERE_GPU_MODEL_ID),
+        (COHERE_GPU_MODEL_ID, LOCAL_QWEN_GPU_MODEL_ID),
+    ],
+)
+async def test_different_gpu_model_cannot_preempt_active_owner_but_loads_after_release(
+    tmp_path, first, second
+):
+    clients = [FakeASRWorkerClient(), FakeASRWorkerClient()]
+    factory = FakeASRWorkerFactory(list(clients))
+    runtime = SharedGpuASRRuntime(process_factory=factory, clock=FakeClock(_now=1.0))
+
+    async def activate(channel, model_id):
+        return await runtime.activate_channel(
+            channel,
+            owner=_GPU_OWNERS[channel],
+            model_path=tmp_path / model_id,
+            model_id=model_id,
+            device_id="auto",
+        )
+
+    try:
+        await activate("self", first)
+        with pytest.raises(GpuASRRuntimeError, match="share one model"):
+            await activate("peer", second)
+        assert runtime.active_channels == {"self"}
+        assert runtime.configured_model_id == first
+        assert clients[0].close_calls == 0
+        audio = np.zeros(160, dtype=np.float32)
+        assert (
+            await runtime.submit("self", audio, speech_end_at=1.0, language_hint="en")
+        ).text == "self-1"
+        await runtime.deactivate_channel("self", owner=_GPU_OWNERS["self"])
+        await activate("peer", second)
+        assert runtime.configured_model_id == second
+        assert clients[1].activate_calls == [(tmp_path / second, "auto")]
+        assert (
+            await runtime.submit("peer", audio, speech_end_at=1.0, language_hint="ko")
+        ).text == "peer-1"
+        assert clients[0].close_calls == 1
+        assert factory.modes == ["persistent", "persistent"]
+    finally:
+        await runtime.close()
 
 
 async def test_one_worker_and_model_are_shared_until_last_channel_deactivates() -> None:

@@ -7,10 +7,9 @@ from pathlib import Path
 import pytest
 
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
     PARAKEET_JAPANESE_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
     InstalledLocalSTTManifest,
@@ -29,10 +28,10 @@ from puripuly_heart.core.local_asr.local_stt_catalog import (
 )
 
 ROUTES = (
-    ("en", GRANITE_MODEL_ID),
+    ("en", COHERE_NANO_MODEL_ID),
     ("ru", GIGAAM_MODEL_ID),
     ("zh", FUN_ASR_NANO_MODEL_ID),
-    ("ko", FUN_ASR_MLT_NANO_MODEL_ID),
+    ("ko", COHERE_NANO_MODEL_ID),
     ("ja", PARAKEET_JAPANESE_MODEL_ID),
 )
 
@@ -70,37 +69,9 @@ def _write_install(root: Path, manifest: LocalSTTAssetManifest, payload: bytes) 
 @pytest.mark.parametrize(
     ("language", "model_id"),
     ROUTES
-    + tuple((language, GRANITE_MODEL_ID) for language in ("fr", "de", "es", "pt", "it"))
     + tuple(
-        (language, FUN_ASR_MLT_NANO_MODEL_ID)
-        for language in (
-            "vi",
-            "id",
-            "th",
-            "ms",
-            "tl",
-            "ar",
-            "hi",
-            "ga",
-            "yue",
-            "bg",
-            "hr",
-            "cs",
-            "da",
-            "nl",
-            "et",
-            "fi",
-            "el",
-            "hu",
-            "lv",
-            "lt",
-            "mt",
-            "pl",
-            "ro",
-            "sk",
-            "sl",
-            "sv",
-        )
+        (language, COHERE_NANO_MODEL_ID)
+        for language in ("fr", "de", "es", "pt", "it", "ar", "el", "nl", "pl", "vi")
     ),
 )
 def test_cpu_auto_routes_declared_languages_by_priority(language: str, model_id: str) -> None:
@@ -109,56 +80,15 @@ def test_cpu_auto_routes_declared_languages_by_priority(language: str, model_id:
 
 
 @pytest.mark.parametrize(
-    "language",
-    [
-        "zh",
-        "en",
-        "yue",
-        "ja",
-        "ko",
-        "vi",
-        "id",
-        "th",
-        "ms",
-        "tl",
-        "ar",
-        "hi",
-        "bg",
-        "hr",
-        "cs",
-        "da",
-        "nl",
-        "et",
-        "fi",
-        "el",
-        "hu",
-        "ga",
-        "lv",
-        "lt",
-        "mt",
-        "pl",
-        "pt",
-        "ro",
-        "sk",
-        "sl",
-        "sv",
-    ],
-)
-def test_mlt_support_is_independent_of_cpu_auto_priority(language: str) -> None:
-    assert local_cpu_model_supports_language(FUN_ASR_MLT_NANO_MODEL_ID, language)
-
-
-@pytest.mark.parametrize(
     ("language", "model_id"),
     (
-        (" EN_us ", GRANITE_MODEL_ID),
+        (" EN_us ", COHERE_NANO_MODEL_ID),
         ("zh-Hant-HK", FUN_ASR_NANO_MODEL_ID),
-        ("ko_KR", FUN_ASR_MLT_NANO_MODEL_ID),
+        ("ko_KR", COHERE_NANO_MODEL_ID),
         ("ja-JP", PARAKEET_JAPANESE_MODEL_ID),
-        ("pt_BR", GRANITE_MODEL_ID),
+        ("pt_BR", COHERE_NANO_MODEL_ID),
         ("ru_RU", GIGAAM_MODEL_ID),
-        (" VI_vn ", FUN_ASR_MLT_NANO_MODEL_ID),
-        ("yue-HK", FUN_ASR_MLT_NANO_MODEL_ID),
+        (" VI_vn ", COHERE_NANO_MODEL_ID),
     ),
 )
 def test_regional_language_canonicalization_preserves_target_route(language, model_id) -> None:
@@ -166,7 +96,11 @@ def test_regional_language_canonicalization_preserves_target_route(language, mod
     assert local_cpu_model_supports_language(model_id, language)
 
 
-@pytest.mark.parametrize("language", ["uk", "uk-UA", "ca", "no", "tr", "auto", "", "unknown"])
+@pytest.mark.parametrize(
+    "language",
+    "uk uk-UA ca no tr auto unknown bg cs da et fi ga hi hr hu id lt lv ms mt ro sk sl sv th tl yue-HK".split()
+    + [""],
+)
 def test_unsupported_languages_have_no_hidden_fallback(language: str) -> None:
     with pytest.raises(LocalSTTUnsupportedLanguageError):
         resolve_cpu_auto_model(language)
@@ -176,6 +110,8 @@ def test_unsupported_languages_have_no_hidden_fallback(language: str) -> None:
 @pytest.mark.parametrize(
     "retired",
     [
+        "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
+        "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu",
         "orukeet-q8-0-transcribe-cpu",
         "qwen3-asr-0.6b-int8-sherpa",
         "parakeet-tdt-0.6b-v3-int8-sherpa",
@@ -186,8 +122,8 @@ def test_retired_models_have_no_runtime_language_contract(retired: str) -> None:
         local_cpu_model_supports_language(retired, "en")
 
 
-@pytest.mark.parametrize("unavailable_model", [model_id for _, model_id in ROUTES])
-def test_auto_requires_all_five_independent_valid_installs(tmp_path, unavailable_model) -> None:
+@pytest.mark.parametrize("unavailable_model", REQUIRED_CPU_LOCAL_STT_MODEL_IDS)
+def test_auto_requires_all_independent_valid_installs(tmp_path, unavailable_model) -> None:
     payloads = {model_id: model_id.encode() for _, model_id in ROUTES}
     manifests = {model_id: _manifest(model_id, payload) for model_id, payload in payloads.items()}
     for model_id, payload in payloads.items():
@@ -213,40 +149,40 @@ def test_one_model_identity_cannot_satisfy_another(tmp_path: Path) -> None:
     for model_id, manifest in manifests.items():
         _write_install(tmp_path, manifest, model_id.encode())
     japanese_dir = tmp_path / PARAKEET_JAPANESE_MODEL_ID
-    other_identity = (tmp_path / GRANITE_MODEL_ID / "installed-manifest.json").read_bytes()
+    other_identity = (tmp_path / COHERE_NANO_MODEL_ID / "installed-manifest.json").read_bytes()
     (japanese_dir / "installed-manifest.json").write_bytes(other_identity)
     snapshot = inspect_required_cpu_model_installs(tmp_path, manifests=manifests)
     assert not snapshot.cpu_auto_available
     assert snapshot.state_for(PARAKEET_JAPANESE_MODEL_ID).status == "invalid"
-    assert snapshot.state_for(GRANITE_MODEL_ID).status == "ready"
+    assert snapshot.state_for(COHERE_NANO_MODEL_ID).status == "ready"
 
 
 def test_one_manifest_authority_cannot_satisfy_all_models(tmp_path: Path) -> None:
-    granite = _manifest(GRANITE_MODEL_ID, b"granite")
-    _write_install(tmp_path, granite, b"granite")
-    manifests = {model_id: granite for model_id in REQUIRED_CPU_LOCAL_STT_MODEL_IDS}
+    cohere_nano = _manifest(COHERE_NANO_MODEL_ID, b"cohere_nano")
+    _write_install(tmp_path, cohere_nano, b"cohere_nano")
+    manifests = {model_id: cohere_nano for model_id in REQUIRED_CPU_LOCAL_STT_MODEL_IDS}
     snapshot = inspect_required_cpu_model_installs(tmp_path, manifests=manifests)
     assert not snapshot.cpu_auto_available
-    assert snapshot.state_for(GRANITE_MODEL_ID).status == "ready"
+    assert snapshot.state_for(COHERE_NANO_MODEL_ID).status == "ready"
     assert all(
         snapshot.state_for(model_id).status == "invalid"
         for model_id in REQUIRED_CPU_LOCAL_STT_MODEL_IDS
-        if model_id != GRANITE_MODEL_ID
+        if model_id != COHERE_NANO_MODEL_ID
     )
 
 
 def test_duplicate_installs_cannot_satisfy_auto() -> None:
     installed = InstalledLocalSTTManifest(
-        1, GRANITE_MODEL_ID, "test-engine", GRANITE_MODEL_ID, "test", "revision"
+        1, COHERE_NANO_MODEL_ID, "test-engine", COHERE_NANO_MODEL_ID, "test", "revision"
     )
-    duplicate = LocalCPUModelInstall(GRANITE_MODEL_ID, LocalSTTInstallState("ready", installed))
+    duplicate = LocalCPUModelInstall(COHERE_NANO_MODEL_ID, LocalSTTInstallState("ready", installed))
     snapshot = LocalCPUInstallSnapshot(models=(duplicate,) * len(REQUIRED_CPU_LOCAL_STT_MODEL_IDS))
     assert not snapshot.cpu_auto_available
 
 
 @pytest.mark.parametrize("language", ["en", "fr", "de", "es", "pt", "it", "ja", "ja-JP"])
-def test_direct_granite_support_includes_japanese(language: str) -> None:
-    assert local_cpu_model_supports_language(GRANITE_MODEL_ID, language)
+def test_direct_cohere_nano_support_includes_japanese(language: str) -> None:
+    assert local_cpu_model_supports_language(COHERE_NANO_MODEL_ID, language)
 
 
 @pytest.mark.parametrize("language", ["uk", "bg", "zh", "ja", "auto"])

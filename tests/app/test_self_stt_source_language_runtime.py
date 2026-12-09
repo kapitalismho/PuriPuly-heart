@@ -33,10 +33,9 @@ from puripuly_heart.core import network_clients
 from puripuly_heart.core.audio.format import float32_to_pcm16le_bytes
 from puripuly_heart.core.clock import SystemClock
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
     PARAKEET_JAPANESE_MODEL_ID,
 )
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
@@ -286,11 +285,11 @@ def test_cloud_source_language_is_owned_by_self_provider_identity(
 @pytest.mark.parametrize(
     ("provider", "first_language", "second_language"),
     (
-        (STTProviderName.LOCAL_GRANITE, "en", "en-US"),
-        (STTProviderName.LOCAL_GRANITE, "en", "ja"),
+        (STTProviderName.LOCAL_COHERE_NANO, "en", "en-US"),
+        (STTProviderName.LOCAL_COHERE_NANO, "en", "ja"),
         (STTProviderName.LOCAL_GIGAAM, "ru", "en-US"),
         (STTProviderName.LOCAL_FUN_ASR_NANO, "zh-CN", "zh-TW"),
-        (STTProviderName.LOCAL_FUN_ASR_MLT_NANO, "ko", "ko-KR"),
+        (STTProviderName.LOCAL_COHERE_NANO, "ko", "ko-KR"),
         (STTProviderName.LOCAL_QWEN_GPU, "ko", "ja"),
     ),
 )
@@ -325,15 +324,15 @@ def test_local_cpu_auto_model_identity_changes_with_source_language() -> None:
 @pytest.mark.parametrize(
     ("provider", "language", "model_id", "language_hint"),
     [
-        (STTProviderName.LOCAL_GRANITE, "en", GRANITE_MODEL_ID, None),
-        (STTProviderName.LOCAL_GRANITE, "ja", GRANITE_MODEL_ID, None),
+        (STTProviderName.LOCAL_COHERE_NANO, "en", COHERE_NANO_MODEL_ID, "en"),
+        (STTProviderName.LOCAL_COHERE_NANO, "ja", COHERE_NANO_MODEL_ID, "ja"),
         (STTProviderName.LOCAL_GIGAAM, "ru-RU", GIGAAM_MODEL_ID, None),
         (STTProviderName.LOCAL_GIGAAM, "en-US", GIGAAM_MODEL_ID, None),
-        (STTProviderName.LOCAL_CPU_AUTO, "en", GRANITE_MODEL_ID, None),
+        (STTProviderName.LOCAL_CPU_AUTO, "en", COHERE_NANO_MODEL_ID, "en"),
         (STTProviderName.LOCAL_CPU_AUTO, "ru", GIGAAM_MODEL_ID, None),
         (STTProviderName.LOCAL_CPU_AUTO, "ja", PARAKEET_JAPANESE_MODEL_ID, "ja"),
         (STTProviderName.LOCAL_FUN_ASR_NANO, "zh-CN", FUN_ASR_NANO_MODEL_ID, "zh"),
-        (STTProviderName.LOCAL_FUN_ASR_MLT_NANO, "ko", FUN_ASR_MLT_NANO_MODEL_ID, "ko"),
+        (STTProviderName.LOCAL_COHERE_NANO, "ko", COHERE_NANO_MODEL_ID, "ko"),
     ],
 )
 def test_channel_local_model_configuration_preserves_language_and_native_conditioning(
@@ -403,7 +402,7 @@ def test_qwen_audio_capture_provider_identity_matches_runtime_provider() -> None
 
 def test_custom_vocabulary_does_not_change_unsupported_provider_signature() -> None:
     initial = _with_custom_terms(
-        _settings(STTProviderName.LOCAL_FUN_ASR_MLT_NANO, "ko"), {"ko": ["Puripuly"]}
+        _settings(STTProviderName.LOCAL_COHERE_NANO, "ko"), {"ko": ["Puripuly"]}
     )
     updated = _with_custom_terms(initial, {"ko": ["Puripuly", "VRChat"]})
 
@@ -655,7 +654,7 @@ async def test_running_cloud_source_language_change_handoffs_new_backend() -> No
     ("provider_name", "first_language", "second_language", "language_hint"),
     [
         (STTProviderName.LOCAL_QWEN_GPU, "ko", "ja", "ja"),
-        (STTProviderName.LOCAL_GRANITE, "en", "ja", None),
+        (STTProviderName.LOCAL_COHERE_NANO, "en", "ja", "ja"),
         (STTProviderName.LOCAL_GIGAAM, "ru", "en-US", None),
     ],
 )

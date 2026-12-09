@@ -145,6 +145,13 @@ def _prepare_vnext_migration_dict(data: Mapping[str, Any]) -> dict[str, Any]:
             _migrate_canonical_local_qwen_provider(intent, "stt")
             _migrate_canonical_local_qwen_provider(intent, "peer_stt")
         _migrate_qwen_audio_provider(intent)
+        for channel in ("stt", "peer_stt"):
+            block = intent.get(channel)
+            if isinstance(block, dict) and block.get("provider") in (
+                "local_granite",
+                "local_fun_asr_mlt_nano",
+            ):
+                block["provider"] = _LOCAL_CPU_AUTO_PROVIDER
         if _requires_version_migration(settings_version, 61):
             stt = intent.get("stt")
             if isinstance(stt, dict) and stt.get("low_latency_vad_hangover_ms") == 500:

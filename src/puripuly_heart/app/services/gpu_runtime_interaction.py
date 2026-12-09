@@ -23,6 +23,8 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimeSnapshot,
 )
 from puripuly_heart.core.local_asr.local_asr_provisioning import (
+    LocalASRInstallResult,
+    LocalASRProvisioningActivity,
     LocalASRProvisioningPort,
     LocalASRProvisioningSnapshot,
 )
@@ -33,7 +35,7 @@ from puripuly_heart.core.runtime.gpu_asr import GpuASRChannel
 @dataclass(frozen=True, slots=True)
 class GpuRuntimeInteractionState:
     settings_available: bool
-    selected_provider_requires_model: bool
+    selected_model_ids: tuple[str, ...]
     locale: str | None
     device_id: str
 
@@ -80,15 +82,15 @@ class GpuRuntimeInteractionOwner:
         repr=False,
     )
     _ui_state: str | None = field(init=False, default=None, repr=False)
+    _notice_model_id: str | None = field(init=False, default=None, repr=False)
     _devices: tuple[ASRWorkerDevice, ...] = field(init=False, default=(), repr=False)
     _discovery_attempted: bool = field(init=False, default=False, repr=False)
     _discovery_failed: bool = field(init=False, default=False, repr=False)
     _discovery_failure_state: str | None = field(init=False, default=None, repr=False)
     _discovery_origin: str = field(init=False, default="settings", repr=False)
-    _pending_channels: frozenset[GpuASRChannel] = field(
-        init=False,
-        default=frozenset(),
-        repr=False,
+    _pending_models: dict[GpuASRChannel, str] = field(init=False, default_factory=dict, repr=False)
+    _download_activity: LocalASRProvisioningActivity | None = field(
+        init=False, default=None, repr=False
     )
     _provisioning_owner: LocalASRGpuProvisioningOwner = field(init=False, repr=False)
 
@@ -97,7 +99,6 @@ class GpuRuntimeInteractionOwner:
             provisioning_provider=self.provisioning_provider,
             state_provider=self._provisioning_state,
             effect_sink=self.apply_provisioning_effect,
-            retry_activation=self.retry_activation,
             diagnostic_sink=self.install_diagnostic_sink,
         )
 
@@ -114,17 +115,19 @@ class GpuRuntimeInteractionOwner:
             discovery_failed=self._discovery_failed,
             discovery_failure_state=self._discovery_failure_state,
             discovery_origin=self._discovery_origin,
-            pending_channels=self._pending_channels,
+            pending_channels=frozenset(self._pending_models),
         )
 
     async def preload_saved_device_discovery(self) -> tuple[ASRWorkerDevice, ...]:
-        if not self.state_provider().selected_provider_requires_model:
+        if not self.state_provider().selected_model_ids:
             return ()
         return await self.ensure_device_discovery(origin="startup")
 
     async def handle_notice_action(self, action: GpuNoticeAction) -> None:
         if action in {"install", "repair", "reinstall"}:
-            await self.install_or_repair()
+            await self._provisioning_owner.install_or_repair(
+                model_id=self._notice_model_id or self._presentation_model_id()
+            )
             return
         if action == "rediscover":
             await self.ensure_device_discovery(
@@ -144,7 +147,7 @@ class GpuRuntimeInteractionOwner:
                     origin="manual_rediscovery",
                 )
             return
-        if action == "restart":
+        if action == "restart" and self._ui_state == "activation_failed":
             await self.retry_activation()
 
     async def ensure_device_discovery(
@@ -169,55 +172,68 @@ class GpuRuntimeInteractionOwner:
             self.set_ui_state(self.idle_ui_state(), origin=origin)
         return snapshot.gpu.devices
 
-    async def validate_activation(self) -> bool:
+    async def validate_activation(
+        self, channel: GpuASRChannel, *, model_id: str, is_current: Callable[[], bool] | None = None
+    ) -> str:
         state = self.state_provider()
+        self.clear_pending(channel)
         if not state.settings_available:
-            return False
-        self.set_ui_state("validating", origin="activation")
+            return "gpu_unavailable"
+        if self._pending_models:
+            installing = self._provisioning_owner.active_model_id
+            if installing is not None and installing != model_id:
+                return "task_busy"
         snapshot = await self.runtime_provider().inspect_gpu_readiness(
-            explicit_intent=True,
-            device_id=state.device_id,
+            explicit_intent=True, device_id=state.device_id, model_id=model_id
         )
+        if is_current is not None and not is_current():
+            return "superseded"
+        if snapshot.gpu.failure_code == "model_change_requires_quiesce":
+            return snapshot.gpu.failure_code
         self.observe_runtime(snapshot)
         phase = snapshot.gpu.phase
         if phase in {"available", "ready"}:
+            self.set_ui_state("ready" if phase == "ready" else "loading", origin="activation")
+            return "ready"
+        if phase in {"not_installed", "invalid", "installing"}:
+            activity = self.provisioning_provider().snapshot.activity_for("gpu")
+            installing = self._provisioning_owner.active_model_id
+            if installing is not None:
+                if installing != model_id:
+                    return "task_busy"
+            else:
+                if not self._provisioning_owner.request_install(
+                    origin="activation", model_id=model_id
+                ):
+                    return "task_busy"
+            self._pending_models[channel] = model_id
+            self._notice_model_id = model_id
             self.set_ui_state(
-                "ready" if phase == "ready" else "loading",
+                "installing",
+                progress_percent=activity.progress_percent if activity else 0,
+                publish_notice=True,
                 origin="activation",
             )
-            return True
-        if phase in {"not_installed", "invalid"}:
-            if self._provisioning_owner.request_install(origin="activation"):
-                self.set_ui_state(
-                    "installing",
-                    progress_percent=0,
-                    publish_notice=True,
-                    origin="activation",
-                )
-                return False
-        state_by_phase = {
-            "unsupported": "unsupported",
-            "not_installed": "not_installed",
-            "installing": "installing",
-            "invalid": "invalid",
-            "failed": (
+            return "installing"
+        failure = (
+            "unsupported"
+            if phase == "unsupported"
+            else (
                 "unavailable_device"
                 if snapshot.gpu.failure_code == "saved_device_missing"
                 else "activation_failed"
-            ),
-        }
-        self.set_ui_state(
-            state_by_phase.get(phase, "activation_failed"),
-            publish_notice=True,
-            origin="activation",
+            )
         )
-        return False
+        self.set_ui_state(failure, publish_notice=True, origin="activation")
+        return failure
 
     async def install_selected_model_if_needed(self) -> bool:
         return await self._provisioning_owner.install_selected_model_if_needed()
 
     async def install_or_repair(self, *, origin: str = "manual") -> None:
-        await self._provisioning_owner.install_or_repair(origin=origin)
+        await self._provisioning_owner.install_or_repair(
+            origin=origin, model_id=self._presentation_model_id()
+        )
 
     def observe_runtime(self, snapshot: LocalASRProviderRuntimeSnapshot) -> None:
         self._devices = snapshot.gpu.devices
@@ -235,17 +251,23 @@ class GpuRuntimeInteractionOwner:
     def observe_provisioning(self, snapshot: LocalASRProvisioningSnapshot) -> None:
         activity = snapshot.activity_for("gpu")
         if activity is not None:
+            self._download_activity = activity
+            self._notice_model_id = activity.model_id
             self.set_ui_state(
                 "installing",
                 progress_percent=activity.progress_percent,
                 publish_notice=True,
                 origin=activity.origin,
             )
-        elif self._ui_state == "installing":
-            model = snapshot.state_for(LOCAL_QWEN_GPU_MODEL_ID)
-            if model.status == "download_failed":
+        elif self._download_activity is not None:
+            completed = self._download_activity
+            self._download_activity = None
+            if completed.failed_model_ids:
+                self._notice_model_id = completed.failed_model_ids[0]
                 self.set_ui_state("install_failed", publish_notice=True)
             else:
+                self._notice_model_id = completed.model_id
+                model = snapshot.state_for(completed.model_id)
                 self.set_ui_state(
                     "installed"
                     if model.available
@@ -311,8 +333,16 @@ class GpuRuntimeInteractionOwner:
             )
         )
 
+    def _presentation_model_id(self) -> str:
+        selected = self.state_provider().selected_model_ids
+        if self._notice_model_id is not None and self._notice_model_id in selected:
+            return self._notice_model_id
+        return next(iter(selected), LOCAL_QWEN_GPU_MODEL_ID)
+
     def idle_ui_state(self) -> str:
-        status = self.provisioning_provider().snapshot.state_for(LOCAL_QWEN_GPU_MODEL_ID).status
+        status = (
+            self.provisioning_provider().snapshot.state_for(self._presentation_model_id()).status
+        )
         if status in {"not_requested", "missing"}:
             return "not_installed"
         if status in {"invalid", "download_failed", "cancelled"}:
@@ -321,14 +351,20 @@ class GpuRuntimeInteractionOwner:
             return "installing"
         return "installed"
 
-    def retain_pending(self, channel: GpuASRChannel) -> None:
-        self._pending_channels = frozenset({*self._pending_channels, channel})
+    async def resume_installed(
+        self,
+        result: LocalASRInstallResult,
+        resume: Callable[[GpuASRChannel, str], Awaitable[None]],
+    ) -> None:
+        for channel in ("self", "peer"):
+            model_id = self._pending_models.get(channel)
+            if model_id is not None and model_id in result.installed_model_ids:
+                self.clear_pending(channel)
+                await resume(channel, model_id)
 
     def clear_pending(self, *channels: GpuASRChannel) -> None:
-        removed = frozenset(channels)
-        self._pending_channels = frozenset(
-            channel for channel in self._pending_channels if channel not in removed
-        )
+        for channel in channels:
+            self._pending_models.pop(channel, None)
 
     def complete_manual_recovery(
         self,
@@ -340,9 +376,8 @@ class GpuRuntimeInteractionOwner:
     def _provisioning_state(self) -> LocalASRGpuProvisioningState:
         state = self.state_provider()
         return LocalASRGpuProvisioningState(
-            selected_provider_requires_model=state.selected_provider_requires_model,
+            selected_model_ids=state.selected_model_ids,
             locale=state.locale,
-            pending_channels=self._pending_channels,
         )
 
 

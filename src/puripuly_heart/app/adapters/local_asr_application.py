@@ -67,7 +67,6 @@ class LocalASRApplicationStateAdapter:
     runtime_available: Callable[[], bool]
     self_capture_provider: Callable[[], SelfCaptureSessionOwner | None]
     peer: Callable[[], PeerApplicationOwner]
-    gpu_state_provider: Callable[[], str]
     provisioning_snapshot: Callable[[], LocalASRProvisioningSnapshot]
 
     def cpu_repair(self) -> LocalASRCpuRepairRuntimeState:
@@ -98,7 +97,9 @@ class LocalASRApplicationStateAdapter:
             self_source_language=settings.self_source_language if settings is not None else "",
             peer_source_language=settings.peer_source_language if settings is not None else "",
             self_desired=bool(snapshot is not None and snapshot.desired_active),
-            peer_requested=bool(settings is not None and settings.peer_requested),
+            peer_activation_requested=bool(
+                settings is not None and settings.peer_activation_requested
+            ),
             self_activation_generation=snapshot.generation if snapshot is not None else 0,
             peer_activation_generation=self.peer().activation_generation,
         )
@@ -114,20 +115,19 @@ class LocalASRApplicationStateAdapter:
                 settings.self_provider,
                 settings.self_source_language,
             )
-            if settings is not None and config.local_cpu
+            if settings is not None and (config.local_cpu or config.local_gpu)
             else None
         )
         return SelfCaptureAdmissionState(
             settings_available=settings is not None,
             runtime_available=self.runtime_available(),
-            gpu_status=self.gpu_state_provider(),
-            local_cpu_supported=bool(decision is None or decision.supported),
+            local_supported=bool(decision is None or decision.supported),
             local_runtime_status=(
                 local_asr_status_for_provider(
                     self.provisioning_snapshot(),
                     settings.self_provider,
                 )
-                if decision is not None and decision.supported
+                if config.local_cpu and decision is not None and decision.supported
                 else "ready"
             ),
             activation_generation=snapshot.generation if snapshot is not None else 0,
@@ -141,9 +141,7 @@ class LocalASRApplicationStateAdapter:
 @dataclass(frozen=True, slots=True)
 class LocalASRApplicationEffectsAdapter:
     self_capture_provider: Callable[[], SelfCaptureSessionOwner | None]
-    peer: Callable[[], PeerApplicationOwner]
     cpu_repair: Callable[[], LocalASRCpuRepairOwner]
-    retain_gpu_pending: Callable[[str], None]
     repair_request: Callable[[str, str, int | None], bool]
     dashboard_enabled_sink: Callable[[bool], None]
     dashboard_needs_key_sink: Callable[[bool], None]
@@ -177,10 +175,7 @@ class LocalASRApplicationEffectsAdapter:
         if effect.type is LocalASRReadinessEffectType.SELF_DOWNLOAD_IN_PROGRESS:
             self._disable_self("local_stt.download_in_progress")
             return
-        if effect.type is LocalASRReadinessEffectType.DISABLE_PEER_UNSUPPORTED:
-            peer = self.peer()
-            peer.disable_intent()
-            peer.sync_effective_flags()
+        if effect.type is LocalASRReadinessEffectType.PEER_LANGUAGE_UNSUPPORTED:
             self.message_sink("local_stt.language_unsupported")
             return
         if effect.type is LocalASRReadinessEffectType.SYNC_NOTICE:
@@ -189,9 +184,6 @@ class LocalASRApplicationEffectsAdapter:
         raise ValueError(f"Unsupported Local ASR readiness effect: {effect.type}")
 
     def apply_self_admission(self, effect: SelfCaptureAdmissionEffect) -> None:
-        if effect.type is SelfCaptureAdmissionEffectType.RETAIN_GPU_PENDING_INTENT:
-            self.retain_gpu_pending("self")
-            return
         if effect.type is SelfCaptureAdmissionEffectType.REJECT_UNSUPPORTED_LANGUAGE:
             self.dashboard_enabled_sink(False)
             self.dashboard_needs_key_sink(False)

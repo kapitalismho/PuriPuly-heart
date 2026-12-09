@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use transcribe_cpp::{
     backend_available, devices, init_backends_default, init_backends_with, Backend, BackendMask, CancelToken, DeviceType, Error,
-    Feature, Itn, Model, ModelOptions, RunOptions, Session, SessionOptions, TimestampKind,
+    Feature, Itn, Model, ModelOptions, RunOptions, Session, SessionOptions, TimestampKind, TranscriptStyle,
 };
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub struct VulkanDevice {
 #[derive(Debug, Clone, Serialize)]
 pub struct ActivationResult {
     pub device: VulkanDevice,
+    pub model_arch: String,
+    pub backend: String,
     pub model_load_seconds: f64,
     pub warmup_seconds: f64,
 }
@@ -259,11 +261,12 @@ impl ASREngine {
             },
         )
         .map_err(map_model_load_error)?;
+        let bound_backend = model.backend();
         if backend == "cpu" {
-            if !model.backend().eq_ignore_ascii_case("cpu") {
+            if !bound_backend.eq_ignore_ascii_case("cpu") {
                 return Err(EngineError::StrictCpuRejected);
             }
-        } else if !model.backend().to_ascii_lowercase().starts_with("vulkan")
+        } else if !bound_backend.to_ascii_lowercase().starts_with("vulkan")
             || !model.supports(Feature::Cancellation)
         {
             return Err(EngineError::StrictVulkanRejected);
@@ -289,11 +292,14 @@ impl ASREngine {
             return Err(EngineError::Cancelled);
         }
         progress("ready", 1.0);
+        let model_arch = model.arch();
         self.model = Some(model);
         self.sessions = sessions;
         self.backend = Some(backend.to_string());
         Ok(ActivationResult {
             device: selected_device,
+            model_arch,
+            backend: bound_backend,
             model_load_seconds,
             warmup_seconds,
         })
@@ -340,10 +346,13 @@ impl ASREngine {
         let mut run_options = RunOptions::default();
         run_options.timestamps = TimestampKind::None;
         run_options.language = language_hint;
-        if self.backend.as_deref() == Some("cpu")
-            && self.model.as_ref().is_some_and(|model| model.supports(Feature::Itn))
-        {
-            run_options.itn = Itn::On;
+        if let Some(model) = &self.model {
+            if model.supports(Feature::TranscriptStyle) {
+                run_options.transcript_style = TranscriptStyle::Verbatim;
+            }
+            if self.backend.as_deref() == Some("cpu") && model.supports(Feature::Itn) {
+                run_options.itn = Itn::On;
+            }
         }
         let decoded = execute_started_decode(audio_seconds, on_decode_started, || {
             session

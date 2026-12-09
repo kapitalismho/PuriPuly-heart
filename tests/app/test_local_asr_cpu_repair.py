@@ -23,33 +23,26 @@ from puripuly_heart.core.local_asr.local_asr_provisioning import (
     LocalASRProvisioningSnapshot,
 )
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
     PARAKEET_JAPANESE_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
 )
 
-LOCAL_MLT_PROVIDER = "local_fun_asr_mlt_nano"
+LOCAL_COHERE_PROVIDER = "local_cohere_nano"
 LOCAL_AUTO_PROVIDER = "local_cpu_auto"
 
 
 def _snapshot(
     *,
-    mlt: str = "ready",
-    granite: str = "ready",
+    nano: str = "ready",
     gigaam: str = "ready",
     parakeet_ja: str = "ready",
     active: bool = False,
 ) -> LocalASRProvisioningSnapshot:
     return LocalASRProvisioningSnapshot(
         models=(
-            LocalASRModelProvisioningState(
-                model_id=GRANITE_MODEL_ID,
-                backend="cpu",
-                integrity=granite,
-            ),
             LocalASRModelProvisioningState(
                 model_id=GIGAAM_MODEL_ID,
                 backend="cpu",
@@ -61,9 +54,9 @@ def _snapshot(
                 integrity=parakeet_ja,
             ),
             LocalASRModelProvisioningState(
-                model_id=FUN_ASR_MLT_NANO_MODEL_ID,
+                model_id=COHERE_NANO_MODEL_ID,
                 backend="cpu",
-                integrity=mlt,
+                integrity=nano,
             ),
             LocalASRModelProvisioningState(
                 model_id=FUN_ASR_NANO_MODEL_ID,
@@ -77,7 +70,7 @@ def _snapshot(
             (
                 LocalASRProvisioningActivity(
                     backend="cpu",
-                    model_id=FUN_ASR_MLT_NANO_MODEL_ID,
+                    model_id=COHERE_NANO_MODEL_ID,
                     origin="manual",
                     progress_percent=0,
                     generation=1,
@@ -148,8 +141,8 @@ def _state(
     *,
     settings_available: bool = True,
     locale: str | None = "ko",
-    self_provider: str | None = LOCAL_MLT_PROVIDER,
-    peer_provider: str | None = LOCAL_MLT_PROVIDER,
+    self_provider: str | None = LOCAL_COHERE_PROVIDER,
+    peer_provider: str | None = LOCAL_COHERE_PROVIDER,
     self_provider_local: bool = True,
     peer_requested: bool = False,
     self_generation: int = 7,
@@ -172,8 +165,8 @@ def _state(
 def _model_ids(provider: str) -> tuple[str, ...]:
     if provider == LOCAL_AUTO_PROVIDER:
         return REQUIRED_CPU_LOCAL_STT_MODEL_IDS
-    if provider == LOCAL_MLT_PROVIDER:
-        return (FUN_ASR_MLT_NANO_MODEL_ID,)
+    if provider == LOCAL_COHERE_PROVIDER:
+        return (COHERE_NANO_MODEL_ID,)
     return ()
 
 
@@ -186,14 +179,14 @@ def _result(
 ) -> LocalASRInstallResult:
     request = LocalASRInstallRequest(
         backend="cpu",
-        model_ids=(FUN_ASR_MLT_NANO_MODEL_ID,),
+        model_ids=(COHERE_NANO_MODEL_ID,),
         locale="ko",
         origin=origin,
     )
     return LocalASRInstallResult(
         request=request,
-        installed_model_ids=(() if failed or cancelled else (FUN_ASR_MLT_NANO_MODEL_ID,)),
-        failed_model_ids=((FUN_ASR_MLT_NANO_MODEL_ID,) if failed else ()),
+        installed_model_ids=(() if failed or cancelled else (COHERE_NANO_MODEL_ID,)),
+        failed_model_ids=((COHERE_NANO_MODEL_ID,) if failed else ()),
         cancelled=cancelled,
         snapshot=provisioning.snapshot,
     )
@@ -244,7 +237,7 @@ def _owner(
 
 
 def test_self_repair_admission_preserves_effect_order_exact_request_and_single_flight() -> None:
-    provisioning = RecordingProvisioning(_snapshot(mlt="missing"))
+    provisioning = RecordingProvisioning(_snapshot(nano="missing"))
     state_box = [_state()]
     effects: list[LocalASRCpuRepairEffect] = []
     owner = _owner(provisioning, state_box, effects=effects)
@@ -269,7 +262,7 @@ def test_self_repair_admission_preserves_effect_order_exact_request_and_single_f
     assert provisioning.requests == [
         LocalASRInstallRequest(
             backend="cpu",
-            model_ids=(FUN_ASR_MLT_NANO_MODEL_ID,),
+            model_ids=(COHERE_NANO_MODEL_ID,),
             locale="ko",
             origin="manual",
         )
@@ -288,7 +281,7 @@ def test_self_repair_admission_preserves_effect_order_exact_request_and_single_f
 
 
 def test_repair_admission_rejects_stale_self_and_peer_generations() -> None:
-    provisioning = RecordingProvisioning(_snapshot(mlt="missing"))
+    provisioning = RecordingProvisioning(_snapshot(nano="missing"))
     state_box = [_state(peer_requested=True)]
     effects: list[LocalASRCpuRepairEffect] = []
     owner = _owner(provisioning, state_box, effects=effects)
@@ -318,7 +311,7 @@ def test_repair_admission_rejects_stale_self_and_peer_generations() -> None:
 
 
 def test_repair_without_generation_preserves_legacy_admission_and_missing_settings_skip() -> None:
-    provisioning = RecordingProvisioning(_snapshot(mlt="missing"))
+    provisioning = RecordingProvisioning(_snapshot(nano="missing"))
     state_box = [_state(self_desired=False)]
     effects: list[LocalASRCpuRepairEffect] = []
     owner = _owner(provisioning, state_box, effects=effects)
@@ -334,7 +327,7 @@ def test_repair_without_generation_preserves_legacy_admission_and_missing_settin
     assert owner.snapshot.self_activation_generation == 7
     assert len(provisioning.requests) == 1
 
-    unavailable = RecordingProvisioning(_snapshot(mlt="missing"))
+    unavailable = RecordingProvisioning(_snapshot(nano="missing"))
     unavailable_effects: list[LocalASRCpuRepairEffect] = []
     unavailable_owner = _owner(
         unavailable,
@@ -355,8 +348,8 @@ def test_repair_without_generation_preserves_legacy_admission_and_missing_settin
 
 
 def test_repair_re_resolves_provisioning_after_model_selection_effects() -> None:
-    inspected = RecordingProvisioning(_snapshot(mlt="missing"))
-    installed = RecordingProvisioning(_snapshot(mlt="missing"))
+    inspected = RecordingProvisioning(_snapshot(nano="missing"))
+    installed = RecordingProvisioning(_snapshot(nano="missing"))
     provider_box = [inspected]
     state_box = [_state()]
     effects: list[LocalASRCpuRepairEffect] = []
@@ -395,7 +388,7 @@ def test_repair_re_resolves_provisioning_after_model_selection_effects() -> None
     assert installed.requests == [
         LocalASRInstallRequest(
             backend="cpu",
-            model_ids=(FUN_ASR_MLT_NANO_MODEL_ID,),
+            model_ids=(COHERE_NANO_MODEL_ID,),
             locale="ko",
             origin="manual",
         )
@@ -425,7 +418,7 @@ def test_repair_uses_required_models_when_snapshot_has_no_unavailable_identity()
 @pytest.mark.parametrize(
     ("integrities", "model_id"),
     (
-        ({"granite": "missing"}, GRANITE_MODEL_ID),
+        ({"nano": "missing"}, COHERE_NANO_MODEL_ID),
         ({"gigaam": "missing"}, GIGAAM_MODEL_ID),
         ({"gigaam": "invalid"}, GIGAAM_MODEL_ID),
     ),
@@ -453,7 +446,7 @@ def test_auto_repair_targets_only_the_unavailable_new_model(
 
 
 def test_repair_with_explicit_models_skips_provider_model_resolution() -> None:
-    provisioning = RecordingProvisioning(_snapshot(mlt="missing"))
+    provisioning = RecordingProvisioning(_snapshot(nano="missing"))
     state_box = [
         _state(
             self_provider=LOCAL_AUTO_PROVIDER,
@@ -474,15 +467,15 @@ def test_repair_with_explicit_models_skips_provider_model_resolution() -> None:
         LocalASRCpuRepairRequest(
             status="invalid",
             channel="self",
-            model_ids=(GRANITE_MODEL_ID,),
+            model_ids=(COHERE_NANO_MODEL_ID,),
         )
     )
 
-    assert provisioning.requests[0].model_ids == (GRANITE_MODEL_ID,)
+    assert provisioning.requests[0].model_ids == (COHERE_NANO_MODEL_ID,)
 
 
 def test_repair_with_empty_models_uses_unavailable_subset_before_required_fallback() -> None:
-    provisioning = RecordingProvisioning(_snapshot(mlt="missing"))
+    provisioning = RecordingProvisioning(_snapshot(nano="missing"))
     state_box = [
         _state(
             self_provider=LOCAL_AUTO_PROVIDER,
@@ -499,12 +492,12 @@ def test_repair_with_empty_models_uses_unavailable_subset_before_required_fallba
         )
     )
 
-    assert provisioning.requests[0].model_ids == (FUN_ASR_MLT_NANO_MODEL_ID,)
+    assert provisioning.requests[0].model_ids == (COHERE_NANO_MODEL_ID,)
 
 
 def test_start_install_runtime_error_is_a_false_single_flight_admission() -> None:
     provisioning = RecordingProvisioning(
-        _snapshot(mlt="missing"),
+        _snapshot(nano="missing"),
         start_error=RuntimeError("raced"),
     )
     state_box = [_state()]
@@ -578,14 +571,14 @@ async def test_successful_manual_result_resumes_self_then_peer() -> None:
 
 @pytest.mark.asyncio
 async def test_successful_result_waits_for_ready_provider_status() -> None:
-    provisioning = RecordingProvisioning(_snapshot(mlt="missing"))
+    provisioning = RecordingProvisioning(_snapshot(nano="missing"))
     state_box = [_state()]
     calls: list[str] = []
     owner = _owner(
         provisioning,
         state_box,
         calls=calls,
-        status_by_provider={LOCAL_MLT_PROVIDER: "missing"},
+        status_by_provider={LOCAL_COHERE_PROVIDER: "missing"},
     )
     owner.retain_pending("self", activation_generation=7)
 

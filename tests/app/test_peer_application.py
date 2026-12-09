@@ -246,7 +246,7 @@ def test_peer_runtime_state_omits_intermediate_provider_wait() -> None:
         provider_status=PeerCaptureProviderStatus.PENDING,
         target_status=PeerCaptureTargetStatus.RESOLVED,
         generation=7,
-        provider_id="local_fun_asr_mlt_nano",
+        provider_id="local_cohere_nano",
         failure_reason=None,
         admission_reason="provider_wait",
         target_reason=None,
@@ -287,7 +287,7 @@ def test_nonprocess_runtime_failure_refreshes_effective_flags_and_presentation()
             event=PeerCaptureDiagnosticEvent.FAILURE,
             generation=1,
             state=PeerCaptureSessionState.FAULTED,
-            provider_id="local_fun_asr_mlt_nano",
+            provider_id="local_cohere_nano",
             capture_kind="default_output_device",
             reason=PeerCaptureFailureReason.SESSION_FAILED,
         )

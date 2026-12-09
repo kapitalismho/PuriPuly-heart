@@ -1028,7 +1028,7 @@ def test_dashboard_public_setters_update_components(monkeypatch: pytest.MonkeyPa
     view.set_stt_enabled(False)
     view.set_translation_needs_key(True, update_ui=True)
     view.set_stt_needs_key(True, update_ui=True)
-    view.set_local_stt_notice_model("fun-asr-mlt-nano-2512-q8-0-transcribe-cpu")
+    view.set_local_stt_notice_model("cohere-transcribe-2.0-nano-q8-0-transcribe-cpu")
     view.set_local_stt_notice("missing")
     view.set_managed_auth_pending(True)
     view.set_display_text("src", language_code="ko")
@@ -1042,7 +1042,9 @@ def test_dashboard_public_setters_update_components(monkeypatch: pytest.MonkeyPa
     assert view.display_card.notice_calls[-1] == (
         dashboard_module.t(
             "dashboard.local_stt_notice_missing_model",
-            model=dashboard_module.t("local_stt.model.fun-asr-mlt-nano-2512-q8-0-transcribe-cpu"),
+            model=dashboard_module.t(
+                "local_stt.model.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu"
+            ),
         ),
         "warning",
     )
@@ -1136,7 +1138,7 @@ def test_dashboard_projects_osc_state_without_emitting_intents(
             baseline.intent,
             peer_stt=replace(
                 baseline.intent.peer_stt,
-                provider=STTProviderName.LOCAL_GRANITE.value,
+                provider=STTProviderName.LOCAL_COHERE_NANO.value,
             ),
         ),
     )
@@ -1407,14 +1409,14 @@ def test_dashboard_managed_auth_pending_restores_local_stt_notice_when_cleared(
 ) -> None:
     view = _make_dashboard(monkeypatch)
 
-    view.set_local_stt_notice_model("fun-asr-mlt-nano-2512-q8-0-transcribe-cpu")
+    view.set_local_stt_notice_model("cohere-transcribe-2.0-nano-q8-0-transcribe-cpu")
     view.set_local_stt_notice("missing")
     view.set_managed_auth_pending(True)
     view.set_managed_auth_pending(False)
 
     missing_notice = dashboard_module.t(
         "dashboard.local_stt_notice_missing_model",
-        model=dashboard_module.t("local_stt.model.fun-asr-mlt-nano-2512-q8-0-transcribe-cpu"),
+        model=dashboard_module.t("local_stt.model.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu"),
     )
     assert view.display_card.notice_calls == [
         (None, None),
@@ -2221,8 +2223,7 @@ def test_dashboard_peer_and_overlay_button_labels_render_from_i18n(
 @pytest.mark.parametrize(
     "model_id",
     (
-        "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu",
-        "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
+        "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
         "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
     ),
 )

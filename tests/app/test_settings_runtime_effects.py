@@ -91,9 +91,7 @@ def _adapter_for_apply(
         overlay_enabled=lambda: False,
         peer_translation_enabled=lambda: False,
     )
-    adapter._gpu = SimpleNamespace(
-        state_provider=lambda: SimpleNamespace(selected_provider_requires_model=False)
-    )
+    adapter._gpu = SimpleNamespace(state_provider=lambda: SimpleNamespace(selected_model_ids=()))
     adapter._overlay = _Overlay()
     adapter._vrc_mic_sync = _VrcMic()
     adapter._canonical_settings = lambda value: value
@@ -308,9 +306,7 @@ async def test_failed_self_runtime_apply_does_not_write_target_signature_cache_f
         overlay_enabled=lambda: False,
         peer_translation_enabled=lambda: False,
     )
-    adapter._gpu = SimpleNamespace(
-        state_provider=lambda: SimpleNamespace(selected_provider_requires_model=False)
-    )
+    adapter._gpu = SimpleNamespace(state_provider=lambda: SimpleNamespace(selected_model_ids=()))
     adapter._overlay = _Overlay()
     adapter._vrc_mic_sync = _VrcMic()
     adapter._runtime_logging = SimpleNamespace(emit_diagnostic=lambda *_args, **_kwargs: None)
@@ -403,9 +399,7 @@ async def test_peer_refresh_recomputes_activation_after_eula_transition() -> Non
         overlay_enabled=lambda: False,
         peer_translation_enabled=lambda: True,
     )
-    adapter._gpu = SimpleNamespace(
-        state_provider=lambda: SimpleNamespace(selected_provider_requires_model=False)
-    )
+    adapter._gpu = SimpleNamespace(state_provider=lambda: SimpleNamespace(selected_model_ids=()))
     adapter._overlay = _Overlay()
     adapter._vrc_mic_sync = _VrcMic()
     adapter._runtime_logging = SimpleNamespace(
@@ -486,9 +480,7 @@ async def test_stale_active_peer_with_matching_cache_retries_without_caching_non
         overlay_enabled=lambda: False,
         peer_translation_enabled=lambda: True,
     )
-    adapter._gpu = SimpleNamespace(
-        state_provider=lambda: SimpleNamespace(selected_provider_requires_model=False)
-    )
+    adapter._gpu = SimpleNamespace(state_provider=lambda: SimpleNamespace(selected_model_ids=()))
     adapter._overlay = _Overlay()
     adapter._vrc_mic_sync = _VrcMic()
     adapter._runtime_logging = SimpleNamespace(

@@ -10,10 +10,9 @@ from pathlib import Path
 
 from puripuly_heart.core.asr_worker import ASRWorkerProcessFactoryPort
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
     PARAKEET_JAPANESE_MODEL_ID,
     LocalSTTAssetManifest,
     default_local_stt_model_root,
@@ -22,7 +21,10 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
 from puripuly_heart.core.local_asr.local_stt_catalog import (
     LOCAL_CPU_DIRECT_PROVIDER_BY_MODEL,
     LocalCPUAutoUnavailableError,
+    LocalSTTUnsupportedLanguageError,
+    canonical_local_stt_language_code,
     inspect_required_cpu_model_installs,
+    local_cpu_model_supports_language,
     resolve_cpu_auto_model,
 )
 from puripuly_heart.core.owned_thread import run_owned_thread_call
@@ -43,10 +45,9 @@ LocalCPUBackendFactory = Callable[..., STTBackend]
 
 def local_cpu_backend_type(model_id: str) -> type[STTBackend]:
     if model_id in {
-        GRANITE_MODEL_ID,
+        COHERE_NANO_MODEL_ID,
         GIGAAM_MODEL_ID,
         FUN_ASR_NANO_MODEL_ID,
-        FUN_ASR_MLT_NANO_MODEL_ID,
     }:
         from puripuly_heart.providers.stt.local_cpp import LocalCppSTTBackend
 
@@ -74,6 +75,10 @@ def create_local_cpu_backend(
     attempt_log_sink: Callable[[str, int], None] | None = None,
 ) -> STTBackend:
     backend_type = local_cpu_backend_type(model_id)
+    if not local_cpu_model_supports_language(model_id, source_language):
+        raise LocalSTTUnsupportedLanguageError(
+            f"{model_id} does not support source language: {source_language}"
+        )
     manifest = load_local_stt_asset_manifest(model_id)
     resolved_root = model_root or default_local_stt_model_root()
     common = {
@@ -92,8 +97,8 @@ def create_local_cpu_backend(
             provider_id=LOCAL_CPU_DIRECT_PROVIDER_BY_MODEL[model_id],
             language_hint=(
                 None
-                if model_id in {GRANITE_MODEL_ID, GIGAAM_MODEL_ID}
-                else source_language.split("-")[0].lower()
+                if model_id == GIGAAM_MODEL_ID
+                else canonical_local_stt_language_code(source_language)
             ),
             process_factory=process_factory,
         )
@@ -202,6 +207,7 @@ class LocalCPUAutoSTTBackend(STTBackend):
             raise RuntimeError("CPU Auto backend is closed")
         if self._delegate is not None:
             return self._delegate
+        model_id = resolve_cpu_auto_model(self.source_language)
         snapshot = await run_owned_thread_call(
             partial(
                 inspect_required_cpu_model_installs,
@@ -214,7 +220,6 @@ class LocalCPUAutoSTTBackend(STTBackend):
             raise RuntimeError("CPU Auto backend is closed")
         if not snapshot.cpu_auto_available:
             raise LocalCPUAutoUnavailableError(snapshot)
-        model_id = resolve_cpu_auto_model(self.source_language)
         await run_owned_thread_call(partial(local_cpu_backend_type, model_id))
         if self._closed:
             raise RuntimeError("CPU Auto backend is closed")

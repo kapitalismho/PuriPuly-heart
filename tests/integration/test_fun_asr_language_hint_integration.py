@@ -8,7 +8,7 @@ import pytest
 from scipy.signal import resample_poly
 
 from puripuly_heart.app.adapters.asr_worker_process import DefaultASRWorkerProcessFactory
-from puripuly_heart.core.local_asr.local_stt_assets import FUN_ASR_MLT_NANO_MODEL_ID
+from puripuly_heart.core.local_asr.local_stt_assets import COHERE_NANO_MODEL_ID
 from puripuly_heart.providers.stt.local_cpu import create_local_cpu_backend
 from puripuly_heart.runtime_layout import current_runtime_layout
 from tests.integration.helpers import integration_mark, load_audio_wav, require_env
@@ -29,7 +29,7 @@ async def test_korean_hint_keeps_ambiguous_korean_speech_in_korean(
     factor = math.gcd(rate, 16000)
     samples = resample_poly(samples, 16000 // factor, rate // factor).astype(np.float32)
     backend = create_local_cpu_backend(
-        FUN_ASR_MLT_NANO_MODEL_ID,
+        COHERE_NANO_MODEL_ID,
         model_root=model_root,
         source_language="ko-KR",
         sample_rate_hz=16000,

@@ -81,6 +81,8 @@ from puripuly_heart.core.orchestrator.configuration import (
 )
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.peer_capture import (
+    PeerCaptureAdmission,
+    PeerCaptureAdmissionStatus,
     PeerCaptureResolvedTarget,
     PeerCaptureTargetResolution,
     PeerCaptureTargetStatus,
@@ -226,8 +228,8 @@ async def composed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         peer_exception_handler=_nothing,
     )
 
-    async def ready(*args):
-        return True
+    async def ready():
+        return PeerCaptureAdmission(PeerCaptureAdmissionStatus.ADMITTED)
 
     async def resolve_target(target):
         return PeerCaptureTargetResolution(
@@ -270,7 +272,7 @@ async def composed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     factory = CaptureOwnerFactory(
         canonical_provider=owner.require_committed,
         self_admission=SimpleNamespace(admit=_nothing),
-        ensure_peer_local_ready=ready,
+        admit_peer_local=ready,
         clock=SystemClock(),
         log_basic=lambda *args: None,
         log_diagnostic=lambda *args: None,

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 
 import numpy as np
 
+from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS
 from puripuly_heart.config.resolved import ResolvedSTTConfig
 from puripuly_heart.core.asr_worker import (
     ASRWorkerActivation,
@@ -15,6 +16,7 @@ from puripuly_heart.core.asr_worker import (
     ASRWorkerTranscription,
 )
 from puripuly_heart.core.audio.ownership import OwnedStreamInput, OwnedVadEvent
+from puripuly_heart.core.local_asr.local_stt_assets import LOCAL_QWEN_GPU_MODEL_ID
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.runtime.local_asr_transition import LocalASRSessionOptions
 from puripuly_heart.core.stt.backend import STTProviderTurnEvent
@@ -134,9 +136,11 @@ class ProviderRuntimeGpuRecoveryRequest:
         channel_ids = tuple(item.request.channel for item in self.channels)
         if len(frozenset(channel_ids)) != len(channel_ids):
             raise ValueError("GPU recovery channels must be unique")
+        if len({item.request.provider_id for item in self.channels}) > 1:
+            raise ValueError("active GPU channels must share one model and device")
         for item in self.channels:
-            if item.request.provider_id != "local_qwen_gpu":
-                raise ValueError("GPU recovery accepts only local_qwen_gpu requests")
+            if item.request.provider_id not in LOCAL_GPU_PROVIDERS:
+                raise ValueError("GPU recovery accepts only local GPU requests")
             if item.request.gpu_device_id != self.device_id:
                 raise ValueError("GPU recovery channel device_id must match the recovery device")
             if not item.request.warmup:
@@ -167,6 +171,7 @@ class ProviderRuntimeGpuSnapshot:
     model_resident: bool
     retry_required: bool
     failure_code: str | None
+    configured_model_id: str | None = None
     startup_cleanup: Mapping[str, object] | None = None
 
 
@@ -242,6 +247,9 @@ class ProviderGpuRuntimePort(Protocol):
     def configured_device_id(self) -> str | None: ...
 
     @property
+    def configured_model_id(self) -> str | None: ...
+
+    @property
     def startup_cleanup_snapshot(self) -> Mapping[str, object]: ...
 
     async def discover_devices(self) -> tuple[ASRWorkerDevice, ...]: ...
@@ -300,6 +308,7 @@ class LocalASRProviderRuntimePort(Protocol):
     async def inspect_gpu_readiness(
         self,
         *,
+        model_id: str = LOCAL_QWEN_GPU_MODEL_ID,
         explicit_intent: bool,
         device_id: str,
     ) -> LocalASRProviderRuntimeSnapshot: ...

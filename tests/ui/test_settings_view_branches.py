@@ -966,7 +966,7 @@ def test_update_api_visibility_tracks_provider_and_region(
 def test_soniox_result_after_provider_hide_and_show_updates_without_motion(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
-    local_provider = STTProviderName.LOCAL_FUN_ASR_MLT_NANO
+    local_provider = STTProviderName.LOCAL_COHERE_NANO
     settings = _vnext(stt_provider=STTProviderName.SONIOX, peer_stt_provider=local_provider)
     view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
     page = LoopPage()
@@ -1312,12 +1312,12 @@ def test_translation_connection_selected_repaints_managed_key_card_immediately(
     assert "api_body" in updates
 
 
-def test_update_api_visibility_treats_peer_mlt_as_local_provider(
+def test_update_api_visibility_treats_peer_cohere_nano_as_local_provider(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
     settings = AppSettingsVNext()
-    settings = _vnext(settings, stt_provider=STTProviderName.LOCAL_FUN_ASR_MLT_NANO)
-    settings = _vnext(settings, peer_stt_provider=STTProviderName.LOCAL_FUN_ASR_MLT_NANO)
+    settings = _vnext(settings, stt_provider=STTProviderName.LOCAL_COHERE_NANO)
+    settings = _vnext(settings, peer_stt_provider=STTProviderName.LOCAL_COHERE_NANO)
     settings = _vnext(settings, llm=LLMProviderName.OPENAI)
 
     view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
@@ -2136,8 +2136,8 @@ def test_on_peer_stt_selected_updates_provider_and_pipeline_flags(
 @pytest.mark.parametrize(
     ("provider", "language", "supported"),
     [
-        (STTProviderName.LOCAL_FUN_ASR_MLT_NANO, "en", True),
-        (STTProviderName.LOCAL_GRANITE, "en", True),
+        (STTProviderName.LOCAL_COHERE_NANO, "en", True),
+        (STTProviderName.LOCAL_COHERE_GPU, "en", True),
         (STTProviderName.LOCAL_GIGAAM, "ru", True),
         (STTProviderName.LOCAL_GIGAAM, "en", True),
         (STTProviderName.LOCAL_GIGAAM, "ja", False),
@@ -2259,8 +2259,8 @@ def test_selecting_peer_qwen_audio_does_not_change_self(
 @pytest.mark.parametrize(
     "provider",
     (
-        STTProviderName.LOCAL_FUN_ASR_MLT_NANO,
-        STTProviderName.LOCAL_GRANITE,
+        STTProviderName.LOCAL_COHERE_NANO,
+        STTProviderName.LOCAL_COHERE_GPU,
         STTProviderName.LOCAL_GIGAAM,
     ),
 )
@@ -2361,7 +2361,7 @@ def test_local_model_row_repaints_for_cpu_and_gpu_local_models_and_collapses_for
     assert view._gpu_device_row.visible is False
     assert view._http_extension_host.visible is False
 
-    for provider in (STTProviderName.LOCAL_FUN_ASR_MLT_NANO, STTProviderName.LOCAL_QWEN_GPU):
+    for provider in (STTProviderName.LOCAL_COHERE_NANO, STTProviderName.LOCAL_QWEN_GPU):
         repainted.clear()
         view._on_stt_selected(provider.value)
 
@@ -2419,7 +2419,7 @@ def test_gpu_card_shows_split_labels_when_asr_and_gemma_use_different_devices(
         == "Vulkan1"
     )
 
-    view._on_stt_selected(STTProviderName.LOCAL_FUN_ASR_MLT_NANO.value)
+    view._on_stt_selected(STTProviderName.LOCAL_COHERE_NANO.value)
 
     assert view._gpu_device_row.visible is True
     assert view._gpu_device_text.content.value == "NVIDIA GeForce RTX 4070"
@@ -3773,7 +3773,7 @@ def test_update_api_visibility_shows_selected_peer_deepgram_credentials(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
     settings = AppSettingsVNext()
-    settings = _vnext(settings, stt_provider=STTProviderName.LOCAL_FUN_ASR_MLT_NANO)
+    settings = _vnext(settings, stt_provider=STTProviderName.LOCAL_COHERE_NANO)
     settings = _vnext(settings, peer_stt_provider=STTProviderName.DEEPGRAM)
     settings = _vnext(settings, llm=LLMProviderName.OPENAI)
 
@@ -3788,7 +3788,7 @@ def test_update_api_visibility_keeps_peer_qwen_credentials_visible_when_peer_dis
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
     settings = AppSettingsVNext()
-    settings = _vnext(settings, stt_provider=STTProviderName.LOCAL_FUN_ASR_MLT_NANO)
+    settings = _vnext(settings, stt_provider=STTProviderName.LOCAL_COHERE_NANO)
     settings = _vnext(settings, peer_stt_provider=STTProviderName.QWEN_AUDIO)
     settings = _vnext(settings, llm=LLMProviderName.OPENAI)
     view, _ = _make_settings_view(monkeypatch, settings_events, settings=settings)
@@ -3835,7 +3835,7 @@ def test_on_peer_stt_selected_refreshes_api_visibility_and_redraws_immediately(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
     settings = AppSettingsVNext()
-    settings = _vnext(settings, stt_provider=STTProviderName.LOCAL_FUN_ASR_MLT_NANO)
+    settings = _vnext(settings, stt_provider=STTProviderName.LOCAL_COHERE_NANO)
     settings = _vnext(settings, peer_stt_provider=STTProviderName.DEEPGRAM)
 
     view, _ = _make_settings_view(monkeypatch, settings_events)
@@ -6007,11 +6007,11 @@ def test_prompt_change_only_updates_draft_until_commit(
     assert changed == []
 
 
-def test_prompt_commit_preserves_peer_mlt_before_emit(
+def test_prompt_commit_preserves_peer_cohere_nano_before_emit(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:
     settings = AppSettingsVNext()
-    settings = _vnext(settings, peer_stt_provider=STTProviderName.LOCAL_FUN_ASR_MLT_NANO)
+    settings = _vnext(settings, peer_stt_provider=STTProviderName.LOCAL_COHERE_NANO)
     changed: list[AppSettingsVNext] = []
     view, _ = _make_settings_view(monkeypatch, settings_events)
     settings_events.load(view, settings, config_path=Path("settings.json"))
@@ -6022,8 +6022,8 @@ def test_prompt_commit_preserves_peer_mlt_before_emit(
 
     assert changed
     assert changed[-1] is not settings
-    assert changed[-1].intent.peer_stt.provider == STTProviderName.LOCAL_FUN_ASR_MLT_NANO.value
-    assert settings.intent.peer_stt.provider == STTProviderName.LOCAL_FUN_ASR_MLT_NANO.value
+    assert changed[-1].intent.peer_stt.provider == STTProviderName.LOCAL_COHERE_NANO.value
+    assert settings.intent.peer_stt.provider == STTProviderName.LOCAL_COHERE_NANO.value
     assert changed[-1].intent.prompts.system_prompt_override == "custom prompt"
 
 
