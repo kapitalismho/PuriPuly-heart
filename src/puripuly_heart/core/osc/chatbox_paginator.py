@@ -11,6 +11,7 @@ from uuid import UUID
 from puripuly_heart.core.chatbox_format import (
     DEFAULT_CHATBOX_SOURCE_FORMAT,
     format_chatbox_source,
+    stack_chatbox_messages,
 )
 from puripuly_heart.core.clock import Clock
 from puripuly_heart.core.diagnostic_validation import (
@@ -35,6 +36,7 @@ class ChatboxPaginator:
     clock: Clock
     max_chars: int = 144
     page_interval_s: float = 3.0
+    retention_s: float = 0.0
     runtime_logging: SessionRuntimeLoggingService | None = None
     self_speech_waiting_capacity: int = 8
     self_speech_waiting_ttl_s: float = 12.0
@@ -58,6 +60,9 @@ class ChatboxPaginator:
     )
     _stream_final_revisions: dict[tuple[UUID, int], bool] = field(
         default_factory=dict, init=False, repr=False
+    )
+    _recent_messages: list[tuple[UUID, str, float]] = field(
+        default_factory=list, init=False, repr=False
     )
     last_failure_diagnostics: ErrorDiagnostics | None = field(default=None, init=False)
     delivery_observer_failure: ErrorDiagnostics | None = field(default=None, init=False)
@@ -310,6 +315,7 @@ class ChatboxPaginator:
         self._pending_pages.clear()
         self._pending_messages.clear()
         self._stream_final_revisions.clear()
+        self._recent_messages.clear()
         self._next_page_at = 0.0
         self._schedule_changed.set()
         self._active_message = None
@@ -510,6 +516,7 @@ class ChatboxPaginator:
             )
             return
 
+        parts = self._stack_recent_messages(message, parts)
         page_count = len(parts)
         self._active_message = message
         self._active_page_index = 0
@@ -529,6 +536,22 @@ class ChatboxPaginator:
         self._active_message = None
         self._active_page_index = 0
         self._active_page_count = 0
+
+    def _stack_recent_messages(self, message: OSCMessage, parts: list[str]) -> list[str]:
+        if self.retention_s <= 0 or not message.retainable or len(parts) != 1:
+            self._recent_messages.clear()
+            return parts
+        now = self.clock.now()
+        current = (message.utterance_id, parts[0], now)
+        others = [entry for entry in self._recent_messages if entry[0] != message.utterance_id]
+        self._recent_messages = [current]
+        if not others or now - others[-1][2] > self.retention_s:
+            return parts
+        stacked = stack_chatbox_messages(others[-1][1], parts[0], max_chars=self.max_chars)
+        if stacked is None:
+            return parts
+        self._recent_messages = [others[-1], current]
+        return [stacked]
 
     def _drain_pending_messages(self) -> None:
         while self._pending_messages and not self._is_paginating():
@@ -729,6 +752,7 @@ class ChatboxPaginatorOutputAdapter:
             presentation_revision=revision,
             target_indexes=target_indexes,
             target_languages=target_languages,
+            retainable=True,
         )
         self.paginator.enqueue(message)
         self.paginator.send_typing(False)

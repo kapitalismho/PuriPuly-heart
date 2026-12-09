@@ -269,6 +269,7 @@ class OSCMessage:
     self_speech: bool = False
     operation_id: str | None = None
     request_id: str | None = None
+    retainable: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.presentation_revision, bool) or not isinstance(

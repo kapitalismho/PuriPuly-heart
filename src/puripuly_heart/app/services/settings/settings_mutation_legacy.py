@@ -128,6 +128,7 @@ ORDER23_OVERLAY_OSC_OUTPUT_SETTINGS_PATHS: Final[tuple[str, ...]] = (
     "intent.osc.chatbox_include_source",
     "intent.osc.chatbox_source_format",
     "intent.osc.chatbox_custom_format",
+    "intent.osc.chatbox_retention_s",
     "intent.osc.activation_notice_enabled",
 )
 

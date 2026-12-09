@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from puripuly_heart.app.adapters.ui_runtime import UiManagedRuntimeAdapter
+from puripuly_heart.app.ports.settings_view import ChatboxRetentionSettingsIntent
 from puripuly_heart.app.services.application_control import ApplicationControlOwner
 from puripuly_heart.app.services.application_control_events import ControlEvents
 from puripuly_heart.app.services.capture.peer_capture_target_application import (
@@ -28,6 +29,9 @@ from puripuly_heart.app.services.managed.managed_auth import (
 )
 from puripuly_heart.app.services.overlay import overlay_application as overlay_app_module
 from puripuly_heart.app.services.overlay.overlay_application import OverlayApplicationOwner
+from puripuly_heart.app.services.settings.settings_application import (
+    materialize_immediate_settings_intent,
+)
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
 )
@@ -2602,6 +2606,58 @@ async def test_chatbox_format_cli_apply_remembers_custom_template(tmp_path, monk
             assert after == osc
     finally:
         await app.stop()
+
+
+@pytest.mark.asyncio
+async def test_chatbox_retention_reaches_output_after_apply_and_restart(
+    tmp_path, monkeypatch, memory_osc_transports
+) -> None:
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(
+        path,
+        osc=replace(AppSettingsVNext().intent.osc, activation_notice_enabled=False),
+    )
+
+    async def send(app, *texts: str) -> list[str]:
+        control = app.control()
+        chatboxes = control.pipeline.sender.chatboxes
+        start = len(chatboxes)
+        for count, text in enumerate(texts, start=1):
+            submitted = await control.submit("text.submit", {"text": text}, request_id=text)
+            assert (await control.wait(submitted["operation_id"], timeout=5))["status"] == "applied"
+            async with asyncio.timeout(5):
+                while len(chatboxes) < start + count:
+                    await asyncio.sleep(0.01)
+        return chatboxes[start:]
+
+    async def apply(app, seconds: int) -> None:
+        await app._settings.application.apply(
+            materialize_immediate_settings_intent(
+                app.compatibility_settings(), ChatboxRetentionSettingsIntent(seconds)
+            )
+        )
+
+    app = compose_headless_application(path)
+    try:
+        await app.start()
+        app.control().bind_instance("chatbox-retention")
+        assert await send(app, "one", "two") == ["one", "two"]
+        await apply(app, 30)
+        assert await send(app, "three", "four") == ["three", "three\nfour"]
+        await apply(app, 0)
+        assert await send(app, "five") == ["five"]
+        await apply(app, 30)
+    finally:
+        await app.stop()
+
+    restarted = compose_headless_application(path)
+    try:
+        await restarted.start()
+        restarted.control().bind_instance("chatbox-retention-restarted")
+        assert await send(restarted, "six", "seven") == ["six", "six\nseven"]
+    finally:
+        await restarted.stop()
 
 
 class _ManagedStatusApplication(UiManagedRuntimeAdapter):
