@@ -10,12 +10,17 @@ const checkout = fileURLToPath(new URL('../../../', import.meta.url));
 export const workerName = relayDeployment.workerName;
 export const confirmation = `deploy ${workerName} from dev`;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const chatRouteMigration = '0009_chatbot_providers.sql';
+const preCutoverChatLeaseMs = 6 * 60_000;
 const requiredColumns = {
   usage_daily: ['installation_hash', 'utc_date', 'uncached_input_tokens', 'cache_read_tokens', 'cache_write_tokens',
     'decisions_output_tokens', 'responses_output_tokens', 'decisions_calls', 'responses_calls', 'missing_usage_count', 'cost_usd'],
   support_daily: ['installation_hash', 'utc_date', 'reports'],
-  prompt_turns: ['installation_hash', 'turn_id', 'utc_date', 'expires_at', 'model_admissions', 'classifier_admitted', 'response_model'],
+  prompt_turns: ['installation_hash', 'turn_id', 'utc_date', 'expires_at', 'model_admissions', 'classifier_admitted', 'response_route'],
   terra_daily: ['utc_date', 'tokens'],
+  provider_cooldowns: ['scope', 'until_ms'],
+  provider_usage_daily: ['utc_date', 'model', 'served_model', 'attempts', 'input_tokens', 'output_tokens',
+    'missing_usage_count', 'cost_usd', 'unknown_cost_count'],
   request_slots: ['installation_hash', 'slot', 'owner', 'turn_id', 'classification', 'expires_at'],
   protocol_daily: ['installation_hash', 'utc_date', 'agent_protocol', 'requests'],
   photo_admissions: ['installation_hash', 'request_id', 'period_start', 'requested_at', 'owner', 'expires_at', 'settled',
@@ -68,6 +73,8 @@ export async function prepareDeployment({ env, directory, fetcher = fetch }) {
   const token = required(env, 'PURI_TOKEN_SECRET_PRODUCTION');
   if (Buffer.byteLength(token, 'utf8') < 32) throw new Error('PURI_TOKEN_SECRET_PRODUCTION must contain at least 32 UTF-8 bytes and match broker.');
   const config = JSON.parse(await readFile(resolve(root, 'wrangler.jsonc'), 'utf8'));
+  const museMode = env.AGENT_MUSE_MODE || config.vars.AGENT_MUSE_MODE;
+  if (!['qualified', 'disabled'].includes(museMode)) throw new Error('Canonical AGENT_MUSE_MODE must be qualified or disabled.');
   if (config.name !== workerName || config.d1_databases?.length !== 1
     || config.d1_databases[0].binding !== 'AGENT_USAGE_DB'
     || config.d1_databases[0].database_id !== 'REQUIRED_AT_DEPLOY_TIME'
@@ -92,25 +99,67 @@ export async function prepareDeployment({ env, directory, fetcher = fetch }) {
   config.d1_databases[0].database_id = database;
   config.d1_databases[0].migrations_dir = resolve(root, 'migrations');
   config.vars.AGENT_SERVICE_ENABLED = env.AGENT_SERVICE_ENABLED;
+  config.vars.AGENT_MUSE_MODE = museMode;
   config.vars.SUPPORT_REPORTS_ENABLED = env.SUPPORT_REPORTS_ENABLED;
   config.vars.PHOTO_SERVICE_ENABLED = env.PHOTO_SERVICE_ENABLED || 'false';
   if (env.PHOTO_POLICY) config.vars.PHOTO_POLICY = env.PHOTO_POLICY;
   config.secrets.required = [
     'PURI_TOKEN_SECRET',
-    ...(env.AGENT_SERVICE_ENABLED === 'true' ? ['OPENAI_API_KEY'] : []),
+    ...(env.AGENT_SERVICE_ENABLED === 'true' ? ['OPENAI_API_KEY', 'GEMINI_DECISION_API_KEY', 'OPENROUTER_API_KEY'] : []),
     ...(env.PHOTO_SERVICE_ENABLED === 'true' ? ['PHOTO_OPENAI_API_KEY'] : []),
   ];
   await mkdir(destination, { recursive: true, mode: 0o700 });
   await writeFile(resolve(destination, 'wrangler.json'), `${JSON.stringify(config, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
 }
 
-export async function verifyDeploymentSchema({ payload, initializedOnly = false }) {
+function resultRows(payload) {
   if (!Array.isArray(payload) || payload.length !== 1 || payload[0]?.success !== true || !Array.isArray(payload[0].results)) {
-    throw new Error('Expected exactly one successful Wrangler schema result.');
+    throw new Error('Expected exactly one successful Wrangler query result.');
   }
+  return payload[0].results;
+}
+
+async function verifyChatCutover(env, payload) {
+  if (env.AGENT_SERVICE_ENABLED !== 'false') throw new Error('Keep candidate chat stopped during the route cutover.');
+  const rows = resultRows(payload);
+  if (rows.length !== 1 || rows[0]?.drained !== 1) throw new Error('Relay chat admissions have not drained.');
+  const base = `https://api.cloudflare.com/client/v4/accounts/${requireAccountId(env.CLOUDFLARE_ACCOUNT_ID)}/workers/scripts/${workerName}`;
+  const headers = { authorization: `Bearer ${required(env, 'CLOUDFLARE_API_TOKEN')}` };
+  async function metadata(path) {
+    const response = await fetch(`${base}/${path}`, {
+      method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(10_000),
+    });
+    const body = response.ok ? await response.json() : null;
+    if (body?.success !== true || !body.result) throw new Error('Cannot verify serving Relay deployment metadata.');
+    return body.result;
+  }
+  const { deployments } = await metadata('deployments');
+  const active = Array.isArray(deployments) && deployments[0];
+  const traffic = active?.versions;
+  if (active?.strategy !== 'percentage' || !Array.isArray(traffic) || traffic.length !== 1
+    || traffic[0]?.percentage !== 100 || !uuid.test(traffic[0]?.version_id)) {
+    throw new Error('Cutover requires a single serving Relay version at 100% of traffic.');
+  }
+  if (typeof active.created_on !== 'string' || !/^\d{4}-\d\d-\d\dT/.test(active.created_on)
+    || !(Date.parse(active.created_on) <= Date.now() - preCutoverChatLeaseMs)) {
+    throw new Error('The stopped Relay deployment must serve for at least six minutes before cutover.');
+  }
+  const version = await metadata(`versions/${traffic[0].version_id}`);
+  const bindings = version.resources?.bindings;
+  if (version.id !== traffic[0].version_id || !Array.isArray(bindings)) throw new Error('Cannot verify serving Relay version bindings.');
+  const chat = bindings.filter((binding) => binding?.name === 'AGENT_SERVICE_ENABLED');
+  const database = bindings.filter((binding) => binding?.name === 'AGENT_USAGE_DB');
+  if (chat.length !== 1 || chat[0].type !== 'plain_text' || chat[0].text !== 'false'
+    || database.length !== 1 || database[0].type !== 'd1'
+    || database[0].id !== required(env, 'AGENT_USAGE_D1_DATABASE_ID_PRODUCTION')) {
+    throw new Error('The serving Relay version must explicitly stop chat and bind the cutover database.');
+  }
+}
+
+export async function verifyDeploymentSchema({ payload, initializedOnly = false, applyingMigrations = false }) {
   const applied = new Set();
   const columns = new Map();
-  for (const row of payload[0].results) {
+  for (const row of resultRows(payload)) {
     if (!row || !['migration', 'column'].includes(row.kind) || typeof row.name !== 'string' || !row.name
       || typeof row.table_name !== 'string' || (row.kind === 'migration' ? row.table_name !== '' : !row.table_name)) {
       throw new Error('Malformed Wrangler schema row.');
@@ -133,21 +182,34 @@ export async function verifyDeploymentSchema({ payload, initializedOnly = false 
       if (!columns.get(table)?.has(name)) throw new Error(`Relay database is missing required column ${table}.${name}.`);
     }
   }
+  if (!initializedOnly && columns.get('prompt_turns')?.has('response_model')) {
+    throw new Error('Legacy response_model must be absent from the cutover schema.');
+  }
+  const cutover = initializedOnly && applyingMigrations && !applied.has(chatRouteMigration);
+  if (cutover && (!applied.has('0004_request_admission.sql')
+    || !['slot', 'expires_at'].every((name) => columns.get('request_slots')?.has(name)))) {
+    throw new Error('Route cutover requires migration 0004 and its request slots; stage earlier migrations separately.');
+  }
+  return cutover;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const [mode, target, ...extra] = process.argv.slice(2);
-    if (extra.length || !['guard', 'prepare', 'initialized', 'schema'].includes(mode)
+    if (extra.length || !['guard', 'prepare', 'initialized', 'schema', 'cutover'].includes(mode)
       || (mode === 'guard' ? target !== undefined : !target)) {
-      throw new Error('Use guard | prepare <external directory> | initialized <schema-json-file> | schema <schema-json-file>.');
+      throw new Error('Use guard | prepare <external directory> | initialized <schema-json-file> | schema <schema-json-file> | cutover <drain-json-file>.');
     }
     if (mode === 'guard') guardDeployment(process.env, execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim());
     if (mode === 'prepare') await prepareDeployment({ env: process.env, directory: target });
+    let message = `Relay deployment ${mode} completed.`;
+    if (mode === 'cutover') await verifyChatCutover(process.env, JSON.parse(await readFile(target, 'utf8')));
     if (mode === 'initialized' || mode === 'schema') {
-      await verifyDeploymentSchema({ payload: JSON.parse(await readFile(target, 'utf8')), initializedOnly: mode === 'initialized' });
+      const cutover = await verifyDeploymentSchema({ payload: JSON.parse(await readFile(target, 'utf8')),
+        initializedOnly: mode === 'initialized', applyingMigrations: process.env.APPLY_MIGRATIONS === 'true' });
+      if (mode === 'initialized') message = `RELAY_CHAT_CUTOVER=${cutover}`;
     }
-    console.log(`Relay deployment ${mode} completed.`);
+    console.log(message);
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'Relay deployment preparation failed.');
     process.exitCode = 1;

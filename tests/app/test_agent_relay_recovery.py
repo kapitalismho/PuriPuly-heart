@@ -322,6 +322,34 @@ async def test_relay_401_is_retried_only_once_and_other_errors_are_not_replayed(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("value", [float("nan"), object()])
+async def test_invalid_request_is_terminal_before_authentication_or_relay_request(value):
+    requests = []
+
+    def issue(request):
+        requests.append(request)
+        return token_response()
+
+    relay = AgentRelayTransport("https://relay.example/v1/respond", token_owner(issue))
+    try:
+        with pytest.raises(AgentServiceError, match="request_rejected"):
+            await relay.classify(input=[{"role": "user", "content": value}], turn_id="a" * 32)
+        with pytest.raises(AgentServiceError, match="request_rejected"):
+            await anext(
+                relay.respond(
+                    input=[{"role": "user", "content": value}],
+                    turn_id="a" * 32,
+                    effort="low",
+                    route="social",
+                    allow_tools=False,
+                )
+            )
+        assert requests == []
+    finally:
+        await relay.close()
+
+
+@pytest.mark.asyncio
 async def test_oversize_request_is_rejected_before_authentication_or_relay_request():
     requests = []
 

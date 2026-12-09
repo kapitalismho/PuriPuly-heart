@@ -113,15 +113,15 @@ jobs:
         run: |
           if ! relay_json="$(pnpm exec wrangler d1 execute \
             puripuly-heart-agent-usage --remote --config wrangler.production.jsonc \
-            --command "SELECT 'migration' AS kind, name, '' AS table_name, '' AS column_type, 0 AS is_required FROM d1_migrations UNION ALL SELECT 'column', p.name, s.name, p.type, p.[notnull] FROM sqlite_schema AS s JOIN pragma_table_info(s.name) AS p WHERE s.type = 'table' AND s.name IN ('usage_daily', 'photo_admissions');" --json)"; then
-            echo 'Relay usage readiness query failed; deploy Relay and apply 0008_photo_request_timestamp.sql before Broker.' >&2
+            --command "SELECT 'migration' AS kind, name, '' AS table_name, '' AS column_type, 0 AS is_required FROM d1_migrations UNION ALL SELECT 'column', p.name, s.name, p.type, p.[notnull] FROM sqlite_schema AS s JOIN pragma_table_info(s.name) AS p WHERE s.type = 'table' AND s.name IN ('usage_daily', 'photo_admissions', 'provider_usage_daily');" --json)"; then
+            echo 'Relay usage readiness query failed; deploy Relay and apply 0009_chatbot_providers.sql before Broker.' >&2
             exit 1
           fi
           python3 - "$relay_json" <<'PY'
           import json
           import sys
 
-          failure = 'Relay usage database is not report-ready; deploy Relay and apply 0008_photo_request_timestamp.sql before Broker.'
+          failure = 'Relay usage database is not report-ready; deploy Relay and apply 0009_chatbot_providers.sql before Broker.'
           try:
               payload = json.loads(sys.argv[1])
           except (ValueError, TypeError):
@@ -140,11 +140,12 @@ jobs:
           ):
               raise SystemExit(failure)
           applied = {row.get('name') for row in rows if row.get('kind') == 'migration'}
-          if not {'0001_usage_daily.sql', '0006_photo_admission.sql', '0008_photo_request_timestamp.sql'} <= applied:
+          if not {'0001_usage_daily.sql', '0006_photo_admission.sql', '0008_photo_request_timestamp.sql', '0009_chatbot_providers.sql'} <= applied:
               raise SystemExit(failure)
           required = {
               'usage_daily': {'utc_date', 'responses_calls', 'decisions_calls', 'missing_usage_count', 'cost_usd'},
               'photo_admissions': {'requested_at', 'period_start', 'settled', 'missing_usage', 'cost_usd'},
+              'provider_usage_daily': {'utc_date', 'unknown_cost_count'},
           }
           for table, expected in required.items():
               columns = {row.get('name') for row in rows if row.get('kind') == 'column' and row.get('table_name') == table}

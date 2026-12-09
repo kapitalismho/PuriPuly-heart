@@ -75,6 +75,7 @@ from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 
 _logger = logging.getLogger(__name__)
+DEFAULT_DECISION_TIMEOUT_SECONDS = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +101,7 @@ class AgentChatOwner:
         *,
         localize: Callable[[str], str],
         support_log_snapshot: Callable[[], bytes] | None = None,
-        decision_timeout: float = 1.0,
+        decision_timeout: float = DEFAULT_DECISION_TIMEOUT_SECONDS,
         context_mode: AgentContextMode = "selected",
         clock: Callable[[], float] = monotonic,
     ) -> None:

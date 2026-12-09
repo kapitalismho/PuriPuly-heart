@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { contracts, currentProtocol, supportedProtocols } from '../src/contracts';
 import relay from '../src/index';
-import { classifierInstructions, workInstructions } from '../src/instructions';
+import { workInstructions } from '../src/instructions';
 import { classifierQuestions } from '../src/scope';
 import { photoPolicy } from '../src/usage';
-import { authHeaders, installationHash, responseEvents, testEnv } from './fixtures';
+import { authHeaders, decisionResult, installationHash, responseEvents, testEnv } from './fixtures';
 import { authoredGuide, expectCurrentDiagnosis } from './troubleshooting';
 
 type AppRequest = { path: string; body: { agent_protocol: number; route?: string; allow_tools?: boolean; input: Record<string, unknown>[] } };
@@ -98,7 +98,7 @@ describe('app protocol contracts', () => {
     const contract = contracts.get(protocol)!;
     const names = contract.tools.map((tool) => tool.name);
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => String(url).endsWith('/decisions')
-      ? Response.json({ answers: [], usage: { input_tokens: 1, output_tokens: 0 } })
+      ? Response.json(decisionResult())
       : responseEvents({ object: 'response', status: 'completed', output: [] }));
     const env = testEnv();
     for (const { path, body } of recorded.get(protocol)!) {
@@ -108,24 +108,9 @@ describe('app protocol contracts', () => {
       expect(response.status, `${path} ${body.route ?? ''}`).toBe(200);
       const wireBody = fetch.mock.calls.at(-1)![1]?.body as string;
       const sent = JSON.parse(wireBody);
-      expect(sent.input.slice(sent.input.length - body.input.length)).toEqual(body.input);
       if (path === '/v1/classify') {
-        expect(sent.questions.map(({ name }: { name: string }) => name))
-          .toEqual(expect.arrayContaining(contract.contextModules.map(({ name }) => `context_${name}`)));
-        expect(wireBody).toBe(JSON.stringify({
-          model: 'gpt-6-luna',
-          input: [{
-            role: 'developer',
-            content: [{
-              type: 'input_text',
-              text: classifierInstructions(contract),
-              prompt_cache_breakpoint: { mode: 'explicit' },
-            }],
-          }, ...body.input],
-          safety_identifier: installationHash,
-          questions: classifierQuestions(contract),
-          prompt_cache_options: { mode: 'explicit', ttl: '30m' },
-        }));
+        expect(Object.keys(sent.questions)).toEqual(expect.arrayContaining(contract.contextModules.map(({ name }) => `context_${name}`)));
+        expect(sent).toEqual({ model: 'gemini-decision-1', input: body.input[0].content, questions: classifierQuestions(contract) });
       } else if (body.route === 'work' || body.route === 'unclear') {
         expectCurrentDiagnosis(sent.input[0], `protocol ${protocol} ${path} ${body.route}`);
         expect(wireBody).toBe(JSON.stringify({

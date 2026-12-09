@@ -17,9 +17,11 @@ from puripuly_heart import __version__
 from puripuly_heart.app.adapters.agent_relay_auth import AgentRelayTokenOwner
 from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTransport
 from puripuly_heart.app.ports.agent_chat import AgentServiceError
+from puripuly_heart.app.services.agent_chat.owner import DEFAULT_DECISION_TIMEOUT_SECONDS
 from puripuly_heart.core.installation_auth import RotationRequest
 from puripuly_heart.core.managed_identity import ManagedIdentityBundle, encode_base64url
 
+from .decision_replay import replay_decisions
 from .execution import (
     DEFAULT_DIALOGUE_CONCURRENCY,
     DEFAULT_JUDGE_CONCURRENCY,
@@ -34,9 +36,17 @@ from .judging import (
     compare_calibration,
     judge,
 )
-from .models import JUDGE_EFFORT, JUDGE_MODEL, SubscriptionConnectGate
-from .relay_context import load_relay_context
+from .models import JUDGE_EFFORT, JUDGE_MODEL, USER_EFFORT, USER_MODEL, SubscriptionConnectGate
+from .pacing import (
+    GOOGLE_INTERVAL_SECONDS,
+    GOOGLE_TPM,
+    OPENROUTER_INTERVAL_SECONDS,
+    WINDOW_SECONDS,
+    MuseCampaignPacing,
+)
+from .relay_context import MUSE, digest, load_relay_context
 from .runner import (
+    USER_INSTRUCTIONS,
     ControlledModels,
     controlled_transport,
     invocation_evidence,
@@ -46,6 +56,8 @@ from .runner import (
     write_json,
 )
 from .scenarios import SCENARIOS, SELECTIONS, select_scenarios
+
+REPETITIONS = (1, 2, 3)
 
 
 def load_json(path: str) -> dict:
@@ -93,10 +105,23 @@ def parser() -> argparse.ArgumentParser:
         "run", help=f"Default: all {len(SCENARIOS)} cases, exactly 3 logical runs each"
     )
     add_scenario_selection(run)
+    run.add_argument(
+        "--repetition",
+        action="append",
+        dest="repetitions",
+        type=int,
+        choices=REPETITIONS,
+        help="Run only these original logical repetitions per selected case; repeat for missing siblings (default: all three).",
+    )
     run.add_argument("--split", choices=["development", "heldout"])
     run.add_argument("--context-mode", choices=["selected", "full"], default="selected")
     run.add_argument("--relay", default=os.environ.get("PURIPULY_SIMULATOR_RELAY"))
     run.add_argument("--relay-build", default=os.environ.get("PURIPULY_SIMULATOR_RELAY_BUILD"))
+    run.add_argument(
+        "--source-revision",
+        default=os.environ.get("PURIPULY_SIMULATOR_SOURCE_REVISION"),
+        help="Pinned application/benchmark Git commit for the Muse measurement",
+    )
     run.add_argument(
         "--relay-context",
         default=os.environ.get("PURIPULY_SIMULATOR_RELAY_CONTEXT"),
@@ -130,8 +155,7 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--dialogue-concurrency",
         type=positive_int,
-        default=DEFAULT_DIALOGUE_CONCURRENCY,
-        help="Concurrent dialogues per model arm (default: %(default)s)",
+        help=f"Concurrent dialogues (Muse: one; otherwise default {DEFAULT_DIALOGUE_CONCURRENCY})",
     )
     run.add_argument(
         "--judge-concurrency",
@@ -142,6 +166,33 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--calibration-samples",
         help="Export first20 without overwriting an existing frozen selection",
+    )
+    replay = commands.add_parser(
+        "decision-replay",
+        help="Compare saved Google classifications to the same inputs on an isolated, Decider-only Relay. No responder, simulated user or judge calls.",
+    )
+    replay.add_argument(
+        "--report", required=True, help="Private live Muse report with frozen inputs"
+    )
+    replay.add_argument(
+        "--case", action="append", dest="cases", help="Replay a disjoint case batch"
+    )
+    replay.add_argument(
+        "--relay-build", required=True, help="Same emitted build as the Muse capture"
+    )
+    replay.add_argument(
+        "--relay", required=True, help="Same build configured AGENT_DECISION_MODE=decider-only"
+    )
+    replay.add_argument("--broker", required=True, help="Isolated synthetic token authority")
+    replay.add_argument("--isolated-staging", action="store_true", required=True)
+    replay.add_argument(
+        "--output", required=True, help="New private JSONL file, flushed after each pair"
+    )
+    replay.add_argument(
+        "--min-interval-seconds",
+        type=float,
+        default=OPENROUTER_INTERVAL_SECONDS,
+        help="Minimum start-to-start spacing outside measured classify latency (default: %(default)s)",
     )
     smoke = commands.add_parser(
         "smoke",
@@ -225,6 +276,37 @@ def parser() -> argparse.ArgumentParser:
     return command
 
 
+def isolated_transport(relay: str, broker: str) -> tuple[AgentRelayTransport, str]:
+    key = MLDSA44PrivateKey.generate()
+    bundle = ManagedIdentityBundle(
+        installation_id=str(uuid7()),
+        device_public_key="ml-dsa-44:" + encode_base64url(key.public_key().public_bytes_raw()),
+        _private_key=key,
+    )
+
+    async def identity(_origin: str, _rotate: RotationRequest) -> ManagedIdentityBundle:
+        return bundle
+
+    async def installation_id() -> str:
+        return bundle.installation_id
+
+    def loopback(url: str) -> bool:
+        parsed = urlsplit(url)
+        return parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "::1"}
+
+    auth = AgentRelayTokenOwner(
+        lambda: broker,
+        identity,
+        installation_id,
+        app_version=__version__,
+        allow_loopback_http=loopback(broker),
+    )
+    return (
+        AgentRelayTransport(relay, auth, allow_loopback_http=loopback(relay)),
+        bundle.installation_id,
+    )
+
+
 def make_models(args, *, subscription_gate: SubscriptionConnectGate | None = None):
     from .models import SimulatorModels
 
@@ -236,7 +318,7 @@ def make_models(args, *, subscription_gate: SubscriptionConnectGate | None = Non
     )
 
 
-def blocked_cases(cases, missing: list[str]) -> list[dict]:
+def blocked_cases(cases, missing: list[str], repetitions) -> list[dict]:
     return [
         {
             "id": case.id,
@@ -253,7 +335,7 @@ def blocked_cases(cases, missing: list[str]) -> list[dict]:
                     "attempts": [],
                     "missing_prerequisites": missing,
                 }
-                for number in range(1, 4)
+                for number in repetitions
             ],
         }
         for case in cases
@@ -269,6 +351,17 @@ def save_samples(path: str, report: dict) -> None:
 
 
 async def execute(args) -> int:
+    if args.command == "decision-replay":
+        summary = await replay_decisions(
+            load_json(args.report),
+            build=args.relay_build,
+            cases=args.cases,
+            output=args.output,
+            transport_factory=lambda: isolated_transport(args.relay, args.broker)[0],
+            min_interval=args.min_interval_seconds,
+        )
+        print(json.dumps(summary))
+        return 2 if "stopped_reason" in summary else 0
     if args.command == "render-html":
         from .html_report import render_html
 
@@ -296,7 +389,8 @@ async def execute(args) -> int:
                 }
             apply_calibration(report, samples, result)
             all_cases = len(report["cases"]) == len(SCENARIOS) and all(
-                case["status"] == "passed" for case in report["cases"]
+                case["status"] == "passed" and len(case.get("runs", ())) == len(REPETITIONS)
+                for case in report["cases"]
             )
             report["live_pass"] = (
                 result["status"] == "passed" and all_cases and not report.get("controlled_smoke")
@@ -309,6 +403,19 @@ async def execute(args) -> int:
     relay_contexts = None
     if args.command == "run" or (args.command == "smoke" and args.relay_context):
         relay_contexts = load_relay_context(args.relay_context, relay_build=args.relay_build)
+    muse_run = args.command == "run" and relay_contexts["contexts"]["work"]["model"] == MUSE
+    if muse_run and (
+        relay_contexts.get("export_provenance", {}).get("model_policy") != "muse-benchmark"
+        or not args.subscription_only
+        or not args.source_revision
+        or len(args.source_revision) != 40
+        or any(c not in "0123456789abcdef" for c in args.source_revision)
+    ):
+        raise ValueError(
+            "Muse requires the --muse-benchmark export, --subscription-only and a pinned --source-revision"
+        )
+    if muse_run and args.dialogue_concurrency not in (None, 1):
+        raise ValueError("The paced Muse campaign requires one active dialogue")
     if args.command == "smoke":
         if args.relay:
             if not args.token_url or not args.relay_build:
@@ -558,7 +665,11 @@ async def execute(args) -> int:
             write_json(args.output, samples)
             print(json.dumps({"status": samples["status"], "output": args.output}))
             return 0 if samples["status"] == "rejudged_same20" else 2
+        dialogue_limit = args.dialogue_concurrency or (
+            1 if muse_run else DEFAULT_DIALOGUE_CONCURRENCY
+        )
         cases = select_scenarios(args.cases, args.split, args.selection)
+        repetitions = sorted(set(args.repetitions or REPETITIONS))
         report = report_header(
             relay=args.relay,
             build=args.relay_build,
@@ -566,22 +677,55 @@ async def execute(args) -> int:
             context_mode=args.context_mode,
             relay_contexts=relay_contexts,
         )
-        report.update(planned_scenarios=len(cases), planned_runs=len(cases) * 3)
+        report.update(
+            planned_scenarios=len(cases),
+            planned_runs=len(cases) * len(repetitions),
+            selected_repetitions=repetitions,
+            status="incomplete",
+        )
+        if muse_run:
+            report["measurement"] = {
+                "source_revision": args.source_revision,
+                "app_version": __version__,
+                "subscription_only": args.subscription_only,
+                "catalog_sha256": digest([case.payload() for case in SCENARIOS]),
+                "relay_context_sha256": digest(relay_contexts),
+                "context_mode": args.context_mode,
+                "classifier_budget_seconds": DEFAULT_DECISION_TIMEOUT_SECONDS,
+                "pacing": {
+                    "clean_window_seconds": WINDOW_SECONDS,
+                    "google_completion_spacing_seconds": GOOGLE_INTERVAL_SECONDS,
+                    "google_input_tokens_per_minute": GOOGLE_TPM,
+                    "muse_completion_spacing_seconds": OPENROUTER_INTERVAL_SECONDS,
+                },
+                "user_model": USER_MODEL,
+                "user_effort": USER_EFFORT,
+                "user_prompt_sha256": digest(USER_INSTRUCTIONS),
+                "judge_model": JUDGE_MODEL,
+                "judge_effort": JUDGE_EFFORT,
+                "judge_revision": JUDGE_REVISION,
+            }
         completed_attempts = {}
         case_results = {}
         report["execution_policy"] = {
-            "dialogue_concurrency": args.dialogue_concurrency,
+            "dialogue_concurrency": dialogue_limit,
             "judge_concurrency": args.judge_concurrency,
             "dialogue_order": "sequential within each independent conversation",
             "judgment": "separate bounded queue",
         }
         report["selection"] = (
-            "full" if len(cases) == len(SCENARIOS) else "targeted_not_full_release_evidence"
+            "full"
+            if len(cases) == len(SCENARIOS) and len(repetitions) == len(REPETITIONS)
+            else "targeted_not_full_release_evidence"
         )
         report["broker_origin"] = args.broker
         report["identity_policy"] = (
             "Fresh in-memory UUIDv7/ML-DSA-44 synthetic installation per attempt; actual AgentRelayTokenOwner signs and refreshes for the same identity within that attempt."
         )
+        journal_path = Path(args.output).with_suffix(".attempts.jsonl")
+        if journal_path.exists():
+            raise FileExistsError(f"Attempt journal already exists: {journal_path}")
+        write_json(args.output, report, exclusive=True)
         missing = []
         if not args.relay:
             missing.append(
@@ -596,7 +740,7 @@ async def execute(args) -> int:
                 "isolated broker origin for signed synthetic-installation tokens and refresh"
             )
         if missing:
-            report["cases"] = blocked_cases(cases, missing)
+            report["cases"] = blocked_cases(cases, missing, repetitions)
             report["status"] = "blocked"
             report["missing_prerequisites"] = missing
         else:
@@ -609,11 +753,9 @@ async def execute(args) -> int:
                 )
                 report["access_failure"] = getattr(error, "evidence", None)
             if missing:
-                report["cases"] = blocked_cases(cases, missing)
+                report["cases"] = blocked_cases(cases, missing, repetitions)
                 report["status"] = "blocked"
             else:
-                journal_path = Path(args.output).with_suffix(".attempts.jsonl")
-                journal_path.parent.mkdir(parents=True, exist_ok=True)
                 with journal_path.open("x", encoding="utf-8"):
                     pass
                 report["attempt_journal"] = str(journal_path)
@@ -621,45 +763,19 @@ async def execute(args) -> int:
                 worker_args.sign_in = args.sign_in or args.reauthenticate
                 worker_args.reauthenticate = False
                 subscription_gate = SubscriptionConnectGate()
+                pacing = (
+                    MuseCampaignPacing(relay_contexts["contexts"]["classify"]) if muse_run else None
+                )
 
                 def factory(app):
-                    private_key = MLDSA44PrivateKey.generate()
-                    bundle = ManagedIdentityBundle(
-                        installation_id=str(uuid7()),
-                        device_public_key="ml-dsa-44:"
-                        + encode_base64url(private_key.public_key().public_bytes_raw()),
-                        _private_key=private_key,
+                    transport, app.synthetic_installation_id = isolated_transport(
+                        args.relay, args.broker
                     )
-                    app.synthetic_installation_id = bundle.installation_id
-
-                    async def identity(
-                        _origin: str, _rotate: RotationRequest
-                    ) -> ManagedIdentityBundle:
-                        return bundle
-
-                    async def installation_id() -> str:
-                        return bundle.installation_id
-
-                    broker = urlsplit(args.broker)
-                    auth = AgentRelayTokenOwner(
-                        lambda: args.broker,
-                        identity,
-                        installation_id,
-                        app_version=__version__,
-                        allow_loopback_http=broker.scheme == "http"
-                        and broker.hostname in {"127.0.0.1", "::1"},
-                    )
-                    parsed = urlsplit(args.relay)
-                    return AgentRelayTransport(
-                        args.relay,
-                        auth,
-                        allow_loopback_http=parsed.scheme == "http"
-                        and parsed.hostname in {"127.0.0.1", "::1"},
-                    )
+                    return transport
 
                 jobs = []
                 for case in cases:
-                    for repetition in range(1, 4):
+                    for repetition in repetitions:
                         identity = f"{case.id}/run-{repetition}/attempt-1"
 
                         async def attempt(scoped_models, case=case, identity=identity):
@@ -670,6 +786,7 @@ async def execute(args) -> int:
                                 identity=identity,
                                 context_mode=args.context_mode,
                                 relay_contexts=relay_contexts,
+                                pacing=pacing,
                             )
 
                         jobs.append(AttemptJob(identity, case.id, attempt))
@@ -687,7 +804,7 @@ async def execute(args) -> int:
                             "status": saved["status"],
                             "attempts": [saved],
                         }
-                        for repetition in range(1, 4)
+                        for repetition in repetitions
                         if (
                             saved := completed_attempts.get(f"{case.id}/run-{repetition}/attempt-1")
                         )
@@ -699,7 +816,7 @@ async def execute(args) -> int:
 
                     case_results[case.id] = (
                         await run_case(case, saved_attempt)
-                        if len(runs) == 3
+                        if len(runs) == len(REPETITIONS)
                         else {
                             "id": case.id,
                             "category": case.category,
@@ -721,10 +838,14 @@ async def execute(args) -> int:
 
                 scheduler = AttemptScheduler(
                     lambda job: make_models(worker_args, subscription_gate=subscription_gate),
-                    dialogue_concurrency=args.dialogue_concurrency,
+                    dialogue_concurrency=dialogue_limit,
                     judge_concurrency=args.judge_concurrency,
                 )
-                await scheduler.run(jobs, checkpoint=checkpoint)
+                await scheduler.run(
+                    jobs,
+                    checkpoint=checkpoint,
+                    stop_requested=(lambda: pacing.stop_reason is not None) if pacing else None,
+                )
                 report["scenario_status"] = (
                     "passed"
                     if all(case["status"] == "passed" for case in report["cases"])
@@ -739,6 +860,14 @@ async def execute(args) -> int:
                     if report["scenario_status"] == "passed"
                     else report["scenario_status"]
                 )
+                if len(repetitions) < len(REPETITIONS):
+                    report.update(status="incomplete", scenario_status="partial_case_coverage")
+                if pacing and pacing.stop_reason:
+                    report.update(
+                        status="blocked",
+                        scenario_status="stopped_measurement",
+                        stopped_reason=pacing.stop_reason,
+                    )
         report["access_attempts"] = models.attempts + [
             call
             for attempt in completed_attempts.values()
@@ -751,7 +880,7 @@ async def execute(args) -> int:
             "saved_runs": report["saved_runs"],
             "case_statuses": {
                 status: sum(case["status"] == status for case in report["cases"])
-                for status in ("passed", "failed", "blocked", "harness_error")
+                for status in ("passed", "failed", "blocked", "harness_error", "incomplete")
             },
             "cost_usd": None,
             "cost_basis": "Unknown until all role usage and valid rates are available; never treated as zero.",

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import relay from '../src/index';
-import { authHeaders, installationHash, responseEvents, testEnv, turnId } from './fixtures';
+import { accountingDatabase, authHeaders, decisionResult, responseEvents, testEnv, turnId } from './fixtures';
+import { decider, google } from '../src/providers';
 
 const env = testEnv();
 const body = { agent_protocol: 6, turn_id: turnId, input: [{ role: 'user', content: '{"current_message":"synthetic request","recent_messages":[],"active_task":null,"previous_modules":[],"last_puri_action":null}' }] };
@@ -13,70 +14,63 @@ function request(value: unknown = body, path = '/v1/classify', host = 'http://12
 afterEach(() => vi.restoreAllMocks());
 
 describe('entry classification relay', () => {
-  it('makes one native Decisions request with server-owned route, effort and context questions and passes native answers through', async () => {
-    const returned = { model: 'gpt-6-luna', answers: [
-      { type: 'choice', name: 'effort', choice: 'medium' },
-      { type: 'choice', name: 'route', choice: 'work' },
-    ], usage: { input_tokens: 120, output_tokens: 0 } };
-    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(returned));
-    const response = await relay.fetch(request(), env);
+  it('uses the direct Google key, unwrapped input and isolated instructions without either unrelated key', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(decisionResult()));
+    const response = await relay.fetch(request(), { ...env, OPENROUTER_API_KEY: undefined, OPENAI_API_KEY: undefined });
     expect(response.status).toBe(200);
-    expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(await response.json()).toEqual(returned);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await response.json()).toMatchObject({ model: google, model_source: 'request', provider: 'Google',
+      answers: expect.arrayContaining([{ name: 'route', type: 'choice', choice: 'work' }]), usage: { input_tokens: 100, output_tokens: 0 } });
     const [url, init] = fetch.mock.calls[0];
-    expect(url).toBe('https://api.openai.com/v1/decisions');
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/decisions');
+    expect(init?.headers).toEqual({ 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_DECISION_API_KEY });
     const sent = JSON.parse(init?.body as string);
-    expect(Object.keys(sent).sort()).toEqual(['input', 'model', 'prompt_cache_options', 'questions', 'safety_identifier']);
-    expect(sent.safety_identifier).toBe(installationHash);
-    expect(sent.model).toBe('gpt-6-luna');
-    expect(sent.prompt_cache_options).toEqual({ mode: 'explicit', ttl: '30m' });
-    expect(sent.input).toHaveLength(2);
-    expect(sent.input.slice(1)).toEqual(body.input);
-    const [policy] = sent.input;
-    expect(policy.role).toBe('developer');
-    expect(policy.content).toHaveLength(1);
-    expect(policy.content[0]).toMatchObject({ type: 'input_text', prompt_cache_breakpoint: { mode: 'explicit' } });
-    for (const heading of ['## Input', '## Route', '## Effort', '## Context modules', '## Task relation']) {
-      expect(policy.content[0].text).toContain(heading);
+    expect(Object.keys(sent).sort()).toEqual(['input', 'model', 'questions']);
+    expect(sent.input).toBe(body.input[0].content);
+    for (const [name, section, choices] of [
+      ['route', 'Route', ['work', 'social', 'out_of_scope', 'unclear']],
+      ['effort', 'Effort', ['medium', 'high']], ['context_relation', 'Task relation', ['new', 'continue', 'unclear']],
+      ...['audio', 'recognition', 'translation', 'accounts', 'languages', 'output', 'general']
+        .map((module) => [`context_${module}`, 'Context modules', ['include', 'omit', 'unclear']]),
+    ] as [string, string, string[]][]) {
+      const question = sent.questions[name];
+      expect(question.type).toBe('choice');
+      expect(question.instructions).toContain('## Input');
+      expect(question.instructions).toContain(`## ${section}`);
+      expect(question.instructions).not.toContain('{{');
+      expect(Object.keys(question.criteria)).toEqual(choices);
     }
-    for (const module of ['audio', 'recognition', 'translation', 'accounts', 'languages', 'output', 'general']) {
-      expect(policy.content[0].text).toContain(`- ${module}: `);
-    }
-    expect(policy.content[0].text).not.toContain('{{');
-    expect(sent.questions.map(({ name, type }: { name: string; type: string }) => ({ name, type }))).toEqual([
-      { name: 'route', type: 'choice' }, { name: 'effort', type: 'choice' },
-      { name: 'context_audio', type: 'choice' }, { name: 'context_recognition', type: 'choice' },
-      { name: 'context_translation', type: 'choice' }, { name: 'context_accounts', type: 'choice' },
-      { name: 'context_languages', type: 'choice' }, { name: 'context_output', type: 'choice' },
-      { name: 'context_general', type: 'choice' }, { name: 'context_relation', type: 'choice' },
-    ]);
-    expect(sent.questions[0].choices.map(({ value }: { value: string }) => value)).toEqual(['work', 'social', 'out_of_scope', 'unclear']);
-    expect(sent.questions[1].choices.map(({ value }: { value: string }) => value)).toEqual(['medium', 'high']);
-    for (const question of sent.questions.slice(2, -1)) {
-      expect(question.choices.map(({ value }: { value: string }) => value)).toEqual(['include', 'omit', 'unclear']);
-    }
-    expect(sent.questions.at(-1).choices.map(({ value }: { value: string }) => value)).toEqual(['new', 'continue', 'unclear']);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps every fixed classifier rule in one identical cacheable prefix rather than in uncached questions', async () => {
-    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ answers: [], usage: { input_tokens: 1, output_tokens: 0 } }));
-    const other = { ...body, input: [{ role: 'user', content: '{"current_message":"다른 합성 요청","recent_messages":[{"role":"assistant","content":"synthetic"}],"active_task":"synthetic task","previous_modules":["core","audio"],"last_puri_action":null}' }] };
-    expect((await relay.fetch(request(), env)).status).toBe(200);
-    expect((await relay.fetch(request(other), env)).status).toBe(200);
-    const [first, second] = fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string));
-    expect(second.input[0]).toEqual(first.input[0]);
-    expect(second.questions).toEqual(first.questions);
-    expect(second.input.slice(1)).toEqual(other.input);
-    const policy = first.input[0].content[0].text as string;
-    for (const question of first.questions) {
-      const section = /by the (.+) section\.$/.exec(question.instructions)?.[1];
-      expect(policy).toContain(`\n## ${section}\n`);
-      for (const choice of question.choices) {
-        expect(Object.keys(choice)).toEqual(['value']);
-        expect(policy).toContain(`\n- ${choice.value}: `);
-      }
-    }
+  it('falls back to the independently authenticated Decider and bills both attempts within one logical admission', async () => {
+    const served = 'perplexity/pplx-decider-v1.3-20261112';
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ error: { status: 'RESOURCE_EXHAUSTED' },
+        usage: { total_input_tokens: 12, total_output_tokens: 0 } }, { status: 429 }))
+      .mockResolvedValueOnce(Response.json({ model: served, openrouter_metadata: { endpoints: { available: [
+        { selected: false, provider: 'unused', model: 'unused' }, { selected: true, provider: 'Perplexity', model: decider },
+      ] } }, answers: decisionResult().answers,
+        usage: { input_tokens: 100, output_tokens: 2, cost: 0 } }));
+    const { db, sqlite } = accountingDatabase();
+    try {
+      const res = await relay.fetch(request(), { ...env, OPENAI_API_KEY: undefined, AGENT_USAGE_DB: db });
+      expect(await res.json()).toMatchObject({ model: served, selected_model: decider, model_source: 'response', requested_model: decider, provider: 'Perplexity' });
+      const [url, init] = fetch.mock.calls[1];
+      expect(url).toBe('https://openrouter.ai/api/alpha/decisions');
+      expect(init?.headers).toEqual({ 'content-type': 'application/json', authorization: `Bearer ${env.OPENROUTER_API_KEY}`, 'x-openrouter-metadata': 'enabled' });
+      const sent = JSON.parse(init?.body as string);
+      expect(sent.state).toBe(body.input[0].content);
+      expect(sent).not.toHaveProperty('input');
+      expect(sent.questions).toEqual(JSON.parse(fetch.mock.calls[0][1]?.body as string).questions);
+      expect(sqlite.prepare('SELECT model_admissions FROM prompt_turns').get()).toEqual({ model_admissions: 1 });
+      expect(sqlite.prepare('SELECT decisions_calls FROM usage_daily').get()).toEqual({ decisions_calls: 2 });
+      expect(sqlite.prepare('SELECT requests FROM protocol_daily').get()).toEqual({ requests: 1 });
+      expect(sqlite.prepare('SELECT * FROM terra_daily').all()).toEqual([]);
+      expect(sqlite.prepare('SELECT * FROM request_slots').all()).toEqual([]);
+      expect(sqlite.prepare('SELECT model, served_model, input_tokens, unknown_cost_count FROM provider_usage_daily ORDER BY model').all())
+        .toEqual([{ model: google, served_model: '', input_tokens: 12, unknown_cost_count: 1 },
+          { model: decider, served_model: served, input_tokens: 100, unknown_cost_count: 0 }]);
+    } finally { sqlite.close(); }
   });
 
   it.each(['social', 'out_of_scope'])('forces %s to one low-effort request with no available tools', async (route) => {
@@ -100,19 +94,28 @@ describe('entry classification relay', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('separates terminal service outcomes from transient classification failure without retrying', async () => {
-    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('private synthetic-key', { status: 401 }));
-    const auth = await relay.fetch(request(), env);
-    expect(auth.status).toBe(503);
-    expect(await auth.json()).toMatchObject({ error: { code: 'service_authentication_failed' } });
-    fetch.mockResolvedValueOnce(Response.json({ error: { code: 'insufficient_quota' } }, { status: 429 }));
-    expect(await (await relay.fetch(request(), env)).json()).toMatchObject({ error: { code: 'service_allowance_exhausted' } });
-    fetch.mockResolvedValueOnce(Response.json({ error: { code: 'rate_limit_exceeded' } }, { status: 429 }));
-    expect(await (await relay.fetch(request(), env)).json()).toMatchObject({ error: { code: 'upstream_unavailable' } });
-    fetch.mockRejectedValueOnce(new Error('private synthetic-key'));
-    const offline = await relay.fetch(request(), env);
-    expect(offline.status).toBe(502);
-    expect(await offline.text()).not.toContain('synthetic-key');
-    expect(fetch).toHaveBeenCalledTimes(4);
+  it.each([
+    [401, { error: { message: 'private-key' } }], [400, { error: { status: 'INVALID_ARGUMENT' } }],
+    [200, { answers: {} }], [200, { answers: { ...decisionResult().answers, route: { type: 'choice', choice: 'approve' } } }],
+  ])('stops on malformed data or invalid credentials without poisoning health (%s)', async (status, value) => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(value, { status }))
+      .mockResolvedValueOnce(Response.json(decisionResult()));
+    const { db, sqlite } = accountingDatabase();
+    try {
+      const configured = { ...env, AGENT_USAGE_DB: db };
+      const rejected = await relay.fetch(request(), configured);
+      expect(rejected.status).toBe(503);
+      expect(await rejected.json()).toMatchObject({ error: { code: 'service_shutdown' } });
+      expect((await relay.fetch(request({ ...body, turn_id: 'a'.repeat(32) }), configured)).status).toBe(200);
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('https://generativelanguage.googleapis.com/v1beta/decisions'));
+      expect(sqlite.prepare('SELECT * FROM provider_cooldowns').all()).toEqual([]);
+    } finally { sqlite.close(); }
   });
+
+  it.each([[400, { error: { code: 'safety' } }], [200, { answers: { effort: { type: 'refusal' } } }]])(
+    'maps policy refusal to a restrictive terminal answer without replay (%s)', async (status, value) => {
+      const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(value, { status }));
+      expect(await (await relay.fetch(request(), env)).json()).toMatchObject({ answers: [{ type: 'refusal', name: 'route' }] });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
 });

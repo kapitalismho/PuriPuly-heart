@@ -2,6 +2,8 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { vi } from 'vitest';
+import { Accounting, usageRecorder } from '../src/usage';
+import { google, muse, terra } from '../src/providers';
 
 export const tokenSecret = 'puri-330-relay-synthetic-secret-32-bytes';
 export const installationHash = createHmac('sha256', 'synthetic-separate-identity-secret').update('synthetic-installation').digest('hex');
@@ -20,7 +22,7 @@ export function authHeaders(): Record<string, string> {
 
 export function usageDatabase() {
   const admission = vi.fn().mockImplementation(async (turn_id: string) =>
-    ({ turn_id, model_admissions: 1, expires_at: Date.now() + 86_400_000, response_model: 'gpt-5.6-terra' }));
+    ({ turn_id, model_admissions: 1, expires_at: Date.now() + 86_400_000, response_route: 'terra' }));
   const denial = vi.fn().mockResolvedValue({ code: 'service_allowance_exhausted' });
   const writes: unknown[][] = [];
   const protocols: unknown[][] = [];
@@ -48,7 +50,7 @@ export function usageDatabase() {
     if (statements[0].sql.includes('INSERT INTO request_slots')) {
       const row = await statements[1].first();
       return [{ success: true, results: row === null ? [] : [{ owner: statements[0].values[1] }] },
-        { success: true, results: row === null ? [] : [row] }];
+        { success: true, results: row === null ? [] : [row] }, { success: true, results: [] }];
     }
     const results = [];
     for (const statement of statements) results.push(await statement.run());
@@ -57,7 +59,7 @@ export function usageDatabase() {
   return { db: { prepare, batch } as unknown as D1Database, admission, denial, writes, protocols, releases, run, prepare, batch };
 }
 
-export const relayMigrations = ['0001_usage_daily.sql', '0002_support_daily.sql', '0003_prompt_turns.sql', '0004_request_admission.sql', '0005_protocol_daily.sql', '0006_photo_admission.sql', '0007_terra_routing.sql', '0008_photo_request_timestamp.sql'];
+export const relayMigrations = ['0001_usage_daily.sql', '0002_support_daily.sql', '0003_prompt_turns.sql', '0004_request_admission.sql', '0005_protocol_daily.sql', '0006_photo_admission.sql', '0007_terra_routing.sql', '0008_photo_request_timestamp.sql', '0009_chatbot_providers.sql'];
 
 export function accountingDatabase(migrations = relayMigrations) {
   const sqlite = new DatabaseSync(':memory:');
@@ -92,7 +94,21 @@ export function accountingDatabase(migrations = relayMigrations) {
 
 export function testEnv() {
   return { AGENT_SERVICE_ENABLED: 'true', OPENAI_API_KEY: 'synthetic-test-key', PURI_TOKEN_SECRET: tokenSecret,
+    GEMINI_DECISION_API_KEY: 'synthetic-google-key', OPENROUTER_API_KEY: 'synthetic-openrouter-key',
     AGENT_USAGE_DB: usageDatabase().db };
+}
+
+export function decisionResult() {
+  const choice = (choice: string) => ({ type: 'choice', choice });
+  return { answers: { route: choice('work'), effort: choice('medium'), context_relation: choice('new'),
+    ...Object.fromEntries(['audio', 'recognition', 'translation', 'accounts', 'languages', 'output', 'general']
+      .map((module) => [`context_${module}`, choice('omit')])) }, usage: { total_input_tokens: 100, total_output_tokens: 0 } };
+}
+
+export function singleAttempt(a: Accounting, value?: { usage?: unknown }) {
+  const recorder = usageRecorder(a);
+  recorder.start(a.route === null ? google : a.route === 'terra' ? terra : muse).usage = value?.usage;
+  return recorder.settle;
 }
 
 export function responseEvents(response: Record<string, unknown>, events: Record<string, unknown>[] = []): Response {

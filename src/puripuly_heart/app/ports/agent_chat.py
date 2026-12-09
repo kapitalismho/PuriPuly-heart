@@ -65,14 +65,17 @@ class AgentServiceError(AgentTransportError):
             "service_turn_exhausted",
             "service_busy",
             "request_too_large",
+            "request_rejected",
             "service_allowance_exhausted",
             "service_shutdown",
             "unsupported_protocol",
         ],
         *,
         evidence: AgentFailureEvidence | None = None,
+        provider_receipt: dict | None = None,
     ) -> None:
         super().__init__(code, evidence=evidence)
+        self.provider_receipt = provider_receipt
 
 
 class AgentTokenPort(Protocol):

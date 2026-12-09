@@ -37,7 +37,8 @@ type WorkerState = {
 };
 
 export function createDeployScenario(options: {
-  pendingMigration?: boolean;
+  pendingFrom?: '0004' | '0009';
+  servingChatEnabled?: boolean;
   env?: Record<string, string | undefined>;
   mode?: string;
 } = {}): DeployScenario {
@@ -49,7 +50,7 @@ export function createDeployScenario(options: {
   try {
     database.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, applied_at TEXT DEFAULT CURRENT_TIMESTAMP)');
     for (const name of readdirSync(join(relayRoot, 'migrations')).filter((name) => name.endsWith('.sql')).sort()) {
-      if (options.pendingMigration && name >= '0004_') continue;
+      if (options.pendingFrom && name >= options.pendingFrom) continue;
       database.exec(readFileSync(join(relayRoot, 'migrations', name), 'utf8'));
       database.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(name);
     }
@@ -67,8 +68,11 @@ export function createDeployScenario(options: {
   writeFileSync(workerPath, JSON.stringify({
     deployments: 0,
     secrets: { PURI_TOKEN_SECRET: tokenSecret, OPENAI_API_KEY: 'deployed-only-provider-key',
+      GEMINI_DECISION_API_KEY: 'deployed-only-decision-key', OPENROUTER_API_KEY: 'deployed-only-router-key',
       PHOTO_OPENAI_API_KEY: 'deployed-only-photo-key', DISCORD_OPERATIONS_WEBHOOK_URL: 'deployed-only-webhook' },
-    vars: { AGENT_SERVICE_ENABLED: 'true', PHOTO_SERVICE_ENABLED: 'true', SUPPORT_REPORTS_ENABLED: 'true', NON_OWNED_RUNTIME_SETTING: 'preserve-me' },
+    vars: { AGENT_SERVICE_ENABLED: String(options.servingChatEnabled ?? !options.pendingFrom), PHOTO_SERVICE_ENABLED: 'true',
+      AGENT_DECISION_MODE: 'decider-only', AGENT_MUSE_MODE: 'benchmark-only',
+      SUPPORT_REPORTS_ENABLED: 'true', NON_OWNED_RUNTIME_SETTING: 'preserve-me' },
     reportsBound: true,
   } satisfies WorkerState));
   writeFileSync(join(root, 'github-env'), '');
@@ -89,7 +93,7 @@ export function createDeployScenario(options: {
       GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/dev', GITHUB_SHA: commit,
       REVIEWED_COMMIT: commit, CONFIRM_PRODUCTION_DEPLOY: 'deploy puripuly-heart-agent-relay from dev',
       GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2',
-      AGENT_SERVICE_ENABLED: 'true', PHOTO_SERVICE_ENABLED: 'true', SUPPORT_REPORTS_ENABLED: 'true',
+      AGENT_SERVICE_ENABLED: String(!options.pendingFrom), PHOTO_SERVICE_ENABLED: 'true', SUPPORT_REPORTS_ENABLED: 'true',
       AGENT_RELAY_CANONICAL_WORKERS_DEV_URL: legacyOrigin,
       CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), CLOUDFLARE_API_TOKEN: 'synthetic-cloudflare-token',
       AGENT_USAGE_D1_DATABASE_ID_PRODUCTION: '11111111-1111-4111-8111-111111111111',

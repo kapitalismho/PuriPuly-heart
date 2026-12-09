@@ -81,7 +81,7 @@ class AgentRelayTransport:
             if len(content) > limit:
                 raise AgentServiceError("request_too_large")
             return content
-        raise AgentTransportError("invalid_request")
+        raise AgentServiceError("request_rejected")
 
     @asynccontextmanager
     async def _request(
@@ -205,11 +205,14 @@ class AgentRelayTransport:
         if isinstance(event, dict):
             kind = event.get("type")
             if kind == "error":
-                code = error_envelope(event).get("code")
+                error = error_envelope(event)
+                code = error.get("code")
                 if code == "service_shutdown":
+                    receipt = error.get("provider_receipt")
                     raise AgentServiceError(
                         "service_shutdown",
                         evidence=response_details(response, operation, "service_unavailable"),
+                        provider_receipt=receipt if isinstance(receipt, dict) else None,
                     )
                 if code == "upstream_unavailable":
                     raise response_failure(
@@ -295,6 +298,8 @@ class AgentRelayTransport:
                 service_code, category = "service_authentication_failed", "auth"
             case (400, "unsupported_agent_protocol"):
                 service_code, category = "unsupported_protocol", "invalid_response"
+            case (400, "invalid_request"):
+                service_code, category = "request_rejected", "invalid_response"
             case (413, "request_too_large"):
                 service_code, category = "request_too_large", "invalid_response"
             case (429, "service_busy" | "service_turn_exhausted"):
@@ -309,9 +314,11 @@ class AgentRelayTransport:
                 return response_failure(
                     response, operation, "unexpected_http_status", fields=fields
                 )
+        receipt = error.get("provider_receipt")
         return AgentServiceError(
             service_code,
             evidence=response_details(response, operation, category, fields=fields),
+            provider_receipt=receipt if isinstance(receipt, dict) else None,
         )
 
     async def close(self) -> None:

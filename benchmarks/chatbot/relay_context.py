@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import re
 from copy import deepcopy
 from pathlib import Path, PurePosixPath
 
 from puripuly_heart.app.ports.agent_chat import AGENT_CHAT_PROTOCOL
+from puripuly_heart.app.services.agent_chat.modules import MODULES
 
 FORMAT = "puri-agent-relay-context-1"
+GOOGLE = "gemini-decision-1"
+DECIDER = "perplexity/pplx-decider-v1.3:free"
+MUSE = "meta/muse-ember-1.1:free"
 CONTEXT_IDS = frozenset({"classify", "work", "social", "out_of_scope"})
 STATIC_FIELDS = frozenset(
     {
@@ -17,6 +23,7 @@ STATIC_FIELDS = frozenset(
         "tools",
         "questions",
         "reasoning",
+        "provider",
         "prompt_cache_options",
         "store",
         "stream",
@@ -47,6 +54,74 @@ def _prefix_item(item: object) -> bool:
         and all(
             isinstance(part, dict) and part.get("type") == "input_text" and _text(part.get("text"))
             for part in content
+        )
+    )
+
+
+def digest(value: object) -> str:
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def reported_cost(usage: object) -> float | None:
+    cost = usage.get("cost") if isinstance(usage, dict) else None
+    return cost if type(cost) in (float, int) and math.isfinite(cost) and cost >= 0 else None
+
+
+def call_receipt(call: dict) -> dict:
+    return call.get("provider_receipt") or call.get("response") or {}
+
+
+def candidate_exclusion(call: dict, requested: str) -> str | None:
+    receipt = call_receipt(call)
+    failed = call["status"] != "completed"
+    if failed and not receipt:
+        return None
+    model = receipt.get("model")
+    if (
+        (not failed and not isinstance(model, str))
+        or receipt.get("requested_model", requested if failed else model) != requested
+        or receipt.get("reason") == "unexpected_model"
+    ):
+        return "unexpected_model"
+    family = requested.removesuffix(":free")
+    for identifier in (model, receipt.get("selected_model")):
+        if identifier is None or identifier == requested:
+            continue
+        if (
+            requested in (MUSE, DECIDER)
+            and isinstance(identifier, str)
+            and re.fullmatch(re.escape(family) + r"(?:-[0-9]{8})?(?::free)?", identifier)
+        ):
+            continue
+        return "unexpected_model"
+    cost = reported_cost(receipt.get("usage"))
+    if requested in (MUSE, DECIDER) and (
+        receipt.get("reason") == "free_cost_conflict" or (cost is not None and cost > 0)
+    ):
+        return "free_cost_conflict"
+    return None
+
+
+def _google_questions(questions: object) -> bool:
+    options = {
+        "route": {"work", "social", "out_of_scope", "unclear"},
+        "effort": {"medium", "high"},
+        "context_relation": {"new", "continue", "unclear"},
+        **{f"context_{module}": {"include", "omit", "unclear"} for module in MODULES[1:]},
+    }
+    return (
+        isinstance(questions, dict)
+        and questions.keys() == options.keys()
+        and all(
+            isinstance(q, dict)
+            and q.keys() == {"type", "instructions", "criteria"}
+            and q["type"] == "choice"
+            and _text(q["instructions"])
+            and isinstance(q["criteria"], dict)
+            and q["criteria"].keys() == options[name]
+            and all(isinstance(description, str) for description in q["criteria"].values())
+            for name, q in questions.items()
         )
     )
 
@@ -107,7 +182,15 @@ def validate_relay_context(value: object, *, relay_build: str | None) -> dict:
                 ),
                 f"{identity}.tools must contain tool objects",
             )
-        if "questions" in context:
+        if context["model"] == GOOGLE:
+            _require(
+                identity == "classify"
+                and context.keys() == {"model", "questions", "input_prefix"}
+                and prefix == []
+                and _google_questions(context["questions"]),
+                "direct Google requires emitted named questions and an empty prefix",
+            )
+        elif "questions" in context:
             questions = context["questions"]
             _require(
                 isinstance(questions, list)
@@ -157,11 +240,39 @@ def validate_relay_context(value: object, *, relay_build: str | None) -> dict:
                 and all(_text(item) for item in context["include"]),
                 f"{identity}.include must be a string list",
             )
+        muse = context["model"] == MUSE
+        if muse:
+            _require(
+                identity != "classify"
+                and context.keys()
+                == {
+                    "model",
+                    "instructions",
+                    "input_prefix",
+                    "store",
+                    "stream",
+                    "provider",
+                    "tools" if identity == "work" else "reasoning",
+                }
+                and (
+                    bool(context.get("tools"))
+                    if identity == "work"
+                    else context.get("reasoning") == {"effort": "low"}
+                )
+                and prefix == []
+                and context.get("store") is False
+                and context.get("stream") is True
+                and context.get("provider") == {"data_collection": "deny"},
+                f"{identity} requires the stateless Muse Responses context",
+            )
+        else:
+            _require("provider" not in context, f"{identity} unexpected provider options")
         if identity == "classify":
             _require("questions" in context, "classify.questions are required")
         else:
             _require(
-                "tools" in context and "reasoning" in context,
+                (muse or "reasoning" in context)
+                and ("tools" in context or (muse and identity != "work")),
                 f"{identity} tools and reasoning are required",
             )
             _require(
@@ -169,7 +280,13 @@ def validate_relay_context(value: object, *, relay_build: str | None) -> dict:
                 f"{identity} trusted instructions are required",
             )
             if identity != "work":
-                _require(context["tools"] == [], f"{identity} cannot expose work tools")
+                _require(not context.get("tools"), f"{identity} cannot expose work tools")
+    if value.get("export_provenance", {}).get("model_policy") == "muse-benchmark":
+        _require(
+            contexts["classify"]["model"] == GOOGLE
+            and all(contexts[key]["model"] == MUSE for key in CONTEXT_IDS - {"classify"}),
+            "the Muse benchmark export must contain only direct Google and Muse",
+        )
     return deepcopy(value)
 
 
