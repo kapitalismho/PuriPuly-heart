@@ -30,6 +30,7 @@ from puripuly_heart.app.ports.settings_view import (
     ActivationNoticeSettingsIntent,
     AudioInputSettingsIntent,
     AudioSettingsIntent,
+    ChatboxSourceFormatSettingsIntent,
     ChatboxSourceSettingsIntent,
     ClipboardSettingsIntent,
     CloudFreeTierProvidersEdit,
@@ -150,6 +151,7 @@ from puripuly_heart.ui.components.managed_trial_usage_bar import ManagedTrialUsa
 from puripuly_heart.ui.components.settings import (
     ApiKeyField,
     AudioSettings,
+    ChatboxFormatModal,
     CustomVocabularyTagEditor,
     LanguageHintEditor,
     OptionItem,
@@ -7117,24 +7119,26 @@ class SettingsView(ft.Column):
         self._emit_settings_changed(VrcMicInterceptSettingsIntent(new_value))
 
     def _on_chatbox_source_click(self, e) -> None:
-        """Open chatbox source inclusion selection modal."""
-        if not is_control_mounted(self):
+        """Open chatbox output format modal."""
+        if not is_control_mounted(self) or self._general_snapshot is None:
             return
-        options = [
-            OptionItem(value="on", label=t("settings.chatbox_source.on")),
-            OptionItem(value="off", label=t("settings.chatbox_source.off")),
-        ]
+        modal = ChatboxFormatModal(self.page, self._on_chatbox_format_selected)
+        modal.open(
+            self._general_snapshot.chatbox_include_source,
+            self._general_snapshot.chatbox_source_format,
+        )
+
+    def _on_chatbox_format_selected(self, include_source: bool, source_format: str) -> None:
         if self._general_snapshot is None:
             return
-        current = "on" if self._general_snapshot.chatbox_include_source else "off"
-        modal = SettingsModal(
-            self.page,
-            t("settings.chatbox_include_source"),
-            options,
-            self._on_chatbox_source_selected,
-            show_description=False,
-        )
-        modal.open(current)
+        if self._general_snapshot.chatbox_source_format != source_format:
+            self._emit_runtime_basic("[Settings] Chatbox source format changed")
+            self._general_snapshot = replace(
+                self._general_snapshot,
+                chatbox_source_format=source_format,
+            )
+            self._emit_settings_changed(ChatboxSourceFormatSettingsIntent(source_format))
+        self._on_chatbox_source_selected("on" if include_source else "off")
 
     def _on_chatbox_source_selected(self, value: str) -> None:
         """Handle chatbox source inclusion selection result."""

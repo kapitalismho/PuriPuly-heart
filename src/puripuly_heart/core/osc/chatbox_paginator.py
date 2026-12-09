@@ -8,6 +8,10 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 from uuid import UUID
 
+from puripuly_heart.core.chatbox_format import (
+    DEFAULT_CHATBOX_SOURCE_FORMAT,
+    format_chatbox_source,
+)
 from puripuly_heart.core.clock import Clock
 from puripuly_heart.core.diagnostic_validation import (
     DIAGNOSTIC_REDACTION_MARKER,
@@ -696,6 +700,7 @@ class ChatboxPaginatorOutputAdapter:
     paginator: ChatboxPaginator
     render_system_disclosure: Callable[[SystemDisclosurePublication], str]
     include_source: bool = True
+    source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
 
     async def publish_self_utterance(self, publication: SelfUtterancePublication) -> None:
         metadata = publication.metadata
@@ -742,7 +747,7 @@ class ChatboxPaginatorOutputAdapter:
         if translation_text is None:
             return transcript_text
         if self.include_source and transcript_text:
-            return f"{transcript_text} ({translation_text})"
+            return format_chatbox_source(self.source_format, transcript_text, translation_text)
         return translation_text
 
     @staticmethod

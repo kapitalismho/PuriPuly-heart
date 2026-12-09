@@ -6,6 +6,7 @@ from threading import Lock
 from typing import Callable, Literal, Protocol, cast
 
 from puripuly_heart.config.vad_defaults import DEFAULT_STABLE_VAD_HANGOVER_MS
+from puripuly_heart.core.chatbox_format import DEFAULT_CHATBOX_SOURCE_FORMAT
 
 TranslationRuntimeConfigField = Literal[
     "source_language",
@@ -17,6 +18,7 @@ TranslationRuntimeConfigField = Literal[
     "peer_source_mode",
     "system_prompt",
     "chatbox_include_source",
+    "chatbox_source_format",
     "fallback_transcript_only",
     "translation_enabled",
     "peer_translation_enabled",
@@ -58,6 +60,7 @@ class TranslationRuntimeConfig:
     peer_source_mode: str = "manual"
     system_prompt: str = ""
     chatbox_include_source: bool = True
+    chatbox_source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
     fallback_transcript_only: bool = False
     translation_enabled: bool = True
     peer_translation_enabled: bool = False
@@ -216,7 +219,7 @@ _FIELDS_BY_CATEGORY: dict[
     ),
     TranslationRuntimeConfigCategory.PROMPT: frozenset({"system_prompt"}),
     TranslationRuntimeConfigCategory.OUTPUT: frozenset(
-        {"chatbox_include_source", "fallback_transcript_only"}
+        {"chatbox_include_source", "chatbox_source_format", "fallback_transcript_only"}
     ),
     TranslationRuntimeConfigCategory.ENABLEMENT: frozenset(
         {
