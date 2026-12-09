@@ -48,7 +48,7 @@ OpenAI의 store:false는 Zero Data Retention을 뜻하지 않습니다. 2026-10-
 - 특별 보관 제어에는 제공자 승인이 필요합니다.
 https://developers.openai.com/api/docs/guides/your-data
 
-Google(분류)은 무료 Gemini API 등급을 사용합니다. 입력과 출력은 Google 제품 개선에 사용되고 사람 검토자가 읽을 수 있으며, 부정 사용 모니터링과 법적 공개 의무를 위해 55일간 보관됩니다. 개인정보, 민감 정보, 기밀 정보를 보내지 마세요. Google 약관은 EEA·스위스·영국 사용자에게 제공되는 앱에 유료 서비스를 요구하고, 18세 미만이 이용할 가능성이 높은 앱에서의 사용을 제한합니다.
+Google(분류)은 무료 Gemini API 등급을 사용합니다. 입력과 출력은 Google 제품 개선에 사용되고 사람 검토자가 읽을 수 있으며, 부정 사용 모니터링과 법적 공개 의무를 위해 55일간 보관됩니다. 개인정보, 민감 정보, 기밀 정보를 보내지 마세요.
 https://aistudio.google.com/docs/terms
 
 OpenRouter(대체 경로) 요청은 data_collection: deny로, Muse 요청은 store:false로 보내지만 보관이 전혀 없음을 보장하지는 않습니다. 무료 Decider 엔드포인트는 프롬프트를 학습하거나 보관하지 않는다고 표시되어 있습니다. Muse는 Meta(프롬프트 30일 보관) 또는 Google Vertex(일상적 보관은 없으나 부정 사용 모니터링용 보관 가능)가 호스팅할 수 있으며, 둘 다 프롬프트 학습은 표시되어 있지 않습니다. 호스트와 약관은 바뀔 수 있습니다.

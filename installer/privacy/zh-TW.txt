@@ -48,7 +48,7 @@ OpenAI 的 store:false 不等於 Zero Data Retention。依據其資料控制說�
 - 特殊保留控制需供應商核准。
 https://developers.openai.com/api/docs/guides/your-data
 
-Google（分類）使用免費的 Gemini API 層級：輸入和輸出可能用於改善 Google 產品並由人工審查員閱讀，並會為濫用監控和法定揭露保留 55 天。請勿傳送個人、敏感或機密資訊。Google 條款要求向歐洲經濟區、瑞士或英國使用者提供的應用程式使用付費服務，並限制在可能由未滿 18 歲者使用的應用程式中使用。
+Google（分類）使用免費的 Gemini API 層級：輸入和輸出可能用於改善 Google 產品並由人工審查員閱讀，並會為濫用監控和法定揭露保留 55 天。請勿傳送個人、敏感或機密資訊。
 https://aistudio.google.com/docs/terms
 
 傳送至 OpenRouter（備援路徑）的請求附帶 data_collection: deny，Muse 請求附帶 store:false，但均不保證零保留。免費 Decider 端點標示為不以提示訓練、也不保留提示。Muse 可能由 Meta（提示保留 30 天）或 Google Vertex（無例行保留，但可能為濫用監控保留）託管，兩者均未標示以提示訓練。託管方和條款可能變更。
