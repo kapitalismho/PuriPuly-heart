@@ -59,7 +59,7 @@ PuriPuly 是一款实时翻译你和对方语音的 Windows 双向语音翻译�
 - **双向语音翻译** — 同时翻译对方的语音，支持 VR 字幕浮层
 - **照片翻译** — 即时翻译在 VR 中拍摄的照片，每天免费提供
 - **无需设置即可使用** — 无需自己进行复杂设置，内置智能体就会提供最佳体验。
-- **最强本地全栈** — 从 Granite Speech 5.0 到 Gemma 4，只搭载当前最高效的模型。
+- **本地语音识别与翻译** — 在自己的电脑上运行 Cohere、Qwen 语音识别和 Gemma 翻译。
 
 ## 常见问题
 
@@ -160,13 +160,17 @@ GPU 推理基于 Vulkan。无论是 Radeon 还是 Arc，都不受厂商限制。
 
 | 模型 | 运行环境 | 量化 |
 |---|---|---|
-| Granite Speech 5.0 Multilingual | CPU | Q8_0 |
+| Cohere Transcribe 2 Nano | CPU | Q8_0 |
 | GigaAM-v3 e2e-CTC | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
-| Fun-ASR-MLT-Nano-2512 | CPU | Q8_0 |
 | Parakeet TDT-CTC 0.6B (ja) | CPU | INT8 |
 | Qwen3-ASR 1.7B | GPU | Q6_K |
+| Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI 兼容 API | — | — |
+
+默认的 CPU 自动选择支持 15 种输入语言：阿拉伯语、德语、希腊语、英语、西班牙语、法语、意大利语、韩语、荷兰语、波兰语、葡萄牙语和越南语使用 Nano；日语使用 Parakeet，中文（普通话）使用 Fun-ASR-Nano，俄语使用 GigaAM。模型按设置的输入语言选择，不会自动检测语音语言。不支持的语言会明确报错，不会自动切换到 GPU 或云端。
+
+已保存的 Granite、Fun-ASR-MLT 选择会在相应通道迁移为 CPU 自动选择，已下载的模型文件会保留。GPU 默认模型仍是 Qwen，Cohere 2B 是独立选项。两个通道可以共享同一个 GPU 模型，但不能同时运行不同的 GPU 模型；切换前请先停止使用当前模型的通道。
 
 **LLM**
 
