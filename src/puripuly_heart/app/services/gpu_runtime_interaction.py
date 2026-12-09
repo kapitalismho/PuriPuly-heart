@@ -182,7 +182,6 @@ class GpuRuntimeInteractionOwner:
             explicit_intent=True, device_id=state.device_id, model_id=model_id
         )
         if snapshot.gpu.failure_code == "model_change_requires_quiesce":
-            # This is the request's rejection, not the discovery/health of the resident worker.
             return snapshot.gpu.failure_code
         self.observe_runtime(snapshot)
         phase = snapshot.gpu.phase

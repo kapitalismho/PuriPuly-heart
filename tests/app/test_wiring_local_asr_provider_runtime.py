@@ -775,8 +775,6 @@ async def _first_self_terminal(loop, events):
 async def test_cpu_auto_dormant_language_change_recognizes_with_new_nano_hint(
     tmp_path, monkeypatch
 ):
-    # Installed bytes and the decoder process are boundaries; exercise actual scope, asset
-    # selection, backend options, WAV dispatch and capture-owned terminal publication.
     class ImmediateWorkers(WorkerFactory):
         async def start(self, **options):
             worker = await super().start(**options)

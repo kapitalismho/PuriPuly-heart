@@ -1357,7 +1357,6 @@ class SelfCaptureSessionOwner:
             self._attached_scope = self._recognition_scope(config)
             self._commit_provider_attachment(attachment_token)
         elif config.local_gpu:
-            # Settings preparation attaches the selected backend without acquiring its GPU lease.
             try:
                 await self._warmup_provider(generation)
             except asyncio.CancelledError:
