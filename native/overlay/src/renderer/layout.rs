@@ -630,7 +630,7 @@ impl CaptionLayoutPolicy {
                           role,
                           font_size_px,
                           origin_y| {
-            let measured = match measurement {
+            let mut measured = match measurement {
                 Some(measured) => measured,
                 None => engine.measure_centered_line_for_resolved_style(
                     self,
@@ -641,6 +641,9 @@ impl CaptionLayoutPolicy {
                 )?,
             };
             let origin_x = self.strip_horizontal_padding_px as f32 + measured.origin_x_px;
+            let visual_bounds = measured
+                .painted_bounds(engine, font_size_px)?
+                .translate(self.strip_horizontal_padding_px as f32, origin_y);
             Ok::<_, windows::core::Error>(CachedLineLayoutTemplate {
                 retained: None,
                 text,
@@ -651,7 +654,7 @@ impl CaptionLayoutPolicy {
                 origin_x,
                 origin_y,
                 font_size_px,
-                visual_bounds: measured.visual_bounds.translate(origin_x, origin_y),
+                visual_bounds,
             })
         };
         let mut reading_lines = Vec::new();
@@ -926,14 +929,35 @@ struct PreparedWindowsBlockLayout {
 type FittedLine = (String, Option<MeasuredLine>);
 
 #[cfg(windows)]
-#[derive(Debug, Clone)]
-#[cfg_attr(test, derive(PartialEq))]
+#[derive(Debug)]
 struct MeasuredLine {
     style_key: TextStyleKey,
     style: TextStyleDescriptor,
     width_px: f32,
     origin_x_px: f32,
-    visual_bounds: VisualBounds,
+    layout: IDWriteTextLayout,
+}
+
+pub(super) fn ordinary_paint_height(font_size_px: f32) -> f32 {
+    font_size_px * 1.15
+}
+
+#[cfg(windows)]
+impl MeasuredLine {
+    fn painted_bounds(
+        &mut self,
+        engine: &DirectWriteLayoutEngine,
+        font_size_px: f32,
+    ) -> Result<VisualBounds, windows::core::Error> {
+        unsafe {
+            self.layout
+                .SetMaxHeight(ordinary_paint_height(font_size_px))?
+        };
+        Ok(
+            super::glyph_run::outlined_bounds(&engine.outline_factory, &self.layout)?
+                .unwrap_or(VisualBounds::new(0., 0., 0., 0.)),
+        )
+    }
 }
 
 #[cfg(windows)]
@@ -1317,18 +1341,12 @@ impl DirectWriteLayoutEngine {
         unsafe {
             text_layout.GetMetrics(&mut metrics)?;
         }
-        let overhang = unsafe { text_layout.GetOverhangMetrics()? };
         Ok(MeasuredLine {
             style_key: style.style_key,
             style,
             width_px: metrics.width,
             origin_x_px: metrics.left,
-            visual_bounds: VisualBounds::new(
-                metrics.left - overhang.left - TEXT_OUTLINE_OVERHANG_PX,
-                -overhang.top - TEXT_OUTLINE_OVERHANG_PX,
-                metrics.left + metrics.width + overhang.right + TEXT_OUTLINE_OVERHANG_PX,
-                metrics.height + overhang.bottom + TEXT_OUTLINE_OVERHANG_PX,
-            ),
+            layout: text_layout,
         })
     }
 
@@ -1737,7 +1755,7 @@ fn line_visual_bounds(
         origin_x - TEXT_OUTLINE_OVERHANG_PX,
         origin_y - TEXT_OUTLINE_OVERHANG_PX,
         origin_x + width_px + TEXT_OUTLINE_OVERHANG_PX,
-        origin_y + font_size_px * 1.15 + TEXT_OUTLINE_OVERHANG_PX,
+        origin_y + ordinary_paint_height(font_size_px) + TEXT_OUTLINE_OVERHANG_PX,
     )
 }
 

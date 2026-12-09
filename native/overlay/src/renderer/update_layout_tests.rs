@@ -1,5 +1,19 @@
 use super::*;
 
+fn measured_result<T>(
+    engine: &DirectWriteLayoutEngine,
+    size: f32,
+    (value, measured): (T, Option<MeasuredLine>),
+) -> (T, Option<(TextStyleDescriptor, f32, f32, VisualBounds)>) {
+    (
+        value,
+        measured.map(|mut m| {
+            let ink = m.painted_bounds(engine, size).unwrap();
+            (m.style, m.width_px, m.origin_x_px, ink)
+        }),
+    )
+}
+
 #[test]
 fn windows_graphics_measurement_formats_preserve_configuration_and_reconstruct_after_eviction() {
     let engine = DirectWriteLayoutEngine::new_for_test().unwrap();
@@ -66,9 +80,10 @@ fn windows_graphics_measurement_formats_preserve_configuration_and_reconstruct_a
     let after = engine
         .measure_centered_line_for_resolved_style(&policy, &style, "ffi AV e\u{301}", 500.0, 132.0)
         .unwrap();
-    assert_eq!(before.width_px, after.width_px);
-    assert_eq!(before.visual_bounds, after.visual_bounds);
-    assert_eq!(before.style_key, after.style_key);
+    assert_eq!(
+        measured_result(&engine, 132., ((), Some(before))),
+        measured_result(&engine, 132., ((), Some(after)))
+    );
 }
 
 #[test]
@@ -141,7 +156,18 @@ fn windows_graphics_exact_wrapping_reuse_matches_sequential_boundaries_and_stays
                     let actual = engine
                         .wrap_primary_text(&policy, &style, &text, width, size, 3)
                         .unwrap();
-                    assert_eq!(actual, expected, "{language} {size} {width} {revision}");
+                    assert_eq!(actual.1, expected.1, "{language} {size} {width} {revision}");
+                    assert!(
+                        actual
+                            .0
+                            .into_iter()
+                            .map(|line| measured_result(&engine, size, line))
+                            .eq(expected
+                                .0
+                                .into_iter()
+                                .map(|line| measured_result(&oracle, size, line))),
+                        "{language} {size} {width} {revision}"
+                    );
                     let entries = engine.wrapping_boundaries.borrow();
                     assert!(entries.len() <= WRAPPING_BOUNDARY_CAP);
                     assert!(entries
@@ -166,12 +192,20 @@ fn windows_graphics_exact_wrapping_reuse_matches_sequential_boundaries_and_stays
     for threshold in [width - 0.01, width, width + 0.01] {
         oracle.wrapping_boundaries.borrow_mut().clear();
         assert_eq!(
-            engine
-                .longest_fitting_prefix(&policy, &style, "aaaa", threshold, 132.0)
-                .unwrap(),
-            oracle
-                .longest_fitting_prefix(&policy, &style, "aaaa", threshold, 132.0)
-                .unwrap()
+            measured_result(
+                &engine,
+                132.,
+                engine
+                    .longest_fitting_prefix(&policy, &style, "aaaa", threshold, 132.)
+                    .unwrap()
+            ),
+            measured_result(
+                &oracle,
+                132.,
+                oracle
+                    .longest_fitting_prefix(&policy, &style, "aaaa", threshold, 132.)
+                    .unwrap()
+            )
         );
     }
 }

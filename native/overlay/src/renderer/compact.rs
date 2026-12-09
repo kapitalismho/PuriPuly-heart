@@ -114,45 +114,21 @@ impl DirectWriteLayoutEngine {
         Ok(result.unwrap_or_default())
     }
 
-    fn measure(
-        &self,
-        policy: &CaptionLayoutPolicy,
-        shaped: &mut CachedBlockLayoutTemplate,
-        prepared: &PreparedWindowsBlockLayout,
-    ) -> Result<()> {
-        let width = shaped.content_width_px;
+    fn measure_retained(&self, shaped: &mut CachedBlockLayoutTemplate) -> Result<()> {
         for line in shaped
             .primary_lines
             .iter_mut()
             .chain(shaped.secondary_line.iter_mut())
             .chain(&mut shaped.reading_lines)
         {
-            let ordinary;
-            let (layout, draw_x) = if let Some(retained) = &line.retained {
-                (&retained.layout, line.origin_x)
-            } else {
-                let style = if line.role == LineRole::Primary {
-                    &prepared.primary_style
-                } else {
-                    &prepared.secondary_style
-                };
-                ordinary = self
-                    .create_text_layout_for_resolved_style(
-                        policy,
-                        style,
-                        &line.text,
-                        line.font_size_px,
-                        width,
-                        line.font_size_px * 1.15,
-                        DWRITE_WORD_WRAPPING_NO_WRAP,
-                        None,
-                    )?
-                    .0;
-                (&ordinary, policy.strip_horizontal_padding_px() as f32)
-            };
-            let ink = super::super::glyph_run::outlined_bounds(&self.outline_factory, layout)?
+            if let Some(retained) = &line.retained {
+                let ink = super::super::glyph_run::outlined_bounds(
+                    &self.outline_factory,
+                    &retained.layout,
+                )?
                 .unwrap_or(VisualBounds::new(0., 0., 0., 0.));
-            line.visual_bounds = ink.translate(draw_x, line.origin_y);
+                line.visual_bounds = ink.translate(line.origin_x, line.origin_y);
+            }
         }
         Ok(())
     }
@@ -283,7 +259,7 @@ pub(super) fn prepare(
     let height = engine.reading_region(policy, scale).rows;
     let mut plain =
         policy.shape_windows_block(engine, block, width, scale, prepared, Source::Ordinary)?;
-    engine.measure(policy, &mut plain, prepared)?;
+    engine.measure_retained(&mut plain)?;
     let primary = block.readings.primary_visible(&block.primary_text);
     let secondary = block.readings.secondary_visible(block.secondary_enabled);
     let psize = DEFAULT_FONT_SIZE_PX * scale * prepared.fit_scales.primary * PRIMARY_READING_SCALE;
@@ -376,13 +352,13 @@ pub(super) fn prepare(
     {
         let mut ready =
             policy.shape_windows_block(engine, block, width, scale, prepared, Source::Annotated)?;
-        engine.measure(policy, &mut ready, prepared)?;
+        engine.measure_retained(&mut ready)?;
         let mut accepted = fit_ready(&plain, &ready, &rails, raster, height, primary, secondary)
             .map(|origins| (primary, secondary, origins));
         if accepted.is_none() {
             let mut units =
                 policy.shape_windows_block(engine, block, width, scale, prepared, Source::Units)?;
-            engine.measure(policy, &mut units, prepared)?;
+            engine.measure_retained(&mut units)?;
             for (p, s) in [(false, secondary), (primary, false), (false, false)] {
                 if let Some(origins) = fit_ready(&units, &ready, &rails, raster, height, p, s) {
                     plain = units;

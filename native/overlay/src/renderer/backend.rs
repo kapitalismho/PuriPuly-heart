@@ -1404,7 +1404,7 @@ impl WindowsCaptionRenderer {
                 &line.text,
                 line.font_size_px,
                 block.content_width_px,
-                line.font_size_px * 1.15,
+                super::layout::ordinary_paint_height(line.font_size_px),
             )?
         };
         render_text_layout_to_command_list(
@@ -2876,6 +2876,103 @@ mod tests {
             }
             renderer.d3d_context.Unmap(&staging, 0);
             pixels
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_graphics_ordinary_outlined_bounds_contain_centered_ink_and_clear_damage() {
+        let (width, height) = (2048_u32, 1056_u32);
+        let policy = CaptionLayoutPolicy::default();
+        let presentation = CaptionPresentation::default();
+        let mut renderer = super::WindowsCaptionRenderer::new(None, None).unwrap();
+        let mut reference = super::WindowsCaptionRenderer::new(None, None).unwrap();
+        let cases = [
+            ("READ", "en"),
+            ("ٱلرَّحْمَٰنِ", "ar"),
+            ("A\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}", "en"),
+            ("OK", "en"),
+        ];
+        for (i, (label, language)) in cases.into_iter().enumerate() {
+            let block = CaptionBlock::new("label", label)
+                .with_primary_language(language)
+                .with_slot(0, 300.);
+            let draw = |renderer: &mut super::WindowsCaptionRenderer| {
+                renderer
+                    .render(
+                        &policy,
+                        &presentation,
+                        vec![block.clone()],
+                        width,
+                        height,
+                        None,
+                        None,
+                    )
+                    .unwrap()
+            };
+            let frame = draw(&mut renderer);
+            assert_eq!(frame.diagnostics().directwrite_layout_success_count, 1);
+            let [line] = &frame.layout().visible_blocks[0].primary_lines[..] else {
+                panic!("expected one visible row for {label}")
+            };
+            assert_eq!(line.text, label);
+            let b = line.visual_bounds;
+            let bounds = [
+                b.left_px.floor() as i32,
+                b.top_px.floor() as i32,
+                b.right_px.ceil() as i32,
+                b.bottom_px.ceil() as i32,
+            ];
+            let pixels = texture_pixels(&renderer);
+            let mut ink = [width as i32, height as i32, 0, 0];
+            for (n, _) in pixels
+                .chunks_exact(4)
+                .enumerate()
+                .filter(|(_, p)| p[3] != 0)
+            {
+                let (x, y) = ((n % width as usize) as i32, (n / width as usize) as i32);
+                ink = [
+                    ink[0].min(x),
+                    ink[1].min(y),
+                    ink[2].max(x + 1),
+                    ink[3].max(y + 1),
+                ];
+            }
+            assert!(ink[0] < ink[2] && ink[1] < ink[3], "missing {label}");
+            if i == 2 {
+                assert!(
+                    ink[1] < 300,
+                    "stacked accent did not overhang its slot: {ink:?}"
+                );
+            }
+            assert!(
+                (ink[0] + ink[2] - width as i32).abs() < line.font_size_px as i32,
+                "not centered: {ink:?}"
+            );
+            assert!(
+                bounds[0] <= ink[0]
+                    && bounds[1] <= ink[1]
+                    && ink[2] <= bounds[2]
+                    && ink[3] <= bounds[3],
+                "{label}: {bounds:?} excludes {ink:?}"
+            );
+            assert!(
+                bounds
+                    .into_iter()
+                    .zip(ink)
+                    .all(|(edge, actual)| edge.abs_diff(actual) <= 2),
+                "{label}: {bounds:?} is not tight around {ink:?}"
+            );
+            if i != 0 {
+                let band = frame.layout().damage_band.unwrap();
+                assert!(band.bottom_px - band.top_px < height as f32);
+                reference.previous_layout = None;
+                draw(&mut reference);
+                assert!(
+                    pixels == texture_pixels(&reference),
+                    "stale damage after replacement with {label}"
+                );
+            }
         }
     }
 
