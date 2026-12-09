@@ -33,11 +33,13 @@ Credentials are stored in Windows Credential Manager or encrypted files. Removin
 
 Assistant requests
 
-Puri starts when you send a message, without a separate consent dialog. Messages, necessary conversation/tool results, and allowlisted app-state and diagnostic summaries pass through the project's relay to OpenAI. Voice transcripts, translations, audio, raw logs, complete settings, and keys are not automatically included.
+Puri starts when you send a message, without a separate consent dialog. To classify a request, the project's relay sends your current message, excerpts of up to four recent messages, and short task summaries directly to Google's Gemini Decision 1. If Google is unavailable, the same data may go through OpenRouter to Perplexity's Decider V1.3.
+
+Replies come from OpenAI's Terra. If Terra reaches the daily routing threshold or is unavailable, Meta's Muse Ember 1.1 may reply through OpenRouter. Reply providers receive messages, necessary conversation/tool history, and allowlisted app-state and diagnostic summaries. If a free OpenRouter offering is unavailable, the same model's paid offering may be used on the project's account. Voice transcripts, translations, audio, raw logs, complete settings, and keys are not automatically included.
 
 Enter keys only in secure Settings fields, never chat. Known-pattern blocking cannot detect every secret. Puri history stays in app memory, separate from voice transcripts. Reset can retain this app run's report archive; restarting clears it.
 
-Broker authenticates the installation and issues a short-lived token. Relay and OpenAI receive a derived installation identifier (HMAC), not the raw ID. Required usage/cost/error accounting and random prompt-turn identifiers are separate from optional statistics. Daily limits count submitted prompt turns, not model calls or cost. Ordinary relay storage and logs retain no conversation content, setting values, or raw diagnostics.
+Broker authenticates the installation and issues a short-lived token. Relay receives a derived installation identifier (HMAC), not the raw ID, and passes it only to OpenAI as a safety identifier. Google and OpenRouter requests carry neither it nor the prompt-turn identifier, but message content is not anonymous. Required usage/cost/error accounting and random prompt-turn identifiers are separate from optional statistics. Daily limits count submitted prompt turns, not model calls or cost. Ordinary relay storage and logs retain no conversation content, setting values, or raw diagnostics.
 
 OpenAI store:false does not mean Zero Data Retention. According to its data controls, checked 2026-10-30:
 - API data is not used for training unless opted in.
@@ -45,6 +47,12 @@ OpenAI store:false does not mean Zero Data Retention. According to its data cont
 - Encrypted prompt-cache tensors can remain up to 24 hours.
 - Special retention controls require provider approval.
 https://developers.openai.com/api/docs/guides/your-data
+
+Google (classification) uses the free Gemini API tier: inputs and outputs may be used to improve Google products and read by human reviewers, and are kept for 55 days for abuse monitoring and required legal disclosures. Do not send personal, sensitive, or confidential information. Google's terms require paid service for apps offered to users in the EEA, Switzerland, or the UK, and restrict use in apps likely to be accessed by people under 18.
+https://aistudio.google.com/docs/terms
+
+OpenRouter (fallback) requests are sent with data_collection: deny, and Muse requests with store:false; neither guarantees zero retention. The free Decider endpoint is listed as not training on or retaining prompts. Muse may be hosted by Meta (30-day prompt retention) or Google Vertex (no routine retention, but abuse-monitoring retention is possible); neither is listed as training on prompts. Hosts and terms can change.
+https://openrouter.ai/docs/guides/privacy/data-collection
 
 Voluntary support reports
 
