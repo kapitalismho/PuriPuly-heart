@@ -6,17 +6,65 @@ from types import SimpleNamespace
 
 import pytest
 
+from puripuly_heart.app.wiring import wiring_local_asr_provider_runtime
 from puripuly_heart.composition import application_runtime
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, SecretsIntent
+from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_GPU_MODEL_ID,
+    LOCAL_QWEN_GPU_MODEL_ID,
+)
+from puripuly_heart.core.local_asr.local_stt_runtime_installer import LocalSTTRuntimeInstallError
 from puripuly_heart.domain.events import STTSessionState, UIEvent, UIEventType
 from puripuly_heart.ui.i18n import get_locale, set_locale, t
 from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
 from puripuly_heart.ui.views.dashboard import DashboardView
+from tests.core.runtime.test_gpu_asr import FakeASRWorkerClient, FakeASRWorkerFactory
+from tests.core.runtime.test_local_asr_provisioning import MutableProvisioningBackend, _all_states
+from tests.core.runtime.test_local_asr_provisioning import _owner as provisioning_owner
 from tests.core.runtime.test_self_capture_session import RecordingAdmission, build_owner
 
 
 @pytest.fixture
-async def capture_dashboard(tmp_path, monkeypatch):
+def gpu_download_store():
+    class ModelStore(MutableProvisioningBackend):
+        fail_model_id = None
+
+        async def install(self, **kwargs):
+            if kwargs["model_id"] == self.fail_model_id:
+                raise LocalSTTRuntimeInstallError("controlled member failure")
+            return await super().install(**kwargs)
+
+    store = ModelStore(_all_states("missing"), release_install=asyncio.Event())
+    store.delivered = asyncio.Event()
+    return store
+
+
+@pytest.fixture
+async def capture_dashboard(tmp_path, monkeypatch, request, gpu_download_store):
+    gpu = getattr(request, "param", None) == "gpu"
+    if gpu:
+
+        def create_provisioning(*, gpu_install_result, **kwargs):
+            async def delivered(result):
+                await gpu_install_result(result)
+                gpu_download_store.delivered.set()
+
+            return provisioning_owner(
+                gpu_download_store, model_root=tmp_path, gpu_install_result=delivered, **kwargs
+            )
+
+        monkeypatch.setattr(
+            application_runtime, "create_local_asr_provisioning_owner", create_provisioning
+        )
+        monkeypatch.setattr(
+            "puripuly_heart.app.services.model_assets.inspect_local_stt_install_state",
+            lambda path, manifest: gpu_download_store.states[manifest.model_id],
+        )
+        monkeypatch.setattr(
+            wiring_local_asr_provider_runtime,
+            "DefaultASRWorkerProcessFactory",
+            lambda: FakeASRWorkerFactory([FakeASRWorkerClient(), FakeASRWorkerClient()]),
+        )
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-readiness-passphrase")
     for name in ("LOCALAPPDATA", "APPDATA", "HF_HOME"):
         directory = tmp_path / name
@@ -32,7 +80,7 @@ async def capture_dashboard(tmp_path, monkeypatch):
         base,
         intent=replace(
             base.intent,
-            stt=replace(base.intent.stt, provider="deepgram"),
+            stt=replace(base.intent.stt, provider="local_cohere_gpu" if gpu else "deepgram"),
             peer_stt=replace(base.intent.peer_stt, provider="deepgram"),
             secrets=SecretsIntent(backend="encrypted_file", encrypted_file_path="secrets.json"),
             osc=replace(base.intent.osc, connection_mode="off"),
@@ -55,7 +103,8 @@ async def capture_dashboard(tmp_path, monkeypatch):
             "_run_audio_loop",
             "_vad_sink",
         ):
-            setattr(owner, field, getattr(synthetic, field))
+            if field != "_admission" or not gpu:
+                setattr(owner, field, getattr(synthetic, field))
         return owner
 
     monkeypatch.setattr(
@@ -189,3 +238,68 @@ async def test_capture_restart_retains_translation_and_active_notice(capture_das
     assert dashboard.display_card._display_text.value == "Synthetic translation"
     dashboard._restore_status_display()
     assert dashboard.display_card._display_text.value == t("display.connected")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capture_dashboard", ["gpu"], indirect=True)
+@pytest.mark.parametrize("stay_on", [True, False])
+async def test_gpu_install_completion_settles_talk_button(
+    capture_dashboard, gpu_download_store, stay_on
+):
+    app, capture, dashboard, _, _ = capture_dashboard
+    task = None
+
+    def toggle(enabled):
+        nonlocal task
+        task = asyncio.create_task(app.set_stt_enabled(enabled))
+
+    dashboard.on_toggle_stt = toggle
+    dashboard._toggle_stt()
+    await asyncio.wait_for(task, 1)
+    await asyncio.wait_for(gpu_download_store.install_started.wait(), 1)
+    assert capture.snapshot.state.value == "admission_pending"
+    assert dashboard.stt_button._progress_control.visible
+    if not stay_on:
+        dashboard._toggle_stt()
+        await asyncio.wait_for(task, 1)
+    gpu_download_store.release_install.set()
+    await asyncio.wait_for(gpu_download_store.delivered.wait(), 2)
+    assert capture.snapshot.effective_active is stay_on
+    assert dashboard.is_stt_on is stay_on
+    assert dashboard.stt_button._is_on is stay_on
+    assert not dashboard.stt_button._progress_control.visible
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capture_dashboard", ["gpu"], indirect=True)
+@pytest.mark.parametrize("partial_failure", [True, False])
+async def test_stock_gpu_batch_projects_result_without_mislabeling_success(
+    capture_dashboard, gpu_download_store, partial_failure
+):
+    app, _, dashboard, _, _ = capture_dashboard
+    control = app.control()
+    control.bind_instance("gpu-install-batch")
+    first, second = LOCAL_QWEN_GPU_MODEL_ID, COHERE_GPU_MODEL_ID
+    if partial_failure:
+        gpu_download_store.fail_model_id = first
+    gpu_download_store.release_install.set()
+    command = await control.submit(
+        "models.install", {"backend": "gpu", "model_ids": [first, second]}, request_id="gpu-batch"
+    )
+    result = await control.wait(command["operation_id"], timeout=2)
+    assert result["terminal"] and result["status"] == ("degraded" if partial_failure else "applied")
+    assert result["failed_model_ids"] == ([first] if partial_failure else [])
+    assert result["installed_model_ids"] == ([second] if partial_failure else [first, second])
+    status = await control.query("models.status", {})
+    assets = {item["model_id"]: item["status"] for item in status["assets"]}
+    assert assets[first] == ("missing" if partial_failure else "installed")
+    assert assets[second] == "installed"
+    models = {item["model_id"]: item for item in status["state"]["models"]}
+    assert models[first]["operation"] == ("download_failed" if partial_failure else "idle")
+    assert models[second]["integrity"] == "ready"
+    assert (await control.query("gpu.status", {}))["state"]["ui_state"] == (
+        "install_failed" if partial_failure else "installed"
+    )
+    assert (dashboard._gpu_notice.status if dashboard._gpu_notice else None) == (
+        "install_failed" if partial_failure else None
+    )

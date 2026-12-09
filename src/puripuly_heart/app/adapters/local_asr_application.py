@@ -139,7 +139,6 @@ class LocalASRApplicationStateAdapter:
 @dataclass(frozen=True, slots=True)
 class LocalASRApplicationEffectsAdapter:
     self_capture_provider: Callable[[], SelfCaptureSessionOwner | None]
-    peer: Callable[[], PeerApplicationOwner]
     cpu_repair: Callable[[], LocalASRCpuRepairOwner]
     repair_request: Callable[[str, str, int | None], bool]
     dashboard_enabled_sink: Callable[[bool], None]
@@ -174,10 +173,7 @@ class LocalASRApplicationEffectsAdapter:
         if effect.type is LocalASRReadinessEffectType.SELF_DOWNLOAD_IN_PROGRESS:
             self._disable_self("local_stt.download_in_progress")
             return
-        if effect.type is LocalASRReadinessEffectType.DISABLE_PEER_UNSUPPORTED:
-            peer = self.peer()
-            peer.disable_intent()
-            peer.sync_effective_flags()
+        if effect.type is LocalASRReadinessEffectType.PEER_LANGUAGE_UNSUPPORTED:
             self.message_sink("local_stt.language_unsupported")
             return
         if effect.type is LocalASRReadinessEffectType.SYNC_NOTICE:

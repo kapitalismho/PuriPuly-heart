@@ -287,7 +287,6 @@ from puripuly_heart.core.runtime.vrchat_osc_presence import (
 from puripuly_heart.core.runtime_logging import RuntimeLoggingSinks
 from puripuly_heart.core.self_capture import (
     SelfCaptureSessionSnapshot,
-    SelfCaptureSessionState,
 )
 from puripuly_heart.core.telemetry import (
     AppActiveDayTelemetryService,
@@ -989,7 +988,7 @@ def compose_application_runtime(
             return
         if channel == "self":
             if pipeline.self_capture is not None and pipeline.self_capture.snapshot.desired_active:
-                await require_self_application().run_switch(desired=True)
+                await require_self_application().resume_after_model_install()
         elif peer_activation_requested():
             await refresh_overlay_runtime_dependencies()
 
@@ -1001,19 +1000,6 @@ def compose_application_runtime(
         return await require_gpu().validate_activation(
             channel, model_id=LOCAL_GPU_MODEL_BY_PROVIDER[provider]
         )
-
-    async def resume_self_after_cpu_repair() -> bool:
-        snapshot = await require_self_application().run_switch(desired=True)
-        presentation.set_dashboard_stt_enabled(
-            bool(
-                snapshot is not None
-                and snapshot.desired_active
-                and snapshot.state is not SelfCaptureSessionState.FAULTED
-                and snapshot.has_loop_task
-            )
-        )
-        require_local_asr().adapters.notice.sync()
-        return True
 
     async def resume_peer_after_cpu_repair() -> None:
         await refresh_overlay_runtime_dependencies()
@@ -1068,7 +1054,7 @@ def compose_application_runtime(
                         settings.require_committed()
                     )
                 ),
-                resume_self=resume_self_after_cpu_repair,
+                resume_self=lambda: require_self_application().resume_after_model_install(),
                 resume_peer=resume_peer_after_cpu_repair,
                 load_log_sink=require_local_asr_diagnostics().log_load_result,
             )
@@ -1801,9 +1787,7 @@ def compose_application_runtime(
             validate_gpu_activation=lambda: validate_gpu_activation("self"),
             effect_sink=(require_local_asr().adapters.effects.apply_self_admission),
         ),
-        ensure_peer_local_ready=lambda generation: require_local_asr().ensure_peer_ready(
-            activation_generation=generation,
-        ),
+        admit_peer_local=lambda: require_local_asr().readiness.admit_peer(),
         clock=clock,
         log_basic=log_basic,
         log_diagnostic=log_diagnostic,

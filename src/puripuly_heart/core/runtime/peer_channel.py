@@ -1136,6 +1136,12 @@ class PeerCaptureSessionOwner:
                     else PeerCaptureSessionState.STOPPING
                 )
                 if enabled:
+                    if (
+                        self._last_failure is not None
+                        and self._last_failure.reason is PeerCaptureFailureReason.ADMISSION_REJECTED
+                    ):
+                        self._last_failure = None
+                        self._admission_reason = None
                     setup_to_cancel = self._provider_setup_task
                     self._provider_setup_task = current_task
                 else:
@@ -2191,7 +2197,10 @@ class PeerCaptureSessionOwner:
         async with self._lock:
             if generation != self._generation or self._closed:
                 return
-            if config is not None and config.capture_target.kind == "process":
+            if reason is PeerCaptureFailureReason.ADMISSION_REJECTED:
+                self._retry_required_capture_target = None
+                self._last_failure_unavailable_reason = None
+            elif config is not None and config.capture_target.kind == "process":
                 self._retry_required_capture_target = config.capture_target
             self._last_failure = diagnostic
             if (

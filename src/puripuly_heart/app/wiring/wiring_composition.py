@@ -80,6 +80,7 @@ from puripuly_heart.app.services.provider.provider_credential_verification impor
 from puripuly_heart.config.alibaba_connection import AlibabaConnection
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeRecoveryQuiesce
 from puripuly_heart.core.peer_capture import (
+    PeerCaptureAdmission,
     PeerCaptureAdmissionPort,
     PeerCaptureTargetResolverPort,
 )
@@ -442,7 +443,7 @@ def create_peer_capture_audio_loop_adapter(
 def create_peer_capture_admission_adapter(
     *,
     runtime_available: Callable[[], bool],
-    ensure_local_ready: Callable[[], Awaitable[bool]],
+    ensure_local_ready: Callable[[], Awaitable[PeerCaptureAdmission]],
 ) -> PeerCaptureAdmissionPort:
     from puripuly_heart.app.adapters.peer_capture.peer_capture_admission import (
         PeerCaptureAdmissionAdapter,

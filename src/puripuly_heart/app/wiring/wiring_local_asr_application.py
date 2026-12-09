@@ -27,6 +27,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     ProviderRuntimeChannelSnapshot,
 )
 from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRProvisioningPort
+from puripuly_heart.core.peer_capture import PeerCaptureAdmissionStatus
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
 
 from .wiring_composition import (
@@ -79,9 +80,8 @@ class LocalASRApplicationRuntime:
         *,
         activation_generation: int | None = None,
     ) -> bool:
-        return await self.readiness.ensure_peer_ready(
-            activation_generation=activation_generation,
-        )
+        result = await self.readiness.admit_peer(activation_generation=activation_generation)
+        return result.status is PeerCaptureAdmissionStatus.ADMITTED
 
     async def close(self) -> None:
         self.cpu_repair.reset_all()
@@ -143,7 +143,6 @@ def compose_local_asr_application(
 
     effects = LocalASRApplicationEffectsAdapter(
         self_capture_provider=self_capture_provider,
-        peer=peer_provider,
         cpu_repair=repair,
         repair_request=lambda status, channel, generation: repair().request_repair(
             LocalASRCpuRepairRequest(

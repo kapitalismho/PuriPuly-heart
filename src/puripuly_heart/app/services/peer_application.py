@@ -18,6 +18,7 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureProviderStatus,
     PeerCaptureSessionConfig,
     PeerCaptureSessionSnapshot,
+    PeerCaptureSessionState,
 )
 from puripuly_heart.core.runtime.peer_channel import (
     PeerCaptureSessionOwner,
@@ -638,7 +639,10 @@ class PeerApplicationOwner:
                 self._model_loading = False
                 self.sync_local_notice()
                 self.presentation_changed()
-        if runtime.snapshot.provider_status is PeerCaptureProviderStatus.PENDING:
+        if runtime.snapshot.provider_status is PeerCaptureProviderStatus.PENDING or (
+            runtime.snapshot.failure_reason is PeerCaptureFailureReason.ADMISSION_REJECTED
+            and not runtime.snapshot.desired_active
+        ):
             self.sync_effective_flags()
             return
         if self.capture_runtime_convergence(config, state) is False:
@@ -746,6 +750,15 @@ class PeerApplicationOwner:
             return
         previous = self._last_runtime_state_summary
         self._last_runtime_state_summary = summary
+        if (
+            snapshot.state is PeerCaptureSessionState.FAULTED
+            and snapshot.failure_reason is PeerCaptureFailureReason.ADMISSION_REJECTED
+            and not snapshot.desired_active
+        ):
+            self.disable_intent()
+            self.clear_cpu_pending()
+            self.clear_gpu_pending()
+            self.sync_effective_flags()
         cause = (
             snapshot.failure_reason.value
             if snapshot.failure_reason is not None

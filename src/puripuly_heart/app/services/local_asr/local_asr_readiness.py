@@ -21,6 +21,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     LocalSTTModelMissingError,
 )
 from puripuly_heart.core.local_asr.local_stt_catalog import LocalCPUAutoUnavailableError
+from puripuly_heart.core.peer_capture import PeerCaptureAdmission, PeerCaptureAdmissionStatus
 
 from .local_asr_cpu_repair import (
     LocalASRCpuRepairOwner,
@@ -38,7 +39,7 @@ class LocalASRReadinessEffectType(str, Enum):
     DISABLE_SELF_UNSUPPORTED = "disable_self_unsupported"
     DISABLE_SELF_INVALID = "disable_self_invalid"
     SELF_DOWNLOAD_IN_PROGRESS = "self_download_in_progress"
-    DISABLE_PEER_UNSUPPORTED = "disable_peer_unsupported"
+    PEER_LANGUAGE_UNSUPPORTED = "peer_language_unsupported"
     SYNC_NOTICE = "sync_notice"
 
 
@@ -231,60 +232,82 @@ class LocalASRReadinessOwner:
                 activation_generation=activation_generation,
             )
 
-    async def ensure_peer_ready(
+    async def admit_peer(
         self,
         *,
         activation_generation: int | None = None,
-    ) -> bool:
+    ) -> PeerCaptureAdmission:
         if not self._peer_activation_is_current(activation_generation):
-            return False
+            return PeerCaptureAdmission(PeerCaptureAdmissionStatus.REJECTED, reason="superseded")
         state = self.state_provider()
-        if state.peer_provider in LOCAL_GPU_PROVIDERS:
-            if not resolve_local_asr_selection(
-                state.peer_provider, state.peer_source_language
-            ).supported:
-                self._emit(LocalASRReadinessEffectType.DISABLE_PEER_UNSUPPORTED)
-                return False
-            return await self.validate_gpu_activation() == "ready"
-        if not state.settings_available or not state.peer_requested:
-            return True
-        if state.peer_provider is None:
-            return False
-        decision = resolve_local_asr_selection(
-            state.peer_provider,
-            state.peer_source_language,
-        )
-        if not decision.supported:
-            self._emit(LocalASRReadinessEffectType.DISABLE_PEER_UNSUPPORTED)
-            return False
+        if not state.settings_available:
+            return PeerCaptureAdmission(
+                PeerCaptureAdmissionStatus.REJECTED, reason="runtime_unavailable"
+            )
+        gpu = state.peer_provider in LOCAL_GPU_PROVIDERS
+        if (
+            not gpu
+            and state.peer_provider is not None
+            and state.peer_provider not in LOCAL_CPU_PROVIDERS
+        ):
+            return PeerCaptureAdmission(PeerCaptureAdmissionStatus.ADMITTED)
+        if state.peer_provider is None or (not gpu and not state.peer_requested):
+            return PeerCaptureAdmission(
+                PeerCaptureAdmissionStatus.REJECTED, reason="provider_unavailable"
+            )
+        if not resolve_local_asr_selection(
+            state.peer_provider, state.peer_source_language
+        ).supported:
+            if activation_generation is None:
+                self._emit(LocalASRReadinessEffectType.PEER_LANGUAGE_UNSUPPORTED)
+            return PeerCaptureAdmission(
+                PeerCaptureAdmissionStatus.REJECTED, reason="language_unsupported"
+            )
+        if gpu:
+            status = await self.validate_gpu_activation()
+            if status == "ready":
+                return PeerCaptureAdmission(PeerCaptureAdmissionStatus.ADMITTED)
+            if status == "installing":
+                return PeerCaptureAdmission(
+                    PeerCaptureAdmissionStatus.PENDING, reason=status, retain_intent=True
+                )
+            return PeerCaptureAdmission(PeerCaptureAdmissionStatus.REJECTED, reason=status)
         current_status = local_asr_status_for_provider(
-            self.provisioning_provider().snapshot,
-            state.peer_provider,
+            self.provisioning_provider().snapshot, state.peer_provider
         )
         if current_status == "downloading":
             self.cpu_repair_owner.retain_pending("peer")
             self._emit(LocalASRReadinessEffectType.SYNC_NOTICE)
-            return False
-        if current_status in {"missing", "invalid", "download_failed"}:
-            return self._request_repair(
-                current_status,
+        elif current_status in {"missing", "invalid", "download_failed"}:
+            self._request_repair(
+                current_status, channel="peer", activation_generation=activation_generation
+            )
+        else:
+            required = required_local_asr_model_ids(state.peer_provider)
+            snapshot = await self.provisioning_provider().inspect_cpu(required)
+            if not self._peer_activation_is_current(activation_generation):
+                return PeerCaptureAdmission(
+                    PeerCaptureAdmissionStatus.REJECTED, reason="superseded"
+                )
+            unavailable = snapshot.unavailable_model_ids(required)
+            if not unavailable:
+                self._emit(LocalASRReadinessEffectType.SYNC_NOTICE)
+                return PeerCaptureAdmission(PeerCaptureAdmissionStatus.ADMITTED)
+            self._request_repair(
+                self._snapshot_unavailable_status(snapshot, required),
                 channel="peer",
+                model_ids=unavailable,
                 activation_generation=activation_generation,
             )
-        required_model_ids = required_local_asr_model_ids(state.peer_provider)
-        strict_snapshot = await self.provisioning_provider().inspect_cpu(required_model_ids)
-        if not self._peer_activation_is_current(activation_generation):
-            return False
-        unavailable_model_ids = strict_snapshot.unavailable_model_ids(required_model_ids)
-        if unavailable_model_ids:
-            return self._request_repair(
-                self._snapshot_unavailable_status(strict_snapshot, required_model_ids),
-                channel="peer",
-                model_ids=unavailable_model_ids,
-                activation_generation=activation_generation,
+        if self.cpu_repair_owner.snapshot.peer_pending:
+            return PeerCaptureAdmission(
+                PeerCaptureAdmissionStatus.PENDING,
+                reason="provider_unavailable",
+                retain_intent=True,
             )
-        self._emit(LocalASRReadinessEffectType.SYNC_NOTICE)
-        return True
+        return PeerCaptureAdmission(
+            PeerCaptureAdmissionStatus.REJECTED, reason="provider_unavailable"
+        )
 
     def _request_repair(
         self,

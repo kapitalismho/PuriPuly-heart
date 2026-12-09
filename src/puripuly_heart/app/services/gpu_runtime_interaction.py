@@ -88,7 +88,7 @@ class GpuRuntimeInteractionOwner:
     _discovery_failure_state: str | None = field(init=False, default=None, repr=False)
     _discovery_origin: str = field(init=False, default="settings", repr=False)
     _pending_models: dict[GpuASRChannel, str] = field(init=False, default_factory=dict, repr=False)
-    _active_download_model_id: str | None = field(init=False, default=None, repr=False)
+    _active_download_models: dict[str, None] = field(init=False, default_factory=dict, repr=False)
     _provisioning_owner: LocalASRGpuProvisioningOwner = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -244,7 +244,7 @@ class GpuRuntimeInteractionOwner:
     def observe_provisioning(self, snapshot: LocalASRProvisioningSnapshot) -> None:
         activity = snapshot.activity_for("gpu")
         if activity is not None:
-            self._active_download_model_id = activity.model_id
+            self._active_download_models[activity.model_id] = None
             self._notice_model_id = activity.model_id
             self.set_ui_state(
                 "installing",
@@ -252,9 +252,12 @@ class GpuRuntimeInteractionOwner:
                 publish_notice=True,
                 origin=activity.origin,
             )
-        elif self._active_download_model_id is not None:
-            model = snapshot.state_for(self._active_download_model_id)
-            self._active_download_model_id = None
+        elif self._active_download_models:
+            for model_id in self._active_download_models:
+                model = snapshot.state_for(model_id)
+                if model.status == "download_failed":
+                    break
+            self._active_download_models.clear()
             self._notice_model_id = model.model_id
             if model.status == "download_failed":
                 self.set_ui_state("install_failed", publish_notice=True)

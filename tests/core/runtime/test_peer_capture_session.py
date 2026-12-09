@@ -3036,11 +3036,15 @@ async def test_admission_pending_and_rejected_do_not_open_resources(
     admission.result = PeerCaptureAdmission(status, reason="consent", retain_intent=False)
     owner, _admission, resolver, provider, sources, _sink = make_owner(admission=admission)
 
-    snapshot = await owner.apply_intent(make_config(), enabled=True)
+    target = PeerCaptureTargetIntent(
+        kind="process", process_kind="generic_executable", executable_identity=r"c:\apps\game.exe"
+    )
+    snapshot = await owner.apply_intent(make_config(target=target), enabled=True)
 
     assert snapshot.state is expected_state
     assert snapshot.desired_active is desired_active
     assert snapshot.admission_reason == "consent"
+    assert not snapshot.retry_available and not await owner.retry_process_capture()
     assert resolver.calls == []
     assert provider.requests == []
     assert sources == []
