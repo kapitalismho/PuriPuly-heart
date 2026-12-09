@@ -255,6 +255,11 @@ async def test_model_manager_gpu_download_settles_dashboard_notice(
                         origin="model_assets",
                         progress_percent=percent,
                         generation=1,
+                        failed_model_ids=(
+                            (COHERE_GPU_MODEL_ID,)
+                            if operation == "download_failed" and percent == 100
+                            else ()
+                        ),
                     ),
                 ),
             )

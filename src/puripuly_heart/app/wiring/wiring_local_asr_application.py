@@ -16,7 +16,10 @@ from puripuly_heart.app.services.local_asr.local_asr_cpu_repair import (
     LocalASRCpuRepairOwner,
     LocalASRCpuRepairRequest,
 )
-from puripuly_heart.app.services.local_asr.local_asr_readiness import LocalASRReadinessOwner
+from puripuly_heart.app.services.local_asr.local_asr_readiness import (
+    LocalASRReadinessGpuValidator,
+    LocalASRReadinessOwner,
+)
 from puripuly_heart.app.services.local_asr.local_asr_selection import (
     local_asr_status_for_provider,
     required_local_asr_model_ids,
@@ -95,7 +98,7 @@ def compose_local_asr_application(
     self_capture_provider: Callable[[], SelfCaptureSessionOwner | None],
     peer_provider: Callable[[], PeerApplicationOwner],
     provisioning_provider: Callable[[], LocalASRProvisioningPort],
-    validate_gpu_activation: Callable[[], Awaitable[str]],
+    validate_gpu_activation: LocalASRReadinessGpuValidator,
     dashboard_enabled_sink: Callable[[bool], None],
     dashboard_needs_key_sink: Callable[[bool], None],
     message_sink: Callable[[str], None],

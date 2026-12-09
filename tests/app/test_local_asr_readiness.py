@@ -69,7 +69,7 @@ async def test_cpu_readiness_preserves_selection_and_only_repairs_asset_failures
         self_source_language="ca" if outcome == "unsupported" else "ko-KR",
         peer_source_language="en",
         self_desired=True,
-        peer_requested=False,
+        peer_activation_requested=False,
         self_activation_generation=1,
         peer_activation_generation=1,
     )
@@ -113,7 +113,7 @@ async def test_cpu_readiness_preserves_selection_and_only_repairs_asset_failures
         ),
         rebuild_self_provider=idle,
         probe_self_provider=probe,
-        validate_gpu_activation=idle,
+        validate_gpu_activation=lambda current: pytest.fail("unexpected GPU validation"),
         load_log_sink=lambda **fields: logs.append(fields),
     )
 

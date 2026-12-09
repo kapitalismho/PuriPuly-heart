@@ -53,6 +53,7 @@ class LocalASRProvisioningActivity:
     origin: str
     progress_percent: int | None
     generation: int
+    failed_model_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

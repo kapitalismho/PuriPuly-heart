@@ -6,6 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from puripuly_heart.app.adapters.local_asr_application import (
+    LocalASRApplicationSettings,
+    LocalASRApplicationStateAdapter,
+)
 from puripuly_heart.app.adapters.peer_capture.peer_capture_admission import (
     PeerCaptureAdmissionAdapter,
 )
@@ -20,7 +24,6 @@ from puripuly_heart.app.services.application_control import ApplicationControlOw
 from puripuly_heart.app.services.application_control_events import ControlEvents
 from puripuly_heart.app.services.local_asr.local_asr_readiness import (
     LocalASRReadinessOwner,
-    LocalASRReadinessState,
 )
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
@@ -28,10 +31,18 @@ from puripuly_heart.app.services.settings.settings_transaction_result import (
 from puripuly_heart.app.wiring.wiring_local_asr_application import LocalASRApplicationRuntime
 from puripuly_heart.app.wiring.wiring_stt_factory import build_peer_stt_provider_request
 from puripuly_heart.config.provider_values import STTProviderName
+from puripuly_heart.config.settings_vnext.schema import (
+    CaptureTargetIntent,
+    ProcessCaptureTargetIntent,
+)
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.local_asr.local_stt_assets import COHERE_GPU_MODEL_ID
 from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
-from puripuly_heart.core.peer_capture import PeerCaptureSessionState
+from puripuly_heart.core.peer_capture import (
+    PeerCaptureSessionState,
+    PeerCaptureTargetResolution,
+    PeerCaptureTargetStatus,
+)
 from puripuly_heart.core.runtime.peer_channel import PeerCaptureSessionOwner
 from tests.app.test_gpu_runtime_interaction import _owner as gpu_interaction
 from tests.app.test_peer_application import Harness
@@ -43,13 +54,169 @@ from tests.app.test_stt_provider_apply_vertical import (
 )
 from tests.app.test_wiring_local_asr_provider_runtime import (
     _first_self_terminal,
+    _ledger_speech_events,
     _production_gpu_owner,
     _self_gpu_capture,
 )
 from tests.core.runtime.test_gpu_asr import DEVICE, FakeASRWorkerClient
-from tests.core.runtime.test_local_asr_provisioning import MutableProvisioningBackend, _all_states
+from tests.core.runtime.test_local_asr_provisioning import (
+    MutableProvisioningBackend,
+    _all_states,
+    _state,
+)
 from tests.core.runtime.test_local_asr_provisioning import _owner as provisioning_owner
+from tests.core.runtime.test_peer_capture_session import FakeTargetResolver
 from tests.core.runtime.test_self_capture_session import LoopHarness, RecordingSource
+
+
+def _peer_command_owners(
+    peer_provider,
+    language,
+    installs,
+    runtime,
+    interaction,
+    self_capture,
+    resolver,
+    *,
+    process=False,
+):
+    harness = Harness()
+    harness.settings.provider.peer_stt = STTProviderName(peer_provider)
+    harness.settings.ui.peer_translation_eula_accepted = True
+    canonical = _peer_settings(peer_provider)
+    harness.settings.canonical = replace(
+        canonical,
+        intent=replace(
+            canonical.intent,
+            languages=replace(
+                canonical.intent.languages,
+                peer_source_language=language,
+                peer_expected_languages=(language,),
+            ),
+        ),
+    )
+    if process:
+        value = harness.settings.canonical
+        harness.settings.canonical = replace(
+            value,
+            intent=replace(
+                value.intent,
+                desktop_audio=replace(
+                    value.intent.desktop_audio,
+                    capture_target=CaptureTargetIntent(
+                        kind="process",
+                        process=ProcessCaptureTargetIntent(
+                            kind="generic_executable",
+                            executable_identity=r"c:\synthetic\target.exe",
+                        ),
+                    ),
+                ),
+            ),
+        )
+    peer_app = harness.owner()
+
+    def local_settings():
+        return LocalASRApplicationSettings(
+            locale="en",
+            self_provider="local_cohere_gpu",
+            peer_provider=harness.settings.provider.peer_stt.value,
+            self_source_language="en",
+            peer_source_language=language,
+            self_gpu_provider=True,
+            peer_gpu_provider=harness.settings.provider.peer_stt.value
+            in LOCAL_GPU_MODEL_BY_PROVIDER,
+            peer_requested=peer_app.local_stt_requested(),
+            peer_activation_requested=peer_app.activation_requested(
+                intent_enabled=harness.settings.ui.peer_translation_enabled,
+                eula_accepted=harness.settings.ui.peer_translation_eula_accepted,
+            ),
+        )
+
+    state = LocalASRApplicationStateAdapter(
+        local_settings,
+        lambda: True,
+        lambda: self_capture,
+        lambda: peer_app,
+        lambda: installs.snapshot,
+    )
+    peer_pending = asyncio.Event()
+    effects = []
+    readiness = LocalASRReadinessOwner(
+        state_provider=state.readiness,
+        provisioning_provider=lambda: installs,
+        cpu_repair_owner=None,
+        effect_sink=effects.append,
+        self_provider_available=lambda: True,
+        self_channel_provider=lambda: runtime.snapshot.channel_for("self"),
+        rebuild_self_provider=_noop,
+        probe_self_provider=_noop,
+        validate_gpu_activation=lambda current: interaction.validate_activation(
+            "peer",
+            model_id=LOCAL_GPU_MODEL_BY_PROVIDER[harness.settings.provider.peer_stt.value],
+            is_current=current,
+        ),
+        load_log_sink=lambda **kwargs: None,
+    )
+    local_app = LocalASRApplicationRuntime(None, None, readiness, lambda: installs)
+    peer_app.ensure_local_ready = lambda generation: local_app.ensure_peer_ready(
+        activation_generation=generation
+    )
+    peer_app.clear_gpu_pending = lambda: interaction.clear_pending("peer")
+    events = ControlEvents()
+
+    def state_changed(state):
+        peer_app.on_runtime_state_changed(state)
+        events.publish({"topic": "capture", "channel": "peer"})
+        if state.state is PeerCaptureSessionState.ADMISSION_PENDING:
+            peer_pending.set()
+
+    peer_loop = LoopHarness()
+    peer_capture = PeerCaptureSessionOwner(
+        admission=PeerCaptureAdmissionAdapter(lambda: True, readiness.admit_peer),
+        target_resolver=resolver,
+        provider=PeerCaptureProviderAdapter(runtime, _ChannelReset()),
+        clock=FakeClock(),
+        provider_request_factory=lambda config, warmup: build_peer_stt_provider_request(
+            config, gpu_device_id=DEVICE.device_id, warmup=warmup
+        ),
+        source_factory=lambda config, target: RecordingSource(),
+        vad_factory=lambda config: object(),
+        run_audio_loop=peer_loop.run,
+        vad_sink=SimpleNamespace(
+            handle_owned_vad_event=lambda event: runtime.handle_owned_vad_event("peer", event)
+        ),
+        state_changed=state_changed,
+    )
+    peer_app.bind_runtime(peer_capture)
+    control = ApplicationControlOwner(
+        application=SimpleNamespace(
+            state=lambda: harness.settings.ui,
+            compatibility_settings=lambda: harness.settings.canonical,
+            retry_peer_process_capture=peer_app.retry_process_capture,
+            set_peer_translation_enabled=peer_app.set_enabled,
+        ),
+        settings=SimpleNamespace(
+            committed_settings=harness.settings.canonical, observe_commits=lambda callback: None
+        ),
+        pipeline=SimpleNamespace(
+            self_capture=self_capture,
+            local_asr_runtime=runtime,
+            current=SimpleNamespace(peer_capture=peer_capture),
+        ),
+        results=SettingsTransactionResultOwner(),
+        events=events,
+        provisioning=lambda: installs,
+        gpu=lambda: interaction,
+        peer=lambda: peer_app,
+        calibration=lambda: None,
+        gemma=lambda: None,
+        sync_ui=lambda: None,
+        locale_choices=("en",),
+        localize=lambda key: key,
+        gemma_selection=lambda _: None,
+    )
+    control.bind_instance("peer-admission")
+    return harness, peer_app, peer_capture, peer_loop, peer_pending, effects, control
 
 
 @pytest.mark.asyncio
@@ -63,7 +230,6 @@ async def test_peer_capture_command_settles_against_an_incumbent_self(tmp_path, 
     )
     gate = asyncio.Event()
     delivered = asyncio.Event()
-    peer_pending = asyncio.Event()
     store = MutableProvisioningBackend(
         _all_states("missing" if missing else "ready"), release_install=gate
     )
@@ -101,108 +267,17 @@ async def test_peer_capture_command_settles_against_an_incumbent_self(tmp_path, 
     self_capture, self_config, self_loop = _self_gpu_capture(
         runtime, "local_cohere_gpu", lambda _: RecordingSource(), admission=self_admission
     )
-    harness = Harness()
-    harness.settings.provider.peer_stt = STTProviderName(peer_provider)
-    harness.settings.ui.peer_translation_eula_accepted = True
-    canonical = _peer_settings(peer_provider)
-    language = "fi" if scenario == "unsupported_cpu" else "ko"
-    harness.settings.canonical = replace(
-        canonical,
-        intent=replace(
-            canonical.intent,
-            languages=replace(
-                canonical.intent.languages,
-                peer_source_language=language,
-                peer_expected_languages=(language,),
-            ),
-        ),
-    )
-    peer_app = harness.owner()
-    effects = []
-    readiness = LocalASRReadinessOwner(
-        state_provider=lambda: LocalASRReadinessState(
-            True,
-            True,
-            "local_cohere_gpu",
+    harness, peer_app, peer_capture, peer_loop, peer_pending, effects, control = (
+        _peer_command_owners(
             peer_provider,
-            "en",
-            language,
-            True,
-            peer_app.local_stt_requested(),
-            self_capture.snapshot.generation,
-            peer_app.activation_generation,
-        ),
-        provisioning_provider=lambda: installs,
-        cpu_repair_owner=None,
-        effect_sink=effects.append,
-        self_provider_available=lambda: True,
-        self_channel_provider=lambda: runtime.snapshot.channel_for("self"),
-        rebuild_self_provider=_noop,
-        probe_self_provider=_noop,
-        validate_gpu_activation=lambda: interaction.validate_activation(
-            "peer", model_id=LOCAL_GPU_MODEL_BY_PROVIDER[peer_provider]
-        ),
-        load_log_sink=lambda **kwargs: None,
+            "fi" if scenario == "unsupported_cpu" else "ko",
+            installs,
+            runtime,
+            interaction,
+            self_capture,
+            _PeerTargetResolver(),
+        )
     )
-    local_app = LocalASRApplicationRuntime(None, None, readiness, lambda: installs)
-    peer_app.ensure_local_ready = lambda generation: local_app.ensure_peer_ready(
-        activation_generation=generation
-    )
-    peer_app.clear_gpu_pending = lambda: interaction.clear_pending("peer")
-    events = ControlEvents()
-
-    def state_changed(state):
-        peer_app.on_runtime_state_changed(state)
-        events.publish({"topic": "capture", "channel": "peer"})
-        if state.state is PeerCaptureSessionState.ADMISSION_PENDING:
-            peer_pending.set()
-
-    peer_loop = LoopHarness()
-    peer_capture = PeerCaptureSessionOwner(
-        admission=PeerCaptureAdmissionAdapter(lambda: True, readiness.admit_peer),
-        target_resolver=_PeerTargetResolver(),
-        provider=PeerCaptureProviderAdapter(runtime, _ChannelReset()),
-        clock=FakeClock(),
-        provider_request_factory=lambda config, warmup: build_peer_stt_provider_request(
-            config, gpu_device_id=DEVICE.device_id, warmup=warmup
-        ),
-        source_factory=lambda config, target: RecordingSource(),
-        vad_factory=lambda config: object(),
-        run_audio_loop=peer_loop.run,
-        vad_sink=SimpleNamespace(
-            handle_owned_vad_event=lambda event: runtime.handle_owned_vad_event("peer", event)
-        ),
-        state_changed=state_changed,
-    )
-    peer_app.bind_runtime(peer_capture)
-    settings = harness.settings.canonical
-    control = ApplicationControlOwner(
-        application=SimpleNamespace(
-            state=lambda: harness.settings.ui,
-            compatibility_settings=lambda: settings,
-            set_peer_translation_enabled=peer_app.set_enabled,
-        ),
-        settings=SimpleNamespace(
-            committed_settings=settings, observe_commits=lambda callback: None
-        ),
-        pipeline=SimpleNamespace(
-            self_capture=self_capture,
-            local_asr_runtime=runtime,
-            current=SimpleNamespace(peer_capture=peer_capture),
-        ),
-        results=SettingsTransactionResultOwner(),
-        events=events,
-        provisioning=lambda: installs,
-        gpu=lambda: interaction,
-        peer=lambda: peer_app,
-        calibration=lambda: None,
-        gemma=lambda: None,
-        sync_ui=lambda: None,
-        locale_choices=("en",),
-        localize=lambda key: key,
-        gemma_selection=lambda _: None,
-    )
-    control.bind_instance("peer-admission")
     try:
         await runtime.start()
         initial = await self_capture.apply_intent(self_config, enabled=True)
@@ -248,7 +323,7 @@ async def test_peer_capture_command_settles_against_an_incumbent_self(tmp_path, 
             if missing:
                 peer_provider = "local_cohere_gpu"
                 harness.settings.provider.peer_stt = STTProviderName(peer_provider)
-                settings = harness.settings.canonical = _peer_settings(peer_provider)
+                harness.settings.canonical = _peer_settings(peer_provider)
                 retry = await control.submit(
                     "capture.set", {"channel": "peer", "enabled": True}, request_id="peer-retry"
                 )
@@ -273,4 +348,105 @@ async def test_peer_capture_command_settles_against_an_incumbent_self(tmp_path, 
         await installs.close()
         await peer_capture.close()
         await self_capture.close()
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider,interruption",
+    [
+        ("local_cohere_gpu", None),
+        ("local_qwen_gpu", None),
+        ("local_cohere_gpu", "disable"),
+        ("local_cohere_gpu", "cancel"),
+    ],
+)
+async def test_process_target_retry_honors_current_gpu_peer_and_publishes(
+    tmp_path, monkeypatch, provider, interruption
+):
+    store = MutableProvisioningBackend(_all_states())
+    installs = provisioning_owner(store, model_root=tmp_path)
+    runtime, workers, _, peer_events = _production_gpu_owner(
+        tmp_path, FakeASRWorkerClient(), provisioning=installs
+    )
+    interaction, _ = gpu_interaction(runtime, installs)
+    gpu_settings = replace(interaction.state_provider(), device_id=DEVICE.device_id)
+    interaction.state_provider = lambda: gpu_settings
+    target = FakeTargetResolver()
+    target.results = [
+        PeerCaptureTargetResolution(PeerCaptureTargetStatus.UNAVAILABLE, reason="no_process")
+    ]
+    harness, peer_app, capture, loop, _, _, control = _peer_command_owners(
+        provider, "ko", installs, runtime, interaction, None, target, process=True
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+    try:
+        await runtime.start()
+        start = await control.submit(
+            "capture.set", {"channel": "peer", "enabled": True}, request_id="before-target"
+        )
+        failed = await control.wait(start["operation_id"], timeout=2)
+        assert failed["terminal"] and failed["status"] != "applied"
+        assert capture.snapshot.retry_available and capture.snapshot.target_reason == "no_process"
+        assert (
+            capture.snapshot.failure_reason.value == "target_unavailable"
+            and not loop.started.is_set()
+        )
+        assert harness.settings.ui.peer_translation_enabled and len(target.calls) == 1
+        if interruption:
+            model = LOCAL_GPU_MODEL_BY_PROVIDER[provider]
+            store.states[model] = _state("missing", model)
+            inspect_ready = runtime.inspect_gpu_readiness
+
+            async def blocked(**kwargs):
+                entered.set()
+                await release.wait()
+                return await inspect_ready(**kwargs)
+
+            monkeypatch.setattr(runtime, "inspect_gpu_readiness", blocked)
+        retry = await control.submit("audio.retry", {}, request_id="after-target")
+        if interruption:
+            await asyncio.wait_for(entered.wait(), 1)
+            if interruption == "disable":
+                await peer_app.set_enabled(False)
+                assert not harness.settings.ui.peer_translation_enabled
+            else:
+                assert (await control.cancel(retry["operation_id"]))[
+                    "cancellation"
+                ] == "unsupported"
+                control.freeze_ingress()
+            release.set()
+        receipt = await control.wait(retry["operation_id"], timeout=2)
+        assert receipt["terminal"], receipt
+        if interruption:
+            assert receipt["status"] == (
+                "failed" if interruption == "disable" else "interrupted"
+            ), receipt
+            assert len(target.calls) == 1 and not loop.started.is_set()
+            assert (
+                not capture.snapshot.effective_active and not interaction.snapshot.pending_channels
+            )
+            assert not store.install_calls and workers.modes == ["discovery"]
+        else:
+            assert receipt["status"] == "applied", receipt
+            assert len(target.calls) == 2 and target.calls[0] == target.calls[1]
+            assert capture.snapshot.effective_active and not capture.snapshot.retry_available
+            assert runtime.snapshot.gpu.configured_model_id == LOCAL_GPU_MODEL_BY_PROVIDER[provider]
+            await asyncio.wait_for(loop.started.wait(), 1)
+            call = loop.calls[-1]
+            start, end = _ledger_speech_events(call["segment_ledger"], content_samples=1600)
+            await call["sink"].handle_owned_vad_event(start)
+            await call["sink"].handle_owned_vad_event(end)
+            published = await asyncio.wait_for(peer_events.get(), 1)
+            assert (published.outcome, published.text, published.identity.segment) == (
+                "final",
+                "peer-1",
+                start.segment.identity,
+            )
+    finally:
+        release.set()
+        control.freeze_ingress()
+        await control.drain_operations()
+        await capture.close()
+        await installs.close()
         await runtime.close()

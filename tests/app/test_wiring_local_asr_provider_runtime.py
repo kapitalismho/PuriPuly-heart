@@ -416,6 +416,14 @@ def _retention_owned_events(
     content_samples: int,
     prefix_samples: int = 0,
 ) -> tuple[object, object]:
+    return _ledger_speech_events(
+        PeerAudioSegmentLedger(activation_generation=1, settings=settings),
+        content_samples=content_samples,
+        prefix_samples=prefix_samples,
+    )
+
+
+def _ledger_speech_events(ledger, *, content_samples, prefix_samples=0):
     segment_id = uuid4()
     total = prefix_samples + content_samples
     capture = AudioCaptureSpan(
@@ -430,7 +438,6 @@ def _retention_owned_events(
         normalized_start_sample=prefix_samples,
         normalized_end_sample=total,
     )
-    ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings)
     start = ledger.observe_vad_event(
         SpeechStart(
             segment_id,

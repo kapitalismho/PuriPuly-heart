@@ -992,13 +992,15 @@ def compose_application_runtime(
         elif peer_activation_requested():
             await refresh_overlay_runtime_dependencies()
 
-    async def validate_gpu_activation(channel: GpuASRChannel) -> str:
+    async def validate_gpu_activation(
+        channel: GpuASRChannel, is_current: Callable[[], bool] | None = None
+    ) -> str:
         settings = current_settings()
         if settings is None:
             return "gpu_unavailable"
         provider = (settings.intent.stt if channel == "self" else settings.intent.peer_stt).provider
         return await require_gpu().validate_activation(
-            channel, model_id=LOCAL_GPU_MODEL_BY_PROVIDER[provider]
+            channel, model_id=LOCAL_GPU_MODEL_BY_PROVIDER[provider], is_current=is_current
         )
 
     async def resume_peer_after_cpu_repair() -> None:
@@ -1043,7 +1045,7 @@ def compose_application_runtime(
                 self_capture_provider=lambda: pipeline.self_capture,
                 peer_provider=lambda: require_peer().owner,
                 provisioning_provider=require_provisioning,
-                validate_gpu_activation=lambda: validate_gpu_activation("peer"),
+                validate_gpu_activation=lambda current: validate_gpu_activation("peer", current),
                 dashboard_enabled_sink=presentation.set_dashboard_stt_enabled,
                 dashboard_needs_key_sink=presentation.set_dashboard_stt_needs_key,
                 message_sink=show_short_message,

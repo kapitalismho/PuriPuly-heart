@@ -242,21 +242,26 @@ class LocalASRProvisioningOwner:
         await self._ensure_startup_cleanup(wait_for_lease=False)
         self._validate_model_ids("gpu", model_ids)
         for model_id in model_ids:
-            if not explicit_intent:
-                self._models[model_id] = LocalASRModelProvisioningState(
-                    model_id=model_id, backend="gpu", integrity="not_requested"
+            if explicit_intent:
+                gpu_snapshot = await asyncio.to_thread(
+                    self._inspect_gpu_model, model_id, verify_checksums
                 )
-                continue
-            gpu_snapshot = await asyncio.to_thread(
-                self._inspect_gpu_model, model_id, verify_checksums
-            )
+                state = gpu_snapshot.state or LocalSTTInstallState(status="missing")
+                integrity, diagnostics = state.status, state.failure_diagnostics
+            else:
+                integrity, diagnostics = "not_requested", None
+            activity = self._activities.get("gpu")
             current = self._models[model_id]
-            self._models[model_id] = self._state_from_install(
-                model_id=model_id,
-                backend="gpu",
-                state=gpu_snapshot.state or LocalSTTInstallState(status="missing"),
-                operation=current.operation if current.operation == "downloading" else "idle",
-            )
+            if activity is not None and model_id in activity.failed_model_ids:
+                self._models[model_id] = replace(current, integrity=integrity)
+            else:
+                self._models[model_id] = LocalASRModelProvisioningState(
+                    model_id=model_id,
+                    backend="gpu",
+                    integrity=integrity,
+                    operation=current.operation if current.operation == "downloading" else "idle",
+                    failure_diagnostics=diagnostics,
+                )
         await self._publish_state()
         return self.snapshot
 
@@ -507,6 +512,7 @@ class LocalASRProvisioningOwner:
                         origin=request.origin,
                         progress_percent=0,
                         generation=generation,
+                        failed_model_ids=tuple(failed),
                     ),
                 )
                 await self._emit_diagnostic(
@@ -597,6 +603,9 @@ class LocalASRProvisioningOwner:
                         cancelled = True
                     else:
                         failed.append(model_id)
+                        self._activities[request.backend] = replace(
+                            self._activities[request.backend], failed_model_ids=tuple(failed)
+                        )
                         failure_codes.append(model_asset_failure_code(primary))
                     model_failures: list[ErrorDiagnostics] = []
                     if not is_cancelled:
@@ -822,15 +831,8 @@ class LocalASRProvisioningOwner:
         activity = self._activities.get(request.backend)
         if activity is None or activity.generation != generation or activity.model_id != model_id:
             return
-        self._activities[request.backend] = LocalASRProvisioningActivity(
-            backend=request.backend,
-            model_id=model_id,
-            origin=request.origin,
-            progress_percent=(
-                update.percent if update.percent is not None else activity.progress_percent
-            ),
-            generation=generation,
-        )
+        if update.percent is not None:
+            self._activities[request.backend] = replace(activity, progress_percent=update.percent)
         if update.status == "downloading":
             self._set_operation(model_id, operation="downloading")
         await self._publish_state()

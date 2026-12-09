@@ -28,14 +28,25 @@ from tests.core.runtime.test_self_capture_session import RecordingAdmission, bui
 def gpu_download_store():
     class ModelStore(MutableProvisioningBackend):
         fail_model_id = None
+        blocked_model_id = None
+
+        def inspect_gpu(self, *, manifest, **kwargs):
+            self.gpu_inspections.append(manifest.model_id)
+            return super().inspect_gpu(manifest=manifest, **kwargs)
 
         async def install(self, **kwargs):
             if kwargs["model_id"] == self.fail_model_id:
                 raise LocalSTTRuntimeInstallError("controlled member failure")
+            if kwargs["model_id"] == self.blocked_model_id:
+                self.member_started.set()
+                await self.member_release.wait()
             return await super().install(**kwargs)
 
     store = ModelStore(_all_states("missing"), release_install=asyncio.Event())
+    store.gpu_inspections = []
     store.delivered = asyncio.Event()
+    store.member_started = asyncio.Event()
+    store.member_release = asyncio.Event()
     return store
 
 
@@ -272,9 +283,11 @@ async def test_gpu_install_completion_settles_talk_button(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("capture_dashboard", ["gpu"], indirect=True)
-@pytest.mark.parametrize("partial_failure", [True, False])
+@pytest.mark.parametrize(
+    "partial_failure,change_locale", [(True, False), (True, True), (False, False)]
+)
 async def test_stock_gpu_batch_projects_result_without_mislabeling_success(
-    capture_dashboard, gpu_download_store, partial_failure
+    capture_dashboard, gpu_download_store, partial_failure, change_locale
 ):
     app, _, dashboard, _, _ = capture_dashboard
     control = app.control()
@@ -282,10 +295,43 @@ async def test_stock_gpu_batch_projects_result_without_mislabeling_success(
     first, second = LOCAL_QWEN_GPU_MODEL_ID, COHERE_GPU_MODEL_ID
     if partial_failure:
         gpu_download_store.fail_model_id = first
+    gpu_download_store.blocked_model_id = second
     gpu_download_store.release_install.set()
     command = await control.submit(
         "models.install", {"backend": "gpu", "model_ids": [first, second]}, request_id="gpu-batch"
     )
+    try:
+        await asyncio.wait_for(gpu_download_store.member_started.wait(), 2)
+        active_status = await control.query("models.status", {})
+        (activity,) = active_status["state"]["activities"]
+        assert activity["backend"] == "gpu" and activity["model_id"] == second
+        assert activity["failed_model_ids"] == ([first] if partial_failure else [])
+        if change_locale:
+            failed_member = control.provisioning().snapshot.state_for(first)
+            assert (
+                failed_member.operation == "download_failed" and failed_member.failure_diagnostics
+            )
+            gpu_download_store.gpu_inspections.clear()
+            current = await control.query("settings.current", {})
+            change = await control.submit(
+                "settings.apply",
+                {"changes": {"locale": "ja"}},
+                request_id="mid-batch-locale",
+                expected_revision=current["revision"],
+            )
+            committed = await control.wait(change["operation_id"], timeout=3)
+            assert committed["terminal"] and committed["status"] == "applied", committed
+            assert committed["transaction"]["status"] == "settings_commit_success_runtime_applied"
+            assert not (await control.wait(command["operation_id"], timeout=0))["terminal"]
+            assert set(gpu_download_store.gpu_inspections) == {first, second}
+            after_inspection = control.provisioning().snapshot
+            assert after_inspection.activity_for("gpu").model_id == second
+            assert (
+                after_inspection.state_for(first).failure_diagnostics
+                == failed_member.failure_diagnostics
+            )
+    finally:
+        gpu_download_store.member_release.set()
     result = await control.wait(command["operation_id"], timeout=2)
     assert result["terminal"] and result["status"] == ("degraded" if partial_failure else "applied")
     assert result["failed_model_ids"] == ([first] if partial_failure else [])

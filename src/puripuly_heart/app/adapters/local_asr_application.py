@@ -97,7 +97,9 @@ class LocalASRApplicationStateAdapter:
             self_source_language=settings.self_source_language if settings is not None else "",
             peer_source_language=settings.peer_source_language if settings is not None else "",
             self_desired=bool(snapshot is not None and snapshot.desired_active),
-            peer_requested=bool(settings is not None and settings.peer_requested),
+            peer_activation_requested=bool(
+                settings is not None and settings.peer_activation_requested
+            ),
             self_activation_generation=snapshot.generation if snapshot is not None else 0,
             peer_activation_generation=self.peer().activation_generation,
         )

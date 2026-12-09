@@ -24,6 +24,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
 )
 from puripuly_heart.core.local_asr.local_asr_provisioning import (
     LocalASRInstallResult,
+    LocalASRProvisioningActivity,
     LocalASRProvisioningPort,
     LocalASRProvisioningSnapshot,
 )
@@ -88,7 +89,9 @@ class GpuRuntimeInteractionOwner:
     _discovery_failure_state: str | None = field(init=False, default=None, repr=False)
     _discovery_origin: str = field(init=False, default="settings", repr=False)
     _pending_models: dict[GpuASRChannel, str] = field(init=False, default_factory=dict, repr=False)
-    _active_download_models: dict[str, None] = field(init=False, default_factory=dict, repr=False)
+    _download_activity: LocalASRProvisioningActivity | None = field(
+        init=False, default=None, repr=False
+    )
     _provisioning_owner: LocalASRGpuProvisioningOwner = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -169,7 +172,9 @@ class GpuRuntimeInteractionOwner:
             self.set_ui_state(self.idle_ui_state(), origin=origin)
         return snapshot.gpu.devices
 
-    async def validate_activation(self, channel: GpuASRChannel, *, model_id: str) -> str:
+    async def validate_activation(
+        self, channel: GpuASRChannel, *, model_id: str, is_current: Callable[[], bool] | None = None
+    ) -> str:
         state = self.state_provider()
         self.clear_pending(channel)
         if not state.settings_available:
@@ -181,6 +186,8 @@ class GpuRuntimeInteractionOwner:
         snapshot = await self.runtime_provider().inspect_gpu_readiness(
             explicit_intent=True, device_id=state.device_id, model_id=model_id
         )
+        if is_current is not None and not is_current():
+            return "superseded"
         if snapshot.gpu.failure_code == "model_change_requires_quiesce":
             return snapshot.gpu.failure_code
         self.observe_runtime(snapshot)
@@ -244,7 +251,7 @@ class GpuRuntimeInteractionOwner:
     def observe_provisioning(self, snapshot: LocalASRProvisioningSnapshot) -> None:
         activity = snapshot.activity_for("gpu")
         if activity is not None:
-            self._active_download_models[activity.model_id] = None
+            self._download_activity = activity
             self._notice_model_id = activity.model_id
             self.set_ui_state(
                 "installing",
@@ -252,16 +259,15 @@ class GpuRuntimeInteractionOwner:
                 publish_notice=True,
                 origin=activity.origin,
             )
-        elif self._active_download_models:
-            for model_id in self._active_download_models:
-                model = snapshot.state_for(model_id)
-                if model.status == "download_failed":
-                    break
-            self._active_download_models.clear()
-            self._notice_model_id = model.model_id
-            if model.status == "download_failed":
+        elif self._download_activity is not None:
+            completed = self._download_activity
+            self._download_activity = None
+            if completed.failed_model_ids:
+                self._notice_model_id = completed.failed_model_ids[0]
                 self.set_ui_state("install_failed", publish_notice=True)
             else:
+                self._notice_model_id = completed.model_id
+                model = snapshot.state_for(completed.model_id)
                 self.set_ui_state(
                     "installed"
                     if model.available

@@ -12,6 +12,7 @@ from puripuly_heart.app.services.local_asr.local_asr_selection import LOCAL_CPU_
 from puripuly_heart.app.services.provider.provider_runtime_apply import (
     ProviderRuntimeConvergenceError,
 )
+from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS
 from puripuly_heart.core.peer_capture import (
     PeerCaptureDiagnostic,
     PeerCaptureFailureReason,
@@ -466,14 +467,16 @@ class PeerApplicationOwner:
         await self._notify_translation_demand()
         ready = False
         if enabled:
-            if self.local_stt_requested():
+            current = self.state_provider()
+            if self.local_stt_requested(current):
                 self._runtime_refresh_hold_generation = generation
-            try:
-                ready = await self.ensure_local_ready(generation)
-            except BaseException:
-                if self._runtime_refresh_hold_generation == generation:
-                    self._runtime_refresh_hold_generation = None
-                raise
+            if current.peer_provider_id not in LOCAL_GPU_PROVIDERS:
+                try:
+                    ready = await self.ensure_local_ready(generation)
+                except BaseException:
+                    if self._runtime_refresh_hold_generation == generation:
+                        self._runtime_refresh_hold_generation = None
+                    raise
             if generation != self._activation_generation:
                 return
             if not ready:

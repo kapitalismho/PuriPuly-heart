@@ -57,7 +57,7 @@ class LocalASRReadinessState:
     self_source_language: str
     peer_source_language: str
     self_desired: bool
-    peer_requested: bool
+    peer_activation_requested: bool
     self_activation_generation: int
     peer_activation_generation: int
 
@@ -70,7 +70,7 @@ LocalASRReadinessChannelProvider = Callable[
     [],
     ProviderRuntimeChannelSnapshot | None,
 ]
-LocalASRReadinessGpuValidator = Callable[[], Awaitable[str]]
+LocalASRReadinessGpuValidator = Callable[[Callable[[], bool] | None], Awaitable[str]]
 LocalASRReadinessChannel = Literal["self", "peer"]
 LocalASRReadinessLoadLogSink = Callable[..., None]
 LocalASRReadinessProvisioningProvider = Callable[[], LocalASRProvisioningPort]
@@ -251,7 +251,7 @@ class LocalASRReadinessOwner:
             and state.peer_provider not in LOCAL_CPU_PROVIDERS
         ):
             return PeerCaptureAdmission(PeerCaptureAdmissionStatus.ADMITTED)
-        if state.peer_provider is None or (not gpu and not state.peer_requested):
+        if state.peer_provider is None or (not gpu and not state.peer_activation_requested):
             return PeerCaptureAdmission(
                 PeerCaptureAdmissionStatus.REJECTED, reason="provider_unavailable"
             )
@@ -264,7 +264,11 @@ class LocalASRReadinessOwner:
                 PeerCaptureAdmissionStatus.REJECTED, reason="language_unsupported"
             )
         if gpu:
-            status = await self.validate_gpu_activation()
+            status = await self.validate_gpu_activation(
+                (lambda: self._peer_activation_is_current(activation_generation))
+                if activation_generation is not None
+                else None
+            )
             if status == "ready":
                 return PeerCaptureAdmission(PeerCaptureAdmissionStatus.ADMITTED)
             if status == "installing":
@@ -335,7 +339,7 @@ class LocalASRReadinessOwner:
     def _peer_activation_is_current(self, generation: int | None) -> bool:
         state = self.state_provider()
         return generation is None or (
-            generation == state.peer_activation_generation and state.peer_requested
+            generation == state.peer_activation_generation and state.peer_activation_requested
         )
 
     @staticmethod
