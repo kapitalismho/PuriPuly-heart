@@ -59,7 +59,7 @@ It works in many environments, including VRChat and Discord.
 - **Two-way Voice Translation** — Translates the other person's voice too, with VR subtitle overlay support.
 - **Photo Translation** — Instantly translates photos taken in VR, free every day.
 - **No setup required** — No need to configure the complicated settings yourself; the built-in agent provides the best experience.
-- **The most powerful local full stack** — From Granite Speech 5.0 to Gemma 4, built with the most efficient models available today.
+- **Local speech recognition and translation** — Run Cohere and Qwen speech recognition and Gemma translation on your own computer.
 
 ## Q&A
 
@@ -159,13 +159,17 @@ GPU inference runs on Vulkan. It works regardless of the vendor — Radeon or Ar
 
 | Model | Runtime | Quantization |
 |---|---|---|
-| Granite Speech 5.0 Multilingual | CPU | Q8_0 |
-| GigaAM-v3 e2e-CTC | CPU | Q8_0 |
+| Cohere Transcribe 2 Nano | CPU | Q8_0 |
+| GigaAM-v4 e2e-RNN-T | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
-| Fun-ASR-MLT-Nano-2512 | CPU | Q8_0 |
 | Parakeet TDT-CTC 0.6B (ja) | CPU | INT8 |
 | Qwen3-ASR 1.7B | GPU | Q6_K |
+| Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI-compatible API | — | — |
+
+CPU Auto is the default and supports 15 source languages: Nano handles Arabic, German, Greek, English, Spanish, French, Italian, Korean, Dutch, Polish, Portuguese and Vietnamese; Parakeet handles Japanese, Fun-ASR-Nano handles Mandarin Chinese, and GigaAM handles Russian. It uses the configured source language, not automatic language detection. Other languages are rejected without switching to GPU or cloud.
+
+Saved Granite or Fun-ASR-MLT selections migrate to CPU Auto on the affected channel; existing downloaded weights are preserved. Qwen remains the default GPU model, with Cohere 2B as a separate choice. Both channels can share one GPU model, but cannot run different GPU models at once; stop the channels using the current model before switching.
 
 **LLM**
 

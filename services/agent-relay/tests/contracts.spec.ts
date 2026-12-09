@@ -101,6 +101,15 @@ describe('app protocol contracts', () => {
     expect(offered(8).properties.changes.properties['overlay.vr_compatibility_mode']).toEqual({ type: 'boolean' });
   });
 
+  it.each(supportedProtocols)('offers only the compatible local ASR providers to protocol %i', (protocol) => {
+    const tool = contracts.get(protocol)!.tools.find(({ name }) => name === (protocol === 6 ? 'propose_app' : 'manage_proposal'))!;
+    const params = tool.parameters as { $defs: { stt_provider: { enum: string[] } } };
+    const providers = params.$defs.stt_provider.enum;
+    expect(providers).toContain('local_qwen_gpu');
+    for (const provider of ['local_cohere_nano', 'local_cohere_gpu']) expect(providers.includes(provider)).toBe(protocol >= 9);
+    for (const provider of ['local_granite', 'local_fun_asr_mlt_nano']) expect(providers.includes(provider)).toBe(protocol < 9);
+  });
+
   it.each(supportedProtocols)('serves recorded protocol %i app requests with that protocol contract', async (protocol) => {
     const contract = contracts.get(protocol)!;
     const names = contract.tools.map((tool) => tool.name);

@@ -2760,7 +2760,7 @@ async def test_control_model_commands_download_import_delete_cancel_and_report_a
             model_root=tmp_path / "models",
             choices=(
                 ModelAssetChoice(
-                    "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
+                    "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
                     "Granite",
                     "d",
                     "asr",
@@ -2776,7 +2776,7 @@ async def test_control_model_commands_download_import_delete_cancel_and_report_a
         download = await control.submit(
             "models.download",
             {
-                "model_id": "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
+                "model_id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
                 "source": "hf-mirror",
             },
             request_id="download",
@@ -2785,7 +2785,7 @@ async def test_control_model_commands_download_import_delete_cancel_and_report_a
         assert (await control.query("models.status", {}))["assets"][0]["status"] == "downloading"
         cancel = await control.submit(
             "models.cancel",
-            {"model_id": "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu"},
+            {"model_id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu"},
             request_id="cancel",
         )
         assert (await control.wait(cancel["operation_id"], timeout=5))["status"] == "cancelled"
@@ -2851,23 +2851,29 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
         catalog = await control.query("settings.choices", {})
         local_choices = {
             "local_cpu_auto",
-            "local_granite",
+            "local_cohere_gpu",
             "local_gigaam",
             "local_fun_asr_nano",
-            "local_fun_asr_mlt_nano",
+            "local_cohere_nano",
             "local_parakeet_ja",
             "local_qwen_gpu",
         }
         for field in ("stt.provider", "peer_stt.provider"):
             choices = set(catalog["choices"][field])
             assert local_choices <= choices
-            assert not choices & {"local_qwen", "local_parakeet_v3", "local_orukeet"}
+            assert not choices & {
+                "local_qwen",
+                "local_parakeet_v3",
+                "local_orukeet",
+                "local_granite",
+                "local_fun_asr_mlt_nano",
+            }
         for index, (command, arguments, expected) in enumerate(
             (
                 (
                     "provider.apply",
-                    {"self": "local_granite", "peer": "local_gigaam"},
-                    ("local_granite", "local_gigaam"),
+                    {"self": "local_cohere_nano", "peer": "local_gigaam"},
+                    ("local_cohere_nano", "local_gigaam"),
                 ),
                 (
                     "provider.apply",
@@ -2886,8 +2892,8 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
                 ),
                 (
                     "provider.apply",
-                    {"channel": "peer", "provider": "local_fun_asr_mlt_nano"},
-                    ("local_cpu_auto", "local_fun_asr_mlt_nano"),
+                    {"channel": "peer", "provider": "local_cohere_nano"},
+                    ("local_cpu_auto", "local_cohere_nano"),
                 ),
             )
         ):
@@ -2909,7 +2915,7 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
                 assert not effective[channel]["effective_active"]
         persisted = json.loads(path.read_text(encoding="utf-8"))["intent"]
         assert persisted["stt"]["provider"] == "local_cpu_auto"
-        assert persisted["peer_stt"]["provider"] == "local_fun_asr_mlt_nano"
+        assert persisted["peer_stt"]["provider"] == "local_cohere_nano"
     finally:
         await app.stop()
 

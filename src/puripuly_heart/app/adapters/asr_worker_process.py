@@ -517,6 +517,8 @@ class _DefaultASRWorkerClient(ASRWorkerClientPort):
             device=_device_from_payload(raw_device),
             model_load_seconds=_required_float(raw_activation, "model_load_seconds"),
             warmup_seconds=_required_float(raw_activation, "warmup_seconds"),
+            model_arch=_optional_string(raw_activation, "model_arch"),
+            backend=_optional_string(raw_activation, "backend"),
         )
 
     async def transcribe(
@@ -1178,6 +1180,15 @@ def _device_from_payload(payload: object) -> ASRWorkerDevice:
         memory_total_bytes=_required_int(payload, "memory_total_bytes"),
         memory_free_bytes=_required_int(payload, "memory_free_bytes"),
     )
+
+
+def _optional_string(payload: dict[object, object], key: str) -> str | None:
+    if key not in payload:  # Older v3 workers did not report bound model metadata.
+        return None
+    value = payload[key]
+    if not isinstance(value, str) or not value:
+        raise ASRWorkerClosedError(f"worker string field is invalid: {key}")
+    return value
 
 
 def _required_int(payload: dict[object, object], key: str) -> int:

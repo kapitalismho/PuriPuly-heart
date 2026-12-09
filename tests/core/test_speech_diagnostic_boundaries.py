@@ -124,18 +124,19 @@ async def test_self_capture_failed_warmup_keeps_actual_capture_running() -> None
             raise TimeoutError("PRIVATE_WARMUP_DETAIL")
 
     diagnostics = []
-    owner, _, _, sources, _, _ = build_owner(provider=Provider(), diagnostics=diagnostics)
+    owner, _, _, sources, loop, _ = build_owner(provider=Provider(), diagnostics=diagnostics)
     try:
-        await owner.apply_intent(config(local_gpu=True), enabled=True)
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
+        await owner.apply_intent(config(), enabled=True)
+        await asyncio.wait_for(loop.started.wait(), timeout=1)
         assert owner.snapshot.state is SelfCaptureSessionState.RUNNING
         assert owner.snapshot.effective_active is True
         assert sources[0].close_calls == 0
-        failures = [item for item in diagnostics if item.event.value == "failure"]
-        assert failures
-        assert failures[-1].failure_diagnostics.category == "timeout"
-        assert "PRIVATE_" not in repr(failures[-1].failure_diagnostics)
+        (failure,) = [item for item in diagnostics if item.event.value == "failure"]
+        assert failure.failure_stage == "provider_warmup"
+        assert failure.generation == owner.snapshot.generation
+        assert failure.failure_diagnostics.category == "timeout"
+        assert failure.failure_diagnostics.fields["warmup_usable"] is True
+        assert "PRIVATE_" not in repr(failure)
     finally:
         await owner.close()
 

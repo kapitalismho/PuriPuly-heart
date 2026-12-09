@@ -31,7 +31,7 @@ from tests.providers.test_local_cpu_backends import _scoped_request
 
 class ControlledLocalBackend(LocalOfflineSTTBackend):
     def __init__(self, root, channel, *, text="synthetic recognition", failure=None, hold=False):
-        super().__init__(root, "controlled", "local_fun_asr_mlt_nano", stream_label=channel)
+        super().__init__(root, "controlled", "local_cohere_nano", stream_label=channel)
         self.text = text
         self.failure = failure
         self.hold = hold
@@ -61,7 +61,7 @@ class ControlledLocalBackend(LocalOfflineSTTBackend):
         return self.text
 
 
-def request(channel, provider="local_fun_asr_mlt_nano"):
+def request(channel, provider="local_cohere_nano"):
     config = _resolved_config(channel, provider)
     return ProviderRuntimeBuildRequest(
         config,
@@ -466,7 +466,7 @@ def test_bundled_speech_is_single_known_asset_and_resolves_independent_of_cwd(
 
 
 async def test_missing_native_assets_do_not_start_a_worker_or_report_success(tmp_path, monkeypatch):
-    from puripuly_heart.core.local_asr.local_stt_assets import FUN_ASR_MLT_NANO_MODEL_ID
+    from puripuly_heart.core.local_asr.local_stt_assets import COHERE_NANO_MODEL_ID
     from puripuly_heart.providers.stt.local_cpp import LocalCppSTTBackend
     from tests.providers.test_local_cpp_backend import WorkerFactory
 
@@ -476,8 +476,8 @@ async def test_missing_native_assets_do_not_start_a_worker_or_report_success(tmp
         monkeypatch,
         lambda config: LocalCppSTTBackend(
             model_dir=tmp_path / "absent",
-            model_id=FUN_ASR_MLT_NANO_MODEL_ID,
-            provider_id="local_fun_asr_mlt_nano",
+            model_id=COHERE_NANO_MODEL_ID,
+            provider_id="local_cohere_nano",
             stream_label=config.channel,
             process_factory=workers,
         ),

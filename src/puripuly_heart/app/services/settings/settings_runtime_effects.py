@@ -516,7 +516,7 @@ class SettingsRuntimeEffectsAdapter:
             self._clipboard.strict_runtime_errors = previous_strict_runtime_errors
         await self._provisioning.inspect_cpu()
         await self._provisioning.inspect_gpu(
-            explicit_intent=self._gpu.state_provider().selected_provider_requires_model,
+            explicit_intent=bool(self._gpu.state_provider().selected_model_ids),
         )
         self._clear_local_pending()
 

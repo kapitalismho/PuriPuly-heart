@@ -111,6 +111,7 @@ from puripuly_heart.core.diagnostics import (
     serialize_diagnostics,
 )
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.local_translation.provisioning import (
     GemmaProvisioningCancelled,
     GemmaProvisioningError,
@@ -2612,17 +2613,28 @@ class ApplicationControlOwner:
             raise RuntimeError("model owner is unavailable")
         backend = args.get("backend", "gpu")
         snapshot = owner.snapshot
+        settings = self.application.compatibility_settings()
         requested_model_ids = args.get("model_ids")
         if requested_model_ids:
             model_ids = tuple(requested_model_ids)
         elif backend == "cpu":
             model_ids = snapshot.required_cpu_model_ids
         else:
-            model_ids = (snapshot.gpu_model_id,)
+            providers = (
+                (settings.intent.stt.provider, settings.intent.peer_stt.provider)
+                if settings is not None
+                else ()
+            )
+            model_ids = tuple(
+                dict.fromkeys(
+                    LOCAL_GPU_MODEL_BY_PROVIDER[item]
+                    for item in providers
+                    if item in LOCAL_GPU_MODEL_BY_PROVIDER
+                )
+            ) or (snapshot.gpu_model_id,)
         model_backends = {item.model_id: item.backend for item in snapshot.models}
         if not model_ids or any(model_backends.get(model_id) != backend for model_id in model_ids):
             raise InvalidArgumentsError("unsupported model ids")
-        settings = self.application.compatibility_settings()
         request = LocalASRInstallRequest(
             backend=backend,
             model_ids=model_ids,

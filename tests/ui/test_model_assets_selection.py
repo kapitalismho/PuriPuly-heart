@@ -44,8 +44,8 @@ class Application:
         self.entries = [
             Entry(
                 "asr",
-                "Granite Speech 5.0",
-                "model_assets.description.granite",
+                "Cohere Transcribe 2 Nano",
+                "model_assets.description.cohere_nano",
                 "asr",
                 2 * 1024**3,
             ),

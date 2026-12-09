@@ -108,6 +108,7 @@ from puripuly_heart.config.prompts import load_prompt_for_provider
 from puripuly_heart.config.provider_values import (
     CLOUD_FREE_TIER_STT_PROVIDERS,
     CUSTOM_STT_REALTIME_PROFILES,
+    LOCAL_GPU_PROVIDERS,
     LOCAL_LLM_RESERVED_EXTRA_BODY_KEYS,
     LOCAL_LLM_SENSITIVE_EXTRA_BODY_KEYS,
     MAX_CUSTOM_VOCAB_TERMS,
@@ -293,12 +294,12 @@ _DESKTOP_OVERLAY_REOPEN_FAILURE_REASONS = frozenset(
 _STT_UI_PROVIDERS = (
     STTProviderName.DEEPGRAM,
     STTProviderName.LOCAL_CPU_AUTO,
-    STTProviderName.LOCAL_GRANITE,
+    STTProviderName.LOCAL_COHERE_NANO,
     STTProviderName.LOCAL_GIGAAM,
     STTProviderName.LOCAL_FUN_ASR_NANO,
-    STTProviderName.LOCAL_FUN_ASR_MLT_NANO,
     STTProviderName.LOCAL_PARAKEET_JAPANESE,
     STTProviderName.LOCAL_QWEN_GPU,
+    STTProviderName.LOCAL_COHERE_GPU,
     STTProviderName.ROLLING_FREE,
     STTProviderName.ELEVENLABS_SCRIBE,
     STTProviderName.GEMINI_TRANSCRIBE,
@@ -352,10 +353,10 @@ _STT_SECTION_BY_PROVIDER: dict[STTProviderName, str] = {
     STTProviderName.CUSTOM_OFFLINE: "settings.stt.section.custom",
     STTProviderName.CUSTOM_REALTIME: "settings.stt.section.custom",
     STTProviderName.LOCAL_QWEN_GPU: "settings.stt.section.gpu_inference",
-    STTProviderName.LOCAL_GRANITE: "settings.stt.section.cpu_inference",
+    STTProviderName.LOCAL_COHERE_GPU: "settings.stt.section.gpu_inference",
+    STTProviderName.LOCAL_COHERE_NANO: "settings.stt.section.cpu_inference",
     STTProviderName.LOCAL_GIGAAM: "settings.stt.section.cpu_inference",
     STTProviderName.LOCAL_FUN_ASR_NANO: "settings.stt.section.cpu_inference",
-    STTProviderName.LOCAL_FUN_ASR_MLT_NANO: "settings.stt.section.cpu_inference",
     STTProviderName.LOCAL_PARAKEET_JAPANESE: "settings.stt.section.cpu_inference",
 }
 _TRANSLATION_MODEL_LABEL_KEYS = {
@@ -372,12 +373,12 @@ _TRANSLATION_MODEL_LABEL_KEYS = {
 _LOCAL_STT_PROVIDERS = frozenset(
     {
         STTProviderName.LOCAL_CPU_AUTO,
-        STTProviderName.LOCAL_GRANITE,
+        STTProviderName.LOCAL_COHERE_NANO,
         STTProviderName.LOCAL_GIGAAM,
         STTProviderName.LOCAL_FUN_ASR_NANO,
-        STTProviderName.LOCAL_FUN_ASR_MLT_NANO,
         STTProviderName.LOCAL_PARAKEET_JAPANESE,
         STTProviderName.LOCAL_QWEN_GPU,
+        STTProviderName.LOCAL_COHERE_GPU,
     }
 )
 _TRANSLATION_CONNECTION_LABEL_KEYS = {
@@ -4780,10 +4781,7 @@ class SettingsView(ft.Column):
         )
         if selected != current_settings.stt_provider:
             self._record_provider_edit(SelfSttProviderEdit(selected))
-        if (
-            selected == STTProviderName.LOCAL_QWEN_GPU
-            and self.on_gpu_discovery_requested is not None
-        ):
+        if selected in LOCAL_GPU_PROVIDERS and self.on_gpu_discovery_requested is not None:
             self.on_gpu_discovery_requested()
         self._update_api_visibility()
         self._sync_gpu_device_card()
@@ -4856,10 +4854,7 @@ class SettingsView(ft.Column):
         )
         if selected != current_settings.peer_stt_provider:
             self._record_provider_edit(PeerSttProviderEdit(selected))
-        if (
-            selected == STTProviderName.LOCAL_QWEN_GPU
-            and self.on_gpu_discovery_requested is not None
-        ):
+        if selected in LOCAL_GPU_PROVIDERS and self.on_gpu_discovery_requested is not None:
             self.on_gpu_discovery_requested()
         selection = resolve_local_asr_selection(
             selected.value,

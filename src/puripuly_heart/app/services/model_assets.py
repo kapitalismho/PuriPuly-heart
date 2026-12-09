@@ -11,7 +11,7 @@ from puripuly_heart.core.diagnostics import serialize_diagnostics
 from puripuly_heart.core.feature_diagnostics import log_feature
 from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRInstallRequest
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    LOCAL_QWEN_GPU_MODEL_ID,
+    LOCAL_GPU_MODEL_IDS,
     default_local_stt_model_root,
     inspect_local_stt_install_state,
     load_local_stt_asset_manifest,
@@ -422,7 +422,7 @@ class ModelAssetsApplication:
 
     @staticmethod
     def _backend(model_id: str) -> str:
-        return "gpu" if model_id == LOCAL_QWEN_GPU_MODEL_ID else "cpu"
+        return "gpu" if model_id in LOCAL_GPU_MODEL_IDS else "cpu"
 
 
 __all__ = [

@@ -58,8 +58,6 @@ PACKAGED_LICENSE_PATHS = (
     "puripuly_heart/data/licenses/SCIPY-1.18.0-LICENSE.txt",
     "puripuly_heart/data/licenses/PYTHON-3.14.10-LICENSE.txt",
     "puripuly_heart/data/licenses/DART-BRIDGE-1.11.0-LICENSE.txt",
-    "puripuly_heart/data/licenses/GRANITE-SPEECH-5.0-LICENSE.txt",
-    "puripuly_heart/data/licenses/GRANITE-SPEECH-5.0-NOTICE.txt",
     "puripuly_heart/data/licenses/GIGAAM-V4-LICENSE.txt",
     "puripuly_heart/data/licenses/TRANSCRIBE-CPP-LICENSE.txt",
     "puripuly_heart/data/licenses/TRANSCRIBE-CPP-GGML-LICENSE.txt",

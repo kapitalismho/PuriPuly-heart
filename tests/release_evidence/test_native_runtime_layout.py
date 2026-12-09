@@ -155,7 +155,7 @@ def test_native_child_consumes_production_bundle_resources_without_installed_wri
         "data/diagnostics/eung.wav",
     )
     model_manifest_paths = (
-        "data/models/granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu.manifest.json",
+        "data/models/cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.manifest.json",
         "data/models/gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.manifest.json",
     )
     prompt_paths = (
@@ -220,7 +220,7 @@ resources = [
 ]
 manifests = [
     local_stt_assets.load_local_stt_asset_manifest(model_id)
-    for model_id in (local_stt_assets.GRANITE_MODEL_ID, local_stt_assets.GIGAAM_MODEL_ID)
+    for model_id in (local_stt_assets.COHERE_NANO_MODEL_ID, local_stt_assets.GIGAAM_MODEL_ID)
 ]
 with wave.open(str(resources[-1]), "rb") as speech:
     speech_format = [speech.getnchannels(), speech.getsampwidth(), speech.getframerate(), speech.getnframes()]

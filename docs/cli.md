@@ -156,7 +156,13 @@ The receipt confirms admission, not translation or delivery. Use its turn identi
 
 ### Local Speech Recognition
 
-Use `settings choices` to select ASR and `models status` to inspect assets. CPU Auto routes by the configured source language, not detected speech. It requires the current CPU model set.
+Use `settings choices` to inspect available ASR providers, `asr set` to select one for Self, Peer or both, and `models status` to inspect assets. CPU Auto routes by the configured source language, not detected speech. It requires the current CPU model set.
+
+CPU Auto supports 15 base language codes: Nano for `ar/de/el/en/es/fr/it/ko/nl/pl/pt/vi`, Parakeet for `ja`, Fun-ASR-Nano for `zh`, and GigaAM for `ru`. Unsupported source languages are refused without a GPU or cloud fallback. Saved Granite/Fun-ASR-MLT choices migrate per channel to CPU Auto; their existing weight files are preserved.
+
+Qwen3-ASR 1.7B Q6_K and Cohere Transcribe 2 2B Q6_K are separate GPU choices. Only one GPU model is resident; both channels may share it. A conflicting model request fails without interrupting the active channel. Stop the channels using the resident model before activating another model.
+
+For a multi-model installation, inspect the terminal operation as well as each asset. Active `models status` activities expose `failed_model_ids`; a later successful member does not erase an earlier failure. Asset operations do not change the selected provider.
 
 Model routing and assets are defined in the [ASR catalog](../src/puripuly_heart/core/local_asr/local_stt_catalog.py) and [asset registry](../src/puripuly_heart/core/local_asr/local_stt_assets.py).
 

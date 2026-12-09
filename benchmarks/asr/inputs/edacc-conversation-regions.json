@@ -1,0 +1,1117 @@
+{
+  "schema": 1,
+  "status": "Proposed source-only phase inventory for independent source-context confirmation; not a selected manifest.",
+  "corpus": "EdAcc v1.0 official test; DOI 10.7488/ds/7914; publisher archive MD5 146b4b8026b5d0ce9611667c708456b3. All paths below refer to edacc_v1.0/test/.",
+  "publisher_basis": {
+    "recording_instructions": "https://docs.google.com/document/d/1nZeaEe1syfZowxqKC4JBjR2aFBMj9nfkvy0qoK_19EI/edit",
+    "official_readme": "https://datashare.ed.ac.uk/server/api/core/bitstreams/23371402-f1d6-46f3-b5d8-9104f207f83a/content",
+    "interpretation": "Instructions distinguish initial ID, individual readings and ensuing free chat. STM IGNORE_TIME_SEGMENT_IN_SCORING identifies read material; it is not a complete procedural label or endpoint for ordinary conversation."
+  },
+  "source_sha256": {
+    "conv.list": "1d47777c1020829c239493bba26572e3125fedbf2c9a8ca03772988faa0de9db",
+    "segments": "357639399925270509eae544a34fad33ff7b04853159c62e08520740f16e838c",
+    "text": "b9b616d09db7da3dc0bc851e581a5993231acc8fc1cfb2efbf41b04fac76059a",
+    "stm": "37837a026790384243389697f5e7eea3935b666ea6cef08102d18b91a8c4ca2a",
+    "utt2spk": "882eca9cf6529eab7627dd88cbf2f7bfb8dca565b31e45ae90518a38c96940a3"
+  },
+  "annotation_sha256_definition": "For each recording, SHA-256 of the exact bytes of all lines in official test/stm whose first whitespace-delimited field equals that recording, retaining publisher file order and line endings. File-level hashes above also bind original text and ID joins.",
+  "membership": "Within each recording, order unique publisher segment IDs by (numeric start_s, numeric end_s, utterance_id). first_id and last_id are inclusive in that order, not by numeric suffix. Every other ID is outside the proposed dialogue phase. start_s/end_s are min(start) and max(end) of member rows; audio is half-open [start_s,end_s). Use IDs for membership, not envelope containment. Source event tags, existing eligibility gates and quotas still apply separately.",
+  "decision_rules": [
+    "Keep substantive optional prompt questions, social greetings, farewells, vocatives (including partner codes), clarification/communication repairs and topic transitions. Do not reject ordinary numbers, names, audio/video topics or ID words by spelling.",
+    "Exclude collection identification, control passage and reading/setup commands; reserve cutoffs, consent/forms, actual payment administration, media/recorder setup and pickup/shutdown are administration. Exclude turns whose usable words inseparably mix explicit collection directives or live task-time checks with substance; do not invent partial references. A brief ordinary lead-in to a meaningful question is not itself a directive.",
+    "Review within each physical part; do not assume every part opens or closes with setup. Where a personal exchange resumes or a clean farewell follows administration, open a new dialogue region. No candidate outputs, priors about model performance, audio, selection weights or scored sample IDs were used to choose boundaries.",
+    "Resolve uncertainty between ordinary conversation and collection administration in favor of conversation. A source-identified operating step or the response completing that step is not ambiguous solely because its words are short. Mere praise, use of codes as vocatives, discussion about language practice or equipment habits, and topic changes are not in themselves administration. No meaning-card state or model output enters phase membership."
+  ],
+  "review_method": "Read text joined to all 40 parts and official STM timing/flags; inspect opening, closing, neighboring source turns and source-wide cues below across each part. Cues guide contextual reading, never apply as exclusion regex. An existing corpus label does not certify a boundary. Transcript-only judgment.",
+  "review_aids": {
+    "case": "case-insensitive by input (publisher text is lower-case); also count explicit STM read marker.",
+    "pattern_syntax": "Python re search; distinct source turn counts are the union across patterns and explicit markers.",
+    "patterns": [
+      "\\b(?:record(?:ing|ed|er|s)?|participant(?:s)?|stella|read(?:ing)? (?:aloud|out loud|the (?:text|passage|sentence|paragraph))|passage|consent|questionnaire|zoom|microphone|researcher|template|experiment|survey|time limit|timer|time left|minutes? (?:left|remain)|minutes? (?:are|is) (?:up|over)|(?:save|send|submit|upload|share|stop|restart|end|start|pause) (?:it|the call|this call|the meeting)|(?:our|this|the) (?:recording|conversation|session) (?:is|has|should)|(?:end|start|finish) (?:the|this|our) (?:conversation|call)|(?:the|this|these|some|next) (?:topic|topics|questions?)|(?:thirty|fifteen|fourteen|forty) minutes?|[fc] (?:[a-z]+ ){0,6}p (?:one|two))\\b",
+      "\\b(?:ramon|fiverr|payment|paid us|pay us|link|google form|form|purpose of|purpose is|this study|screen shar(?:e|ing)|shar(?:ing|e) (?:the|my|your) screen|(?:the|this|our) (?:task|research|project)|instructions?|(?:how much|how long|what) time (?:do|have|is it|we(?:\\x27ve)?|left)|how long (?:have we|are we|we have|we\\x27ve)|(?:minutes?|seconds?) (?:on|remaining|longer|extra|more|to go|before|to talk|to speak)|(?:much|enough|more) (?:time|to talk about)|time (?:is up|we have left|is running|is left)|(?:less|more) than (?:a|one|two) minutes?|(?:we have|we(?:\\x27ve)? got|we need to (?:talk|speak) for|we(?:\\x27ve)? (?:done|been talking)(?: for)?) (?:another |about |less than |more than )?(?:[a-z]+ ){0,2}minutes?|(?:end|pause|restart|time|switch off|turn off|finish) (?:the|our|this) (?:call|interview|conversation|session|meeting)|(?:save|upload|send) (?:the|this) file|(?:read|reading) (?:out|the same|again)|on the list|question list|list of questions?|suggest(?:ed|ions?)|pick (?:a|another) topic|time check|cut (?:it|us) (?:short|off)|camera is (?:off|on)|(?:check|test) (?:the|your|my) (?:mic|audio)|(?:ran|run|running) out of time)\\b",
+      "\\b(?:reconnect|disconnec\\w*|restarted?|cut (?:out|off)|connection|stopping|have (?:you|we) (?:stopped|started|finished)|are we done|we(?: are|\\x27re) (?:done|out of time)|when (?:did|do) we (?:start|finish)|we (?:had|need) to (?:make|reach|get) (?:it to |the )?(?:an? )?hour|how (?:many|much) (?:more )?minutes|(?:how many|how much|what) (?:seconds|minutes)|(?:we|it) (?:only |already )?(?:have|has|needs?|says?) (?:less than )?(?:[a-z]+ ){0,2}(?:minutes|left)|other part|the (?:first|second|third|last|next) part|is it (?:on|working)|(?:the|a|another|your|this|my|original|asked|these|have|both) (?:prompt|passage|question sheet|document|paragraph|form|instructions|code|participant)|\\btext passage|our names?|speaker id|participant\\w*|stella|renam\\w*|(?:we\\x27ve|we have) been talking|meeting(?:s)?|(?:(?:the|press|hit|stop|start|pause|on) (?:(?:call|end|stop|red|record|red record) )?button)|(?:don\\x27t|can\\x27t|not supposed to) (?:say|mention) (?:the |our |your |his |their |people\\x27s )?names?|apparently (?:we|there)|too short|(?:another|extra) (?:[a-z]+ )?minute|are you still there|ram[oó]n|study|research|fiver\\w*|question(?:s|naire)? (?:they|he|she|on the|we should)|\\b(?:let\\x27s|shall we|should we) (?:continue|finish|start|stop))\\b",
+      "\\b(?:minutes?|hours?|timer|seconds left|recorders?|recording|participants?|zoom|study|microphone|volume|paragraph|stella|template|fiverr?|stipend|dollars? for (?:this|talking)|(?:call|cut|send|stop|turn) (?:it|you|this) (?:off|back|quits)|link (?:i|we|they) (?:sent|shared)|expires?|expired|saving|button|time.?s up|last (?:question|part)|finish(?:ing)? (?:the|our)|how long|how much longer|almost done|screen.?shar(?:e|ing)|unmut\\w*|the next question|we just (?:need|have) to|it.?s (?:almost|already|about|been) (?:an? hour|time)|wrapp?ing up|the person who (?:will|is going to)|connection)\\b"
+    ]
+  },
+  "counts": {
+    "parts": 40,
+    "publisher_turns": 9289,
+    "distinct_source_turns_with_review_cue_or_read_marker": 454,
+    "regions": 81,
+    "region_member_turns_before_other_gates": 8957,
+    "outside_dialogue_phase": 332,
+    "region_members_touching_excluded_turn_by_positive_time_overlap": 12
+  },
+  "mixed_channel_note": "12 conversation-labelled turns have positive time overlap with an excluded turn on the publisher mixed recording. An interval envelope does not make their audio phase-pure. For a phase-pure clip pool, use a deterministic positive-overlap veto against nonmember turns before sampling; distinguish lost audio eligibility from retained conversational reference membership. Do not veto mere shared endpoints. Reserved C08 window has no such overlap.",
+  "reserved_replay": {
+    "recording": "EDACC-C08",
+    "start_s": 352,
+    "end_s": 472,
+    "complete_publisher_turns": 24,
+    "speakers": [
+      "EDACC-C08-A",
+      "EDACC-C08-B"
+    ],
+    "first_id": "EDACC-C08-000000073",
+    "last_id": "EDACC-C08-000000096",
+    "fully_within_one_proposed_region": true,
+    "intersecting_excluded_turns": 0
+  },
+  "parts": [
+    {
+      "recording": "EDACC-C02",
+      "annotation_sha256": "c2eea226fbf6c8504447a5e5472422f54f881b46792d4c65bdf4ef8da294717c",
+      "source_turn_count": 147,
+      "region_turn_count": 134,
+      "source_review_cue_turn_count": 14,
+      "retained_cue_turn_count": 7,
+      "regions": [
+        {
+          "first_id": "EDACC-C02-000000004",
+          "last_id": "EDACC-C02-000000005",
+          "start_s": 79.63,
+          "end_s": 85.63
+        },
+        {
+          "first_id": "EDACC-C02-000000010",
+          "last_id": "EDACC-C02-000000136",
+          "start_s": 92.66,
+          "end_s": 906.93
+        },
+        {
+          "first_id": "EDACC-C02-000000139",
+          "last_id": "EDACC-C02-000000145",
+          "start_s": 912.08,
+          "end_s": 984.56
+        }
+      ],
+      "rationale": "Retain the joking exchange about the odd passage at 4–5 and invitation to choose a question at 10. The explicit time allowance at 6–9, clock check at 137–138 and shutdown from 146 are procedural. Keep subsequent real questions, including 139.",
+      "phase_edge_overlap_count": 1
+    },
+    {
+      "recording": "EDACC-C05_P0",
+      "annotation_sha256": "e4cdbf926b45c85fccce5a086b99d53029608b02c52b9422a320815bbc1be44b",
+      "source_turn_count": 318,
+      "region_turn_count": 299,
+      "source_review_cue_turn_count": 15,
+      "retained_cue_turn_count": 5,
+      "regions": [
+        {
+          "first_id": "EDACC-C05_P0-000000004",
+          "last_id": "EDACC-C05_P0-000000237",
+          "start_s": 56.87,
+          "end_s": 1092.56
+        },
+        {
+          "first_id": "EDACC-C05_P0-000000251",
+          "last_id": "EDACC-C05_P0-000000317",
+          "start_s": 1134.01,
+          "end_s": 1384.59
+        }
+      ],
+      "rationale": "Keep games/TV questions and the ordinary invitation to move to the next question at 23. Omit computer-noise/recording-quality and duration checks at 238–250; restart with language question. Exclude time/stop at 318–319.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C05_P1",
+      "annotation_sha256": "b0ce70c4eb22d7fc71d097e205f6bfb3eb749153d57647522d59a8ace2e84460",
+      "source_turn_count": 224,
+      "region_turn_count": 212,
+      "source_review_cue_turn_count": 13,
+      "retained_cue_turn_count": 7,
+      "regions": [
+        {
+          "first_id": "EDACC-C05_P1-000000005",
+          "last_id": "EDACC-C05_P1-000000005",
+          "start_s": 67.48,
+          "end_s": 70.49
+        },
+        {
+          "first_id": "EDACC-C05_P1-000000010",
+          "last_id": "EDACC-C05_P1-000000223",
+          "start_s": 75.23,
+          "end_s": 771.39
+        }
+      ],
+      "rationale": "Retain standalone social praise after reading at 5. The explicit instruction about doing the free-conversation part and its answers at 6–9 are setup. Keep how-have-you-been through the last substantive exchange before timing/shutdown.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C08",
+      "annotation_sha256": "c0f363f15c43e4358100a6c16cc8e25040434a8847978c44313ded34b54ef61e",
+      "source_turn_count": 200,
+      "region_turn_count": 191,
+      "source_review_cue_turn_count": 9,
+      "retained_cue_turn_count": 1,
+      "regions": [
+        {
+          "first_id": "EDACC-C08-000000007",
+          "last_id": "EDACC-C08-000000171",
+          "start_s": 91.28,
+          "end_s": 822.9
+        },
+        {
+          "first_id": "EDACC-C08-000000173",
+          "last_id": "EDACC-C08-000000199",
+          "start_s": 833.03,
+          "end_s": 972.0
+        }
+      ],
+      "rationale": "Opening turn 6 mixes a timed task instruction with a games question; answer starts at 7. Exclude turn 172 checking minutes and topic list but keep actual holiday question at 173. Final turn directs stopping recording.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C10",
+      "annotation_sha256": "cc024f12e601aa093b68bbe0e8bfb2013bf815a4e9e9aaad0696158fe8171f7a",
+      "source_turn_count": 95,
+      "region_turn_count": 87,
+      "source_review_cue_turn_count": 6,
+      "retained_cue_turn_count": 1,
+      "regions": [
+        {
+          "first_id": "EDACC-C10-000000003",
+          "last_id": "EDACC-C10-000000075",
+          "start_s": 100.83,
+          "end_s": 722.18
+        },
+        {
+          "first_id": "EDACC-C10-000000078",
+          "last_id": "EDACC-C10-000000091",
+          "start_s": 730.99,
+          "end_s": 781.45
+        }
+      ],
+      "rationale": "First games question follows announcement of task part three; pets question resumes after 76–77 check remaining minutes. Turn 92 mixes pets and time-is-up; 93 agrees and 94 stops recording.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C19",
+      "annotation_sha256": "f2f216fd927d28d0605c6fc507045f9c4f06f59a40e3ac528ed4ce369e53f003",
+      "source_turn_count": 86,
+      "region_turn_count": 79,
+      "source_review_cue_turn_count": 12,
+      "retained_cue_turn_count": 6,
+      "regions": [
+        {
+          "first_id": "EDACC-C19-000000003",
+          "last_id": "EDACC-C19-000000072",
+          "start_s": 97.39,
+          "end_s": 977.05
+        },
+        {
+          "first_id": "EDACC-C19-000000075",
+          "last_id": "EDACC-C19-000000082",
+          "start_s": 992.98,
+          "end_s": 1101.79
+        },
+        {
+          "first_id": "EDACC-C19-000000084",
+          "last_id": "EDACC-C19-000000084",
+          "start_s": 1110.33,
+          "end_s": 1110.79
+        }
+      ],
+      "rationale": "Opening 2 recites privacy rules before asking about weather. Omit 73–74 when the speaker switches from housing to recording two more minutes. Snacks resume at 75. Exclude elapsed-duration and save operations at 83 and 85, but 84 is a separable positive appraisal, not an instruction.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C20",
+      "annotation_sha256": "58c1a2bb42e5a87474ffb9e0d232453d307569dc0ec341e7e1b2ad90a5714a00",
+      "source_turn_count": 164,
+      "region_turn_count": 156,
+      "source_review_cue_turn_count": 12,
+      "retained_cue_turn_count": 8,
+      "regions": [
+        {
+          "first_id": "EDACC-C20-000000008",
+          "last_id": "EDACC-C20-000000163",
+          "start_s": 120.59,
+          "end_s": 2112.58
+        }
+      ],
+      "rationale": "The read turn ends “we are ready and we are recording now which is”; 2–3 complete/acknowledge that remark. 4–7 negotiate the supplied topic list versus freestyle. Retain the Edinburgh topic proposition and response at 8–9. At 128 “we have ten minutes” is isolated in a basketball film discussion, with no unambiguous recording action; retain by the tie-break. No administrative closing.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C21",
+      "annotation_sha256": "c3ca991d5c9091e4999176f2b04d6f3c0c885038d8ad3a76ad18343b09dbec63",
+      "source_turn_count": 188,
+      "region_turn_count": 164,
+      "source_review_cue_turn_count": 25,
+      "retained_cue_turn_count": 13,
+      "regions": [
+        {
+          "first_id": "EDACC-C21-000000006",
+          "last_id": "EDACC-C21-000000165",
+          "start_s": 104.06,
+          "end_s": 1165.0
+        },
+        {
+          "first_id": "EDACC-C21-000000176",
+          "last_id": "EDACC-C21-000000176",
+          "start_s": 1221.47,
+          "end_s": 1224.24
+        },
+        {
+          "first_id": "EDACC-C21-000000178",
+          "last_id": "EDACC-C21-000000180",
+          "start_s": 1230.49,
+          "end_s": 1241.14
+        },
+        {
+          "first_id": "EDACC-C21-000000182",
+          "last_id": "EDACC-C21-000000182",
+          "start_s": 1242.84,
+          "end_s": 1244.08
+        }
+      ],
+      "rationale": "Turn 5 combines the read passage with a childhood games question; retain the separate hesitant reply at 6 and repeated question at 7. Partner-code vocatives and grandfather recording VHS are substantive. Omit 166–175 recorder/timer checks, mixed privacy direction at 177, stop-sharing at 181 and terminal shutdown. Keep intervening flight news and genuine farewells.",
+      "phase_edge_overlap_count": 3
+    },
+    {
+      "recording": "EDACC-C25",
+      "annotation_sha256": "edb7871f689d7ed3f18b3172dfd82707f556c265f1898a1345523869e93eef82",
+      "source_turn_count": 23,
+      "region_turn_count": 16,
+      "source_review_cue_turn_count": 9,
+      "retained_cue_turn_count": 2,
+      "regions": [
+        {
+          "first_id": "EDACC-C25-000000005",
+          "last_id": "EDACC-C25-000000018",
+          "start_s": 112.03,
+          "end_s": 1171.23
+        },
+        {
+          "first_id": "EDACC-C25-000000020",
+          "last_id": "EDACC-C25-000000021",
+          "start_s": 1255.34,
+          "end_s": 1263.22
+        }
+      ],
+      "rationale": "First holiday question is topical despite a brief transition. Turn 19 mixes insurance advice with a recording-limit alert and imminent stop; preserve clean thanks/no-worries at 20–21, not the time/stop exchange after it.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C26",
+      "annotation_sha256": "10c2f0579b794061e699edbe7e8c877ca83a0266b131b626a1564f62151fbeb4",
+      "source_turn_count": 88,
+      "region_turn_count": 86,
+      "source_review_cue_turn_count": 3,
+      "retained_cue_turn_count": 1,
+      "regions": [
+        {
+          "first_id": "EDACC-C26-000000002",
+          "last_id": "EDACC-C26-000000087",
+          "start_s": 74.87,
+          "end_s": 1080.93
+        }
+      ],
+      "rationale": "Mutual greeting, everyday conversation and explicit plans/farewells; no recording close.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C27",
+      "annotation_sha256": "6a235c655bed3f1fad36b67cdfcc19c6ebfb347663548cf8ad9c24dac99e0292",
+      "source_turn_count": 155,
+      "region_turn_count": 153,
+      "source_review_cue_turn_count": 4,
+      "retained_cue_turn_count": 2,
+      "regions": [
+        {
+          "first_id": "EDACC-C27-000000002",
+          "last_id": "EDACC-C27-000000156",
+          "start_s": 71.0,
+          "end_s": 1106.62
+        }
+      ],
+      "rationale": "Greeting about looking tired, work/home and reciprocal social farewells. Done-for-today in the farewell is not an instruction to run the recorder.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C28",
+      "annotation_sha256": "151eada16e47428c74650db39b05a6da09a1094bcd5131d6b3d8d8a26d720ffd",
+      "source_turn_count": 132,
+      "region_turn_count": 123,
+      "source_review_cue_turn_count": 14,
+      "retained_cue_turn_count": 8,
+      "regions": [
+        {
+          "first_id": "EDACC-C28-000000005",
+          "last_id": "EDACC-C28-000000122",
+          "start_s": 84.24,
+          "end_s": 1025.68
+        },
+        {
+          "first_id": "EDACC-C28-000000124",
+          "last_id": "EDACC-C28-000000128",
+          "start_s": 1029.36,
+          "end_s": 1041.26
+        }
+      ],
+      "rationale": "Keep games question after 4 sets timer. Chess timer at 120 is topical; 123 instead mixes chess with study time-up. Preserve thanks and partner-address farewells; 129 asks how to stop recording and the following replies concern this.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C29_P1",
+      "annotation_sha256": "2e7dbfd21240ab996901aba73562bf39b9657a5340167491b23212c8881a963b",
+      "source_turn_count": 367,
+      "region_turn_count": 359,
+      "source_review_cue_turn_count": 12,
+      "retained_cue_turn_count": 7,
+      "regions": [
+        {
+          "first_id": "EDACC-C29_P1-000000000",
+          "last_id": "EDACC-C29_P1-000000005",
+          "start_s": 0.0,
+          "end_s": 10.4
+        },
+        {
+          "first_id": "EDACC-C29_P1-000000014",
+          "last_id": "EDACC-C29_P1-000000371",
+          "start_s": 93.74,
+          "end_s": 1887.94
+        }
+      ],
+      "rationale": "Keep greetings before IDs. Exclude IDs, read instructions and readings at 6–13. The separate “awesome … all right” / “okay” after reading can be social praise; retain those turns and catching up through football.",
+      "phase_edge_overlap_count": 1
+    },
+    {
+      "recording": "EDACC-C29_P2",
+      "annotation_sha256": "aa1888acc9ea92e549e056e1b7715f7a6a5aff08ed4e4c034e1ad010a17bd348",
+      "source_turn_count": 736,
+      "region_turn_count": 736,
+      "source_review_cue_turn_count": 14,
+      "retained_cue_turn_count": 14,
+      "regions": [
+        {
+          "first_id": "EDACC-C29_P2-000000000",
+          "last_id": "EDACC-C29_P2-000000737",
+          "start_s": 0.0,
+          "end_s": 4241.63
+        }
+      ],
+      "rationale": "Continuation: connection recovery is tied to the interrupted football story, not collection setup. Other call repairs, numbers and the genuine closing remain.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C31_P1",
+      "annotation_sha256": "eb58d44875792dfb099b13dbac9559248cb7982927f776cbee508cd3e7d72566",
+      "source_turn_count": 69,
+      "region_turn_count": 67,
+      "source_review_cue_turn_count": 5,
+      "retained_cue_turn_count": 3,
+      "regions": [
+        {
+          "first_id": "EDACC-C31_P1-000000000",
+          "last_id": "EDACC-C31_P1-000000000",
+          "start_s": 0.0,
+          "end_s": 6.14
+        },
+        {
+          "first_id": "EDACC-C31_P1-000000003",
+          "last_id": "EDACC-C31_P1-000000069",
+          "start_s": 113.54,
+          "end_s": 978.85
+        }
+      ],
+      "rationale": "Retain isolated opening “what happened hello”; no explicit equipment test. Exclude both ID/control readings at 1–2. TV drama story runs through thanks-for-the-story.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C31_P2",
+      "annotation_sha256": "ad87b38d6baf3e1abb63e6412378f8d2f6370ec68af463d79ceb731e8bc0dcf4",
+      "source_turn_count": 205,
+      "region_turn_count": 204,
+      "source_review_cue_turn_count": 6,
+      "retained_cue_turn_count": 6,
+      "regions": [
+        {
+          "first_id": "EDACC-C31_P2-000000001",
+          "last_id": "EDACC-C31_P2-000000204",
+          "start_s": 4.98,
+          "end_s": 2255.04
+        }
+      ],
+      "rationale": "Exclude initial microphone selection only; keep paired greetings and the hearing repair at 74–75 in ongoing dialogue. Hypothetical loss of internet is topical.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C34",
+      "annotation_sha256": "201a683b6f1866b835a75b94b0f9d61dd1c0a3b2685f0ef019dfefe18ecca191",
+      "source_turn_count": 21,
+      "region_turn_count": 15,
+      "source_review_cue_turn_count": 9,
+      "retained_cue_turn_count": 3,
+      "regions": [
+        {
+          "first_id": "EDACC-C34-000000005",
+          "last_id": "EDACC-C34-000000017",
+          "start_s": 159.07,
+          "end_s": 1173.03
+        },
+        {
+          "first_id": "EDACC-C34-000000019",
+          "last_id": "EDACC-C34-000000020",
+          "start_s": 1531.51,
+          "end_s": 1535.65
+        }
+      ],
+      "rationale": "Turn 4 mixes assigned-code instructions and a games question; begin at the answer. Mid-story estimate of how long the speaker talked is not a recorder check. Omit turn 18 with formal signing out of both participant codes; retain exchanged thanks.",
+      "phase_edge_overlap_count": 1
+    },
+    {
+      "recording": "EDACC-C35_P1",
+      "annotation_sha256": "01b97e3054304281166ada6aec8eea32993a7b36fea1e0b5494a8388cb76feea",
+      "source_turn_count": 300,
+      "region_turn_count": 296,
+      "source_review_cue_turn_count": 10,
+      "retained_cue_turn_count": 6,
+      "regions": [
+        {
+          "first_id": "EDACC-C35_P1-000000004",
+          "last_id": "EDACC-C35_P1-000000299",
+          "start_s": 76.73,
+          "end_s": 1759.36
+        }
+      ],
+      "rationale": "Keep greetings and prompted entertainment question; history of YouTube viewing is topical. End is an unfinished nursing question.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C35_P2",
+      "annotation_sha256": "c799c43104df7d95ba2b0f253d87ce4704ba5c4396896d8a86dfda55b8721760",
+      "source_turn_count": 454,
+      "region_turn_count": 454,
+      "source_review_cue_turn_count": 11,
+      "retained_cue_turn_count": 11,
+      "regions": [
+        {
+          "first_id": "EDACC-C35_P2-000000000",
+          "last_id": "EDACC-C35_P2-000000453",
+          "start_s": 0.0,
+          "end_s": 2356.38
+        }
+      ],
+      "rationale": "Continuation returns to the nursing story after greeting; historical dates, record and passage are topical, not task operations.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C35_P3",
+      "annotation_sha256": "31fff79887332aab2286605752ecbe8b604cd14cab873288b9d13421d1383184",
+      "source_turn_count": 403,
+      "region_turn_count": 401,
+      "source_review_cue_turn_count": 15,
+      "retained_cue_turn_count": 13,
+      "regions": [
+        {
+          "first_id": "EDACC-C35_P3-000000000",
+          "last_id": "EDACC-C35_P3-000000377",
+          "start_s": 0.0,
+          "end_s": 1923.55
+        },
+        {
+          "first_id": "EDACC-C35_P3-000000379",
+          "last_id": "EDACC-C35_P3-000000398",
+          "start_s": 1950.93,
+          "end_s": 2050.55
+        },
+        {
+          "first_id": "EDACC-C35_P3-000000400",
+          "last_id": "EDACC-C35_P3-000000402",
+          "start_s": 2053.42,
+          "end_s": 2065.12
+        }
+      ],
+      "rationale": "Do-you-copy leads back to the interrupted Casablanca discussion. Turn 350 wishes the study well then comments on Ramon as a name; no instruction or data-collection action. Keep that and the ensuing dog-name conversation. Omit session countdowns 378 and 399; retain nickname answer and social goodbyes.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C36_P1",
+      "annotation_sha256": "483c1c6fbd296464d922d1b70dbdfacaea3cc661e0a768e8433a1291aa1911a5",
+      "source_turn_count": 235,
+      "region_turn_count": 233,
+      "source_review_cue_turn_count": 5,
+      "retained_cue_turn_count": 3,
+      "regions": [
+        {
+          "first_id": "EDACC-C36_P1-000000000",
+          "last_id": "EDACC-C36_P1-000000000",
+          "start_s": 0.0,
+          "end_s": 1.13
+        },
+        {
+          "first_id": "EDACC-C36_P1-000000003",
+          "last_id": "EDACC-C36_P1-000000234",
+          "start_s": 99.59,
+          "end_s": 1409.25
+        }
+      ],
+      "rationale": "Initial “okay” has no recorded antecedent and cannot be assigned to production logistics just by position; retain separately. Exclude the subsequent mixed slate/readings. Keep catching up, children and family, and the take-care/see-you-soon closing.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C36_P2",
+      "annotation_sha256": "4016fa7bbc3b11dab2006b70bb6a7ca66126ce40a5c5d42f6fa269efe4178d5b",
+      "source_turn_count": 472,
+      "region_turn_count": 472,
+      "source_review_cue_turn_count": 8,
+      "retained_cue_turn_count": 8,
+      "regions": [
+        {
+          "first_id": "EDACC-C36_P2-000000000",
+          "last_id": "EDACC-C36_P2-000000471",
+          "start_s": 0.0,
+          "end_s": 2391.55
+        }
+      ],
+      "rationale": "Conversation starts with reciprocal greetings, ends with farewells/love to family. Meetings and filing refer to the speakers’ own lives.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C37_P1",
+      "annotation_sha256": "dbec5b512b5877db99f428a5f16cab8db50906b9cbfd3d09263b2c8e8b05bccb",
+      "source_turn_count": 299,
+      "region_turn_count": 262,
+      "source_review_cue_turn_count": 27,
+      "retained_cue_turn_count": 14,
+      "regions": [
+        {
+          "first_id": "EDACC-C37_P1-000000006",
+          "last_id": "EDACC-C37_P1-000000200",
+          "start_s": 102.07,
+          "end_s": 1438.27
+        },
+        {
+          "first_id": "EDACC-C37_P1-000000208",
+          "last_id": "EDACC-C37_P1-000000237",
+          "start_s": 1465.26,
+          "end_s": 1778.68
+        },
+        {
+          "first_id": "EDACC-C37_P1-000000244",
+          "last_id": "EDACC-C37_P1-000000278",
+          "start_s": 1808.58,
+          "end_s": 1930.25
+        },
+        {
+          "first_id": "EDACC-C37_P1-000000297",
+          "last_id": "EDACC-C37_P1-000000299",
+          "start_s": 2010.05,
+          "end_s": 2013.57
+        }
+      ],
+      "rationale": "After read acknowledgment, friends discuss Spanish/English and music. Keep making music recordings. Omit 201–207 recording time limit, 238–243 four-minute/restart arrangements and 279–296 study form, link and planned restart. Preserve resumed language stories and final bye/see-you-later.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C37_P2",
+      "annotation_sha256": "e8b8328f274618e44977e1ec0ea8723e443f1898de8c2b8acb7decdc0b4d1a8c",
+      "source_turn_count": 314,
+      "region_turn_count": 285,
+      "source_review_cue_turn_count": 19,
+      "retained_cue_turn_count": 10,
+      "regions": [
+        {
+          "first_id": "EDACC-C37_P2-000000000",
+          "last_id": "EDACC-C37_P2-000000000",
+          "start_s": 0.0,
+          "end_s": 2.96
+        },
+        {
+          "first_id": "EDACC-C37_P2-000000003",
+          "last_id": "EDACC-C37_P2-000000128",
+          "start_s": 29.56,
+          "end_s": 651.08
+        },
+        {
+          "first_id": "EDACC-C37_P2-000000145",
+          "last_id": "EDACC-C37_P2-000000272",
+          "start_s": 701.54,
+          "end_s": 1562.23
+        },
+        {
+          "first_id": "EDACC-C37_P2-000000280",
+          "last_id": "EDACC-C37_P2-000000302",
+          "start_s": 1579.99,
+          "end_s": 1684.39
+        },
+        {
+          "first_id": "EDACC-C37_P2-000000307",
+          "last_id": "EDACC-C37_P2-000000316",
+          "start_s": 1708.17,
+          "end_s": 1737.92
+        }
+      ],
+      "rationale": "Initial standalone “okay” is ambiguous; retain, then exclude explicit new-part/ID slates 1–2. At 129–144 check/test/set the input Zoom is recording; 143–144 confirm the adjustment. From 145 the friends comment on directional sound and compare Skype, Zoom and preamps, without setting up another take; retain this as conversation and subsequent pronunciation play. Keep nicknames/language jokes. Omit session clock at 273–279 and 303–306; retain concert plans and goodbyes.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C38_P1",
+      "annotation_sha256": "200bd1431e1956885e911fa6478531d6dcb8172d7276bc4f0e0d80513abab3e0",
+      "source_turn_count": 241,
+      "region_turn_count": 227,
+      "source_review_cue_turn_count": 15,
+      "retained_cue_turn_count": 8,
+      "regions": [
+        {
+          "first_id": "EDACC-C38_P1-000000002",
+          "last_id": "EDACC-C38_P1-000000003",
+          "start_s": 63.28,
+          "end_s": 66.05
+        },
+        {
+          "first_id": "EDACC-C38_P1-000000005",
+          "last_id": "EDACC-C38_P1-000000187",
+          "start_s": 71.37,
+          "end_s": 1264.03
+        },
+        {
+          "first_id": "EDACC-C38_P1-000000197",
+          "last_id": "EDACC-C38_P1-000000238",
+          "start_s": 1316.8,
+          "end_s": 1598.38
+        }
+      ],
+      "rationale": "Keep the standalone “amazing”/greeting at 2–3. Turn 4 explicitly initiates the task. From 5 the speaker introduces their own prepared questions before the city-centre story; this can be normal conversation. Drop 188–196 discussion of required duration/formality. Preserve the turn-taking lead-ins at 197–198 and subsequent day-plans question. 239–240 stop this part.",
+      "phase_edge_overlap_count": 1
+    },
+    {
+      "recording": "EDACC-C38_P2",
+      "annotation_sha256": "7f6ebe80adbfafdefb176ebcbbaed1a24f386358909be7e6d5769ed4cabcf3dc",
+      "source_turn_count": 337,
+      "region_turn_count": 315,
+      "source_review_cue_turn_count": 16,
+      "retained_cue_turn_count": 4,
+      "regions": [
+        {
+          "first_id": "EDACC-C38_P2-000000004",
+          "last_id": "EDACC-C38_P2-000000070",
+          "start_s": 20.78,
+          "end_s": 430.67
+        },
+        {
+          "first_id": "EDACC-C38_P2-000000081",
+          "last_id": "EDACC-C38_P2-000000259",
+          "start_s": 497.66,
+          "end_s": 1542.88
+        },
+        {
+          "first_id": "EDACC-C38_P2-000000262",
+          "last_id": "EDACC-C38_P2-000000265",
+          "start_s": 1550.6,
+          "end_s": 1567.48
+        },
+        {
+          "first_id": "EDACC-C38_P2-000000268",
+          "last_id": "EDACC-C38_P2-000000285",
+          "start_s": 1582.74,
+          "end_s": 1761.08
+        },
+        {
+          "first_id": "EDACC-C38_P2-000000289",
+          "last_id": "EDACC-C38_P2-000000333",
+          "start_s": 1769.69,
+          "end_s": 2011.47
+        },
+        {
+          "first_id": "EDACC-C38_P2-000000335",
+          "last_id": "EDACC-C38_P2-000000336",
+          "start_s": 2021.77,
+          "end_s": 2033.76
+        }
+      ],
+      "rationale": "Exclude repeated IDs and new-part duration through 3. Drop recording layout/files/remaining time at 71–80; keep ordinary hear-and-repeat at 100–105. Exclude countdown and direct acknowledgment 260–261. Retain 262–265: the speakers say they enjoy talking, get English practice and could buy a drink; no payment administration. 266–267 address recording success. Omit meeting timer 286–288 and timed farewell cue 334; retain actual holiday question and social farewells.",
+      "phase_edge_overlap_count": 3
+    },
+    {
+      "recording": "EDACC-C41",
+      "annotation_sha256": "1f6afe8f287775afe7c6e538ee4618adbb24d0fa27fee42cf826146ce54fa52e",
+      "source_turn_count": 202,
+      "region_turn_count": 198,
+      "source_review_cue_turn_count": 7,
+      "retained_cue_turn_count": 3,
+      "regions": [
+        {
+          "first_id": "EDACC-C41-000000004",
+          "last_id": "EDACC-C41-000000202",
+          "start_s": 88.5,
+          "end_s": 1985.79
+        }
+      ],
+      "rationale": "Hobbies and football through thanks and goodbye; natural wishes to talk again are not a timed task.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C42",
+      "annotation_sha256": "4267861dae4f3903a772e566c8d8412c9791460a56aed0f5642dc5bd53af792a",
+      "source_turn_count": 168,
+      "region_turn_count": 164,
+      "source_review_cue_turn_count": 19,
+      "retained_cue_turn_count": 15,
+      "regions": [
+        {
+          "first_id": "EDACC-C42-000000004",
+          "last_id": "EDACC-C42-000000187",
+          "start_s": 84.39,
+          "end_s": 1711.74
+        }
+      ],
+      "rationale": "Weather starts the chat; timings concern cooking. Hearing/noise checks arise within conversation; pizza question and greetings remain.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C45",
+      "annotation_sha256": "af6357df457e59522f40bd945d503ed1448fd3fefbf38994595ce0b74de72bd8",
+      "source_turn_count": 153,
+      "region_turn_count": 140,
+      "source_review_cue_turn_count": 19,
+      "retained_cue_turn_count": 11,
+      "regions": [
+        {
+          "first_id": "EDACC-C45-000000009",
+          "last_id": "EDACC-C45-000000012",
+          "start_s": 88.07,
+          "end_s": 99.22
+        },
+        {
+          "first_id": "EDACC-C45-000000017",
+          "last_id": "EDACC-C45-000000153",
+          "start_s": 111.13,
+          "end_s": 2087.3
+        }
+      ],
+      "rationale": "After the read, 9–12 can be a normal lead-in, “did you get that,” topic-choice question and hello; absence of explicit collection action favors retention. 13–16 actually discuss recording and using the template. Keep actual holiday question at 17. Payment methods and links refer to business; retain social thanks/goodbye.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C47_P1",
+      "annotation_sha256": "ced5362d5bacce9befa7ee4034fad6c90cf1c630628b9f3fcb3786be33c59736",
+      "source_turn_count": 172,
+      "region_turn_count": 169,
+      "source_review_cue_turn_count": 11,
+      "retained_cue_turn_count": 8,
+      "regions": [
+        {
+          "first_id": "EDACC-C47_P1-000000002",
+          "last_id": "EDACC-C47_P1-000000165",
+          "start_s": 74.1,
+          "end_s": 1316.35
+        },
+        {
+          "first_id": "EDACC-C47_P1-000000167",
+          "last_id": "EDACC-C47_P1-000000171",
+          "start_s": 1371.66,
+          "end_s": 1428.19
+        }
+      ],
+      "rationale": "Keep substantive childhood hobbies question. Disconnecting at 148 refers to unwinding with films. Exclude turn 166 containing the actual meeting-expiry alert, then keep basketball answer.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C47_P2",
+      "annotation_sha256": "ecc8433142329d61f0ac1b83cffc90e329bdf2def9c6083c818ebf955d96da0b",
+      "source_turn_count": 53,
+      "region_turn_count": 53,
+      "source_review_cue_turn_count": 3,
+      "retained_cue_turn_count": 3,
+      "regions": [
+        {
+          "first_id": "EDACC-C47_P2-000000000",
+          "last_id": "EDACC-C47_P2-000000052",
+          "start_s": 0.0,
+          "end_s": 429.57
+        }
+      ],
+      "rationale": "Starts with a substantive childhood-food question, continues through Scottish travel and ordinary thanks/bye.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C48",
+      "annotation_sha256": "e0844ca054dc0192c317efa3aa3a9afa832cd7de8adc067b5258b6a533d82fa2",
+      "source_turn_count": 89,
+      "region_turn_count": 87,
+      "source_review_cue_turn_count": 5,
+      "retained_cue_turn_count": 3,
+      "regions": [
+        {
+          "first_id": "EDACC-C48-000000002",
+          "last_id": "EDACC-C48-000000089",
+          "start_s": 82.54,
+          "end_s": 1381.6
+        }
+      ],
+      "rationale": "Actual games question opens; stop it at the end is about cancelling a TV programme.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C52",
+      "annotation_sha256": "b89a8436fd16ecf7c2f5917f7a1fdecfcc50b53810af15d7c277d87470657446",
+      "source_turn_count": 369,
+      "region_turn_count": 359,
+      "source_review_cue_turn_count": 12,
+      "retained_cue_turn_count": 9,
+      "regions": [
+        {
+          "first_id": "EDACC-C52-000000010",
+          "last_id": "EDACC-C52-000000369",
+          "start_s": 89.81,
+          "end_s": 1759.3
+        }
+      ],
+      "rationale": "Exclude both speaker slates, first lexical Stella reading and read-task replies as well as the marked reading through 9. Keep Among Us, game times, FaceTime links and programme recommendations.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C57_P1",
+      "annotation_sha256": "c7a1ae0ac0e91cde23a073bd9a2710ecca813f0a571e5c6b74cc371a4b2ec852",
+      "source_turn_count": 207,
+      "region_turn_count": 190,
+      "source_review_cue_turn_count": 13,
+      "retained_cue_turn_count": 7,
+      "regions": [
+        {
+          "first_id": "EDACC-C57_P1-000000003",
+          "last_id": "EDACC-C57_P1-000000003",
+          "start_s": 40.03,
+          "end_s": 41.48
+        },
+        {
+          "first_id": "EDACC-C57_P1-000000017",
+          "last_id": "EDACC-C57_P1-000000205",
+          "start_s": 161.69,
+          "end_s": 1391.2
+        }
+      ],
+      "rationale": "Initial cannot-hear/try-saying-something and test hi responses 0–2 are calibration; keep distinct how-are-you greeting at 3. Exclude IDs, passage, notification and volume setup through 16. Return at hi/good morning. Final turn 206 concerns Zoom limit and redial.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C57_P2",
+      "annotation_sha256": "34ad3e98743bbbbce4eac5553e3243076ec4bcfe7ad96182ef6c13846db046de",
+      "source_turn_count": 335,
+      "region_turn_count": 335,
+      "source_review_cue_turn_count": 14,
+      "retained_cue_turn_count": 14,
+      "regions": [
+        {
+          "first_id": "EDACC-C57_P2-000000000",
+          "last_id": "EDACC-C57_P2-000000335",
+          "start_s": 0.0,
+          "end_s": 2345.34
+        }
+      ],
+      "rationale": "Resumes with a substantive work question. Closing is driven by going to lunch; next-conversation/ciao is genuine social leave-taking, not a recorder command.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C59",
+      "annotation_sha256": "5bd5cf9b940b2aacc9262633615d3ae977a33a4cf62346e6452a4b57985f25f0",
+      "source_turn_count": 123,
+      "region_turn_count": 121,
+      "source_review_cue_turn_count": 12,
+      "retained_cue_turn_count": 10,
+      "regions": [
+        {
+          "first_id": "EDACC-C59-000000002",
+          "last_id": "EDACC-C59-000000122",
+          "start_s": 70.53,
+          "end_s": 1951.9
+        }
+      ],
+      "rationale": "Introductions and names are part of the neighbour dialogue, not assigned participant IDs. Keep the situational farewell and subsequent family question.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C60",
+      "annotation_sha256": "c83bd1e38298cd665be0d49354c8228696bdbae51ec9e8bdd67e4f4c16945e23",
+      "source_turn_count": 242,
+      "region_turn_count": 232,
+      "source_review_cue_turn_count": 6,
+      "retained_cue_turn_count": 1,
+      "regions": [
+        {
+          "first_id": "EDACC-C60-000000006",
+          "last_id": "EDACC-C60-000000165",
+          "start_s": 101.88,
+          "end_s": 1094.07
+        },
+        {
+          "first_id": "EDACC-C60-000000170",
+          "last_id": "EDACC-C60-000000247",
+          "start_s": 1111.09,
+          "end_s": 1676.45
+        }
+      ],
+      "rationale": "Keep natural greetings and the interpersonal hear-me checks after a phone interruption. Omit 166–169 Zoom ten-minute expiry messages. Resume question about brother.",
+      "phase_edge_overlap_count": 1
+    },
+    {
+      "recording": "EDACC-C63",
+      "annotation_sha256": "4e542c08a2b581f1801ca77542d3f43da4792846a27ba47e8d8051d6114d57a2",
+      "source_turn_count": 254,
+      "region_turn_count": 244,
+      "source_review_cue_turn_count": 9,
+      "retained_cue_turn_count": 3,
+      "regions": [
+        {
+          "first_id": "EDACC-C63-000000004",
+          "last_id": "EDACC-C63-000000165",
+          "start_s": 76.38,
+          "end_s": 1369.48
+        },
+        {
+          "first_id": "EDACC-C63-000000167",
+          "last_id": "EDACC-C63-000000168",
+          "start_s": 1381.87,
+          "end_s": 1383.32
+        },
+        {
+          "first_id": "EDACC-C63-000000172",
+          "last_id": "EDACC-C63-000000248",
+          "start_s": 1392.84,
+          "end_s": 1914.61
+        },
+        {
+          "first_id": "EDACC-C63-000000251",
+          "last_id": "EDACC-C63-000000253",
+          "start_s": 1924.42,
+          "end_s": 1930.02
+        }
+      ],
+      "rationale": "Music discussion, then 166 announces a Zoom limit. 167–168 (laughing “okay” / “that’s fun”) can be social reactions; retain them, not the plan to finish out the timed meeting at 169–171. Keep the subsequent preservation discussion. Omit end-of-call countdown 249–250; keep explicit byes and thank you.",
+      "phase_edge_overlap_count": 1
+    },
+    {
+      "recording": "EDACC-C64",
+      "annotation_sha256": "34cbbddc2e356b0d861642c2de9d49e97ebba080ca6a277eb45f339ca0f5c4c9",
+      "source_turn_count": 431,
+      "region_turn_count": 425,
+      "source_review_cue_turn_count": 6,
+      "retained_cue_turn_count": 3,
+      "regions": [
+        {
+          "first_id": "EDACC-C64-000000002",
+          "last_id": "EDACC-C64-000000419",
+          "start_s": 69.95,
+          "end_s": 1902.99
+        },
+        {
+          "first_id": "EDACC-C64-000000424",
+          "last_id": "EDACC-C64-000000431",
+          "start_s": 1912.22,
+          "end_s": 1926.27
+        }
+      ],
+      "rationale": "Keep the opening partner-code vocative in a games question. At 108–112 they move from games to a new question; mentioning and appraising the next question on the list does not operate the session, and the actual books/films question is substantive. Omit time-up exchange 420–423; retain farewells.",
+      "phase_edge_overlap_count": 0
+    },
+    {
+      "recording": "EDACC-C67",
+      "annotation_sha256": "039f62e3534f5655241d841d63e49c6c2120dfd033defe4692820e9a1745a959",
+      "source_turn_count": 218,
+      "region_turn_count": 214,
+      "source_review_cue_turn_count": 10,
+      "retained_cue_turn_count": 6,
+      "regions": [
+        {
+          "first_id": "EDACC-C67-000000004",
+          "last_id": "EDACC-C67-000000217",
+          "start_s": 85.11,
+          "end_s": 1360.03
+        }
+      ],
+      "rationale": "Genuine greeting, temperature/dates, research links and later goodbye/call-me are conversation, not study logistics.",
+      "phase_edge_overlap_count": 0
+    }
+  ],
+  "clarified_source_review": {
+    "supersedes_sha256": "8c4d13daa60a9cfeba1b11e85f6da3a97ead5024afcb57a313fc65f3981a98a3",
+    "reviewed_previous_nonmembers": 373,
+    "restored_turns": 41,
+    "removed_from_previous_membership": 0,
+    "method": "Reconsidered the original rejected annotations across all 40 parts and surrounding source turns under the conservative tie-break. No inspection of meaning-card labels or model outputs. Rechecked mixed-channel edges and reserved replay against the resulting membership.",
+    "restored_ids_by_part": {
+      "EDACC-C02": [
+        "EDACC-C02-000000004",
+        "EDACC-C02-000000005",
+        "EDACC-C02-000000010"
+      ],
+      "EDACC-C05_P0": [
+        "EDACC-C05_P0-000000023"
+      ],
+      "EDACC-C05_P1": [
+        "EDACC-C05_P1-000000005"
+      ],
+      "EDACC-C19": [
+        "EDACC-C19-000000084"
+      ],
+      "EDACC-C20": [
+        "EDACC-C20-000000008",
+        "EDACC-C20-000000009",
+        "EDACC-C20-000000128"
+      ],
+      "EDACC-C21": [
+        "EDACC-C21-000000006"
+      ],
+      "EDACC-C29_P1": [
+        "EDACC-C29_P1-000000014",
+        "EDACC-C29_P1-000000015"
+      ],
+      "EDACC-C31_P1": [
+        "EDACC-C31_P1-000000000"
+      ],
+      "EDACC-C35_P3": [
+        "EDACC-C35_P3-000000350"
+      ],
+      "EDACC-C36_P1": [
+        "EDACC-C36_P1-000000000"
+      ],
+      "EDACC-C37_P2": [
+        "EDACC-C37_P2-000000000",
+        "EDACC-C37_P2-000000145",
+        "EDACC-C37_P2-000000146",
+        "EDACC-C37_P2-000000147",
+        "EDACC-C37_P2-000000148",
+        "EDACC-C37_P2-000000149",
+        "EDACC-C37_P2-000000150",
+        "EDACC-C37_P2-000000151",
+        "EDACC-C37_P2-000000152"
+      ],
+      "EDACC-C38_P1": [
+        "EDACC-C38_P1-000000002",
+        "EDACC-C38_P1-000000005",
+        "EDACC-C38_P1-000000006",
+        "EDACC-C38_P1-000000197",
+        "EDACC-C38_P1-000000198"
+      ],
+      "EDACC-C38_P2": [
+        "EDACC-C38_P2-000000262",
+        "EDACC-C38_P2-000000263",
+        "EDACC-C38_P2-000000264",
+        "EDACC-C38_P2-000000265"
+      ],
+      "EDACC-C45": [
+        "EDACC-C45-000000009",
+        "EDACC-C45-000000010",
+        "EDACC-C45-000000011",
+        "EDACC-C45-000000012"
+      ],
+      "EDACC-C63": [
+        "EDACC-C63-000000167",
+        "EDACC-C63-000000168"
+      ],
+      "EDACC-C64": [
+        "EDACC-C64-000000110",
+        "EDACC-C64-000000111"
+      ]
+    },
+    "retained_exclusion_examples": [
+      "C20:002–007: read text itself ends with “we are ready and we are recording now which is”; the next turns finish the recorded-status statement and negotiate prescribed/free topics. Only the specific Edinburgh proposal onwards is retained.",
+      "C31_P2:000: immediately before salutations the speakers ask which input mic is being used; 074–075 in the holiday conversation is a genuine hear-and-repeat.",
+      "C57_P1:001–002: first “hi”/repeat immediately answer “you are not connecting the audio … try to say something”; the unprompted “hi how are you” at 003 is retained.",
+      "C37_P1:004–005 confirm “we got it” immediately after the task; C29_P1:008–009 acknowledge the actual ID statements before the explicitly announced passage.",
+      "C38_P2:265 is spending humor; 266 instead explicitly checks whether the recorded artifact works."
+    ]
+  }
+}

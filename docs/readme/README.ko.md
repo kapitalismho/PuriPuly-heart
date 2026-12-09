@@ -59,7 +59,7 @@ VRChat, Discord를 포함하여 여러 환경에서 사용 가능해요.
 - **양방향 음성 번역** — 상대 음성도 같이 번역, VR 자막 오버레이 지원
 - **사진 번역** — VR 속에서 찍은 사진을 바로 번역, 매일 무료 제공
 - **설정 없이 바로 사용** — 직접 복잡하게 설정할 필요 없이 내장 에이전트가 최적의 경험을 제공해요
-- **가장 강력한 로컬 풀스택** — Granite Speech 5.0에서 Gemma 4까지, 지금 가장 효율적인 모델을 탑재
+- **로컬 음성 인식과 번역** — Cohere·Qwen 음성 인식과 Gemma 번역을 내 컴퓨터에서 실행해요.
 
 ## 자주 묻는 질문
 
@@ -168,13 +168,17 @@ GPU 추론은 Vulkan을 사용했어요. Radeon이든 Arc든 제조사와 상관
 
 | 모델                         | 실행 환경 | 양자화  |
 | -------------------------- | ----- | ---- |
-| Granite Speech 5.0 Multilingual | CPU | Q8_0 |
-| GigaAM-v3 e2e-CTC | CPU | Q8_0 |
+| Cohere Transcribe 2 Nano | CPU | Q8_0 |
+| GigaAM-v4 e2e-RNN-T | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
-| Fun-ASR-MLT-Nano-2512 | CPU | Q8_0 |
 | Parakeet TDT-CTC 0.6B (ja) | CPU   | INT8 |
 | Qwen3-ASR 1.7B             | GPU   | Q6_K |
+| Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI 호환 API              | —     | —    |
+
+기본값인 CPU 자동 선택은 15개 입력 언어를 지원해요. 아랍어·독일어·그리스어·영어·스페인어·프랑스어·이탈리아어·한국어·네덜란드어·폴란드어·포르투갈어·베트남어는 Nano, 일본어는 Parakeet, 중국어(만다린)는 Fun-ASR-Nano, 러시아어는 GigaAM을 사용해요. 언어를 자동 감지하는 것이 아니라 설정한 입력 언어에 따라 선택하며, 미지원 언어는 GPU나 클라우드로 전환하지 않고 오류를 알려줘요.
+
+기존 Granite·Fun-ASR-MLT 선택은 해당 채널의 CPU 자동 선택으로 이전하며, 이미 다운로드한 모델 파일은 보존해요. GPU 기본 모델은 Qwen이고 Cohere 2B를 별도로 선택할 수 있어요. 두 채널이 같은 GPU 모델을 공유할 수 있지만 서로 다른 GPU 모델을 동시에 실행할 수는 없어요. 모델을 바꾸려면 현재 모델을 사용하는 채널을 먼저 꺼주세요.
 
 **LLM**
 

@@ -19,6 +19,10 @@ from puripuly_heart.core.audio.ownership import (
     AudioSegmentIdentity,
     AudioSegmentSettingsSnapshot,
 )
+from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_GPU_MODEL_ID,
+    LOCAL_QWEN_GPU_MODEL_ID,
+)
 from puripuly_heart.core.runtime.gpu_asr import (
     GpuASRDecodeDropped,
     GpuASRPendingTurn,
@@ -55,6 +59,8 @@ class FakeSharedGpuRuntime:
         self.deactivations: list[str] = []
         self.deactivation_failures = 0
         self.detected_language: str | None = "en"
+        self.model_arch: str | None = None
+        self.text = "hello"
         self.submit_failures: list[BaseException] = []
 
     async def activate_channel(
@@ -82,6 +88,7 @@ class FakeSharedGpuRuntime:
                 memory_free_bytes=1,
             ),
             model_load_seconds=0.1,
+            model_arch=self.model_arch,
             warmup_seconds=0.2,
         )
 
@@ -97,7 +104,7 @@ class FakeSharedGpuRuntime:
         if self.submit_failures:
             raise self.submit_failures.pop(0)
         return ASRWorkerTranscription(
-            text="hello",
+            text=self.text,
             detected_language=self.detected_language,
             audio_seconds=0.01,
             decode_seconds=0.02,
@@ -174,6 +181,50 @@ def _scoped_request(
         ),
         channel=channel,
     )
+
+
+@pytest.mark.parametrize(
+    ("arch", "model_id", "outcome"),
+    [
+        ("qwen3_asr", "experiment", "suppressed"),
+        ("cohere_v2", LOCAL_QWEN_GPU_MODEL_ID, "final"),
+        (None, LOCAL_QWEN_GPU_MODEL_ID, "suppressed"),
+        (None, COHERE_GPU_MODEL_ID, "final"),
+        ("cohere_v2", COHERE_GPU_MODEL_ID, "final"),
+        (None, "experiment", "final"),
+    ],
+)
+async def test_scoped_qwen_suppression_follows_loaded_architecture(
+    arch: str | None, model_id: str, outcome: str, tmp_path: Path
+) -> None:
+    runtime = FakeSharedGpuRuntime()
+    runtime.model_arch = arch
+    runtime.text = "acia"
+    backend = LocalGpuSTTBackend(runtime, "peer", tmp_path / "model.gguf", model_id, "auto")
+    session = await backend.open_session(projection=SCOPED_PROJECTION)
+    try:
+        request = _scoped_request(1)
+        await session.begin_turn(request)
+        await session.send_turn_audio(
+            request.identity,
+            b"\x00\x40" * 160,
+            payload_sequence=1,
+            source_ranges=(),
+            context_only=False,
+        )
+        await session.seal_turn(
+            request.identity,
+            sealed_content_ranges=(),
+            seal_reason="silence",
+            observed_trailing_silence_ms=800,
+        )
+        terminal = await asyncio.wait_for(anext(session.turn_events()), timeout=1)
+        assert terminal.outcome == outcome
+        if outcome == "final":
+            assert terminal.text == "acia"
+    finally:
+        await session.close()
+        await backend.close()
 
 
 async def test_gpu_scoped_terminal_preserves_identity_and_expiry_is_not_empty(

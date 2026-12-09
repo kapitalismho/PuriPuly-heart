@@ -2,6 +2,7 @@ import appContextSource from '../prompts/agent/app-context.md?raw';
 import { appTools } from './app-tools';
 import { appTools as appToolsV6 } from './app-tools-v6';
 import { appTools as appToolsV7 } from './app-tools-v7';
+import { appTools as appToolsV8 } from './app-tools-v8';
 import { contextModules } from './context-modules';
 
 export type Contract = {
@@ -12,7 +13,7 @@ export type Contract = {
   executionBoundary: string;
 };
 
-export const currentProtocol = 8;
+export const currentProtocol = 9;
 
 const flatToolContract = {
   contextModules, appContext: appContextSource,
@@ -27,7 +28,8 @@ export const contracts: ReadonlyMap<number, Contract> = new Map([
     executionBoundary: '- Repair authority and batching: a repair request authorizes relevant reversible local fixes within tool permissions. When the target and safe next action are clear, do it rather than ask permission again. Batch at most four tool calls; they run in order. Independent reads may share a batch but are not one atomic snapshot. Approval, required user action, pending work or a failure stops later effects.',
   }],
   [7, { tools: appToolsV7, ...flatToolContract }],
-  [8, { tools: appTools, ...flatToolContract }],
+  [8, { tools: appToolsV8, ...flatToolContract }],
+  [9, { tools: appTools, ...flatToolContract }],
 ]);
 
 export const supportedProtocols = [...contracts.keys()].sort((a, b) => a - b);

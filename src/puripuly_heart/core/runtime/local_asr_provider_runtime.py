@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Protocol, cast
 
+from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS
 from puripuly_heart.core.audio.ownership import (
     AudioSegmentSettingsSnapshot,
     OwnedStreamInput,
@@ -39,6 +40,8 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     ProviderRuntimeTerminalFailureSink,
 )
 from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRProvisioningPort
+from puripuly_heart.core.local_asr.local_stt_assets import LOCAL_QWEN_GPU_MODEL_ID
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.runtime.gpu_asr import GpuASRDiagnostic
 from puripuly_heart.core.runtime.provider_handle import ProviderRuntimeHandle
@@ -60,7 +63,6 @@ ProviderGpuRuntimeFactory = Callable[
 ]
 
 _CHANNELS: tuple[ProviderRuntimeChannel, ...] = ("self", "peer")
-_GPU_PROVIDER_ID = "local_qwen_gpu"
 _COMPLETED_NO_GPU_FAILURE_CODES = frozenset({"unsupported_capability"})
 logger = logging.getLogger(__name__)
 
@@ -220,6 +222,7 @@ class LocalASRProviderRuntimeOwner:
                     "configured_device_id",
                     None,
                 ),
+                configured_model_id=getattr(self._gpu_runtime, "configured_model_id", None),
                 model_resident=bool(worker_pid is not None and runtime_state == "ready"),
                 retry_required=bool(runtime_state == "failed" or self._gpu_phase == "failed"),
                 failure_code=failure_code,
@@ -282,6 +285,7 @@ class LocalASRProviderRuntimeOwner:
     async def inspect_gpu_readiness(
         self,
         *,
+        model_id: str = LOCAL_QWEN_GPU_MODEL_ID,
         explicit_intent: bool,
         device_id: str,
     ) -> LocalASRProviderRuntimeSnapshot:
@@ -289,6 +293,7 @@ class LocalASRProviderRuntimeOwner:
             explicit_intent=explicit_intent,
             device_id=device_id,
             allow_device_change=False,
+            model_id=model_id,
         )
 
     async def _inspect_gpu_readiness(
@@ -297,6 +302,7 @@ class LocalASRProviderRuntimeOwner:
         explicit_intent: bool,
         device_id: str,
         allow_device_change: bool,
+        model_id: str,
     ) -> LocalASRProviderRuntimeSnapshot:
         self._require_open("inspect GPU readiness")
         if not device_id.strip():
@@ -307,6 +313,26 @@ class LocalASRProviderRuntimeOwner:
                 self._gpu_failure_code = None
                 await self._publish_state()
                 return self.snapshot
+            current = self.snapshot
+            if (
+                current.gpu.active_channels
+                and current.gpu.configured_model_id is not None
+                and current.gpu.configured_model_id != model_id
+                and not allow_device_change
+            ):
+                failure = "model_change_requires_quiesce"
+                await self._emit_diagnostic(
+                    ProviderRuntimeDiagnostic(
+                        event="gpu_readiness",
+                        outcome="failed",
+                        phase="model_validation",
+                        model_id=model_id,
+                        failure_code=failure,
+                    )
+                )
+                return replace(
+                    current, gpu=replace(current.gpu, phase="failed", failure_code=failure)
+                )
             await self.discover_gpu()
             known_devices = {device.device_id for device in self._gpu_devices}
             if not self._gpu_devices:
@@ -359,13 +385,19 @@ class LocalASRProviderRuntimeOwner:
             self._gpu_failure_code = None
             await self._publish_state()
             provisioning = await self._provisioning.inspect_gpu(
+                model_ids=(model_id,),
                 explicit_intent=True,
                 verify_checksums=False,
             )
-            status = provisioning.state_for(provisioning.gpu_model_id).status
+            status = provisioning.state_for(model_id).status
             if status == "ready":
                 runtime_state = _enum_value(getattr(self._gpu_runtime, "state", "idle"))
-                self._gpu_phase = "ready" if runtime_state == "ready" else "available"
+                self._gpu_phase = (
+                    "ready"
+                    if runtime_state == "ready"
+                    and getattr(self._gpu_runtime, "configured_model_id", model_id) == model_id
+                    else "available"
+                )
                 self._gpu_failure_code = None
             elif status in {"missing", "not_requested"}:
                 self._gpu_phase = "not_installed"
@@ -382,7 +414,7 @@ class LocalASRProviderRuntimeOwner:
                     outcome="ready" if status == "ready" else "unavailable",
                     phase=self._gpu_phase,
                     device_id=device_id,
-                    model_id=provisioning.gpu_model_id,
+                    model_id=model_id,
                     failure_code=None if status == "ready" else status,
                 )
             )
@@ -398,11 +430,11 @@ class LocalASRProviderRuntimeOwner:
     ) -> ProviderRuntimeMutationResult:
         self._require_open("replace provider")
         async with self._operation():
-            ready = await self._ensure_request_ready(request)
-            if not ready:
+            readiness_failure = await self._request_readiness_failure(request)
+            if readiness_failure is not None:
                 return self._failed_result(
                     request,
-                    failure_code=self._gpu_failure_code or "provider_readiness_unavailable",
+                    failure_code=readiness_failure,
                     failure_stage="readiness",
                     failure_type="ProviderReadinessError",
                 )
@@ -605,11 +637,11 @@ class LocalASRProviderRuntimeOwner:
     ) -> ProviderRuntimeMutationResult:
         self._require_open("handoff provider")
         async with self._operation():
-            ready = await self._ensure_request_ready(request)
-            if not ready:
+            readiness_failure = await self._request_readiness_failure(request)
+            if readiness_failure is not None:
                 return self._failed_result(
                     request,
-                    failure_code=self._gpu_failure_code or "provider_readiness_unavailable",
+                    failure_code=readiness_failure,
                     failure_stage="readiness",
                     failure_type="ProviderReadinessError",
                 )
@@ -820,8 +852,16 @@ class LocalASRProviderRuntimeOwner:
                 current = self._handles[channel].is_current_provider_generation(
                     provider=provider, generation=generation
                 )
+                usable = None
+                outcome = "superseded"
+                severity = "info"
                 if current:
                     self._channel_phases[channel] = previous_phase
+                    usable = self._provider_ids[channel] not in LOCAL_GPU_PROVIDERS or (
+                        self._gpu_phase == "ready" and channel in self._gpu_runtime.active_channels
+                    )
+                    outcome = "degraded" if usable else "failed"
+                    severity = "warning" if usable else "error"
                 diagnostics = replace(
                     recognition_failure_diagnostics(
                         exc,
@@ -838,21 +878,21 @@ class LocalASRProviderRuntimeOwner:
                     diagnostics,
                     fields={
                         **diagnostics.fields,
-                        "warmup_usable": True if current else None,
+                        "warmup_usable": usable,
                         "observed_state": previous_phase,
                     },
                 )
                 emit_failure(
                     logger,
                     diagnostics,
-                    severity="warning" if current else "info",
-                    disposition="degraded" if current else "superseded",
+                    severity=severity,
+                    disposition=outcome,
                     stage="provider_warmup",
                 )
                 await self._emit_diagnostic(
                     ProviderRuntimeDiagnostic(
                         event="provider_warmup",
-                        outcome="degraded" if current else "superseded",
+                        outcome=outcome,
                         channel=channel,
                         provider_id=self._provider_ids[channel],
                         model_id=self._model_ids[channel],
@@ -1052,10 +1092,14 @@ class LocalASRProviderRuntimeOwner:
                 unavailable_phase: ProviderRuntimeGpuPhase | None = None
                 unavailable_failure_code: str | None = None
                 if targets:
+                    model_id = LOCAL_GPU_MODEL_BY_PROVIDER[
+                        next(iter(targets.values())).request.provider_id
+                    ]
                     readiness = await self._inspect_gpu_readiness(
                         explicit_intent=True,
                         device_id=request.device_id,
                         allow_device_change=True,
+                        model_id=model_id,
                     )
                     if readiness.gpu.phase not in {"available", "ready"}:
                         unavailable_phase = readiness.gpu.phase
@@ -1063,7 +1107,7 @@ class LocalASRProviderRuntimeOwner:
                 current_gpu_channels = {
                     channel
                     for channel in _CHANNELS
-                    if self._provider_ids[channel] == _GPU_PROVIDER_ID
+                    if self._provider_ids[channel] in LOCAL_GPU_PROVIDERS
                     or channel in getattr(self._gpu_runtime, "active_channels", frozenset())
                 }
                 affected_channels = tuple(
@@ -1082,7 +1126,7 @@ class LocalASRProviderRuntimeOwner:
                     if quiesce is not None and affected_channels:
                         await quiesce(affected_channels)
                     for channel in _CHANNELS:
-                        if self._provider_ids[channel] == _GPU_PROVIDER_ID:
+                        if self._provider_ids[channel] in LOCAL_GPU_PROVIDERS:
                             await self.release_channel(channel, mode="abort")
                     previous_runtime = self._gpu_runtime
                     await previous_runtime.close()
@@ -1162,7 +1206,7 @@ class LocalASRProviderRuntimeOwner:
     async def _cleanup_failed_gpu_recovery(self) -> list[Exception]:
         failures: list[Exception] = []
         for channel in _CHANNELS:
-            if self._provider_ids[channel] != _GPU_PROVIDER_ID:
+            if self._provider_ids[channel] not in LOCAL_GPU_PROVIDERS:
                 continue
             try:
                 await self.release_channel(channel, mode="abort")
@@ -1335,14 +1379,17 @@ class LocalASRProviderRuntimeOwner:
         await self._publish_state()
         return self.snapshot
 
-    async def _ensure_request_ready(self, request: ProviderRuntimeBuildRequest) -> bool:
-        if request.provider_id != _GPU_PROVIDER_ID:
-            return True
+    async def _request_readiness_failure(self, request: ProviderRuntimeBuildRequest) -> str | None:
+        if request.provider_id not in LOCAL_GPU_PROVIDERS:
+            return None
         snapshot = await self.inspect_gpu_readiness(
+            model_id=LOCAL_GPU_MODEL_BY_PROVIDER[request.provider_id],
             explicit_intent=True,
             device_id=request.gpu_device_id,
         )
-        return snapshot.gpu.phase == "available" or snapshot.gpu.phase == "ready"
+        if snapshot.gpu.phase in {"available", "ready"}:
+            return None
+        return snapshot.gpu.failure_code or "provider_readiness_unavailable"
 
     async def _build_provider(
         self,
@@ -1365,7 +1412,7 @@ class LocalASRProviderRuntimeOwner:
         previous_phase = self._channel_phases[channel]
         self._channel_phases[channel] = "building"
         task = asyncio.current_task()
-        if task is not None and request.provider_id == _GPU_PROVIDER_ID:
+        if task is not None and request.provider_id in LOCAL_GPU_PROVIDERS:
             self._provider_build_tasks.setdefault(channel, set()).add(task)
         provider: object | None = None
         failure_stage = "provider_build"

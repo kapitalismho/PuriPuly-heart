@@ -16,8 +16,8 @@ from puripuly_heart.core.audio.ownership import (
 )
 from puripuly_heart.core.diagnostics import exception_diagnostics
 from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
     PARAKEET_JAPANESE_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
     InstalledLocalSTTManifest,
@@ -631,7 +631,7 @@ async def test_direct_local_cpu_close_prevents_open_resurrection(
     ("language", "expected_model"),
     [
         ("ja-JP", PARAKEET_JAPANESE_MODEL_ID),
-        ("en-US", GRANITE_MODEL_ID),
+        ("en-US", COHERE_NANO_MODEL_ID),
         ("ru-RU", GIGAAM_MODEL_ID),
     ],
 )
@@ -686,6 +686,17 @@ async def test_cpu_auto_strict_gate_resolves_once_and_awaits_delegate_close(
     assert backend.resolved_model_id is None
     with pytest.raises(RuntimeError, match="closed"):
         await backend.open_session()
+
+
+@pytest.mark.asyncio
+async def test_cpu_auto_rejects_lost_language_before_asset_repair_or_activation(tmp_path):
+    backend = LocalCPUAutoSTTBackend(source_language="sv-SE", model_root=tmp_path)
+    try:
+        with pytest.raises(LocalSTTUnsupportedLanguageError, match="sv-SE"):
+            await backend.open_session()
+        assert backend.resolved_model_id is None
+    finally:
+        await backend.close()
 
 
 @pytest.mark.asyncio

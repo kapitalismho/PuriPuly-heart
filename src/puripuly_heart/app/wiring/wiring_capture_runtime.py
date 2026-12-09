@@ -25,6 +25,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     ProviderRuntimeBuildRequest,
 )
 from puripuly_heart.core.peer_capture import (
+    PeerCaptureAdmission,
     PeerCaptureDiagnostic,
     PeerCaptureSessionConfig,
     PeerCaptureSessionSnapshot,
@@ -125,7 +126,7 @@ class CaptureDiagnosticsAdapter:
 class CaptureOwnerFactory:
     canonical_provider: Callable[[], AppSettingsVNext | None]
     self_admission: SelfCaptureAdmissionPort
-    ensure_peer_local_ready: Callable[[int | None], Awaitable[bool]]
+    admit_peer_local: Callable[[], Awaitable[PeerCaptureAdmission]]
     clock: Clock
     log_basic: Callable[[str], None]
     log_diagnostic: Callable[[str], None]
@@ -176,7 +177,7 @@ class CaptureOwnerFactory:
                 runtime_available=lambda: (
                     self.canonical_provider() is not None and vad_runtime is not None
                 ),
-                ensure_local_ready=lambda: self.ensure_peer_local_ready(None),
+                ensure_local_ready=self.admit_peer_local,
             ),
             target_resolver=create_peer_capture_target_resolver_adapter(),
             clock=self.clock,

@@ -3,10 +3,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRProvisioningSnapshot
-from puripuly_heart.core.local_asr.local_stt_assets import REQUIRED_CPU_LOCAL_STT_MODEL_IDS
+from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_GPU_MODEL_ID,
+    REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
+)
 from puripuly_heart.core.local_asr.local_stt_catalog import (
+    COHERE_SUPPORTED_LANGUAGE_CODES,
     LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER,
+    LOCAL_GPU_MODEL_BY_PROVIDER,
     LocalSTTUnsupportedLanguageError,
+    canonical_local_stt_language_code,
     local_cpu_model_supports_language,
     resolve_cpu_auto_model,
 )
@@ -54,6 +60,17 @@ def resolve_local_asr_selection(
             source_language=source_language,
             model_id=model_id,
             supported=model_id is not None,
+        )
+    if provider in LOCAL_GPU_MODEL_BY_PROVIDER:
+        model_id = LOCAL_GPU_MODEL_BY_PROVIDER[provider]
+        return LocalASRSelectionDecision(
+            provider,
+            provider,
+            source_language,
+            model_id,
+            model_id != COHERE_GPU_MODEL_ID
+            or canonical_local_stt_language_code(source_language)
+            in COHERE_SUPPORTED_LANGUAGE_CODES,
         )
     model_id = LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER.get(provider)
     if model_id is None:

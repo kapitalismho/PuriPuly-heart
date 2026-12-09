@@ -25,10 +25,10 @@ ORDINARY_PROVIDERS = (
     "custom_offline",
     "custom_realtime",
     "local_cpu_auto",
-    "local_granite",
+    "local_cohere_gpu",
     "local_gigaam",
     "local_fun_asr_nano",
-    "local_fun_asr_mlt_nano",
+    "local_cohere_nano",
     "local_parakeet_ja",
 )
 
@@ -112,7 +112,7 @@ async def test_correlated_failure_and_old_success_do_not_reset_new_failure(chann
         session_lifetime_enabled=False,
         watchdog_resolver=lambda _: watchdogs(connect_retry_base_s=0.8, connect_retry_max_s=1.6),
     )
-    ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings("local_granite"))
+    ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings("local_cohere_nano"))
     try:
         ends = []
         for order in range(3):

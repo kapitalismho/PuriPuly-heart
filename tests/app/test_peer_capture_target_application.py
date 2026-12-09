@@ -22,6 +22,8 @@ from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core import runtime_logging
 from puripuly_heart.core.local_asr import retired_cpu_assets
 from puripuly_heart.core.peer_capture import (
+    PeerCaptureAdmission,
+    PeerCaptureAdmissionStatus,
     PeerCaptureProviderMutation,
     PeerCaptureProviderMutationStatus,
     PeerCaptureProviderStatus,
@@ -72,10 +74,17 @@ def capture_application(
         readiness.calls += 1
         return readiness.available
 
+    async def admit_peer():
+        if await ensure_ready():
+            return PeerCaptureAdmission(PeerCaptureAdmissionStatus.ADMITTED)
+        return PeerCaptureAdmission(
+            PeerCaptureAdmissionStatus.PENDING, reason="provider_unavailable", retain_intent=True
+        )
+
     runtime, _, _, provider, sources, _ = make_owner(
         admission=PeerCaptureAdmissionAdapter(
             runtime_available=lambda: True,
-            ensure_local_ready=ensure_ready,
+            ensure_local_ready=admit_peer,
         ),
         **owner_options,
     )

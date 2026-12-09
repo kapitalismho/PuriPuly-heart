@@ -772,10 +772,10 @@ async def test_cloud_final_continuous_speech_survives_six_seconds_and_cuts_at_te
     "provider_id",
     [
         "local_cpu_auto",
-        "local_granite",
+        "local_cohere_gpu",
         "local_gigaam",
         "local_fun_asr_nano",
-        "local_fun_asr_mlt_nano",
+        "local_cohere_nano",
         "local_parakeet_ja",
         "local_qwen_gpu",
         "custom",
