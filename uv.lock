@@ -1061,7 +1061,7 @@ dependencies = [
     { name = "flet" },
 ]
 wheels = [
-    { filename = "puri_scroll-0.2.0-py3-none-any.whl", hash = "sha256:ad547f6538a6fa94021843704cb9573e3ede3771af47c1dc03fedcab53057790" },
+    { filename = "puri_scroll-0.2.0-py3-none-any.whl", hash = "sha256:9b17a4d09b082aed812d0cabdcd05cfb68af667c23759f902944a9b244351d4b" },
 ]
 
 [package.metadata]

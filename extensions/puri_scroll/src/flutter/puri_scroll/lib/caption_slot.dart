@@ -600,6 +600,18 @@ class _SlotLayout {
   _Frame? _fit(Map<_Band, Rect?> ink, bool main, bool sub) {
     final placements = <_Placement>[];
     var limit = env.$1.height - _edge;
+    ({int role, int row, double top})? lower;
+    Rect? plainInk(int role, int row) {
+      final rows = roles[role].plain.rows;
+      if (row >= rows.length) return null;
+      final band = rows[row].base, measured = ink[band];
+      return measured == null
+          ? null
+          : measured.isEmpty
+          ? band.envelope
+          : measured;
+    }
+
     for (var i = roles.length - 1; i >= 0; i--) {
       final rows = roles[i].shape(i == 0 ? main : sub).rows;
       if (rows.length > _rails[i].length) return null;
@@ -610,7 +622,20 @@ class _SlotLayout {
         final dy = _rails[i][j];
         final extent = base.isEmpty ? row.base.envelope : base;
         final top = dy + extent.top, bottom = dy + extent.bottom;
-        if (top < _edge || bottom > limit) return null;
+        if (top < _edge) return null;
+        if (bottom > limit) {
+          final next = lower;
+          if (row.guide != null ||
+              next == null ||
+              bottom > next.top ||
+              (i != next.role && j + 1 != roles[i].plain.rows.length))
+            return null;
+          final before = plainInk(i, j), after = plainInk(next.role, next.row);
+          if (before == null || after == null) return null;
+          final pendingGap =
+              _rails[next.role][next.row] + after.top - (dy + before.bottom);
+          if (next.top - bottom < pendingGap) return null;
+        }
         placements.add((role: i, row: j, guide: false, y: dy));
         if (row.guide case final band?) {
           final guide = ink[band];
@@ -632,6 +657,7 @@ class _SlotLayout {
           ));
         }
         limit = top - (j == 0 ? _roleGap : _rowGap);
+        lower = (role: i, row: j, top: top);
       }
     }
     return (mainGuides: main, subGuides: sub, placements: placements);

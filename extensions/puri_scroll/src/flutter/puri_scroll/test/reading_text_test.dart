@@ -706,11 +706,124 @@ void main() {
           expect(repeat.map((b) => b.rgba), equals(ready.map((b) => b.rgba)));
         }
 
-        await check(tiny ? 77 : 163, !tiny);
+        await check(tiny ? 78 : 163, !tiny);
         if (!tiny) await check(135, false);
       },
     );
   }
+  testWidgets(
+    'Tiny two plain English rows leave room for the complete Japanese secondary guide on the first rails',
+    (tester) async {
+      const width = 384, height = 78, key = ValueKey('tiny-secondary-rails');
+      const english = ['We can meet', 'at school today.'];
+      const unit = ('学校', 'がっこう');
+      final primary = ReadingParagraph(
+        text: english.join('\n'),
+        runs: const [],
+        style: const TextStyle(
+          fontFamily: font,
+          fontSize: 18,
+          height: 1.24,
+          fontWeight: FontWeight.w600,
+          color: Color(0xffff0000),
+        ),
+        readingSize: 18,
+        readingBand: 0,
+        maxLines: 2,
+        align: TextAlign.center,
+      );
+      ReadingParagraph secondary(bool ready) => ReadingParagraph(
+        text: unit.$1,
+        runs: ready ? [unit] : const [],
+        style: const TextStyle(
+          fontFamily: font,
+          fontSize: 12,
+          height: 1.24,
+          fontWeight: FontWeight.w500,
+          color: Color(0xff0000ff),
+        ),
+        readingSize: 18,
+        readingBand: 25,
+        maxLines: 1,
+        align: TextAlign.center,
+      );
+      Future<void> mount(bool ready) => tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: MediaQuery(
+            data: const MediaQueryData(devicePixelRatio: 1),
+            child: Center(
+              child: RepaintBoundary(
+                key: key,
+                child: SizedBox(
+                  width: width.toDouble(),
+                  height: height.toDouble(),
+                  child: FixedCaptionSlot(
+                    primary: primary,
+                    secondary: secondary(ready),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final plain = [
+        for (final text in english)
+          await _rowStock(tester, primary, text, null, width, split: true),
+        await _rowStock(
+          tester,
+          secondary(false),
+          unit.$1,
+          null,
+          width,
+          split: false,
+        ),
+      ];
+      final annotated = await _rowStock(
+        tester,
+        secondary(true),
+        unit.$1,
+        unit,
+        width,
+        split: false,
+      );
+      final label = await _rowStock(
+        tester,
+        secondary(true),
+        unit.$1,
+        unit,
+        width,
+        split: false,
+        guide: true,
+      );
+      await mount(false);
+      final before = await _observeSlot(tester, key, [0, 0, 1]);
+      final rails = [for (var i = 0; i < 3; i++) before[i].top + plain[i].up];
+      for (var i = 0; i < 3; i++)
+        expect(before[i].rgba, orderedEquals(plain[i].rgba));
+      await mount(true);
+      final after = await _observeSlot(tester, key, [0, 0, 1, 1]);
+      for (var i = 0; i < 3; i++) {
+        final stock = i == 2 ? annotated : plain[i];
+        expect(after[i].top + stock.up, rails[i]);
+        expect(after[i].rgba, orderedEquals(stock.rgba));
+      }
+      expect(after.last.rgba, orderedEquals(label.rgba));
+      int bottom(_InkBand b) => b.top + b.rgba.length ~/ (4 * width);
+      expect(after.first.top, greaterThanOrEqualTo(2));
+      expect(after[1].top - bottom(after[0]), greaterThanOrEqualTo(2));
+      final pendingRoleGap = before[2].top - bottom(before[1]);
+      expect(
+        pendingRoleGap,
+        inInclusiveRange(0, 2),
+        reason: 'The existing base-only boundary is tighter than a new inter-role guide boundary.',
+      );
+      expect(after[2].top - bottom(after[1]), pendingRoleGap);
+      expect(after[3].top - bottom(after[2]), greaterThanOrEqualTo(2));
+      expect(height - bottom(after.last), greaterThanOrEqualTo(2));
+    },
+  );
   testWidgets(
     'one physical pixel distinguishes complete guide from genuinely unfit at a reserved rail',
     (tester) async {
