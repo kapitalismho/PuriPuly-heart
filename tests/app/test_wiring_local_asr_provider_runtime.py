@@ -779,8 +779,9 @@ async def _first_self_terminal(loop, events):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("optional_warmup_timeout", [False, True])
 async def test_cpu_auto_dormant_language_change_recognizes_with_new_nano_hint(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, optional_warmup_timeout
 ):
     class ImmediateWorkers(WorkerFactory):
         async def start(self, **options):
@@ -821,7 +822,19 @@ async def test_cpu_auto_dormant_language_change_recognizes_with_new_nano_hint(
         assert runtime.current_provider("self") is attached
         await capture.prepare_provider(ko)
         assert not cpu_workers.workers and not loop.started.is_set()
+        if optional_warmup_timeout:
+
+            def timeout():
+                raise TimeoutError("PRIVATE_WARMUP_DETAIL")
+
+            monkeypatch.setattr(runtime.current_provider("self"), "backend_prepare", timeout)
         assert (await capture.apply_intent(ko, enabled=True)).effective_active
+        if optional_warmup_timeout:
+            (failure,) = [d for d in runtime.diagnostics if d.event == "provider_warmup"]
+            assert failure.outcome == "degraded"
+            assert failure.failure_diagnostics.category == "timeout"
+            assert failure.failure_diagnostics.fields["warmup_usable"] is True
+            assert "PRIVATE_" not in repr(failure.failure_diagnostics)
         terminal = await _first_self_terminal(loop, events)
         assert (terminal.outcome, terminal.text) == ("final", "completed speech")
         (worker,) = cpu_workers.workers
@@ -973,7 +986,9 @@ async def test_dormant_gpu_activation_cleans_up_without_opening_source(tmp_path,
     client = FakeASRWorkerClient(
         activation_gate=gate if outcome == "cancel" else None,
         activation_error=(
-            ASRWorkerRequestError("out_of_memory") if outcome == "worker_failure" else None
+            ASRWorkerRequestError("out_of_memory", {"raw_payload": "PRIVATE_GPU_DETAIL"})
+            if outcome == "worker_failure"
+            else None
         ),
     )
     runtime, workers, _, peer_events = _production_gpu_owner(tmp_path, client)
@@ -1011,6 +1026,16 @@ async def test_dormant_gpu_activation_cleans_up_without_opening_source(tmp_path,
             failed = await task
             assert failed.state is SelfCaptureSessionState.FAULTED
             assert failed.failure_reason is SelfCaptureFailureReason.PROVIDER_FAILED
+            assert not failed.desired_active
+            assert failed.failure_diagnostics.operation == "provider_warmup"
+            assert failed.failure_diagnostics.fields["warmup_usable"] is False
+            (failure,) = [d for d in runtime.diagnostics if d.event == "provider_warmup"]
+            assert failure.outcome == "failed"
+            assert failure.failure_diagnostics.fields["warmup_usable"] is False
+            assert failure.failure_diagnostics.diagnostic_id in {
+                cause.diagnostic_id for cause in failed.failure_diagnostics.causes
+            }
+            assert "PRIVATE_" not in repr(failed.failure_diagnostics)
         assert not capture.snapshot.effective_active
         assert runtime.current_provider("self") is None
         if outcome == "conflict":

@@ -852,8 +852,16 @@ class LocalASRProviderRuntimeOwner:
                 current = self._handles[channel].is_current_provider_generation(
                     provider=provider, generation=generation
                 )
+                usable = None
+                outcome = "superseded"
+                severity = "info"
                 if current:
                     self._channel_phases[channel] = previous_phase
+                    usable = self._provider_ids[channel] not in LOCAL_GPU_PROVIDERS or (
+                        self._gpu_phase == "ready" and channel in self._gpu_runtime.active_channels
+                    )
+                    outcome = "degraded" if usable else "failed"
+                    severity = "warning" if usable else "error"
                 diagnostics = replace(
                     recognition_failure_diagnostics(
                         exc,
@@ -870,21 +878,21 @@ class LocalASRProviderRuntimeOwner:
                     diagnostics,
                     fields={
                         **diagnostics.fields,
-                        "warmup_usable": True if current else None,
+                        "warmup_usable": usable,
                         "observed_state": previous_phase,
                     },
                 )
                 emit_failure(
                     logger,
                     diagnostics,
-                    severity="warning" if current else "info",
-                    disposition="degraded" if current else "superseded",
+                    severity=severity,
+                    disposition=outcome,
                     stage="provider_warmup",
                 )
                 await self._emit_diagnostic(
                     ProviderRuntimeDiagnostic(
                         event="provider_warmup",
-                        outcome="degraded" if current else "superseded",
+                        outcome=outcome,
                         channel=channel,
                         provider_id=self._provider_ids[channel],
                         model_id=self._model_ids[channel],

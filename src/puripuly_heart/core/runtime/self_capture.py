@@ -2128,7 +2128,11 @@ class SelfCaptureSessionOwner:
                     fields={
                         **native.fields,
                         "observed_state": self._state.value,
-                        **({"warmup_usable": True} if stage == "provider_warmup" else {}),
+                        **(
+                            {"warmup_usable": self.snapshot.effective_active}
+                            if stage == "provider_warmup"
+                            else {}
+                        ),
                     },
                 )
             if (
