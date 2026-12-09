@@ -104,6 +104,7 @@ def project_translation_runtime_settings_from_vnext(
         ),
         concurrency_limit=settings.intent.translation.concurrency_limit,
         chatbox_include_source=settings.intent.osc.chatbox_include_source,
+        chatbox_source_format=settings.intent.osc.chatbox_source_format,
         hangover_s=(
             stt.low_latency_vad_hangover_ms / 1000.0
             if FIXED_TRANSLATION_POLICY.fast_translation_enabled
