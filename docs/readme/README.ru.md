@@ -161,7 +161,7 @@ GPU-инференс работает на Vulkan. Подходит для лю�
 | Модель | Среда выполнения | Квантование |
 |---|---|---|
 | Cohere Transcribe 2 Nano | CPU | Q8_0 |
-| GigaAM-v3 e2e-CTC | CPU | Q8_0 |
+| GigaAM-v4 e2e-RNN-T | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
 | Parakeet TDT-CTC 0.6B (ja) | CPU | INT8 |
 | Qwen3-ASR 1.7B | GPU | Q6_K |

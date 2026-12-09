@@ -99,7 +99,7 @@
 | 14 | Fun-ASR-Nano-2512 (Chinese) |
 | 15 | Retired: Fun-ASR-MLT-Nano-2512 |
 | 16 | Retired: Granite Speech 5.0 Multilingual |
-| 17 | GigaAM-v3 e2e-CTC (Russian and English) |
+| 17 | GigaAM-v4 e2e-RNN-T (Russian and English) |
 | 18 | Cohere Transcribe 2 2B (GPU, Q6_K) |
 | 19 | Cohere Transcribe 2 Nano (CPU, Q8_0) |
 

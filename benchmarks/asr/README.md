@@ -85,7 +85,7 @@ Plain [score.py](score.py) makes no inference or judge calls. It reads completed
 
 Literal scoring is pooled normalized WER for EN and CER for KO/JA/ZH. Normalization uses NFKC and case folding and retains Unicode letters, numbers and marks; it does not rewrite numerals or scripts to make hypotheses match. Failed or blank speech remains in the accuracy denominator. Non-speech output is reported separately, and a failed control is not silence. Timing summaries use eligible completed resident calls, not every accuracy observation; keep startup, failures and missing timing evidence visible. Sampled RAM/VRAM and recognizer timings are not VRChat frame-time or end-to-end caption measurements.
 
-Meaning review is optional and separate from literal scoring. For a complete study, freeze the config, selected inputs, source-only cards, rubric, prompt, expected cells and evaluator settings **before inference**. V1 expects its full four-language/six-cell matrix; v2 permits an explicitly declared subset of fully resolved models.
+Meaning review is optional and separate from literal scoring. For a complete study, freeze the config, selected inputs, source-only cards, rubric, prompt, expected cells and evaluator settings **before inference**. V1 expects six distinct cells per language across all four languages (24 in total); v2 permits an explicitly declared subset of fully resolved models.
 
 ```powershell
 uv run --locked python "$B/score.py" --results "$R/runs" --meaning-protocol "$R/protocol.json" --export-blind "$R/review"

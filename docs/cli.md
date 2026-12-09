@@ -156,7 +156,7 @@ The receipt confirms admission, not translation or delivery. Use its turn identi
 
 ### Local Speech Recognition
 
-Use `settings choices` to select ASR and `models status` to inspect assets. CPU Auto routes by the configured source language, not detected speech. It requires the current CPU model set.
+Use `settings choices` to inspect available ASR providers, `asr set` to select one for Self, Peer or both, and `models status` to inspect assets. CPU Auto routes by the configured source language, not detected speech. It requires the current CPU model set.
 
 CPU Auto supports 15 base language codes: Nano for `ar/de/el/en/es/fr/it/ko/nl/pl/pt/vi`, Parakeet for `ja`, Fun-ASR-Nano for `zh`, and GigaAM for `ru`. Unsupported source languages are refused without a GPU or cloud fallback. Saved Granite/Fun-ASR-MLT choices migrate per channel to CPU Auto; their existing weight files are preserved.
 
