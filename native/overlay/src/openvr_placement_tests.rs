@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::mem::ManuallyDrop;
 use std::rc::Rc;
 
 use super::{
@@ -143,7 +142,7 @@ unsafe extern "C" fn set_flag(
 }
 
 struct ControlledOwner {
-    owner: ManuallyDrop<WindowsOpenVrOverlay>,
+    owner: WindowsOpenVrOverlay,
     _overlay: Box<openvr_sys::VR_IVROverlay_FnTable>,
     _system: Box<openvr_sys::VR_IVRSystem_FnTable>,
     _compositor: Box<openvr_sys::VR_IVRCompositor_FnTable>,
@@ -164,7 +163,7 @@ impl ControlledOwner {
         let mut compositor: Box<openvr_sys::VR_IVRCompositor_FnTable> =
             Box::new(unsafe { std::mem::zeroed() });
         compositor.GetTrackingSpace = Some(tracking_origin);
-        let owner = ManuallyDrop::new(WindowsOpenVrOverlay {
+        let owner = WindowsOpenVrOverlay {
             overlay_api: &mut *overlay,
             system_api: &mut *system,
             compositor_api: Some(&mut *compositor),
@@ -173,12 +172,7 @@ impl ControlledOwner {
             applied_placement_policy: None,
             tracked_presentation: None,
             card_presentation: None,
-            scroll_uv: None,
-            scroll_geometry: None,
-            scroll_aspect: 1.,
-            divider: None,
-            divider_texture: None,
-            published_scroll_texture: None,
+            submitted_frame_texture: RefCell::default(),
             visible: false,
             output_adapter: OpenVrOutputAdapter {
                 identity: AdapterIdentity::Unavailable,
@@ -197,7 +191,7 @@ impl ControlledOwner {
                 hand_references: RefCell::new(PhotoHandReferences::default()),
                 _runtime: OpenVrRuntimeLease { shutdown: || {} },
             }),
-        });
+        };
         Self {
             owner,
             _overlay: overlay,
@@ -392,46 +386,104 @@ fn placement_owner_keeps_explicit_reanchor_and_pose_recovery_independent() {
     API.with_borrow(|api| assert_eq!(api.relative, Some(relative(&head))));
 }
 
-#[test]
-fn basic_scroll_bounds_keep_calibrated_width_and_height_in_both_directions() {
-    use super::{OpenVrBackend, OpenVrOverlay, OverlayFrameSubmitter};
+#[tokio::test]
+async fn basic_scroll_submits_viewport_sized_images_and_retains_only_successful_replacements() {
     use crate::basic_scroll::{Geometry, WIDTH};
+    use crate::{
+        CaptionBlock, CaptionLayoutPolicy, CaptionPresentation, CaptionRenderer,
+        ReadinessCancellation, ReadinessOutcome,
+    };
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC;
+
     thread_local! {
-        static CROP: RefCell<(Vec<[f32;4]>,f32)> = RefCell::new((Vec::new(),1.));
+        static PUBLISHED: RefCell<Option<(u64, usize)>> = const { RefCell::new(None) };
     }
-    unsafe extern "C" fn bounds(_handle:u64,b:*mut openvr_sys::VRTextureBounds_t)->openvr_sys::EVROverlayError {
-        let b=unsafe { *b };
-        CROP.with_borrow_mut(|(calls,_)|calls.push([b.uMin,b.vMin,b.uMax,b.vMax]));
-        openvr_sys::EVROverlayError_VROverlayError_None
-    }
-    unsafe extern "C" fn aspect(_handle:u64,a:f32)->openvr_sys::EVROverlayError {
-        CROP.with_borrow_mut(|state|state.1=a);
-        openvr_sys::EVROverlayError_VROverlayError_None
-    }
-    unsafe extern "C" fn point(_handle:u64,_origin:openvr_sys::ETrackingUniverseOrigin,p:openvr_sys::HmdVector2_t,m:*mut openvr_sys::HmdMatrix34_t)->openvr_sys::EVROverlayError {
-        let width=DEFAULT_OVERLAY_WIDTH_METERS;
-        let height=CROP.with_borrow(|s|width*Geometry::new(1.).atlas_rows() as f32/(WIDTH as f32*s.1));
-        unsafe {(*m).m=[[1.,0.,0.,width*p.v[0]],[0.,1.,0.,height*p.v[1]],[0.,0.,1.,0.]];}
-        openvr_sys::EVROverlayError_VROverlayError_None
-    }
-    let g=Geometry::new(1.);
-    let mut api=ControlledOwner::new(3);
-    api._overlay.SetOverlayTextureBounds=Some(bounds);
-    api._overlay.SetOverlayTexelAspect=Some(aspect);
-    api._overlay.GetTransformForOverlayCoordinates=Some(point);
-    let mut overlay=ManuallyDrop::new(OpenVrOverlay {backend:OpenVrBackend::Windows(unsafe {ManuallyDrop::take(&mut api.owner)})});
-    for pos in [0.,1832.25,0.125,31.75,31.75] {
-        overlay.request_scroll_bounds(g,pos).unwrap();
-        let corner=overlay.tracking_point([1.,1.]).unwrap();
-        assert!((corner[0]-DEFAULT_OVERLAY_WIDTH_METERS).abs()<1e-6);
-        assert!((corner[1]-DEFAULT_OVERLAY_WIDTH_METERS*g.height as f32/WIDTH as f32).abs()<1e-6);
-    }
-    CROP.with_borrow(|(calls,aspect)|{
-        assert_eq!(calls.len(),4);
-        assert!((*aspect-g.atlas_rows() as f32/g.height as f32).abs()<1e-5);
-        for (uv,p) in calls.iter().zip([0.,1832.25,0.125,31.75]) {
-            assert_eq!(*uv,g.uv(p));
-            assert!(uv[1]>=0. && uv[3]<=1.);
+    unsafe extern "C" fn publish(
+        handle: u64,
+        texture: *mut openvr_sys::Texture_t,
+    ) -> openvr_sys::EVROverlayError {
+        let texture = unsafe { &*texture };
+        if texture.eType != openvr_sys::ETextureType_TextureType_DirectX {
+            return openvr_sys::EVROverlayError_VROverlayError_InvalidTexture;
         }
-    });
+        PUBLISHED.set(Some((handle, texture.handle as usize)));
+        openvr_sys::EVROverlayError_VROverlayError_None
+    }
+    unsafe extern "C" fn reject(
+        _: u64,
+        _: *mut openvr_sys::Texture_t,
+    ) -> openvr_sys::EVROverlayError {
+        openvr_sys::EVROverlayError_VROverlayError_InvalidTexture
+    }
+    unsafe extern "C" fn destroy(_: u64) -> openvr_sys::EVROverlayError {
+        openvr_sys::EVROverlayError_VROverlayError_None
+    }
+
+    reset();
+    PUBLISHED.set(None);
+    let mut fixture = ControlledOwner::new(77);
+    fixture._overlay.DestroyOverlay = Some(destroy);
+    fixture.owner.configure_overlay().unwrap();
+    let renderer = CaptionRenderer::new_for_scroll_view(None, Geometry::new(1.0)).unwrap();
+    for (scale, shift, clear) in [(1.0, 0.0, false), (1.2, -20.5, false), (1.2, 0.0, true)] {
+        let g = Geometry::new(scale);
+        fixture.owner.apply_calibration(&OverlayCalibration {
+            text_scale: scale,
+            ..Default::default()
+        }).unwrap();
+        let presentation = CaptionPresentation {
+            text_scale: scale,
+            speaker_divider: true,
+            ..Default::default()
+        };
+        let (baseline_width, baseline_height) =
+            CaptionLayoutPolicy::default().surface_size_for_presentation(&presentation);
+        renderer.set_presentation(presentation);
+        let mut turns = if clear { vec![] } else {
+            vec![CaptionBlock::new("first", "First"), CaptionBlock::new("next", "Next")]
+        };
+        g.place(&mut turns);
+        let source = renderer.prepare_scroll_source(turns, g).unwrap();
+        let frame = renderer.compose_scroll_pose(&source, shift).unwrap();
+        assert_eq!(frame.layout().speaker_divider.is_some(), !clear);
+        assert_eq!(frame.is_fully_transparent(), clear);
+        assert_eq!(
+            renderer.prepare_frame_for_submission(&ReadinessCancellation::default()).await,
+            ReadinessOutcome::Ready
+        );
+
+        let texture = frame.d3d11_texture().unwrap();
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { texture.GetDesc(&mut desc) };
+        assert_eq!((desc.Width, desc.Height), (WIDTH, g.height));
+        let width_m = API.with_borrow(|api| api.width.unwrap());
+        let height_m = width_m * desc.Height as f32 / desc.Width as f32;
+        let baseline_height_m =
+            DEFAULT_OVERLAY_WIDTH_METERS * scale * baseline_height as f32 / baseline_width as f32;
+        assert!((height_m - baseline_height_m).abs() <= width_m / desc.Width as f32);
+
+        if let Some(old) = PUBLISHED.with_borrow(|published| *published) {
+            fixture._overlay.SetOverlayTexture = Some(reject);
+            assert!(fixture.owner.submit_frame(&frame).is_err());
+            let held = fixture.owner.submitted_frame_texture.borrow();
+            assert_eq!(held.as_ref().unwrap().as_raw() as usize, old.1);
+            assert_ne!(old.1, texture.as_raw() as usize);
+        }
+        fixture._overlay.SetOverlayTexture = Some(publish);
+        fixture.owner.submit_frame(&frame).unwrap();
+        renderer.commit_scroll_frame(&frame);
+        assert_eq!(PUBLISHED.with_borrow(|p| *p), Some((77, texture.as_raw() as usize)));
+        if !clear {
+            assert!(fixture.owner.set_overlay_visible(true).is_err());
+            assert_eq!(fixture.owner.submitted_frame_texture.borrow().as_ref(), Some(texture));
+            PUBLISHED.set(None);
+            fixture.owner.submit_frame(&frame).unwrap();
+            assert_eq!(PUBLISHED.with_borrow(|p| *p), Some((77, texture.as_raw() as usize)));
+        }
+        fixture.owner.set_overlay_visible(false).unwrap();
+        assert_eq!(fixture.owner.submitted_frame_texture.borrow().as_ref(), Some(texture));
+    }
+    fixture.owner.release_resources().unwrap();
+    assert!(fixture.owner.submitted_frame_texture.borrow().is_none());
 }

@@ -1,36 +1,29 @@
 use super::{model::Turn, Result};
 use puripuly_heart_overlay::{
-    basic_scroll::{Geometry, ScrollScene, WIDTH},
+    basic_scroll::{Geometry, SCALE, WIDTH},
     CaptionBlock, CaptionChannel, CaptionPresentation, CaptionRenderer, OpenVrOutputAdapter,
-    PresentationBackend, ReadinessCancellation, ReadinessOutcome, RenderedFrame, SpeakerStyle,
+    PresentationBackend, ReadinessCancellation, ReadinessOutcome, RenderedFrame, ScrollSource,
+    SpeakerStyle,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::path::Path;
-use windows::Win32::Graphics::Direct3D11::*;
+use std::{collections::BTreeMap, path::Path};
+use windows::{
+    core::{IUnknown, Interface},
+    Win32::Graphics::Direct3D11::*,
+};
 
-#[derive(Default, Clone, Serialize, PartialEq)]
+#[derive(Default, Clone, Serialize, PartialEq, Debug)]
 pub struct Counts {
     pub semantic_renders: u32,
     pub readiness_checks: u32,
+    pub pose_draws: u32,
+    pub pose_readiness_checks: u32,
+    pub pose_publications: u32,
     pub controlled_publications: u32,
     pub openvr_submits: u32,
-    pub bounds_requests: u32,
     pub openvr_bounds_calls: u32,
     pub readbacks: u32,
-}
-
-pub struct Gpu {
-    pub renderer: CaptionRenderer,
-    pub source: ID3D11Texture2D,
-    context: ID3D11DeviceContext,
-    staging: Option<ID3D11Texture2D>,
-    pub geometry: Geometry,
-    pub scale: f32,
-    pub scroll: bool,
-    pub frame: RenderedFrame,
-    pub counts: Counts,
-    pub allocations: Value,
 }
 
 pub fn blocks(turns: &[Turn], g: Geometry) -> Vec<CaptionBlock> {
@@ -58,6 +51,18 @@ pub fn blocks(turns: &[Turn], g: Geometry) -> Vec<CaptionBlock> {
     blocks
 }
 
+pub struct Gpu {
+    pub renderer: CaptionRenderer,
+    context: ID3D11DeviceContext,
+    staging: Option<ID3D11Texture2D>,
+    // CPU-only offline reference rectangle from the first settled, nonoverlapping pair.
+    divider_band: Option<([usize; 4], Vec<u8>)>,
+    pub geometry: Geometry,
+    pub scale: f32,
+    pub scroll: bool,
+    pub counts: Counts,
+    pub allocations: Value,
+}
 impl Gpu {
     pub fn new(
         adapter: Option<&OpenVrOutputAdapter>,
@@ -65,156 +70,143 @@ impl Gpu {
         scroll: bool,
         offline: bool,
     ) -> Result<Self> {
-        let renderer = CaptionRenderer::new_for_scroll_view(adapter)?;
+        let geometry = Geometry::new(scale);
+        let renderer = CaptionRenderer::new_for_scroll_view(adapter, geometry)?;
         if renderer.presentation_backend() != PresentationBackend::D3d11Hardware {
             return Err("trial requires D3D11 hardware".into());
         }
-        if let Some(w) = renderer.font_initialization_warning() {
-            return Err(w.into());
+        if let Some(warning) = renderer.font_initialization_warning() {
+            return Err(warning.into());
         }
-        let geometry = Geometry::new(scale);
-        renderer.set_presentation(CaptionPresentation {
-            text_scale: scale,
-            ..Default::default()
-        });
-        let frame = renderer.render_empty_frame()?;
-        let source = frame.d3d11_texture().ok_or("missing D3D11")?.clone();
+        let first = renderer
+            .viewport_images()
+            .into_iter()
+            .find(|(n, _)| *n == "primary")
+            .ok_or("missing initial output")?
+            .1;
         let mut d = D3D11_TEXTURE2D_DESC::default();
-        unsafe { source.GetDesc(&mut d) };
+        unsafe { first.GetDesc(&mut d) };
         if (d.Width, d.Height) != (WIDTH, geometry.height) {
-            return Err("unexpected D2D viewport".into());
+            return Err("wrong initial viewport".into());
         }
-        let device = unsafe { source.GetDevice()? };
+        let device = unsafe { first.GetDevice()? };
         let context = unsafe { device.GetImmediateContext()? };
-        let staging = if offline {
-            let mut staging = None;
+        let mut staging = None;
+        if offline {
             let spec = D3D11_TEXTURE2D_DESC {
                 Usage: D3D11_USAGE_STAGING,
-                Height: if scroll {
-                    geometry.ink_rows()
-                } else {
-                    geometry.height
-                },
+                Height: geometry.ink_rows(),
                 BindFlags: 0,
                 CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
                 MiscFlags: 0,
                 ..d
             };
             unsafe { device.CreateTexture2D(&spec, None, Some(&mut staging))? };
-            staging
-        } else {
-            None
-        };
-        let bytes = |h: u32| u64::from(WIDTH) * u64::from(h) * 4;
-        let view = bytes(geometry.height);
-        let atlas = if scroll {
-            bytes(geometry.atlas_rows())
-        } else {
-            0
-        };
-        let source_bytes = if scroll {
-            bytes(geometry.ink_rows())
-        } else {
-            view
-        };
-        let stage = if staging.is_some() { source_bytes } else { 0 };
-        let startup = 4096u64 * 1056 * 4 + view;
-        let turns = 2 * bytes(geometry.ink_rows());
-        let transient = if scroll && geometry.ink_rows() != geometry.height {
-            view
-        } else {
-            0
-        };
-        let allocations = json!({"format":"BGRA8 mip 0; owned resource payload, not measured VRAM","physical_view_bytes":view,"producer_view_bytes":source_bytes,"turn_raster_buffers":2,"turn_raster_bytes_each":turns/2,"atlas_buffers":if scroll{2}else{0},"atlas_bytes_each":atlas,"fixed_divider_bytes":0,"offline_readback_bytes":stage,"startup_surface_replacement_bytes":startup,"first_source_overlap_bytes":transient,"retained_cue_bytes":0,"steady_image_bytes":source_bytes+turns+atlas*2+stage,"peak_owned_image_bytes":startup.max(source_bytes+turns+atlas*2+stage+transient),"retained_frame_extra_image_bytes":0,"exclusions":"driver, compositor, D2D vector/font caches and CPU capture allocations; handles alias each stage's actual image"});
-        Ok(Self {
+        }
+        let mut gpu = Self {
             renderer,
-            source,
             context,
             staging,
+            divider_band: None,
             geometry,
             scale,
             scroll,
-            frame,
             counts: Counts::default(),
-            allocations,
-        })
+            allocations: json!({"basis":"unique BGRA8 D3D11 mip-0 descriptors; excludes driver, vector/font caches, compositor and CPU PNGs","snapshots":[],"peak_owned_image_bytes":0}),
+        };
+        gpu.ledger(None, None, "initial")?;
+        Ok(gpu)
     }
-    pub fn account_retained_cue(&mut self) {
-        let bytes = self.allocations["physical_view_bytes"].as_u64().unwrap();
-        self.allocations["retained_cue_bytes"] = json!(bytes);
-        self.allocations["peak_owned_image_bytes"] =
-            json!(self.allocations["peak_owned_image_bytes"].as_u64().unwrap() + bytes);
-    }
-    pub async fn prepare(
+    pub fn ledger(
         &mut self,
-        blocks: Vec<CaptionBlock>,
-        scene: &mut ScrollScene,
-        rule: bool,
-        stop: &ReadinessCancellation,
+        front: Option<&RenderedFrame>,
+        held_cue: Option<&ID3D11Texture2D>,
+        stage: &str,
     ) -> Result<()> {
+        let mut seen = BTreeMap::new();
+        let mut rows = Vec::new();
+        let mut record = |name: &str, t: &ID3D11Texture2D| -> Result<()> {
+            let id = t.cast::<IUnknown>()?.as_raw() as usize;
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            unsafe { t.GetDesc(&mut d) };
+            let bytes = u64::from(d.Width) * u64::from(d.Height) * 4;
+            if d.Width != WIDTH || d.MipLevels != 1 || d.ArraySize != 1 || d.SampleDesc.Count != 1 {
+                return Err("unexpected viewport image descriptor".into());
+            }
+            seen.insert(id, bytes);
+            rows.push(json!({"name":name,"id":format!("{id:x}"),"width":d.Width,"height":d.Height,"dxgi_format":d.Format.0,"bytes":bytes}));
+            Ok(())
+        };
+        for (name, texture) in self.renderer.viewport_images() {
+            record(name, &texture)?;
+        }
+        if let Some(f) = front {
+            record("submitted_front", f.d3d11_texture().unwrap())?;
+        }
+        if let Some(c) = held_cue {
+            record("held_cue", c)?;
+        }
+        if let Some(t) = &self.staging {
+            record("offline_readback", t)?;
+        }
+        let total: u64 = seen.values().sum();
+        let stage_bytes = if self.staging.is_some() {
+            u64::from(self.geometry.ink_rows()) * u64::from(WIDTH) * 4
+        } else {
+            0
+        };
+        self.allocations["offline_readback_bytes"] = json!(stage_bytes);
+        self.allocations["steady_image_bytes"] = json!(total);
+        self.allocations["peak_owned_image_bytes"] = json!(self.allocations
+            ["peak_owned_image_bytes"]
+            .as_u64()
+            .unwrap()
+            .max(total));
+        self.allocations["snapshots"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"stage":stage,"images":rows,"unique_image_bytes":total}));
+        Ok(())
+    }
+    pub fn prepare(&mut self, blocks: Vec<CaptionBlock>, rule: bool) -> Result<ScrollSource> {
         self.renderer.set_presentation(CaptionPresentation {
             text_scale: self.scale,
             speaker_divider: rule,
             ..Default::default()
         });
-        let f = if self.scroll {
-            self.renderer
-                .render_scroll_frame(blocks, scene, self.geometry)?
-        } else {
-            self.renderer.render_blocks(blocks)?
-        };
+        let source = self.renderer.prepare_scroll_source(blocks, self.geometry)?;
         self.counts.semantic_renders += 1;
-        if f.diagnostics().directwrite_layout_success_count != 1
-            || f.diagnostics().heuristic_layout_fallback_count != 0
+        if source.diagnostics().directwrite_layout_success_count != 1
+            || source.diagnostics().heuristic_layout_fallback_count != 0
         {
-            return Err("DirectWrite layout was not used".into());
+            return Err("expected DirectWrite layout".into());
         }
-        if f.divider_texture().is_some() && self.allocations["fixed_divider_bytes"] == 0 {
-            let extra = u64::from(WIDTH) * u64::from(self.geometry.height) * 4;
-            self.allocations["fixed_divider_bytes"] = json!(extra);
-            let steady = self.allocations["steady_image_bytes"].as_u64().unwrap() + extra;
-            self.allocations["steady_image_bytes"] = json!(steady);
-            let first = if self.counts.semantic_renders == 1 {
-                self.allocations["first_source_overlap_bytes"]
-                    .as_u64()
-                    .unwrap()
-                    + self.allocations["retained_cue_bytes"].as_u64().unwrap()
-            } else {
-                0
-            };
-            self.allocations["peak_owned_image_bytes"] = json!(self.allocations
-                ["peak_owned_image_bytes"]
-                .as_u64()
-                .unwrap()
-                .max(steady + first));
+        Ok(source)
+    }
+    pub async fn ready(&mut self, semantic: bool, stop: &ReadinessCancellation) -> Result<()> {
+        if semantic {
+            self.counts.readiness_checks += 1;
+        } else {
+            self.counts.pose_readiness_checks += 1;
         }
-        self.counts.readiness_checks += 1;
         match self.renderer.prepare_frame_for_submission(stop).await {
-            ReadinessOutcome::Ready if !stop.is_cancelled() => (),
-            other => return Err(format!("producer readiness: {other:?}").into()),
+            ReadinessOutcome::Ready if !stop.is_cancelled() => Ok(()),
+            other => Err(format!("producer readiness: {other:?}").into()),
         }
-        self.source = self
-            .renderer
-            .scroll_source_texture()
-            .ok_or("missing producer texture")?;
-        self.frame = f;
-        Ok(())
     }
-    pub fn layout(&self) -> Value {
-        let f = &self.frame;
-        json!({"logical_size":[f.layout().surface_width_px,f.layout().surface_height_px],"texture_size":[f.width(),f.height()],"blocks":f.layout().visible_blocks.iter().map(|b|json!({"id":b.id,"logical_top":b.bounds.top_px,"primary_lines":b.primary_lines.iter().map(|l|&l.text).collect::<Vec<_>>(),"secondary_line":b.secondary_line.as_ref().map(|l|&l.text),"truncated_primary":b.truncated_primary,"truncated_secondary":b.truncated_secondary})).collect::<Vec<_>>()})
+    pub fn capturing(&self) -> bool {
+        self.staging.is_some()
     }
-    pub(super) fn read(&mut self, texture: &ID3D11Texture2D, y: u32) -> Result<Vec<u8>> {
-        self.read_rows(texture, y, self.geometry.height)
+    pub fn pixels(&mut self, frame: &RenderedFrame) -> Result<Vec<u8>> {
+        self.read_rows(
+            frame.d3d11_texture().ok_or("missing D3D11 viewport")?,
+            0,
+            frame.height(),
+        )
     }
-    pub(super) fn read_rows(
-        &mut self,
-        texture: &ID3D11Texture2D,
-        y: u32,
-        h: u32,
-    ) -> Result<Vec<u8>> {
+    pub fn read_rows(&mut self, texture: &ID3D11Texture2D, y: u32, h: u32) -> Result<Vec<u8>> {
         if h == 0 {
-            return Ok(Vec::new());
+            return Ok(vec![]);
         }
         let stage = self.staging.as_ref().ok_or("offline capture unavailable")?;
         let region = D3D11_BOX {
@@ -225,8 +217,8 @@ impl Gpu {
             front: 0,
             back: 1,
         };
-        let row = WIDTH as usize * 4;
-        let mut bytes = Vec::with_capacity(row * h as usize);
+        let stride = WIDTH as usize * 4;
+        let mut bytes = Vec::with_capacity(stride * h as usize);
         unsafe {
             self.context
                 .CopySubresourceRegion(stage, 0, 0, 0, 0, texture, 0, Some(&region));
@@ -236,7 +228,7 @@ impl Gpu {
             for i in 0..h as usize {
                 bytes.extend_from_slice(std::slice::from_raw_parts(
                     (mapped.pData as *const u8).add(i * mapped.RowPitch as usize),
-                    row,
+                    stride,
                 ));
             }
             self.context.Unmap(stage, 0);
@@ -244,118 +236,173 @@ impl Gpu {
         self.counts.readbacks += 1;
         Ok(bytes)
     }
-    pub fn integer_turn_view(&mut self, index: usize, shift: i32) -> Result<Vec<u8>> {
-        let (tex, place) = self
-            .renderer
-            .scroll_turn_texture(index)
-            .ok_or("missing retained turn texture")?;
-        let pos = place + shift;
-        let top = pos.max(0).min(self.geometry.height as i32);
-        let bottom =
-            (pos + self.geometry.ink_rows() as i32).clamp(top, self.geometry.height as i32);
+    pub fn validate(&mut self, frame: &RenderedFrame, path: &Path) -> Result<Value> {
+        let pixels = self.pixels(frame)?;
         let stride = WIDTH as usize * 4;
-        let mut image = vec![0; stride * self.geometry.height as usize];
-        if bottom > top {
-            let rows = self.read_rows(&tex, (top - pos) as u32, (bottom - top) as u32)?;
-            image[top as usize * stride..bottom as usize * stride].copy_from_slice(&rows);
+        let ink = pixels.chunks_exact(4).filter(|p| p[3] != 0).count();
+        let shift = frame.sampled_shift();
+        let band = frame.layout().speaker_divider.map(|b| {
+            [
+                (b.left_px * SCALE).floor() as usize,
+                (b.top_px * SCALE).floor() as usize,
+                (b.right_px * SCALE).ceil() as usize,
+                (b.bottom_px * SCALE).ceil() as usize,
+            ]
+        });
+        let mut divider_core = Value::Null;
+        if let Some([x0, y0, x1, y1]) = band {
+            let rect = [x0 + 3, y0 + 3, x1 - 3, y1 - 3];
+            if x1 - x0 < 980 || y1 - y0 > 12 || y0.abs_diff(frame.height() as usize / 2) > 10 {
+                return Err("misplaced divider bounds".into());
+            }
+            let actual = &pixels[(rect[1] * WIDTH as usize + rect[0]) * 4..][..4];
+            if actual != [230, 230, 230, 255]
+                || !(rect[1]..rect[3]).all(|y| {
+                    pixels[(y * WIDTH as usize + rect[0]) * 4..(y * WIDTH as usize + rect[2]) * 4]
+                        .chunks_exact(4)
+                        .all(|p| p == actual)
+                })
+            {
+                return Err("fixed divider fill differs in submitted pixels".into());
+            }
+            divider_core = json!({"rect":rect,"rgba":actual});
         }
-        Ok(image)
-    }
-    pub fn crop(&mut self, scene: &ScrollScene) -> Result<Vec<u8>> {
-        self.crop_at(scene.requested_row, scene.shift)
-    }
-    pub fn crop_at(&mut self, requested_row: f64, shift: f64) -> Result<Vec<u8>> {
-        let texture = self
-            .frame
-            .d3d11_texture()
-            .ok_or("missing prepared texture")?
-            .clone();
-        let row = if self.scroll { requested_row } else { 0. };
-        let mut pixels = self.read(&texture, row.floor() as u32 + u32::from(self.scroll))?;
-        if !self.scroll {
-            return Ok(pixels);
-        }
-        let (ink_top, ink_bottom) = self.frame.column_ink();
-        let source = self.read_rows(&self.source.clone(), 0, (ink_bottom - ink_top) as u32)?;
-        let verify = |image: &[u8], shift: i64| -> Result<()> {
-            let stride = WIDTH as usize * 4;
-            for (y, line) in image.chunks_exact(stride).enumerate() {
-                let src = y as i64 - shift - i64::from(ink_top);
-                if if (0..(source.len() / stride) as i64).contains(&src) {
-                    line != &source[src as usize * stride..(src as usize + 1) * stride]
+        let mut compared = 0;
+        let mut max_filter_diff = 0u8;
+        if !frame.canonical_exception() {
+            let (top, bottom) = frame.column_ink();
+            let column = if bottom > top {
+                let tex = self
+                    .renderer
+                    .viewport_images()
+                    .into_iter()
+                    .find(|(n, _)| *n == "column")
+                    .ok_or("missing fitting caption column")?
+                    .1;
+                self.read_rows(&tex, 0, (bottom - top) as u32)?
+            } else {
+                Vec::new()
+            };
+            let zero = vec![0; stride];
+            let line = |row: i32| {
+                if (0..bottom - top).contains(&row) {
+                    &column[row as usize * stride..(row as usize + 1) * stride]
                 } else {
-                    line.iter().any(|b| *b != 0)
-                } {
-                    return Err(format!("GPU crop differs from current clipped producer: y={y}, shift={shift}, requested={row}").into());
+                    zero.as_slice()
+                }
+            };
+            let phase = shift.floor() as i32;
+            // D3D11 linear filtering uses at least eight subtexel bits. Integer placements
+            // compare without tolerance; fractional weights may round by half a subtexel.
+            let frac = shift - phase as f64;
+            if let Some(r @ [x0, y0, x1, y1]) = band {
+                if self.divider_band.is_none() {
+                    if shift != 0. {
+                        return Err("missing settled divider reference".into());
+                    }
+                    let mut baseline = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
+                    for y in y0..y1 {
+                        if line(y as i32 - top)[x0 * 4..x1 * 4].iter().any(|v| *v != 0) {
+                            return Err(
+                                "initial rule intersects caption ink; cannot isolate fixed divider"
+                                    .into(),
+                            );
+                        }
+                        baseline
+                            .extend_from_slice(&pixels[y * stride + x0 * 4..y * stride + x1 * 4]);
+                    }
+                    self.divider_band = Some((r, baseline));
+                }
+                let (first, baseline) = self.divider_band.as_ref().unwrap();
+                if *first != r {
+                    return Err("divider moved within viewport".into());
+                }
+                for y in y0..y1 {
+                    let row = y as i32 - top - phase;
+                    let a = line(row);
+                    let b = line(row - 1);
+                    for x in x0..x1 {
+                        let i = ((y - y0) * (x1 - x0) + x - x0) * 4;
+                        let rule = &baseline[i..i + 4];
+                        let actual = &pixels[y * stride + x * 4..y * stride + x * 4 + 4];
+                        let j = x * 4;
+                        if rule[3] == 255 || (a[j + 3] == 0 && (frac == 0. || b[j + 3] == 0)) {
+                            if rule != actual {
+                                return Err(format!("stationary divider differs at {x},{y}").into());
+                            }
+                        } else {
+                            // At translucent edge pixels new caption ink legitimately shows through.
+                            for c in 0..4 {
+                                let caption =
+                                    a[j + c] as f64 + (b[j + c] as f64 - a[j + c] as f64) * frac;
+                                let expected = (rule[c] as f64
+                                    + caption * (1. - rule[3] as f64 / 255.))
+                                    .round() as u8;
+                                if actual[c].abs_diff(expected) > 2 {
+                                    return Err(format!(
+                                        "caption/divider layer order differs at {x},{y}"
+                                    )
+                                    .into());
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            Ok(())
-        };
-        verify(&pixels, shift.ceil() as i64)?;
-        let frac = row.fract();
-        if frac > 1e-9 && frac < 1. - 1e-9 {
-            let next = self.read(&texture, row.ceil() as u32 + 1)?;
-            verify(&next, shift.floor() as i64)?;
-            interpolate(&mut pixels, &next, frac);
+            for (y, actual) in pixels.chunks_exact(stride).enumerate() {
+                let row = y as i32 - top - phase;
+                let a = line(row);
+                let b = line(row - 1);
+                let exclude = band.filter(|r| (r[1]..r[3]).contains(&y));
+                let ranges = exclude.map_or([0..stride, 0..0], |r| [0..r[0] * 4, r[2] * 4..stride]);
+                for range in ranges {
+                    compared += range.len();
+                    if frac == 0. {
+                        if actual[range.clone()] != a[range.clone()] {
+                            return Err(format!(
+                                "integer column differs at submitted row {y}, shift {shift}"
+                            )
+                            .into());
+                        }
+                    } else {
+                        for ((&v, &p), &q) in actual[range.clone()]
+                            .iter()
+                            .zip(&a[range.clone()])
+                            .zip(&b[range])
+                        {
+                            let expect = (p as f64 + (q as f64 - p as f64) * frac).round() as u8;
+                            let diff = v.abs_diff(expect);
+                            max_filter_diff = max_filter_diff.max(diff);
+                            if diff > 1 {
+                                return Err(format!("column filtering differs at y={y}, pose={shift}: {p}/{q} -> {v} vs {expect}").into());
+                            }
+                        }
+                    }
+                }
+            }
         }
-        Ok(pixels)
-    }
-    pub fn record_alignment(
-        &mut self,
-        out: &Path,
-        generation: u32,
-        old: &ID3D11Texture2D,
-        a: puripuly_heart_overlay::basic_scroll::OldCropAlignment,
-        report: &mut Value,
-    ) -> Result<()> {
-        let mut before = self.read(old, 1 + a.before_row.floor() as u32)?;
-        let right = self.read(old, 1 + a.before_row.ceil() as u32)?;
-        interpolate(&mut before, &right, a.before_row.fract());
-        let aligned = self.read(old, 1 + a.aligned_row as u32)?;
-        let before_png = format!("alignment-{generation}-before.png");
-        let aligned_png = format!("alignment-{generation}-nearest.png");
-        save_pixels(&out.join(&before_png), &before, self.geometry.height)?;
-        save_pixels(&out.join(&aligned_png), &aligned, self.geometry.height)?;
-        report["changed_pixels"] = json!(before
-            .chunks_exact(4)
-            .zip(aligned.chunks_exact(4))
-            .filter(|(x, y)| rgba(x) != rgba(y))
-            .count());
-        report["before_png"] = json!(before_png);
-        report["aligned_png"] = json!(aligned_png);
-        Ok(())
-    }
-    pub fn divider(&mut self) -> Result<Option<Vec<u8>>> {
-        self.frame
-            .divider_texture()
-            .cloned()
-            .map(|t| self.read(&t, 0))
-            .transpose()
+        save_pixels(path, &pixels, frame.height())?;
+        Ok(
+            json!({"boundary":"returned D3D11 viewport; fitting source independently sampled excluding fixed divider band","output_bytes":pixels.len(),"visible_ink":ink,"png":path.file_name().unwrap().to_str(),"fixed_divider_bbox":band,"divider_core":divider_core,"source_compared_bytes":compared,"canonical_compared_bytes":(shift==0. && band.is_none() && !frame.canonical_exception()).then_some(compared),"max_filter_difference":max_filter_diff}),
+        )
     }
 }
 
-fn interpolate(a: &mut [u8], b: &[u8], frac: f64) {
-    for (x, y) in a.iter_mut().zip(b) {
-        *x = (f64::from(*x) * (1. - frac) + f64::from(*y) * frac).round() as u8;
-    }
+pub fn layout(f: &RenderedFrame) -> Value {
+    json!({"logical_size":[f.layout().surface_width_px,f.layout().surface_height_px],"texture_size":[f.width(),f.height()],"blocks":f.layout().visible_blocks.iter().map(|b|json!({"id":b.id,"logical_top":b.bounds.top_px,"primary_lines":b.primary_lines.iter().map(|l|&l.text).collect::<Vec<_>>(),"secondary_line":b.secondary_line.as_ref().map(|l|&l.text),"truncated_primary":b.truncated_primary,"truncated_secondary":b.truncated_secondary})).collect::<Vec<_>>()})
 }
-
-fn rgba(p: &[u8]) -> [u8; 4] {
-    let a = u32::from(p[3]);
-    let channel = |c: u8| {
-        if a == 0 {
-            0
-        } else {
-            ((u32::from(c) * 255 + a / 2) / a).min(255) as u8
-        }
-    };
-    [channel(p[2]), channel(p[1]), channel(p[0]), p[3]]
-}
-
 pub fn save_pixels(path: &Path, premul: &[u8], h: u32) -> Result<()> {
     let mut rgba = Vec::with_capacity(premul.len());
     for p in premul.chunks_exact(4) {
-        rgba.extend_from_slice(&self::rgba(p));
+        let a = u32::from(p[3]);
+        let ch = |c: u8| {
+            if a == 0 {
+                0
+            } else {
+                ((u32::from(c) * 255 + a / 2) / a).min(255) as u8
+            }
+        };
+        rgba.extend_from_slice(&[ch(p[2]), ch(p[1]), ch(p[0]), p[3]]);
     }
     image::save_buffer(path, &rgba, WIDTH, h, image::ColorType::Rgba8)?;
     Ok(())

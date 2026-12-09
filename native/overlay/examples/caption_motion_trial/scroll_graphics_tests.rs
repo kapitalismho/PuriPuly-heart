@@ -1,282 +1,139 @@
 use super::*;
-use graphics::blocks;
 use puripuly_heart_overlay::basic_scroll::{progress, Geometry};
-
-fn turn(id: &'static str) -> Turn {
-    Turn {
-        id,
-        main: id,
-        secondary: "원문 案内",
-        languages: ["en", "ja"],
-        peer: false,
-    }
-}
+use reference_tests::{canonical, compose, plain};
 
 #[tokio::test]
-async fn signed_burst_reentry_and_wrapped_fractional_crops() -> Result<()> {
+async fn signed_burst_clips_without_alias_and_all_new_replaces_fractional_front() -> Result<()> {
     assert!((progress(55.) - 0.60030).abs() < 0.00001);
     assert!((progress(110.) - 0.875094).abs() < 0.00001);
     for scale in [1., 1.2, 1.25] {
-        let mut gpu = Gpu::new(None, scale, true, true)?;
-        let g = gpu.geometry;
-        assert_eq!(g.capacity == Geometry::new(1.).capacity, scale <= 1.2);
-        let stop = ReadinessCancellation::default();
-        let dt = Duration::from_secs_f64(1. / 90.);
         for sign in [1., -1.] {
-            let mut now = Instant::now();
+            let mut gpu = Gpu::new(None, scale, true, true)?;
+            let mut off = Gpu::new(None, scale, false, true)?;
+            let g = gpu.geometry;
+            assert_eq!(g.capacity == Geometry::new(1.).capacity, scale <= 1.2);
+            let ts = ["previous", "survivor", "nearby", "prepared", "current"]
+                .map(|id| plain(id, false));
             let mut scene = ScrollScene::default();
-            let cases = [
-                "A previous",
-                "B survivor",
-                "C nearby",
-                "D prepared",
-                "E now",
-            ];
-            let t = cases.map(turn);
-            let mut wrapped = false;
+            let period = Duration::from_secs_f64(1. / 90.);
+            let mut now = Instant::now();
             for i in 0..4 {
-                let order = if sign > 0. {
-                    [t[i], t[i + 1]]
+                let pair = if sign > 0. {
+                    [ts[i], ts[i + 1]]
                 } else {
-                    [t[i + 1], t[i]]
+                    [ts[i + 1], ts[i]]
                 };
-                let b = blocks(&order, g);
-                let before = scene.clone();
-                let mut plan = scene.prepare(&b, g, true);
+                let data = graphics::blocks(&pair, g);
+                let mut next = scene.prepare(&data, g, true);
                 if i > 0 {
-                    assert!((plan.shift - before.shift - sign * f64::from(g.pitch)).abs() < 1e-8);
-                    assert!((plan.requested_row - before.requested_row).abs() < 1e-6);
+                    assert!((next.shift - (scene.shift + sign * f64::from(g.pitch))).abs() < 1e-8);
                 }
-                gpu.prepare(b, &mut plan, false, &stop).await?;
-                scene = plan;
-                scene.published(now, dt);
-                let pixels = gpu.crop(&scene)?;
+                let src = gpu.prepare(data, false)?;
+                let f = compose(&mut gpu, &src, next.shift).await?;
+                next.published(now, period);
                 if i == 0 {
-                    assert!(pixels.chunks_exact(4).any(|p| p[3] > 0));
-                    continue;
+                    assert!(gpu.pixels(&f)?.chunks_exact(4).any(|p| p[3] != 0));
                 }
                 if i == 3 {
-                    assert!(sign * scene.shift > f64::from(g.height));
-                    assert!(pixels.iter().all(|p| *p == 0));
+                    assert!(sign * f.sampled_shift() > f64::from(g.height));
+                    assert!(gpu.pixels(&f)?.iter().all(|v| *v == 0));
+                    now += Duration::from_millis(80);
+                    let shift = next.sample(now, period).unwrap();
+                    let partial = compose(&mut gpu, &src, shift).await?;
+                    let before = gpu.pixels(&partial)?;
+                    assert!(before.chunks_exact(4).any(|p| p[3] != 0));
+                    assert!(shift.fract().abs() > 1e-5);
+                    let new = graphics::blocks(&[plain("all new replacement", true)], g);
+                    let clean = next.prepare(&new, g, true);
+                    assert_eq!((clean.shift, clean.started), (0., None));
+                    let expected = canonical(&mut off, new.clone(), false).await?;
+                    let replacement = gpu.prepare(new, false)?;
+                    let pending = gpu.renderer.compose_scroll_pose(&replacement, 0.)?;
+                    gpu.ready(true, &ReadinessCancellation::default()).await?;
+                    difference::exact(
+                        &before,
+                        &gpu.pixels(&partial)?,
+                        "fractional-front-preserved",
+                        |_| true,
+                    )?;
+                    gpu.renderer.commit_scroll_frame(&pending);
+                    difference::exact(
+                        &expected,
+                        &gpu.pixels(&pending)?,
+                        "all-new-no-predecessor",
+                        |_| true,
+                    )?;
+                    assert!(canonical(&mut gpu, vec![], false)
+                        .await?
+                        .iter()
+                        .all(|v| *v == 0));
                     break;
                 }
                 now += Duration::from_millis(8);
-                let old = scene.requested_row;
-                scene.sample(now, dt);
-                wrapped |= (scene.requested_row - old).abs() > g.period() as f64 / 2.;
-                assert!(scene.requested_row.fract() > 1e-5);
-                gpu.crop(&scene)?;
-            }
-            let old_row = scene.requested_row;
-            now += Duration::from_millis(80);
-            scene.sample(now, dt);
-            wrapped |= (old_row - scene.requested_row).abs() > g.period() as f64 / 2.;
-            assert!(scene.shift.signum() == sign && scene.shift.abs() < f64::from(g.height));
-            let entering = gpu.crop(&scene)?;
-            assert!(entering.chunks_exact(4).any(|p| p[3] > 0));
-            let revised = if sign > 0. {
-                [
-                    t[3],
-                    Turn {
-                        main: "E revised",
-                        ..t[4]
-                    },
-                ]
-            } else {
-                [
-                    Turn {
-                        main: "E revised",
-                        ..t[4]
-                    },
-                    t[3],
-                ]
-            };
-            let b = blocks(&revised, g);
-            let mut updated = scene.prepare(&b, g, true);
-            assert_eq!(
-                (updated.shift, updated.started),
-                (scene.shift, scene.started)
-            );
-            gpu.prepare(b, &mut updated, false, &stop).await?;
-            scene = updated;
-            gpu.crop(&scene)?;
-            let prior = gpu.frame.d3d11_texture().unwrap().clone();
-            let row = scene.requested_row.floor() as u32 + 1;
-            let prior_pixels = gpu.read(&prior, row)?;
-            let canceled = ReadinessCancellation::default();
-            canceled.cancel();
-            let discarded = blocks(&[turn("never published")], g);
-            let mut discarded_plan = scene.prepare(&discarded, g, true);
-            assert!(gpu
-                .prepare(discarded, &mut discarded_plan, false, &canceled)
-                .await
-                .is_err());
-            assert_eq!(prior, *gpu.frame.d3d11_texture().unwrap());
-            assert!(prior_pixels == gpu.read(&prior, row)?);
-            let mut reset = scene.prepare(&[], g, true);
-            assert_eq!(reset.shift, 0.);
-            assert!(reset.started.is_none());
-            gpu.prepare(vec![], &mut reset, false, &stop).await?;
-            assert_ne!(prior, *gpu.frame.d3d11_texture().unwrap());
-            assert!(prior_pixels == gpu.read(&prior, row)?);
-            assert!(gpu.crop(&reset)?.iter().all(|b| *b == 0));
-            let plain = blocks(&[turn("F fresh")], g);
-            let mut fresh = reset.prepare(&plain, g, true);
-            gpu.prepare(plain, &mut fresh, false, &stop).await?;
-            assert!(gpu.crop(&fresh)?.chunks_exact(4).any(|p| p[3] > 0));
-            let mut scene = fresh;
-            let mut pair = [turn("F fresh"), t[0]];
-            let mut distinct_guard = false;
-            for i in 0..8 {
-                if i > 0 {
-                    pair = if sign > 0. {
-                        [pair[1], t[i % 5]]
-                    } else {
-                        [t[i % 5], pair[0]]
-                    };
+                if let Some(shift) = next.sample(now, period) {
+                    compose(&mut gpu, &src, shift).await?;
                 }
-                let b = blocks(&pair, g);
-                let mut plan = scene.prepare(&b, g, true);
-                gpu.prepare(b, &mut plan, false, &stop).await?;
-                if scale >= 1.2 {
-                    let tex=gpu.frame.d3d11_texture().unwrap().clone();
-                    for row in [0, g.height] {
-                        let base = gpu.read_rows(&tex, row, 2)?;
-                        let guard = gpu.read_rows(&tex, row + g.period() as u32, 2)?;
-                        assert!(base == guard, "bilinear neighbors mismatched across wrap at {row}");
-                        let (a,b) = guard.split_at(WIDTH as usize * 4);
-                        distinct_guard |= a != b;
-                    }
-                }
-                plan.published(now, dt);
-                let prev = plan.requested_row;
-                now += Duration::from_millis(110);
-                plan.sample(now, dt);
-                wrapped |= (prev - plan.requested_row).abs() > g.period() as f64 / 2.;
-                gpu.crop(&plan)?;
-                let prev = plan.requested_row;
-                now += Duration::from_millis(110);
-                plan.sample(now, dt);
-                wrapped |= (prev - plan.requested_row).abs() > g.period() as f64 / 2.;
-                gpu.crop(&plan)?;
-                scene = plan;
+                scene = next;
             }
-            if scale >= 1.2 {
-                assert!(distinct_guard,"edge filtering must exercise distinct neighboring ink rows, scale={scale}, sign={sign}");
-            }
-            assert!(
-                wrapped,
-                "explicit crop crossed periodic seam, scale={scale}, direction={sign}"
-            );
         }
     }
     Ok(())
 }
-
 #[tokio::test]
-async fn calibration_reset_replaces_backing_only_above_supported_capacity() -> Result<()> {
-    use puripuly_heart_overlay::{CaptionPresentation, ReadinessOutcome};
-    use windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC;
-    let gpu = Gpu::new(None, 1., true, false)?;
-    let stop = ReadinessCancellation::default();
-    let t = [turn("held"), turn("return")];
-    let mut scene = ScrollScene::default();
-    let mut previous = None;
-    for scale in [1., 1.2, 1.25, 1.2] {
-        let g = Geometry::new(scale);
-        gpu.renderer.set_presentation(CaptionPresentation {
-            text_scale: scale,
-            ..Default::default()
-        });
-        let b = blocks(&t, g);
-        let mut candidate = scene.prepare(&b, g, true);
-        assert_eq!(candidate.shift, 0.);
-        let frame = gpu.renderer.render_scroll_frame(b, &mut candidate, g)?;
-        assert_eq!(
-            gpu.renderer.prepare_frame_for_submission(&stop).await,
-            ReadinessOutcome::Ready
-        );
-        let mut desc = D3D11_TEXTURE2D_DESC::default();
-        let texture = frame.d3d11_texture().unwrap();
-        unsafe {
-            texture.GetDesc(&mut desc);
+async fn fitting_overlap_at_fractional_pose_filters_the_composite_not_individual_glyph_layers(
+) -> Result<()> {
+    let pair = steps("divider")
+        .into_iter()
+        .find(|s| s.name == "overlap-start")
+        .unwrap()
+        .input
+        .unwrap();
+    let mut group = Gpu::new(None, 1., true, true)?;
+    let mut separate = Gpu::new(None, 1., false, true)?;
+    let data = graphics::blocks(&pair, group.geometry);
+    let a = canonical(&mut separate, vec![data[0].clone()], false).await?;
+    let b = canonical(&mut separate, vec![data[1].clone()], false).await?;
+    let src = group.prepare(data, false)?;
+    assert!(!src.canonical_exception());
+    assert!(src.turn_ink(0).unwrap().1 > src.turn_ink(1).unwrap().0);
+    let rest = compose(&mut group, &src, 0.).await?;
+    let canonical = group.pixels(&rest)?;
+    let half = compose(&mut group, &src, 0.5).await?;
+    let actual = group.pixels(&half)?;
+    let stride = WIDTH as usize * 4;
+    let mut overlap = 0usize;
+    let mut discriminating = 0usize;
+    for i in (stride + 3..actual.len()).step_by(4) {
+        if a[i] != 0 && b[i] != 0 {
+            overlap += 1;
         }
-        assert_eq!((desc.Width, desc.Height), (WIDTH, g.atlas_rows()));
-        let mate = gpu.renderer.render_scroll_frame(
-            blocks(&t, g),
-            &mut candidate.prepare(&blocks(&t, g), g, true),
-            g,
-        )?;
-        let other = mate.d3d11_texture().unwrap();
-        if let Some((old_capacity, old_pair)) = previous.take() {
-            assert_eq!(
-                old_pair == [texture.clone(), other.clone()]
-                    || old_pair == [other.clone(), texture.clone()],
-                old_capacity == g.capacity
-            );
-        }
-        eprintln!(
-            "calibration scale={scale} viewport={} local_raster={} atlas={} bytes_per_atlas={}",
-            g.height,
-            g.ink_rows(),
-            desc.Height,
-            u64::from(desc.Width) * u64::from(desc.Height) * 4
+        let sum = u16::from(canonical[i]) + u16::from(canonical[i - stride]);
+        let lo = (sum / 2) as u8;
+        let hi = sum.div_ceil(2) as u8;
+        assert!(
+            (lo..=hi).contains(&actual[i]),
+            "group half sample at {}: {} not in {lo}..={hi}",
+            i / 4,
+            actual[i]
         );
-        previous = Some((g.capacity, [texture.clone(), other.clone()]));
-        scene = candidate;
+        let top = (f64::from(a[i]) + f64::from(a[i - stride])) / 2.;
+        let lower = (f64::from(b[i]) + f64::from(b[i - stride])) / 2.;
+        let independently_filtered = (lower + top * (1. - lower / 255.)).round() as u8;
+        discriminating += usize::from(
+            independently_filtered.abs_diff(actual[i]) >= 8
+                && (a[i] > 0 || a[i - stride] > 0)
+                && (b[i] > 0 || b[i - stride] > 0),
+        );
     }
+    eprintln!("fitting overlap: {} required / {} capacity, {overlap} intersecting ink pixels, {discriminating} group-filter witnesses",src.required_ink_rows(),group.geometry.ink_rows());
+    assert!(overlap > 0 && discriminating > 0);
     Ok(())
 }
-
-#[test]
-fn semantic_revision_publication_samples_the_original_elapsed_clock() {
-    let g = Geometry::new(1.);
-    let ms = Duration::from_millis;
-    let now = Instant::now();
-    let a = turn("held");
-    let b = turn("incoming");
-    let scene = ScrollScene::default().prepare(&blocks(&[a], g), g, true);
-    let mut moving = scene.prepare(&blocks(&[a, b], g), g, true);
-    moving.published(now, ms(10));
-    moving.sample(now + ms(100), ms(10));
-    let mut revised = moving.prepare(
-        &blocks(
-            &[
-                a,
-                Turn {
-                    main: "revised",
-                    ..b
-                },
-            ],
-            g,
-        ),
-        g,
-        true,
-    );
-    let last_row = moving.requested_row;
-    assert_eq!(revised.requested_row, last_row);
-    let mut late = revised.clone();
-    revised.published(now + ms(175), ms(10));
-    moving.sample(now + ms(175), ms(10));
-    assert_eq!(revised.started, Some(now));
-    assert_eq!(
-        (revised.shift, revised.requested_row),
-        (moving.shift, moving.requested_row)
-    );
-    assert_ne!(revised.requested_row, last_row);
-    revised.sample(now + ms(220), ms(10));
-    late.published(now + ms(500), ms(10));
-    assert_eq!((late.next_due, late.shift), (None, 0.));
-    assert_eq!(late.requested_row, revised.requested_row);
-}
-
 #[tokio::test]
-async fn short_and_wrapped_cjk_preparation_observation() -> Result<()> {
-    use puripuly_heart_overlay::ReadinessOutcome;
-    let stop = ReadinessCancellation::default();
+async fn short_and_wrapped_cjk_preparations_reuse_font_geometry() -> Result<()> {
     for scale in [1., 1.2] {
-        for sample in [
-            turn("Hi"),
+        for turn in [
+            plain("Hi", false),
             steps("large")
                 .into_iter()
                 .find(|s| s.name == "full-up")
@@ -284,58 +141,181 @@ async fn short_and_wrapped_cjk_preparation_observation() -> Result<()> {
                 .input
                 .unwrap()[1],
         ] {
-            let gpu = Gpu::new(None, scale, true, false)?;
-            let mut scene = ScrollScene::default();
+            let mut gpu = Gpu::new(None, scale, true, false)?;
             for i in 0..3 {
-                let b = blocks(&[sample], gpu.geometry);
-                scene = scene.prepare(&b, gpu.geometry, true);
+                let src = gpu.prepare(graphics::blocks(&[turn], gpu.geometry), false)?;
+                assert_eq!(src.diagnostics().line_cache_misses > 0, i == 0);
                 let start = std::time::Instant::now();
-                let frame = gpu.renderer.render_scroll_frame(b, &mut scene, gpu.geometry)?;
-                let cpu = start.elapsed();
-                assert_eq!(
-                    gpu.renderer.prepare_frame_for_submission(&stop).await,
-                    ReadinessOutcome::Ready
-                );
-                let total = start.elapsed();
-                let d = frame.diagnostics();
-                if i == 0 {
-                    assert!(d.line_cache_misses > 0);
-                } else {
-                    assert_eq!(d.line_cache_misses, 0);
-                }
-                eprintln!("sample={} scale={} iteration={} wrapped_lines={} line_misses={} cpu_render_us={} through_gpu_ready_us={}",sample.id,scale,i,frame.layout().visible_blocks[0].primary_lines.len(),d.line_cache_misses,cpu.as_micros(),total.as_micros());
+                let f = gpu.renderer.compose_scroll_pose(&src, 0.)?;
+                let draw = start.elapsed();
+                gpu.ready(true, &ReadinessCancellation::default()).await?;
+                let through = start.elapsed();
+                gpu.renderer.commit_scroll_frame(&f);
+                eprintln!("sample={} scale={scale} iteration={i} wrapped_lines={} line_misses={} pose_draw_us={} through_ready_us={}",turn.id,src.layout().visible_blocks[0].primary_lines.len(),src.diagnostics().line_cache_misses,draw.as_micros(),through.as_micros());
             }
         }
     }
     Ok(())
 }
 
-#[test]
-fn atlas_extent_reports_device_limit_before_allocating_oversize_geometry() -> Result<()> {
-    let g = Geometry::new(1.);
-    for (axis, last) in [(16384, 5460), (8192, 2729)] {
-        let last_g = Geometry {
-            height: last,
-            capacity: last,
-            ..g
-        };
-        last_g.check_atlas_extent(axis)?;
-        let beyond = Geometry {
-            height: last + 1,
-            capacity: last + 1,
-            ..g
-        };
-        let error = beyond.check_atlas_extent(axis).unwrap_err().to_string();
-        assert!(error.contains(&format!("3072x{}", 3 * (last + 1) + 4)));
-        assert!(error.contains(&format!("axis limit {axis}")));
-    }
-    let gpu = Gpu::new(None, 1., true, false)?;
-    let huge = Geometry::new(f32::MAX);
-    let err = gpu
+#[tokio::test]
+async fn fractional_survivor_is_bound_to_both_prepared_column_samples() -> Result<()> {
+    survivor_samples(1., Duration::from_millis(96), "normal").await
+}
+#[tokio::test]
+async fn large_fractional_survivor_is_bound_to_both_prepared_column_samples() -> Result<()> {
+    // Ninth 90 Hz tick in the offline schedule, just before the 100 ms input.
+    survivor_samples(1.2, Duration::from_nanos(99_999_999), "large").await
+}
+async fn survivor_samples(scale: f32, elapsed: Duration, label: &str) -> Result<()> {
+    let mut gpu = Gpu::new(None, scale, true, true)?;
+    let g = gpu.geometry;
+    let mut inputs = steps("reuse").into_iter().filter_map(|s| s.input);
+    let first = graphics::blocks(&inputs.next().unwrap(), g);
+    let settled = ScrollScene::default().prepare(&first, g, true);
+    canonical(&mut gpu, first, false).await?;
+    let pair = graphics::blocks(&inputs.next().unwrap(), g);
+    let mut moving = settled.prepare(&pair, g, true);
+    let old = gpu.prepare(pair, false)?;
+    compose(&mut gpu, &old, moving.shift).await?;
+    let now = Instant::now();
+    let period = Duration::from_secs_f64(1. / 90.);
+    moving.published(now, period);
+    let shift = moving.sample(now + elapsed, period).unwrap();
+    let prior = compose(&mut gpu, &old, shift).await?;
+    let before = gpu.pixels(&prior)?;
+    let texture = gpu
         .renderer
-        .render_scroll_frame(Vec::new(), &mut ScrollScene::default(), huge)
-        .err()
-        .expect("unrepresentable atlas was admitted");
-    assert!(err.to_string().contains("atlas texture extent"));
+        .viewport_images()
+        .into_iter()
+        .find(|(n, _)| *n == "column")
+        .unwrap()
+        .1;
+    let old_column = gpu.read_rows(&texture, 0, old.required_ink_rows() as u32)?;
+    let pair = graphics::blocks(&inputs.next().unwrap(), g);
+    let retarget = moving.prepare(&pair, g, true);
+    let new = gpu.prepare(pair, false)?;
+    let current = compose(&mut gpu, &new, retarget.shift).await?;
+    let after = gpu.pixels(&current)?;
+    let new_column = gpu.read_rows(&texture, 0, new.required_ink_rows() as u32)?;
+    let (a, b) = old.turn_ink(1).unwrap();
+    let rows = (a as f64 + shift).floor() as usize
+        ..((b as f64 + shift).ceil() as usize).min(g.height as usize);
+    let diff = difference::Difference::between(&before, &after, |y| rows.contains(&y));
+    let stride = WIDTH as usize * 4;
+    let (mut changed_channels, mut changed_same_neighbors, mut normalized_samples_changed) =
+        (0usize, 0usize, 0usize);
+    let mut witnesses = Vec::new();
+    for y in rows.clone() {
+        let old_row = y as i32 - old.column_ink().0 - shift.floor() as i32;
+        let new_row = y as i32 - new.column_ink().0 - retarget.shift.floor() as i32;
+        for x in 0..stride {
+            let neighbor = |c: &[u8], row: i32| {
+                usize::try_from(row)
+                    .ok()
+                    .and_then(|r| c.get(r * stride + x))
+                    .copied()
+                    .unwrap_or(0)
+            };
+            let o = [
+                neighbor(&old_column, old_row),
+                neighbor(&old_column, old_row - 1),
+            ];
+            let n = [
+                neighbor(&new_column, new_row),
+                neighbor(&new_column, new_row - 1),
+            ];
+            let i = y * stride + x;
+            normalized_samples_changed += usize::from(o[0] != n[0]);
+            if before[i] != after[i] {
+                changed_channels += 1;
+                changed_same_neighbors += usize::from(o == n);
+                if witnesses.len() < 8 {
+                    witnesses.push(json!({"x":x/4,"y":y,"channel_bgra":x%4,"old_neighbors":o,"new_neighbors":n,"old_output":before[i],"new_output":after[i]}));
+                }
+            }
+        }
+    }
+    let attribution = json!({"fixture":"reuse/C:1 old-lower to upper","scale":scale,"elapsed_ns":elapsed.as_nanos() as u64,"old_shift":shift,"new_shift":retarget.shift,"old_ink":old.column_ink(),"new_ink":new.column_ink(),"turn_ink":[old.turn_ink(1),new.turn_ink(0)],"rows":[rows.start,rows.end],"fraction_difference":shift.fract()-retarget.shift.fract(),"normalized_source_channels_changed":normalized_samples_changed,"changed_output_channels":changed_channels,"changed_output_with_equal_source_neighbors":changed_same_neighbors,"difference":diff,"witness":witnesses});
+    eprintln!("{attribution}");
+    if let Some(dir) = std::env::var_os("PURIPULY_TRIAL_DIFF_EVIDENCE").map(PathBuf::from) {
+        let dir = dir.join(label);
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("fractional-source-before.bgra"), &old_column)?;
+        std::fs::write(dir.join("fractional-source-after.bgra"), &new_column)?;
+        std::fs::write(
+            dir.join("fractional-attribution.json"),
+            serde_json::to_vec_pretty(&attribution)?,
+        )?;
+    }
+    difference::exact(
+        &before,
+        &after,
+        &format!("fractional-handoff-{label}"),
+        |y| rows.contains(&y),
+    )
+}
+
+#[tokio::test]
+async fn coalesced_reappearance_does_not_retarget_from_retired_or_unsubmitted_pixels() -> Result<()>
+{
+    let mut gpu = Gpu::new(None, 1., true, true)?;
+    let g = gpu.geometry;
+    let a = plain("A", false);
+    let b = plain("B", true);
+    let c = plain("C", true);
+    let x = plain("X", false);
+    let initial = graphics::blocks(&[a, b], g);
+    let scene = ScrollScene::default().prepare(&initial, g, true);
+    canonical(&mut gpu, initial, false).await?;
+    let next = graphics::blocks(&[b, c], g);
+    let mut submitted = scene.prepare(&next, g, true);
+    let source = gpu.prepare(next, false)?;
+    compose(&mut gpu, &source, submitted.shift).await?;
+    let now = Instant::now();
+    let period = Duration::from_secs_f64(1. / 90.);
+    submitted.published(now, period);
+    submitted.sample(now + Duration::from_millis(96), period);
+    let old = compose(&mut gpu, &source, submitted.shift).await?;
+    let before = gpu.pixels(&old)?;
+    let newer = graphics::blocks(&[x, b], g);
+    let newest = graphics::blocks(&[c, b], g);
+    // C disappears in an accepted snapshot while B is continuously present. None of
+    // these accepted identities advances the last successfully submitted sample.
+    let mut retained = submitted.clone();
+    for incoming in [&newer, &newest] {
+        retained.retire_missing(|channel, key, generation| {
+            incoming.iter().any(|t| {
+                t.channel == channel && t.occupant_key == key && t.occupant_generation == generation
+            })
+        });
+    }
+    let provisional = submitted.prepare(&newer, g, true);
+    let pending = gpu.prepare(newer, false)?;
+    let discarded = gpu
+        .renderer
+        .compose_scroll_pose(&pending, provisional.shift)?;
+    let mistaken = submitted.prepare(&newest, g, true);
+    let mut correct = retained.prepare(&newest, g, true);
+    assert!(mistaken.shift > 0.);
+    assert_eq!(correct.shift, old.sampled_shift() - f64::from(g.pitch));
+    let accepted = gpu.prepare(newest, false)?;
+    let frame = gpu.renderer.compose_scroll_pose(&accepted, correct.shift)?;
+    gpu.ready(true, &ReadinessCancellation::default()).await?;
+    assert!(!gpu.renderer.scroll_frame_is_pending(&discarded));
+    assert!(gpu.renderer.scroll_frame_is_pending(&frame));
+    assert_eq!(frame.output_index(), discarded.output_index());
+    assert_ne!(old.output_index(), frame.output_index());
+    difference::exact(
+        &before,
+        &gpu.pixels(&old)?,
+        "coalesced-fractional-front",
+        |_| true,
+    )?;
+    gpu.renderer.commit_scroll_frame(&frame);
+    correct.published(now + Duration::from_millis(105), period);
+    assert_eq!(frame.source_generation(), Some(accepted.generation()));
+    assert_eq!(correct.deadline(), Some(now + Duration::from_millis(325)));
+    assert!(gpu.pixels(&frame)?.chunks_exact(4).any(|p| p[3] > 0));
     Ok(())
 }

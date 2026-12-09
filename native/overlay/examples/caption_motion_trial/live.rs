@@ -69,7 +69,6 @@ fn guard_running_runtime() -> Result<()> {
 
 pub struct Live {
     pub text: OpenVrOverlay,
-    last_bounds: Option<[f32; 4]>,
     pub hz: f32,
     scale: f32,
     pub metadata: Value,
@@ -93,28 +92,12 @@ impl Live {
         let metadata = json!({"steamvr_version":text.steamvr_version(),"refresh_hz":hz,"scene_app":format!("{:?}",text.steamvr_scene_app()),"geometry":[],"readbacks":0,"display_acknowledged":false});
         Ok(Self {
             text,
-            last_bounds: None,
             hz,
             scale,
             metadata,
         })
     }
-    pub fn submit(&mut self, g: &mut Gpu) -> Result<()> {
-        self.text.submit_frame(&g.frame)?;
-        g.counts.openvr_submits += 1;
-        g.renderer.flush_submitted_frame();
-        Ok(())
-    }
-    pub fn bounds(&mut self, g: &mut Gpu, row: f64) -> Result<()> {
-        let uv = g.geometry.uv(row);
-        self.text.request_scroll_bounds(g.geometry, row)?;
-        if self.last_bounds != Some(uv) {
-            g.counts.openvr_bounds_calls += 1;
-            self.last_bounds = Some(uv);
-        }
-        Ok(())
-    }
-    pub fn check_geometry(&mut self, g: &Gpu, row: f64) -> Result<()> {
+    pub fn check_geometry(&mut self, g: &Gpu) -> Result<()> {
         let width = 1.0667 * self.scale;
         let height = width * g.geometry.height as f32 / WIDTH as f32;
         let points = [[0., 0.], [1., 0.], [0., 1.], [1., 1.]]
@@ -129,7 +112,7 @@ impl Live {
                 .sum::<f32>()
                 .sqrt()
         };
-        self.metadata["geometry"].as_array_mut().unwrap().push(json!({"crop_y":row,"runtime_corners_m":points,"width_m":edge(1),"height_m":edge(2),"expected_m":[width,height]}));
+        self.metadata["geometry"].as_array_mut().unwrap().push(json!({"default_full_uv":[0,0,1,1],"runtime_corners_m":points,"width_m":edge(1),"height_m":edge(2),"expected_m":[width,height]}));
         if !((edge(1) - width).abs() < 0.01 && (edge(2) - height).abs() < 0.006) {
             return Err("calibrated viewport world geometry changed".into());
         }

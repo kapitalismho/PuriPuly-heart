@@ -1,5 +1,5 @@
 use crate::{CaptionBlock, CaptionChannel, CaptionLayoutPolicy, CaptionPresentation};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 pub const WIDTH: u32 = 3072;
@@ -57,45 +57,19 @@ impl Geometry {
         }
     }
 
-    pub fn atlas_rows(self) -> u32 {
-        u32::try_from(self.period() + i64::from(self.capacity) + 2).expect("admitted atlas extent")
-    }
-    pub fn period(self) -> i64 {
-        2 * i64::from(self.capacity) + 2
-    }
     pub fn ink_rows(self) -> u32 {
         self.capacity + (self.capacity - self.height)
     }
-    pub fn check_atlas_extent(self, limit: u32) -> Result<(), crate::CaptionRenderError> {
-        let required = self.period() + i64::from(self.capacity) + 2;
+    pub fn check_viewport_extent(self, limit: u32) -> Result<(), crate::CaptionRenderError> {
+        let required = i64::from(self.capacity) * 2 - i64::from(self.height);
         if required > i64::from(limit) {
-            return Err(crate::CaptionRenderError::ScrollAtlasExtent {
+            return Err(crate::CaptionRenderError::ScrollViewportExtent {
                 rows: required,
                 limit,
                 viewport: self.height,
             });
         }
         Ok(())
-    }
-    fn visible_shift(self, shift: f64, (top, bottom): (i32, i32)) -> f64 {
-        let lower = -f64::from(bottom);
-        let upper = f64::from(self.height) - f64::from(top);
-        if shift < lower {
-            lower - (lower - shift).fract()
-        } else if shift > upper {
-            upper + (shift - upper).fract()
-        } else {
-            shift
-        }
-    }
-    pub fn uv(self, row: f64) -> [f32; 4] {
-        let h = self.atlas_rows() as f32;
-        [
-            0.,
-            (row + 1.) as f32 / h,
-            1.,
-            (row + 1. + f64::from(self.height)) as f32 / h,
-        ]
     }
 }
 
@@ -114,28 +88,15 @@ impl Anchor {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct OldCropAlignment {
-    pub before_row: f64,
-    pub aligned_row: f64,
-    pub delta_rows: f64,
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScrollScene {
-    anchors: Vec<Anchor>,
+    anchors: Arc<Vec<Anchor>>,
     pub(crate) geometry: Option<Geometry>,
-    ink: (i32, i32),
-    pub origin: u32,
-    pub requested_row: f64,
     pub shift: f64,
     distance: f64,
     pub started: Option<Instant>,
     pub next_due: Option<Instant>,
-    pub buffer: usize,
     restart: bool,
-    handoff_row: f64,
-    canonical_cut: bool,
 }
 
 impl ScrollScene {
@@ -143,7 +104,7 @@ impl ScrollScene {
         &mut self,
         mut retained: impl FnMut(Option<CaptionChannel>, &str, u64) -> bool,
     ) {
-        self.anchors
+        Arc::make_mut(&mut self.anchors)
             .retain(|a| retained(a.channel, &a.key, a.appearance));
         if self.anchors.is_empty() {
             self.cancel_motion();
@@ -151,7 +112,7 @@ impl ScrollScene {
     }
 
     pub fn cancel_motion(&mut self) {
-        self.anchors.clear();
+        Arc::make_mut(&mut self.anchors).clear();
         self.started = None;
         self.next_due = None;
     }
@@ -174,19 +135,13 @@ impl ScrollScene {
             })
             .collect();
         let mut scene = Self {
-            anchors,
+            anchors: Arc::new(anchors),
             geometry: Some(geometry),
-            ink: self.ink,
-            origin: self.origin,
-            requested_row: self.requested_row,
             shift: self.shift,
             distance: self.distance,
             started: self.started,
             next_due: self.next_due,
-            buffer: self.buffer ^ 1,
             restart: false,
-            handoff_row: self.requested_row,
-            canonical_cut: false,
         };
         if !animate || self.geometry != Some(geometry) || survivor.is_none() {
             scene.started = None;
@@ -199,54 +154,18 @@ impl ScrollScene {
             scene.next_due = None;
             scene.restart = scene.shift != 0.;
         }
-        scene.align_ink(geometry, (0, geometry.height as i32));
         scene
     }
-    pub(crate) fn settle_canonical(&mut self) {
-        self.canonical_cut = true;
-        self.requested_row = self.handoff_row;
+    pub fn settle_canonical(&mut self) {
         self.shift = 0.;
         self.distance = 0.;
         self.started = None;
         self.next_due = None;
         self.restart = false;
     }
-    pub fn align_old_crop<E>(
-        &self,
-        prior: &mut Self,
-        request: impl FnOnce(Geometry, f64) -> Result<(), E>,
-    ) -> Result<Option<OldCropAlignment>, E> {
-        if !self.canonical_cut
-            || self.geometry != prior.geometry
-            || self.requested_row == prior.requested_row
-        {
-            return Ok(None);
-        }
-        let g = self
-            .geometry
-            .expect("prepared canonical scene has geometry");
-        let period = g.period() as f64;
-        let before = prior.requested_row;
-        let delta = (self.requested_row - before + period / 2.).rem_euclid(period) - period / 2.;
-        request(g, self.requested_row)?;
-        prior.requested_row = self.requested_row;
-        prior.shift -= delta;
-        Ok(Some(OldCropAlignment {
-            before_row: before,
-            aligned_row: self.requested_row,
-            delta_rows: delta,
-        }))
-    }
-    pub(crate) fn align_ink(&mut self, geometry: Geometry, ink: (i32, i32)) {
-        self.ink = ink;
-        let period = geometry.period() as f64;
-        let shift = geometry.visible_shift(self.shift, ink);
-        self.origin = (self.requested_row + shift).round().rem_euclid(period) as u32;
-        self.requested_row = (f64::from(self.origin) - shift).rem_euclid(period);
-    }
-    pub fn empty_alias(&self, shift: f64) -> bool {
-        self.geometry
-            .is_some_and(|g| g.visible_shift(shift, self.ink) != shift)
+
+    pub fn deadline(&self) -> Option<Instant> {
+        self.started.map(|t| t + Duration::from_millis(DURATION_MS))
     }
 
     pub fn published(&mut self, now: Instant, period: Duration) {
@@ -254,15 +173,12 @@ impl ScrollScene {
             self.restart = false;
             self.started = Some(now);
             self.next_due = Some(now + period.min(Duration::from_millis(DURATION_MS)));
-        } else if self.next_due.is_some_and(|due| due <= now) {
-            self.sample(now, period);
         }
     }
 
     pub fn sample(&mut self, now: Instant, period: Duration) -> Option<f64> {
         let start = self.started?;
         let elapsed = now.saturating_duration_since(start).as_secs_f64() * 1000.;
-        let geometry = self.geometry?;
         self.shift = (1. - progress(elapsed)) * self.distance;
         if elapsed >= DURATION_MS as f64 {
             self.started = None;
@@ -270,11 +186,7 @@ impl ScrollScene {
         } else {
             self.next_due = Some((now + period).min(start + Duration::from_millis(DURATION_MS)));
         }
-        let row = (f64::from(self.origin) - geometry.visible_shift(self.shift, self.ink))
-            .rem_euclid(geometry.period() as f64);
-        let changed = row != self.requested_row;
-        self.requested_row = row;
-        changed.then_some(row)
+        Some(self.shift)
     }
 }
 

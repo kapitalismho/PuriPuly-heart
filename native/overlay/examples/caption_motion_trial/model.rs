@@ -2,20 +2,21 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 pub use puripuly_heart_overlay::basic_scroll::{CONTRACT, DURATION_MS as DURATION, WIDTH};
+pub const PRESENTATION: &str = "fixed-viewport-column-v1";
 pub const CASES: [(&str, &str, &str); 8] = [
-    ("static", "Held caption: visible source versus atlas", "Compare visibility, outline and physical size at unchanged settings. Hold until deliberate clear; no later submit should be needed."),
+    ("static", "Held caption at canonical placement", "Compare visibility, outline and physical size at unchanged settings. Hold until deliberate clear; no later submit should be needed."),
     ("reuse", "Full scroll and mid-motion retarget", "Watch the moving survivor continue from its current pose on the second arrival; watch both settle."),
     ("revision", "Secondary fill and revised translation", "The new texts appear promptly without restarting the half-slot movement."),
     ("placement", "Canonical placement and expiry", "Check centered lone Self, bottom lone Peer, half/full upward moves, downward/upward re-centering, and insertion above Peer without movement."),
     ("interrupt", "Reverse, burst, clear and recover", "Watch reversal, rapid supersession, clipped re-entry and fresh content after clear."),
-    ("divider", "Fixed speaker divider and bidirectional wrap", "Watch the single rule stay fixed. Look for a flash or doubled text as D crosses the texture seam and returns."),
+    ("divider", "Fixed speaker divider during signed motion", "Watch the single rule stay fixed while captions overlap, move upward and reverse."),
     ("large", "Large 1.2 calibration", "Check readable wrapped text, edges and two-slot clipping; compare panel footprint at 1.2, not normal size."),
     ("ink-exception", "Very tall ink and immediate scroll recovery", "A deliberately tall stack of accent marks settles the column without animation. Watch the next ordinary arrangement scroll immediately."),
 ];
 
 pub fn describe() -> Value {
-    let allocation = "3072-wide backing fixed through UI scale 1.2. Larger custom geometry can resize only at a calibration reset. Required atlas rows = 3*max(930, viewport rows)+4, limited to 16384 on D3D feature level 11 or 8192 on level 10. Unsupported atlas extent fails explicitly. Ink exceeding the fixed column span is rendered in the canonical viewport without motion; fitting arrangements resume ordinary motion immediately. Bounds ticks allocate no images.";
-    json!({"schema_version":1,"motion_contract":CONTRACT,"duration_ms":DURATION,"allocation_policy":allocation,"curve":{"name":"Flutter easeOutCubic","bezier":[0.215,0.61,0.355,1.0]},"cases":CASES.map(|(id,title,observation)| json!({"id":id,"title":title,"observation":observation,"variants":["off","scroll"],"estimated_seconds":steps(id).last().unwrap().ms / 1000 + 2})),"variant_semantics":{"off":"Matched 3072-wide direct viewport and canonical placement without motion (not the 4096 production baseline)","scroll":"Production Basic scroll, 3072-wide periodic cropped column and independent divider","slide":"Available separately via the production executable and original measurement probe"},"evidence_limitations":["Synthetic semantic inputs, not app admission, real expiry or compatibility retries.","GPU readback and OpenVR requests do not establish headset or PICO visibility.","No readings or extra first-caption or translation effects."]})
+    let allocation = "Two ordinary full-UV 3072-wide viewport outputs and one fixed full-width caption column. Column capacity = 2*max(930, viewport height) - viewport height. Out-of-capacity measured ink renders directly at canonical placement; fitting motion resumes on the next eligible arrangement.";
+    json!({"schema_version":1,"motion_contract":CONTRACT,"presentation_contract":PRESENTATION,"duration_ms":DURATION,"allocation_policy":allocation,"curve":{"name":"Flutter easeOutCubic","bezier":[0.215,0.61,0.355,1.0]},"cases":CASES.map(|(id,title,observation)| json!({"id":id,"title":title,"observation":observation,"variants":["off","scroll"],"estimated_seconds":steps(id).last().unwrap().ms / 1000 + 2})),"variant_semantics":{"off":"Matched 3072-wide canonical column producer without motion; not the application's 4096 off baseline","scroll":"Production Basic scroll: sample precomposed caption column into inactive viewport, draw fixed divider, ready and submit","slide":"Available separately via the production executable and original measurement probe"},"evidence_limitations":["Synthetic semantic inputs, not app admission, real expiry or compatibility retries.","Offline D3D11 pixels; live records successful OpenVR requests, not compositor or HMD visibility.","No live readback or PNG encoding. No readings, extra entry or translation effects."]})
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -74,6 +75,13 @@ const PB: Turn = Turn { peer: true, ..BB };
 pub fn exceptional_turn() -> Turn {
     static STACK: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("A{}", "\u{301}".repeat(128)));
     Turn { main: STACK.as_str(), languages: ["en","zh"], ..C }
+}
+fn overlap_turn() -> Turn {
+    static TEXT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let accent = "\u{301}".repeat(30);
+        format!("A{accent} B{accent} C{accent}")
+    });
+    Turn { id: "O:1", main: TEXT.as_str(), languages: ["en", "ko"], ..D }
 }
 #[derive(Serialize)]
 pub struct Step {
@@ -157,12 +165,13 @@ pub fn steps(id: &str) -> Vec<Step> {
             input(1800, "push", &[C, D]),
             mark(1860, "mid-push"),
             mark(1800 + DURATION, "rest"),
-            input(2500, "advance-one", &[D, PB]),
-            input(2900, "advance-two", &[PB, C]),
-            input(3300, "advance-three", &[C, D]),
-            input(3800, "seam-forward", &[D, PB]),
+            input(2500, "overlap-start", &[Turn { id: D.id, ..C }, overlap_turn()]),
+            mark(2610, "overlap-mid"),
+            mark(2720, "overlap-rest"),
+            input(3300, "return", &[C, D]),
+            input(3800, "forward", &[D, PB]),
             mark(4250, "forward-hold"),
-            input(4500, "seam-reverse", &[C, D]),
+            input(4500, "reverse", &[C, D]),
             mark(4950, "reverse-hold"),
             mark(5300, "idle"),
         ],

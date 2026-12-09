@@ -41,7 +41,7 @@ pub use renderer::{
     BundledFaceSet, CaptionBlock, CaptionBlockVariant, CaptionChannel, CaptionDebugOverlay,
     CaptionLayoutPolicy, CaptionLayoutResult, CaptionLineLayout, CaptionPresentation,
     CaptionRenderError, CaptionRenderer, DamageBand, FontFallbackReason, FontLanguageBucket,
-    FontResolver, FontSource, FontWeight, RenderedFrame, ResolvedFontStyle, SpeakerDividerBand,
+    FontResolver, FontSource, FontWeight, RenderedFrame, ScrollSource, ResolvedFontStyle, SpeakerDividerBand,
     SpeakerStyle, StyleBucketSourceCount, TextFamilyKey, TextLocaleKey, TextStyleDescriptor,
     TextStyleKey, VisibleCaptionBlock, BUNDLED_FONT_FILE_NAMES,
 };

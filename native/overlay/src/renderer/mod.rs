@@ -5,7 +5,7 @@ pub(crate) mod glyph_run;
 mod layout;
 mod types;
 
-pub use backend::{CaptionRenderer, RenderedFrame};
+pub use backend::{CaptionRenderer, RenderedFrame, ScrollSource};
 #[cfg(windows)]
 pub use font_resolver::WindowsBundledFontCollection;
 #[cfg(windows)]
