@@ -18,86 +18,182 @@ def capture(size, points):
         return out.getvalue()
 
 
-def desktop_captures(artifact, identity):
-    win = dict(hwnd=17, pid=22, host_pid=11, rect=[15, 30, 12, 12], dpi=96)
-    windows = [dict(win, client_exe_sha256=identity["client_exe_sha256"])]
-    frames, steps, cases, artifacts = [], [], {}, []
-    for case, phases in qualification.DESKTOP_PHASES.items():
-        paths = []
-        for phase, visible in phases.items():
-            n = len(steps) + 1
-            header = dict(
-                case=case,
-                phase=phase,
-                fixture_id=case + "-fixture",
-                turn_id="self:" + case,
-                appearance_seq=1,
-                revision=n,
+def desktop_captures(artifact, identity, wheel, stock_wheel):
+    stock_exe = artifact("stock/flet.exe", b"stock executable")
+    stock_app = artifact("stock/data/app.so", b"stock AOT payload")
+    stock_manifest = artifact(
+        "stock/puripuly-flet-client.json",
+        dict(
+            schema=1,
+            wheel_sha256=stock_wheel["sha256"],
+            exe_sha256=stock_exe["sha256"],
+            app_sha256=stock_app["sha256"],
+        ),
+    )
+    build = artifact(
+        "proof/stock-build.json",
+        dict(
+            contract="desktop-phase-stock-v1",
+            source_pin=identity["source_pin"],
+            source_manifest_sha256=identity["source_manifest_sha256"],
+            candidate_wheel=wheel["path"],
+            candidate_wheel_sha256=wheel["sha256"],
+            stock_exe=stock_exe["path"],
+            stock_app=stock_app["path"],
+            stock_wheel=stock_wheel["path"],
+            stock_manifest=stock_manifest["path"],
+        ),
+    )
+    cases, artifacts = {}, [build, wheel, stock_wheel, stock_exe, stock_app, stock_manifest]
+    record = dict(identity, cases=cases, stock_build=build["path"])
+    for stock in (False, True):
+        prefix = "stock-" if stock else ""
+        win = dict(
+            hwnd=17 + int(stock),
+            pid=22 + int(stock),
+            host_pid=11 + int(stock),
+            rect=[15, 30, 12, 12],
+            dpi=96,
+        )
+        windows = [
+            dict(
+                win,
+                client_exe_sha256=stock_exe["sha256"] if stock else identity["client_exe_sha256"],
+                client_app_sha256=stock_app["sha256"] if stock else identity["client_app_sha256"],
             )
-            bands = []
-            points = []
-            for r, kind, row, y in (
-                ("primary", "base", 0, 1),
-                ("primary", "guide", 0, 3),
-                ("primary", "base", 1, 5),
-                ("secondary", "base", 0, 7),
-                ("secondary", "guide", 0, 9),
-            ):
-                if row == 1 and case not in ("overflow", "pressure-second"):
-                    continue
-                present = kind == "base" or r in visible.split()
-                mask = bytes([1 if present else 0, 0])
-                bands.append(
+        ]
+        frames, steps = [], []
+        for case, phases in qualification.DESKTOP_PHASES.items():
+            paths = []
+            for phase, visible in phases.items():
+                n = len(steps) + 1
+                header = dict(
+                    case=case,
+                    phase=phase,
+                    fixture_id=case + "-fixture",
+                    turn_id="self:" + case,
+                    appearance_seq=1,
+                    revision=n,
+                )
+                requested = (
+                    ["primary", "secondary"]
+                    if case == "overflow" or phase == "both-ready"
+                    else visible.split()
+                )
+                block = dict(logical_turn_key=header["turn_id"], appearance_seq=1)
+                bands = []
+                with Image.new("RGB", (12, 12)) as image:
+                    for role, lines, base_y in (
+                        (
+                            "primary",
+                            (
+                                ["学校", "東京"]
+                                if case in ("overflow", "pressure-second", "primary-only")
+                                else ["学校"]
+                            ),
+                            1,
+                        ),
+                        ("secondary", ["같이"], 8),
+                    ):
+                        block[role + "_text"] = "\n".join(lines)
+                        units = []
+                        pos = 0
+                        for row, line in enumerate(lines):
+                            if row:
+                                units.append(dict(text="\n", start=pos, end=pos + 1))
+                                pos += 1
+                            units.append(
+                                dict(
+                                    text=line,
+                                    start=pos,
+                                    end=pos + len(line),
+                                    reading="gachi" if role == "secondary" else "がっこう",
+                                    scheme="rr" if role == "secondary" else "furigana",
+                                )
+                            )
+                            y = base_y + 4 * row
+                            # Ready places the guided base differently horizontally while
+                            # retaining its physical rail. Dark interior stroke is below
+                            # the bright mask; losing it must nevertheless fail.
+                            x = 3 if role in visible.split() else 2
+                            for xx, color in ((1, 15), (x, 210), (4, 18), (5, 16)):
+                                image.putpixel((xx, y), (color, color, color))
+                            band = dict(
+                                role=role,
+                                kind="base",
+                                row=row,
+                                rect=[x, y, 1, 1],
+                                full_rgb_bounds=[1, y, 5, 1],
+                                ink_pixels=1,
+                                mask_sha256=hashlib.sha256(b"\1").hexdigest(),
+                                source_text=line,
+                                source_range=[pos, pos + len(line)],
+                                ink_top=y,
+                            )
+                            bands.append(band)
+                            if not stock and role in visible.split():
+                                image.putpixel((3, y + 1), (180, 210, 230))
+                                bands.append(
+                                    dict(
+                                        role=role,
+                                        kind="guide",
+                                        row=row,
+                                        rect=[3, y + 1, 1, 1],
+                                        full_rgb_bounds=[3, y + 1, 1, 1],
+                                        ink_pixels=1,
+                                        mask_sha256=band["mask_sha256"],
+                                    )
+                                )
+                            pos += len(line)
+                        if role in requested:
+                            block[role + "_readings"] = units
+                    with io.BytesIO() as out:
+                        image.save(out, format="PNG")
+                        name = "proof/" + prefix + case + "-" + phase
+                        file = artifact(name + ".png", out.getvalue())
+                        repeat = artifact(name + "-repeat.png", out.getvalue())
+                paths.append(file["path"])
+                artifacts.extend((file, repeat))
+                frames.append(
                     dict(
-                        role=r,
-                        kind=kind,
-                        row=row,
-                        rect=[2, y, 2, 1],
-                        ink_pixels=int(present),
-                        mask_sha256=hashlib.sha256(mask).hexdigest(),
+                        header,
+                        window=dict(win),
+                        backend="WGC-HWND",
+                        captured_at_ns=n * 10 + 1,
+                        repeat_captured_at_ns=n * 10 + 2,
+                        repeat_path=repeat["path"],
+                        repeat_sha256=repeat["sha256"],
+                        capture_start_ns=n * 10,
+                        repeat_capture_start_ns=n * 10 + 2,
+                        repeat_window=dict(win),
+                        repeat_backend="WGC-HWND",
+                        slot_rect=[0, 0, 12, 12],
+                        bands=bands,
+                        **file,
                     )
                 )
-                if present:
-                    points.append((2, y))
-            file = artifact("proof/" + case + "-" + phase + ".png", capture((12, 12), points))
-            paths.append(file["path"])
-            artifacts.append(file)
-            frames.append(
-                dict(
-                    header,
-                    window=dict(win),
-                    backend="WGC-HWND",
-                    captured_at_ns=n * 10 + 1,
-                    slot_rect=[1, 0, 6, 12],
-                    bands=bands,
-                    **file,
+                steps.append(
+                    dict(
+                        header,
+                        submitted_at_ns=n * 10,
+                        host_pid=win["host_pid"],
+                        client_pid=win["pid"],
+                        hwnd=win["hwnd"],
+                        requested_guides=requested,
+                        snapshot=dict(revision=n, blocks=[block]),
+                    )
                 )
-            )
-            requested = (
-                ["primary", "secondary"]
-                if (case == "overflow" or phase == "both-ready")
-                else visible.split()
-            )
-            steps.append(
-                dict(
-                    header,
-                    submitted_at_ns=n * 10,
-                    host_pid=11,
-                    client_pid=22,
-                    hwnd=17,
-                    requested_guides=requested,
-                )
-            )
-        cases[case] = dict(status="observed", capture_paths=paths)
-    logs = artifact("proof/capture-log.json", dict(windows=windows, frames=frames))
-    submitted = artifact("proof/submitted.json", dict(frames=steps))
-    return dict(
-        identity,
-        artifacts=[logs, submitted, *artifacts],
-        cases=cases,
-        capture_log=logs["path"],
-        inputs=submitted["path"],
-    )
+            if not stock:
+                cases[case] = dict(status="observed", capture_paths=paths)
+        logs = artifact(
+            "proof/" + prefix + "capture-log.json", dict(windows=windows, frames=frames)
+        )
+        submitted = artifact("proof/" + prefix + "submitted.json", dict(frames=steps))
+        record["stock_log" if stock else "capture_log"] = logs["path"]
+        record["stock_inputs" if stock else "inputs"] = submitted["path"]
+        artifacts.extend((logs, submitted))
+    record["artifacts"] = artifacts
+    return record
 
 
 def candidate(root):
@@ -118,12 +214,29 @@ def candidate(root):
     prod = "4" * 64
     native = {"source_pin": pin, "production_exe_sha256": prod}
     n = artifact("native/new/checks/quality-proof.json", native)
-    buffer = io.BytesIO()
-    with ZipFile(buffer, "w") as contents:
-        contents.writestr("puri_scroll/__init__.py", b"source")
-        contents.writestr("flutter/puri_scroll/pubspec.yaml", b"source")
-        contents.writestr("flutter/puri_scroll/lib/reading_text.dart", b"source control")
-    wheel = artifact("wheel.whl", buffer.getvalue())
+    slot_source = (
+        b"    for (final p in frame.placements) {\n      final row = shaped.rows[p.row];\n"
+    )
+
+    def wheel_fixture(stock=False):
+        with io.BytesIO() as buffer:
+            with ZipFile(buffer, "w") as contents:
+                contents.writestr("puri_scroll/__init__.py", b"source")
+                contents.writestr("flutter/puri_scroll/pubspec.yaml", b"source")
+                contents.writestr("flutter/puri_scroll/lib/reading_text.dart", b"source control")
+                contents.writestr(
+                    "flutter/puri_scroll/lib/caption_slot.dart",
+                    (
+                        slot_source.replace(
+                            b"      final row", b"      if (p.guide) continue;\n      final row"
+                        )
+                        if stock
+                        else slot_source
+                    ),
+                )
+            return artifact("stock/wheel.whl" if stock else "wheel.whl", buffer.getvalue())
+
+    wheel = wheel_fixture()
     binary = artifact("client/flet.exe", b"client")
     app = artifact("client/data/app.so", b"compiled data")
     c = {
@@ -141,6 +254,7 @@ def candidate(root):
     artifact(
         "extensions/puri_scroll/src/flutter/puri_scroll/lib/reading_text.dart", b"source control"
     )
+    artifact("extensions/puri_scroll/src/flutter/puri_scroll/lib/caption_slot.dart", slot_source)
     lock = (
         '[[package]]\nname="flet"\nversion="1"\n[[package]]\nname="puri-scroll"\nversion="2"\nsource={path="wheel.whl"}\nwheels=[{hash="sha256:'
         + wheel["sha256"]
@@ -162,7 +276,7 @@ def candidate(root):
     )
     annotated = artifact("proof/annotated.png", capture((8, 8), [(1, 1), (2, 1), (3, 1), (2, 3)]))
     expired = artifact("proof/expired.png", capture((8, 8), []))
-    desktop = desktop_captures(artifact, identity)
+    desktop = desktop_captures(artifact, identity, wheel, wheel_fixture(stock=True))
     d = artifact("proof/desktop.json", desktop)
     block = dict(
         id="self:turn",
@@ -341,7 +455,9 @@ def test_combined_admission_requires_matching_components_and_real_caption_lifecy
             desktop["artifacts"] = [
                 replacement if a["path"] == ready["path"] else a for a in desktop["artifacts"]
             ]
-        desktop["artifacts"][0] = artifact(log_path, log)
+        desktop["artifacts"] = [
+            artifact(log_path, log) if a["path"] == log_path else a for a in desktop["artifacts"]
+        ]
     app["artifacts"][0] = artifact("proof/timeline.json", timeline)
     q["application"] = artifact("proof/application.json", app)
     q["desktop"] = artifact("proof/desktop.json", desktop)
@@ -351,3 +467,107 @@ def test_combined_admission_requires_matching_components_and_real_caption_lifecy
     else:
         with pytest.raises(ValueError):
             admit()
+
+
+@pytest.mark.parametrize(
+    ("fault", "error"),
+    [
+        ("wrong-glyph", "phase-matched stock"),
+        ("missing-dark-stroke", "phase-matched stock"),
+        ("both-shift-one-pixel", "late guide repaint"),
+        ("both-change-untouched-row", "late guide repaint"),
+        ("unstable-candidate", "did not repeat exactly"),
+        ("unstable-stock", "did not repeat exactly"),
+        ("repeat-wrong-window", "wrong submitted fixture/window"),
+        ("partial-source-unit", "missing base unit"),
+        ("stock-changed-shaping", "more than final guide paint"),
+        ("missing-primary-guide-row", "selected guide role differs"),
+    ],
+)
+def test_phase_matched_desktop_stock_distinguishes_complete_paint(tmp_path, fault, error):
+    artifact, save, admit, q, _, _, desktop = candidate(tmp_path)
+
+    def replace(path, data):
+        changed = artifact(path, data)
+        desktop["artifacts"] = [changed if a["path"] == path else a for a in desktop["artifacts"]]
+        return changed
+
+    if fault == "stock-changed-shaping":
+        with io.BytesIO() as out:
+            with ZipFile(tmp_path / "stock/wheel.whl") as old, ZipFile(out, "w") as new:
+                for name in old.namelist():
+                    data = old.read(name)
+                    new.writestr(
+                        name,
+                        (
+                            data + b"// changed shaping"
+                            if name.endswith("reading_text.dart")
+                            else data
+                        ),
+                    )
+            replace("stock/wheel.whl", out.getvalue())
+    else:
+        both = fault.startswith("both-")
+        for log_key in (
+            ("capture_log", "stock_log")
+            if both
+            else (("stock_log",) if fault == "unstable-stock" else ("capture_log",))
+        ):
+            path = desktop[log_key]
+            log = trial.load(tmp_path / path)
+            frame = next(
+                f
+                for f in log["frames"]
+                if (f["case"], f["phase"])
+                == (
+                    ("primary-only", "shown")
+                    if fault == "missing-primary-guide-row"
+                    else ("pending-ready", "ready")
+                )
+            )
+            base = next(
+                b for b in frame["bands"] if (b["role"], b["kind"]) == ("secondary", "base")
+            )
+            if fault == "partial-source-unit":
+                base["source_range"][1] -= 1
+            elif fault == "repeat-wrong-window":
+                frame["repeat_window"]["pid"] += 1
+            else:
+                if fault == "both-shift-one-pixel":
+                    base["rect"][1] -= 1
+                    base["full_rgb_bounds"][1] -= 1
+                    base["ink_top"] -= 1
+                if fault == "missing-primary-guide-row":
+                    frame["bands"] = [
+                        b
+                        for b in frame["bands"]
+                        if (b["role"], b["row"], b["kind"]) != ("primary", 1, "guide")
+                    ]
+                for prefix in (("repeat_",) if fault.startswith("unstable") else ("", "repeat_")):
+                    image_path = frame[prefix + "path"]
+                    with Image.open(tmp_path / image_path) as im, io.BytesIO() as out:
+                        if fault == "both-shift-one-pixel":
+                            im.paste(im.crop((0, 8, im.width, 9)), (0, 7))
+                            im.paste((0, 0, 0), (0, 8, im.width, 9))
+                        elif fault == "missing-primary-guide-row":
+                            im.putpixel((3, 6), (0, 0, 0))
+                        elif fault == "missing-dark-stroke":
+                            im.putpixel((4, 8), (0, 0, 0))
+                        elif fault == "both-change-untouched-row":
+                            im.putpixel((4, 1), (18, 17, 18))
+                        elif fault == "wrong-glyph":
+                            # Move a low-intensity stroke, retaining the full extent and
+                            # every threshold pixel but changing the registered glyph.
+                            im.putpixel((2, 8), im.getpixel((4, 8)))
+                            im.putpixel((4, 8), (0, 0, 0))
+                        else:
+                            # Substitute paint within a genuine stroke. Every bright mask,
+                            # ink count, bounding box and timestamp remains plausible.
+                            im.putpixel((3, 8), (210, 180, 210))
+                        im.save(out, format="PNG")
+                        frame[prefix + "sha256"] = replace(image_path, out.getvalue())["sha256"]
+            replace(path, log)
+    q["desktop"] = artifact("proof/desktop.json", desktop)
+    save()
+    with pytest.raises(ValueError, match=error):
+        admit()

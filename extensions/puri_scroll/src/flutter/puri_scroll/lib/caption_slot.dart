@@ -384,100 +384,176 @@ class _SlotLayout {
   static const _roleGap = 3.0;
 
   List<List<double>> _reserve() {
-    final height = env.$1.height;
-    final cells = [
-      for (var i = 0; i < roles.length; i++)
-        for (final row in roles[i].plain.rows)
-          (
-            role: i,
-            box: row.base.envelope,
-            em: math.min(
-              row.base.envelope.height,
-              env.$3.scale(
-                roles[i].spec.style.fontSize ?? row.base.envelope.height,
-              ),
-            ),
-          ),
-    ];
+    final dpr = env.$5;
+    final height = (env.$1.height * dpr).floor();
+    final edge = (_edge * dpr).ceil();
+    final rowGap = (_rowGap * dpr).ceil();
+    final roleGap = (_roleGap * dpr).ceil();
+    final cells =
+        <
+          ({
+            int role,
+            int up,
+            int down,
+            int fullUp,
+            int fullDown,
+            int guide,
+            int band,
+          })
+        >[];
+    for (var i = 0; i < roles.length; i++) {
+      final role = roles[i];
+      for (final row in role.plain.rows) {
+        final box = row.base.envelope;
+        final size =
+            (math.min(
+                      box.height,
+                      env.$3.scale(role.spec.style.fontSize ?? box.height),
+                    ) *
+                    dpr)
+                .ceil();
+        final up = box.height == 0
+            ? 0
+            : (-box.top / box.height * size).round().clamp(0, size);
+        cells.add((
+          role: i,
+          up: up,
+          down: size - up,
+          fullUp: (-box.top * dpr).ceil(),
+          fullDown: (box.bottom * dpr).ceil(),
+          guide: (role.guideEm(env) * dpr).ceil(),
+          band: (role.band * dpr).ceil(),
+        ));
+      }
+    }
     final eligible =
         (roles.first.band > 0 ? 1 : 0) |
         (roles.length > 1 && roles.last.band > 0 ? 2 : 0);
-    double guideSpace(int role, int mask) =>
-        (mask & (1 << role)) == 0 ? 0.0 : _rowGap + roles[role].guideEm(env);
-    double demand(int mask) {
-      var h = 2 * _edge;
-      int? previous;
-      for (final c in cells) {
-        if (previous != null) h += previous == c.role ? _rowGap : _roleGap;
-        h += c.em + guideSpace(c.role, mask);
-        previous = c.role;
-      }
-      return h;
+    final maxGuide = cells.fold<int>(0, (s, c) => math.max(s, c.guide));
+    int guideSpace(int i, int mask, int cap) =>
+        cap == 0 || (mask & (1 << cells[i].role)) == 0
+        ? 0
+        : rowGap + math.min(cap, cells[i].guide);
+    int lower(int i) {
+      final c = cells[i];
+      return math.max(c.fullUp, edge + c.up);
     }
 
-    var mask = (eligible & 2) != 0 ? 2 : eligible;
+    int upper(int i, int mask, int cap) {
+      final c = cells[i];
+      final tail = i == cells.length - 1 ? guideSpace(i, mask, cap) : 0;
+      return height - math.max(c.fullDown, edge + c.down + tail);
+    }
+
+    int step(int i, int mask, int cap) {
+      final a = cells[i], b = cells[i + 1];
+      return a.down +
+          guideSpace(i, mask, cap) +
+          (a.role == b.role ? rowGap : roleGap) +
+          b.up;
+    }
+
+    bool fits(int mask, int cap) {
+      var y = lower(0);
+      for (var i = 0; i < cells.length; i++) {
+        if (i > 0) y = math.max(lower(i), y + step(i - 1, mask, cap));
+        if (y > upper(i, mask, cap)) return false;
+      }
+      return true;
+    }
+
+    var mask = 0, cap = maxGuide;
     for (final candidate in [eligible, eligible & 2, eligible & 1]) {
-      if (candidate != 0 && demand(candidate) <= height) {
+      if (candidate != 0 && fits(candidate, cap)) {
         mask = candidate;
         break;
       }
     }
-    if ((eligible & 1) != 0 &&
+    if (mask == 0 && eligible != 0) {
+      mask = (eligible & 2) != 0 ? 2 : eligible;
+      var lo = 0, hi = maxGuide;
+      while (lo < hi) {
+        final mid = (lo + hi + 1) ~/ 2;
+        if (fits(mask, mid)) {
+          lo = mid;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      cap = lo;
+    }
+    final canReflow =
+        (eligible & 1) != 0 &&
         roles.first.plain.rows.length == 1 &&
-        (roles.first.spec.maxLines ?? 1) > 1 &&
-        demand(mask) + _rowGap + cells.first.em + guideSpace(0, mask) <=
-            height) {
+        (roles.first.spec.maxLines ?? 1) > 1;
+    if (canReflow) {
       cells.insert(1, cells.first);
+      if (!fits(mask, cap)) cells.removeAt(1);
     }
-    final base = demand(0);
-    final reserved = demand(mask) - base;
-    final fraction = reserved == 0
-        ? 0.0
-        : ((height - base) / reserved).clamp(0.0, 1.0);
-    final slack = math.max(0.0, height - base - reserved * fraction);
-    final between = roles.length < 2
-        ? 0.0
-        : math.min(slack / 2, math.max(0.0, height * 0.085 - _roleGap));
-    var leading = 0.0;
-    double guideLeading(int role) => (mask & (1 << role)) == 0
-        ? 0.0
-        : math.max(0.0, roles[role].band - guideSpace(role, mask));
-    for (final c in cells) {
-      leading += c.box.height - c.em + guideLeading(c.role);
-    }
-    final restore = leading == 0
-        ? 0.0
-        : math.min(1.0, (slack - between) / leading);
-    var y = _edge + (slack - between - leading * restore) / 2;
     final rails = [for (final _ in roles) <double>[]];
-    int? previous;
-    for (final c in cells) {
-      if (previous != null)
-        y += previous == c.role ? _rowGap : _roleGap + between;
-      final advance = c.em + (c.box.height - c.em) * restore;
-      final ascent = c.box.height > 0
-          ? -c.box.top * advance / c.box.height
-          : 0.0;
-      final baseline = c.box.height <= height
-          ? (y + ascent).clamp(-c.box.top, height - c.box.bottom)
-          : y + ascent;
-      rails[c.role].add((baseline * env.$5).roundToDouble() / env.$5);
-      y +=
-          advance +
-          guideSpace(c.role, mask) * fraction +
-          guideLeading(c.role) * restore;
-      previous = c.role;
+    final n = cells.length;
+    final latest = List<int>.filled(n, 0);
+    for (var i = n - 1; i >= 0; i--) {
+      latest[i] = upper(i, mask, cap);
+      if (i + 1 < n)
+        latest[i] = math.min(latest[i], latest[i + 1] - step(i, mask, cap));
     }
-    if ((eligible & 1) != 0 &&
-        rails.first.length == 1 &&
-        (roles.first.spec.maxLines ?? 1) > 1) {
-      final first = cells.first;
+    if (!fits(mask, cap)) {
+      final total = cells.fold<int>(0, (s, c) => s + c.fullUp + c.fullDown);
+      var advance = 0;
+      for (final c in cells) {
+        final nominal = total == 0
+            ? 0
+            : ((advance + c.fullUp) * height / total).round();
+        final y = c.fullUp + c.fullDown <= height
+            ? nominal.clamp(c.fullUp, height - c.fullDown)
+            : nominal;
+        rails[c.role].add(y / dpr);
+        advance += c.fullUp + c.fullDown;
+      }
+      return rails;
+    }
+    final slack = latest.first - lower(0);
+    final between = roles.length == 1
+        ? 0
+        : math.min(slack ~/ 2, math.max(0, (height * 0.085).round() - roleGap));
+    int leading(int i) {
+      final c = cells[i], g = guideSpace(i, mask, cap);
+      return c.fullDown +
+          c.fullUp -
+          c.down -
+          c.up +
+          (g == 0 ? 0 : math.max(0, c.band - g));
+    }
+
+    var natural = 0;
+    for (var i = 0; i < n; i++) {
+      natural += leading(i);
+    }
+    final restore = natural == 0
+        ? 0.0
+        : math.min(1.0, (slack - between) / natural);
+    var y = lower(0) + (slack - between - natural * restore) / 2;
+    var previous = 0;
+    for (var i = 0; i < n; i++) {
+      var lo = lower(i);
+      if (i > 0) {
+        final distance = step(i - 1, mask, cap);
+        y +=
+            distance +
+            leading(i - 1) * restore +
+            (cells[i].role == cells[i - 1].role ? 0 : between);
+        lo = math.max(lo, previous + distance);
+      }
+      previous = y.round().clamp(lo, latest[i]);
+      rails[cells[i].role].add(previous / dpr);
+    }
+    if (canReflow && rails.first.length == 1) {
       final limit = rails.length > 1
-          ? rails[1].first + cells.last.box.top - _roleGap
-          : height - _edge;
-      final lastBaseline =
-          ((limit - first.box.bottom) * env.$5).floor() / env.$5;
-      if (lastBaseline > rails.first.first) rails.first.add(lastBaseline);
+          ? (rails[1].first * dpr).round() - cells.last.fullUp - roleGap
+          : height - edge;
+      final last = (limit - cells.first.fullDown) / dpr;
+      if (last > rails.first.first) rails.first.add(last);
     }
     return rails;
   }

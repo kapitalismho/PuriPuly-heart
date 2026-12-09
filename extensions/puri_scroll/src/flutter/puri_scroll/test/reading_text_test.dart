@@ -58,6 +58,10 @@ Future<List<_InkBand>> _scanSlot(WidgetTester tester, Key key) async {
       image.dispose();
     }
   }))!;
+  return _decodeBands(data, width);
+}
+
+List<_InkBand> _decodeBands(ByteData data, int width) {
   final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
   final bands = <_InkBand>[];
   int? previous;
@@ -79,6 +83,74 @@ Future<List<_InkBand>> _scanSlot(WidgetTester tester, Key key) async {
     previous = current;
   }
   return bands;
+}
+
+Future<({int up, List<int> rgba})> _rowStock(
+  WidgetTester tester,
+  ReadingParagraph role,
+  String text,
+  ReadingRun? pair,
+  int width, {
+  required bool split,
+  bool guide = false,
+}) async {
+  const rail = 80;
+  final layout = ReadingLayout(
+    ReadingParagraph(
+      text: text,
+      runs: pair == null ? const [] : [pair],
+      style: role.style,
+      readingSize: role.readingSize,
+      readingBand: pair == null ? 0 : role.readingBand,
+      align: role.align,
+      maxLines: 1,
+    ),
+    BoxConstraints(maxWidth: width.toDouble()),
+    TextDirection.ltr,
+    TextScaler.noScaling,
+    null,
+    singlePhysicalRow: split,
+  );
+  try {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final paragraph = layout.paragraph;
+    double baseline(TextPainter p) =>
+        p.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+    if (!guide) paragraph.paint(canvas, Offset(0, rail - baseline(paragraph)));
+    if (pair != null) {
+      final box = paragraph.inlinePlaceholderBoxes!.single.toRect();
+      final unit = guide
+          ? layout.pairs.single.reading
+          : layout.pairs.single.base;
+      unit.paint(
+        canvas,
+        Offset(
+          box.center.dx - unit.width / 2,
+          guide ? rail.toDouble() : rail - baseline(unit),
+        ),
+      );
+    }
+    final picture = recorder.endRecording();
+    try {
+      final bytes = (await tester.runAsync(() async {
+        final image = await picture.toImage(width, 2 * rail);
+        try {
+          return (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        } finally {
+          image.dispose();
+        }
+      }))!;
+      final band = _decodeBands(bytes, width).single;
+      expect(band.top, greaterThan(0));
+      expect(band.top + band.rgba.length ~/ (4 * width), lessThan(2 * rail));
+      return (up: rail - band.top, rgba: band.rgba);
+    } finally {
+      picture.dispose();
+    }
+  } finally {
+    layout.dispose();
+  }
 }
 
 Future<List<_InkBand>> _observeSlot(
@@ -479,6 +551,248 @@ void main() {
         recovered.map((b) => b.rgba),
         equals(secondary.map((b) => b.rgba)),
       );
+    },
+  );
+  for (final tiny in [false, true]) {
+    testWidgets(
+      '${tiny ? "Tiny" : "Normal"}: two Japanese rows keep complete phase-matched base stocks on the first rails',
+      (tester) async {
+        const key = ValueKey('stock-compared-slot');
+        const width = 384;
+        const units = [('学校', 'がっこう'), ('東京', 'とうきょう')];
+        const translation = 'Meet at school.';
+        final secondary = ReadingParagraph(
+          text: translation,
+          runs: const [],
+          style: TextStyle(
+            fontFamily: font,
+            height: 1.24,
+            fontSize: tiny ? 12 : 25,
+            color: const Color(0xff0000ff),
+          ),
+          readingSize: 18,
+          readingBand: 0,
+          maxLines: 1,
+          align: TextAlign.center,
+        );
+        ReadingParagraph primary(bool ready) => ReadingParagraph(
+          text: '学校\n東京',
+          runs: ready ? [units[0], ('\n', null), units[1]] : const [],
+          style: TextStyle(
+            fontFamily: font,
+            height: 1.24,
+            fontSize: tiny ? 18 : 36.9,
+            color: const Color(0xffff0000),
+          ),
+          readingSize: tiny ? 18 : 22,
+          readingBand: tiny ? 25 : 30,
+          maxLines: 2,
+          align: TextAlign.center,
+        );
+        var presentations = 0;
+        Future<void> mount(double height, bool ready) => tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: MediaQuery(
+              data: const MediaQueryData(devicePixelRatio: 1),
+              child: Center(
+                child: RepaintBoundary(
+                  key: key,
+                  child: SizedBox(
+                    width: width.toDouble(),
+                    height: height,
+                    child: FixedCaptionSlot(
+                      primary: primary(ready),
+                      secondary: secondary,
+                      wrapPrimary: (child, _) {
+                        presentations++;
+                        return child;
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final plain = [
+          for (final u in units)
+            await _rowStock(
+              tester,
+              primary(false),
+              u.$1,
+              null,
+              width,
+              split: true,
+            ),
+          await _rowStock(
+            tester,
+            secondary,
+            translation,
+            null,
+            width,
+            split: false,
+          ),
+        ];
+        final annotated = [
+          for (final u in units)
+            await _rowStock(tester, primary(true), u.$1, u, width, split: true),
+          plain.last,
+        ];
+        final labels = [
+          for (final u in units)
+            await _rowStock(
+              tester,
+              primary(true),
+              u.$1,
+              u,
+              width,
+              split: true,
+              guide: true,
+            ),
+        ];
+        Future<void> check(double height, bool show) async {
+          await mount(height, false);
+          final pending = await _observeSlot(tester, key, [0, 0, 1]);
+          final rails = [
+            for (var i = 0; i < 3; i++) pending[i].top + plain[i].up,
+          ];
+          for (var i = 0; i < 3; i++)
+            expect(pending[i].rgba, orderedEquals(plain[i].rgba));
+          final before = presentations;
+          await mount(height, true);
+          for (var i = 0; i < 12 && presentations < before + 2; i++) {
+            await _scanSlot(tester, key);
+            await tester.pump();
+          }
+          if (show) {
+            expect(presentations, greaterThanOrEqualTo(before + 2));
+          } else {
+            final minInk = [
+              ...annotated,
+              ...labels,
+            ].fold<int>(0, (s, b) => s + b.rgba.length ~/ (4 * width));
+            expect(minInk + 2 * 2 + 2 * 2 + 2 + 3, greaterThan(height));
+          }
+          final ready = await _scanSlot(tester, key);
+          expect(ready.map((b) => b.role), show ? [0, 0, 0, 0, 1] : [0, 0, 1]);
+          final bases = show ? [ready[0], ready[2], ready[4]] : ready;
+          for (var i = 0; i < 3; i++) {
+            final stock = (show ? annotated : plain)[i];
+            expect(bases[i].top + stock.up, rails[i]);
+            expect(bases[i].rgba, orderedEquals(stock.rgba));
+          }
+          if (show) {
+            for (var i = 0; i < 2; i++) {
+              final label = ready[2 * i + 1];
+              expect(label.rgba, orderedEquals(labels[i].rgba));
+              expect(
+                label.top -
+                    (bases[i].top + bases[i].rgba.length ~/ (4 * width)),
+                greaterThanOrEqualTo(2),
+              );
+              expect(
+                bases[i + 1].top -
+                    (label.top + label.rgba.length ~/ (4 * width)),
+                greaterThanOrEqualTo(i == 0 ? 2 : 3),
+              );
+            }
+          }
+          final repeat = await _scanSlot(tester, key);
+          expect(
+            repeat.map((b) => (b.role, b.top)),
+            ready.map((b) => (b.role, b.top)),
+          );
+          expect(repeat.map((b) => b.rgba), equals(ready.map((b) => b.rgba)));
+        }
+
+        await check(tiny ? 77 : 163, !tiny);
+        if (!tiny) await check(135, false);
+      },
+    );
+  }
+  testWidgets(
+    'one physical pixel distinguishes complete guide from genuinely unfit at a reserved rail',
+    (tester) async {
+      const key = ValueKey('exact-capacity-slot'), width = 260;
+      const unit = ('学校', 'がっこう');
+      final primary = caption([unit], lines: 1, base: 36.9, reading: 22);
+      final pending = ReadingParagraph(
+        text: primary.text,
+        style: primary.style,
+        runs: const [],
+        readingSize: 22,
+        readingBand: primary.readingBand,
+        maxLines: 1,
+        align: primary.align,
+      );
+      final plain = await _rowStock(
+        tester,
+        pending,
+        unit.$1,
+        null,
+        width,
+        split: false,
+      );
+      final base = await _rowStock(
+        tester,
+        primary,
+        unit.$1,
+        unit,
+        width,
+        split: false,
+      );
+      final guide = await _rowStock(
+        tester,
+        primary,
+        unit.$1,
+        unit,
+        width,
+        split: false,
+        guide: true,
+      );
+      Future<void> mount(int h, bool ready) => tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: MediaQuery(
+            data: const MediaQueryData(devicePixelRatio: 1),
+            child: Center(
+              child: RepaintBoundary(
+                key: key,
+                child: SizedBox(
+                  width: width.toDouble(),
+                  height: h.toDouble(),
+                  child: FixedCaptionSlot(primary: ready ? primary : pending),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await mount(46, false);
+      final row = (await _scanSlot(tester, key)).single;
+      final rail = row.top + plain.up;
+      final just =
+          rail -
+          base.up +
+          base.rgba.length ~/ (4 * width) +
+          2 +
+          guide.rgba.length ~/ (4 * width) +
+          2;
+      await mount(just, true);
+      final fitted = await _observeSlot(tester, key, [1, 1]);
+      expect(fitted.first.top + base.up, rail);
+      expect(fitted.first.rgba, orderedEquals(base.rgba));
+      expect(fitted.last.rgba, orderedEquals(guide.rgba));
+      expect(fitted.last.top + guide.rgba.length ~/ (4 * width), just - 2);
+      await mount(just - 1, true);
+      for (var i = 0; i < 12; i++) {
+        await _scanSlot(tester, key);
+        await tester.pump();
+      }
+      final kept = (await _scanSlot(tester, key)).single;
+      expect(kept.top + plain.up, rail);
+      expect(kept.rgba, orderedEquals(plain.rgba));
     },
   );
   testWidgets(
