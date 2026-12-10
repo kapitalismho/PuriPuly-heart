@@ -9,11 +9,187 @@ from uuid import uuid4
 
 import numpy as np
 from adapters import record_native, record_native_error, seal, turn_request
-from score import percentiles
+from score import percentiles, units
 
+from puripuly_heart.config.runtime_resolution import (
+    PEER_STT_DEFAULT_VAD_HANGOVER_MS,
+    PEER_STT_DEFAULT_VAD_PRE_ROLL_MS,
+    PEER_STT_DEFAULT_VAD_SPEECH_THRESHOLD,
+)
+from puripuly_heart.core.audio.format import AudioCaptureSpan
+from puripuly_heart.core.audio.listen_delivery import ListenDeliveryController
+from puripuly_heart.core.audio.ownership import AudioSegmentSettingsSnapshot, PeerAudioSegmentLedger
+from puripuly_heart.core.audio.smart_turn import (
+    SMART_TURN_INPUT_REVISION,
+    SmartTurnInferenceOwner,
+    smart_turn_language_profile,
+)
+from puripuly_heart.core.orchestrator.self_translation_channel import SelfTranslationChannelOwner
 from puripuly_heart.core.stt.backend import STTProviderTurnTerminal
-from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart, VadGating
+from puripuly_heart.core.vad.gating import (
+    SpeechChunk,
+    SpeechEnd,
+    SpeechStart,
+    VadGating,
+    create_peer_vad_gating,
+)
 from puripuly_heart.core.vad.silero import SileroVadOnnx
+
+SENTENCE_END = "。．.？?！!"
+BOUNDARY_WINDOW_UNITS = 3
+SELF_PATHS = (
+    "Self: production VadGating with the Self capture policy (0.3 onset / 0.2 exit, 500 ms "
+    "hangover, 500 ms ring), the backend's scoped session and decode queue, and "
+    "SelfTranslationChannelOwner._merge_text for joining consecutive segments. Not exercised: "
+    "capture-owner ingress/retention, Self merge-buffer resume timers, translation and display."
+)
+PEER_PATHS = (
+    "Peer: production create_peer_vad_gating (Peer default onset/hangover/pre-roll, external "
+    "delivery boundaries, 300 ms hard-rollover overlap), PeerAudioSegmentLedger and "
+    "ListenDeliveryController (4 s/5 s pause steps, 6 s hard deadline with rollover, SmartTurn "
+    "probe/complete/incomplete windows at the production threshold), the same scoped session "
+    "path, and the Self merge helper for joining. The mixed two-speaker window is paced through "
+    "one Peer channel: not independent loopback capture, Peer caption assembly or translation."
+)
+
+
+def merge_parts(parts):
+    return SelfTranslationChannelOwner._merge_text(SelfTranslationChannelOwner, parts)
+
+
+def reference_units(text, language):
+    result = []
+    for char in text or "":
+        pieces = units(char, language)
+        if pieces:
+            result.extend([unit, False] for unit in pieces)
+        elif char in SENTENCE_END and result:
+            result[-1][1] = True
+    return result
+
+
+def alignment(reference, hypothesis):
+    """Levenshtein path as (operation, reference index, hypothesis index) tuples."""
+    rows, columns = len(reference) + 1, len(hypothesis) + 1
+    cost = [[0] * columns for _ in range(rows)]
+    for i in range(rows):
+        cost[i][0] = i
+    for j in range(columns):
+        cost[0][j] = j
+    for i in range(1, rows):
+        for j in range(1, columns):
+            cost[i][j] = min(
+                cost[i - 1][j] + 1,
+                cost[i][j - 1] + 1,
+                cost[i - 1][j - 1] + (reference[i - 1] != hypothesis[j - 1]),
+            )
+    path, i, j = [], rows - 1, columns - 1
+    while i or j:
+        if i and j and cost[i][j] == cost[i - 1][j - 1] + (reference[i - 1] != hypothesis[j - 1]):
+            path.append(("match" if reference[i - 1] == hypothesis[j - 1] else "sub", i - 1, j - 1))
+            i, j = i - 1, j - 1
+        elif i and cost[i][j] == cost[i - 1][j] + 1:
+            path.append(("delete", i - 1, j))
+            i -= 1
+        else:
+            path.append(("insert", i, j - 1))
+            j -= 1
+    return path[::-1]
+
+
+def repeated_join(left, right):
+    for size in range(min(len(left), len(right)), 1, -1):
+        if left[-size:] == right[:size]:
+            return "".join(right[:size])
+    return ""
+
+
+def boundary_cases(turns, rows, channel, language):
+    """Mid-turn segment joins: dropped/repeated text near each join and false closure."""
+    cases = []
+    for turn in turns:
+        if not turn.get("reference_available"):
+            continue
+        start, end = turn["offset_s"], turn["offset_s"] + turn["duration_s"]
+        parts = sorted(
+            (
+                row
+                for row in rows
+                if row["channel"] == channel
+                and row["source_end_s"] is not None
+                and row["source_start_s"] < end
+                and row["source_end_s"] > start
+            ),
+            key=lambda row: row["source_start_s"],
+        )
+        joins = [
+            index for index in range(len(parts) - 1) if start < parts[index]["source_end_s"] < end
+        ]
+        if not joins:
+            continue
+        texts = [row["text"] if row["status"] == "final" else "" for row in parts]
+        merged = merge_parts(texts)
+        reference = reference_units(turn["reference"], language)
+        hypothesis = units(merged, language)
+        path = alignment([unit for unit, _ in reference], hypothesis)
+        offsets = np.cumsum([len(units(text, language)) for text in texts]).tolist()
+        for index in joins:
+            join = offsets[index]
+            near = [
+                op
+                for op in path
+                if op[0] in ("delete", "insert") and abs(op[2] - join) <= BOUNDARY_WINDOW_UNITS
+            ]
+            aligned = [op[1] for op in path if op[0] != "insert" and op[2] < join]
+            reference_closed = bool(aligned) and reference[aligned[-1]][1]
+            left = (parts[index].get("raw_text") or texts[index]).rstrip()
+            closes = bool(left) and left[-1] in SENTENCE_END
+            cases.append(
+                {
+                    "turn_id": turn["id"],
+                    "channel": channel,
+                    "left_segment": parts[index]["id"],
+                    "right_segment": parts[index + 1]["id"],
+                    "cut_s": parts[index]["source_end_s"],
+                    "seal_reason": parts[index].get("seal_reason"),
+                    "left_status": parts[index]["status"],
+                    "right_status": parts[index + 1]["status"],
+                    "left_tail": texts[index][-12:],
+                    "right_head": texts[index + 1][:12],
+                    "repeated_at_join": repeated_join(
+                        units(texts[index], language), units(texts[index + 1], language)
+                    ),
+                    "deleted_units_near_join": sum(op[0] == "delete" for op in near),
+                    "inserted_units_near_join": sum(op[0] == "insert" for op in near),
+                    "left_ends_with_sentence_closure": closes,
+                    "reference_sentence_end_at_join": reference_closed,
+                    "false_sentence_closure": closes and not reference_closed,
+                }
+            )
+    return cases
+
+
+def boundary_totals(cases):
+    return {
+        "joins": len(cases),
+        "by_seal_reason": dict(Counter(case["seal_reason"] for case in cases)),
+        "joins_with_deleted_units": sum(case["deleted_units_near_join"] > 0 for case in cases),
+        "deleted_units_near_joins": sum(case["deleted_units_near_join"] for case in cases),
+        "joins_with_inserted_units": sum(case["inserted_units_near_join"] > 0 for case in cases),
+        "inserted_units_near_joins": sum(case["inserted_units_near_join"] for case in cases),
+        "joins_with_repeated_text": sum(bool(case["repeated_at_join"]) for case in cases),
+        "left_sentence_closures": sum(case["left_ends_with_sentence_closure"] for case in cases),
+        "false_sentence_closures": sum(case["false_sentence_closure"] for case in cases),
+        "window_units": BOUNDARY_WINDOW_UNITS,
+        "definition": (
+            "A join is the cut between consecutive segments of one channel inside one referenced "
+            "source turn. Units are normalized score units without punctuation. Deleted/inserted "
+            "counts are Levenshtein edits of the merged turn text against the turn reference "
+            f"within {BOUNDARY_WINDOW_UNITS} units of the join; repeated text is an identical "
+            "suffix/prefix of at least two units across the join. False closure is a left "
+            "segment ending in 。．.？?！! where the aligned reference has no sentence end."
+        ),
+    }
 
 
 def observe_cpu_queue(session, observed, segments):
@@ -75,14 +251,28 @@ def source_coverage(turns, rows, channels):
 
 async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("self",)):
     samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
-    gate = VadGating(
-        SileroVadOnnx(root / "src/puripuly_heart/data/vad/silero_vad.onnx"),
-        sample_rate_hz=16000,
-        ring_buffer_ms=500,
-        speech_threshold=0.3,
-        continuation_threshold=0.2,
-        hangover_ms=500,
-    )
+    peer = channels == ("peer",)
+    engine = SileroVadOnnx(root / "src/puripuly_heart/data/vad/silero_vad.onnx")
+    if peer:
+        gate = create_peer_vad_gating(
+            engine,
+            sample_rate_hz=16000,
+            ring_buffer_ms=PEER_STT_DEFAULT_VAD_PRE_ROLL_MS,
+            speech_threshold=PEER_STT_DEFAULT_VAD_SPEECH_THRESHOLD,
+            hangover_ms=PEER_STT_DEFAULT_VAD_HANGOVER_MS,
+        )
+    else:
+        gate = VadGating(
+            engine,
+            sample_rate_hz=16000,
+            ring_buffer_ms=500,
+            speech_threshold=0.3,
+            continuation_threshold=0.2,
+            hangover_ms=500,
+        )
+    delivery = smart_turn = None
+    seal_details = {}
+    frontier = 0.0
     segments = {}
     epochs = {channel: f"benchmark-{uuid4().hex}" for channel in channels}
     sessions = {}
@@ -217,6 +407,7 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
                         source_end_s=source_end,
                         enqueue_s=time.perf_counter() - origin,
                         seal_reason=event.reason,
+                        **seal_details.pop(event.utterance_id, {}),
                     )
                     overlapping = [
                         t
@@ -240,12 +431,85 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
                 await asyncio.sleep(0)
                 max_pending = max(max_pending, pending())
 
+    async def emit_owned(owned):
+        event = owned.event
+        if isinstance(event, SpeechEnd):
+            seal_details[event.utterance_id] = {
+                "delivery_pause_s": owned.segment.delivery_pause_s,
+                "smart_turn_incomplete": owned.segment.smart_turn_incomplete,
+                "genuine_onset": owned.segment.genuine_onset,
+            }
+        await process([event], frontier)
+
+    async def feed(chunk, offset):
+        if not peer:
+            await process(gate.process_chunk(chunk), frontier)
+            return
+        capture = (
+            AudioCaptureSpan(
+                capture_epoch=1,
+                callback_sequence=offset // 512,
+                source_sample_rate_hz=16000,
+                source_start_sample=offset,
+                source_end_sample=offset + 512,
+                source_start_monotonic_s=offset / 16000,
+                source_end_monotonic_s=(offset + 512) / 16000,
+                normalized_sample_rate_hz=16000,
+                normalized_start_sample=offset,
+                normalized_end_sample=offset + 512,
+            ),
+        )
+        async with delivery.capture_frame_lock:
+            events = gate.process_owned_chunk(chunk, capture)
+            speech = gate.last_observation_was_speech
+            for event in events:
+                await delivery.handle_vad_event(event)
+        await delivery.observe_acoustic_chunk(speech_observed=speech, capture=capture)
+
     async with AsyncExitStack() as stack:
         for channel in channels:
             session = sessions[channel] = await adapter.session(channel, epochs[channel])
             stack.push_async_callback(session.close)
         if not adapter.gpu:
-            coord = observe_cpu_queue(sessions["self"], adapter.observed, segments)
+            coord = observe_cpu_queue(sessions[channels[0]], adapter.observed, segments)
+        origin = time.perf_counter()
+        if peer:
+            smart_turn = SmartTurnInferenceOwner(clock=lambda: time.perf_counter() - origin)
+            stack.push_async_callback(smart_turn.close)
+            smart_turn.request_prepare()
+            prepare_deadline = time.perf_counter() + 30
+            while (
+                smart_turn.snapshot.availability == "loading"
+                and time.perf_counter() < prepare_deadline
+            ):
+                await asyncio.sleep(0.05)
+            profile, threshold = smart_turn_language_profile("manual", manifest["language"])
+            settings = AudioSegmentSettingsSnapshot(
+                provider_id=adapter.provider,
+                provider_signature=(adapter.provider,),
+                runtime_signature=(adapter.provider,),
+                source_mode="manual",
+                source_language=manifest["language"],
+                expected_languages=(manifest["language"],),
+                target_sample_rate_hz=16000,
+                vad_speech_threshold=PEER_STT_DEFAULT_VAD_SPEECH_THRESHOLD,
+                vad_hangover_ms=PEER_STT_DEFAULT_VAD_HANGOVER_MS,
+                vad_pre_roll_ms=PEER_STT_DEFAULT_VAD_PRE_ROLL_MS,
+                vad_exit_threshold=gate.continuation_threshold,
+                delivery_profile_effective=profile,
+                delivery_availability=smart_turn.snapshot.availability,
+                delivery_threshold=threshold,
+                delivery_input_revision=SMART_TURN_INPUT_REVISION if profile == "on" else None,
+            )
+            origin = time.perf_counter()
+            delivery = ListenDeliveryController(
+                vad=gate,
+                ledger=PeerAudioSegmentLedger(activation_generation=1, settings=settings),
+                emit=emit_owned,
+                monotonic_clock=lambda: time.perf_counter() - origin,
+                smart_turn_owner=smart_turn,
+            )
+            stack.push_async_callback(delivery.close)
         origin = time.perf_counter()
         if adapter.gpu:
             adapter.observed.on_dispatch = observe_dispatch
@@ -262,7 +526,8 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
                 chunk = samples[offset : offset + 512]
                 if chunk.size < 512:
                     chunk = np.pad(chunk, (0, 512 - chunk.size))
-                await process(gate.process_chunk(chunk), source_end)
+                frontier = source_end
+                await feed(chunk, offset)
                 admitted_end = source_end
                 depth = pending()
                 max_pending = max(max_pending, depth)
@@ -280,7 +545,9 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
                     break
             if not retired:
                 final_event = gate.seal_active(reason="source_eof")
-                if final_event is not None:
+                if final_event is not None and peer:
+                    await delivery.handle_vad_event(final_event)
+                elif final_event is not None:
                     await process([final_event], admitted_end)
             ingress_end = time.perf_counter() - origin
             pending_at_ingress_end = pending()
@@ -321,7 +588,27 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
     output.write_text(
         "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8"
     )
+    cases = {
+        channel: boundary_cases(manifest["turns"], rows, channel, manifest["language"])
+        for channel in channels
+    }
+    smart_turn_state = smart_turn.snapshot if smart_turn is not None else None
     return {
+        "segmentation": "peer-delivery" if peer else "self-vad",
+        "production_paths": PEER_PATHS if peer else SELF_PATHS,
+        "boundary_totals": {channel: boundary_totals(found) for channel, found in cases.items()},
+        "boundary_cases": cases,
+        "smart_turn": (
+            {
+                "availability": smart_turn_state.availability,
+                "inference_count": smart_turn_state.inference_count,
+                "busy_skip_count": smart_turn_state.busy_skip_count,
+                "late_count": smart_turn_state.late_count,
+                "last_error": smart_turn_state.last_error,
+            }
+            if smart_turn_state is not None
+            else None
+        ),
         "language": manifest["language"],
         "variant": variant,
         "duration_s": manifest["duration_s"],

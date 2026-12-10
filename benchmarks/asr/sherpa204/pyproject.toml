@@ -1,0 +1,13 @@
+[project]
+name = "asr-benchmark-sherpa204"
+version = "0"
+description = "Isolated sherpa-onnx 2.0.4 runtime for the Japanese ASR benchmark worker"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+  "numpy==2.5.1",
+  "sherpa-onnx==2.0.4",
+  "sherpa-onnx-core==2.0.4",
+]
+
+[tool.uv]
+package = false

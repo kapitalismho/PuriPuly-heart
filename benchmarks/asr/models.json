@@ -32,6 +32,7 @@
     },
     "sherpa-ja": {
       "adapter": "app",
+      "study_role": "control",
       "model_id": "parakeet-tdt-ctc-0.6b-ja-int8-sherpa"
     },
     "fun-asr-nano": {
@@ -167,6 +168,480 @@
           "url": "https://huggingface.co/oruk/oruk-fourier-2b/resolve/8bcce21695e4ba13569c48de6cedffcb8a7576f5/Fourier-2B-Q8_0.gguf"
         }
       ]
+    },
+    "parakeet-ja-sherpa204": {
+      "adapter": "sherpa-worker",
+      "study_role": "primary",
+      "model_id": "parakeet-tdt-ctc-0.6b-ja-int8-sherpa",
+      "languages": [
+        "ja"
+      ],
+      "repository": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8",
+      "upstream": "nvidia/parakeet-tdt_ctc-0.6b-ja",
+      "revision": "bef18eb066808c90bd0f5df5be685767b0732de8",
+      "license": "CC-BY-4.0",
+      "files": [
+        {
+          "root": "model",
+          "path": "parakeet-tdt-ctc-0.6b-ja-int8-sherpa/model.int8.onnx",
+          "remote_path": "model.int8.onnx",
+          "bytes": 655542604,
+          "sha256": "3addd00ef5bd1742078389e540b77394e4a508bdf2f4c9ad1b4a76d93e76598e"
+        },
+        {
+          "root": "model",
+          "path": "parakeet-tdt-ctc-0.6b-ja-int8-sherpa/tokens.txt",
+          "remote_path": "tokens.txt",
+          "bytes": 28557,
+          "sha256": "732f64c53909f2620c713f4106b487d92e6f54a6915b3cd3d1dbd32f9f4f392a"
+        }
+      ],
+      "worker": {
+        "model_dir": "parakeet-tdt-ctc-0.6b-ja-int8-sherpa",
+        "threads": 2,
+        "profile": "nemo-ctc",
+        "feature_dim": 80
+      },
+      "provenance": {
+        "family": "parakeet-tdt_ctc-0.6b-ja",
+        "engine": "sherpa-onnx offline recognizer in an isolated Python worker process",
+        "runtime": {
+          "environment": "benchmarks/asr/sherpa204 (uv.lock)",
+          "packages": {
+            "sherpa-onnx": "2.0.4",
+            "sherpa-onnx-core": "2.0.4",
+            "numpy": "2.5.1"
+          },
+          "process": "isolated Python worker (python -I benchmarks/asr/sherpa204/worker.py); no sherpa or ONNX Runtime library is loaded in the benchmark runner",
+          "onnxruntime": "library bundled with sherpa-onnx 2.0.4 (loaded module and version recorded per run)"
+        },
+        "model_config": "OfflineNemoEncDecCtcModelConfig(model.int8.onnx), tokens.txt, provider cpu, debug false: the product Parakeet constructor fields and the shipping export",
+        "input": "canonical PCM16 / 32768 as float32, clipped to [-1, 1] as in the product backend; unpadded",
+        "features": {
+          "type": "kaldi-native-fbank (sherpa-onnx FeatureExtractorConfig)",
+          "sampling_rate": 16000,
+          "feature_dim": 80
+        },
+        "quantization": {
+          "scheme": "ONNX Runtime dynamic INT8 export of the shipping model (uint8 weights)",
+          "model.int8.onnx": {
+            "MatMulInteger": 217,
+            "ConvInteger": 78,
+            "DynamicQuantizeLinear": 224,
+            "float MatMul": 72
+          }
+        },
+        "decoder": "sherpa-onnx NeMo CTC greedy_search",
+        "threads": {
+          "requested": 2,
+          "all_sessions": {
+            "intra_op": 2,
+            "inter_op": 2
+          },
+          "basis": "sherpa-onnx v2.0.4 sherpa-onnx/csrc/session.cc GetSessionOptionsImpl sets intra- and inter-op threads to num_threads (capped only by the process CPU limit)"
+        },
+        "timestamps": null,
+        "itn_policy": "not requested",
+        "punctuation": "model token output only; text is stripped of surrounding whitespace as in the product backend",
+        "actual_backend": "sherpa-onnx 2.0.4 CPU worker"
+      }
+    },
+    "kanaria-q8-greedy": {
+      "adapter": "kanaria",
+      "study_role": "primary",
+      "model_id": "kanaria-v1.0-q8",
+      "languages": [
+        "ja"
+      ],
+      "repository": "Parakeet-Inc/kanaria",
+      "upstream": "Parakeet-Inc/kanaria",
+      "revision": "ead5e7489283b69b7d3ee5657c41695cadeacaa4",
+      "license": "Apache-2.0",
+      "files": [
+        {
+          "root": "model",
+          "path": "kanaria-v1.0/onnx/encoder.q8.onnx",
+          "remote_path": "onnx/v1_0/encoder.q8.onnx",
+          "bytes": 264416316,
+          "sha256": "462b7554baad4a64ec9272cfe5126904c296c5be7e6ca6ada9aa4709d33af115"
+        },
+        {
+          "root": "model",
+          "path": "kanaria-v1.0/onnx/decoder.onnx",
+          "remote_path": "onnx/v1_0/decoder.onnx",
+          "bytes": 11796276,
+          "sha256": "c707b1ec5a984187731492ffe7fdcf71d07c3100d00994df95407dd0814b456b"
+        },
+        {
+          "root": "model",
+          "path": "kanaria-v1.0/onnx/joiner.onnx",
+          "remote_path": "onnx/v1_0/joiner.onnx",
+          "bytes": 10748942,
+          "sha256": "d5adbd7cc44de800307c89b55dfc3f6aa7888b071c553e367618c563d5f9071e"
+        },
+        {
+          "root": "model",
+          "path": "kanaria-v1.0/tokens.txt",
+          "remote_path": "onnx/v1_0/tokens.txt",
+          "bytes": 45861,
+          "sha256": "591d1ef10411dda0bda1d01c3d7f17d3e6b9bdf4127b617186fae724fd1ba254"
+        }
+      ],
+      "runtime_archive": {
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/onnxruntime-win-x64-1.24.4.zip",
+        "bytes": 74442783,
+        "sha256": "d2319fddfb6ea4db99ccc4b60c85c517bcd855721f5daa6a06d40d7cb2ee2357",
+        "files": [
+          {
+            "root": "model",
+            "path": "onnxruntime-win-x64-1.24.4/lib/onnxruntime.dll",
+            "member": "onnxruntime-win-x64-1.24.4/lib/onnxruntime.dll",
+            "bytes": 14203464,
+            "sha256": "b95efb2113b603bbbf3f191061c5516a871ed546893c820e4f3b7b6c358dbf2a"
+          },
+          {
+            "root": "model",
+            "path": "onnxruntime-win-x64-1.24.4/lib/onnxruntime_providers_shared.dll",
+            "member": "onnxruntime-win-x64-1.24.4/lib/onnxruntime_providers_shared.dll",
+            "bytes": 22088,
+            "sha256": "f2540b89707b47895c2a732bfd04e34a695c580d22301ef44c0f01f09b001673"
+          }
+        ]
+      },
+      "worker": {
+        "model_dir": "kanaria-v1.0",
+        "threads": 2,
+        "decoding": "greedy"
+      },
+      "provenance": {
+        "family": "kanaria-v1.0",
+        "engine": "Parapper-ASR parapper-models (asr-ort) ReazonSpeechOrtAsrEngine in the benchmarks/asr/kanaria Rust worker process",
+        "source": {
+          "repository": "https://github.com/Parakeet-Inc/Parapper-ASR",
+          "commit": "88f91f47b455d60bb4bba8e6362e25aaa4324c65",
+          "release": "v0.6.0",
+          "api": "ReazonSpeechOrtAsrEngine::new_with_decoding(model_dir, AsrModel::KanariaJaLocal, AsrPrecision::Int8Float32, 2, strategy) then AsrEngine::recognize",
+          "assets": "Parapper-ASR src-tauri/src/model/catalog.rs KANARIA_V1_0_BASE_URL and file integrity"
+        },
+        "runtime": {
+          "onnxruntime": "1.24.4 Microsoft win-x64 release (the upstream build.yml pin), loaded through ORT_DYLIB_PATH",
+          "ort_crate": "2.0.0-rc.12 (load-dynamic)",
+          "rust_toolchain": "1.97.1",
+          "cpu_memory_arena": true,
+          "lockfile": "benchmarks/asr/kanaria/Cargo.lock"
+        },
+        "input": "canonical PCM16 / 32768 as float32, unpadded; no finalize_turn_text, service edge padding or fades",
+        "features": {
+          "type": "Parapper Kaldi fbank (frontend/kaldi.rs)",
+          "sampling_rate": 16000,
+          "feature_dim": 80,
+          "frame_length_samples": 400,
+          "frame_shift_samples": 160,
+          "window": "povey",
+          "preemphasis": 0.97,
+          "low_freq": 20,
+          "high_freq": 7600
+        },
+        "quantization": {
+          "scheme": "INT8 encoder (com.microsoft DynamicQuantizeMatMul, int8 weights) with FP32 decoder and joiner (AsrPrecision::Int8Float32)",
+          "onnx/encoder.q8.onnx": {
+            "DynamicQuantizeMatMul": 362,
+            "float Conv": 42
+          },
+          "onnx/decoder.onnx": {
+            "float Gemm": 1,
+            "float Conv": 1
+          },
+          "onnx/joiner.onnx": {
+            "float Gemm": 1
+          }
+        },
+        "decoder": "Parapper stateless RNN-T greedy (ReazonDecodingStrategy::Greedy)",
+        "decoding": {
+          "strategy": "Greedy",
+          "initial_context": [
+            -1,
+            0
+          ],
+          "joiner_output": "raw logit argmax",
+          "hotwords": null,
+          "reranking": null
+        },
+        "predictor_cache": "cleared at each recognize() call (upstream)",
+        "threads": {
+          "requested": 2,
+          "encoder": {
+            "intra_op": 2,
+            "inter_op": 1
+          },
+          "decoder": {
+            "intra_op": 1,
+            "inter_op": 1
+          },
+          "joiner": {
+            "intra_op": 1,
+            "inter_op": 1
+          },
+          "basis": "Parapper-ASR 88f91f47b455d60bb4bba8e6362e25aaa4324c65 crates/parapper-models/src/asr/backend/reazon_ort/engine.rs load()/session_builder: encoder uses the requested count; decoder and joiner use 1; every inter-op count is 1"
+        },
+        "timestamps": null,
+        "itn_policy": "not requested",
+        "punctuation": "model token output only; no insertion or deletion afterwards",
+        "actual_backend": "Parapper-ASR Rust/ONNX Runtime 1.24.4 CPU worker"
+      }
+    },
+    "kanaria-q8-beam4": {
+      "adapter": "kanaria",
+      "study_role": "primary",
+      "model_id": "kanaria-v1.0-q8",
+      "languages": [
+        "ja"
+      ],
+      "repository": "Parakeet-Inc/kanaria",
+      "upstream": "Parakeet-Inc/kanaria",
+      "revision": "ead5e7489283b69b7d3ee5657c41695cadeacaa4",
+      "license": "Apache-2.0",
+      "files": [
+        {
+          "root": "model",
+          "path": "kanaria-v1.0/onnx/encoder.q8.onnx",
+          "remote_path": "onnx/v1_0/encoder.q8.onnx",
+          "bytes": 264416316,
+          "sha256": "462b7554baad4a64ec9272cfe5126904c296c5be7e6ca6ada9aa4709d33af115"
+        },
+        {
+          "root": "model",
+          "path": "kanaria-v1.0/onnx/decoder.onnx",
+          "remote_path": "onnx/v1_0/decoder.onnx",
+          "bytes": 11796276,
+          "sha256": "c707b1ec5a984187731492ffe7fdcf71d07c3100d00994df95407dd0814b456b"
+        },
+        {
+          "root": "model",
+          "path": "kanaria-v1.0/onnx/joiner.onnx",
+          "remote_path": "onnx/v1_0/joiner.onnx",
+          "bytes": 10748942,
+          "sha256": "d5adbd7cc44de800307c89b55dfc3f6aa7888b071c553e367618c563d5f9071e"
+        },
+        {
+          "root": "model",
+          "path": "kanaria-v1.0/tokens.txt",
+          "remote_path": "onnx/v1_0/tokens.txt",
+          "bytes": 45861,
+          "sha256": "591d1ef10411dda0bda1d01c3d7f17d3e6b9bdf4127b617186fae724fd1ba254"
+        }
+      ],
+      "runtime_archive": {
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/onnxruntime-win-x64-1.24.4.zip",
+        "bytes": 74442783,
+        "sha256": "d2319fddfb6ea4db99ccc4b60c85c517bcd855721f5daa6a06d40d7cb2ee2357",
+        "files": [
+          {
+            "root": "model",
+            "path": "onnxruntime-win-x64-1.24.4/lib/onnxruntime.dll",
+            "member": "onnxruntime-win-x64-1.24.4/lib/onnxruntime.dll",
+            "bytes": 14203464,
+            "sha256": "b95efb2113b603bbbf3f191061c5516a871ed546893c820e4f3b7b6c358dbf2a"
+          },
+          {
+            "root": "model",
+            "path": "onnxruntime-win-x64-1.24.4/lib/onnxruntime_providers_shared.dll",
+            "member": "onnxruntime-win-x64-1.24.4/lib/onnxruntime_providers_shared.dll",
+            "bytes": 22088,
+            "sha256": "f2540b89707b47895c2a732bfd04e34a695c580d22301ef44c0f01f09b001673"
+          }
+        ]
+      },
+      "worker": {
+        "model_dir": "kanaria-v1.0",
+        "threads": 2,
+        "decoding": "modified-beam",
+        "beam_size": 4
+      },
+      "provenance": {
+        "family": "kanaria-v1.0",
+        "engine": "Parapper-ASR parapper-models (asr-ort) ReazonSpeechOrtAsrEngine in the benchmarks/asr/kanaria Rust worker process",
+        "source": {
+          "repository": "https://github.com/Parakeet-Inc/Parapper-ASR",
+          "commit": "88f91f47b455d60bb4bba8e6362e25aaa4324c65",
+          "release": "v0.6.0",
+          "api": "ReazonSpeechOrtAsrEngine::new_with_decoding(model_dir, AsrModel::KanariaJaLocal, AsrPrecision::Int8Float32, 2, strategy) then AsrEngine::recognize",
+          "assets": "Parapper-ASR src-tauri/src/model/catalog.rs KANARIA_V1_0_BASE_URL and file integrity"
+        },
+        "runtime": {
+          "onnxruntime": "1.24.4 Microsoft win-x64 release (the upstream build.yml pin), loaded through ORT_DYLIB_PATH",
+          "ort_crate": "2.0.0-rc.12 (load-dynamic)",
+          "rust_toolchain": "1.97.1",
+          "cpu_memory_arena": true,
+          "lockfile": "benchmarks/asr/kanaria/Cargo.lock"
+        },
+        "input": "canonical PCM16 / 32768 as float32, unpadded; no finalize_turn_text, service edge padding or fades",
+        "features": {
+          "type": "Parapper Kaldi fbank (frontend/kaldi.rs)",
+          "sampling_rate": 16000,
+          "feature_dim": 80,
+          "frame_length_samples": 400,
+          "frame_shift_samples": 160,
+          "window": "povey",
+          "preemphasis": 0.97,
+          "low_freq": 20,
+          "high_freq": 7600
+        },
+        "quantization": {
+          "scheme": "INT8 encoder (com.microsoft DynamicQuantizeMatMul, int8 weights) with FP32 decoder and joiner (AsrPrecision::Int8Float32)",
+          "onnx/encoder.q8.onnx": {
+            "DynamicQuantizeMatMul": 362,
+            "float Conv": 42
+          },
+          "onnx/decoder.onnx": {
+            "float Gemm": 1,
+            "float Conv": 1
+          },
+          "onnx/joiner.onnx": {
+            "float Gemm": 1
+          }
+        },
+        "decoder": "Parapper stateless RNN-T modified beam search, beam 4 (ReazonDecodingStrategy::ModifiedBeam { beam_size: 4 })",
+        "decoding": {
+          "strategy": "ModifiedBeam",
+          "beam_size": 4,
+          "initial_context": [
+            -1,
+            0
+          ],
+          "pruning": "StateDominance",
+          "network_batching": "CachedUnique",
+          "search_length_normalization": "Raw",
+          "final_length_normalization": "PerToken",
+          "score_normalization": "PrecomputedLogProbabilities (LogSoftmax/TopK/GatherElements appended to the joiner in memory)",
+          "top_token_algorithm": "CutoffBinarySearch",
+          "hotwords": null,
+          "reranking": null,
+          "basis": "decoder::reazon::beam_config(4, [-1, 0], false) = StatelessRnntBeamConfig::model_reference; ReazonBeamAblation::production(4)"
+        },
+        "predictor_cache": "cleared at each recognize() call (upstream)",
+        "threads": {
+          "requested": 2,
+          "encoder": {
+            "intra_op": 2,
+            "inter_op": 1
+          },
+          "decoder": {
+            "intra_op": 1,
+            "inter_op": 1
+          },
+          "joiner": {
+            "intra_op": 1,
+            "inter_op": 1
+          },
+          "basis": "Parapper-ASR 88f91f47b455d60bb4bba8e6362e25aaa4324c65 crates/parapper-models/src/asr/backend/reazon_ort/engine.rs load()/session_builder: encoder uses the requested count; decoder and joiner use 1; every inter-op count is 1"
+        },
+        "timestamps": null,
+        "itn_policy": "not requested",
+        "punctuation": "model token output only; no insertion or deletion afterwards",
+        "actual_backend": "Parapper-ASR Rust/ONNX Runtime 1.24.4 CPU worker"
+      }
+    },
+    "haas-ja-v1-int8": {
+      "adapter": "sherpa-worker",
+      "study_role": "primary",
+      "model_id": "haas-ja-v1.0-int8-sherpa",
+      "languages": [
+        "ja"
+      ],
+      "repository": "csukuangfj/sherpa-onnx-nemo-haas-ja-v1.0-int8",
+      "upstream": "third-intelligence/Haas-ja-v1.0",
+      "revision": "590e659cbb14dc72b709fb0d41a5a7239e9239f3",
+      "license": "Apache-2.0",
+      "files": [
+        {
+          "root": "model",
+          "path": "haas-ja-v1.0-int8/encoder.int8.onnx",
+          "remote_path": "encoder.int8.onnx",
+          "bytes": 652283116,
+          "sha256": "3c9223f05eb8fb24901709c8b56cfe56459fa01f6702c824085ca16fd979e16f"
+        },
+        {
+          "root": "model",
+          "path": "haas-ja-v1.0-int8/decoder.int8.onnx",
+          "remote_path": "decoder.int8.onnx",
+          "bytes": 3999407,
+          "sha256": "908f927904f173b887df5c8b856a0111b813371f92971084ec8bc1eaff996dfa"
+        },
+        {
+          "root": "model",
+          "path": "haas-ja-v1.0-int8/joiner.int8.onnx",
+          "remote_path": "joiner.int8.onnx",
+          "bytes": 3057993,
+          "sha256": "bbd7583a0cad71cc5314d2076057cf7a36de62f9298f708211d9584a6dbbf196"
+        },
+        {
+          "root": "model",
+          "path": "haas-ja-v1.0-int8/tokens.txt",
+          "remote_path": "tokens.txt",
+          "bytes": 28704,
+          "sha256": "ec78b13c5d9f156cf0d5fdbd6b5aec5785680f319c92630c11d5d11b14b83a84"
+        }
+      ],
+      "worker": {
+        "model_dir": "haas-ja-v1.0-int8",
+        "threads": 2,
+        "profile": "nemo-transducer",
+        "feature_dim": 128
+      },
+      "provenance": {
+        "family": "haas-ja-v1.0",
+        "engine": "sherpa-onnx offline recognizer in an isolated Python worker process",
+        "runtime": {
+          "environment": "benchmarks/asr/sherpa204 (uv.lock)",
+          "packages": {
+            "sherpa-onnx": "2.0.4",
+            "sherpa-onnx-core": "2.0.4",
+            "numpy": "2.5.1"
+          },
+          "process": "isolated Python worker (python -I benchmarks/asr/sherpa204/worker.py); no sherpa or ONNX Runtime library is loaded in the benchmark runner",
+          "onnxruntime": "library bundled with sherpa-onnx 2.0.4 (loaded module and version recorded per run)"
+        },
+        "model_config": "OfflineTransducerModelConfig(encoder.int8.onnx, decoder.int8.onnx, joiner.int8.onnx), model_type nemo_transducer, tokens.txt, provider cpu, debug false; TDT/KDA decoder_state_dim and is_tdt come from encoder metadata (sherpa-onnx >= 2.0.4)",
+        "input": "canonical PCM16 / 32768 as float32, clipped to [-1, 1]; unpadded",
+        "features": {
+          "type": "kaldi-native-fbank (sherpa-onnx FeatureExtractorConfig)",
+          "sampling_rate": 16000,
+          "feature_dim": 128,
+          "basis": "requested explicitly; sherpa-onnx NeMo transducer PostInit also takes feat_dim from encoder metadata"
+        },
+        "quantization": {
+          "scheme": "stock csukuangfj ONNX Runtime dynamic INT8 export (all three graphs quantized; not the MatMul-only re-export in the Kanaria article)",
+          "encoder.int8.onnx": {
+            "MatMulInteger": 217,
+            "ConvInteger": 77,
+            "DynamicQuantizeLinear": 223,
+            "float MatMul": 72
+          },
+          "decoder.int8.onnx": {
+            "MatMulInteger": 18,
+            "DynamicQuantizeLinear": 8,
+            "DequantizeLinear": 1
+          },
+          "joiner.int8.onnx": {
+            "MatMulInteger": 3,
+            "DynamicQuantizeLinear": 3
+          }
+        },
+        "decoder": "sherpa-onnx NeMo TDT (KDA prediction network) greedy_search",
+        "threads": {
+          "requested": 2,
+          "all_sessions": {
+            "intra_op": 2,
+            "inter_op": 2
+          },
+          "basis": "sherpa-onnx v2.0.4 sherpa-onnx/csrc/session.cc GetSessionOptionsImpl sets intra- and inter-op threads to num_threads (capped only by the process CPU limit)"
+        },
+        "timestamps": null,
+        "itn_policy": "not requested",
+        "punctuation": "model token output only; text is stripped of surrounding whitespace",
+        "actual_backend": "sherpa-onnx 2.0.4 CPU worker"
+      }
     }
   }
 }

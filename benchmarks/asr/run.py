@@ -33,11 +33,30 @@ def save(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+WORKER_ADAPTERS = ("kanaria", "sherpa-worker")
+SHERPA_THREADS = {
+    "requested": 2,
+    "all_sessions": {"intra_op": 2, "inter_op": 2},
+    "basis": "sherpa-onnx csrc/session.cc GetSessionOptionsImpl sets intra- and inter-op "
+    "threads to num_threads",
+}
+
+
 def model_config(config):
     if config["adapter"] == "gguf":
         files = config.get("files", [])
         if len(files) != 1 or files[0].get("root") != "model":
             raise ValueError("Explicit GGUF requires one file under --model-root")
+    if config["adapter"] in WORKER_ADAPTERS:
+        runtime = config.get("runtime_archive", {}).get("files", [])
+        if (
+            not config.get("files")
+            or any(f.get("root") != "model" for f in (*config["files"], *runtime))
+            or "worker" not in config
+            or "provenance" not in config
+            or (config["adapter"] == "kanaria") != bool(runtime)
+        ):
+            raise ValueError("Worker profiles require pinned --model-root files and provenance")
     if "files" in config and config["adapter"] != "app":
         return config
     from puripuly_heart.core.local_asr.local_stt_assets import load_local_stt_asset_manifest
@@ -81,10 +100,44 @@ def verify_file(path, artifact):
     return measured
 
 
-def download_explicit(config, args):
+def download_url(url, target, artifact):
     import shutil
     from urllib.request import urlopen
 
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        partial = Path(directory) / target.name
+        with urlopen(url, timeout=60) as response, partial.open("wb") as output:
+            shutil.copyfileobj(response, output, length=1024 * 1024)
+        measured = verify_file(partial, artifact)
+        partial.rename(target)
+    return measured
+
+
+def download_runtime(config, args):
+    import zipfile
+
+    archive = config.get("runtime_archive")
+    if archive is None:
+        return []
+    pending = [a for a in archive["files"] if not (args.model_root / a["path"]).exists()]
+    if pending:
+        with tempfile.TemporaryDirectory(dir=args.model_root) as directory:
+            name = archive["url"].rsplit("/", 1)[-1]
+            path = Path(directory) / name
+            download_url(archive["url"], path, {"path": name, **archive})
+            with zipfile.ZipFile(path) as bundle:
+                for artifact in pending:
+                    target = args.model_root / artifact["path"]
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    partial = Path(directory) / Path(artifact["path"]).name
+                    partial.write_bytes(bundle.read(artifact["member"]))
+                    verify_file(partial, artifact)
+                    partial.rename(target)
+    return verify_runtime(config, args)
+
+
+def download_explicit(config, args):
     host = "hf-mirror.com" if args.source == "hf_mirror" else "huggingface.co"
     files = []
     for artifact in config["files"]:
@@ -92,16 +145,9 @@ def download_explicit(config, args):
         if target.exists():
             files.append(verify_file(target, artifact))
             continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        url = (
-            f"https://{host}/{config['repository']}/resolve/{config['revision']}/{artifact['path']}"
-        )
-        with tempfile.TemporaryDirectory(dir=target.parent) as directory:
-            partial = Path(directory) / target.name
-            with urlopen(url, timeout=60) as response, partial.open("wb") as output:
-                shutil.copyfileobj(response, output, length=1024 * 1024)
-            files.append(verify_file(partial, artifact))
-            partial.rename(target)
+        remote = artifact.get("remote_path", artifact["path"])
+        url = f"https://{host}/{config['repository']}/resolve/{config['revision']}/{remote}"
+        files.append(download_url(url, target, artifact))
     return files
 
 
@@ -113,6 +159,99 @@ def verify_models(config, args):
         ]
         files.append(verify_file(path, artifact))
     return files
+
+
+def verify_runtime(config, args):
+    archive = config.get("runtime_archive", {"files": []})
+    return [verify_file(args.model_root / a["path"], a) for a in archive["files"]]
+
+
+def provenance(config):
+    """Per-profile engine/runtime/decoder identity; never inferred from the profile name."""
+    if "provenance" in config:
+        return config["provenance"]
+    adapter = config["adapter"]
+    engine = config.get("engine") or (
+        "transcribe.cpp-vulkan" if adapter == "gpu" else "transcribe.cpp-cpu"
+    )
+    if engine == "sherpa-onnx":
+        return {
+            "engine": "sherpa-onnx offline recognizer, in-process in the product Python runtime",
+            "runtime": {
+                "environment": "product uv.lock",
+                "onnxruntime": "whichever onnxruntime.dll the product bootstrap loads (recorded)",
+            },
+            "features": {"sampling_rate": 16000, "feature_dim": 80},
+            "decoder": "sherpa-onnx NeMo CTC greedy_search",
+            "threads": SHERPA_THREADS,
+            "timestamps": None,
+            "itn_policy": "not requested",
+            "actual_backend": "sherpa-onnx CPU",
+        }
+    return {
+        "engine": engine,
+        "decoder": "transcribe.cpp",
+        "threads": {"requested": 2},
+        "timestamps": "none",
+        "itn_policy": (
+            "not requested" if adapter == "gpu" else "on when supported by loaded CPU model"
+        ),
+        "actual_backend": None,
+    }
+
+
+def artifact_identity(path, label):
+    return {"file": label, "bytes": path.stat().st_size, "sha256": sha256(path)}
+
+
+def recognizer_build(config, args):
+    if config["adapter"] == "kanaria":
+        crate = BENCHMARK / "kanaria"
+        return {
+            "worker": artifact_identity(args.kanaria_worker, args.kanaria_worker.name),
+            "crate": {
+                name: sha256(crate / name)
+                for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src/main.rs")
+            },
+        }
+    environment = BENCHMARK / "sherpa204"
+    site = args.sherpa_python.parent.parent / "Lib/site-packages"
+    return {
+        "environment": {
+            name: sha256(environment / name) for name in ("pyproject.toml", "uv.lock", "worker.py")
+        },
+        "native": [
+            artifact_identity(path, path.relative_to(site).as_posix())
+            for pattern in ("sherpa_onnx/lib/*.pyd", "sherpa_onnx/lib/*.dll")
+            for path in sorted(site.glob(pattern))
+        ],
+    }
+
+
+def observe_runtime(adapter, args, worker_profile):
+    import importlib.metadata
+
+    import psutil
+    from resources import native_modules
+
+    roots = (("model-root", args.model_root), ("repository", ROOT))
+    if worker_profile:
+        pid = adapter.observed.worker_pid
+        return {
+            "process": "isolated recognizer worker (no recognizer runtime in the benchmark runner)",
+            "loaded_native_modules": native_modules(pid, roots),
+            "os_threads_after_load": psutil.Process(pid).num_threads(),
+        }
+    if adapter.in_process_sherpa:
+        return {
+            "process": "benchmark runner (product runtime, in-process)",
+            "packages": {
+                name: importlib.metadata.version(name)
+                for name in ("sherpa-onnx", "sherpa-onnx-core", "onnxruntime")
+            },
+            "loaded_native_modules": native_modules(os.getpid(), roots),
+        }
+    return None
 
 
 async def measured_decode(adapter, pcm, row, sampler, timeout):
@@ -147,7 +286,9 @@ async def measured_decode(adapter, pcm, row, sampler, timeout):
     result["residency"] = (
         "reloaded"
         if reactivated or (not resident and adapter.resident)
-        else "resident" if resident else "unknown"
+        else "resident"
+        if resident
+        else "unknown"
     )
     if result.get("native_error", {}).get("native_reason") == "output_truncated":
         result["status"] = "truncated"
@@ -161,6 +302,7 @@ async def execute(args, configs):
     if args.language not in config["languages"]:
         raise ValueError("Model does not declare requested language")
     artifacts = verify_models(config, args)
+    runtime_artifacts = verify_runtime(config, args)
     inputs_path = args.inputs / f"{args.language}.jsonl"
     rows = [
         json.loads(line) for line in inputs_path.read_text(encoding="utf-8").splitlines() if line
@@ -176,12 +318,16 @@ async def execute(args, configs):
     }
     args.output.mkdir(parents=True, exist_ok=True)
     gpu = config["adapter"] == "gpu"
+    worker_profile = config["adapter"] in WORKER_ADAPTERS
+    profile = provenance(config)
     contention = args.replay_channels == "self-peer"
     if contention and (not gpu or args.mode != "replay"):
         raise ValueError("--replay-channels self-peer requires GPU replay")
+    if args.replay_channels == "peer" and args.mode != "replay":
+        raise ValueError("--replay-channels peer requires replay mode")
     cell = f"{args.language}-{args.model}"
-    if contention:
-        cell += "-self-peer"
+    if args.mode == "replay" and args.replay_channels != "self":
+        cell += f"-{args.replay_channels}"
     tag = f"{cell}-{args.mode}"
     metadata = {
         "cell": cell,
@@ -189,7 +335,14 @@ async def execute(args, configs):
         "utc_started": datetime.datetime.now(datetime.UTC).isoformat(),
         "host": identity(ROOT, args.worker),
         "model": config,
+        "study_role": config.get("study_role"),
+        "provenance": profile,
         "verified_artifacts": artifacts,
+        "verified_runtime_artifacts": runtime_artifacts,
+        "download_bytes": {
+            "model_files": sum(a["bytes"] for a in artifacts),
+            "runtime_archive": config.get("runtime_archive", {}).get("bytes", 0),
+        },
         "inputs_sha256": sha256(inputs_path),
         "model_config_sha256": sha256(args.config),
         "settings": {
@@ -202,17 +355,10 @@ async def execute(args, configs):
             "serial": True,
             "replay_channels": args.replay_channels if args.mode == "replay" else None,
             "timeout_s": args.timeout,
-            "timestamps": "none" if args.model != "sherpa-ja" else None,
-            "decoder": (
-                "sherpa-onnx NeMo CTC greedy_search"
-                if args.model == "sherpa-ja"
-                else "transcribe.cpp"
-            ),
-            "itn_policy": (
-                "not requested"
-                if gpu or args.model == "sherpa-ja"
-                else "on when supported by loaded CPU model"
-            ),
+            "timestamps": profile["timestamps"],
+            "decoder": profile["decoder"],
+            "itn_policy": profile["itn_policy"],
+            "threads": profile["threads"],
             "prompt_context_custom_vocabulary_external_correction": False,
             "warmups": 2,
             "first_decode_separate": True,
@@ -220,11 +366,20 @@ async def execute(args, configs):
         "boundary": (
             "Preloaded mono16k PCM16 -> scoped app GPU turn, shared Vulkan queue/WAV/IPC -> terminal event."
             if gpu
+            else "Preloaded mono16k PCM16 -> app decode_pcm16le (LocalOfflineSTTBackend owned thread) "
+            "-> isolated worker process: float32 over pipe IPC -> one raw recognize call -> returned text."
+            if worker_profile
             else "Preloaded mono16k PCM16 -> app decode_pcm16le -> returned text. "
             "GGUF includes float conversion, temporary WAV/write/read and authenticated IPC; "
             "sherpa is resident in-process float conversion/owned thread/CTC greedy."
         )
-        + " Native decode_seconds excludes WAV/IPC. No translation, caption display, file loading or hashing.",
+        + (
+            " native.decode_seconds times the worker's whole recognize call (features, encoder, decoder);"
+            " elapsed_ms adds conversion and IPC."
+            if worker_profile
+            else " Native decode_seconds excludes WAV/IPC."
+        )
+        + " No translation, caption display, file loading or hashing.",
         "resource_boundary": (
             "From immediately before activation through owned backend shutdown; process-tree CPU is accumulated "
             "user+system time, 50ms sampling plus row boundaries. A child that starts/exits between samples "
@@ -278,15 +433,27 @@ async def execute(args, configs):
         )
         for path in sorted(native_site.glob(pattern))
     ]
+    runtimes = {"kanaria_worker": args.kanaria_worker, "sherpa_python": args.sherpa_python}
+    if worker_profile:
+        metadata["recognizer_build"] = recognizer_build(config, args)
     adapter = ModelAdapter(
-        config, args.language, args.app_model_root, args.model_root, args.worker, args.device
+        config,
+        args.language,
+        args.app_model_root,
+        args.model_root,
+        args.worker,
+        args.device,
+        runtimes=runtimes,
     )
     metadata["settings"]["language_hint"] = getattr(adapter.backend, "language_hint", None)
     metadata_path = args.output / f"{tag}-meta.json"
     save(metadata_path, metadata)
-    sampler = (
-        ResourceSampler(worker_pid=lambda: adapter.runtime.worker_pid) if gpu else ResourceSampler()
-    )
+    if gpu:
+        sampler = ResourceSampler(worker_pid=lambda: adapter.runtime.worker_pid)
+    elif worker_profile:
+        sampler = ResourceSampler(recognizer_pid=lambda: adapter.observed.worker_pid)
+    else:
+        sampler = ResourceSampler()
     metadata["resource_phases"] = {"before_load": sampler.snapshot(reset_phase=True)}
     try:
         start = time.perf_counter()
@@ -296,8 +463,11 @@ async def execute(args, configs):
             metadata["activation"] = adapter.observed.activation
             activation = adapter.observed.activation
             metadata["actual_backend"] = (
-                activation.get("backend") if activation is not None else "sherpa-onnx CPU"
+                activation.get("backend")
+                if activation is not None and not worker_profile
+                else profile["actual_backend"]
             )
+            metadata["runtime_observed"] = observe_runtime(adapter, args, worker_profile)
             metadata["settings"]["style"] = (
                 "verbatim" if activation and activation.get("model_arch") == "cohere_v2" else None
             )
@@ -376,7 +546,9 @@ async def execute(args, configs):
                     ROOT,
                     variant,
                     args.output / f"{cell}-{variant}-replay.jsonl",
-                    channels=("self", "peer") if contention else ("self",),
+                    channels={"self-peer": ("self", "peer"), "peer": ("peer",)}.get(
+                        args.replay_channels, ("self",)
+                    ),
                 )
                 summary["actual_backend"] = metadata["actual_backend"]
                 summary["pcm_file_sha256"] = manifest["sha256"][variant]
@@ -424,7 +596,24 @@ def main():
     parser.add_argument(
         "--device", default="auto", help="Vulkan device ID (default: first discovered)"
     )
-    parser.add_argument("--replay-channels", choices=("self", "self-peer"), default="self")
+    parser.add_argument(
+        "--replay-channels",
+        choices=("self", "self-peer", "peer"),
+        default="self",
+        help="self: Self VAD; self-peer: GPU mirror of the Self gate to two channels; "
+        "peer: production Peer VAD + SmartTurn/deadline delivery segmentation",
+    )
+    parser.add_argument(
+        "--kanaria-worker",
+        type=Path,
+        default=ROOT / "build/kanaria-worker/release/kanaria-benchmark-worker.exe",
+    )
+    parser.add_argument(
+        "--sherpa-python",
+        type=Path,
+        default=BENCHMARK / "sherpa204/.venv/Scripts/python.exe",
+        help="Python of the isolated sherpa-onnx 2.0.4 environment (benchmarks/asr/sherpa204)",
+    )
     parser.add_argument("--source", choices=("huggingface", "hf_mirror"))
     parser.add_argument("--limit", type=int)
     parser.add_argument("--timeout", type=float, default=60)
@@ -439,7 +628,8 @@ def main():
 
         config = model_config(configs["models"][args.model])
         if config["files"][0]["root"] != "app":
-            print(json.dumps(download_explicit(config, args)))
+            downloaded = download_explicit(config, args)
+            print(json.dumps(downloaded + download_runtime(config, args)))
             return
         installed = asyncio.run(
             ensure_local_stt_installed(

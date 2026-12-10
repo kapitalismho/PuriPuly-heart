@@ -217,6 +217,8 @@ async def test_explicit_model_failure_remains_in_metadata_and_ends_sampling(
             device="auto",
             timeout=2,
             replay_channels="self",
+            kanaria_worker=tmp_path / "kanaria-worker.exe",
+            sherpa_python=tmp_path / "python.exe",
         )
         expected = secondary if persistent else primary
         with pytest.raises(type(expected)) as caught:
