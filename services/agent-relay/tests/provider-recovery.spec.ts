@@ -209,9 +209,10 @@ it.each([
 });
 
 it.each([
-  ['openrouter_guardrail_budget', 502], ['openrouter_workspace_budget', 502], ['openrouter_key_limit', 502],
-  ['permission_denied', 503], ['privacy_policy', 503],
-] as const)('distinguishes OpenRouter 403 %s without a paid retry or suppressing Terra', async (limit_source, status) => {
+  ['openrouter_guardrail_budget', 502, true], ['openrouter_workspace_budget', 502, true], ['openrouter_key_limit', 502, true],
+  ['permission_denied', 502, false], ['privacy_policy', 503, false],
+] as const)('distinguishes OpenRouter 403 %s without a paid retry or suppressing Terra', async (limit_source, status, cooldown) => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
   const { sqlite, db } = accountingDatabase();
   const reset = new Date(Date.now() + 60_000);
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(providerError(503, 'Unavailable'))
@@ -226,7 +227,7 @@ it.each([
     expect(response.status).toBe(status);
     expect(await response.json()).toMatchObject({ error: { code: status === 502 ? 'upstream_unavailable' : 'service_shutdown' } });
     const health = sqlite.prepare('SELECT until_ms FROM provider_cooldowns WHERE scope=?').all(`budget:${decider}`);
-    expect(health).toEqual(status === 502 ? [{ until_ms: reset.getTime() }] : []);
+    expect(health).toEqual(cooldown ? [{ until_ms: reset.getTime() }] : []);
     if (status === 502) {
       expect(await relayEvents(await relay.fetch(request(1, false), env))).toMatchObject([{ type: 'completed', response: { model: terra } }]);
       sqlite.prepare('UPDATE terra_daily SET tokens = ?').run(terraDailyTokens);
@@ -234,6 +235,19 @@ it.each([
     }
     expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual(status === 502 ? [google, decider, terra, muse] : [google, decider]);
   } finally { sqlite.close(); }
+});
+
+it.each([
+  ['a data-policy routing denial', () => providerError(404, 'No endpoints match your data policy')],
+  ['a refusal with no serving model', () => Response.json({ answers: { route: { type: 'refusal' } } })],
+] as const)('keeps Decider terminal after Gemini fails and Decider returns %s', async (_kind, denied) => {
+  const fetch = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(providerError(503, 'Unavailable'))
+    .mockResolvedValueOnce(denied());
+  const response = await relay.fetch(request(1, true), testEnv());
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ error: { code: 'service_shutdown' } });
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([google, decider]);
 });
 
 it.each([

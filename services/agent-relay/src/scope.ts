@@ -29,22 +29,25 @@ export function decisionUsage(model: DecisionModel, result: unknown) {
 
 export const refusedAnswers = [{ name: 'route', type: 'refusal' }];
 
+const invalidDecision = () => configuration({ stage: 'response' });
+
 export function normalizeDecision(model: DecisionModel, questions: Questions, result: unknown) {
-  if (!isRecord(result)) throw configuration();
+  if (!isRecord(result)) throw invalidDecision();
   const usage = decisionUsage(model, result);
   const selected = checkReceipt(model, result, usage);
-  if (!isRecord(result.answers) || model !== google && typeof result.model !== 'string') throw configuration();
+  if (!isRecord(result.answers)) throw invalidDecision();
+  if (model !== google && typeof result.model !== 'string') throw configuration();
   const identity = { requested_model: model, model: result.model ?? model, model_source: result.model ? 'response' : 'request' };
   const source = result.answers;
   const provider = model === google ? 'Google' : selected?.provider ?? (typeof result.provider === 'string' ? result.provider : undefined);
   if (Object.values(source).some((answer) => isRecord(answer) && answer.type === 'refusal')) {
     return { ...identity, selected_model: selected?.selected_model, provider, usage, answers: refusedAnswers };
   }
-  if (Object.keys(source).length !== Object.keys(questions).length) throw configuration();
+  if (Object.keys(source).length !== Object.keys(questions).length) throw invalidDecision();
   const answers = Object.entries(questions).map(([name, question]) => {
     const answer = source[name];
     if (!isRecord(answer) || answer.type !== 'choice' || typeof answer.choice !== 'string' || !Object.hasOwn(question.criteria, answer.choice)) {
-      throw configuration();
+      throw invalidDecision();
     }
     return { name, type: 'choice', choice: answer.choice };
   });
