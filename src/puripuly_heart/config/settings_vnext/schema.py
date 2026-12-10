@@ -17,6 +17,7 @@ from puripuly_heart.config.provider_values import (
     CUSTOM_STT_REALTIME_LEGACY,
     CUSTOM_STT_REALTIME_PROFILES,
     ELEVENLABS_SCRIBE_STT_MODEL,
+    GEMINI_TRANSCRIBE_STT_MODEL,
     normalize_cloud_free_tier_providers,
     normalize_stt_provider,
 )
@@ -35,7 +36,7 @@ from puripuly_heart.core.translation_policy import (
     TranslationRuntimePolicy,
 )
 
-VNEXT_SETTINGS_SCHEMA_VERSION: Final = 61
+VNEXT_SETTINGS_SCHEMA_VERSION: Final = 62
 OSC_DEFAULT_HOST: Final = "127.0.0.1"
 OSC_DEFAULT_SEND_PORT: Final = 9000
 OSC_DEFAULT_RECEIVE_PORT: Final = 9001
@@ -369,7 +370,7 @@ class DeepgramSTTIntent:
 
 @dataclass(frozen=True, slots=True)
 class GeminiTranscribeSTTIntent:
-    model: str = "gemini-3.5-transcribe-live"
+    model: str = GEMINI_TRANSCRIBE_STT_MODEL
 
 
 @dataclass(frozen=True, slots=True)

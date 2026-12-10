@@ -18,6 +18,7 @@ from puripuly_heart.config.capture_target_resolution import (
 )
 from puripuly_heart.config.provider_values import (
     CUSTOM_STT_REALTIME_LEGACY,
+    GEMINI_TRANSCRIBE_STT_MODEL,
     LOCAL_GPU_PROVIDERS,
     STT_INTERNAL_SAMPLE_RATE_HZ,
     QwenRegion,
@@ -1169,9 +1170,7 @@ def _create_rolling_stt_backend(
 
     keyterms = _resolved_stt_keyterms(config)
     auto_language = config.source_mode == "auto"
-    gemini_model = (
-        str(config.provider_options.get("gemini_model") or "") or "gemini-3.5-transcribe-live"
-    )
+    gemini_model = str(config.provider_options.get("gemini_model") or GEMINI_TRANSCRIBE_STT_MODEL)
     deepgram_model = str(config.provider_options.get("deepgram_model") or "") or "nova-3"
     rolling_option_codes = config.provider_options.get("language_codes")
     if (
@@ -1382,7 +1381,7 @@ def create_stt_backend_from_resolved_config(
         _log_gemini_vocabulary_truncation(len(keyterms), len(vocabulary))
         return GeminiTranscribeSTTBackend(
             api_key=api_key,
-            model=config.model or "gemini-3.5-transcribe-live",
+            model=config.model or GEMINI_TRANSCRIBE_STT_MODEL,
             language_codes=language_codes,
             custom_vocabulary=vocabulary,
             sample_rate_hz=config.sample_rate_hz,

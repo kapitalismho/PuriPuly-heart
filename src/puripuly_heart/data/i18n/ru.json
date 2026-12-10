@@ -455,7 +455,7 @@
   "provider.alibaba_beijing": "Alibaba (Пекин)",
   "provider.alibaba_singapore": "Alibaba (Сингапур)",
   "provider.deepgram": "Deepgram",
-  "provider.gemini_transcribe": "Gemini 3.5 Transcribe",
+  "provider.gemini_transcribe": "Gemini Transcribe Live 1",
   "provider.elevenlabs_scribe": "ElevenLabs Scribe",
   "provider.rolling_free": "Автовыбор\n(клауд фри тир)",
   "provider.rolling_free.description": "Бесплатно после добавления API-ключа",

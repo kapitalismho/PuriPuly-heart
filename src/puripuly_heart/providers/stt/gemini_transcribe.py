@@ -1,4 +1,4 @@
-"""Gemini 3.5 Transcribe Live STT Backend using the official google-genai SDK."""
+"""Gemini Live transcription backend using the official google-genai SDK."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, AsyncIterator, Callable, ClassVar, Sequence
 from uuid import UUID, uuid4
 
+from puripuly_heart.config.provider_values import GEMINI_TRANSCRIBE_STT_MODEL
 from puripuly_heart.core import network_clients
 from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.diagnostics import emit_failure
@@ -44,7 +45,6 @@ from puripuly_heart.domain.recognition import (
 
 logger = logging.getLogger(__name__)
 
-GEMINI_TRANSCRIBE_STT_MODEL = "gemini-3.5-transcribe-live"
 GEMINI_TRANSCRIBE_SAMPLE_RATE_HZ = 16000
 GEMINI_TRANSCRIBE_DRAIN_TIMEOUT_S = 2.0
 GEMINI_TRANSCRIBE_MAX_SESSION_AGE_S = 9.0 * 60.0
@@ -279,8 +279,6 @@ def _transport_failure_fields(exc: BaseException | None) -> tuple[str, int | str
 
 @dataclass(slots=True)
 class GeminiTranscribeSTTBackend(STTBackend):
-    """Gemini 3.5 Transcribe Live STT Backend using the official google-genai SDK."""
-
     api_key: str
     language_codes: Sequence[str] = ()
     custom_vocabulary: Sequence[str] = ()

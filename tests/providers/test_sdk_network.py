@@ -3,12 +3,19 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import AsyncExitStack
+from dataclasses import replace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from websockets.exceptions import SecurityError
 
+from puripuly_heart.app.wiring.wiring_stt_factory import (
+    create_stt_backend_from_resolved_config,
+    resolve_self_stt_runtime_config_from_vnext,
+)
+from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core import network_clients
+from puripuly_heart.core.storage.secrets import InMemorySecretStore
 from puripuly_heart.providers.stt import elevenlabs_scribe, gemini_transcribe, sdk_network
 from puripuly_heart.providers.stt.genai_network import configure_live_network
 from puripuly_heart.providers.stt.sdk_network import deepgram_listen_connect
@@ -195,8 +202,18 @@ async def test_deepgram_concurrent_connections_keep_proxy_and_stop_independent(
     assert sessions["Token self-key"] != sessions["Token peer-key"]
 
 
+@pytest.mark.parametrize(
+    ("provider", "model_override"),
+    [
+        ("gemini_transcribe", None),
+        ("gemini_transcribe", "test-custom-live"),
+        ("rolling_free", "test-custom-live"),
+    ],
+)
 @pytest.mark.parametrize("https_proxy", [False, True])
-async def test_genai_live_verified_proxy_setup_audio_flow(certificates, monkeypatch, https_proxy):
+async def test_genai_live_verified_proxy_setup_audio_flow(
+    certificates, monkeypatch, https_proxy, provider, model_override
+):
     monkeypatch.setenv("GOOGLE_GENAI_API_VERSION", "v1")
     monkeypatch.setenv("GOOGLE_GENAI_USE_ENTERPRISE", "true")
     monkeypatch.setenv("GOOGLE_GENAI_HTTP_CLIENT", "httpx2")
@@ -205,6 +222,21 @@ async def test_genai_live_verified_proxy_setup_audio_flow(certificates, monkeypa
     messages = []
     requests = []
     clients = []
+
+    settings = AppSettingsVNext()
+    intent = settings.intent
+    stt = replace(intent.stt, provider=provider, custom_terms={"en": ["PuriPuly"]})
+    if model_override is not None:
+        stt = replace(stt, gemini_transcribe=replace(stt.gemini_transcribe, model=model_override))
+    settings = replace(
+        settings,
+        intent=replace(intent, stt=stt, languages=replace(intent.languages, source_language="en")),
+    )
+    secrets = InMemorySecretStore()
+    secrets.set("gemini_api_key", "test-key")
+    backend = create_stt_backend_from_resolved_config(
+        resolve_self_stt_runtime_config_from_vnext(settings), secrets=secrets
+    )
 
     async def handler(ws):
         requests.append(ws.request)
@@ -235,11 +267,6 @@ async def test_genai_live_verified_proxy_setup_audio_flow(certificates, monkeypa
                 return prepare(api_key, options)
 
             monkeypatch.setattr(gemini_transcribe, "_create_genai_client_sync", create_client)
-            backend = gemini_transcribe.GeminiTranscribeSTTBackend(
-                api_key="test-key",
-                language_codes=["en-US"],
-                custom_vocabulary=["PuriPuly"],
-            )
             async with asyncio.timeout(5):
                 session = await backend.open_session()
                 try:
@@ -249,13 +276,14 @@ async def test_genai_live_verified_proxy_setup_audio_flow(certificates, monkeypa
                     assert (event.text, event.is_final) == ("recognized", True)
                 finally:
                     await session.close()
+                    await backend.close()
                 with pytest.raises(StopAsyncIteration):
                     await anext(events)
     assert requests[0].path == (
         "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     )
     setup = messages[0]["setup"]
-    assert setup["model"] == "models/gemini-3.5-transcribe-live"
+    assert setup["model"] == f"models/{model_override or 'gemini-transcribe-live-1'}"
     assert setup["inputAudioTranscription"] == {
         "language_codes": ["en-US"],
         "custom_vocabulary": ["PuriPuly"],

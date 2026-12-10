@@ -1155,6 +1155,7 @@ class ApplicationControlOwner:
         )
         from puripuly_heart.config.provider_values import (
             CLOUD_FREE_TIER_STT_PROVIDERS,
+            GEMINI_TRANSCRIBE_STT_MODEL,
             MAX_CUSTOM_VOCAB_TERMS,
             DeepSeekLLMModel,
             LLMProviderName,
@@ -1168,7 +1169,6 @@ class ApplicationControlOwner:
         from puripuly_heart.config.runtime_resolution import (
             DEEPGRAM_STT_MODEL_NOVA_3,
             ELEVENLABS_SCRIBE_STT_MODEL,
-            GEMINI_TRANSCRIBE_STT_MODEL,
             QWEN_AUDIO_STT_MODEL,
             SONIOX_STT_MODEL_RT_V6,
         )

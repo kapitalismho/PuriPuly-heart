@@ -1854,6 +1854,7 @@ def test_gemini_transcribe_auto_sends_expected_language_codes_up_to_32() -> None
 
     resolved = resolve_peer_stt_runtime_config(settings)
 
+    assert resolved.model == "gemini-transcribe-live-1"
     assert resolved.source_mode == "auto"
     assert resolved.provider_options["language_codes"] == ("ko-KR", "ja-JP", "zh-TW", "en-US")
     assert resolved.provider_options["auto_language"] is True
@@ -2046,6 +2047,7 @@ def test_rolling_free_provider_resolves_directly_without_toggle() -> None:
     resolved = resolve_self_stt_runtime_config_from_vnext(settings)
     assert resolved.provider == "rolling_free"
     assert resolved.provider_options.get("mode") == "rolling_free"
+    assert resolved.provider_options.get("gemini_model") == "gemini-transcribe-live-1"
     assert resolved.provider_options.get("members") == ("gemini_transcribe",)
 
     peer_settings = _vnext(peer_stt_provider="rolling_free")

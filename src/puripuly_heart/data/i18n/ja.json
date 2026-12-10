@@ -455,7 +455,7 @@
   "provider.alibaba_beijing": "Alibaba (北京)",
   "provider.alibaba_singapore": "Alibaba (シンガポール)",
   "provider.deepgram": "Deepgram",
-  "provider.gemini_transcribe": "Gemini 3.5 Transcribe",
+  "provider.gemini_transcribe": "Gemini Transcribe Live 1",
   "provider.elevenlabs_scribe": "ElevenLabs Scribe",
   "provider.rolling_free": "自動選択\n(クラウドフリーティア)",
   "provider.rolling_free.description": "APIキーを登録すれば無料で使えます",

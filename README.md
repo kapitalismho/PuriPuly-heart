@@ -144,7 +144,7 @@ It works in many environments, including VRChat and Discord.
 |--------|------------|------|------|
 | **Deepgram** | $200 | None | No card required |
 | **ElevenLabs** | 10,000 credits | Monthly reset | No card required |
-| **Gemini 3.5 Transcribe** | Free tier | None | Practically unlimited on the free tier |
+| **Gemini Transcribe Live 1** | Free tier | None | Practically unlimited on the free tier |
 | **Alibaba Cloud** | 1M tokens per model | 90 days | Singapore region |
 | **Alibaba Cloud** | ¥300 | 1 year | Students in China |
 
@@ -217,7 +217,7 @@ By the way, while you're setting things up, why not configure ASR too?
 PuriPuly delivers the best experience when paired with a cloud ASR.
 You can also use it for free through the Cloud Free Tier option.
 
-For cloud ASR, we recommend starting with **Gemini 3.5 Transcribe**.
+For cloud ASR, we recommend starting with **Gemini Transcribe Live 1**.
 
 <details>
 <summary><h3>OpenRouter</h3></summary>
