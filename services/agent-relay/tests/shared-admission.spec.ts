@@ -97,7 +97,7 @@ describe('shared installation admission', () => {
   it.each(supportedProtocols)('allows protocol %i classifier fallback without relaxing responder rejections', async (protocol) => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      Response.json({ error: { code: 'not_found' } }, { status: 404 }));
+      Response.json({ error: { code: 401 } }, { status: 401 }));
     const env = testEnv();
     const classify = await relay.fetch(post('/v1/classify', classifyBody(protocol)), env);
     expect(classify.status).toBe(502);

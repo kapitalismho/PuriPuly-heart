@@ -35,7 +35,8 @@ export function normalizeDecision(model: DecisionModel, questions: Questions, re
   if (!isRecord(result)) throw invalidDecision();
   const usage = decisionUsage(model, result);
   const selected = checkReceipt(model, result, usage);
-  if (!isRecord(result.answers) || model !== google && typeof result.model !== 'string') throw invalidDecision();
+  if (!isRecord(result.answers)) throw invalidDecision();
+  if (model !== google && typeof result.model !== 'string') throw configuration();
   const identity = { requested_model: model, model: result.model ?? model, model_source: result.model ? 'response' : 'request' };
   const source = result.answers;
   const provider = model === google ? 'Google' : selected?.provider ?? (typeof result.provider === 'string' ? result.provider : undefined);

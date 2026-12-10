@@ -172,8 +172,9 @@ export function providerFailure(model: Model, status: number, body?: unknown, he
     }
     if (status === 403 && Array.isArray(metadata.reasons)) return new ProviderFailure('provider_refusal');
     if (status === 403 && metadata.limit_source === 'privacy_policy') return configuration();
-    if (status === 404 && model.endsWith(':free') && (native === 'model_not_found' || message === `Model not found: ${model}`)) {
-      return outage(`offering:${model}`, now + 60_000);
+    if (status === 404) {
+      if (native !== 'model_not_found' && message !== `Model not found: ${model}`) return configuration();
+      if (model.endsWith(':free')) return outage(`offering:${model}`, now + 60_000);
     }
     if (status === 429 && model.endsWith(':free') && !('provider_code' in metadata || 'provider_name' in metadata || 'raw' in metadata)) {
       const reset = Number(headers?.get('x-ratelimit-reset'));

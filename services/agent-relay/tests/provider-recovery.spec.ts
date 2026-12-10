@@ -238,6 +238,19 @@ it.each([
 });
 
 it.each([
+  ['a data-policy routing denial', () => providerError(404, 'No endpoints match your data policy')],
+  ['a refusal with no serving model', () => Response.json({ answers: { route: { type: 'refusal' } } })],
+] as const)('keeps Decider terminal after Gemini fails and Decider returns %s', async (_kind, denied) => {
+  const fetch = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(providerError(503, 'Unavailable'))
+    .mockResolvedValueOnce(denied());
+  const response = await relay.fetch(request(1, true), testEnv());
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ error: { code: 'service_shutdown' } });
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([google, decider]);
+});
+
+it.each([
   { type: 'response.failed', response: { error: { code: 'misalignment_policy_violation' } } },
   { type: 'response.failed', response: { error: { code: 'bio_policy' } } },
   { type: 'response.refusal.delta', delta: 'I cannot do that.' },
