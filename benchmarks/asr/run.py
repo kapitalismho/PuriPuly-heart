@@ -295,6 +295,16 @@ async def measured_decode(adapter, pcm, row, sampler, timeout):
     return result
 
 
+def replay_manifest_name(inputs, language, replay_channels):
+    """Self replay uses the frozen single-speaker window when the language declares one."""
+    if replay_channels == "self":
+        sources = json.loads((inputs / "sources.json").read_text(encoding="utf-8"))
+        name = sources["languages"].get(language, {}).get("self_replay")
+        if name:
+            return name
+    return f"replay-{language}.json"
+
+
 async def execute(args, configs):
     from adapters import ModelAdapter
 
@@ -532,8 +542,11 @@ async def execute(args, configs):
             del audio
             from replay import replay
 
-            manifest_path = args.inputs / f"replay-{args.language}.json"
+            manifest_name = replay_manifest_name(args.inputs, args.language, args.replay_channels)
+            manifest_path = args.inputs / manifest_name
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            metadata["replay_manifest"] = manifest_name
+            metadata["replay_window_id"] = manifest["replay_window_id"]
             metadata["replay_manifest_sha256"] = sha256(manifest_path)
             for variant in ("clean", "noise15"):
                 pcm = read_pcm(
@@ -552,6 +565,8 @@ async def execute(args, configs):
                 )
                 summary["actual_backend"] = metadata["actual_backend"]
                 summary["pcm_file_sha256"] = manifest["sha256"][variant]
+                summary["replay_manifest"] = manifest_name
+                summary["replay_window_id"] = manifest["replay_window_id"]
                 summary["replay_manifest_sha256"] = metadata["replay_manifest_sha256"]
                 save(args.output / f"{cell}-{variant}-replay-summary.json", summary)
                 print(f"{cell} replay {variant}: {summary['counts']}", flush=True)
@@ -598,10 +613,12 @@ def main():
     )
     parser.add_argument(
         "--replay-channels",
-        choices=("self", "self-peer", "peer"),
+        choices=("self", "self-mixed", "self-peer", "peer"),
         default="self",
-        help="self: Self VAD; self-peer: GPU mirror of the Self gate to two channels; "
-        "peer: production Peer VAD + SmartTurn/deadline delivery segmentation",
+        help="self: Self VAD on the language's single-speaker Self window when declared in "
+        "sources.json (else the mixed window); self-mixed: Self VAD on the mixed window; "
+        "self-peer: GPU mirror of the Self gate to two channels on the mixed window; "
+        "peer: production Peer VAD + SmartTurn/deadline delivery on the mixed window",
     )
     parser.add_argument(
         "--kanaria-worker",

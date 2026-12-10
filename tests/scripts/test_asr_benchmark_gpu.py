@@ -87,6 +87,7 @@ async def test_shared_gpu_turn_results_preserve_channel_and_raw_text(
                 adapter,
                 {
                     "language": "ko",
+                    "replay_window_id": "synthetic",
                     "duration_s": 0.032,
                     "turns": [
                         {"id": "t", "offset_s": 0, "duration_s": 0.032, "speech_end_s": 0.02}
@@ -193,7 +194,12 @@ async def test_capacity_drop_expiry_and_later_delivery_share_one_gpu_queue(
         summary = await asyncio.wait_for(
             replay(
                 adapter,
-                {"language": "en", "duration_s": duration, "turns": []},
+                {
+                    "language": "en",
+                    "replay_window_id": "synthetic",
+                    "duration_s": duration,
+                    "turns": [],
+                },
                 bytes(1024 * pairs),
                 tmp_path,
                 "clean",

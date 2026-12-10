@@ -11,11 +11,16 @@ import numpy as np
 from adapters import record_native, record_native_error, seal, turn_request
 from score import percentiles, units
 
+from puripuly_heart.app.wiring.wiring_stt_factory import (
+    build_self_capture_session_config_from_vnext,
+)
+from puripuly_heart.config.resolved import vad_exit_threshold
 from puripuly_heart.config.runtime_resolution import (
     PEER_STT_DEFAULT_VAD_HANGOVER_MS,
     PEER_STT_DEFAULT_VAD_PRE_ROLL_MS,
     PEER_STT_DEFAULT_VAD_SPEECH_THRESHOLD,
 )
+from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.audio.listen_delivery import ListenDeliveryController
 from puripuly_heart.core.audio.ownership import AudioSegmentSettingsSnapshot, PeerAudioSegmentLedger
@@ -37,9 +42,11 @@ from puripuly_heart.core.vad.silero import SileroVadOnnx
 
 SENTENCE_END = "。．.？?！!"
 BOUNDARY_WINDOW_UNITS = 3
+LEAKAGE_MATCH_RATIO = 0.5
 SELF_PATHS = (
-    "Self: production VadGating with the Self capture policy (0.3 onset / 0.2 exit, 500 ms "
-    "hangover, 500 ms ring), the backend's scoped session and decode queue, and "
+    "Self: production VadGating with the Self capture policy resolved from default settings "
+    "(build_self_capture_session_config_from_vnext; see vad_policy), the backend's scoped "
+    "session and decode queue, and "
     "SelfTranslationChannelOwner._merge_text for joining consecutive segments. Not exercised: "
     "capture-owner ingress/retention, Self merge-buffer resume timers, translation and display."
 )
@@ -51,6 +58,18 @@ PEER_PATHS = (
     "path, and the Self merge helper for joining. The mixed two-speaker window is paced through "
     "one Peer channel: not independent loopback capture, Peer caption assembly or translation."
 )
+
+
+def self_vad_policy():
+    config = build_self_capture_session_config_from_vnext(AppSettingsVNext())
+    return {
+        "ring_buffer_ms": config.ring_buffer_ms,
+        "speech_threshold": config.vad_speech_threshold,
+        "continuation_threshold": vad_exit_threshold(config.vad_speech_threshold),
+        "hangover_ms": config.vad_hangover_ms,
+        "basis": "build_self_capture_session_config_from_vnext(AppSettingsVNext()) and "
+        "vad_exit_threshold, as SelfCaptureVadAdapter applies them",
+    }
 
 
 def merge_parts(parts):
@@ -192,6 +211,82 @@ def boundary_totals(cases):
     }
 
 
+def overlap_s(row, start, end):
+    if row["source_end_s"] is None:
+        return 0.0
+    return max(0.0, min(row["source_end_s"], end) - max(row["source_start_s"], start))
+
+
+def partner_leakage(partner_turns, self_turns, rows, channel, language):
+    """Partner speech recognized on a single-speaker Self track."""
+    rows = [row for row in rows if row["channel"] == channel]
+    spans = [(t["offset_s"], t["offset_s"] + t["duration_s"]) for t in self_turns]
+    turns = []
+    for turn in partner_turns:
+        start, end = turn["offset_s"], turn["offset_s"] + turn["duration_s"]
+        covering = sorted(
+            (row for row in rows if overlap_s(row, start, end) > 0),
+            key=lambda row: row["source_start_s"],
+        )
+        partner_only = [row for row in covering if not any(overlap_s(row, *span) for span in spans)]
+        text = merge_parts([row["text"] for row in covering if row["status"] == "final"])
+        own = merge_parts(
+            [
+                t["reference"]
+                for t in self_turns
+                if any(
+                    overlap_s(row, t["offset_s"], t["offset_s"] + t["duration_s"])
+                    for row in covering
+                )
+            ]
+        )
+        hypothesis = units(text, language)
+        unexplained = [
+            hypothesis[op[2]]
+            for op in alignment(units(own, language), hypothesis)
+            if op[0] in ("insert", "sub")
+        ]
+        reference = units(turn["reference"], language)
+        matched = sum(op[0] == "match" for op in alignment(reference, unexplained))
+        nonempty_partner_only = [
+            row for row in partner_only if row["status"] == "final" and row["text"]
+        ]
+        ratio = matched / len(reference) if reference else None
+        turns.append(
+            {
+                "turn_id": turn["id"],
+                "speaker_id": turn.get("speaker_id"),
+                "covering_segments": [row["id"] for row in covering],
+                "partner_only_segments": [row["id"] for row in partner_only],
+                "partner_only_text": merge_parts([row["text"] for row in nonempty_partner_only]),
+                "unexplained_units": len(unexplained),
+                "reference_units": len(reference),
+                "matched_reference_units": matched,
+                "match_ratio": ratio,
+                "likely_leakage": bool(nonempty_partner_only)
+                or (ratio is not None and ratio >= LEAKAGE_MATCH_RATIO),
+            }
+        )
+    return {
+        "partner_turns": len(turns),
+        "partner_turns_covered_by_segments": sum(bool(t["covering_segments"]) for t in turns),
+        "partner_only_segments": sum(len(t["partner_only_segments"]) for t in turns),
+        "partner_only_nonempty_turns": sum(bool(t["partner_only_text"]) for t in turns),
+        "likely_leakage_turns": sum(t["likely_leakage"] for t in turns),
+        "matched_reference_units": sum(t["matched_reference_units"] for t in turns),
+        "reference_units": sum(t["reference_units"] for t in turns),
+        "definition": (
+            "Per partner turn: Self segments overlapping it, segments overlapping no Self "
+            "turn (partner-only), and partner reference units Levenshtein-matched within the "
+            "covering output units that the overlapping Self references do not explain "
+            "(insertions/substitutions). Likely leakage = nonempty partner-only output or match "
+            f"ratio >= {LEAKAGE_MATCH_RATIO}. Recognition errors can match common characters "
+            "by chance; partner audibility in the track is not independently established."
+        ),
+        "turns": turns,
+    }
+
+
 def observe_cpu_queue(session, observed, segments):
     coordinator = session._decode_coordinator
 
@@ -254,6 +349,13 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
     peer = channels == ("peer",)
     engine = SileroVadOnnx(root / "src/puripuly_heart/data/vad/silero_vad.onnx")
     if peer:
+        policy = {
+            "ring_buffer_ms": PEER_STT_DEFAULT_VAD_PRE_ROLL_MS,
+            "speech_threshold": PEER_STT_DEFAULT_VAD_SPEECH_THRESHOLD,
+            "continuation_threshold": vad_exit_threshold(PEER_STT_DEFAULT_VAD_SPEECH_THRESHOLD),
+            "hangover_ms": PEER_STT_DEFAULT_VAD_HANGOVER_MS,
+            "basis": "create_peer_vad_gating with the PEER_STT_DEFAULT_* settings",
+        }
         gate = create_peer_vad_gating(
             engine,
             sample_rate_hz=16000,
@@ -262,13 +364,14 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
             hangover_ms=PEER_STT_DEFAULT_VAD_HANGOVER_MS,
         )
     else:
+        policy = self_vad_policy()
         gate = VadGating(
             engine,
             sample_rate_hz=16000,
-            ring_buffer_ms=500,
-            speech_threshold=0.3,
-            continuation_threshold=0.2,
-            hangover_ms=500,
+            ring_buffer_ms=policy["ring_buffer_ms"],
+            speech_threshold=policy["speech_threshold"],
+            continuation_threshold=policy["continuation_threshold"],
+            hangover_ms=policy["hangover_ms"],
         )
     delivery = smart_turn = None
     seal_details = {}
@@ -593,8 +696,32 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
         for channel in channels
     }
     smart_turn_state = smart_turn.snapshot if smart_turn is not None else None
+    single_speaker = "partner_turns" in manifest
     return {
         "segmentation": "peer-delivery" if peer else "self-vad",
+        "vad_policy": policy,
+        "window": {
+            "replay_window_id": manifest["replay_window_id"],
+            "kind": (
+                f"single-speaker {manifest['speaker_id']} track"
+                if single_speaker
+                else "mixed two-speaker window"
+            ),
+        },
+        "partner_leakage": (
+            {
+                channel: partner_leakage(
+                    manifest["partner_turns"],
+                    manifest["turns"],
+                    rows,
+                    channel,
+                    manifest["language"],
+                )
+                for channel in channels
+            }
+            if single_speaker
+            else None
+        ),
         "production_paths": PEER_PATHS if peer else SELF_PATHS,
         "boundary_totals": {channel: boundary_totals(found) for channel, found in cases.items()},
         "boundary_cases": cases,

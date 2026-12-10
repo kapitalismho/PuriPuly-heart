@@ -338,3 +338,96 @@ def test_boundary_cases_report_join_errors_against_the_turn_reference(
     totals = replay["boundary_totals"]([case])
     assert totals["joins"] == 1 and totals["false_sentence_closures"] == expected[3]
     assert replay["boundary_cases"]([turn], rows, "self", "ja") == []
+
+
+@pytest.mark.parametrize(
+    ("channels", "language", "expected"),
+    [
+        ("self", "ja", "replay-ja-self.json"),
+        ("self-mixed", "ja", "replay-ja.json"),
+        ("peer", "ja", "replay-ja.json"),
+        ("self-peer", "ja", "replay-ja.json"),
+        ("self", "en", "replay-en.json"),
+    ],
+)
+def test_self_replay_uses_the_declared_single_speaker_window(
+    tmp_path, monkeypatch, channels, language, expected
+):
+    sources = {"languages": {"ja": {"self_replay": "replay-ja-self.json"}, "en": {}}}
+    (tmp_path / "sources.json").write_text(json.dumps(sources), encoding="utf-8")
+    runner = load_runner(monkeypatch)
+    assert runner["replay_manifest_name"](tmp_path, language, channels) == expected
+
+
+def test_committed_ja_self_window_is_one_speaker_with_partner_turns(monkeypatch):
+    inputs = Path(adapters.__file__).parent / "inputs"
+    name = load_runner(monkeypatch)["replay_manifest_name"](inputs, "ja", "self")
+    manifest = json.loads((inputs / name).read_text(encoding="utf-8"))
+    mixed = json.loads((inputs / "replay-ja.json").read_text(encoding="utf-8"))
+    assert (
+        manifest["channel"] == "self" and manifest["replay_window_id"] != mixed["replay_window_id"]
+    )
+    assert {t["speaker_id"] for t in manifest["turns"]} == {manifest["speaker_id"]}
+    assert manifest["speaker_id"] not in {t["speaker_id"] for t in manifest["partner_turns"]}
+    assert {t["id"] for t in manifest["turns"] + manifest["partner_turns"]} == {
+        t["id"] for t in mixed["turns"]
+    }
+
+
+def test_partner_leakage_separates_partner_output_from_self_speech(monkeypatch):
+    load_runner(monkeypatch)
+    replay = runpy.run_path(str(Path(adapters.__file__).parent / "replay.py"))
+    own = [
+        {"id": "s1", "offset_s": 0.0, "duration_s": 4.0, "reference": "今日は雨です。"},
+        {"id": "s2", "offset_s": 8.0, "duration_s": 4.0, "reference": "明日は晴れます。"},
+    ]
+    partner = [
+        {
+            "id": "p1",
+            "offset_s": 5.0,
+            "duration_s": 2.0,
+            "reference": "そうなんですか",
+            "speaker_id": "x",
+        },
+        {
+            "id": "p2",
+            "offset_s": 13.0,
+            "duration_s": 2.0,
+            "reference": "なるほどね",
+            "speaker_id": "x",
+        },
+        {
+            "id": "p3",
+            "offset_s": 16.0,
+            "duration_s": 2.0,
+            "reference": "本当ですか",
+            "speaker_id": "x",
+        },
+    ]
+
+    def row(name, start, end, text):
+        return {
+            "id": name,
+            "channel": "self",
+            "source_start_s": start,
+            "source_end_s": end,
+            "status": "final",
+            "text": text,
+        }
+
+    rows = [
+        row("a", 0.0, 4.2, "今日は雨です"),
+        row("b", 5.1, 6.8, "そうなんですか"),
+        row("c", 8.0, 14.0, "明日は晴れますなるほどね"),
+        row("d", 16.2, 17.0, ""),
+    ]
+    found = replay["partner_leakage"](partner, own, rows, "self", "ja")
+    by_turn = {t["turn_id"]: t for t in found["turns"]}
+    assert by_turn["p1"]["partner_only_segments"] == ["b"]
+    assert by_turn["p1"]["partner_only_text"] == "そうなんですか"
+    assert by_turn["p1"]["likely_leakage"]
+    assert by_turn["p2"]["partner_only_segments"] == []
+    assert by_turn["p2"]["matched_reference_units"] == 5 and by_turn["p2"]["likely_leakage"]
+    assert by_turn["p3"]["partner_only_segments"] == ["d"]
+    assert not by_turn["p3"]["likely_leakage"] and by_turn["p3"]["match_ratio"] == 0
+    assert (found["likely_leakage_turns"], found["partner_only_nonempty_turns"]) == (2, 1)
