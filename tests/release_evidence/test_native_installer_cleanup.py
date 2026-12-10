@@ -186,10 +186,6 @@ def _selected_packaging() -> tuple[dict[str, bytes], dict[str, bytes], dict]:
     removed = {
         "site-packages/numpy/_core/tests/test_numeric.py": b"numpy-test",
         "site-packages/scipy/signal/tests/test_signaltools.py": b"scipy-test",
-        **{
-            f"site-packages/Scripts/{name}": f"sherpa-{name}".encode()
-            for name in ("onnxruntime.dll", "sherpa-onnx-c-api.dll", "sherpa-onnx-cxx-api.dll")
-        },
     }
     old_preloads = {
         f"_runtime/local_qwen/{name}": f"python-onnx-{name}".encode()
@@ -197,17 +193,11 @@ def _selected_packaging() -> tuple[dict[str, bytes], dict[str, bytes], dict]:
     }
     current = {
         **{
-            path.replace("Scripts/", "sherpa_onnx/lib/"): payload
-            for path, payload in removed.items()
-            if "/Scripts/" in path
-        },
-        **{
             path.replace("_runtime/local_qwen/", "site-packages/onnxruntime/capi/"): payload
             for path, payload in old_preloads.items()
         },
         "site-packages/numpy/testing/__init__.py": b"public-testing-helper",
         "site-packages/scipy/_lib/_testutils.py": b"scipy-import-helper",
-        "site-packages/Scripts/sherpa-onnx-c-api.lib": b"unselected-import-library",
     }
     obsolete = {**removed, **old_preloads}
     evidence = {
@@ -310,7 +300,8 @@ def test_packaging_cleanup_rejects_ambiguous_or_unproven_evidence(defect: str) -
         "models/old/model.onnx",
         "settings.json",
         "site-packages/numpy/testing/__init__.py",
-        "site-packages/Scripts/sherpa-onnx-c-api.lib",
+        "site-packages/Scripts/sherpa-onnx-c-api.dll",
+        "kanaria_asr_worker/onnxruntime.dll",
         "site-packages/colorama/tests/test_ansi.py",
     ],
 )
@@ -356,26 +347,15 @@ def test_packaging_cleanup_preserves_independent_exact_ownership_alternatives() 
     }
 
 
-@pytest.mark.parametrize("counterpart", ["sherpa", "onnx"])
 @pytest.mark.parametrize("defect", ["missing", "changed"])
-def test_packaging_cleanup_requires_matching_retained_native_counterparts(
-    counterpart: str, defect: str
-) -> None:
+def test_packaging_cleanup_requires_matching_retained_python_onnxruntime(defect: str) -> None:
     _, current, evidence = _selected_packaging()
-    path = (
-        "site-packages/sherpa_onnx/lib/onnxruntime.dll"
-        if counterpart == "sherpa"
-        else "site-packages/onnxruntime/capi/onnxruntime.dll"
-    )
+    path = "site-packages/onnxruntime/capi/onnxruntime.dll"
     if defect == "missing":
         del current[path]
     else:
         current[path] = b"different-build"
-    old_path = (
-        "site-packages/Scripts/onnxruntime.dll"
-        if counterpart == "sherpa"
-        else "_runtime/local_qwen/onnxruntime.dll"
-    )
+    old_path = "_runtime/local_qwen/onnxruntime.dll"
     with pytest.raises(ValueError):
         _selected_plan(current, evidence, retired=(_row(old_path, b"old-wheel-counterpart"),))
 
@@ -615,6 +595,7 @@ def test_native_python_upgrade_removes_old_distributions_and_loose_source(tmp_pa
         "sherpa_onnx_core": ("1.13.4", "1.13.8", "2.0.3"),
         "zeroconf": ("0.150.0", "0.154.0"),
     }
+    retained = {"onnxruntime": {"1.32.0"}, "zeroconf": {"0.154.0"}}
     old = {"third_party/soxr/zeroconf-0.150.0.tar.gz": b"old licensed source"}
     shared = "site-packages/zeroconf/__init__.py"
     prior_shared = {shared: b"old zeroconf module"}
@@ -628,7 +609,7 @@ def test_native_python_upgrade_removes_old_distributions_and_loose_source(tmp_pa
     }
     for name, versions in packages.items():
         for version in versions:
-            files = current if version == versions[-1] else old
+            files = current if version in retained.get(name, ()) else old
             prefix = f"site-packages/{name}-{version}.dist-info"
             files[f"{prefix}/METADATA"] = f"Name: {name}\nVersion: {version}\n".encode()
             files[f"{prefix}/WHEEL"] = b"Wheel-Version: 1.0\n"
@@ -666,7 +647,7 @@ def test_native_python_upgrade_removes_old_distributions_and_loose_source(tmp_pa
 
     assert process.returncode == 0, detail
     assert {name: versions(name) for name in packages} == {
-        name: {pins[-1]} for name, pins in packages.items()
+        name: retained.get(name, set()) for name in packages
     }
     assert all(not (root / path).exists() for path in old)
     assert all((root / path).read_bytes() == data for path, data in (current | protected).items())

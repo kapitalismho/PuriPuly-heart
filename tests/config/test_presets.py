@@ -197,10 +197,16 @@ def test_credentials_in_endpoints_or_options_never_become_preset_payload(endpoin
 
 
 @pytest.mark.parametrize(
-    ("channel", "retired"), [("stt", "local_granite"), ("peer_stt", "local_fun_asr_mlt_nano")]
+    ("channel", "retired", "replacement"),
+    [
+        ("stt", "local_granite", "local_cpu_auto"),
+        ("peer_stt", "local_fun_asr_mlt_nano", "local_cpu_auto"),
+        ("stt", "local_parakeet_ja", "local_kanaria_ja"),
+        ("peer_stt", "local_parakeet_ja", "local_kanaria_ja"),
+    ],
 )
 def test_retired_asr_choice_migrates_in_saved_preset_without_losing_other_options(
-    tmp_path, channel, retired
+    tmp_path, channel, retired, replacement
 ) -> None:
     base = AppSettingsVNext()
     raw = to_dict(base)
@@ -221,7 +227,7 @@ def test_retired_asr_choice_migrates_in_saved_preset_without_losing_other_option
 
     loaded = load_vnext_settings(path)
     assert loaded.ok and loaded.migrated and loaded.backup_path.read_bytes() == original
-    configuration[channel]["provider"] = "local_cpu_auto"
+    configuration[channel]["provider"] = replacement
     reopened = load_vnext_settings(path)
     assert reopened.ok and not reopened.migrated
     first, second, _ = reopened.settings.intent.presets.slots

@@ -321,7 +321,7 @@ async def test_peer_capture_owner_requests_provider_and_never_constructs_it() ->
         ("local_gigaam", True),
         ("local_fun_asr_nano", True),
         ("local_cohere_nano", True),
-        ("local_parakeet_ja", False),
+        ("local_kanaria_ja", False),
         ("local_qwen_gpu", False),
         ("soniox", False),
     ],

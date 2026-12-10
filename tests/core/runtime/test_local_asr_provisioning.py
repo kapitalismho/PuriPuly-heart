@@ -26,9 +26,9 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_GPU_MODEL_ID,
     COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
     LOCAL_GPU_MODEL_IDS,
     LOCAL_QWEN_GPU_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
     InstalledLocalSTTManifest,
     LocalSTTAssetFile,
@@ -154,7 +154,7 @@ async def test_owner_snapshot_keeps_independent_cpu_availability_and_cpu_auto_co
     None
 ):
     states = _all_states()
-    states[PARAKEET_JAPANESE_MODEL_ID] = _state("invalid", PARAKEET_JAPANESE_MODEL_ID)
+    states[KANARIA_JAPANESE_MODEL_ID] = _state("invalid", KANARIA_JAPANESE_MODEL_ID)
     owner = _owner(MutableProvisioningBackend(states))
 
     snapshot = await owner.inspect_cpu()
@@ -162,10 +162,10 @@ async def test_owner_snapshot_keeps_independent_cpu_availability_and_cpu_auto_co
     assert snapshot.cpu_auto_available is False
     assert snapshot.state_for(COHERE_NANO_MODEL_ID).status == "ready"
     assert snapshot.state_for(FUN_ASR_NANO_MODEL_ID).status == "ready"
-    assert snapshot.state_for(PARAKEET_JAPANESE_MODEL_ID).status == "invalid"
+    assert snapshot.state_for(KANARIA_JAPANESE_MODEL_ID).status == "invalid"
     assert snapshot.status_for((FUN_ASR_NANO_MODEL_ID,)) == "ready"
     assert snapshot.unavailable_model_ids(REQUIRED_CPU_LOCAL_STT_MODEL_IDS) == (
-        PARAKEET_JAPANESE_MODEL_ID,
+        KANARIA_JAPANESE_MODEL_ID,
     )
 
     await owner.close()
@@ -176,7 +176,7 @@ async def test_owner_marks_only_the_model_with_invalid_manifest_authority_invali
     backend = MutableProvisioningBackend(_all_states())
 
     def manifest_loader(model_id: str):
-        if model_id == PARAKEET_JAPANESE_MODEL_ID:
+        if model_id == KANARIA_JAPANESE_MODEL_ID:
             return load_local_stt_asset_manifest(COHERE_NANO_MODEL_ID)
         return load_local_stt_asset_manifest(model_id)
 
@@ -184,7 +184,7 @@ async def test_owner_marks_only_the_model_with_invalid_manifest_authority_invali
 
     snapshot = await owner.inspect_cpu()
 
-    assert snapshot.state_for(PARAKEET_JAPANESE_MODEL_ID).status == "invalid"
+    assert snapshot.state_for(KANARIA_JAPANESE_MODEL_ID).status == "invalid"
     assert snapshot.state_for(COHERE_NANO_MODEL_ID).status == "ready"
     assert snapshot.state_for(FUN_ASR_NANO_MODEL_ID).status == "ready"
 
@@ -305,7 +305,7 @@ async def test_targeted_cohere_gpu_install_preserves_ready_qwen_and_verifies_its
 @pytest.mark.asyncio
 async def test_targeted_cpu_repair_preserves_valid_models_and_reports_progress() -> None:
     states = _all_states()
-    states[PARAKEET_JAPANESE_MODEL_ID] = _state("invalid", PARAKEET_JAPANESE_MODEL_ID)
+    states[KANARIA_JAPANESE_MODEL_ID] = _state("invalid", KANARIA_JAPANESE_MODEL_ID)
     backend = MutableProvisioningBackend(states)
     snapshots = []
     owner = _owner(backend, state_changed=snapshots.append)
@@ -314,15 +314,15 @@ async def test_targeted_cpu_repair_preserves_valid_models_and_reports_progress()
     task = owner.start_install(
         LocalASRInstallRequest(
             backend="cpu",
-            model_ids=(PARAKEET_JAPANESE_MODEL_ID,),
+            model_ids=(KANARIA_JAPANESE_MODEL_ID,),
             locale="ja",
             origin="manual",
         )
     )
     result = await task
 
-    assert backend.install_calls == [PARAKEET_JAPANESE_MODEL_ID]
-    assert result.installed_model_ids == (PARAKEET_JAPANESE_MODEL_ID,)
+    assert backend.install_calls == [KANARIA_JAPANESE_MODEL_ID]
+    assert result.installed_model_ids == (KANARIA_JAPANESE_MODEL_ID,)
     assert result.failed_model_ids == ()
     assert result.snapshot.cpu_auto_available is True
     assert result.snapshot.state_for(COHERE_NANO_MODEL_ID).status == "ready"

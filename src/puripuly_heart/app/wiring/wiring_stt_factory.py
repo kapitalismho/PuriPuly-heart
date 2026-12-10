@@ -10,6 +10,7 @@ from pathlib import Path
 from puripuly_heart.app.adapters.asr_worker_process import DefaultASRWorkerProcessFactory
 from puripuly_heart.app.services.local_asr.local_asr_selection import (
     LOCAL_CPU_PROVIDERS,
+    local_asr_uses_kanaria_hotwords,
     resolve_local_asr_selection,
 )
 from puripuly_heart.config.alibaba_connection import resolve_alibaba_connection
@@ -49,7 +50,6 @@ from puripuly_heart.config.runtime_resolution import (
     STT_PROVIDER_ELEVENLABS_SCRIBE,
     STT_PROVIDER_GEMINI_TRANSCRIBE,
     STT_PROVIDER_LOCAL_CPU_AUTO,
-    STT_PROVIDER_LOCAL_PARAKEET_JAPANESE,
     STT_PROVIDER_QWEN_AUDIO,
     STT_PROVIDER_ROLLING_FREE,
     STT_PROVIDER_SONIOX,
@@ -68,6 +68,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_GPU_MODEL_ID,
     COHERE_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
 )
 from puripuly_heart.core.local_asr.local_stt_catalog import (
     LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER,
@@ -504,6 +505,9 @@ def _self_stt_custom_vocabulary_signature_for_provider(
 ) -> tuple[bool, tuple[str, ...]]:
     provider = settings.intent.stt.provider
     enabled = settings.intent.stt.custom_vocabulary_enabled
+    if local_asr_uses_kanaria_hotwords(provider, source_languages[0]):
+        terms = _self_stt_custom_terms(settings, source_languages)
+        return bool(terms), terms
     if provider in {
         STTProviderName.DEEPGRAM.value,
         STTProviderName.SONIOX.value,
@@ -1288,6 +1292,7 @@ def create_stt_backend_from_resolved_config(
             stream_label=stream_label,
             process_factory=asr_process_factory or DefaultASRWorkerProcessFactory(),
             attempt_log_sink=basic_log_sink,
+            hotwords=keyterms,
         )
     if (model_id := LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER.get(config.provider)) is not None:
         from puripuly_heart.providers.stt.local_cpu import create_local_cpu_backend
@@ -1300,6 +1305,7 @@ def create_stt_backend_from_resolved_config(
             stream_label=stream_label,
             process_factory=asr_process_factory or DefaultASRWorkerProcessFactory(),
             attempt_log_sink=basic_log_sink,
+            hotwords=keyterms,
         )
     if config.provider in LOCAL_GPU_PROVIDERS:
         if gpu_runtime is None:
@@ -1569,7 +1575,7 @@ def resolve_peer_stt_config(settings: AppSettingsVNext) -> ResolvedPeerSTTConfig
         STTProviderName.LOCAL_COHERE_NANO,
         STTProviderName.LOCAL_GIGAAM,
         STTProviderName.LOCAL_FUN_ASR_NANO,
-        STTProviderName.LOCAL_PARAKEET_JAPANESE,
+        STTProviderName.LOCAL_KANARIA_JAPANESE,
         STTProviderName.LOCAL_QWEN_GPU,
         STTProviderName.LOCAL_COHERE_GPU,
     }:
@@ -1741,8 +1747,7 @@ def build_peer_capture_session_config_from_vnext(
         local_provider=local_provider,
         release_backend_after=(
             LOCAL_ASR_IDLE_RELEASE_SECONDS
-            if backend.provider in LOCAL_CPU_PROVIDERS
-            and backend.provider != STT_PROVIDER_LOCAL_PARAKEET_JAPANESE
+            if backend.provider in LOCAL_CPU_PROVIDERS and model_id != KANARIA_JAPANESE_MODEL_ID
             else None
         ),
         warmup=True,

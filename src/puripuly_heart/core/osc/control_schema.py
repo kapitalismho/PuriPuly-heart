@@ -72,7 +72,7 @@ ASR_IDS: Final[Mapping[int, str]] = MappingProxyType(
     {
         0: "local_cpu_auto",
         1: "local_cpu_auto",
-        2: "local_parakeet_ja",
+        2: "local_kanaria_ja",
         3: "local_cpu_auto",
         4: "local_qwen_gpu",
         5: "deepgram",

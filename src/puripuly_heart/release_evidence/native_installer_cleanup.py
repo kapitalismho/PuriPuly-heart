@@ -132,10 +132,6 @@ def _packaging_obsolete_files(
             row.sha256,
         ):
             raise ValueError(f"removed file lacks matching obsolete ownership: {row.path}")
-    scripts_dlls = {
-        f"site-packages/scripts/{name}"
-        for name in ("onnxruntime.dll", "sherpa-onnx-c-api.dll", "sherpa-onnx-cxx-api.dll")
-    }
     old_preloads = {
         f"_runtime/local_qwen/{name}": f"site-packages/onnxruntime/capi/{name}"
         for name in ("onnxruntime.dll", "onnxruntime_providers_shared.dll")
@@ -151,15 +147,8 @@ def _packaging_obsolete_files(
                 and parts[1] in {"numpy", "scipy"}
                 and "tests" in parts[2:-1]
             )
-            if key not in scripts_dlls and not dependency_test:
+            if not dependency_test:
                 raise ValueError(f"unsupported packaging removal path: {row.path}")
-            if key in scripts_dlls:
-                counterpart = native.get(f"site-packages/sherpa_onnx/lib/{parts[-1]}")
-                if counterpart is None or (row.bytes, row.sha256) != (
-                    counterpart.bytes,
-                    counterpart.sha256,
-                ):
-                    raise ValueError(f"unproven retained sherpa DLL identity: {row.path}")
         else:
             counterpart = native.get(old_preloads.get(key, ""))
             if counterpart is None or (row.bytes, row.sha256) != (

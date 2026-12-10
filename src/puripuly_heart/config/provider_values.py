@@ -48,7 +48,7 @@ class STTProviderName(str, Enum):
     LOCAL_COHERE_NANO = "local_cohere_nano"
     LOCAL_GIGAAM = "local_gigaam"
     LOCAL_FUN_ASR_NANO = "local_fun_asr_nano"
-    LOCAL_PARAKEET_JAPANESE = "local_parakeet_ja"
+    LOCAL_KANARIA_JAPANESE = "local_kanaria_ja"
     LOCAL_QWEN_GPU = "local_qwen_gpu"
     LOCAL_COHERE_GPU = "local_cohere_gpu"
     DEEPGRAM = "deepgram"

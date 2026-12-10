@@ -106,8 +106,8 @@ def _model_label(model_id: object) -> str:
         return "GigaAM-v4"
     if "fun-asr-nano" in normalized:
         return "Fun-ASR-Nano"
-    if "parakeet" in normalized:
-        return "Parakeet"
+    if "kanaria" in normalized:
+        return "Kanaria"
     if "qwen" in normalized:
         return "Qwen"
     return "selected model"

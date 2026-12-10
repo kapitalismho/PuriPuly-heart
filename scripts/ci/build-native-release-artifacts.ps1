@@ -179,6 +179,9 @@ function Assert-NativeInstalledRuntime {
     $gpu = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot "PuriPulyHeartASRWorker.exe") `
         -ArgumentList @("--version") -StateRoot $StateRoot
     if ($gpu.Output -ne $appVersion) { throw "$Label ASR worker version mismatch." }
+    $kanaria = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.kanaria_worker_executable) `
+        -ArgumentList @("--version") -StateRoot $StateRoot
+    if ($kanaria.Output -ne $appVersion) { throw "$Label Kanaria ASR worker version mismatch." }
 }
 
 function Remove-InstallerLifecycleInstallations {
@@ -481,13 +484,15 @@ try {
         "--soxr-manifest", (Join-Path $BuildRoot "soxr-release-inputs\manifest.json"),
         "--output", (Join-Path $evidenceRoot "release-target-validation.json")
     )
+    $layout = Get-Content -LiteralPath (Join-Path $repoRoot "native\windows_host\artifact-layout.json") -Raw -Encoding utf8 | ConvertFrom-Json
     $metadataCheck = "import sys; from pathlib import Path; from puripuly_heart.release_evidence.release_identity import verify_pe_product_metadata; [verify_pe_product_metadata(Path(p), expected_version=sys.argv[1]) for p in sys.argv[2:]]"
     $hostExe = Join-Path $OutputDir "PuriPulyHeart.exe"
     Invoke-Checked -FilePath $ToolPython -ArgumentList @(
         "-c", $metadataCheck, $appVersion, $hostExe,
         (Join-Path $OutputDir "PuriPulyHeartOverlay.exe"),
         (Join-Path $OutputDir "PuriPulyHeartVoiceInput.exe"),
-        (Join-Path $OutputDir "PuriPulyHeartASRWorker.exe")
+        (Join-Path $OutputDir "PuriPulyHeartASRWorker.exe"),
+        (Join-Path $OutputDir $layout.kanaria_worker_executable)
     )
     New-Item -ItemType Directory -Path $smokeRoot | Out-Null
     Assert-NativeInstalledRuntime -RuntimeRoot $OutputDir -StateRoot $smokeRoot -Label "packaged"

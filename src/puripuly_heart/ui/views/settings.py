@@ -90,7 +90,10 @@ from puripuly_heart.app.ports.ui_presentation import SettingsRenderResult
 from puripuly_heart.app.services.http_extension_registry import (
     HttpExtensionRegistryService,
 )
-from puripuly_heart.app.services.local_asr.local_asr_selection import resolve_local_asr_selection
+from puripuly_heart.app.services.local_asr.local_asr_selection import (
+    local_asr_uses_kanaria_hotwords,
+    resolve_local_asr_selection,
+)
 from puripuly_heart.config.alibaba_connection import workspace_api_host_region
 from puripuly_heart.config.desktop_overlay_values import (
     DESKTOP_FLET_DEFAULT_BACKGROUND_ALPHA,
@@ -297,7 +300,7 @@ _STT_UI_PROVIDERS = (
     STTProviderName.LOCAL_COHERE_NANO,
     STTProviderName.LOCAL_GIGAAM,
     STTProviderName.LOCAL_FUN_ASR_NANO,
-    STTProviderName.LOCAL_PARAKEET_JAPANESE,
+    STTProviderName.LOCAL_KANARIA_JAPANESE,
     STTProviderName.LOCAL_COHERE_GPU,
     STTProviderName.LOCAL_QWEN_GPU,
     STTProviderName.ROLLING_FREE,
@@ -357,7 +360,7 @@ _STT_SECTION_BY_PROVIDER: dict[STTProviderName, str] = {
     STTProviderName.LOCAL_COHERE_NANO: "settings.stt.section.cpu_inference",
     STTProviderName.LOCAL_GIGAAM: "settings.stt.section.cpu_inference",
     STTProviderName.LOCAL_FUN_ASR_NANO: "settings.stt.section.cpu_inference",
-    STTProviderName.LOCAL_PARAKEET_JAPANESE: "settings.stt.section.cpu_inference",
+    STTProviderName.LOCAL_KANARIA_JAPANESE: "settings.stt.section.cpu_inference",
 }
 _TRANSLATION_MODEL_LABEL_KEYS = {
     TranslationModel.INDEX_TRANSLATE_35B: "provider.index_translate_35b",
@@ -376,7 +379,7 @@ _LOCAL_STT_PROVIDERS = frozenset(
         STTProviderName.LOCAL_COHERE_NANO,
         STTProviderName.LOCAL_GIGAAM,
         STTProviderName.LOCAL_FUN_ASR_NANO,
-        STTProviderName.LOCAL_PARAKEET_JAPANESE,
+        STTProviderName.LOCAL_KANARIA_JAPANESE,
         STTProviderName.LOCAL_QWEN_GPU,
         STTProviderName.LOCAL_COHERE_GPU,
     }
@@ -4249,6 +4252,7 @@ class SettingsView(ft.Column):
                 ),
             )
             self._custom_vocab_tag_editor.set_terms(list(state.custom_vocabulary_terms))
+            self._update_api_visibility()
         if control in {
             "PuriPuly_SelfASR",
             "PuriPuly_PeerASR",
@@ -4617,7 +4621,10 @@ class SettingsView(ft.Column):
         stt: STTProviderName,
         peer_stt: STTProviderName,
     ) -> None:
-        self._custom_vocab_card.visible = stt in _CUSTOM_VOCABULARY_STT_PROVIDERS
+        self._custom_vocab_card.visible = (
+            stt in _CUSTOM_VOCABULARY_STT_PROVIDERS
+            or local_asr_uses_kanaria_hotwords(stt.value, self._current_source_language())
+        )
         self._peer_auto_languages_card.visible = peer_stt in _PEER_LANGUAGE_HINT_STT_PROVIDERS
         _update_control_if_mounted(self._custom_vocab_card)
         _update_control_if_mounted(self._peer_auto_languages_card)

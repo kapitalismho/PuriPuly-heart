@@ -776,7 +776,7 @@ async def test_cloud_final_continuous_speech_survives_six_seconds_and_cuts_at_te
         "local_gigaam",
         "local_fun_asr_nano",
         "local_cohere_nano",
-        "local_parakeet_ja",
+        "local_kanaria_ja",
         "local_qwen_gpu",
         "custom",
         "custom_offline",

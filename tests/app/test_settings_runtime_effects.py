@@ -16,6 +16,7 @@ from puripuly_heart.app.wiring.wiring_provider_runtime import (
 from puripuly_heart.app.wiring.wiring_stt_factory import (
     build_peer_capture_session_config_from_vnext,
     build_peer_stt_runtime_signature_from_vnext,
+    build_self_stt_provider_request_from_vnext,
 )
 from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
     build_translation_runtime_config,
@@ -24,6 +25,7 @@ from puripuly_heart.config.prompts import get_translation_prompt_template
 from puripuly_heart.config.runtime_resolution import OPENAI_MODEL_GPT_6_LUNA
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core.orchestrator.configuration import TranslationRuntimeConfigurationOwner
+from tests.app.test_recognition_probe import ProbeRuntime, assert_isolated
 from tests.core.test_self_translation_low_latency import BlockingLLMProvider
 from tests.helpers.fakes import RecordingOscQueue
 from tests.helpers.translation_owners import compose_translation_test_harness
@@ -127,6 +129,58 @@ def _transition_without_capture(
         peer_source_mode_changed=False,
         desktop_runtime_controls=(),
     )
+
+
+@pytest.mark.asyncio
+async def test_kanaria_hint_change_rebinds_idle_self_for_recognition_probe(
+    tmp_path, monkeypatch
+) -> None:
+    base = AppSettingsVNext()
+    initial = replace(
+        base,
+        intent=replace(
+            base.intent,
+            languages=replace(base.intent.languages, source_language="ja"),
+            stt=replace(base.intent.stt, provider="local_kanaria_ja", custom_terms={}),
+        ),
+    )
+    updated = replace(
+        initial,
+        intent=replace(
+            initial.intent,
+            stt=replace(initial.intent.stt, custom_terms={"ja": ["アイリ"]}),
+        ),
+    )
+    fixture = ProbeRuntime(tmp_path, monkeypatch)
+    fixture.requests["self"] = build_self_stt_provider_request_from_vnext(initial)
+    owner = TranslationRuntimeConfigurationOwner(
+        build_translation_runtime_config(project_translation_runtime_settings_from_vnext(initial))
+    )
+    adapter = _adapter_for_apply(owner)
+    del adapter._self_runtime_converged
+    adapter._pipeline.local_asr_runtime = fixture.runtime
+    adapter._self_capture = lambda: SimpleNamespace(
+        snapshot=SimpleNamespace(desired_active=False, failure_reason=None)
+    )
+
+    async def prepare_idle_provider(_smooth: bool) -> None:
+        await fixture.attach("self")
+
+    adapter._replace_self_stt = prepare_idle_provider
+    try:
+        await fixture.attach("self")
+        fixture.requests["self"] = build_self_stt_provider_request_from_vnext(updated)
+        await adapter.apply_after_persist(
+            _transition_without_capture(initial, updated),
+            strict_runtime_errors=True,
+            reload_settings_view=False,
+        )
+        result = await fixture.submit("self")
+        assert_isolated(result)
+        assert result["recognition_result"] == "succeeded"
+        assert fixture.construction[-1].custom_terms == {"ja": ("アイリ",)}
+    finally:
+        await fixture.close()
 
 
 @pytest.mark.asyncio

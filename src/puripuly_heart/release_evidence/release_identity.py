@@ -70,7 +70,6 @@ PACKAGED_LICENSE_PATHS = (
     f"zeroconf-{_ZEROCONF_VERSION}.dist-info/licenses/COPYING",
     "onnxruntime/LICENSE",
     "onnxruntime/ThirdPartyNotices.txt",
-    "sherpa_onnx-2.0.3.dist-info/licenses/LICENSE",
     "sounddevice-0.5.5.dist-info/licenses/LICENSE",
     "charset_normalizer-3.4.4.dist-info/licenses/LICENSE",
     "cffi-2.0.0.dist-info/licenses/AUTHORS",

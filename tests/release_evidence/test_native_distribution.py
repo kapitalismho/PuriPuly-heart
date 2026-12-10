@@ -395,7 +395,7 @@ def test_bundle_cli_and_manifest_preserve_required_payload(
     assert "app/puripuly_heart/data/prompts/system.txt" in inventory
 
 
-def test_release_target_reports_missing_voice_worker_and_referenced_binding(tmp_path: Path) -> None:
+def test_release_target_reports_missing_worker_payload_and_voice_binding(tmp_path: Path) -> None:
     repo = Path(__file__).resolve().parents[2]
     actions = tmp_path / "app/puripuly_heart/data/voice_input/actions.json"
     actions.parent.mkdir(parents=True)
@@ -410,6 +410,8 @@ def test_release_target_reports_missing_voice_worker_and_referenced_binding(tmp_
         )
     assert "PuriPulyHeartVoiceInput.exe" in str(missing.value)
     assert "touch-default.json" in str(missing.value)
+    assert "PuriPulyHeartKanariaASRWorker.exe" in str(missing.value)
+    assert repr(str(tmp_path / "kanaria_asr_worker/onnxruntime.dll")) in str(missing.value)
 
 
 def test_bundled_voice_input_actions_resolve_for_either_selected_hand(

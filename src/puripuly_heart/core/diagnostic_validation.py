@@ -306,8 +306,7 @@ _STT_STARTUP_FAILURE_TYPES: Final = frozenset(
         "LocalSTTAssetError",
         "LocalSTTModelMissingError",
         "LocalSTTManifestInvalidError",
-        "LocalSherpaRuntimeBootstrapError",
-        "LocalParakeetSherpaLoadError",
+        "LocalKanariaLoadError",
         "ProviderReadinessError",
         "SelfCaptureIngressError",
     }

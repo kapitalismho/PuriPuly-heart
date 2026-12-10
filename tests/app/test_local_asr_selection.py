@@ -11,8 +11,8 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
     LOCAL_QWEN_GPU_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
 )
 
@@ -23,7 +23,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
         ("en-US", COHERE_NANO_MODEL_ID),
         ("zh_CN", FUN_ASR_NANO_MODEL_ID),
         ("ko-KR", COHERE_NANO_MODEL_ID),
-        ("ja-JP", PARAKEET_JAPANESE_MODEL_ID),
+        ("ja-JP", KANARIA_JAPANESE_MODEL_ID),
         ("fr-FR", COHERE_NANO_MODEL_ID),
         ("vi-VN", COHERE_NANO_MODEL_ID),
         ("pt-BR", COHERE_NANO_MODEL_ID),
@@ -59,8 +59,8 @@ def test_cpu_auto_routes_only_the_selected_language_model(language: str, model_i
         ("local_gigaam", " EN_us ", GIGAAM_MODEL_ID, True),
         ("local_fun_asr_nano", "zh-TW", FUN_ASR_NANO_MODEL_ID, True),
         ("local_fun_asr_nano", "en", FUN_ASR_NANO_MODEL_ID, False),
-        ("local_parakeet_ja", "ja", PARAKEET_JAPANESE_MODEL_ID, True),
-        ("local_parakeet_ja", "en", PARAKEET_JAPANESE_MODEL_ID, False),
+        ("local_kanaria_ja", "ja", KANARIA_JAPANESE_MODEL_ID, True),
+        ("local_kanaria_ja", "en", KANARIA_JAPANESE_MODEL_ID, False),
         ("local_cpu_auto", "fr", COHERE_NANO_MODEL_ID, True),
         ("local_cpu_auto", "ca", None, False),
         ("local_cpu_auto", "uk", None, False),
@@ -87,7 +87,7 @@ def test_selection_preserves_intent_without_cpu_cloud_or_gpu_fallback(
         ("local_cohere_nano", COHERE_NANO_MODEL_ID),
         ("local_gigaam", GIGAAM_MODEL_ID),
         ("local_fun_asr_nano", FUN_ASR_NANO_MODEL_ID),
-        ("local_parakeet_ja", PARAKEET_JAPANESE_MODEL_ID),
+        ("local_kanaria_ja", KANARIA_JAPANESE_MODEL_ID),
     ],
 )
 def test_direct_cpu_selection_requires_only_its_selected_asset(

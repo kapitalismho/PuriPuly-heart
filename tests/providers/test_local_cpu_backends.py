@@ -4,7 +4,6 @@ import asyncio
 import logging
 import threading
 from pathlib import Path
-from types import SimpleNamespace
 from uuid import uuid4
 
 import numpy as np
@@ -18,7 +17,7 @@ from puripuly_heart.core.diagnostics import exception_diagnostics
 from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
     InstalledLocalSTTManifest,
     LocalSTTInstallState,
@@ -38,43 +37,14 @@ from puripuly_heart.core.stt.backend import (
     STTSessionProjection,
 )
 from puripuly_heart.providers.stt import local_cpu as local_cpu_module
-from puripuly_heart.providers.stt import local_parakeet_sherpa as parakeet_module
-from puripuly_heart.providers.stt import local_session as local_session_module
 from puripuly_heart.providers.stt.local_cpu import (
     LocalCPUAutoSTTBackend,
     LocalCPUAutoUnavailableError,
 )
-from puripuly_heart.providers.stt.local_parakeet_sherpa import (
-    LocalParakeetJapaneseSherpaSTTBackend,
-    LocalParakeetSherpaInferenceError,
-    create_local_parakeet_japanese_sherpa_recognizer,
-)
+from tests.providers import offline_backend as offline_backend_module
+from tests.providers.offline_backend import OfflineBackendStub, StubDecodeError
 
 SCOPED_PROJECTION = STTSessionProjection(mode="scoped", provider_epoch_id="local-epoch")
-
-
-class _ConfigNode:
-    def __init__(self, **kwargs: object) -> None:
-        self.__dict__.update(kwargs)
-
-
-class _NemoConfig(_ConfigNode):
-    def __init__(self, model: str) -> None:
-        super().__init__(model=model)
-
-
-class _Recognizer:
-    def __init__(self, config: object) -> None:
-        self.config = config
-
-
-def _fake_sherpa() -> object:
-    return SimpleNamespace(
-        OfflineNemoEncDecCtcModelConfig=_NemoConfig,
-        OfflineModelConfig=_ConfigNode,
-        FeatureExtractorConfig=_ConfigNode,
-        OfflineRecognizerConfig=_ConfigNode,
-    )
 
 
 def _ready_snapshot() -> LocalCPUInstallSnapshot:
@@ -116,9 +86,9 @@ def _scoped_request(
     return STTProviderTurnRequest(
         identity=identity,
         settings=AudioSegmentSettingsSnapshot(
-            provider_id="local_parakeet_ja",
-            provider_signature=("local_parakeet_ja",),
-            runtime_signature=("local_parakeet_ja",),
+            provider_id="local_kanaria_ja",
+            provider_signature=("local_kanaria_ja",),
+            runtime_signature=("local_kanaria_ja",),
             source_mode="desktop",
             source_language="en",
             expected_languages=("en",),
@@ -135,14 +105,14 @@ def _scoped_request(
 @pytest.mark.parametrize(
     "backend_type",
     [
-        pytest.param(LocalParakeetJapaneseSherpaSTTBackend, id="parakeet-ja"),
+        pytest.param(OfflineBackendStub, id="offline"),
     ],
 )
 @pytest.mark.parametrize("channel", ["self", "peer"])
 async def test_local_cpu_scoped_decode_snapshots_pcm_and_emits_one_terminal(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    backend_type: type[LocalParakeetJapaneseSherpaSTTBackend],
+    backend_type: type[OfflineBackendStub],
     channel: str,
 ) -> None:
     backend = backend_type(model_dir=tmp_path)
@@ -194,7 +164,7 @@ async def test_local_cpu_overlap_preserves_queued_successor_after_predecessor_de
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=tmp_path)
+    backend = OfflineBackendStub(model_dir=tmp_path)
     decode_gate = asyncio.Event()
     decode_calls = 0
 
@@ -258,7 +228,7 @@ async def test_local_cpu_timed_out_decode_keeps_queued_successor_classified_and_
     tmp_path: Path,
     late_a_result: str,
 ) -> None:
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
+    backend = OfflineBackendStub(
         model_dir=tmp_path,
         active_decode_timeout_s=0.01,
     )
@@ -336,7 +306,7 @@ async def test_local_cpu_scoped_empty_error_and_close_terminal_matrix(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=tmp_path)
+    backend = OfflineBackendStub(model_dir=tmp_path)
 
     async def ensure() -> object:
         return object()
@@ -396,7 +366,7 @@ async def test_local_cpu_active_timeout_holds_handoff_and_model_until_repeated_o
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
+    backend = OfflineBackendStub(
         model_dir=tmp_path,
         active_decode_timeout_s=0.01,
     )
@@ -417,7 +387,7 @@ async def test_local_cpu_active_timeout_holds_handoff_and_model_until_repeated_o
             raise
         return "late result"
 
-    monkeypatch.setattr(local_session_module, "run_owned_thread_call", blocking_owned_call)
+    monkeypatch.setattr(offline_backend_module, "run_owned_thread_call", blocking_owned_call)
     session = await backend.open_session(projection=SCOPED_PROJECTION)
     request = _scoped_request(1)
     await session.begin_turn(request)
@@ -489,41 +459,24 @@ async def test_local_cpu_active_timeout_holds_handoff_and_model_until_repeated_o
     assert backend._recognizer is None
 
 
-def test_parakeet_japanese_recognizer_uses_nemo_ctc_asset_contract(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(parakeet_module, "_recognizer_class", lambda: (_fake_sherpa(), _Recognizer))
-
-    recognizer = create_local_parakeet_japanese_sherpa_recognizer(
-        model_dir=Path("C:/models/parakeet-ja"),
-        num_threads=3,
-    )
-
-    model_config = recognizer.config.model_config
-    assert model_config.nemo_ctc.model.endswith("model.int8.onnx")
-    assert model_config.tokens.endswith("tokens.txt")
-    assert recognizer.config.feat_config.sampling_rate == 16000
-    assert recognizer.config.feat_config.feature_dim == 80
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "backend_type",
     [
-        LocalParakeetJapaneseSherpaSTTBackend,
+        OfflineBackendStub,
     ],
 )
 async def test_direct_local_cpu_models_preserve_full_audio_on_speech_end(
     monkeypatch: pytest.MonkeyPatch,
-    backend_type: type[LocalParakeetJapaneseSherpaSTTBackend],
+    backend_type: type[OfflineBackendStub],
 ) -> None:
     decoded: list[np.ndarray] = []
 
-    async def ensure_recognizer(_self: LocalParakeetJapaneseSherpaSTTBackend) -> object:
+    async def ensure_recognizer(_self: OfflineBackendStub) -> object:
         return object()
 
     async def decode(
-        _self: LocalParakeetJapaneseSherpaSTTBackend,
+        _self: OfflineBackendStub,
         samples_f32: np.ndarray,
     ) -> str:
         decoded.append(samples_f32.copy())
@@ -548,58 +501,28 @@ async def test_direct_local_cpu_models_preserve_full_audio_on_speech_end(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("backend_type", "model_id"),
-    [
-        (LocalParakeetJapaneseSherpaSTTBackend, PARAKEET_JAPANESE_MODEL_ID),
-    ],
-)
-async def test_parakeet_backend_validates_its_own_strict_manifest_before_load(
-    monkeypatch: pytest.MonkeyPatch,
-    backend_type: type[LocalParakeetJapaneseSherpaSTTBackend],
-    model_id: str,
-) -> None:
-    validations: list[tuple[Path, str]] = []
-
-    def validate(model_dir: Path, *, manifest: object) -> object:
-        validations.append((model_dir, manifest.model_id))
-        return object()
-
-    monkeypatch.setattr(local_session_module, "validate_local_stt_runtime_ready", validate)
-    monkeypatch.setattr(backend_type, "_create_recognizer", lambda self: object())
-    model_dir = Path(f"C:/models/{model_id}")
-    backend = backend_type(model_dir=model_dir)
-
-    session = await backend.open_session()
-
-    assert validations == [(model_dir, model_id)]
-    await session.close()
-    await backend.close()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
     "backend_type",
     [
-        LocalParakeetJapaneseSherpaSTTBackend,
+        OfflineBackendStub,
     ],
 )
 @pytest.mark.parametrize("blocked_stage", ["validation", "recognizer"])
 async def test_direct_local_cpu_close_prevents_open_resurrection(
     monkeypatch: pytest.MonkeyPatch,
-    backend_type: type[LocalParakeetJapaneseSherpaSTTBackend],
+    backend_type: type[OfflineBackendStub],
     blocked_stage: str,
 ) -> None:
     stage_started = threading.Event()
     release_stage = threading.Event()
     recognizer = object()
 
-    def validate(self: LocalParakeetJapaneseSherpaSTTBackend) -> None:
+    def validate(self: OfflineBackendStub) -> None:
         _ = self
         if blocked_stage == "validation":
             stage_started.set()
             release_stage.wait(timeout=2.0)
 
-    def create(self: LocalParakeetJapaneseSherpaSTTBackend) -> object:
+    def create(self: OfflineBackendStub) -> object:
         _ = self
         if blocked_stage == "recognizer":
             stage_started.set()
@@ -630,7 +553,7 @@ async def test_direct_local_cpu_close_prevents_open_resurrection(
 @pytest.mark.parametrize(
     ("language", "expected_model"),
     [
-        ("ja-JP", PARAKEET_JAPANESE_MODEL_ID),
+        ("ja-JP", KANARIA_JAPANESE_MODEL_ID),
         ("en-US", COHERE_NANO_MODEL_ID),
         ("ru-RU", GIGAAM_MODEL_ID),
     ],
@@ -881,7 +804,7 @@ async def test_local_cpu_attempt_performance_separates_queue_wait_and_decode_rtf
     queue_now = 1.0
     decode_times = iter((10.0, 10.5))
     basic_logs: list[tuple[str, int]] = []
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
+    backend = OfflineBackendStub(
         model_dir=Path("C:/models/qwen"),
         stream_label="self",
         queue_clock=lambda: queue_now,
@@ -922,7 +845,7 @@ async def test_local_cpu_zero_audio_does_not_publish_fabricated_attempt_metrics(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     basic_logs: list[tuple[str, int]] = []
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
+    backend = OfflineBackendStub(
         model_dir=Path("C:/models/qwen"),
         stream_label="self",
         attempt_log_sink=lambda message, level: basic_logs.append((message, level)),
@@ -952,7 +875,7 @@ async def test_local_cpu_failed_started_attempt_retains_decode_timing(
 ) -> None:
     decode_times = iter((20.0, 20.25))
     basic_logs: list[tuple[str, int]] = []
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
+    backend = OfflineBackendStub(
         model_dir=Path("C:/models/qwen"),
         stream_label="peer",
         queue_clock=lambda: 3.0,
@@ -964,7 +887,7 @@ async def test_local_cpu_failed_started_attempt_retains_decode_timing(
         return object()
 
     async def decode(_samples: np.ndarray) -> str:
-        raise LocalParakeetSherpaInferenceError("private failure detail")
+        raise StubDecodeError("private failure detail")
 
     monkeypatch.setattr(backend, "_ensure_recognizer", ensure_recognizer)
     monkeypatch.setattr(backend, "decode_f32", decode)
@@ -974,7 +897,7 @@ async def test_local_cpu_failed_started_attempt_retains_decode_timing(
     events = session.events()
     await session.on_speech_end()
     boundary = await anext(events)
-    with pytest.raises(LocalParakeetSherpaInferenceError, match="private failure detail"):
+    with pytest.raises(StubDecodeError, match="private failure detail"):
         await anext(events)
 
     assert boundary == STTBackendTranscriptEvent(text="", is_final=True)
@@ -998,7 +921,7 @@ async def test_local_cpu_expiry_emits_boundary_without_decode(
     first_started = asyncio.Event()
     release_first = asyncio.Event()
     decoded = 0
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
+    backend = OfflineBackendStub(
         model_dir=Path("C:/models/qwen"),
         stream_label="self",
         queue_clock=lambda: queue_now,
@@ -1052,11 +975,11 @@ async def test_cpu_auto_close_drains_backend_type_preparation_without_late_deleg
     finished = threading.Event()
     delegates = []
 
-    def prepare(_model_id: str) -> type[LocalParakeetJapaneseSherpaSTTBackend]:
+    def prepare(_model_id: str) -> type[OfflineBackendStub]:
         loop.call_soon_threadsafe(entered.set)
         try:
             assert release.wait(3)
-            return LocalParakeetJapaneseSherpaSTTBackend
+            return OfflineBackendStub
         finally:
             finished.set()
 

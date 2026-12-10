@@ -829,9 +829,13 @@ def test_full_setup_compiles_current_model_include_and_emits_canonical_product_m
         "PuriPulyHeartOverlay.exe",
         "PuriPulyHeartVoiceInput.exe",
         "PuriPulyHeartASRWorker.exe",
+        "kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe",
+        "kanaria_asr_worker/onnxruntime.dll",
     ):
         payload = f"nonexecuted packaging fixture {name}".encode()
-        (probe["package"] / name).write_bytes(payload)
+        path = probe["package"] / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
         inventory.append(
             {"path": name, "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
         )

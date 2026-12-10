@@ -22,11 +22,7 @@ from typing import Any
 
 from packaging.requirements import Requirement
 
-from puripuly_heart.release_evidence.native_packaging_pruning import (
-    ONNX_CAPI_RELATIVE_DIR,
-    ONNX_PRELOAD_DLLS,
-    prune_runtime_dependencies,
-)
+from puripuly_heart.release_evidence.native_packaging_pruning import prune_runtime_dependencies
 from puripuly_heart.release_evidence.native_pe import stage_vc_runtime
 
 _LAYOUT_SCHEMA = "puripuly-heart/native-artifact-layout/v1"
@@ -99,10 +95,11 @@ class NativeArtifactLayout:
             "soxr_runtime_root",
             "soxr_compliance_root",
             "llama_runtime_root",
-            "local_sherpa_runtime_root",
             "overlay_executable",
             "voice_input_executable",
             "asr_worker_executable",
+            "kanaria_worker_executable",
+            "kanaria_ort_dll",
             "openvr_dll",
             "artifact_manifest",
         }
@@ -127,10 +124,12 @@ class NativeArtifactLayout:
             raise ValueError("native Python executable must be python.exe")
         if values["stdlib_archive"] != "python314.zip":
             raise ValueError("native standard library archive must be python314.zip")
-        if values["local_sherpa_runtime_root"] != str(ONNX_CAPI_RELATIVE_DIR):
-            raise ValueError(
-                "native sherpa preload must use the canonical ONNX Runtime capi directory"
-            )
+        if (
+            values["kanaria_worker_executable"]
+            != "kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe"
+            or values["kanaria_ort_dll"] != "kanaria_asr_worker/onnxruntime.dll"
+        ):
+            raise ValueError("Kanaria worker and ONNX Runtime must use the canonical worker paths")
         if values["python_archive"] != str(
             PurePosixPath(values["application_root"]) / "python.zip"
         ):
@@ -436,6 +435,8 @@ def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -
             "overlay_executable",
             "voice_input_executable",
             "asr_worker_executable",
+            "kanaria_worker_executable",
+            "kanaria_ort_dll",
             "openvr_dll",
         )
     }
@@ -459,10 +460,8 @@ def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -
         ),
         target_root / "site-packages/soxr/soxr.dll",
         target_root.joinpath("site-packages", *_SOUNDDEVICE_STANDARD_DLL.parts),
-        *(
-            layout.resolve(target_root, "local_sherpa_runtime_root") / name
-            for name in ONNX_PRELOAD_DLLS
-        ),
+        required_paths["kanaria_ort_dll"].with_name("LICENSE"),
+        required_paths["kanaria_ort_dll"].with_name("ThirdPartyNotices.txt"),
         *(
             target_root / name
             for name in (

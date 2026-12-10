@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from puripuly_heart.release_evidence.native_distribution import (
-    NativeArtifactLayout,
     bundle_runtime,
     compile_runtime,
     create_manifest,
@@ -22,7 +21,6 @@ from puripuly_heart.release_evidence.native_distribution import (
 from puripuly_heart.release_evidence.native_packaging_pruning import (
     ONNX_PRELOAD_DLLS,
     PRUNING_SCHEMA,
-    SHERPA_DUPLICATE_DLLS,
     prune_runtime_dependencies,
 )
 
@@ -108,15 +106,6 @@ def staged_dependencies(tmp_path: Path, selected_test_files: dict[str, bytes]) -
                 }
             )
         _wheel(root, name, version, "cp314-cp314-win_amd64", files)
-    sherpa = {}
-    for dll in SHERPA_DUPLICATE_DLLS:
-        sherpa[f"Scripts/{dll}"] = dll.encode()
-        sherpa[f"sherpa_onnx/lib/{dll}"] = dll.encode()
-    for library in ("sherpa-onnx-c-api.lib", "sherpa-onnx-cxx-api.lib"):
-        sherpa[f"Scripts/{library}"] = b"retained import library"
-        sherpa[f"sherpa_onnx/lib/{library}"] = b"retained import library"
-    sherpa["Scripts/unrelated.dll"] = b"not selected"
-    _wheel(root, "sherpa_onnx_core", "2.0.3", "py3-none-win_amd64", sherpa)
     _wheel(
         root,
         "onnxruntime",
@@ -132,7 +121,6 @@ def staged_dependencies(tmp_path: Path, selected_test_files: dict[str, bytes]) -
         },
     )
     _write(root, "unrelated/tests/test_keep.py", b"VALUE = 42\n")
-    _write(root, "sherpa_onnx-2.0.3.dist-info/licenses/LICENSE", b"wrapper license")
     return tmp_path
 
 
@@ -177,17 +165,12 @@ def test_pruning_removes_only_qualified_files_and_rewrites_owned_records(
 ) -> None:
     root = staged_dependencies
     before = _files(root)
-    expected_removed = {f"site-packages/{path}" for path in selected_test_files} | {
-        "site-packages/Scripts/onnxruntime.dll",
-        "site-packages/Scripts/sherpa-onnx-c-api.dll",
-        "site-packages/Scripts/sherpa-onnx-cxx-api.dll",
-    }
+    expected_removed = {f"site-packages/{path}" for path in selected_test_files}
     expected_records = {
         f"site-packages/{wheel}/RECORD"
         for wheel in (
             "numpy-2.5.1.dist-info",
             "scipy-1.18.0.dist-info",
-            "sherpa_onnx_core-2.0.3.dist-info",
         )
     }
 
@@ -198,7 +181,6 @@ def test_pruning_removes_only_qualified_files_and_rewrites_owned_records(
     assert evidence["schema"] == PRUNING_SCHEMA
     assert removed.keys() == expected_removed
     assert set(before) - set(after) == removed.keys()
-    assert len([path for path in removed if path.startswith("site-packages/Scripts/")]) == 3
     for path, row in removed.items():
         assert set(row) == {"path", "bytes", "sha256"}
         assert row["bytes"] == len(before[path])
@@ -220,7 +202,6 @@ def test_pruning_removes_only_qualified_files_and_rewrites_owned_records(
     assert {row["name"]: row["version"] for row in evidence["source_wheels"]} == {
         "numpy": "2.5.1",
         "scipy": "1.18.0",
-        "sherpa-onnx-core": "2.0.3",
         "onnxruntime": "1.32.0",
     }
     for wheel in evidence["source_wheels"]:
@@ -243,10 +224,6 @@ def test_pruning_removes_only_qualified_files_and_rewrites_owned_records(
     for path, data in before.items():
         if path not in expected_removed and path not in expected_records:
             assert after[path] == data
-    assert (
-        after["site-packages/sherpa_onnx/lib/onnxruntime.dll"]
-        != after["site-packages/onnxruntime/capi/onnxruntime.dll"]
-    )
     assert after["site-packages/numpy/testing/__init__.py"] == b"VALUE = 42\n"
     assert after["site-packages/scipy/special/tests/test_hyp2f1.py"] == b"VALUE = 42\n"
     assert {row["path"] for row in evidence["retained_test_payloads"]} == {
@@ -264,7 +241,6 @@ def test_pruning_removes_only_qualified_files_and_rewrites_owned_records(
         "record",
         "canonical",
         "nonordinary",
-        "duplicate",
         "unowned",
         "compiled",
         "archived",
@@ -283,29 +259,11 @@ def test_pruning_preflight_preserves_every_input_on_rejection(
     elif failure == "record":
         _write(site, "numpy/tests/test_contract.py", b"modified")
     elif failure == "canonical":
-        (site / "sherpa_onnx/lib/onnxruntime.dll").unlink()
+        (site / "onnxruntime/capi/onnxruntime.dll").unlink()
     elif failure == "nonordinary":
-        (site / "sherpa_onnx/lib/onnxruntime.dll").unlink()
-        (site / "sherpa_onnx/lib/onnxruntime.dll").mkdir()
-    elif failure == "duplicate":
-        rows = list(
-            csv.reader((site / "sherpa_onnx_core-2.0.3.dist-info/RECORD").read_text().splitlines())
-        )
-        _wheel(
-            site,
-            "sherpa_onnx_core",
-            "2.0.3",
-            "py3-none-win_amd64",
-            {
-                row[0]: (
-                    b"different"
-                    if row[0] == "Scripts/onnxruntime.dll"
-                    else (site / row[0]).read_bytes()
-                )
-                for row in rows
-                if not row[0].startswith("sherpa_onnx_core-")
-            },
-        )
+        path = site / "onnxruntime/capi/onnxruntime.dll"
+        path.unlink()
+        path.mkdir()
     elif failure == "unowned":
         _write(site, "scipy/signal/tests/unknown.py", b"VALUE = 42\n")
     elif failure == "compiled":
@@ -374,18 +332,3 @@ def test_pruning_exclusions_flow_into_bytecode_archive_index_and_final_inventory
         assert index[module] == source
         assert f"_native_dependencies/{Path(source).with_suffix('.pyc').as_posix()}" in names
     _assert_signal_runtime(root, bundled=True)
-    assert (
-        NativeArtifactLayout.load(layout_path).resolve(root, "local_sherpa_runtime_root")
-        == root / "site-packages/onnxruntime/capi"
-    )
-
-
-def test_layout_rejects_the_obsolete_onnx_preload_directory(tmp_path: Path) -> None:
-    source = Path(__file__).resolve().parents[2] / "native/windows_host/artifact-layout.json"
-    payload = json.loads(source.read_text(encoding="utf-8"))
-    payload["local_sherpa_runtime_root"] = "_runtime/local_qwen"
-    candidate = tmp_path / "layout.json"
-    candidate.write_text(json.dumps(payload), encoding="utf-8")
-
-    with pytest.raises(ValueError, match="canonical ONNX Runtime capi"):
-        NativeArtifactLayout.load(candidate)
