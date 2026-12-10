@@ -160,7 +160,9 @@ Use `settings choices` to inspect available ASR providers, `asr set` to select o
 
 CPU Auto supports 15 base language codes: Nano for `ar/de/el/en/es/fr/it/ko/nl/pl/pt/vi`, Parakeet for `ja`, Fun-ASR-Nano for `zh`, and GigaAM for `ru`. Unsupported source languages are refused without a GPU or cloud fallback. Saved Granite/Fun-ASR-MLT choices migrate per channel to CPU Auto; their existing weight files are preserved.
 
-Qwen3-ASR 1.7B Q6_K and Cohere Transcribe 2 2B Q6_K are separate GPU choices. Only one GPU model is resident; both channels may share it. A conflicting model request fails without interrupting the active channel. Stop the channels using the resident model before activating another model.
+Qwen3-ASR 1.7B Q6_K and Cohere Transcribe 2 2B Q6_K are separate GPU choices. Cohere 2B uses the source language configured for the channel; it does not accept a second language hint.
+
+Use `asr set` to switch directly between installed GPU models without stopping capture on the selected channel, provided the other channel is not using the current model. Self and Peer can share one GPU model but cannot run different GPU models at the same time. If the other channel still uses the current model, the switch is rejected without interrupting its recognition. Stop the other channel before retrying.
 
 For a multi-model installation, inspect the terminal operation as well as each asset. Active `models status` activities expose `failed_model_ids`; a later successful member does not erase an earlier failure. Asset operations do not change the selected provider.
 

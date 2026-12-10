@@ -68,6 +68,7 @@ def _snapshot(
 ) -> SimpleNamespace:
     return SimpleNamespace(
         gpu=SimpleNamespace(
+            phase="ready",
             active_channels=channels,
             retry_required=retry_required,
         )

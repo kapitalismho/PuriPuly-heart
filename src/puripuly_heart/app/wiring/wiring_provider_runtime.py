@@ -499,7 +499,7 @@ def compose_provider_runtime(
         registered = effective_http_extensions.snapshot.get(extension.definition.id)
         return registered is not None and registered.fingerprint == extension.fingerprint
 
-    def preset_gpu_restart_required(current: AppSettingsVNext) -> bool:
+    def resident_gpu_restart_required(current: AppSettingsVNext, *, preset: bool) -> bool:
         runtime = local_asr_runtime_provider()
         if runtime is None:
             return False
@@ -509,16 +509,19 @@ def compose_provider_runtime(
         owner = self_capture_provider()
         self_desired = owner is not None and owner.snapshot.desired_active
         peer_desired = peer().desired_active(peer_state(current))
-        if ("self" in gpu.active_channels and not self_desired) or (
-            "peer" in gpu.active_channels and not peer_desired
+        if preset and (
+            ("self" in gpu.active_channels and not self_desired)
+            or ("peer" in gpu.active_channels and not peer_desired)
         ):
             return False
         self_model = (
-            LOCAL_GPU_MODEL_BY_PROVIDER.get(current.intent.stt.provider) if self_desired else None
+            LOCAL_GPU_MODEL_BY_PROVIDER.get(current.intent.stt.provider)
+            if self_desired or "self" in gpu.active_channels
+            else None
         )
         peer_model = (
             LOCAL_GPU_MODEL_BY_PROVIDER.get(current.intent.peer_stt.provider)
-            if peer_desired
+            if peer_desired or "peer" in gpu.active_channels
             else None
         )
         if self_model and peer_model and self_model != peer_model:
@@ -527,10 +530,17 @@ def compose_provider_runtime(
         return requested_model is not None and (
             (gpu.configured_model_id is not None and gpu.configured_model_id != requested_model)
             or (
-                gpu.configured_device_id is not None
+                preset
+                and gpu.configured_device_id is not None
                 and gpu.configured_device_id != current.intent.stt.gpu_device_id
             )
         )
+
+    def settings_gpu_restart_required(current: object, next_value: object) -> bool:
+        next_settings = canonical_settings(cast(AppSettingsVNext, next_value))
+        return provider_runtime_requires_gpu_restart(
+            canonical_settings(cast(AppSettingsVNext, current)), next_settings
+        ) or resident_gpu_restart_required(next_settings, preset=False)
 
     def translation_provider_matches(current: AppSettingsVNext) -> bool:
         return signature_state.llm_matches(llm_signature(current), llm_runtime_provider())
@@ -883,10 +893,7 @@ def compose_provider_runtime(
             )
         ),
         llm_signature_builder=llm_signature,
-        gpu_restart_decision=lambda current, next_value: provider_runtime_requires_gpu_restart(
-            canonical_settings(current),
-            canonical_settings(next_value),
-        ),
+        gpu_restart_decision=settings_gpu_restart_required,
         self_runtime_convergence=effects.self_runtime_convergence,
         peer_runtime_convergence=effects.peer_runtime_convergence,
         preset_translation_converged=lambda current: translation_converged(
@@ -901,8 +908,8 @@ def compose_provider_runtime(
         apply_preset_translation=lambda current, extension: apply_preset_translation(
             cast(AppSettingsVNext, current), extension
         ),
-        preset_gpu_restart_required=lambda current: preset_gpu_restart_required(
-            cast(AppSettingsVNext, current)
+        preset_gpu_restart_required=lambda current: resident_gpu_restart_required(
+            cast(AppSettingsVNext, current), preset=True
         ),
         preset_extension_current=preset_extension_current,
     )

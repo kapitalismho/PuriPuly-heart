@@ -1272,6 +1272,13 @@ class LocalASRProviderRuntimeOwner:
                         model_id=model_id,
                     )
                     if readiness.gpu.phase not in {"available", "ready"}:
+                        if (
+                            request.reason == "settings_restart"
+                            and readiness.gpu.configured_device_id == request.device_id
+                            and readiness.gpu.configured_model_id is not None
+                            and readiness.gpu.configured_model_id != model_id
+                        ):
+                            return readiness
                         unavailable_phase = readiness.gpu.phase
                         unavailable_failure_code = readiness.gpu.failure_code
                 current_gpu_channels = {

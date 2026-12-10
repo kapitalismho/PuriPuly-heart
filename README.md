@@ -167,10 +167,6 @@ GPU inference runs on Vulkan. It works regardless of the vendor — Radeon or Ar
 | Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI-compatible API | — | — |
 
-CPU Auto is the default and supports 15 source languages: Nano handles Arabic, German, Greek, English, Spanish, French, Italian, Korean, Dutch, Polish, Portuguese and Vietnamese; Parakeet handles Japanese, Fun-ASR-Nano handles Mandarin Chinese, and GigaAM handles Russian. It uses the configured source language, not automatic language detection. Other languages are rejected without switching to GPU or cloud.
-
-Saved Granite or Fun-ASR-MLT selections migrate to CPU Auto on the affected channel; existing downloaded weights are preserved. Qwen remains the default GPU model, with Cohere 2B as a separate choice. Both channels can share one GPU model, but cannot run different GPU models at once; stop the channels using the current model before switching.
-
 **LLM**
 
 | Model | Runtime | Quantization |

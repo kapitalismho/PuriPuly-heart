@@ -45,6 +45,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_GPU_MODEL_ID,
     COHERE_NANO_MODEL_ID,
     LOCAL_QWEN_GPU_MODEL_ID,
+    LocalSTTInstallState,
 )
 from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.peer_capture import (
@@ -1066,11 +1067,19 @@ async def test_dormant_gpu_activation_cleans_up_without_opening_source(tmp_path,
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("initial", "target"),
-    [("local_qwen_gpu", "local_cohere_gpu"), ("local_cohere_gpu", "local_qwen_gpu")],
+    ("initial", "target", "mode"),
+    [
+        (initial, target, mode)
+        for initial, target in [
+            ("local_qwen_gpu", "local_cohere_gpu"),
+            ("local_cohere_gpu", "local_qwen_gpu"),
+        ]
+        for mode in ["preset", "settings", "dormant", "conflicting_peer", "missing"]
+    ]
+    + [("local_qwen_gpu", "local_cohere_gpu", "unsupported_language")],
 )
-async def test_same_device_preset_replaces_only_demanded_gpu_model_and_keeps_recognizing(
-    composed_app, tmp_path, monkeypatch, initial, target
+async def test_same_device_gpu_model_change_preserves_other_capture_and_keeps_recognizing(
+    composed_app, tmp_path, monkeypatch, initial, target, mode
 ):
     _, http, create = composed_app
     assets = MutableProvisioningBackend(_all_states())
@@ -1089,53 +1098,116 @@ async def test_same_device_preset_replaces_only_demanded_gpu_model_and_keeps_rec
     app, presentation = create()
     await app.start()
     control = app.control()
+    runtime = control.pipeline.local_asr_runtime
     capture = control.pipeline.self_capture
     monkeypatch.setattr(capture, "_source_factory", lambda _: RecordingSource())
     monkeypatch.setattr(capture, "_vad_factory", lambda _: object())
     monkeypatch.setattr(capture, "_run_audio_loop", loop.run)
-    old = app.compatibility_settings()
-    active = replace(old, intent=replace(old.intent, stt=replace(old.intent.stt, provider=initial)))
-    assert (await app.apply_preset_candidate(active)).applied
-    opened = await headless.operation(
-        app, "capture.set", {"channel": "self", "enabled": True}, "talk"
-    )
-    assert opened["status"] == "applied"
-    await asyncio.wait_for(loop.started.wait(), 1)
-    runtime = control.pipeline.local_asr_runtime
+    current = app.compatibility_settings()
+    device = current.intent.stt.gpu_device_id
+    if mode == "preset":
+        candidate = replace(
+            current,
+            intent=replace(current.intent, stt=replace(current.intent.stt, provider=initial)),
+        )
+        assert (await app.apply_preset_candidate(candidate)).applied
+    else:
+        selected = await headless.operation(
+            app,
+            "provider.apply",
+            {"channel": "both" if mode == "conflicting_peer" else "self", "provider": initial},
+            "initial",
+        )
+        assert selected["status"] == "applied"
+    if mode == "unsupported_language":
+        current = app.compatibility_settings()
+        candidate = replace(
+            current,
+            intent=replace(
+                current.intent, languages=replace(current.intent.languages, source_language="ru")
+            ),
+        )
+        assert (await app.apply_preset_candidate(candidate)).applied
+    if mode == "dormant":
+        probe = await headless.operation(app, "recognition.probe", {"channel": "self"}, "first")
+        assert probe["recognition_result"] == "succeeded"
+    else:
+        opened = await headless.operation(
+            app, "capture.set", {"channel": "self", "enabled": True}, "talk"
+        )
+        assert opened["status"] == "applied"
+        await asyncio.wait_for(loop.started.wait(), 1)
     assert runtime.snapshot.gpu.active_channels == {"self"}
     assert runtime.snapshot.gpu.configured_model_id == LOCAL_GPU_MODEL_BY_PROVIDER[initial]
-    before = (await control.query("capture.channels", {}))["channels"]
-    assert before["self"]["desired_active"] and before["self"]["effective_active"]
-    assert not before["peer"]["desired_active"] and not before["peer"]["effective_active"]
 
-    current = app.compatibility_settings()
-    candidate = replace(
-        current, intent=replace(current.intent, stt=replace(current.intent.stt, provider=target))
-    )
-    applied = await app.apply_preset_candidate(candidate)
-    assert applied.saved and applied.applied
-    assert app.preset_runtime_converged(candidate)
-    assert runtime.snapshot.gpu.configured_model_id == LOCAL_GPU_MODEL_BY_PROVIDER[target]
-    assert runtime.snapshot.gpu.configured_device_id == active.intent.stt.gpu_device_id
-    assert runtime.snapshot.gpu.active_channels == {"self"} and first.is_closed
+    target_model = LOCAL_GPU_MODEL_BY_PROVIDER[target]
+    if mode == "conflicting_peer":
+        peer = await runtime.replace_provider(
+            replace(
+                _gpu_build_request("peer", provider=initial, warmup=True),
+                gpu_device_id=device,
+            ),
+            start=True,
+        )
+        assert peer.status == "applied", peer.failure_code
+    before = (await control.query("capture.channels", {}))["channels"]
+    assert before["self"]["desired_active"] == (mode != "dormant")
+    assert before["self"]["effective_active"] == (mode != "dormant")
+    assert not before["peer"]["desired_active"] and not before["peer"]["effective_active"]
+    if mode == "missing":
+        assets.states[target_model] = LocalSTTInstallState(status="missing")
+    rejected = mode in {"conflicting_peer", "missing", "unsupported_language"}
+    if mode == "preset":
+        current = app.compatibility_settings()
+        candidate = replace(
+            current,
+            intent=replace(current.intent, stt=replace(current.intent.stt, provider=target)),
+        )
+        applied = await app.apply_preset_candidate(candidate)
+        assert applied.saved and applied.applied
+        assert app.preset_runtime_converged(candidate)
+    else:
+        applied = await headless.operation(
+            app, "provider.apply", {"channel": "self", "provider": target}, "switch"
+        )
+        assert applied["status"] == ("degraded" if rejected else "applied")
+    expected_model = LOCAL_GPU_MODEL_BY_PROVIDER[initial] if rejected else target_model
+    expected_channels = {"self", "peer"} if mode == "conflicting_peer" else {"self"}
+    assert runtime.snapshot.gpu.configured_model_id == expected_model
+    assert runtime.snapshot.gpu.configured_device_id == device
+    assert runtime.snapshot.gpu.active_channels == expected_channels
+    assert first.is_closed == (not rejected)
     after = (await control.query("capture.channels", {}))["channels"]
-    assert after["self"]["desired_active"] and after["self"]["effective_active"]
+    assert after["self"]["desired_active"] == before["self"]["desired_active"]
+    assert after["self"]["effective_active"] == before["self"]["effective_active"]
     assert after["peer"] == before["peer"]
 
-    sink = loop.calls[-1]["sink"]
-    utterance = uuid4()
-    pcm = np.ones(1600, dtype=np.float32)
-    await sink.handle_vad_event(SpeechStart(utterance, pcm[:0], pcm))
-    await sink.handle_vad_event(SpeechEnd(utterance))
-    await headless.wait_until(lambda: presentation.dashboard.transcript == "self-1")
-    assert not first.transcribe_calls and len(second.transcribe_calls) == 1
-    assert second.activate_calls == [
-        (tmp_path / LOCAL_GPU_MODEL_BY_PROVIDER[target], active.intent.stt.gpu_device_id)
-    ]
-    engine = runtime.current_provider("self")
-    assert (await app.apply_preset_candidate(candidate)).applied
-    assert runtime.current_provider("self") is engine and not second.is_closed
-    assert workers.modes == ["discovery", "persistent", "persistent"]
+    if mode == "dormant":
+        assert not loop.calls
+        probe = await headless.operation(app, "recognition.probe", {"channel": "self"}, "second")
+        assert probe["recognition_result"] == "succeeded"
+        assert probe["exercised_provider"] == target
+        assert len(first.transcribe_calls) == 1
+    else:
+        sink = loop.calls[-1]["sink"]
+        utterance = uuid4()
+        pcm = np.ones(1600, dtype=np.float32)
+        await sink.handle_vad_event(SpeechStart(utterance, pcm[:0], pcm))
+        await sink.handle_vad_event(SpeechEnd(utterance))
+        await headless.wait_until(lambda: presentation.dashboard.transcript == "self-1")
+        assert len(first.transcribe_calls) == int(rejected)
+    if rejected:
+        assert not second.activate_calls
+        assert not second.transcribe_calls
+        assert workers.modes == ["discovery", "persistent"]
+    else:
+        assert len(second.transcribe_calls) == 1
+        assert second.activate_calls == [(tmp_path / target_model, device)]
+        assert workers.modes == ["discovery", "persistent", "persistent"]
+    if mode == "preset":
+        engine = runtime.current_provider("self")
+        assert (await app.apply_preset_candidate(candidate)).applied
+        assert runtime.current_provider("self") is engine and not second.is_closed
     assert not assets.install_calls and not http.requests
 
 

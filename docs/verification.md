@@ -50,6 +50,8 @@ Choose the entrypoint by the suspected loss: [audio tests](cli.md#peer-capture-a
 
 For local model selection or retirement, compare the ordinary provider choices, saved settings after restart, effective per-channel model and installed assets. Exercise an old saved selection through migration and an unsupported source language through rejection; neither may silently choose a different inference service. When changing a shared GPU model, keep another channel active long enough to establish whether its resident worker and subsequent recognition survive a rejected conflicting request.
 
+For a direct switch between installed GPU models, select one through `asr set`, use `recognition.probe` to get a final, then select the other without restarting the app. With Talk and Listen off, the switch must leave both off. With Talk on and no conflicting Peer model, check that a new utterance reaches the newly selected model. A conflicting active Peer or unavailable target model must not evict a working recognizer.
+
 A prepared WAV source may replace the physical input before composition while the ordinary capture owner, VAD, turn ledger, recognizer and publication path remain intact. Record that controlled acquisition boundary; it is not microphone or desktop-loopback evidence. Injecting a recognizer result after composition does not establish that the real capture owner permits publication.
 
 For an isolated installation check, supplying previously verified model bytes at the transfer boundary can exercise the stock manifest, staging, checksum, promotion and readiness paths without another large download. Record the requested repository, revision and filename, and distinguish that cached-byte check from remote download or CDN reachability.

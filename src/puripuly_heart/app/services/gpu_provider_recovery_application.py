@@ -10,6 +10,7 @@ from puripuly_heart.app.services.gpu_provider_recovery import (
     GpuProviderRecoveryReason,
     GpuProviderRecoveryResult,
 )
+from puripuly_heart.app.services.local_asr.local_asr_selection import resolve_local_asr_selection
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimePort,
     LocalASRProviderRuntimeSnapshot,
@@ -18,6 +19,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     ProviderRuntimeRecoveryQuiesce,
     ProviderRuntimeTerminalFailureSink,
 )
+from puripuly_heart.core.local_asr.local_stt_catalog import LocalSTTUnsupportedLanguageError
 from puripuly_heart.core.peer_capture import PeerCaptureSessionConfig
 from puripuly_heart.core.runtime.peer_channel import PeerCaptureSessionOwner
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
@@ -110,11 +112,20 @@ class GpuProviderRecoveryApplicationOwner:
                     *self.pending_provider(),
                 }
             )
+        plans = self._channel_plans(request, desired_channels)
+        if request.reason == "settings_restart":
+            for plan in plans:
+                config = plan.request.config
+                selection = resolve_local_asr_selection(config.provider, config.source_language)
+                if not selection.supported:
+                    raise LocalSTTUnsupportedLanguageError(
+                        f"{config.provider} does not support source language: {config.source_language}"
+                    )
         return GpuProviderRecoveryExecution(
             runtime=runtime,
             device_id=request.device_id,
             reason=request.reason,
-            channels=self._channel_plans(request, desired_channels),
+            channels=plans,
             quiesce=self.quiesce,
             on_incomplete=self.runtime_state_sink,
             on_applied=lambda recovered_channels: self._complete(
