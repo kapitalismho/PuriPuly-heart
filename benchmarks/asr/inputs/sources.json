@@ -15,7 +15,7 @@
       "credit": "Osamu Take, Shinnosuke Takamichi, Kentaro Seki, Yoshiaki Bando and Hiroshi Saruwatari", "repo": "sarulab-speech/SaSLaW", "url": "https://github.com/sarulab-speech/SaSLaW",
       "reference": "Publisher's same-stem transcript_segment: Whisper-large-v2 draft, manually corrected. Paired collaborative task dialogues. Primary duration is the actual published segment PCM (including publisher margins), not seg_info VAD duration. Whole-track bounds come from the RIFF data chunk; ambiguous joins, replay, and VAD overruns require a unique exact segment PCM match. Preserve original annotation endpoints even when they extend past physical EOF. Primary source environment silent; whole-dialogue replay recorded in moderate distant noise, noise-suppressed speech tracks.",
       "per_bin": 40, "caps": {"conversation": 6, "dyad": 40, "speaker": 23}, "anchors": {"name": "東京駅|大阪駅|京都駅", "number": "[0-9０-９]+(円|時|枚|分)", "negation": "ません|じゃない|できない"},
-      "expansion": "selection-policy-ja.json"
+      "expansion": "selection-policy-ja.json", "self_replay": "replay-ja-self.json"
     },
     "ko": {
       "dataset": "MagicHub Korean Conversational Speech Corpus (ASR-KCSC)", "revision": "364fb908b14b9e8383ef6bf9f7ebf5088ffddaf3", "split": "unpartitioned public corpus", "license": "CC BY-NC-ND 4.0; local noncommercial academic evaluation only; do not share derivative audio",

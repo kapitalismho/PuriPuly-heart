@@ -27,6 +27,7 @@ from benchmarks.asr.prepare import (
     json_bytes,
     keyed,
     replay_window,
+    self_speaker,
 )
 
 INPUTS = Path(prepare.__file__).parent / "inputs"
@@ -429,6 +430,43 @@ def test_preparation_reproduces_frozen_selection_without_reselecting(tmp_path, m
         expanded_selection(args, "ja", cfg, "seed", POOL, POOL, "held-out")
     with pytest.raises(ValueError, match="not reproducible"):
         expanded_selection(args, "ja", cfg, "seed", POOL[:-2], POOL[:-2], "held-out")
+
+
+def test_self_replay_is_one_speakers_unmixed_track_of_the_unchanged_replay_window():
+    raw = (INPUTS / "replay-ja.json").read_bytes()
+    assert (
+        hashlib.sha256(raw).hexdigest()
+        == "64df741e5ed9b6334b9fab7c2d3c2ac0f26953057fc74837a832ec2f28eb531a"
+    )
+    replay = json.loads(raw)
+    own = json.loads((INPUTS / "replay-ja-self.json").read_bytes())
+    speaker = own["speaker_id"]
+    window = ("source_session", "source_start_s", "source_end_s", "duration_s")
+    assert own["derived_from_replay_window_id"] == replay["replay_window_id"]
+    assert [own[k] for k in window] == [replay[k] for k in window]
+    [(track, track_sha256)] = own["source_tracks"].items()
+    assert track.split("/")[0] == speaker and replay["source_tracks"][track] == track_sha256
+    assert own["turns"] == [t for t in replay["turns"] if t["speaker_id"] == speaker]
+    assert own["partner_turns"] == [t for t in replay["turns"] if t["speaker_id"] != speaker]
+    assert all(t["reference"] for t in own["turns"])
+    assert set(own["paths"]) == set(own["sha256"]) == {"clean", "noise15"}
+    assert set(own["paths"].values()).isdisjoint(replay["paths"].values())
+    primary = {r["id"] for r in lines(INPUTS / "ja.jsonl")}
+    assert primary.isdisjoint(t["id"] for t in replay["turns"])
+    speech = Counter()
+    for t in replay["turns"]:
+        speech[t["speaker_id"]] += t["duration_s"]
+    assert speaker == max(speech, key=speech.get)
+
+
+def test_self_replay_speaker_ties_break_by_seeded_hash_not_order():
+    tie = [
+        turn("a1", 0, 2, speaker="a"),
+        turn("b1", 2, 3, speaker="b"),
+        turn("b2", 4, 5, speaker="b"),
+    ]
+    expected = min("ab", key=lambda s: keyed("seed", "self-replay", s))
+    assert self_speaker(tie, "seed") == self_speaker(tie[::-1], "seed") == expected
 
 
 def test_every_clean_japanese_input_has_one_source_only_card(tmp_path):

@@ -1,0 +1,167 @@
+{
+  "language": "ja",
+  "replay_window_id": "r2-ja-pair05-dialogue061-0-self-spk10",
+  "channel": "self",
+  "derived_from_replay_window_id": "r2-ja-pair05-dialogue061-0",
+  "speaker_id": "spk10",
+  "speaker_rule": "Speaker with the most publisher-annotated speech seconds inside the derived replay window; ties by sha256 '<seed>:self-replay:<speaker>'. No ASR output used.",
+  "duration_s": 120,
+  "source_session": "pair05-dialogue061",
+  "source_start_s": 0,
+  "source_end_s": 120,
+  "source_tracks": {
+    "spk10/speech/dialogue061.wav": "42a2edee31362ff3e573b4aef45fd3b1752ca8d69bb0042281afd9a2a9210987"
+  },
+  "mix_policy": "One speaker's own synchronized source track at unchanged offsets; not mixed.",
+  "source_condition": "Moderate distant noise at recording (49.5 dB); publisher noise-suppressed tracks, clean means no additional noise. Sparse segment IDs matched by exact PCM to the synchronized source track and publisher VAD bounds. Partner speech audibility in this track is not independently established.",
+  "paths": {
+    "clean": "ja/replay-self-clean.wav",
+    "noise15": "ja/replay-self-noise15.wav"
+  },
+  "sha256": {
+    "clean": "1f31ed9a43e3f3374cd196bd8d25bef978dc30253ee37d7268aefd5a2da904c4",
+    "noise15": "6fe02b0b83dda678412fd9e0aa706ee269f6eeabdc8aecd3e7f2b15596575875"
+  },
+  "noise": {
+    "snr_target_db": 15,
+    "pcm16_snr_db": 14.999994544144803,
+    "joint_gain": 1.0,
+    "seed": 10889320649967762066
+  },
+  "turns": [
+    {
+      "id": "ja-spk10-dialogue061-seg00",
+      "offset_s": 1.1120543293718166,
+      "duration_s": 24.68590831918506,
+      "speech_end_s": 25.797962648556876,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "はい、えーこっ、えーこちらに見えますのは、東大寺というお寺でして、えー聖武天皇という天皇のかたが、えー、約えー、750年ぐらいに建てられたものになります。中にはおっきな、えー仏様の、ぶつぞ、大仏がありまして、 えーまぁそえ、皆さんそこを、えー目当てに、えー、この、お寺へ、訪れられます。",
+      "source_annotation": "spk10/transcript_segment/dialogue061-seg00.txt",
+      "speaker_id": "spk10"
+    },
+    {
+      "id": "ja-spk10-dialogue061-seg01",
+      "offset_s": 30.127334465195247,
+      "duration_s": 21.629881154499152,
+      "speech_end_s": 51.7572156196944,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "あっそうですねーはい、なんかこれがーできた年まぁ大体8世紀ぐらいですね8世紀ぐらいの頃は、えなんか、飢饉とか、そのー大災害とか、そういうなんか、こうふ、国単位で不幸なことがい、いろいろ起こっていまして、まぁこれはもう仏教の力に頼るしかないということで聖武天皇が、このようなものを建てられた、と言われています。",
+      "source_annotation": "spk10/transcript_segment/dialogue061-seg01.txt",
+      "speaker_id": "spk10"
+    },
+    {
+      "id": "ja-spk10-dialogue061-seg02",
+      "offset_s": 55.71307300509338,
+      "duration_s": 15.127334465195247,
+      "speech_end_s": 70.84040747028862,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "そうなんですよね。そのー今でこそーなんか色もあせてしまってるんですけど、もともとはこのおっきい仏像に、もう金の膜を全面張って、もうキラキラの、えー大仏、のような、ものが作られていました。",
+      "source_annotation": "spk10/transcript_segment/dialogue061-seg02.txt",
+      "speaker_id": "spk10"
+    },
+    {
+      "id": "ja-spk10-dialogue061-seg03",
+      "offset_s": 75.71307300509338,
+      "duration_s": 20.611205432937197,
+      "speech_end_s": 96.32427843803057,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "あっあそこはですねーもともとは穴があいていなかったんですけども、それをなんか、ちょっと、そうですねなんか、穴を、だんだん開けていく人たちっていうのがいて、それが、そうですね、なんか周りを巡って、こういうなんか今観光地っぽくなってるんですけど、もともとはもう何もなかったところなんですよね。",
+      "source_annotation": "spk10/transcript_segment/dialogue061-seg03.txt",
+      "speaker_id": "spk10"
+    },
+    {
+      "id": "ja-spk10-dialogue061-seg04",
+      "offset_s": 100.75551782682513,
+      "duration_s": 8.317213921901526,
+      "speech_end_s": 109.07273174872665,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "そうなんですよねーなんか聖武天皇がーえーと亡くなってから大体なんか100年ぐらい経ってから段々、こういう、穴の、えーかん。",
+      "source_annotation": "spk10/transcript_segment/dialogue061-seg04.txt",
+      "speaker_id": "spk10"
+    },
+    {
+      "id": "ja-spk10-dialogue061-seg05",
+      "offset_s": 110.00551782682513,
+      "duration_s": 4.41621392190153,
+      "speech_end_s": 114.42173174872666,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "そうですね、穴、東大寺の中の柱の穴っていうのが、でてきてきたと言われています。",
+      "source_annotation": "spk10/transcript_segment/dialogue061-seg05.txt",
+      "speaker_id": "spk10"
+    },
+    {
+      "id": "ja-spk10-dialogue061-seg06",
+      "offset_s": 116.00551782682513,
+      "duration_s": 3.116213921901519,
+      "speech_end_s": 119.12173174872665,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "まあ、そういうことですね。いろいろあ、いろいろあるんですよ。",
+      "source_annotation": "spk10/transcript_segment/dialogue061-seg06.txt",
+      "speaker_id": "spk10"
+    }
+  ],
+  "partner_turns": [
+    {
+      "id": "ja-spk09-dialogue061-seg00",
+      "offset_s": 26.375212224108658,
+      "duration_s": 3.5993208828522967,
+      "speech_end_s": 29.974533106960955,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "ちなみになんでこんなおっきい大仏なんてものを作ったんですか?",
+      "source_annotation": "spk09/transcript_segment/dialogue061-seg00.txt",
+      "speaker_id": "spk09"
+    },
+    {
+      "id": "ja-spk09-dialogue061-seg02",
+      "offset_s": 52.23259762308999,
+      "duration_s": 3.480475382003391,
+      "speech_end_s": 55.71307300509338,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "でもよくーそんな昔からこんなおっきいものを作れたんですね。",
+      "source_annotation": "spk09/transcript_segment/dialogue061-seg02.txt",
+      "speaker_id": "spk09"
+    },
+    {
+      "id": "ja-spk09-dialogue061-seg03",
+      "offset_s": 70.85738539898134,
+      "duration_s": 4.668930390492363,
+      "speech_end_s": 75.5263157894737,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "へえー。ちなみにーなんでーあそこの柱には穴が開いているんでしょうか?",
+      "source_annotation": "spk09/transcript_segment/dialogue061-seg03.txt",
+      "speaker_id": "spk09"
+    },
+    {
+      "id": "ja-spk09-dialogue061-seg05",
+      "offset_s": 96.68081494057725,
+      "duration_s": 4.43123938879458,
+      "speech_end_s": 101.11205432937183,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "あーそれは、それについては別に聖武天皇が、なんかしようとしたわけではなかったんですね。",
+      "source_annotation": "spk09/transcript_segment/dialogue061-seg05.txt",
+      "speaker_id": "spk09"
+    },
+    {
+      "id": "ja-spk09-dialogue061-seg06",
+      "offset_s": 114.23599320882852,
+      "duration_s": 4.397283531409187,
+      "speech_end_s": 118.6332767402377,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "つまいっ、いたずらってことですか?へっ、いろいろあるんですね。",
+      "source_annotation": "spk09/transcript_segment/dialogue061-seg06.txt",
+      "speaker_id": "spk09"
+    }
+  ]
+}

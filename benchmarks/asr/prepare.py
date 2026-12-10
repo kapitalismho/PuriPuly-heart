@@ -695,6 +695,13 @@ def replay_window(lang, groups, seed):
     return session, start, selected
 
 
+def self_speaker(replay_turns, seed):
+    speech = Counter()
+    for t in replay_turns:
+        speech[t.speaker] += t.end - t.start
+    return min(speech, key=lambda s: (-speech[s], keyed(seed, "self-replay", s)))
+
+
 def choose(candidates, cfg, seed):
     cap = cfg["caps"]
     uses = {k: Counter() for k in cap}
@@ -1160,6 +1167,20 @@ def render(args, lang, cfg, seed):
         "ko": "One continuous smartphone channel and its own publisher annotations only, not a synchronized two-party conversation. Peer speech audibility in this channel is not independently established.",
         "zh": "Publisher mixed conversation.",
     }[lang]
+
+    def replay_turn(t):
+        return {
+            "id": f"{lang}-{t.uid}",
+            "offset_s": t.start - start,
+            "duration_s": t.end - t.start,
+            "speech_end_s": t.end - start,
+            "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+            "reference_available": bool(t.ref),
+            "reference": t.ref,
+            "source_annotation": t.annotation,
+            "speaker_id": t.speaker,
+        }
+
     replay = {
         "language": lang,
         "replay_window_id": f"r2-{lang}-{session}-{start}",
@@ -1177,26 +1198,53 @@ def render(args, lang, cfg, seed):
         "paths": {v: r["path"] for v, r in renditions.items()},
         "sha256": {v: r["sha256"] for v, r in renditions.items()},
         "noise": {**stats, "seed": noise_seed},
-        "turns": [
-            {
-                "id": f"{lang}-{t.uid}",
-                "offset_s": t.start - start,
-                "duration_s": t.end - t.start,
-                "speech_end_s": t.end - start,
-                "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
-                "reference_available": bool(t.ref),
-                "reference": t.ref,
-                "source_annotation": t.annotation,
-                "speaker_id": t.speaker,
-            }
-            for t in replay_turns
-        ],
+        "turns": [replay_turn(t) for t in replay_turns],
     }
+    self_replay = None
+    if "self_replay" in cfg:
+        speaker = self_speaker(replay_turns, seed)
+        [track] = [p for p in tracks if p.split("/")[0] == speaker]
+        own = samples(root / track, start, start + 120)
+        mask = activity(own)
+        noise_seed = int(keyed(seed, "self-replay-noise", lang)[:16], 16)
+        augmented, stats = noisy(own, mask, pink(len(own), noise_seed), 15)
+        renditions = {
+            v: save_audio("replay-self-" + v, x)
+            for v, x in [("clean", own), ("noise15", augmented)]
+        }
+        self_replay = {
+            "language": lang,
+            "replay_window_id": f"{replay['replay_window_id']}-self-{speaker}",
+            "channel": "self",
+            "derived_from_replay_window_id": replay["replay_window_id"],
+            "speaker_id": speaker,
+            "speaker_rule": (
+                "Speaker with the most publisher-annotated speech seconds inside the derived "
+                "replay window; ties by sha256 '<seed>:self-replay:<speaker>'. No ASR output used."
+            ),
+            "duration_s": 120,
+            "source_session": session,
+            "source_start_s": start,
+            "source_end_s": start + 120,
+            "source_tracks": {track: digest(root / track)},
+            "mix_policy": "One speaker's own synchronized source track at unchanged offsets; not mixed.",
+            "source_condition": condition
+            + " Partner speech audibility in this track is not independently established.",
+            "paths": {v: r["path"] for v, r in renditions.items()},
+            "sha256": {v: r["sha256"] for v, r in renditions.items()},
+            "noise": {**stats, "seed": noise_seed},
+            "turns": [replay_turn(t) for t in replay_turns if t.speaker == speaker],
+            "partner_turns": [replay_turn(t) for t in replay_turns if t.speaker != speaker],
+        }
+        frames = np.flatnonzero(np.diff(np.concatenate(([1], mask[::320].astype(int), [1]))))
+        pauses = [int(b - a) * 0.02 for a, b in zip(frames[::2], frames[1::2], strict=True)]
     outputs = {
         f"{lang}.jsonl": json_bytes(rows, True),
         f"replay-{lang}.json": json_bytes(replay),
         f"annotation-input-{lang}.jsonl": json_bytes(cards, True),
     }
+    if self_replay is not None:
+        outputs[cfg["self_replay"]] = json_bytes(self_replay)
     if cohorts:
         outputs[policy["files"]["selection"]] = json_bytes(record)
         cards_path = args.inputs / policy["files"]["cards"]
@@ -1240,6 +1288,18 @@ def render(args, lang, cfg, seed):
             },
             "cards": card_summary,
             "exposure_audit_sha256": digest(args.inputs / policy["files"]["exposure_audit"]),
+        }
+    if self_replay is not None:
+        report["self_replay"] = {
+            "replay_window_id": self_replay["replay_window_id"],
+            "speaker_id": self_replay["speaker_id"],
+            "turns": len(self_replay["turns"]),
+            "partner_turns": len(self_replay["partner_turns"]),
+            "source_energy_pauses_ge_500ms": {
+                "count": sum(p >= 0.5 for p in pauses),
+                "seconds": round(sum(p for p in pauses if p >= 0.5), 2),
+                "method": "Shared 20-ms activity estimate on clean PCM; not Silero VAD.",
+            },
         }
     report |= {
         "variants": dict(Counter(r["variant"] for r in rows)),
