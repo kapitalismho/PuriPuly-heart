@@ -151,7 +151,7 @@ VRChat, Discord를 포함하여 여러 환경에서 사용 가능해요.
 | ----------------- | ----------- | --- | ---------- |
 | **Deepgram**      | $200        | 없음  | 카드 등록 불필요 |
 | **ElevenLabs**    | 10,000 크레딧 | 매월 갱신 | 카드 등록 불필요 |
-| **Gemini 3.5 Transcribe** | 프리티어 | 없음 | 프리티어에서 사실상 무제한 |
+| **Gemini Transcribe Live 1** | 프리티어 | 없음 | 프리티어에서 사실상 무제한 |
 | **Alibaba Cloud** | 모델당 100만 토큰 | 90일 | 싱가포르 리전 기준 |
 | **Alibaba Cloud** | ¥300        | 1년  | 중국 내 학생 대상 |
 
@@ -227,7 +227,7 @@ Soniox/Gemini/Deepgram이 차단된 지역이라면 아래와 같은 조합으�
 PuriPuly는 클라우드 ASR와 결합했을 때 최상의 경험을 제공해요.
 또한 클라우드 프리 티어 옵션을 통해 무료로 사용할 수 있어요.
 
-클라우드 ASR은 우선 Gemini 3.5 Transcribe으로 시작하는걸 추천해요.
+클라우드 ASR은 우선 Gemini Transcribe Live 1으로 시작하는걸 추천해요.
 
 <details>
 <summary><h3>OpenRouter</h3></summary>

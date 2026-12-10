@@ -167,7 +167,7 @@ async def test_session_configures_verbatim_transcription() -> None:
     stt = await backend.open_session()
     try:
         model, config = factory.calls[0]
-        assert model == "gemini-3.5-transcribe-live"
+        assert model == "gemini-transcribe-live-1"
         raw = _config_dict(config)
         assert raw["response_modalities"] == ["TEXT"]
         transcription = raw["input_audio_transcription"]

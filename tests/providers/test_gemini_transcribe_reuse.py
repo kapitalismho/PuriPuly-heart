@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from puripuly_heart.config.provider_values import GEMINI_TRANSCRIBE_STT_MODEL
 from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.audio.ownership import (
     AudioSegmentIdentity,
@@ -126,7 +127,7 @@ async def _session(*, timeout: float = 0.05) -> tuple[_GeminiTranscribeLiveSessi
         api_key="key",
         language_codes=[],
         custom_vocabulary=[],
-        model="gemini-3.5-transcribe-live",
+        model=GEMINI_TRANSCRIBE_STT_MODEL,
         sample_rate_hz=16000,
         connect_timeout_s=1.0,
         drain_timeout_s=timeout,
@@ -509,7 +510,7 @@ async def test_backend_retains_prepared_sdk_and_http_resources_across_turns() ->
             live.push(_message(final=str(order), include_final=True))
             assert (await _next(session)).text == str(order)
         assert resources is not None
-        assert factory.calls == [("gemini-3.5-transcribe-live", resources.config)]
+        assert factory.calls == [(backend.model, resources.config)]
         assert session._client_resources is resources
         assert session._send_task is send_task
         assert session._recv_task is recv_task

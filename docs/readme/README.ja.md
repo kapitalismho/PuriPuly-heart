@@ -144,7 +144,7 @@ VRChatやDiscordを含む、さまざまな環境で使えます。
 |--------|------------|------|------|
 | **Deepgram** | $200 | なし | カード登録不要 |
 | **ElevenLabs** | 10,000クレジット | 毎月更新 | カード登録不要 |
-| **Gemini 3.5 Transcribe** | 無料枠 | なし | 無料枠で実質無制限 |
+| **Gemini Transcribe Live 1** | 無料枠 | なし | 無料枠で実質無制限 |
 | **Alibaba Cloud** | モデルごと100万トークン | 90日 | シンガポールリージョン基準 |
 | **Alibaba Cloud** | ¥300 | 1年 | 中国国内の学生向け |
 
@@ -217,7 +217,7 @@ Soniox / Gemini / Deepgramへのアクセスがブロックされている地域
 PuriPulyはクラウドASRと組み合わせると最良の体験になります。
 また、Cloud Free Tierオプションを使えば無料で利用できます。
 
-クラウドASRは、まず **Gemini 3.5 Transcribe** から始めるのをおすすめします。
+クラウドASRは、まず **Gemini Transcribe Live 1** から始めるのをおすすめします。
 
 <details>
 <summary><h3>OpenRouter</h3></summary>

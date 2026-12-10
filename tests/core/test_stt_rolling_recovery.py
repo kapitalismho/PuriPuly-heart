@@ -495,7 +495,7 @@ async def test_rolling_ambiguous_payment_readiness_recovers_after_bounded_attemp
             )
         else:
             setup = json.loads(await socket.recv())["setup"]
-            assert setup["model"] == "models/gemini-3.5-transcribe-live"
+            assert setup["model"] == "models/gemini-transcribe-live-1"
             await socket.send(json.dumps({"setupComplete": {}}))
             audio = json.loads(await socket.recv())["realtime_input"]["audio"]["data"]
             wire.append(base64.b64decode(audio))

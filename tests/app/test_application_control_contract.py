@@ -1207,7 +1207,9 @@ async def test_settings_apply_and_read_secondary_source_language(tmp_path, monke
     path = tmp_path / "settings.json"
     isolated_settings(path)
     settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["settings_version"] = 61
     settings["intent"]["stt"]["provider"] = "gemini_transcribe"
+    settings["intent"]["stt"]["gemini_transcribe"]["model"] = "gemini-3.5-transcribe-live"
     settings["intent"]["languages"]["source_language"] = "ko"
     settings["intent"]["languages"]["target_language"] = "en"
     path.write_text(json.dumps(settings), encoding="utf-8")
@@ -1217,6 +1219,7 @@ async def test_settings_apply_and_read_secondary_source_language(tmp_path, monke
         control = app.control()
         control.bind_instance("secondary-source-control")
         catalog = await control.query("settings.choices", {})
+        assert catalog["models"]["stt"]["gemini_transcribe"] == ["gemini-transcribe-live-1"]
         choices = catalog["choices"]["languages"]
         assert choices["secondary_source_unset"] == ""
         assert set(choices["secondary_source_codes"]) == set(choices["codes"]) - {"ko"}
@@ -1227,6 +1230,9 @@ async def test_settings_apply_and_read_secondary_source_language(tmp_path, monke
         )
         assert (await control.wait(pending["operation_id"], timeout=5))["status"] == "applied"
         current = await control.query("settings.current", {})
+        assert current["settings"]["intent"]["stt"]["gemini_transcribe"]["model"] == (
+            "gemini-transcribe-live-1"
+        )
         languages = current["settings"]["intent"]["languages"]
         assert languages["secondary_source_language"] == "en"
         assert languages["source_language"] == "ko"

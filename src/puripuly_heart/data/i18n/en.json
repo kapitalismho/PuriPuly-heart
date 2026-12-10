@@ -455,7 +455,7 @@
   "provider.alibaba_beijing": "Alibaba (Beijing)",
   "provider.alibaba_singapore": "Alibaba (Singapore)",
   "provider.deepgram": "Deepgram",
-  "provider.gemini_transcribe": "Gemini 3.5 Transcribe",
+  "provider.gemini_transcribe": "Gemini Transcribe Live 1",
   "provider.elevenlabs_scribe": "ElevenLabs Scribe",
   "provider.rolling_free": "Auto Select\n(Cloud Free Tier)",
   "provider.rolling_free.description": "Free with registered API keys",

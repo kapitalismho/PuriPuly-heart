@@ -455,7 +455,7 @@
   "provider.alibaba_beijing": "阿里云（北京）",
   "provider.alibaba_singapore": "阿里云（新加坡）",
   "provider.deepgram": "Deepgram",
-  "provider.gemini_transcribe": "Gemini 3.5 Transcribe",
+  "provider.gemini_transcribe": "Gemini Transcribe Live 1",
   "provider.elevenlabs_scribe": "ElevenLabs Scribe",
   "provider.rolling_free": "自动选择\n(云免费档)",
   "provider.rolling_free.description": "登记API密钥即可免费使用",

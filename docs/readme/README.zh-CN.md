@@ -145,7 +145,7 @@ PuriPuly 是一款实时翻译你和对方语音的 Windows 双向语音翻译�
 |--------|------------|------|------|
 | **Deepgram** | $200 | 无限制 | 无需信用卡 |
 | **ElevenLabs** | 10,000 点数 | 每月重置 | 无需信用卡 |
-| **Gemini 3.5 Transcribe** | 免费档 | 无限制 | 免费档下实际无限制 |
+| **Gemini Transcribe Live 1** | 免费档 | 无限制 | 免费档下实际无限制 |
 | **阿里云** | 每个模型 100 万 token | 90 天 | 新加坡区域为准 |
 | **阿里云** | ¥300 | 1 年 | 面向中国境内学生 |
 
@@ -218,7 +218,7 @@ GPU 推理基于 Vulkan。无论是 Radeon 还是 Arc，都不受厂商限制。
 PuriPuly 与云端 ASR 结合时能提供最佳体验。
 而且通过云免费档选项可以免费使用。
 
-云端 ASR 建议先从 **Gemini 3.5 Transcribe** 开始。
+云端 ASR 建议先从 **Gemini Transcribe Live 1** 开始。
 
 <details>
 <summary><h3>OpenRouter</h3></summary>
