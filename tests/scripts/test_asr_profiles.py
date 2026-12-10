@@ -2,14 +2,17 @@ import json
 import os
 import runpy
 import sys
+import time
 import wave
+from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import psutil
 import pytest
 
-from benchmarks.asr import adapters, resources
+from benchmarks.asr import adapters, resources, runtime_contract
 from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_NANO_MODEL_ID,
     PARAKEET_JAPANESE_MODEL_ID,
@@ -18,8 +21,12 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
 PRIMARY = ("parakeet-ja-sherpa204", "kanaria-q8-greedy", "kanaria-q8-beam4", "haas-ja-v1-int8")
 
 FAKE_WORKER = """
-import json, os, sys
+import json, os, sys, time
+from pathlib import Path
 mode = sys.argv[1]
+if mode == "hang-start":
+    Path(__file__).with_suffix(".pid").write_text(str(os.getpid()), encoding="ascii")
+    time.sleep(2)
 out = sys.stdout.buffer
 def emit(value):
     out.write((json.dumps(value, ensure_ascii=False) + "\\n").encode("utf-8"))
@@ -27,7 +34,8 @@ def emit(value):
 if mode == "fatal":
     emit({"event": "fatal", "error": "model missing"})
     sys.exit(1)
-emit({"event": "ready", "protocol": 1, "pid": os.getpid(), "load_ms": 1.0})
+ready = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
+emit({"event": "ready", "protocol": 1, "pid": os.getpid(), "load_ms": 1.0, **ready})
 stdin = sys.stdin.buffer
 while True:
     header = stdin.readline()
@@ -35,6 +43,8 @@ while True:
         break
     request = json.loads(header)
     payload = stdin.read(request["samples"] * 4)
+    if mode == "hang-decode" and request["samples"] == 40:
+        time.sleep(2)
     if mode == "exit":
         sys.stderr.write("worker crashed\\n")
         sys.exit(3)
@@ -67,7 +77,7 @@ def registry():
 def fake_worker(tmp_path):
     script = tmp_path / "fake_worker.py"
     script.write_text(FAKE_WORKER, encoding="utf-8")
-    return lambda mode: [sys.executable, "-I", script, mode]
+    return lambda mode, ready=None: [sys.executable, "-I", script, mode, json.dumps(ready or {})]
 
 
 def test_primary_profiles_are_pinned_and_kanaria_decoders_differ_only_in_decoding(
@@ -155,7 +165,7 @@ def test_worker_profiles_reject_unpinned_definitions(monkeypatch, registry, chan
 def test_worker_client_frames_audio_and_keeps_raw_text(fake_worker):
     client = adapters.WorkerClient(fake_worker("ok"), adapters.isolated_environment())
     try:
-        assert client.ready["event"] == "ready" and client.ready["pid"] > 0
+        assert client.read_ready()["pid"] > 0
         first = client.recognize(np.zeros(1600, dtype=np.float32))
         second = client.recognize(np.ones(3, dtype=np.float32))
     finally:
@@ -177,6 +187,7 @@ def test_worker_client_surfaces_failures(fake_worker, mode, error, message):
     client = None
     with pytest.raises(error, match=message):
         client = adapters.WorkerClient(fake_worker(mode), adapters.isolated_environment())
+        client.read_ready()
         client.recognize(np.zeros(10, dtype=np.float32))
     if client is not None:
         client.close()
@@ -193,11 +204,42 @@ def test_isolated_environment_drops_runtime_search_paths(monkeypatch):
     assert environment["PATH"] == "C:/tools"
 
 
+def sherpa_observation(profile):
+    runtime = profile["provenance"]["runtime"]
+    activation = {
+        "backend": profile["provenance"]["actual_backend"],
+        "engine": "sherpa-onnx offline_recognizer._Recognizer",
+        "profile": profile["worker"]["profile"],
+        "feature_dim": profile["worker"]["feature_dim"],
+        "decoding": "greedy_search",
+        "requested_threads": profile["worker"]["threads"],
+        "packages": dict(runtime["packages"]),
+        "python": "3.14.10",
+        "onnxruntime": {
+            "module": "site-packages/sherpa_onnx/lib/onnxruntime.dll",
+            "api_version": runtime["ort_api_version"],
+        },
+    }
+    modules = [
+        {
+            "file": "site-packages/sherpa_onnx/lib/onnxruntime.dll",
+            "bytes": 42,
+            "sha256": runtime["ort_dll_sha256"],
+        },
+        {
+            "file": "site-packages/sherpa_onnx/lib/_sherpa_onnx.cp314-win_amd64.pyd",
+            "bytes": 43,
+            "sha256": "f" * 64,
+        },
+    ]
+    return activation, modules
+
+
+@pytest.mark.parametrize("mismatch", [None, "sherpa-onnx-core", "ort_api_version", "unmapped_ort"])
 async def test_worker_profile_metadata_records_actual_provenance(
-    tmp_path, monkeypatch, registry, fake_worker
+    tmp_path, monkeypatch, registry, fake_worker, mismatch
 ):
     monkeypatch.setattr(resources, "identity", lambda *_: {})
-    monkeypatch.setattr(resources, "native_modules", lambda *_: [])
     runner = load_runner(monkeypatch)
     monkeypatch.setattr(sys, "prefix", str(tmp_path))
     profile = json.loads(json.dumps(registry["haas-ja-v1-int8"]))
@@ -209,7 +251,15 @@ async def test_worker_profile_metadata_records_actual_provenance(
     sherpa_python = tmp_path / "env/Scripts/python.exe"
     sherpa_python.parent.mkdir(parents=True)
     sherpa_python.write_bytes(b"stub")
-    command = fake_worker("ok")
+    ready, modules = sherpa_observation(profile)
+    monkeypatch.setattr(adapters, "native_modules", lambda *_, **__: modules)
+    if mismatch == "sherpa-onnx-core":
+        ready["packages"][mismatch] = "2.0.3"
+    elif mismatch == "ort_api_version":
+        del ready["onnxruntime"]["api_version"]
+    elif mismatch == "unmapped_ort":
+        modules.pop(0)
+    command = fake_worker("ok", ready)
     monkeypatch.setattr(
         adapters, "worker_command", lambda *_: (command, (Path(command[0]), command[2]))
     )
@@ -247,10 +297,18 @@ async def test_worker_profile_metadata_records_actual_provenance(
         kanaria_worker=tmp_path / "kanaria.exe",
         sherpa_python=sherpa_python,
     )
-    await runner["execute"](args, configs)
+    if mismatch is None:
+        await runner["execute"](args, configs)
+    else:
+        with pytest.raises(ValueError, match="Invalid recognizer runtime"):
+            await runner["execute"](args, configs)
     meta = json.loads((args.output / "ja-haas-ja-v1-int8-primary-meta.json").read_text("utf-8"))
     result = json.loads((args.output / "ja-haas-ja-v1-int8-primary.jsonl").read_text("utf-8"))
     assert meta["cleanup_status"] == "ok" and meta["completed_rows"] == 1
+    if mismatch is not None:
+        assert result["status"] == "initialization_failed"
+        assert "validated_runtime" not in meta and "first_and_warmups" not in meta
+        return
     assert meta["study_role"] == "primary"
     assert meta["provenance"] == profile["provenance"]
     assert (
@@ -260,7 +318,8 @@ async def test_worker_profile_metadata_records_actual_provenance(
     assert meta["actual_backend"] == "sherpa-onnx 2.0.4 CPU worker"
     assert "transcribe.cpp" not in json.dumps({k: meta[k] for k in ("settings", "boundary")})
     assert meta["activation"]["event"] == "ready"
-    assert meta["runtime_observed"]["loaded_native_modules"] == []
+    assert runtime_contract.validate_runtime_evidence(profile, meta["validated_runtime"])
+    assert meta["runtime_observed"]["loaded_native_modules"] == modules
     recognizer = meta["resources"]["recognizer_process"]
     assert recognizer["worker_starts"] >= 1 and recognizer["sampled_peak_rss_bytes"] > 0
     assert [w["phase"] for w in meta["first_and_warmups"]] == ["first", "warmup", "warmup"]
@@ -270,6 +329,100 @@ async def test_worker_profile_metadata_records_actual_provenance(
         " 800サンプル。 ",
     )
     assert result["native"]["decode_seconds"] == 0.0025 and result["residency"] == "resident"
+
+
+def test_kanaria_runtime_comparison_ignores_path_and_decoder_but_requires_observed_ort(registry):
+    greedy = registry["kanaria-q8-greedy"]
+    beam = registry["kanaria-q8-beam4"]
+    provenance = greedy["provenance"]
+    activation = {
+        "event": "ready",
+        "protocol": 1,
+        "backend": provenance["actual_backend"],
+        "requested_threads": 2,
+        "engine": "parapper-models ReazonSpeechOrtAsrEngine::new_with_decoding",
+        "model": "AsrModel::KanariaJaLocal",
+        "precision": "AsrPrecision::Int8Float32",
+        "parapper_commit": provenance["source"]["commit"],
+        "ort_dylib_file": "onnxruntime.dll",
+        "ort_api_version": provenance["runtime"]["ort_api_version"],
+        "decoding": {"strategy": "Greedy"},
+    }
+    build = {"worker": {"bytes": 84, "sha256": "a" * 64}}
+    dll = greedy["runtime_archive"]["files"][0]
+    modules = [{"file": "root-A/onnxruntime.dll", **dll}]
+    first = runtime_contract.runtime_evidence(greedy, activation, build, modules)
+    other_activation = {**activation, "decoding": {"strategy": "ModifiedBeam", "beam_size": 4}}
+    other_modules = [{**modules[0], "file": "root-B/onnxruntime.dll"}]
+    second = runtime_contract.runtime_evidence(beam, other_activation, build, other_modules)
+    assert first["fingerprint"] == runtime_contract.validate_runtime_evidence(beam, second)
+    with pytest.raises(ValueError, match="Kanaria decoder"):
+        runtime_contract.validate_runtime_evidence(beam, first)
+    with pytest.raises(ValueError, match="runtime fingerprint"):
+        runtime_contract.validate_runtime_evidence(
+            beam, {**second, "build": {"worker": {**build["worker"], "sha256": "b" * 64}}}
+        )
+    other_activation.pop("ort_api_version")
+    with pytest.raises(ValueError, match="ORT API version"):
+        runtime_contract.validate_runtime_evidence(beam, second)
+
+
+@pytest.mark.parametrize("mode", ["hang-start", "hang-decode"])
+async def test_hung_worker_is_reaped_and_a_new_worker_recovers(
+    tmp_path, monkeypatch, registry, fake_worker, mode
+):
+    profile = registry["haas-ja-v1-int8"]
+    ready, modules = sherpa_observation(profile)
+    monkeypatch.setattr(adapters, "native_modules", lambda *_, **__: modules)
+    clients = []
+
+    def start(*args):
+        client = client_type(*args)
+        clients.append(client)
+        return client
+
+    client_type = adapters.WorkerClient
+    monkeypatch.setattr(adapters, "WorkerClient", start)
+    backend = adapters.WorkerBackend(
+        model_dir=tmp_path,
+        model_id=profile["model_id"],
+        provider_id="test",
+        command=tuple(fake_worker(mode, ready)),
+        environment=adapters.isolated_environment(),
+        required_files=(),
+        config=profile,
+        request_timeout_s=0.3,
+        observer=adapters.ObservedFactory(tmp_path / "unused"),
+    )
+    try:
+        if mode == "hang-decode":
+            await backend._ensure_recognizer()
+        started = time.perf_counter()
+        with pytest.raises(TimeoutError):
+            await backend.decode_pcm16le(b"\x00\x00" * 40)
+        assert time.perf_counter() - started < 1
+        if mode == "hang-start":
+            child_pid = int((tmp_path / "fake_worker.pid").read_text("ascii"))
+            with suppress(psutil.NoSuchProcess):
+                psutil.Process(child_pid).wait(timeout=0.1)
+        assert clients[0].process.returncode is not None
+        assert backend.observer.worker_pid is None
+        generation = backend.observer.activation_generation
+        original = backend.observer.validated_runtime
+        backend.command = tuple(fake_worker("ok", ready))
+        if original:
+            modules[1] = {**modules[1], "sha256": "c" * 64}
+            with pytest.raises(adapters.WorkerError, match="fingerprint changed"):
+                await backend.decode_pcm16le(b"\x00\x00" * 41)
+            assert clients[-1].process.returncode is not None
+            assert backend.observer.activation_generation == generation
+            modules[1] = {**modules[1], "sha256": "f" * 64}
+        assert await backend.decode_pcm16le(b"\x00\x00" * 41) == "41サンプル。"
+        assert backend.observer.activation_generation == generation + 1
+        assert clients[-1].pid != clients[0].pid
+    finally:
+        await backend.close()
+    assert clients[-1].process.returncode == 0
 
 
 @pytest.mark.parametrize(
@@ -338,6 +491,104 @@ def test_boundary_cases_report_join_errors_against_the_turn_reference(
     totals = replay["boundary_totals"]([case])
     assert totals["joins"] == 1 and totals["false_sentence_closures"] == expected[3]
     assert replay["boundary_cases"]([turn], rows, "self", "ja") == []
+
+
+@pytest.mark.parametrize("neighbor_start", [2, 8])
+def test_boundary_metrics_keep_one_join_without_scoring_multi_turn_audio(
+    monkeypatch, neighbor_start
+):
+    load_runner(monkeypatch)
+    replay = runpy.run_path(str(Path(adapters.__file__).parent / "replay.py"))
+    turns = [
+        {
+            "id": "one",
+            "offset_s": 0,
+            "duration_s": 10,
+            "reference_available": True,
+            "reference": "こんにちは、今日も寒い。",
+        },
+        {
+            "id": "two",
+            "offset_s": neighbor_start,
+            "duration_s": 10,
+            "reference_available": True,
+            "reference": "隣の人の話です。",
+        },
+    ]
+    rows = [
+        {
+            "id": "a",
+            "channel": "peer",
+            "source_start_s": 0,
+            "source_end_s": 5,
+            "status": "final",
+            "text": "こんにちは。",
+        },
+        {
+            "id": "b",
+            "channel": "peer",
+            "source_start_s": 4.7,
+            "source_end_s": 10,
+            "status": "final",
+            "text": "今日も寒い。隣の人の話です。",
+        },
+    ]
+    (case,) = replay["boundary_cases"](turns, rows, "peer", "ja")
+    assert case["cut_s"] == 5
+    assert case["attribution"] == (
+        "multiple_source_turns_at_cut"
+        if neighbor_start < 5
+        else "segment_overlaps_multiple_source_turns"
+    )
+    assert "inserted_units_near_join" not in case
+    totals = replay["boundary_totals"]([case])
+    assert (totals["joins"], totals["scored_joins"], totals["inserted_units_near_joins"]) == (1, 0, 0)
+
+
+def test_replay_range_uses_exact_frames_and_excludes_partial_references(monkeypatch):
+    runner = load_runner(monkeypatch)
+    frames = runner["replay_range_frames"]((1.00006, 3))
+    assert frames == (16001, 48000)
+    manifest = {
+        "replay_window_id": "source",
+        "duration_s": 4,
+        "turns": [
+            {
+                "id": "clipped-left",
+                "offset_s": 0.5,
+                "duration_s": 0.75,
+                "speech_end_s": 1.25,
+                "reference_available": True,
+                "reference": "外",
+            },
+            {
+                "id": "inside",
+                "offset_s": 1.5,
+                "duration_s": 1,
+                "speech_end_s": 2.5,
+                "reference_available": True,
+                "reference": "内",
+            },
+            {
+                "id": "clipped-right",
+                "offset_s": 2.75,
+                "duration_s": 0.75,
+                "speech_end_s": 3.5,
+                "reference_available": True,
+                "reference": "外",
+            },
+        ],
+    }
+    pcm = b"\x01\x00" * 16001 + b"\x02\x00" * 31999 + b"\x03\x00" * 16000
+    selected, audio = runner["slice_replay"](manifest, pcm, frames)
+    assert audio == b"\x02\x00" * 31999
+    assert selected["replay_window_id"] != selected["source_replay_window_id"] == "source"
+    assert [turn["reference"] for turn in selected["turns"]] == [None, "内", None]
+    assert [turn["reference_available"] for turn in selected["turns"]] == [False, True, False]
+    assert selected["turns"][1]["offset_s"] == pytest.approx(1.5 - 16001 / 16000)
+    assert selected["turns"][-1]["speech_end_s"] is None
+    with pytest.raises(ValueError, match="beyond the frozen WAV"):
+        runner["slice_replay"](manifest, pcm, (16001, 64001))
 
 
 @pytest.mark.parametrize(

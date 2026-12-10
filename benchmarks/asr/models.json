@@ -213,7 +213,9 @@
             "numpy": "2.5.1"
           },
           "process": "isolated Python worker (python -I benchmarks/asr/sherpa204/worker.py); no sherpa or ONNX Runtime library is loaded in the benchmark runner",
-          "onnxruntime": "library bundled with sherpa-onnx 2.0.4 (loaded module and version recorded per run)"
+          "onnxruntime": "library bundled with sherpa-onnx-core 2.0.4 for Windows x64",
+          "ort_api_version": "1.28.2",
+          "ort_dll_sha256": "7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25"
         },
         "model_config": "OfflineNemoEncDecCtcModelConfig(model.int8.onnx), tokens.txt, provider cpu, debug false: the product Parakeet constructor fields and the shipping export",
         "input": "canonical PCM16 / 32768 as float32, clipped to [-1, 1] as in the product backend; unpadded",
@@ -325,6 +327,7 @@
         },
         "runtime": {
           "onnxruntime": "1.24.4 Microsoft win-x64 release (the upstream build.yml pin), loaded through ORT_DYLIB_PATH",
+          "ort_api_version": "1.24.4",
           "ort_crate": "2.0.0-rc.12 (load-dynamic)",
           "rust_toolchain": "1.97.1",
           "cpu_memory_arena": true,
@@ -470,6 +473,7 @@
         },
         "runtime": {
           "onnxruntime": "1.24.4 Microsoft win-x64 release (the upstream build.yml pin), loaded through ORT_DYLIB_PATH",
+          "ort_api_version": "1.24.4",
           "ort_crate": "2.0.0-rc.12 (load-dynamic)",
           "rust_toolchain": "1.97.1",
           "cpu_memory_arena": true,
@@ -600,7 +604,9 @@
             "numpy": "2.5.1"
           },
           "process": "isolated Python worker (python -I benchmarks/asr/sherpa204/worker.py); no sherpa or ONNX Runtime library is loaded in the benchmark runner",
-          "onnxruntime": "library bundled with sherpa-onnx 2.0.4 (loaded module and version recorded per run)"
+          "onnxruntime": "library bundled with sherpa-onnx-core 2.0.4 for Windows x64",
+          "ort_api_version": "1.28.2",
+          "ort_dll_sha256": "7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25"
         },
         "model_config": "OfflineTransducerModelConfig(encoder.int8.onnx, decoder.int8.onnx, joiner.int8.onnx), model_type nemo_transducer, tokens.txt, provider cpu, debug false; TDT/KDA decoder_state_dim and is_tdt come from encoder metadata (sherpa-onnx >= 2.0.4)",
         "input": "canonical PCM16 / 32768 as float32, clipped to [-1, 1]; unpadded",

@@ -10,9 +10,10 @@ from functools import cache, partial
 from pathlib import Path
 
 if __package__:
-    from . import judge
+    from . import judge, runtime_contract
 else:
     import judge
+    import runtime_contract
 
 METRICS = {"en": "WER", "ko": "CER", "ja": "CER", "zh": "CER"}
 MEANING_LABELS = ("preserved", "changed", "unjudgeable")
@@ -20,6 +21,12 @@ LANGUAGE_FLAGS = ("same", "different", "uncertain")
 NOISE = ("noise15", "noise5")
 BUCKETS = ("0.5-2s", ">2-5s", ">5-15s")
 WARM = ("resident", "legacy_uninterrupted")
+KANARIA_CELLS = ("ja-kanaria-q8-greedy", "ja-kanaria-q8-beam4")
+STUDY_WORKER_ADAPTERS = {
+    "ja-parakeet-ja-sherpa204": "sherpa-worker",
+    "ja-haas-ja-v1-int8": "sherpa-worker",
+    **dict.fromkeys(KANARIA_CELLS, "kanaria"),
+}
 RANKS = {
     "meaning": {"preserved": 0, "changed": 1},
     "punctuation": {"acceptable": 0, "readability_issue": 1, "intent_changed": 2},
@@ -354,14 +361,47 @@ def ram(meta):
     }
 
 
+def paired_input_evidence(row):
+    audio, reference = row.get("sha256"), row.get("reference")
+    if (
+        not isinstance(audio, str)
+        or len(audio) != 64
+        or any(c not in "0123456789abcdef" for c in audio)
+        or not isinstance(reference, str)
+        or (
+            "reference_sha256" in row
+            and not (
+                row["variant"] == "control" and reference == "" and row["reference_sha256"] is None
+            )
+            and row["reference_sha256"] != digest(reference.encode())
+        )
+    ):
+        raise ValueError(f"Missing or invalid audio/reference evidence for {row['id']}")
+    return (
+        audio,
+        reference,
+        row["language"],
+        row["variant"],
+        row["duration_s"],
+        row.get("cohort"),
+        row.get("noise_pair_id"),
+    )
+
+
 def paired_rows(cell_rows, baseline, candidate):
     if baseline not in cell_rows or candidate not in cell_rows or baseline == candidate:
         raise ValueError(f"Paired comparison needs two present cells: {baseline}, {candidate}")
     (base_rows, score), (other_rows, _) = cell_rows[baseline], cell_rows[candidate]
     base = {r["id"]: r for r in base_rows}
     other = {r["id"]: r for r in other_rows}
-    if base.keys() != other.keys() or base_rows[0]["language"] != other_rows[0]["language"]:
+    if base.keys() != other.keys():
         raise ValueError(f"Paired cells need identical inputs: {baseline}, {candidate}")
+    for identity, row in base.items():
+        if paired_input_evidence(row) != paired_input_evidence(other[identity]):
+            raise ValueError(
+                f"Paired cells need identical audio/reference evidence: "
+                f"{baseline}, {candidate}/{identity}"
+            )
     return base_rows, base, other, score
 
 
@@ -894,6 +934,43 @@ def axis_counts(speech, axis):
     }
 
 
+def worker_fingerprint(cell, config, meta, rows):
+    adapter = config.get("adapter")
+    if cell in STUDY_WORKER_ADAPTERS and adapter != STUDY_WORKER_ADAPTERS[cell]:
+        raise ValueError(f"Incorrect worker adapter for primary cell: {cell}")
+    if adapter not in runtime_contract.WORKER_ADAPTERS:
+        return None
+
+    def verified(evidence, label):
+        try:
+            return runtime_contract.validate_runtime_evidence(config, evidence)
+        except ValueError as error:
+            raise ValueError(f"Invalid runtime evidence for {cell}/{label}: {error}") from error
+
+    fingerprint = verified(meta.get("validated_runtime"), "initialize")
+    generation = 1
+    for observations in (meta.get("first_and_warmups", []), rows):
+        for row in observations:
+            label = f"{row['phase']}/{row['id']}"
+            before = row.get("activation_generation_before")
+            after = row.get("activation_generation_after")
+            if (
+                type(before) is not int
+                or type(after) is not int
+                or before != generation
+                or after not in (generation, generation + 1)
+            ):
+                raise ValueError(f"Broken runtime generation chain for {cell}/{label}")
+            if after != generation:
+                reload_fingerprint = verified(row.get("reload_validated_runtime"), label)
+                if reload_fingerprint != fingerprint:
+                    raise ValueError(f"Runtime fingerprint changed on reload for {cell}/{label}")
+                generation = after
+            elif "reload_validated_runtime" in row:
+                raise ValueError(f"Unexpected reload runtime evidence for {cell}/{label}")
+    return fingerprint
+
+
 def meaning_review(results, protocol_path, directory, *, export, judge_cache=None, comparisons=()):
     protocol, protocol_hash, manifests, cards, models, reviewer = frozen_files(protocol_path)
     axes = reviewer is not None
@@ -905,6 +982,7 @@ def meaning_review(results, protocol_path, directory, *, export, judge_cache=Non
     model_config_hash = protocol["execution"]["model_config"]["sha256"]
     files, bindings, items = {}, {}, {}
     primary = []
+    runtimes = {}
     for cell, meta_path, rows, meta in primary_cells(results, files):
         language, _, model = cell.partition("-")
         if cell not in expected:
@@ -931,6 +1009,8 @@ def meaning_review(results, protocol_path, directory, *, export, judge_cache=Non
             or {r["id"] for r in rows} != manifest.keys()
         ):
             raise ValueError(f"Frozen primary cell/manifest mismatch: {cell}")
+        if axes and (fingerprint := worker_fingerprint(cell, models[model], meta, rows)):
+            runtimes[cell] = fingerprint
         decisions = bindings[cell] = {}
         for row in rows:
             source = manifest[row["id"]]
@@ -950,6 +1030,11 @@ def meaning_review(results, protocol_path, directory, *, export, judge_cache=Non
             primary.append((cell, meta_path, rows, meta))
     if bindings.keys() != expected:
         raise ValueError(f"Missing primary cells: {sorted(expected - bindings.keys())}")
+    if (
+        all(cell in runtimes for cell in KANARIA_CELLS)
+        and len({runtimes[c] for c in KANARIA_CELLS}) != 1
+    ):
+        raise ValueError("Kanaria greedy and beam4 require identical worker/runtime fingerprints")
     pack = b"".join(
         (json.dumps(item, ensure_ascii=False) + "\n").encode()
         for item in sorted(items.values(), key=lambda x: x["blind_id"])
@@ -998,14 +1083,10 @@ def meaning_review(results, protocol_path, directory, *, export, judge_cache=Non
             comparisons=[*pairs, *comparisons],
             order=protocol["expected_cells"],
         )
-        calls = judge.call_summary(judge_cache, found, pack_hash)
-        complete = calls["pending"] == 0
+        calls = judge.call_summary(judge_cache, found, protocol_hash, pack_hash)
         summary["evaluation"] = {
             "kind": "meaning_punctuation",
-            "complete_quality_evaluation": complete,
-            "status": "complete" if complete else "incomplete",
-            "pending_calls": calls["pending"],
-            "terminal_judge_failures": sum(calls["judge_failures"].values()),
+            **judge.evaluation_state(calls["pending"], sum(calls["judge_failures"].values())),
         }
         summary["quality_review"] = {
             "label": "AI text-judge proxy: two repeated stateless judgments (A/B) by one model against frozen references and source-only cards; not human listening",
@@ -1015,6 +1096,7 @@ def meaning_review(results, protocol_path, directory, *, export, judge_cache=Non
             "pack_sha256": pack_hash,
             "items": len(items),
             "judge": {**reviewer.settings, "hashes": reviewer.hashes},
+            "runtime_fingerprints": runtimes,
             "gating": GATING_RULE,
             "calls": calls,
         }

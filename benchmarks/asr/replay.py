@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections import Counter
 from contextlib import AsyncExitStack
@@ -76,14 +77,14 @@ def merge_parts(parts):
     return SelfTranslationChannelOwner._merge_text(SelfTranslationChannelOwner, parts)
 
 
-def reference_units(text, language):
+def reference_units(text):
     result = []
-    for char in text or "":
-        pieces = units(char, language)
-        if pieces:
-            result.extend([unit, False] for unit in pieces)
-        elif char in SENTENCE_END and result:
-            result[-1][1] = True
+    for piece in re.split(f"([{re.escape(SENTENCE_END)}])", text):
+        if piece and piece in SENTENCE_END:
+            if result:
+                result[-1][1] = True
+        else:
+            result.extend([unit, False] for unit in units(piece, "ja"))
     return result
 
 
@@ -124,89 +125,125 @@ def repeated_join(left, right):
 
 
 def boundary_cases(turns, rows, channel, language):
-    """Mid-turn segment joins: dropped/repeated text near each join and false closure."""
-    cases = []
-    for turn in turns:
-        if not turn.get("reference_available"):
-            continue
-        start, end = turn["offset_s"], turn["offset_s"] + turn["duration_s"]
-        parts = sorted(
-            (
-                row
-                for row in rows
-                if row["channel"] == channel
-                and row["source_end_s"] is not None
-                and row["source_start_s"] < end
-                and row["source_end_s"] > start
-            ),
-            key=lambda row: row["source_start_s"],
+    if language != "ja":
+        return []
+    parts = sorted(
+        (row for row in rows if row["channel"] == channel and row["source_end_s"] is not None),
+        key=lambda row: row["source_end_s"],
+    )
+    bounds = {
+        turn["id"]: (turn["offset_s"], turn["offset_s"] + turn["duration_s"]) for turn in turns
+    }
+    overlaps = [
+        {turn_id for turn_id, span in bounds.items() if overlap_s(row, *span) > 0}
+        for row in parts
+    ]
+    turns_by_id = {turn["id"]: turn for turn in turns}
+    cases = {}
+    attributable = {}
+    for index, (left, right) in enumerate(zip(parts, parts[1:])):
+        cut = left["source_end_s"]
+        possible = sorted(
+            turn_id
+            for turn_id in overlaps[index] & overlaps[index + 1]
+            if bounds[turn_id][0] < cut < bounds[turn_id][1]
         )
-        joins = [
-            index for index in range(len(parts) - 1) if start < parts[index]["source_end_s"] < end
-        ]
-        if not joins:
+        if not possible:
             continue
-        texts = [row["text"] if row["status"] == "final" else "" for row in parts]
-        merged = merge_parts(texts)
-        reference = reference_units(turn["reference"], language)
-        hypothesis = units(merged, language)
+        if cut in cases:
+            cases[cut]["attribution"] = "multiple_segment_pairs_at_cut"
+            continue
+        case = cases[cut] = {
+            "turn_id": possible[0] if len(possible) == 1 else None,
+            "candidate_turn_ids": possible,
+            "channel": channel,
+            "left_segment": left["id"],
+            "right_segment": right["id"],
+            "cut_s": cut,
+            "seal_reason": left.get("seal_reason"),
+            "delivery_decision": left.get("delivery_decision"),
+            "left_status": left["status"],
+            "right_status": right["status"],
+            "left_tail": left["text"][-12:],
+            "right_head": right["text"][:12],
+        }
+        if len(possible) != 1:
+            case["attribution"] = "multiple_source_turns_at_cut"
+        elif not turns_by_id[possible[0]].get("reference_available"):
+            case["attribution"] = "reference_unavailable"
+        else:
+            attributable.setdefault(possible[0], []).append((index, case))
+
+    for turn_id, candidates in attributable.items():
+        indexes = [i for i, involved in enumerate(overlaps) if turn_id in involved]
+        turn_parts = [parts[i] for i in indexes]
+        reason = (
+            "segment_overlaps_multiple_source_turns"
+            if any(len(overlaps[i]) > 1 for i in indexes)
+            else "missing_segment_transcript"
+            if any(row["status"] != "final" or not row["text"] for row in turn_parts)
+            else None
+        )
+        candidates = [(i, case) for i, case in candidates if "attribution" not in case]
+        if reason is not None:
+            for _, case in candidates:
+                case["attribution"] = reason
+            continue
+        if not candidates:
+            continue
+        reference = reference_units(turns_by_id[turn_id]["reference"])
+        text_units = [units(row["text"], "ja") for row in turn_parts]
+        hypothesis = [unit for part in text_units for unit in part]
         path = alignment([unit for unit, _ in reference], hypothesis)
-        offsets = np.cumsum([len(units(text, language)) for text in texts]).tolist()
-        for index in joins:
+        offsets = dict(zip(indexes, np.cumsum([len(part) for part in text_units]).tolist()))
+        edits = {i: Counter() for i, _ in candidates}
+        for operation, _, offset in path:
+            if operation in {"insert", "delete"}:
+                nearest = min(edits, key=lambda i: abs(offsets[i] - offset))
+                if abs(offsets[nearest] - offset) <= BOUNDARY_WINDOW_UNITS:
+                    edits[nearest][operation] += 1
+        for index, case in candidates:
             join = offsets[index]
-            near = [
-                op
-                for op in path
-                if op[0] in ("delete", "insert") and abs(op[2] - join) <= BOUNDARY_WINDOW_UNITS
-            ]
             aligned = [op[1] for op in path if op[0] != "insert" and op[2] < join]
             reference_closed = bool(aligned) and reference[aligned[-1]][1]
-            left = (parts[index].get("raw_text") or texts[index]).rstrip()
-            closes = bool(left) and left[-1] in SENTENCE_END
-            cases.append(
-                {
-                    "turn_id": turn["id"],
-                    "channel": channel,
-                    "left_segment": parts[index]["id"],
-                    "right_segment": parts[index + 1]["id"],
-                    "cut_s": parts[index]["source_end_s"],
-                    "seal_reason": parts[index].get("seal_reason"),
-                    "left_status": parts[index]["status"],
-                    "right_status": parts[index + 1]["status"],
-                    "left_tail": texts[index][-12:],
-                    "right_head": texts[index + 1][:12],
-                    "repeated_at_join": repeated_join(
-                        units(texts[index], language), units(texts[index + 1], language)
-                    ),
-                    "deleted_units_near_join": sum(op[0] == "delete" for op in near),
-                    "inserted_units_near_join": sum(op[0] == "insert" for op in near),
-                    "left_ends_with_sentence_closure": closes,
-                    "reference_sentence_end_at_join": reference_closed,
-                    "false_sentence_closure": closes and not reference_closed,
-                }
+            raw = (parts[index].get("raw_text") or parts[index]["text"]).rstrip()
+            closes = bool(raw) and raw[-1] in SENTENCE_END
+            pos = indexes.index(index)
+            case.update(
+                attribution="scored",
+                repeated_at_join=repeated_join(text_units[pos], text_units[pos + 1]),
+                deleted_units_near_join=edits[index]["delete"],
+                inserted_units_near_join=edits[index]["insert"],
+                left_ends_with_sentence_closure=closes,
+                reference_sentence_end_at_join=reference_closed,
+                false_sentence_closure=closes and not reference_closed,
             )
-    return cases
+    return list(cases.values())
 
 
 def boundary_totals(cases):
+    scored = [case for case in cases if case["attribution"] == "scored"]
     return {
         "joins": len(cases),
         "by_seal_reason": dict(Counter(case["seal_reason"] for case in cases)),
-        "joins_with_deleted_units": sum(case["deleted_units_near_join"] > 0 for case in cases),
-        "deleted_units_near_joins": sum(case["deleted_units_near_join"] for case in cases),
-        "joins_with_inserted_units": sum(case["inserted_units_near_join"] > 0 for case in cases),
-        "inserted_units_near_joins": sum(case["inserted_units_near_join"] for case in cases),
-        "joins_with_repeated_text": sum(bool(case["repeated_at_join"]) for case in cases),
-        "left_sentence_closures": sum(case["left_ends_with_sentence_closure"] for case in cases),
-        "false_sentence_closures": sum(case["false_sentence_closure"] for case in cases),
+        "scored_joins": len(scored),
+        "by_attribution": dict(Counter(case["attribution"] for case in cases)),
+        "joins_with_deleted_units": sum(case["deleted_units_near_join"] > 0 for case in scored),
+        "deleted_units_near_joins": sum(case["deleted_units_near_join"] for case in scored),
+        "joins_with_inserted_units": sum(case["inserted_units_near_join"] > 0 for case in scored),
+        "inserted_units_near_joins": sum(case["inserted_units_near_join"] for case in scored),
+        "joins_with_repeated_text": sum(bool(case["repeated_at_join"]) for case in scored),
+        "left_sentence_closures": sum(case["left_ends_with_sentence_closure"] for case in scored),
+        "false_sentence_closures": sum(case["false_sentence_closure"] for case in scored),
         "window_units": BOUNDARY_WINDOW_UNITS,
         "definition": (
-            "A join is the cut between consecutive segments of one channel inside one referenced "
-            "source turn. Units are normalized score units without punctuation. Deleted/inserted "
-            "counts are Levenshtein edits of the merged turn text against the turn reference "
-            f"within {BOUNDARY_WINDOW_UNITS} units of the join; repeated text is an identical "
-            "suffix/prefix of at least two units across the join. False closure is a left "
-            "segment ending in 。．.？?！! where the aligned reference has no sentence end."
+            "Japanese only: physical joins between consecutive segments inside a source turn. "
+            "Score only when the turn's segments cannot contain another annotated turn and have "
+            "final text. Other joins are retained with an attribution reason. Counts align "
+            "normalized Japanese characters to the turn reference, assigning each insertion "
+            f"or deletion to its nearest scored join within {BOUNDARY_WINDOW_UNITS} characters. "
+            "Repeated text is an identical suffix/prefix of at least two characters. False "
+            "closure is a sentence ending at the left segment without an aligned reference ending."
         ),
     }
 
@@ -289,19 +326,33 @@ def partner_leakage(partner_turns, self_turns, rows, channel, language):
 
 def observe_cpu_queue(session, observed, segments):
     coordinator = session._decode_coordinator
+    generation = getattr(observed, "activation_generation", 0)
 
     def wrap(handler, kind):
         async def handle(item):
+            nonlocal generation
             identity = session._scoped_job_identities.get(item.job.sequence)
             if identity is not None:
                 row = segments[identity.provider_turn_id]
                 row.update(
                     decode_ms=getattr(item, "inference_ms", None), queue_wait_ms=item.queue_wait_ms
                 )
+                verified = getattr(observed, "validated_runtime", None)
+                if verified is not None:
+                    row["activation_generation"] = observed.activation_generation
+                    if generation != observed.activation_generation:
+                        row["reload_validated_runtime"] = verified
+                        generation = observed.activation_generation
                 if kind == "completion" and observed.last_native is not None:
                     record_native(row, observed.last_native)
                 elif kind == "failure" and hasattr(item.error, "fields"):
                     record_native_error(row, item.error)
+                elif (
+                    verified is not None
+                    and kind == "failure"
+                    and isinstance(item.error, TimeoutError)
+                ):
+                    row["isolated_worker_timeout"] = True
             await handler(item)
 
         return handle
@@ -375,6 +426,8 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
         )
     delivery = smart_turn = None
     seal_details = {}
+    smart_turn_events = []
+    smart_turn_start = smart_turn_state = None
     frontier = 0.0
     segments = {}
     epochs = {channel: f"benchmark-{uuid4().hex}" for channel in channels}
@@ -434,7 +487,9 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
             status = event.outcome
             if row.get("native_error", {}).get("native_reason") == "output_truncated":
                 status = "truncated"
-            elif event.failure_reason == "local_decode_timeout":
+            elif event.failure_reason == "local_decode_timeout" or row.get(
+                "isolated_worker_timeout"
+            ):
                 status = "timeout"
             elif event.failure_reason in ("pending_capacity", "GpuASRDecodeDropped"):
                 status = "dropped"
@@ -450,7 +505,7 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
             counts["delivered" if status == "final" else status] += 1
             if event.epoch_disposition == "retire":
                 retired = True
-                stopped = f"{row['channel']} provider epoch retired: {event.failure_reason}"
+                stopped = stopped or f"{row['channel']} provider epoch retired: {event.failure_reason}"
             terminal_count += 1
             end = row.get("estimated_speech_end_s")
             row["speech_end_to_consumer_ms"] = (now - end) * 1000 if end is not None else None
@@ -534,11 +589,51 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
                 await asyncio.sleep(0)
                 max_pending = max(max_pending, pending())
 
+    def observe_smart_turn_decision(message):
+        segment_id = active["peer"].provider_turn_id
+        reason = "model"
+        if message.endswith("Continue speaking."):
+            decision = "continue"
+        elif message.endswith("Turn complete."):
+            decision = "complete"
+        elif "Decision unavailable (" in message:
+            decision = "fallback"
+            reason = message.partition("(")[2].removesuffix(").")
+        else:
+            return
+        observation = {
+            "source_s": frontier,
+            "wall_s": time.perf_counter() - origin,
+            "segment_id": segment_id,
+            "decision": decision,
+            "reason": reason,
+            "availability": smart_turn.snapshot.availability,
+            "speech_resumed_source_s": None,
+        }
+        smart_turn_events.append(observation)
+        segments[segment_id].setdefault("smart_turn_decisions", []).append(observation)
+
     async def emit_owned(owned):
         event = owned.event
         if isinstance(event, SpeechEnd):
+            pause = owned.segment.delivery_pause_s
+            path = event.reason
+            decisions = segments[active["peer"].provider_turn_id].get("smart_turn_decisions", [])
+            if event.reason == "delivery_pause":
+                path = "non_smart_turn_pause"
+                if decisions and pause is not None:
+                    decision = decisions[-1]
+                    extension_s = pause - delivery.SMART_COMPLETE_MS / 1000
+                    reached_threshold = (
+                        decision["decision"] != "continue"
+                        or pause >= delivery.SMART_INCOMPLETE_MS / 1000
+                    )
+                    same_pause = abs(frontier - decision["source_s"] - extension_s) < 1e-6
+                    if reached_threshold and same_pause:
+                        path = f"smart_turn_{decision['decision']}"
             seal_details[event.utterance_id] = {
-                "delivery_pause_s": owned.segment.delivery_pause_s,
+                "delivery_pause_s": pause,
+                "delivery_decision": path,
                 "smart_turn_incomplete": owned.segment.smart_turn_incomplete,
                 "genuine_onset": owned.segment.genuine_onset,
             }
@@ -567,6 +662,14 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
             speech = gate.last_observation_was_speech
             for event in events:
                 await delivery.handle_vad_event(event)
+        if speech and smart_turn_events and "peer" in active:
+            observation = smart_turn_events[-1]
+            if (
+                observation["decision"] == "continue"
+                and observation["speech_resumed_source_s"] is None
+                and observation["segment_id"] == active["peer"].provider_turn_id
+            ):
+                observation["speech_resumed_source_s"] = offset / 16000
         await delivery.observe_acoustic_chunk(speech_observed=speech, capture=capture)
 
     async with AsyncExitStack() as stack:
@@ -586,6 +689,7 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
                 and time.perf_counter() < prepare_deadline
             ):
                 await asyncio.sleep(0.05)
+            smart_turn_start = smart_turn.snapshot.availability
             profile, threshold = smart_turn_language_profile("manual", manifest["language"])
             settings = AudioSegmentSettingsSnapshot(
                 provider_id=adapter.provider,
@@ -611,6 +715,7 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
                 emit=emit_owned,
                 monotonic_clock=lambda: time.perf_counter() - origin,
                 smart_turn_owner=smart_turn,
+                activity_log=observe_smart_turn_decision,
             )
             stack.push_async_callback(delivery.close)
         origin = time.perf_counter()
@@ -656,16 +761,23 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
             pending_at_ingress_end = pending()
             sealed_awaiting_terminal = len(segments) - len(active) - terminal_count
             drain_deadline = time.perf_counter() + 45
+            isolated = getattr(adapter.observed, "validated_runtime", None) is not None
             while (
                 terminal_count < len(segments) - len(active)
                 and time.perf_counter() < drain_deadline
+                and not (isolated and retired)
             ):
                 await asyncio.sleep(0.05)
             if terminal_count < len(segments) - len(active):
                 stopped = stopped or "45s drain bound"
-                client = getattr(adapter.backend, "_recognizer", None)
-                if hasattr(client, "force_close"):
-                    await client.force_close()
+                if not isolated:
+                    client = getattr(adapter.backend, "_recognizer", None)
+                    if hasattr(client, "force_close"):
+                        await client.force_close()
+            if isolated and stopped:
+                for session in sessions.values():
+                    await session.close()
+                await asyncio.sleep(0)
             await final_queue.join()
             total_wall = time.perf_counter() - origin
             pending_after_drain = pending()
@@ -674,6 +786,8 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
                     row["status"] = "dropped"
                     row["failure_reason"] = stopped or "no terminal"
                     counts["dropped"] += 1
+            if smart_turn is not None:
+                smart_turn_state = smart_turn.snapshot
         finally:
             for task in tasks:
                 task.cancel()
@@ -695,7 +809,6 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
         channel: boundary_cases(manifest["turns"], rows, channel, manifest["language"])
         for channel in channels
     }
-    smart_turn_state = smart_turn.snapshot if smart_turn is not None else None
     single_speaker = "partner_turns" in manifest
     return {
         "segmentation": "peer-delivery" if peer else "self-vad",
@@ -719,7 +832,7 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
                 )
                 for channel in channels
             }
-            if single_speaker
+            if single_speaker and "replay_range_frames" not in manifest
             else None
         ),
         "production_paths": PEER_PATHS if peer else SELF_PATHS,
@@ -728,6 +841,8 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
         "smart_turn": (
             {
                 "availability": smart_turn_state.availability,
+                "availability_at_ingress_start": smart_turn_start,
+                "decisions": smart_turn_events,
                 "inference_count": smart_turn_state.inference_count,
                 "busy_skip_count": smart_turn_state.busy_skip_count,
                 "late_count": smart_turn_state.late_count,
@@ -777,7 +892,12 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
         "queue_timeline": timeline,
         "gpu_queue_events": list(attempts),
         "boundary": (
-            "1x PCM -> frozen Silero Self endpoint -> scoped app sessions -> terminal event -> experiment consumer. "
+            (
+                "1x PCM -> production Peer Silero gate, SmartTurn and deadline delivery -> "
+                if peer
+                else "1x PCM -> production Self Silero gate -> "
+            )
+            + "scoped sessions -> terminal event -> benchmark consumer. "
             "Shared GPU queue has 12s speech-end TTL and eight pending slots per channel; CPU FIFO pending TTL 12s. "
             "GPU queue_wait_ms measures enqueue to dequeue for decode_timing events; decode_ms is native for GPU, "
             "app decode for CPU. GPU depth snapshots sample ingress and worker dispatch, not every enqueue; "

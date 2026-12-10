@@ -14,7 +14,7 @@ import unicodedata
 import wave
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from functools import cache
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -762,22 +762,97 @@ def repeat_key(text):
     )
 
 
-def extend(candidates, locked, policy):
+@dataclass(frozen=True)
+class PublisherPCM:
+    track: str
+    first_frame: int
+    past_last_frame: int
+    sample_rate: int
+    pcm_sha256: str
+    exact: bool
+
+
+def publisher_pcm(track, original, clip, vad_start, sample_rate):
+    """Locate a whole publisher segment near its padded VAD start on the source track."""
+    frames = len(clip) // 2
+    expected = int(max(0, vad_start - 0.25) * sample_rate)
+    lo = max(0, expected - 3)
+    hi = min(len(original) // 2, expected + frames + 3)
+    matches = [
+        first for first in range(lo, hi - frames + 1) if original.startswith(clip, 2 * first)
+    ]
+    exact = len(matches) == 1
+    if exact:
+        lo = matches[0]
+        hi = lo + frames
+    return PublisherPCM(track, lo, hi, sample_rate, sha(clip), exact)
+
+
+def ja_publisher_pcm(root, cfg, candidates, offline):
+    _, get = hf_tree(root, cfg, (), offline)
+    tracks = defaultdict(list)
+    for t in candidates:
+        clip = Path(t.audio)
+        track = clip.parent.parent / "speech" / f"{clip.stem.partition('-')[0]}.wav"
+        tracks[track.as_posix()].append(t)
+
+    def inspect(track):
+        with wave.open(str(get(track)), "rb") as w:
+            rate = w.getframerate()
+            original = w.readframes(w.getnframes())
+        result = {}
+        for t in tracks[track]:
+            with wave.open(str(root / t.audio), "rb") as w:
+                clip = w.readframes(w.getnframes())
+            result[t.uid] = publisher_pcm(track, original, clip, t.start, rate)
+        return result
+
+    return {uid: pcm for group in in_parallel(inspect, tracks) for uid, pcm in group.items()}
+
+
+def pcm_intersection(a, b):
+    if a.sample_rate != b.sample_rate:
+        raise ValueError("Same-dialogue publisher tracks must share a sample clock")
+    return min(a.past_last_frame, b.past_last_frame) - max(a.first_frame, b.first_frame)
+
+
+def pcm_conflicts(candidates, geometry):
+    conflicts = {t.uid: set() for t in candidates}
+    conversations, payloads = defaultdict(list), defaultdict(list)
+    for t in candidates:
+        pcm = geometry[t.uid]
+        related = conflicts[t.uid]
+        for uid in conversations[t.conversation]:
+            if pcm_intersection(pcm, geometry[uid]) > 0:
+                related.add(uid)
+        related.update(payloads[pcm.pcm_sha256])
+        for uid in related:
+            conflicts[uid].add(t.uid)
+        conversations[t.conversation].append(t.uid)
+        payloads[pcm.pcm_sha256].append(t.uid)
+    return conflicts
+
+
+def extend(candidates, locked, policy, geometry, conflicts):
     """Add clips to a locked selection under explicit totals, without revisiting it."""
     caps, quotas = policy["caps"], policy["quotas"]
     uses = {k: Counter(getattr(t, k) for t in locked) for k in caps}
     counts = Counter(bucket(t.duration) for t in locked)
     seen = {repeat_key(t.ref) for t in locked}
-    taken = {t.uid for t in locked} | {x["source_annotation_id"] for x in policy["exclusions"]}
+    taken = {t.uid for t in locked}
+    excluded = {x["source_annotation_id"] for x in policy["exclusions"]}
     ranks = {t.uid: keyed(policy["seed"], "rank", t.uid) for t in candidates}
     added = []
-    for b in BUCKETS:
+    for b in policy["bin_order"]:
         while counts[b] < quotas[b]:
             options = [
                 t
                 for t in candidates
                 if bucket(t.duration) == b
                 and t.uid not in taken
+                and t.uid not in excluded
+                and geometry[t.uid].exact
+                and not conflicts[t.uid] & taken
                 and repeat_key(t.ref) not in seen
                 and all(uses[k][getattr(t, k)] < v for k, v in caps.items())
             ]
@@ -801,7 +876,7 @@ def extend(candidates, locked, policy):
     return sorted(added, key=lambda t: (BUCKETS.index(bucket(t.duration)), ranks[t.uid]))
 
 
-def check_extension(candidates, locked, added, policy):
+def check_extension(candidates, locked, added, policy, geometry, conflicts):
     chosen = [*locked, *added]
     ids = {t.uid for t in chosen}
     excluded = {x["source_annotation_id"] for x in policy["exclusions"]}
@@ -822,6 +897,66 @@ def check_extension(candidates, locked, added, policy):
         )
     ):
         raise ValueError("Selection violates the declared pool, quotas, caps or repeat limit")
+    for t in added:
+        if not geometry[t.uid].exact:
+            raise ValueError(f"Added clip has no unique exact source PCM match: {t.uid}")
+        if partners := conflicts[t.uid] & ids:
+            raise ValueError(
+                f"Added clip overlaps or duplicates source PCM: {t.uid}, {sorted(partners)}"
+            )
+
+
+def pcm_selection_audit(candidates, locked, added, geometry, conflicts):
+    locked_by_id = {t.uid: t for t in locked}
+    added_ids = {t.uid for t in added}
+    picked = locked_by_id.keys() | added_ids
+    locked_repeats = {repeat_key(t.ref) for t in locked}
+    exact = [t for t in candidates if t.uid not in locked_by_id and geometry[t.uid].exact]
+    after_locked = [t for t in exact if not conflicts[t.uid] & locked_by_id.keys()]
+    eligible = [t for t in after_locked if repeat_key(t.ref) not in locked_repeats]
+
+    def counts(turns):
+        values = Counter(bucket(t.duration) for t in turns)
+        return {b: values[b] for b in BUCKETS}
+
+    exceptions = []
+    for t in locked:
+        for other in sorted(conflicts[t.uid] & locked_by_id.keys()):
+            if t.uid < other:
+                a, b = geometry[t.uid], geometry[other]
+                exceptions.append(
+                    {
+                        "source_annotation_ids": [t.uid, other],
+                        "same_track": a.track == b.track,
+                        "overlapping_frames": (
+                            max(0, pcm_intersection(a, b))
+                            if t.conversation == locked_by_id[other].conversation
+                            else None
+                        ),
+                        "both_exact": a.exact and b.exact,
+                        "duplicate_pcm": a.pcm_sha256 == b.pcm_sha256,
+                    }
+                )
+
+    return {
+        "outside_locked_exact_by_bin": counts(exact),
+        "after_locked_pcm_conflicts_by_bin": counts(after_locked),
+        "after_locked_pcm_and_text_conflicts_by_bin": counts(eligible),
+        "after_locked_pcm_and_text_conflicts_by_dyad": {
+            dyad: counts(t for t in eligible if t.dyad == dyad)
+            for dyad in sorted({t.dyad for t in candidates})
+        },
+        "legacy_without_exact_pcm": sorted(uid for uid in locked_by_id if not geometry[uid].exact),
+        "legacy_only_exceptions": exceptions,
+        "excluded_without_exact_pcm": sorted(
+            t.uid for t in candidates if t.uid not in locked_by_id and not geometry[t.uid].exact
+        ),
+        "unselected_exact_pcm_conflicts_with_selected": {
+            t.uid: sorted(conflicts[t.uid] & picked)
+            for t in exact
+            if t.uid not in added_ids and conflicts[t.uid] & picked
+        },
+    }
 
 
 def distribution(members, cohorts):
@@ -899,14 +1034,15 @@ def selection_record(lang, cfg, policy_path, turns, candidates, members, replay_
     }
 
 
-def expanded_selection(args, lang, cfg, seed, turns, candidates, replay_conversation):
+def expanded_selection(args, lang, cfg, seed, turns, candidates, replay_conversation, geometry):
     """Lock the earlier selection and add only declared clips; never reselect outside --freeze."""
     policy_path = args.inputs / cfg["expansion"]
     policy = json.loads(policy_path.read_bytes())
     locked_name, added_name = policy["cohorts"]["locked"], policy["cohorts"]["added"]
+    conflicts = pcm_conflicts(candidates, geometry)
     if args.freeze:
         locked, _, _ = choose(candidates, cfg, seed)
-        added = extend(candidates, locked, policy)
+        added = extend(candidates, locked, policy, geometry, conflicts)
     else:
         frozen = json.loads((args.inputs / policy["files"]["selection"]).read_bytes())
         pool = {t.uid: t for t in candidates}
@@ -928,11 +1064,16 @@ def expanded_selection(args, lang, cfg, seed, turns, candidates, replay_conversa
         != policy["legacy"]["source_annotation_ids_sha256"]
     ):
         raise ValueError("Locked selection differs from its frozen baseline")
-    check_extension(candidates, locked, added, policy)
+    check_extension(candidates, locked, added, policy, geometry, conflicts)
     members = [(locked_name, t) for t in locked] + [(added_name, t) for t in added]
     record = selection_record(
         lang, cfg, policy_path, turns, candidates, members, replay_conversation
     )
+    record["publisher_pcm_audit"] = pcm_selection_audit(
+        candidates, locked, added, geometry, conflicts
+    )
+    for entry in record["entries"]:
+        entry["publisher_pcm"] = asdict(geometry[entry["source_annotation_id"]])
     return members, record, policy
 
 
@@ -1014,8 +1155,9 @@ def render(args, lang, cfg, seed):
     candidates = eligible(groups, replay_turns[0].conversation)
     cohorts = {}
     if "expansion" in cfg:
+        geometry = ja_publisher_pcm(root, cfg, candidates, args.offline)
         members, record, policy = expanded_selection(
-            args, lang, cfg, seed, turns, candidates, replay_turns[0].conversation
+            args, lang, cfg, seed, turns, candidates, replay_turns[0].conversation, geometry
         )
         selected = [t for _, t in members]
         cohorts = {t.uid: cohort for cohort, t in members}
@@ -1028,6 +1170,7 @@ def render(args, lang, cfg, seed):
     rows = []
     cards = []
     derivatives = []
+    clean_hashes = set()
 
     def save_audio(filename, audio):
         path = f"{lang}/{filename}.wav"
@@ -1088,6 +1231,9 @@ def render(args, lang, cfg, seed):
         }
         if cohorts:
             row["cohort"] = cohorts[t.uid]
+            if row["cohort"] == policy["cohorts"]["added"] and row["sha256"] in clean_hashes:
+                raise ValueError(f"Added clip duplicates rendered clean PCM: {clean_id}")
+            clean_hashes.add(row["sha256"])
         rows.append(row)
         neighbors = groups[t.session]
         if lang == "ko":
@@ -1281,6 +1427,7 @@ def render(args, lang, cfg, seed):
         report["selection"] = {
             "policy_sha256": record["selection_policy_sha256"],
             "pool": record["pool"],
+            "publisher_pcm_audit": record["publisher_pcm_audit"],
             "achieved": record["achieved"],
             "cohorts_by_variant": {
                 v: dict(Counter(str(r["cohort"]) for r in rows if r["variant"] == v))

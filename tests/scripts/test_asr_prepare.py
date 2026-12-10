@@ -13,6 +13,7 @@ import pytest
 
 from benchmarks.asr import prepare
 from benchmarks.asr.prepare import (
+    PublisherPCM,
     Turn,
     application_clips,
     bucket,
@@ -26,6 +27,8 @@ from benchmarks.asr.prepare import (
     japanese,
     json_bytes,
     keyed,
+    pcm_conflicts,
+    publisher_pcm,
     replay_window,
     self_speaker,
 )
@@ -338,6 +341,29 @@ def test_japanese_fixture_keeps_legacy_120_byte_identical_within_265_inputs():
     policy = json.loads((INPUTS / "selection-policy-ja.json").read_bytes())
     assert sum(policy["quotas"].values()) == 200
     assert Counter(r["length_bucket"] for r in clean.values()) == policy["quotas"]
+    record = json.loads((INPUTS / "selection-ja.json").read_bytes())
+    entries = record["entries"]
+    assert {e["id"] for e in entries} == clean.keys()
+    locked_only = set()
+    for i, e in enumerate(entries):
+        a = e["publisher_pcm"]
+        assert e["cohort"] == clean[e["id"]]["cohort"]
+        assert a["exact"] or e["cohort"] == "legacy-120"
+        for f in entries[:i]:
+            b = f["publisher_pcm"]
+            assert a["pcm_sha256"] != b["pcm_sha256"]
+            if e["conversation_id"] != f["conversation_id"]:
+                continue
+            assert a["sample_rate"] == b["sample_rate"]
+            if min(a["past_last_frame"], b["past_last_frame"]) > max(
+                a["first_frame"], b["first_frame"]
+            ):
+                assert e["cohort"] == f["cohort"] == "legacy-120"
+                locked_only.add(frozenset((e["source_annotation_id"], f["source_annotation_id"])))
+    assert locked_only == {
+        frozenset(e["source_annotation_ids"])
+        for e in record["publisher_pcm_audit"]["legacy_only_exceptions"]
+    }
 
 
 def pooled(uid, seconds, dyad, speaker, conversation, ref=None):
@@ -383,26 +409,38 @@ POLICY = {
     },
     "quotas": {"short": 2, "medium": 2, "long": 1},
     "caps": {"conversation": 3, "dyad": 3, "speaker": 2},
+    "bin_order": ["short", "medium", "long"],
     "tie_break": ["dyad", "conversation", "speaker"],
     "seed": "fixture",
     "exclusions": [{"source_annotation_id": "short-excluded"}],
 }
+GEOMETRY = {
+    t.uid: PublisherPCM(t.audio, i * 100, i * 100 + 50, 44100, t.uid, True)
+    for i, t in enumerate(POOL)
+}
+CONFLICTS = pcm_conflicts(POOL, GEOMETRY)
 
 
 def test_extension_fills_explicit_totals_under_caps_repeat_limit_and_tie_breaks():
-    added = extend(POOL, LOCKED, POLICY)
+    added = extend(POOL, LOCKED, POLICY, GEOMETRY, CONFLICTS)
     tie = min(("long-a", "long-b"), key=lambda uid: keyed("fixture", "rank", uid))
     # Least-used dyad first; a speaker at cap, a repeated wording and an exclusion never qualify.
     assert [t.uid for t in added] == ["short-free-dyad", "medium-fresh", tie]
-    check_extension(POOL, LOCKED, added, POLICY)
-    assert [t.uid for t in extend(list(reversed(POOL)), LOCKED, POLICY)] == [t.uid for t in added]
+    check_extension(POOL, LOCKED, added, POLICY, GEOMETRY, CONFLICTS)
+    assert extend(list(reversed(POOL)), LOCKED, POLICY, GEOMETRY, CONFLICTS) == added
     with pytest.raises(ValueError, match="cannot fill long quota"):
-        extend(POOL, LOCKED, {**POLICY, "quotas": {"short": 2, "medium": 2, "long": 3}})
+        extend(
+            POOL,
+            LOCKED,
+            {**POLICY, "quotas": {"short": 2, "medium": 2, "long": 3}},
+            GEOMETRY,
+            CONFLICTS,
+        )
     by_uid = {t.uid: t for t in POOL}
     for slot, substitute in ((0, "short-repeat"), (0, "short-excluded"), (1, "medium-speaker-cap")):
         swapped = [by_uid[substitute] if i == slot else t for i, t in enumerate(added)]
         with pytest.raises(ValueError, match="violates"):
-            check_extension(POOL, LOCKED, swapped, POLICY)
+            check_extension(POOL, LOCKED, swapped, POLICY, GEOMETRY, CONFLICTS)
 
 
 def test_preparation_reproduces_frozen_selection_without_reselecting(tmp_path, monkeypatch):
@@ -410,7 +448,14 @@ def test_preparation_reproduces_frozen_selection_without_reselecting(tmp_path, m
     cfg = {"revision": "pinned", "expansion": "policy.json"}
     monkeypatch.setattr(prepare, "choose", lambda candidates, cfg, seed: (LOCKED, set(), {}))
     frozen = expanded_selection(
-        SimpleNamespace(inputs=tmp_path, freeze=True), "ja", cfg, "seed", POOL, POOL, "held-out"
+        SimpleNamespace(inputs=tmp_path, freeze=True),
+        "ja",
+        cfg,
+        "seed",
+        POOL,
+        POOL,
+        "held-out",
+        GEOMETRY,
     )
     (tmp_path / "selection.json").write_bytes(json_bytes(frozen[1]))
 
@@ -420,16 +465,73 @@ def test_preparation_reproduces_frozen_selection_without_reselecting(tmp_path, m
     monkeypatch.setattr(prepare, "choose", reselect)
     monkeypatch.setattr(prepare, "extend", reselect)
     args = SimpleNamespace(inputs=tmp_path, freeze=False)
-    assert expanded_selection(args, "ja", cfg, "seed", POOL, POOL, "held-out") == frozen
+    assert expanded_selection(args, "ja", cfg, "seed", POOL, POOL, "held-out", GEOMETRY) == frozen
     assert frozen[1]["achieved"]["length_bucket"]["short"] == {"legacy": 1, "added": 1, "total": 2}
+    geometry = {
+        **GEOMETRY,
+        "long-a": replace(GEOMETRY["long-a"], pcm_sha256="lock-short"),
+        "long-b": replace(GEOMETRY["long-b"], pcm_sha256="lock-short"),
+    }
+    with pytest.raises(ValueError, match="duplicates source PCM"):
+        expanded_selection(args, "ja", cfg, "seed", POOL, POOL, "held-out", geometry)
 
     record = json.loads(json_bytes(frozen[1]))
     record["entries"][-2]["source_annotation_id"] = "medium-speaker-cap"
     (tmp_path / "selection.json").write_bytes(json_bytes(record))
     with pytest.raises(ValueError, match="violates"):
-        expanded_selection(args, "ja", cfg, "seed", POOL, POOL, "held-out")
+        expanded_selection(args, "ja", cfg, "seed", POOL, POOL, "held-out", GEOMETRY)
     with pytest.raises(ValueError, match="not reproducible"):
-        expanded_selection(args, "ja", cfg, "seed", POOL[:-2], POOL[:-2], "held-out")
+        expanded_selection(args, "ja", cfg, "seed", POOL[:-2], POOL[:-2], "held-out", GEOMETRY)
+
+
+def test_pcm_match_uses_whole_slice_with_conservative_guard_for_mismatch():
+    original = struct.pack("<100h", *range(100))
+    vad_start = 0.75
+    clip = original[52 * 2 : 77 * 2]
+    pcm = publisher_pcm("a.wav", original, clip, vad_start, 100)
+    assert (pcm.first_frame, pcm.past_last_frame, pcm.exact) == (52, 77, True)
+    changed = clip[:-2] + b"\x00\x00"
+    guarded = publisher_pcm("a.wav", original, changed, vad_start, 100)
+    assert (guarded.first_frame, guarded.past_last_frame, guarded.exact) == (47, 78, False)
+
+
+def test_extension_rejects_positive_padded_intersection_on_either_microphone():
+    legacy = pooled("locked", 1, "d1", "a", "c1")
+    same = pooled("same-mic", 1, "d1", "a", "c1")
+    partner = pooled("partner-mic", 1, "d1", "b", "c1")
+    safe = pooled("touches-guard", 1, "d1", "b", "c1")
+    missing = pooled("unmatched", 1, "d2", "c", "c2")
+    pool = [legacy, same, partner, safe, missing]
+    pcm = {
+        legacy.uid: PublisherPCM("a.wav", 0, 100, 44100, "1", False),
+        same.uid: PublisherPCM("a.wav", 90, 110, 44100, "2", True),
+        partner.uid: PublisherPCM("b.wav", 99, 120, 44100, "3", True),
+        safe.uid: PublisherPCM("b.wav", 100, 120, 44100, "4", True),
+        missing.uid: PublisherPCM("c.wav", 0, 25, 44100, "5", False),
+    }
+    policy = {**POLICY, "quotas": {"short": 2, "medium": 0, "long": 0}}
+    conflicts = pcm_conflicts(pool, pcm)
+    assert extend(pool, [legacy], policy, pcm, conflicts) == [safe]
+    check_extension(pool, [legacy], [safe], policy, pcm, conflicts)
+    for overlap in (same, partner):
+        with pytest.raises(ValueError, match="overlaps"):
+            check_extension(pool, [legacy], [overlap], policy, pcm, conflicts)
+    with pytest.raises(ValueError, match="no unique exact"):
+        check_extension(pool, [legacy], [missing], policy, pcm, conflicts)
+    other = pooled("overlaps-accepted-addition", 1, "d1", "a", "c1")
+    both = [*pool, other]
+    pcm[other.uid] = PublisherPCM("a.wav", 110, 145, 44100, "6", True)
+    conflicts = pcm_conflicts(both, pcm)
+    check_extension(both, [legacy], [other], policy, pcm, conflicts)
+    with pytest.raises(ValueError, match="overlaps"):
+        check_extension(
+            both,
+            [legacy],
+            [safe, other],
+            {**policy, "quotas": {"short": 3, "medium": 0, "long": 0}},
+            pcm,
+            conflicts,
+        )
 
 
 def test_self_replay_is_one_speakers_unmixed_track_of_the_unchanged_replay_window():

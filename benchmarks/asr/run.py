@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import datetime
 import json
+import math
 import os
 import sys
 import tempfile
@@ -17,6 +18,7 @@ sys.path.insert(0, str(ROOT / "src"))
 os.environ["PYTHONPATH"] = str(ROOT / "src")
 
 from resources import ResourceSampler, identity, sha256
+from runtime_contract import WORKER_ADAPTERS
 
 
 def read_pcm(path, expected_hash=None):
@@ -33,7 +35,6 @@ def save(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-WORKER_ADAPTERS = ("kanaria", "sherpa-worker")
 SHERPA_THREADS = {
     "requested": 2,
     "all_sessions": {"intra_op": 2, "inter_op": 2},
@@ -239,7 +240,7 @@ def observe_runtime(adapter, args, worker_profile):
         pid = adapter.observed.worker_pid
         return {
             "process": "isolated recognizer worker (no recognizer runtime in the benchmark runner)",
-            "loaded_native_modules": native_modules(pid, roots),
+            "loaded_native_modules": adapter.observed.validated_runtime["loaded_native_modules"],
             "os_threads_after_load": psutil.Process(pid).num_threads(),
         }
     if adapter.in_process_sherpa:
@@ -283,6 +284,8 @@ async def measured_decode(adapter, pcm, row, sampler, timeout):
     result["activation_generation_after"] = current_generation or None
     if reactivated:
         result["reload_activation"] = adapter.observed.activation
+        if getattr(adapter.observed, "validated_runtime", None) is not None:
+            result["reload_validated_runtime"] = adapter.observed.validated_runtime
     result["residency"] = (
         "reloaded"
         if reactivated or (not resident and adapter.resident)
@@ -303,6 +306,56 @@ def replay_manifest_name(inputs, language, replay_channels):
         if name:
             return name
     return f"replay-{language}.json"
+
+
+def replay_range_frames(seconds):
+    samples = [value * 16000 for value in seconds]
+    if not all(math.isfinite(value) for value in samples):
+        raise ValueError("--replay-range needs finite start and end frame offsets")
+    start, end = map(round, samples)
+    if seconds[0] < 0 or start >= end:
+        raise ValueError("--replay-range needs 0 <= start < end after frame rounding")
+    return start, end
+
+
+def slice_replay(manifest, pcm, frames):
+    first, last = frames
+    if last > len(pcm) // 2:
+        raise ValueError("--replay-range extends beyond the frozen WAV")
+    start, end = first / 16000, last / 16000
+
+    def cut_turns(turns):
+        for turn in turns:
+            left = turn["offset_s"]
+            right = left + turn["duration_s"]
+            if left >= end or right <= start:
+                continue
+            speech_end = turn.get("speech_end_s")
+            whole = left >= start and right <= end
+            yield {
+                **turn,
+                "offset_s": max(left, start) - start,
+                "duration_s": min(right, end) - max(left, start),
+                "speech_end_s": (
+                    speech_end - start
+                    if speech_end is not None and start <= speech_end <= end
+                    else None
+                ),
+                "reference_available": whole and turn.get("reference_available", False),
+                "reference": turn.get("reference") if whole else None,
+            }
+
+    selected = {
+        **manifest,
+        "source_replay_window_id": manifest["replay_window_id"],
+        "replay_window_id": f"{manifest['replay_window_id']}-frames-{first}-{last}",
+        "replay_range_frames": {"start": first, "end": last, "sample_rate_hz": 16000},
+        "duration_s": (last - first) / 16000,
+    }
+    for key in ("turns", "partner_turns"):
+        if key in manifest:
+            selected[key] = list(cut_turns(manifest[key]))
+    return selected, memoryview(pcm)[first * 2 : last * 2]
 
 
 async def execute(args, configs):
@@ -338,6 +391,10 @@ async def execute(args, configs):
     cell = f"{args.language}-{args.model}"
     if args.mode == "replay" and args.replay_channels != "self":
         cell += f"-{args.replay_channels}"
+    replay_frames = None
+    if args.mode == "replay" and args.replay_range is not None:
+        replay_frames = replay_range_frames(args.replay_range)
+        cell += f"-frames-{replay_frames[0]}-{replay_frames[1]}"
     tag = f"{cell}-{args.mode}"
     metadata = {
         "cell": cell,
@@ -376,8 +433,8 @@ async def execute(args, configs):
         "boundary": (
             "Preloaded mono16k PCM16 -> scoped app GPU turn, shared Vulkan queue/WAV/IPC -> terminal event."
             if gpu
-            else "Preloaded mono16k PCM16 -> app decode_pcm16le (LocalOfflineSTTBackend owned thread) "
-            "-> isolated worker process: float32 over pipe IPC -> one raw recognize call -> returned text."
+            else "Preloaded mono16k PCM16 -> app PCM conversion -> cancellable float32 pipe IPC "
+            "-> isolated worker process -> one raw recognize call -> returned text."
             if worker_profile
             else "Preloaded mono16k PCM16 -> app decode_pcm16le -> returned text. "
             "GGUF includes float conversion, temporary WAV/write/read and authenticated IPC; "
@@ -405,6 +462,7 @@ async def execute(args, configs):
         "benchmarks/asr/adapters.py",
         "benchmarks/asr/replay.py",
         "benchmarks/asr/resources.py",
+        "benchmarks/asr/runtime_contract.py",
         "benchmarks/asr/score.py",
         "native/asr_worker/Cargo.toml",
         "native/asr_worker/Cargo.lock",
@@ -454,6 +512,7 @@ async def execute(args, configs):
         args.worker,
         args.device,
         runtimes=runtimes,
+        timeout=args.timeout,
     )
     metadata["settings"]["language_hint"] = getattr(adapter.backend, "language_hint", None)
     metadata_path = args.output / f"{tag}-meta.json"
@@ -472,10 +531,10 @@ async def execute(args, configs):
             metadata["initialize_ms"] = (time.perf_counter() - start) * 1000
             metadata["activation"] = adapter.observed.activation
             activation = adapter.observed.activation
+            if worker_profile:
+                metadata["validated_runtime"] = adapter.observed.validated_runtime
             metadata["actual_backend"] = (
-                activation.get("backend")
-                if activation is not None and not worker_profile
-                else profile["actual_backend"]
+                activation.get("backend") if activation is not None else profile["actual_backend"]
             )
             metadata["runtime_observed"] = observe_runtime(adapter, args, worker_profile)
             metadata["settings"]["style"] = (
@@ -547,14 +606,22 @@ async def execute(args, configs):
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             metadata["replay_manifest"] = manifest_name
             metadata["replay_window_id"] = manifest["replay_window_id"]
+            metadata["source_replay_window_id"] = manifest["replay_window_id"]
+            metadata["source_wav_sha256"] = manifest["sha256"]
             metadata["replay_manifest_sha256"] = sha256(manifest_path)
             for variant in ("clean", "noise15"):
-                pcm = read_pcm(
-                    args.data_root / manifest["paths"][variant], manifest["sha256"][variant]
-                )
+                audio_hash = manifest["sha256"][variant]
+                if not audio_hash:
+                    raise ValueError(f"Frozen replay WAV requires a pinned hash: {variant}")
+                pcm = read_pcm(args.data_root / manifest["paths"][variant], audio_hash)
+                replay_manifest = manifest
+                if replay_frames is not None:
+                    replay_manifest, pcm = slice_replay(manifest, pcm, replay_frames)
+                    metadata["replay_window_id"] = replay_manifest["replay_window_id"]
+                    metadata["replay_range_frames"] = replay_manifest["replay_range_frames"]
                 summary = await replay(
                     adapter,
-                    manifest,
+                    replay_manifest,
                     pcm,
                     ROOT,
                     variant,
@@ -564,9 +631,16 @@ async def execute(args, configs):
                     ),
                 )
                 summary["actual_backend"] = metadata["actual_backend"]
-                summary["pcm_file_sha256"] = manifest["sha256"][variant]
+                summary["source_wav_sha256"] = audio_hash
+                summary["source_replay_window_id"] = manifest["replay_window_id"]
+                if replay_frames is None:
+                    summary["pcm_file_sha256"] = audio_hash
+                else:
+                    summary["replay_range_frames"] = replay_manifest["replay_range_frames"]
+                if worker_profile:
+                    summary["validated_runtime"] = metadata["validated_runtime"]
                 summary["replay_manifest"] = manifest_name
-                summary["replay_window_id"] = manifest["replay_window_id"]
+                summary["replay_window_id"] = replay_manifest["replay_window_id"]
                 summary["replay_manifest_sha256"] = metadata["replay_manifest_sha256"]
                 save(args.output / f"{cell}-{variant}-replay-summary.json", summary)
                 print(f"{cell} replay {variant}: {summary['counts']}", flush=True)
@@ -621,6 +695,13 @@ def main():
         "peer: production Peer VAD + SmartTurn/deadline delivery on the mixed window",
     )
     parser.add_argument(
+        "--replay-range",
+        type=float,
+        nargs=2,
+        metavar=("START_S", "END_S"),
+        help="Replay only this time range from the hash-checked frozen WAVs (end exclusive).",
+    )
+    parser.add_argument(
         "--kanaria-worker",
         type=Path,
         default=ROOT / "build/kanaria-worker/release/kanaria-benchmark-worker.exe",
@@ -633,8 +714,22 @@ def main():
     )
     parser.add_argument("--source", choices=("huggingface", "hf_mirror"))
     parser.add_argument("--limit", type=int)
-    parser.add_argument("--timeout", type=float, default=60)
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=60,
+        help="Seconds for an inference row and isolated worker startup/decode.",
+    )
     args = parser.parse_args()
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("--timeout must be finite and positive")
+    if args.replay_range is not None:
+        if args.mode != "replay":
+            parser.error("--replay-range requires replay mode")
+        try:
+            replay_range_frames(args.replay_range)
+        except ValueError as error:
+            parser.error(str(error))
     if args.mode != "download" and args.data_root is None:
         parser.error("Inference requires an explicit --data-root")
     configs = json.loads(args.config.read_text(encoding="utf-8"))

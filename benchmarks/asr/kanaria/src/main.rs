@@ -132,6 +132,7 @@ fn serve(args: &Args, stdout: &mut impl Write) -> Result<()> {
             "protocol": PROTOCOL,
             "pid": std::process::id(),
             "load_ms": load_ms,
+            "backend": "Parapper-ASR Rust/ONNX Runtime 1.24.4 CPU worker",
             "engine": "parapper-models ReazonSpeechOrtAsrEngine::new_with_decoding",
             "parapper_commit": PARAPPER_COMMIT,
             "model": "AsrModel::KanariaJaLocal",

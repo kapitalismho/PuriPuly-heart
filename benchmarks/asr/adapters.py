@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
 import threading
 import unicodedata
 from collections import deque
+from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
+import psutil
 
 from puripuly_heart.app.adapters.asr_worker_process import DefaultASRWorkerProcessFactory
 from puripuly_heart.core.asr_worker import ASRWorkerRequestError
@@ -24,13 +27,18 @@ from puripuly_heart.core.stt.backend import (
     STTProviderTurnTerminal,
     STTSessionProjection,
 )
+from puripuly_heart.core.windows_process_ownership import WindowsKillOnCloseProcessJob
 from puripuly_heart.providers.stt.local_cpp import LocalCppSTTBackend
 from puripuly_heart.providers.stt.local_cpu import create_local_cpu_backend
 from puripuly_heart.providers.stt.local_gpu import LocalGpuSTTBackend
 from puripuly_heart.providers.stt.local_session import LocalOfflineSTTBackend
 
-WORKER_PROTOCOL = 1
-WORKER_ADAPTERS = ("kanaria", "sherpa-worker")
+if __package__:
+    from .resources import native_modules, sha256
+    from .runtime_contract import WORKER_ADAPTERS, WORKER_PROTOCOL, runtime_evidence
+else:
+    from resources import native_modules, sha256
+    from runtime_contract import WORKER_ADAPTERS, WORKER_PROTOCOL, runtime_evidence
 
 
 def record_native(row, result):
@@ -130,6 +138,7 @@ class ObservedFactory:
         self.factory = DefaultASRWorkerProcessFactory(executable_path=worker)
         self.activation = None
         self.activation_generation = 0
+        self.validated_runtime = None
         self.on_dispatch = None
         self.last_native = None
         self.worker_pid = None
@@ -185,7 +194,7 @@ def isolated_environment(extra=None):
 
 
 class WorkerClient:
-    """Blocking client for the benchmark worker protocol (JSON lines plus f32le audio)."""
+    """One owned subprocess with cancellable blocking pipe operations."""
 
     def __init__(self, command, environment):
         self.process = subprocess.Popen(
@@ -196,18 +205,44 @@ class WorkerClient:
             env=environment,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        self.job = None
+        if os.name == "nt":
+            try:
+                self.job = WindowsKillOnCloseProcessJob()
+                self._contain(self.pid)
+                with suppress(psutil.NoSuchProcess):
+                    for child in psutil.Process(self.pid).children(recursive=True):
+                        self._contain(child.pid)
+            except BaseException:
+                self.terminate()
+                self.process.stdin.close()
+                self.process.stdout.close()
+                self.process.stderr.close()
+                raise
         self.stderr = deque(maxlen=40)
         self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
         self._stderr_thread.start()
         self.next_id = 0
+
+    def _contain(self, pid):
+        if not self.job.assign(pid) and psutil.pid_exists(pid):
+            raise WorkerError(f"Worker process containment failed: {self.job.failure_reason}")
+
+    async def call(self, operation, *args):
+        task = asyncio.create_task(asyncio.to_thread(operation, *args))
         try:
-            ready = self._read()
-            if ready.get("event") != "ready" or ready.get("protocol") != WORKER_PROTOCOL:
-                raise WorkerError(f"Unexpected worker greeting: {ready}")
-        except BaseException:
-            self.close()
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            self.terminate()
+            with suppress(Exception):
+                await task
             raise
-        self.ready = ready
+
+    def read_ready(self):
+        ready = self._read()
+        if ready.get("event") != "ready" or ready.get("protocol") != WORKER_PROTOCOL:
+            raise WorkerError(f"Unexpected worker greeting: {ready}")
+        return ready
 
     @property
     def pid(self):
@@ -219,17 +254,13 @@ class WorkerClient:
 
     def _failure(self, message):
         code = self.process.poll()
-        tail = " | ".join(self.stderr)
+        tail = " | ".join(self.stderr.copy())
         return WorkerError(f"{message} (exit={code}){': ' + tail if tail else ''}")
 
     def _read(self):
         line = self.process.stdout.readline()
         if not line:
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
-            self._stderr_thread.join(timeout=1)
+            self._stderr_thread.join(timeout=0.1)
             raise self._failure("Worker closed its output")
         message = json.loads(line)
         if message.get("event") == "fatal":
@@ -242,7 +273,7 @@ class WorkerClient:
         header = json.dumps({"id": self.next_id, "samples": int(samples.size)}).encode() + b"\n"
         try:
             self.process.stdin.write(header)
-            self.process.stdin.write(samples.tobytes())
+            self.process.stdin.write(memoryview(samples).cast("B"))
             self.process.stdin.flush()
         except OSError as error:
             raise self._failure(f"Worker input closed: {error}") from error
@@ -257,19 +288,27 @@ class WorkerClient:
             token_count=message.get("token_count"),
         )
 
-    def close(self):
+    def terminate(self):
+        if self.job is not None:
+            self.job.close()
         if self.process.poll() is None:
-            try:
-                self.process.stdin.close()
-            except OSError:
-                pass
-            try:
-                self.process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
+            self.process.kill()
+        self.process.wait(timeout=2)
+
+    def close(self, *, abort=False):
+        if abort:
+            self.terminate()
+        with suppress(OSError):
+            self.process.stdin.close()
+        try:
+            self.process.wait(timeout=0.25)
+        except subprocess.TimeoutExpired:
+            self.terminate()
+        if self.job is not None:
+            self.job.close()
         self.process.stdout.close()
-        self._stderr_thread.join(timeout=5)
+        self._stderr_thread.join(timeout=1)
+        self.process.stderr.close()
         return self.process.returncode
 
 
@@ -278,6 +317,8 @@ class WorkerBackend(LocalOfflineSTTBackend):
     command: tuple[object, ...]
     environment: dict[str, str]
     required_files: tuple[Path, ...]
+    config: dict
+    request_timeout_s: float
     observer: ObservedFactory
 
     def _validate_runtime_assets(self) -> None:
@@ -285,24 +326,68 @@ class WorkerBackend(LocalOfflineSTTBackend):
             if not path.is_file():
                 raise FileNotFoundError(path)
 
-    def _create_recognizer(self) -> object:
+    def _runtime_evidence(self, client, ready):
+        pid = ready.get("pid")
+        launcher = psutil.Process(client.pid)
+        if type(pid) is not int or (
+            pid != client.pid and pid not in {p.pid for p in launcher.children(recursive=True)}
+        ):
+            raise WorkerError("Recognizer PID does not belong to the worker launch")
+        executable = Path(psutil.Process(pid).exe())
+        if self.config["adapter"] == "kanaria":
+            if executable.resolve() != Path(self.command[0]).resolve():
+                raise WorkerError("Loaded worker executable differs from the requested Kanaria worker")
+            paths = {"worker": executable}
+        else:
+            paths = {"interpreter": executable, "script": Path(self.command[2])}
+        build = {
+            role: {"bytes": path.stat().st_size, "sha256": sha256(path)}
+            for role, path in paths.items()
+        }
+        modules = native_modules(pid, patterns=("onnxruntime", "sherpa", "python3", "numpy"))
+        return runtime_evidence(self.config, ready, build, modules)
+
+    async def _load_resource(self) -> object:
         client = WorkerClient(self.command, self.environment)
-        self.observer.activation = {**client.ready, "launcher_pid": client.pid}
+        try:
+            async with asyncio.timeout(self.request_timeout_s):
+                ready = await client.call(client.read_ready)
+                verified = await client.call(self._runtime_evidence, client, ready)
+            previous = self.observer.validated_runtime
+            if previous and previous["fingerprint"] != verified["fingerprint"]:
+                raise WorkerError(
+                    f"Recognizer runtime fingerprint changed on reload: "
+                    f"{previous['fingerprint']} -> {verified['fingerprint']}"
+                )
+        except BaseException:
+            await run_owned_thread_call(lambda: client.close(abort=True))
+            raise
+        self.observer.activation = {**ready, "launcher_pid": client.pid}
+        self.observer.validated_runtime = verified
         self.observer.activation_generation += 1
-        self.observer.worker_pid = client.ready["pid"]
+        self.observer.worker_pid = ready["pid"]
         return client
 
     async def _close_resource(self, resource: object) -> None:
         self.observer.worker_pid = None
         await run_owned_thread_call(resource.close)
 
-    def _decode_f32_sync(self, recognizer: object, samples_f32: np.ndarray) -> str:
-        result = recognizer.recognize(samples_f32)
+    async def _decode_owned(self, samples_f32: np.ndarray) -> str:
+        self.observer.last_native = None
+        recognizer = await self._ensure_recognizer()
+        if self._closed:
+            raise RuntimeError("Local STT backend is closed")
+        try:
+            async with asyncio.timeout(self.request_timeout_s):
+                result = await recognizer.call(recognizer.recognize, samples_f32)
+        except (asyncio.CancelledError, Exception):
+            self._failed_recognizer = True
+            await run_owned_thread_call(lambda: recognizer.close(abort=True))
+            self._recognizer = None
+            self.observer.worker_pid = None
+            raise
         self.observer.last_native = result
         return result.text.strip()
-
-    def _inference_error(self, exc: Exception) -> RuntimeError:
-        return WorkerRecognitionError(str(exc))
 
 
 def worker_command(config, model_root: Path, runtimes):
@@ -352,6 +437,7 @@ class ModelAdapter:
         worker,
         device="auto",
         runtimes=None,
+        timeout=60,
     ):
         self.observed = ObservedFactory(
             worker, suppress_marker=config.get("suppress_nospeech_marker", False)
@@ -375,6 +461,9 @@ class ModelAdapter:
                     *executables,
                     *(model_root / artifact["path"] for artifact in config["files"]),
                 ),
+                config=config,
+                request_timeout_s=timeout,
+                active_decode_timeout_s=min(timeout, 30),
                 observer=self.observed,
             )
         elif config["adapter"] == "app":

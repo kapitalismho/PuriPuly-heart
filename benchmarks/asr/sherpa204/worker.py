@@ -103,18 +103,22 @@ def serve(args):
     started = time.perf_counter()
     recognizer, config = create(args)
     load_ms = (time.perf_counter() - started) * 1000
+    packages = {
+        name: importlib.metadata.version(name)
+        for name in ("sherpa-onnx", "sherpa-onnx-core", "numpy")
+    }
     emit(
         {
             "event": "ready",
             "protocol": 1,
             "pid": os.getpid(),
             "load_ms": load_ms,
+            "backend": f"sherpa-onnx {packages['sherpa-onnx']} CPU worker",
             "engine": "sherpa-onnx offline_recognizer._Recognizer",
             "profile": args.profile,
-            "packages": {
-                name: importlib.metadata.version(name)
-                for name in ("sherpa-onnx", "sherpa-onnx-core", "numpy")
-            },
+            "packages": packages,
+            "feature_dim": args.feature_dim,
+            "decoding": config.decoding_method,
             "python": sys.version.split()[0],
             "requested_threads": args.threads,
             "recognizer_config": str(config),

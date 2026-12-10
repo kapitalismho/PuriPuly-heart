@@ -13,7 +13,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
@@ -23,7 +22,7 @@ from pathlib import Path
 PROTOCOL_VERSION = "asr-judge-3"
 BLIND_FORMAT = "asr-blind-3"
 AGGREGATION = "asr-axes-1"
-CACHE_FORMAT = 1
+CACHE_FORMAT = 2
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 MODELS_URL = "https://openrouter.ai/api/v1/models"
 KEY_URL = "https://openrouter.ai/api/v1/key"
@@ -298,26 +297,48 @@ def read_pack(review, protocol_hash):
     return header, items
 
 
-def header_value(headers, name):
-    return {key.lower(): value for key, value in (headers or {}).items()}.get(name.lower())
+def number(value):
+    try:
+        result = float(value)
+    except TypeError, ValueError:
+        return None
+    return result if math.isfinite(result) else None
 
 
 def wait_hint(headers, now):
-    retry_after = header_value(headers, "retry-after")
-    if retry_after:
-        try:
-            return now + max(0.0, float(retry_after))
-        except ValueError:
-            parsed = email.utils.parsedate_to_datetime(retry_after)
-            return parsed.timestamp() if parsed else None
-    reset = header_value(headers, "x-ratelimit-reset")
-    if reset:
-        try:
-            value = float(reset)
-        except ValueError:
-            return None
-        return value / 1000 if value > 1e11 else value
-    return None
+    deadlines = []
+    if (retry_after := headers.get("retry-after")) is not None:
+        if (seconds := number(retry_after)) is not None:
+            deadlines.append(now + max(0.0, seconds))
+        else:
+            try:
+                deadlines.append(email.utils.parsedate_to_datetime(retry_after).timestamp())
+            except TypeError, ValueError, OverflowError:
+                pass
+    if (reset := number(headers.get("x-ratelimit-reset"))) is not None:
+        deadlines.append(reset / 1000 if reset > 1e11 else reset)
+    return max(deadlines, default=None)
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON object member")
+        result[key] = value
+    return result
+
+
+def redact(value, credential):
+    if not credential:
+        return value
+    if isinstance(value, str):
+        return value.replace(credential, "[redacted]")
+    if isinstance(value, dict):
+        return {redact(k, credential): redact(v, credential) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact(v, credential) for v in value]
+    return value
 
 
 @dataclass
@@ -333,16 +354,24 @@ class Outcome:
     schema_errors: tuple = ()
 
 
-def error_outcome(status, error, headers, now):
-    message = str(error.get("message") or "")[:500]
+def error_outcome(status, error, headers, now, quota):
+    message = str(error.get("message") or "")
     metadata = error.get("metadata") if isinstance(error.get("metadata"), dict) else {}
-    merged = {**(metadata.get("headers") or {}), **(headers or {})}
+    upstream_headers = metadata.get("headers")
+    merged = (
+        {k.lower(): v for k, v in upstream_headers.items()}
+        if isinstance(upstream_headers, dict)
+        else {}
+    )
+    merged.update((k.lower(), v) for k, v in headers.items())
     resume_at = wait_hint(merged, now)
     if status == 429:
         lowered = message.lower()
-        remaining = header_value(merged, "x-ratelimit-remaining")
-        daily = any(token in lowered for token in ("per-day", "per day", "daily")) or (
-            remaining in ("0", 0) and resume_at is not None and resume_at - now > 300
+        limit = number(merged.get("x-ratelimit-limit"))
+        daily = (
+            any(token in lowered for token in ("per-day", "per day", "daily"))
+            or (limit is not None and limit > 0 and limit == number(quota.get("limit")))
+            or number(quota.get("remaining")) == 0
         )
         return Outcome(
             "quota" if daily else "rate_limit",
@@ -356,19 +385,19 @@ def error_outcome(status, error, headers, now):
     return Outcome("blocked", f"http_{status}", status, message)
 
 
-def classify(status, headers, body, judge, now):
+def classify(status, headers, body, judge, now, quota):
     try:
-        payload = json.loads(body)
-    except UnicodeDecodeError, json.JSONDecodeError:
+        payload = json.loads(body, object_pairs_hook=unique_object)
+    except ValueError:
         payload = None
     if not isinstance(payload, dict):
         if status == 200:
             return Outcome("transient", "invalid_http_body", status)
-        return error_outcome(status, {}, headers, now)
+        return error_outcome(status, {}, headers, now, quota)
     if status != 200 or isinstance(payload.get("error"), dict):
         error = payload.get("error") if isinstance(payload.get("error"), dict) else {}
         code = error.get("code") if status == 200 else status
-        return error_outcome(code if type(code) is int else status, error, headers, now)
+        return error_outcome(code if type(code) is int else status, error, headers, now, quota)
     response = {
         "id": payload.get("id"),
         "provider": payload.get("provider"),
@@ -412,10 +441,16 @@ def classify(status, headers, body, judge, now):
     if failed:
         return Outcome("judge_failure", failed, status, response=response, content=content)
     try:
-        judgment = json.loads(content)
-    except json.JSONDecodeError:
+        judgment = json.loads(content, object_pairs_hook=unique_object)
+    except ValueError:
         return Outcome("judge_failure", "invalid_json", status, response=response, content=content)
     problems = schema_problems(judge.schema, judgment)
+    if not problems:
+        problems = [
+            f"$.{axis}.reason: expected a nonblank reason"
+            for axis in AXES
+            if not nonblank(judgment[axis]["reason"])
+        ]
     if problems:
         return Outcome(
             "judge_failure",
@@ -429,11 +464,13 @@ def classify(status, headers, body, judge, now):
 
 
 class Cache:
-    def __init__(self, root):
+    def __init__(self, root, credential=None):
+        self.credential = credential
         self.root = root
         self.entries = root / "entries"
         self.attempts = root / "attempts.jsonl"
         self.runs = root / "runs"
+        self.quota = root / "quota.json"
         self.lock = threading.Lock()
 
     def entry(self, key):
@@ -445,15 +482,20 @@ class Cache:
             raise ValueError(f"Corrupt judge cache entry: {path}")
         return entry
 
-    def put(self, entry):
-        self.entries.mkdir(parents=True, exist_ok=True)
-        path = self.entries / f"{entry['key']}.json"
-        temporary = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
-        temporary.write_text(json.dumps(entry, ensure_ascii=False, indent=1), encoding="utf-8")
+    def save(self, path, record):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(self.serialize(record, indent=1), encoding="utf-8")
         os.replace(temporary, path)
 
+    def serialize(self, record, *, indent=None):
+        return json.dumps(redact(record, self.credential), ensure_ascii=False, indent=indent)
+
+    def put(self, entry):
+        self.save(self.entries / f"{entry['key']}.json", entry)
+
     def log(self, record):
-        line = (json.dumps(record, ensure_ascii=False) + "\n").encode()
+        line = (self.serialize(record) + "\n").encode()
         with self.lock:
             self.root.mkdir(parents=True, exist_ok=True)
             with self.attempts.open("ab") as stream:
@@ -469,11 +511,10 @@ class Cache:
             return stream.read(1)
 
     def save_run(self, record):
-        self.runs.mkdir(parents=True, exist_ok=True)
-        path = self.runs / f"{record['run_id']}.json"
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(temporary, path)
+        self.save(self.runs / f"{record['run_id']}.json", record)
+
+    def resume_deadline(self):
+        return json.loads(self.quota.read_bytes())["resume_at"] if self.quota.is_file() else None
 
 
 def judgments(cache_root, judge, items):
@@ -510,13 +551,32 @@ def percentiles(values):
     return {"n": len(values), "p50": quantile(0.5), "p95": quantile(0.95), "max": values[-1]}
 
 
-def call_summary(cache_root, found, pack_hash):
+def evaluation_state(pending, failures):
+    settled = pending == 0
+    return {
+        "slots_settled": settled,
+        "complete_quality_evaluation": settled and failures == 0,
+        "status": "incomplete"
+        if not settled
+        else "settled_with_failures"
+        if failures
+        else "complete",
+        "pending_calls": pending,
+        "terminal_judge_failures": failures,
+    }
+
+
+def call_summary(cache_root, found, protocol_hash, pack_hash):
     entries = [entry for slots in found.values() for entry in slots.values() if entry]
     usage = [entry.get("usage") or {} for entry in entries]
     runs = []
     for path in sorted((cache_root / "runs").glob("*.json")):
         run = json.loads(path.read_bytes())
-        if run.get("pack_sha256") == pack_hash:
+        if (
+            run.get("cache_format") == CACHE_FORMAT
+            and run.get("protocol_sha256") == protocol_hash
+            and run.get("pack_sha256") == pack_hash
+        ):
             runs.append(
                 {
                     key: run.get(key)
@@ -525,6 +585,10 @@ def call_summary(cache_root, found, pack_hash):
                         "utc_started",
                         "utc_finished",
                         "status",
+                        "slots_settled",
+                        "complete_quality_evaluation",
+                        "pending_calls",
+                        "terminal_judge_failures",
                         "stop",
                         "http_attempts",
                     )
@@ -578,24 +642,44 @@ class HttpTransport:
         return self._send(urllib.request.Request(url, data=body, headers=headers, method="POST"))
 
 
-def snapshot(transport):
-    def fetch(url, authorized=False):
-        status, _, body = transport.get(url, authorized=authorized)
-        if status != 200:
-            raise ValueError(f"Metadata request failed with HTTP {status}: {url}")
-        return json.loads(body)["data"]
+def metadata_get(transport, url, *, authorized=False):
+    status, headers, body = transport.get(url, authorized=authorized)
+    if status != 200:
+        raise ValueError(f"Metadata request failed with HTTP {status}: {url}")
+    return json.loads(body)["data"], headers
 
-    models = fetch(MODELS_URL)
+
+def key_metadata(transport):
+    key, headers = metadata_get(transport, KEY_URL, authorized=True)
+    return {
+        name: key.get(name)
+        for name in ("is_free_tier", "limit", "limit_remaining", "free_model_daily_requests")
+    }, headers
+
+
+def snapshot(transport):
+    models, _ = metadata_get(transport, MODELS_URL)
     model = next((entry for entry in models if entry.get("id") == MODEL), None)
-    endpoints = fetch(f"{MODELS_URL}/{MODEL}/endpoints")
+    endpoints, _ = metadata_get(transport, f"{MODELS_URL}/{MODEL}/endpoints")
     result = {"utc": utc(), "model": model, "endpoints": endpoints}
     if getattr(transport, "api_key", None):
-        key = fetch(KEY_URL, authorized=True)
-        result["key"] = {
-            name: key.get(name)
-            for name in ("is_free_tier", "limit", "limit_remaining", "free_model_daily_requests")
+        result["key"], headers = key_metadata(transport)
+        result["key_rate_limit_headers"] = {
+            k.lower(): v
+            for k, v in headers.items()
+            if k.lower()
+            in ("retry-after", "x-ratelimit-reset", "x-ratelimit-limit", "x-ratelimit-remaining")
         }
     return result
+
+
+def daily_quota(key):
+    quota = (key or {}).get("free_model_daily_requests")
+    return quota if isinstance(quota, dict) else {}
+
+
+def quota_deadline(resume_at, now):
+    return (max(now, resume_at) if resume_at is not None else now + 3600) + RESET_MARGIN_S
 
 
 def snapshot_problems(metadata, judge):
@@ -630,24 +714,62 @@ def snapshot_problems(metadata, judge):
 
 
 class Limiter:
-    def __init__(self, interval, now, sleep):
+    def __init__(self, interval, now, sleep, cache, wait_for_reset, refresh, halt, report):
         self.interval, self.now, self.sleep = interval, now, sleep
+        self.cache, self.wait_for_reset, self.refresh = cache, wait_for_reset, refresh
+        self.halt, self.report = halt, report
         self.lock = threading.Lock()
         self.next_start = 0.0
         self.paused_until = 0.0
+        self.quota_until = cache.resume_deadline()
+        self.needs_snapshot = True
 
     def pause(self, until):
         with self.lock:
             self.paused_until = max(self.paused_until, until)
 
-    def acquire(self, stop):
+    def record_quota(self, until, message):
+        with self.lock:
+            self._record_quota(until, message)
+
+    def _record_quota(self, until, message):
+        self.quota_until = max(self.quota_until or 0.0, until)
+        self.needs_snapshot = True
+        self.cache.save(self.cache.quota, {"resume_at": self.quota_until})
+        resume = utc(self.quota_until)
+        if self.wait_for_reset:
+            self.report(f"Daily free quota exhausted; will recheck after {resume}")
+        else:
+            self.halt("quota_exhausted", resume_after=resume, message=message)
+
+    def acquire(self, stop, take_call):
         while not stop.is_set():
             with self.lock:
-                start = max(self.next_start, self.paused_until)
-                delay = start - self.now()
-                if delay <= 0:
-                    self.next_start = self.now() + self.interval
-                    return True
+                if stop.is_set():
+                    return False
+                now = self.now()
+                if self.quota_until is not None and now < self.quota_until:
+                    if not self.wait_for_reset:
+                        self.halt("quota_exhausted", resume_after=utc(self.quota_until))
+                        return False
+                    delay = self.quota_until - now
+                else:
+                    if self.needs_snapshot:
+                        deadline = self.refresh()
+                        if deadline is not None:
+                            self._record_quota(deadline, "No free requests remain on the account")
+                            continue
+                        if stop.is_set():
+                            return False
+                        self.needs_snapshot = False
+                        self.quota_until = None
+                        self.cache.quota.unlink(missing_ok=True)
+                    delay = max(self.next_start, self.paused_until) - self.now()
+                    if delay <= 0:
+                        if not take_call():
+                            return False
+                        self.next_start = self.now() + self.interval
+                        return True
             self.sleep(delay)
         return False
 
@@ -672,13 +794,15 @@ def run(
         raise ValueError("The judge runner requires a version 3 protocol")
     judge = load_judge(protocol, protocol_path.parent)
     header, items = read_pack(review, digest(raw))
-    cache = Cache(cache_root)
+    credential = getattr(transport, "api_key", None)
+    cache = Cache(cache_root, credential)
     stop = threading.Event()
     sleep = sleep or stop.wait
     record = {
         "run_id": f"{datetime.datetime.now(datetime.UTC):%Y%m%dT%H%M%S%fZ}-{os.getpid()}",
         "utc_started": utc(now()),
         "status": "running",
+        "cache_format": CACHE_FORMAT,
         "protocol_sha256": digest(raw),
         "pack_sha256": header["pack_sha256"],
         "judge": {**judge.settings, "hashes": judge.hashes},
@@ -708,9 +832,31 @@ def run(
         stop.set()
 
     try:
-        metadata = snapshot(transport)
-        record["snapshot"] = metadata
-        problems = snapshot_problems(metadata, judge)
+        quota = {}
+
+        def refresh():
+            nonlocal quota
+            try:
+                metadata = snapshot(transport)
+            except (OSError, http.client.HTTPException, ValueError, KeyError) as error:
+                halt("metadata_unavailable", message=f"{type(error).__name__}: {error}")
+                return None
+            if "snapshot" not in record:
+                record["snapshot"] = metadata
+            else:
+                record.setdefault("reset_snapshots", []).append(metadata)
+            cache.save_run(record)
+            if problems := snapshot_problems(metadata, judge):
+                halt("blocked", problems=problems)
+                return None
+            quota = daily_quota(metadata.get("key"))
+            if number(quota.get("remaining")) == 0:
+                current_time = now()
+                return quota_deadline(
+                    wait_hint(metadata["key_rate_limit_headers"], current_time), current_time
+                )
+            return None
+
         todo = [
             (item, slot)
             for item in sorted(items, key=lambda i: i["blind_id"])
@@ -719,34 +865,49 @@ def run(
         ]
         record["pending_before"] = len(todo)
         cache.save_run(record)
-        if problems:
-            halt("blocked", problems=problems)
-            todo = []
-        limiter = Limiter(interval, now, sleep)
+        limiter = Limiter(interval, now, sleep, cache, wait_for_reset, refresh, halt, report)
         queue, queue_lock = iter(todo), threading.Lock()
 
         def take_call():
             with state_lock:
-                if max_calls is not None and record["http_attempts"] >= max_calls:
-                    return False
-                record["http_attempts"] += 1
-                return True
+                budget_exhausted = max_calls is not None and record["http_attempts"] >= max_calls
+                if not budget_exhausted:
+                    record["http_attempts"] += 1
+            if budget_exhausted:
+                halt("call_budget", max_calls=max_calls)
+                return False
+            return True
 
         def judge_one(item, slot):
             key = judge.key(item, slot)
             body = canonical(judge.request(item))
             retries = 0
-            while limiter.acquire(stop):
-                if not take_call():
-                    halt("call_budget", max_calls=max_calls)
-                    return
+            while limiter.acquire(stop, take_call):
                 started = now()
                 try:
                     status, headers, payload = transport.post(ENDPOINT, body)
                 except (OSError, http.client.HTTPException) as error:
                     outcome = Outcome("transient", "network_error", message=type(error).__name__)
                 else:
-                    outcome = classify(status, headers, payload, judge, now())
+                    current_time = now()
+                    outcome = classify(status, headers, payload, judge, current_time, quota)
+                    if outcome.kind == "rate_limit" and credential:
+                        try:
+                            key_info, key_headers = key_metadata(transport)
+                        except OSError, http.client.HTTPException, ValueError:
+                            pass
+                        else:
+                            outcome = classify(
+                                status, headers, payload, judge, current_time, daily_quota(key_info)
+                            )
+                            if outcome.kind == "quota" and outcome.resume_at is None:
+                                outcome.resume_at = wait_hint(
+                                    {k.lower(): v for k, v in key_headers.items()}, current_time
+                                )
+                resume = None
+                if outcome.kind == "quota":
+                    resume = quota_deadline(outcome.resume_at, now())
+                    limiter.record_quota(resume, outcome.message)
                 latency_ms = (now() - started) * 1000
                 response = outcome.response or {}
                 cache.log(
@@ -760,6 +921,7 @@ def run(
                         "failure_class": outcome.failure_class,
                         "http_status": outcome.http_status,
                         "message": outcome.message,
+                        "resume_after": utc(resume) if resume is not None else None,
                         "response_id": response.get("id"),
                         "actual_provider": response.get("provider"),
                         "actual_model": response.get("model"),
@@ -796,15 +958,15 @@ def run(
                             "run_id": record["run_id"],
                         }
                     )
-                    report(f"{item['blind_id'][:12]} {slot} {outcome.failure_class or 'ok'}")
+                    report(
+                        redact(
+                            f"{item['blind_id'][:12]} {slot} {outcome.failure_class or 'ok'}",
+                            credential,
+                        )
+                    )
                     return
                 if outcome.kind == "quota":
-                    resume = (outcome.resume_at or now() + 3600) + RESET_MARGIN_S
-                    if not wait_for_reset:
-                        halt("quota_exhausted", resume_after=utc(resume), message=outcome.message)
-                        return
-                    report(f"Daily free quota exhausted; waiting until {utc(resume)}")
-                    limiter.pause(resume)
+                    retries = 0
                     continue
                 if outcome.kind in ("blocked", "wrong_route"):
                     halt(outcome.kind, http_status=outcome.http_status, message=outcome.message)
@@ -843,16 +1005,22 @@ def run(
         halt("error", message=f"{type(error).__name__}: {error}")
         raise
     finally:
-        pending = sum(cache.entry(judge.key(i, s)) is None for i in items for s in SLOTS)
-        record.update(
-            outcomes=dict(outcomes),
-            pending_after=pending,
-            utc_finished=utc(now()),
-            status="complete" if pending == 0 else "incomplete",
-        )
-        cache.save_run(record)
-        lock.unlink(missing_ok=True)
-    return record
+        try:
+            slot_counts = Counter(
+                entry["status"] if entry is not None else "pending"
+                for slots in judgments(cache_root, judge, items).values()
+                for entry in slots.values()
+            )
+            record.update(
+                outcomes=dict(outcomes),
+                pending_after=slot_counts["pending"],
+                utc_finished=utc(now()),
+                **evaluation_state(slot_counts["pending"], slot_counts["judge_failure"]),
+            )
+            cache.save_run(record)
+        finally:
+            lock.unlink(missing_ok=True)
+    return redact(record, credential)
 
 
 def freeze(template_path, output):
@@ -906,6 +1074,7 @@ def main():
         judge = load_judge(protocol, args.protocol.parent)
         result = snapshot(transport)
         result["problems"] = snapshot_problems(result, judge)
+        result = redact(result, transport.api_key)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps(result["problems"]))
@@ -928,6 +1097,9 @@ def main():
                 for k in (
                     "run_id",
                     "status",
+                    "slots_settled",
+                    "complete_quality_evaluation",
+                    "terminal_judge_failures",
                     "stop",
                     "http_attempts",
                     "outcomes",
@@ -937,7 +1109,7 @@ def main():
             }
         )
     )
-    sys.exit(0 if record["status"] == "complete" else 3)
+    sys.exit({"complete": 0, "incomplete": 3, "settled_with_failures": 4}[record["status"]])
 
 
 if __name__ == "__main__":
