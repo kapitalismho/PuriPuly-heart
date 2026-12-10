@@ -94,20 +94,20 @@ describe('shared installation admission', () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it.each(supportedProtocols)('reports protocol %i capability failures without retrying an alternate model', async (protocol) => {
+  it.each(supportedProtocols)('allows protocol %i classifier fallback without relaxing responder rejections', async (protocol) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      Response.json({ error: { code: 'model_not_found' } }, { status: 404 }));
+      Response.json({ error: { code: 'not_found' } }, { status: 404 }));
     const env = testEnv();
-    for (const [path, body] of [
-      ['/v1/classify', classifyBody(protocol)],
-      ['/v1/respond', respondBody(protocol)],
-    ] as const) {
-      const response = await relay.fetch(post(path, body), env);
-      expect(response.status).toBe(503);
-      expect(await response.json()).toMatchObject({ error: { code: 'service_shutdown' } });
-    }
+    const classify = await relay.fetch(post('/v1/classify', classifyBody(protocol)), env);
+    expect(classify.status).toBe(502);
+    expect(await classify.json()).toMatchObject({ error: { code: 'upstream_unavailable' } });
+    const reply = await relay.fetch(post('/v1/respond', respondBody(protocol)), env);
+    expect(reply.status).toBe(503);
+    expect(await reply.json()).toMatchObject({ error: { code: 'service_shutdown' } });
     expect(sentModels(upstream)).toEqual([
       ['https://generativelanguage.googleapis.com/v1beta/decisions', 'gemini-decision-1'],
+      ['https://openrouter.ai/api/alpha/decisions', 'perplexity/pplx-decider-v1.3:free'],
       ['https://api.openai.com/v1/responses', 'gpt-5.6-terra'],
     ]);
   });

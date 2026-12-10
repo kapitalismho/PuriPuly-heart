@@ -95,20 +95,48 @@ describe('entry classification relay', () => {
   });
 
   it.each([
-    [401, { error: { message: 'private-key' } }], [400, { error: { status: 'INVALID_ARGUMENT' } }],
-    [200, { answers: {} }], [200, { answers: { ...decisionResult().answers, route: { type: 'choice', choice: 'approve' } } }],
-  ])('stops on malformed data or invalid credentials without poisoning health (%s)', async (status, value) => {
+    [401, { error: { message: 'PRIVATE_ERROR_CANARY' } }, { stage: 'http', http_status: 401 }],
+    [400, { error: { status: 'INVALID_ARGUMENT', message: 'PRIVATE_ERROR_CANARY', details: [
+      { reason: 'PRIVATE_REASON_CANARY' },
+      { reason: 'API_KEY_INVALID', metadata: { consumer: 'PRIVATE_PROJECT_CANARY' } },
+    ] } }, { stage: 'http', http_status: 400, reason: 'API_KEY_INVALID' }],
+    [200, { answers: {} }, { stage: 'response' }],
+    [200, { answers: { ...decisionResult().answers, route: { type: 'choice', choice: 'approve' } } }, { stage: 'response' }],
+  ])('uses Decider after a Google configuration error (%s), without poisoning health', async (status, value, issue) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(value, { status }))
+      .mockResolvedValueOnce(Response.json({ ...decisionResult(), model: decider }))
       .mockResolvedValueOnce(Response.json(decisionResult()));
     const { db, sqlite } = accountingDatabase();
     try {
       const configured = { ...env, AGENT_USAGE_DB: db };
-      const rejected = await relay.fetch(request(), configured);
-      expect(rejected.status).toBe(503);
-      expect(await rejected.json()).toMatchObject({ error: { code: 'service_shutdown' } });
+      const recovered = await relay.fetch(request(), configured);
+      expect(recovered.status).toBe(200);
+      expect(await recovered.json()).toMatchObject({ requested_model: decider,
+        answers: expect.arrayContaining([{ name: 'route', type: 'choice', choice: 'work' }]) });
+      expect(warn.mock.calls).toEqual([['relay_classifier_configuration_error', { model: google, ...issue }]]);
       expect((await relay.fetch(request({ ...body, turn_id: 'a'.repeat(32) }), configured)).status).toBe(200);
-      expect(fetch.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('https://generativelanguage.googleapis.com/v1beta/decisions'));
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+        'https://generativelanguage.googleapis.com/v1beta/decisions', 'https://openrouter.ai/api/alpha/decisions',
+        'https://generativelanguage.googleapis.com/v1beta/decisions',
+      ]);
       expect(sqlite.prepare('SELECT * FROM provider_cooldowns').all()).toEqual([]);
+    } finally { sqlite.close(); }
+  });
+
+  it('signals exhausted classifiers without a paid retry when their credentials are rejected', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ error: { status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ error: { code: 401 } }, { status: 401 }));
+    const { db, sqlite } = accountingDatabase();
+    try {
+      const response = await relay.fetch(request(), { ...env, AGENT_USAGE_DB: db });
+      expect(response.status).toBe(502);
+      expect(await response.json()).toMatchObject({ error: { code: 'upstream_unavailable' } });
+      expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([google, decider]);
+      expect(sqlite.prepare('SELECT model_admissions FROM prompt_turns').all()).toEqual([{ model_admissions: 1 }]);
+      expect(sqlite.prepare('SELECT * FROM request_slots').all()).toEqual([]);
     } finally { sqlite.close(); }
   });
 

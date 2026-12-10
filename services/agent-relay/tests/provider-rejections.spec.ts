@@ -23,21 +23,26 @@ it.each(['invalid_prompt', 'data_residency_mismatch', 'unrecognized_explicit_rej
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-it.each([[401, 'disconnect'], [403, 'stall']] as const)('retains direct Google %s even on body %s', async (status, failure) => {
+it.each([[401, 'disconnect'], [403, 'stall']] as const)('uses Decider after Google %s even on body %s', async (status, failure) => {
   vi.useFakeTimers();
   const reading = Promise.withResolvers<void>();
   const body = new ReadableStream<Uint8Array>({ pull(controller) {
     reading.resolve();
     if (failure === 'disconnect') controller.error(new Error('synthetic transport break'));
   } }, { highWaterMark: 0 });
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(body, { status }));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(body, { status }))
+    .mockResolvedValueOnce(Response.json({ ...decisionResult(), model: decider }));
   const pending = relay.fetch(request(true), testEnv());
   await reading.promise;
   await vi.advanceTimersByTimeAsync(1000);
   const response = await pending;
-  expect(response.status).toBe(503);
-  expect(await response.json()).toMatchObject({ error: { code: 'service_shutdown' } });
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['https://generativelanguage.googleapis.com/v1beta/decisions']);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ requested_model: decider });
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    'https://generativelanguage.googleapis.com/v1beta/decisions', 'https://openrouter.ai/api/alpha/decisions',
+  ]);
+  expect(warn.mock.calls).toEqual([['relay_classifier_configuration_error', { model: 'gemini-decision-1', stage: 'http', http_status: status }]]);
 });
 
 it.each(['returned', 'selected', 'charge'] as const)('emits only safe Decider %s contradiction evidence through the actual classifier', async (kind) => {

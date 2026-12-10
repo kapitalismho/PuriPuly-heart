@@ -209,9 +209,10 @@ it.each([
 });
 
 it.each([
-  ['openrouter_guardrail_budget', 502], ['openrouter_workspace_budget', 502], ['openrouter_key_limit', 502],
-  ['permission_denied', 503], ['privacy_policy', 503],
-] as const)('distinguishes OpenRouter 403 %s without a paid retry or suppressing Terra', async (limit_source, status) => {
+  ['openrouter_guardrail_budget', 502, true], ['openrouter_workspace_budget', 502, true], ['openrouter_key_limit', 502, true],
+  ['permission_denied', 502, false], ['privacy_policy', 503, false],
+] as const)('distinguishes OpenRouter 403 %s without a paid retry or suppressing Terra', async (limit_source, status, cooldown) => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
   const { sqlite, db } = accountingDatabase();
   const reset = new Date(Date.now() + 60_000);
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(providerError(503, 'Unavailable'))
@@ -226,7 +227,7 @@ it.each([
     expect(response.status).toBe(status);
     expect(await response.json()).toMatchObject({ error: { code: status === 502 ? 'upstream_unavailable' : 'service_shutdown' } });
     const health = sqlite.prepare('SELECT until_ms FROM provider_cooldowns WHERE scope=?').all(`budget:${decider}`);
-    expect(health).toEqual(status === 502 ? [{ until_ms: reset.getTime() }] : []);
+    expect(health).toEqual(cooldown ? [{ until_ms: reset.getTime() }] : []);
     if (status === 502) {
       expect(await relayEvents(await relay.fetch(request(1, false), env))).toMatchObject([{ type: 'completed', response: { model: terra } }]);
       sqlite.prepare('UPDATE terra_daily SET tokens = ?').run(terraDailyTokens);
