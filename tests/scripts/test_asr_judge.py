@@ -1,7 +1,9 @@
+import datetime
 import hashlib
 import json
 import shutil
 import sys
+import threading
 from collections import Counter
 from pathlib import Path
 
@@ -690,6 +692,77 @@ def test_waiting_runner_revalidates_after_daily_reset_before_serving_calls(tmp_p
         assert record["stop"]["reason"] == "blocked" and record["pending_after"] == 2 * ITEMS - 1
     else:
         assert len(transport.posts) == 2 * ITEMS + 1 and record["status"] == "complete"
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_concurrent_runner_rechecks_before_post_after_midnight_without_429(tmp_path, changed):
+    results, protocol, review, cache = make_study(tmp_path)
+    midnight = datetime.datetime(2026, 12, 11, tzinfo=datetime.UTC).timestamp()
+    first_post = threading.Event()
+    post_lock = threading.Lock()
+    events = []
+
+    class MidnightClock(Clock):
+        def sleep(self, seconds):
+            assert first_post.wait(timeout=5), "no POST before the rollover"
+            super().sleep(seconds)
+
+    clock = MidnightClock()
+    clock.t = midnight - 1
+
+    class MidnightTransport(FakeOpenRouter):
+        def get(self, url, *, authorized=False):
+            after_reset = clock.now() >= midnight
+            events.append((url, after_reset))
+            if after_reset and changed and url == judge.MODELS_URL:
+                self.model_entry = {**MODEL_ENTRY, "canonical_slug": "different-model"}
+            return super().get(url, authorized=authorized)
+
+        def post(self, url, body):
+            with post_lock:
+                events.append((url, clock.now() >= midnight))
+                result = super().post(url, body)
+                first_post.set()
+                return result
+
+    transport = MidnightTransport()
+    record = run(protocol, review, cache, transport, clock=clock, concurrency=3)
+    metadata_urls = (judge.MODELS_URL, f"{judge.MODELS_URL}/{judge.MODEL}/endpoints", judge.KEY_URL)
+    expected = [(url, False) for url in (*metadata_urls, judge.ENDPOINT)]
+    expected += [(url, True) for url in metadata_urls]
+    if not changed:
+        expected += [(judge.ENDPOINT, True)] * (2 * ITEMS - 1)
+    assert events == expected
+    assert len(record["reset_snapshots"]) == 1
+    if changed:
+        assert record["stop"]["reason"] == "blocked"
+        assert "canonical slug" in record["stop"]["problems"][0]
+        assert record["pending_after"] == 2 * ITEMS - 1
+    else:
+        assert record["status"] == "complete"
+        assert import_review(results, protocol, review, cache)["evaluation"][
+            "complete_quality_evaluation"
+        ]
+
+
+def test_snapshot_started_before_midnight_does_not_authorize_a_post_after_it(tmp_path):
+    _, protocol, review, cache = make_study(tmp_path)
+    midnight = datetime.datetime(2026, 12, 11, tzinfo=datetime.UTC).timestamp()
+    clock = Clock()
+    clock.t = midnight - 1
+
+    class SlowSnapshot(FakeOpenRouter):
+        def get(self, url, *, authorized=False):
+            if url == judge.MODELS_URL and clock.now() >= midnight:
+                self.model_entry = {**MODEL_ENTRY, "canonical_slug": "different-model"}
+            if url == judge.KEY_URL:
+                clock.t = midnight
+            return super().get(url, authorized=authorized)
+
+    record = run(protocol, review, cache, SlowSnapshot(), clock=clock)
+    assert record["http_attempts"] == 0
+    assert record["stop"]["reason"] == "blocked"
+    assert "canonical slug" in record["stop"]["problems"][0]
 
 
 def test_ambiguous_429_uses_fresh_account_quota_evidence(tmp_path):

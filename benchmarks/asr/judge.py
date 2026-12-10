@@ -682,6 +682,10 @@ def quota_deadline(resume_at, now):
     return (max(now, resume_at) if resume_at is not None else now + 3600) + RESET_MARGIN_S
 
 
+def quota_window(timestamp):
+    return datetime.datetime.fromtimestamp(timestamp, datetime.UTC).date()
+
+
 def snapshot_problems(metadata, judge):
     model = metadata.get("model") or {}
     problems = []
@@ -722,7 +726,7 @@ class Limiter:
         self.next_start = 0.0
         self.paused_until = 0.0
         self.quota_until = cache.resume_deadline()
-        self.needs_snapshot = True
+        self.validated_window = None
 
     def pause(self, until):
         with self.lock:
@@ -734,7 +738,7 @@ class Limiter:
 
     def _record_quota(self, until, message):
         self.quota_until = max(self.quota_until or 0.0, until)
-        self.needs_snapshot = True
+        self.validated_window = None
         self.cache.save(self.cache.quota, {"resume_at": self.quota_until})
         resume = utc(self.quota_until)
         if self.wait_for_reset:
@@ -742,36 +746,38 @@ class Limiter:
         else:
             self.halt("quota_exhausted", resume_after=resume, message=message)
 
-    def acquire(self, stop, take_call):
+    def acquire(self, stop):
         while not stop.is_set():
             with self.lock:
                 if stop.is_set():
-                    return False
+                    return None
                 now = self.now()
                 if self.quota_until is not None and now < self.quota_until:
                     if not self.wait_for_reset:
                         self.halt("quota_exhausted", resume_after=utc(self.quota_until))
-                        return False
+                        return None
                     delay = self.quota_until - now
                 else:
-                    if self.needs_snapshot:
-                        deadline = self.refresh()
-                        if deadline is not None:
-                            self._record_quota(deadline, "No free requests remain on the account")
-                            continue
-                        if stop.is_set():
-                            return False
-                        self.needs_snapshot = False
-                        self.quota_until = None
-                        self.cache.quota.unlink(missing_ok=True)
-                    delay = max(self.next_start, self.paused_until) - self.now()
+                    delay = max(self.next_start, self.paused_until) - now
                     if delay <= 0:
-                        if not take_call():
-                            return False
-                        self.next_start = self.now() + self.interval
-                        return True
+                        window = quota_window(now)
+                        if window != self.validated_window:
+                            deadline = self.refresh()
+                            if deadline is not None:
+                                self._record_quota(
+                                    deadline, "No free requests remain on the account"
+                                )
+                                continue
+                            if stop.is_set():
+                                return None
+                            self.validated_window = window
+                            if self.quota_until is not None:
+                                self.quota_until = None
+                                self.cache.quota.unlink(missing_ok=True)
+                            continue
+                        self.next_start = now + self.interval
+                        return window
             self.sleep(delay)
-        return False
 
 
 def run(
@@ -870,6 +876,8 @@ def run(
 
         def take_call():
             with state_lock:
+                if stop.is_set():
+                    return False
                 budget_exhausted = max_calls is not None and record["http_attempts"] >= max_calls
                 if not budget_exhausted:
                     record["http_attempts"] += 1
@@ -882,8 +890,12 @@ def run(
             key = judge.key(item, slot)
             body = canonical(judge.request(item))
             retries = 0
-            while limiter.acquire(stop, take_call):
+            while (window := limiter.acquire(stop)) is not None:
                 started = now()
+                if quota_window(started) != window:
+                    continue
+                if not take_call():
+                    return
                 try:
                     status, headers, payload = transport.post(ENDPOINT, body)
                 except (OSError, http.client.HTTPException) as error:
