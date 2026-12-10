@@ -85,7 +85,7 @@
 | ---: | --- |
 | 0 | Auto Select (CPU Inference) |
 | 1 | Legacy CPU ASR input → Auto Select (CPU Inference) |
-| 2 | Parakeet TDT-CTC 0.6B (ja) |
+| 2 | Kanaria v1.0 (ja) |
 | 3 | Legacy CPU Qwen input → Auto Select (CPU Inference) |
 | 4 | Qwen3 ASR 1.7B |
 | 5 | Deepgram |
@@ -106,7 +106,8 @@
 - Used by: `PuriPuly_SelfASR`, `PuriPuly_PeerASR`
 - IDs `6`, `15` and `16` are retired and rejected as unknown ASR values on both channels; they are not reassigned. Qwen Audio uses ID `12`.
 - Legacy inputs `1` and `3` normalize to Auto ID `0` on both channels.
-- CPU Auto uses the configured source language: Nano for `ar/de/el/en/es/fr/it/ko/nl/pl/pt/vi`, Parakeet for `ja`, Fun-ASR-Nano for `zh`, and GigaAM for `ru`. Unsupported languages do not trigger GPU or cloud fallback.
+- CPU Auto uses the configured source language: Nano for `ar/de/el/en/es/fr/it/ko/nl/pl/pt/vi`, Kanaria for `ja`, Fun-ASR-Nano for `zh`, and GigaAM for `ru`. Unsupported languages do not trigger GPU or cloud fallback.
+- ID `2` previously selected Parakeet TDT-CTC 0.6B (ja); it now selects Kanaria, and saved Parakeet settings migrate to Kanaria.
 - Saved Granite/Fun-ASR-MLT settings migrate to CPU Auto, but sending their retired OSC IDs does not perform that migration. Update avatar controls to a current provider ID.
 
 ### Translation model IDs

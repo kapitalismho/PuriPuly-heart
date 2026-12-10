@@ -6,7 +6,7 @@ Relay turns an authenticated request into a model call. The Python app owns the 
 
 [Broker](../broker/README.md#puri-installation-tokens) authenticates the installation; model and support requests require its bearer even on loopback. [Protocol contracts](src/contracts.ts) and [model instructions](prompts/agent/) ship with the **Worker**, not with an already installed Python client. Roll out support for a new client protocol on Relay first. During the transition, old supported clients still speak the old protocol.
 
-The current app requests protocol **v9**, which adds the Cohere GPU/Nano choices and removes retired CPU providers from the current tool catalog. Relay retains separate v6/v7/v8 contracts for older clients. Deploy v9-capable Relay code before distributing the updated app; updating the Python client alone does not update the remote catalog.
+The current app requests protocol **v10**, which replaces the Japanese Parakeet CPU choice with Kanaria. Relay retains separate v6/v7/v8/v9 contracts for older clients. Deploy v10-capable Relay code before distributing the updated app; updating the Python client alone does not update the remote catalog.
 
 ## Local Development
 

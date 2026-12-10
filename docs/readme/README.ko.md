@@ -171,7 +171,7 @@ GPU 추론은 Vulkan을 사용했어요. Radeon이든 Arc든 제조사와 상관
 | Cohere Transcribe 2 Nano | CPU | Q8_0 |
 | GigaAM-v4 e2e-RNN-T | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
-| Parakeet TDT-CTC 0.6B (ja) | CPU   | INT8 |
+| Kanaria v1.0 (ja)          | CPU   | INT8 |
 | Qwen3-ASR 1.7B             | GPU   | Q6_K |
 | Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI 호환 API              | —     | —    |

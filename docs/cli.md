@@ -158,7 +158,9 @@ The receipt confirms admission, not translation or delivery. Use its turn identi
 
 Use `settings choices` to inspect available ASR providers, `asr set` to select one for Self, Peer or both, and `models status` to inspect assets. CPU Auto routes by the configured source language, not detected speech. It requires the current CPU model set.
 
-CPU Auto supports 15 base language codes: Nano for `ar/de/el/en/es/fr/it/ko/nl/pl/pt/vi`, Parakeet for `ja`, Fun-ASR-Nano for `zh`, and GigaAM for `ru`. Unsupported source languages are refused without a GPU or cloud fallback. Saved Granite/Fun-ASR-MLT choices migrate per channel to CPU Auto; their existing weight files are preserved.
+CPU Auto supports 15 base language codes: Nano for `ar/de/el/en/es/fr/it/ko/nl/pl/pt/vi`, Kanaria for `ja`, Fun-ASR-Nano for `zh`, and GigaAM for `ru`. Unsupported source languages are refused without a GPU or cloud fallback. Saved Granite/Fun-ASR-MLT choices migrate per channel to CPU Auto; their existing weight files are preserved. Saved Japanese Parakeet choices migrate to Kanaria.
+
+Kanaria uses the Self channel's Japanese Word Recognition Hints (`custom_vocabulary` in `settings apply`) when Kanaria or CPU Auto handles Japanese. A changed hint list applies to the next utterance without restarting the app; Peer recognition does not use these hints. Hints containing characters the model cannot write are skipped.
 
 Qwen3-ASR 1.7B Q6_K and Cohere Transcribe 2 2B Q6_K are separate GPU choices. Cohere 2B uses the source language configured for the channel; it does not accept a second language hint.
 
