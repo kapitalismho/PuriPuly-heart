@@ -4,7 +4,10 @@ import json
 import struct
 import sys
 import wave
+from collections import Counter
 from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,12 +16,25 @@ from benchmarks.asr.prepare import (
     Turn,
     application_clips,
     bucket,
+    check_cards,
+    check_extension,
     eligible,
     english,
+    expanded_selection,
+    extend,
     group_turns,
     japanese,
+    json_bytes,
+    keyed,
     replay_window,
 )
+
+INPUTS = Path(prepare.__file__).parent / "inputs"
+# Issue #603 round-2 Japanese definitions at 9f82d19167b07713584a66550f725ab9f1fb2952.
+JA_BASELINE = {
+    "ja.jsonl": "efa159330b80f2ce47f522728b486e994437cb843687975cf87d92b247090286",
+    "annotation-input-ja.jsonl": "28923d11cc3fb66974d18847ee45a3333a44569ac49fb30ee80ff0eb7b16d7bf",
+}
 
 
 def turn(uid, start, end, *, speaker="a", audio="a.wav", **fields):
@@ -294,3 +310,146 @@ def test_check_only_missing_cache_never_opens_network_or_stages_sources(tmp_path
     with pytest.raises(FileNotFoundError, match="hf-inventory"):
         prepare.main()
     assert not (tmp_path / "sources").exists()
+
+
+def lines(path):
+    return [json.loads(line) for line in path.read_bytes().splitlines()]
+
+
+def test_japanese_fixture_keeps_legacy_120_byte_identical_within_265_inputs():
+    for name, baseline in JA_BASELINE.items():
+        legacy = [row for row in lines(INPUTS / name) if row.pop("cohort") != "added-80"]
+        assert hashlib.sha256(json_bytes(legacy, True)).hexdigest() == baseline
+    rows = lines(INPUTS / "ja.jsonl")
+    assert Counter((r["variant"], r["cohort"]) for r in rows) == {
+        ("clean", "legacy-120"): 120,
+        ("clean", "added-80"): 80,
+        ("noise15", "legacy-120"): 30,
+        ("noise5", "legacy-120"): 30,
+        ("control", None): 5,
+    }
+    clean = {r["id"]: r for r in rows if r["variant"] == "clean"}
+    noisy = [r for r in rows if r["variant"] in ("noise15", "noise5")]
+    assert all(clean[r["noise_pair_id"]]["cohort"] == r["cohort"] for r in noisy)
+    assert len({r["noise_pair_id"] for r in noisy}) == 30
+    for field in ("source_annotation_id", "source_audio_sha256", "sha256"):
+        assert len({r[field] for r in clean.values()}) == 200
+    policy = json.loads((INPUTS / "selection-policy-ja.json").read_bytes())
+    assert sum(policy["quotas"].values()) == 200
+    assert Counter(r["length_bucket"] for r in clean.values()) == policy["quotas"]
+
+
+def pooled(uid, seconds, dyad, speaker, conversation, ref=None):
+    return Turn(
+        uid,
+        conversation,
+        conversation,
+        dyad,
+        speaker,
+        0.0,
+        seconds,
+        ref or uid,
+        uid + ".txt",
+        uid + ".wav",
+        local_segment=True,
+        waveform_seconds=seconds,
+    )
+
+
+LOCKED = [
+    pooled("lock-short", 1.0, "d1", "s1", "c1", "はい、そうです。"),
+    pooled("lock-medium", 3.0, "d1", "s1", "c1"),
+]
+POOL = [
+    *LOCKED,
+    pooled("short-busy-dyad", 1.2, "d1", "s2", "c2"),
+    pooled("short-free-dyad", 1.3, "d2", "s3", "c3"),
+    pooled("short-repeat", 1.4, "d3", "s4", "c4", "はい そうです！"),
+    pooled("short-excluded", 1.5, "d4", "s5", "c5"),
+    pooled("medium-speaker-cap", 3.1, "d5", "s1", "c6"),
+    pooled("medium-used-dyad", 3.2, "d2", "s3", "c3"),
+    pooled("medium-fresh", 3.3, "d3", "s4", "c4"),
+    pooled("long-a", 6.0, "d4", "s5", "c7"),
+    pooled("long-b", 7.0, "d4", "s5", "c7"),
+]
+POLICY = {
+    "cohorts": {"locked": "legacy", "added": "added"},
+    "files": {"selection": "selection.json"},
+    "legacy": {
+        "source_annotation_ids_sha256": hashlib.sha256(
+            "".join(t.uid + "\n" for t in LOCKED).encode()
+        ).hexdigest()
+    },
+    "quotas": {"short": 2, "medium": 2, "long": 1},
+    "caps": {"conversation": 3, "dyad": 3, "speaker": 2},
+    "tie_break": ["dyad", "conversation", "speaker"],
+    "seed": "fixture",
+    "exclusions": [{"source_annotation_id": "short-excluded"}],
+}
+
+
+def test_extension_fills_explicit_totals_under_caps_repeat_limit_and_tie_breaks():
+    added = extend(POOL, LOCKED, POLICY)
+    tie = min(("long-a", "long-b"), key=lambda uid: keyed("fixture", "rank", uid))
+    # Least-used dyad first; a speaker at cap, a repeated wording and an exclusion never qualify.
+    assert [t.uid for t in added] == ["short-free-dyad", "medium-fresh", tie]
+    check_extension(POOL, LOCKED, added, POLICY)
+    assert [t.uid for t in extend(list(reversed(POOL)), LOCKED, POLICY)] == [t.uid for t in added]
+    with pytest.raises(ValueError, match="cannot fill long quota"):
+        extend(POOL, LOCKED, {**POLICY, "quotas": {"short": 2, "medium": 2, "long": 3}})
+    by_uid = {t.uid: t for t in POOL}
+    for slot, substitute in ((0, "short-repeat"), (0, "short-excluded"), (1, "medium-speaker-cap")):
+        swapped = [by_uid[substitute] if i == slot else t for i, t in enumerate(added)]
+        with pytest.raises(ValueError, match="violates"):
+            check_extension(POOL, LOCKED, swapped, POLICY)
+
+
+def test_preparation_reproduces_frozen_selection_without_reselecting(tmp_path, monkeypatch):
+    (tmp_path / "policy.json").write_text(json.dumps(POLICY))
+    cfg = {"revision": "pinned", "expansion": "policy.json"}
+    monkeypatch.setattr(prepare, "choose", lambda candidates, cfg, seed: (LOCKED, set(), {}))
+    frozen = expanded_selection(
+        SimpleNamespace(inputs=tmp_path, freeze=True), "ja", cfg, "seed", POOL, POOL, "held-out"
+    )
+    (tmp_path / "selection.json").write_bytes(json_bytes(frozen[1]))
+
+    def reselect(*args, **kwargs):
+        pytest.fail("frozen preparation reselected the fixture")
+
+    monkeypatch.setattr(prepare, "choose", reselect)
+    monkeypatch.setattr(prepare, "extend", reselect)
+    args = SimpleNamespace(inputs=tmp_path, freeze=False)
+    assert expanded_selection(args, "ja", cfg, "seed", POOL, POOL, "held-out") == frozen
+    assert frozen[1]["achieved"]["length_bucket"]["short"] == {"legacy": 1, "added": 1, "total": 2}
+
+    record = json.loads(json_bytes(frozen[1]))
+    record["entries"][-2]["source_annotation_id"] = "medium-speaker-cap"
+    (tmp_path / "selection.json").write_bytes(json_bytes(record))
+    with pytest.raises(ValueError, match="violates"):
+        expanded_selection(args, "ja", cfg, "seed", POOL, POOL, "held-out")
+    with pytest.raises(ValueError, match="not reproducible"):
+        expanded_selection(args, "ja", cfg, "seed", POOL[:-2], POOL[:-2], "held-out")
+
+
+def test_every_clean_japanese_input_has_one_source_only_card(tmp_path):
+    rows = lines(INPUTS / "ja.jsonl")
+    summary = check_cards(INPUTS / "cards-ja.jsonl", rows)
+    assert summary["cards"] == 200
+    cards = (INPUTS / "cards-ja.jsonl").read_bytes().splitlines()
+    card = json.loads(cards[0])
+    for broken in (
+        cards[1:],
+        [cards[0], *cards],
+        [json.dumps({**card, "reference": card["reference"] + "？"}).encode(), *cards[1:]],
+        [json.dumps({**card, "cohort": "added-80"}).encode(), *cards[1:]],
+        [json.dumps({**card, "meaning_note": " "}).encode(), *cards[1:]],
+        [
+            json.dumps(
+                {**card, "source_review": {**card["source_review"], "candidate_outputs_used": True}}
+            ).encode(),
+            *cards[1:],
+        ],
+    ):
+        (tmp_path / "cards.jsonl").write_bytes(b"\n".join(broken) + b"\n")
+        with pytest.raises(ValueError):
+            check_cards(tmp_path / "cards.jsonl", rows)

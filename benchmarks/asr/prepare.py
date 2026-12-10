@@ -10,6 +10,7 @@ import math
 import re
 import shutil
 import tarfile
+import unicodedata
 import wave
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -734,7 +735,11 @@ def choose(candidates, cfg, seed):
         while counts[b] < cfg["per_bin"]:
             pick(options)
     selected = sorted(selections, key=lambda t: (BUCKETS.index(bucket(t.duration)), ranks[t.uid]))
-    paired = {
+    return selected, noise_parents(selected, seed), anchors
+
+
+def noise_parents(selected, seed):
+    return {
         t.uid
         for b in BUCKETS
         for t in sorted(
@@ -742,7 +747,249 @@ def choose(candidates, cfg, seed):
             key=lambda t: keyed(seed, "noise-parent", t.uid),
         )[:10]
     }
-    return selected, paired, anchors
+
+
+def repeat_key(text):
+    return "".join(
+        c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c)[0] in "LN"
+    )
+
+
+def extend(candidates, locked, policy):
+    """Add clips to a locked selection under explicit totals, without revisiting it."""
+    caps, quotas = policy["caps"], policy["quotas"]
+    uses = {k: Counter(getattr(t, k) for t in locked) for k in caps}
+    counts = Counter(bucket(t.duration) for t in locked)
+    seen = {repeat_key(t.ref) for t in locked}
+    taken = {t.uid for t in locked} | {x["source_annotation_id"] for x in policy["exclusions"]}
+    ranks = {t.uid: keyed(policy["seed"], "rank", t.uid) for t in candidates}
+    added = []
+    for b in BUCKETS:
+        while counts[b] < quotas[b]:
+            options = [
+                t
+                for t in candidates
+                if bucket(t.duration) == b
+                and t.uid not in taken
+                and repeat_key(t.ref) not in seen
+                and all(uses[k][getattr(t, k)] < v for k, v in caps.items())
+            ]
+            if not options:
+                raise ValueError(
+                    f"Source pool cannot fill {b} quota under caps: {counts[b]}/{quotas[b]}"
+                )
+            chosen = min(
+                options,
+                key=lambda t: (
+                    *(uses[k][getattr(t, k)] for k in policy["tie_break"]),
+                    ranks[t.uid],
+                ),
+            )
+            for k in uses:
+                uses[k][getattr(chosen, k)] += 1
+            counts[b] += 1
+            seen.add(repeat_key(chosen.ref))
+            taken.add(chosen.uid)
+            added.append(chosen)
+    return sorted(added, key=lambda t: (BUCKETS.index(bucket(t.duration)), ranks[t.uid]))
+
+
+def check_extension(candidates, locked, added, policy):
+    chosen = [*locked, *added]
+    ids = {t.uid for t in chosen}
+    excluded = {x["source_annotation_id"] for x in policy["exclusions"]}
+    keys = {repeat_key(t.ref) for t in locked}
+    repeated = False
+    for t in added:
+        repeated = repeated or repeat_key(t.ref) in keys
+        keys.add(repeat_key(t.ref))
+    if (
+        len(ids) != len(chosen)
+        or not ids <= {t.uid for t in candidates}
+        or excluded & ids
+        or repeated
+        or Counter(bucket(t.duration) for t in chosen) != Counter(policy["quotas"])
+        or any(
+            max(Counter(getattr(t, k) for t in chosen).values()) > cap
+            for k, cap in policy["caps"].items()
+        )
+    ):
+        raise ValueError("Selection violates the declared pool, quotas, caps or repeat limit")
+
+
+def distribution(members, cohorts):
+    tables = {}
+    for name, field in (
+        ("length_bucket", None),
+        ("speaker_id", "speaker"),
+        ("dyad_id", "dyad"),
+        ("conversation_id", "conversation"),
+    ):
+        table = defaultdict(Counter)
+        for cohort, t in members:
+            value = bucket(t.duration) if field is None else getattr(t, field)
+            table[value][cohort] += 1
+        keys = BUCKETS if field is None else sorted(table)
+        tables[name] = {
+            k: {**{c: table[k][c] for c in cohorts}, "total": sum(table[k].values())} for k in keys
+        }
+    return tables
+
+
+def selection_record(lang, cfg, policy_path, turns, candidates, members, replay_conversation):
+    policy = json.loads(policy_path.read_bytes())
+    cohorts = tuple(policy["cohorts"].values())
+    locked = {t.uid for cohort, t in members if cohort == policy["cohorts"]["locked"]}
+    remaining = [t for t in candidates if t.uid not in locked]
+    locked_text = {repeat_key(t.ref) for _, t in members if t.uid in locked}
+
+    def by(field):
+        table = defaultdict(Counter)
+        for t in remaining:
+            table[getattr(t, field)][bucket(t.duration)] += 1
+        return {k: {b: table[k][b] for b in BUCKETS} for k in sorted(table)}
+
+    return {
+        "language": lang,
+        "selection_policy_sha256": digest(policy_path),
+        "source_revision": cfg["revision"],
+        "pool": {
+            "speaker_tracks": len({(t.speaker, t.conversation) for t in turns}),
+            "conversations": len({t.conversation for t in turns}),
+            "reserved_replay_conversation": replay_conversation,
+            "publisher_vad_turns": len(turns),
+            "transcribed_publisher_segments": sum(t.eligible for t in turns),
+            "eligible_by_bin": {
+                b: sum(bucket(t.duration) == b for t in candidates) for b in BUCKETS
+            },
+            "eligible_after_locked_by_bin": {
+                b: sum(bucket(t.duration) == b for t in remaining) for b in BUCKETS
+            },
+            "eligible_after_locked_by_dyad": by("dyad"),
+            "eligible_after_locked_by_speaker": by("speaker"),
+            "eligible_after_locked_by_conversation": by("conversation"),
+            "eligible_after_locked_repeating_locked_text": sum(
+                repeat_key(t.ref) in locked_text for t in remaining
+            ),
+        },
+        "achieved": distribution(members, cohorts),
+        "entries": [
+            {
+                "id": f"{lang}-{t.uid}",
+                "source_annotation_id": t.uid,
+                "cohort": cohort,
+                "length_bucket": bucket(t.duration),
+                "speaker_id": t.speaker,
+                "dyad_id": t.dyad,
+                "conversation_id": t.conversation,
+                "source_start_s": t.start,
+                "source_end_s": t.end,
+                "source_annotation": t.annotation,
+                "source_audio_path": t.audio,
+            }
+            for cohort, t in members
+        ],
+    }
+
+
+def expanded_selection(args, lang, cfg, seed, turns, candidates, replay_conversation):
+    """Lock the earlier selection and add only declared clips; never reselect outside --freeze."""
+    policy_path = args.inputs / cfg["expansion"]
+    policy = json.loads(policy_path.read_bytes())
+    locked_name, added_name = policy["cohorts"]["locked"], policy["cohorts"]["added"]
+    if args.freeze:
+        locked, _, _ = choose(candidates, cfg, seed)
+        added = extend(candidates, locked, policy)
+    else:
+        frozen = json.loads((args.inputs / policy["files"]["selection"]).read_bytes())
+        pool = {t.uid: t for t in candidates}
+        missing = [
+            e["source_annotation_id"]
+            for e in frozen["entries"]
+            if e["source_annotation_id"] not in pool
+        ]
+        if missing or {e["cohort"] for e in frozen["entries"]} != {locked_name, added_name}:
+            raise ValueError(
+                f"Frozen selection is not reproducible from eligible sources: {missing}"
+            )
+        locked, added = (
+            [pool[e["source_annotation_id"]] for e in frozen["entries"] if e["cohort"] == name]
+            for name in (locked_name, added_name)
+        )
+    if (
+        sha("".join(t.uid + "\n" for t in locked).encode())
+        != policy["legacy"]["source_annotation_ids_sha256"]
+    ):
+        raise ValueError("Locked selection differs from its frozen baseline")
+    check_extension(candidates, locked, added, policy)
+    members = [(locked_name, t) for t in locked] + [(added_name, t) for t in added]
+    record = selection_record(
+        lang, cfg, policy_path, turns, candidates, members, replay_conversation
+    )
+    return members, record, policy
+
+
+CARD_FIELDS = (
+    "language",
+    "clean_id",
+    "cohort",
+    "reference",
+    "reference_sha256",
+    "meaning_status",
+    "meaning_note",
+    "punctuation_status",
+    "punctuation_note",
+    "source_review",
+)
+REVIEW_FIELDS = (
+    "source_revision",
+    "source_annotation_id",
+    "source_annotation",
+    "speaker_id",
+    "dyad_id",
+    "conversation_id",
+)
+
+
+def check_cards(path, rows):
+    """Require exactly one source-only meaning/punctuation card per clean input."""
+    clean = {r["id"]: r for r in rows if r["variant"] == "clean"}
+    seen = set()
+    summary = defaultdict(Counter)
+    for line in path.read_bytes().splitlines():
+        card = json.loads(line)
+        row = clean.get(card.get("clean_id"))
+        review = card.get("source_review")
+        if (
+            tuple(card) != CARD_FIELDS
+            or row is None
+            or card["clean_id"] in seen
+            or any(
+                card[k] != row[k] for k in ("language", "cohort", "reference", "reference_sha256")
+            )
+            or card["reference_sha256"] != sha(card["reference"].encode())
+            or card["meaning_status"] not in ("clear", "uncertain")
+            or card["punctuation_status"] not in ("assessable", "unassessable")
+            or not all(
+                isinstance(card[k], str) and card[k].strip()
+                for k in ("meaning_note", "punctuation_note")
+            )
+            or not isinstance(review, dict)
+            or any(review.get(k) != row[k] for k in REVIEW_FIELDS)
+            or review.get("listening_performed") is not False
+            or review.get("candidate_outputs_used") is not False
+        ):
+            raise ValueError(f"Invalid source-only card: {card.get('clean_id')}")
+        seen.add(card["clean_id"])
+        for k in ("meaning_status", "punctuation_status"):
+            summary[f"{card['cohort']}:{k}"][card[k]] += 1
+    if seen != clean.keys():
+        raise ValueError(f"Cards must cover each clean input once: {sorted(clean.keys() - seen)}")
+    return {
+        "cards": len(seen),
+        "sha256": digest(path),
+        **{k: dict(v) for k, v in sorted(summary.items())},
+    }
 
 
 def render(args, lang, cfg, seed):
@@ -758,7 +1005,19 @@ def render(args, lang, cfg, seed):
     groups = group_turns(turns)
     session, start, replay_turns = replay_window(lang, groups, seed)
     candidates = eligible(groups, replay_turns[0].conversation)
-    selected, paired, anchors = choose(candidates, cfg, seed)
+    cohorts = {}
+    if "expansion" in cfg:
+        members, record, policy = expanded_selection(
+            args, lang, cfg, seed, turns, candidates, replay_turns[0].conversation
+        )
+        selected = [t for _, t in members]
+        cohorts = {t.uid: cohort for cohort, t in members}
+        paired = noise_parents(
+            [t for cohort, t in members if cohort == policy["cohorts"]["locked"]], seed
+        )
+        anchors = None
+    else:
+        selected, paired, anchors = choose(candidates, cfg, seed)
     rows = []
     cards = []
     derivatives = []
@@ -820,6 +1079,8 @@ def render(args, lang, cfg, seed):
             **source,
             **save_audio(clean_id, audio),
         }
+        if cohorts:
+            row["cohort"] = cohorts[t.uid]
         rows.append(row)
         neighbors = groups[t.session]
         if lang == "ko":
@@ -836,6 +1097,8 @@ def render(args, lang, cfg, seed):
                 "next": neighbors[idx + 1].context() if idx + 1 < len(neighbors) else None,
             }
         )
+        if cohorts:
+            cards[-1]["cohort"] = cohorts[t.uid]
         if t.uid in paired:
             noise_seed = int(keyed(seed, "noise", clean_id)[:16], 16)
             noise = pink(len(audio), noise_seed)
@@ -858,19 +1121,20 @@ def render(args, lang, cfg, seed):
         uid = f"{lang}-control-{i}"
         n = round(RATE * d)
         audio = np.zeros(n, np.float32) if i < 2 else pink(n, CONTROL_SEED + i) * 0.01
-        rows.append(
-            {
-                "id": uid,
-                "language": lang,
-                "variant": "control",
-                "group": "control",
-                "noise_pair_id": None,
-                "reference": "",
-                "duration_s": d,
-                "control": "silence" if i < 2 else "pink noise only",
-                **save_audio(uid, audio),
-            }
-        )
+        control = {
+            "id": uid,
+            "language": lang,
+            "variant": "control",
+            "group": "control",
+            "noise_pair_id": None,
+            "reference": "",
+            "duration_s": d,
+            "control": "silence" if i < 2 else "pink noise only",
+            **save_audio(uid, audio),
+        }
+        if cohorts:
+            control["cohort"] = None
+        rows.append(control)
     tracks = sorted(
         {t.audio if lang != "ja" else f"{t.speaker}/speech/dialogue061.wav" for t in replay_turns}
     )
@@ -933,6 +1197,14 @@ def render(args, lang, cfg, seed):
         f"replay-{lang}.json": json_bytes(replay),
         f"annotation-input-{lang}.jsonl": json_bytes(cards, True),
     }
+    if cohorts:
+        outputs[policy["files"]["selection"]] = json_bytes(record)
+        cards_path = args.inputs / policy["files"]["cards"]
+        card_summary = (
+            check_cards(cards_path, rows)
+            if cards_path.is_file() or not args.freeze
+            else "missing; author before inference"
+        )
     hashes = {
         name: emit(args.inputs / name, data, not args.freeze) for name, data in outputs.items()
     }
@@ -947,10 +1219,29 @@ def render(args, lang, cfg, seed):
         "conversation_counts": dict(Counter(t.conversation for t in selected)),
         "dyad_counts": dict(Counter(t.dyad for t in selected)),
         "speaker_counts": dict(Counter(t.speaker for t in selected)),
-        "coverage_anchors": {
+    }
+    if anchors is not None:
+        report["coverage_anchors"] = {
             f: {"id": lang + "-" + uid, "reference": next(t.ref for t in selected if t.uid == uid)}
             for f, uid in anchors.items()
-        },
+        }
+    else:
+        report["anchor_matches"] = {
+            f: [lang + "-" + t.uid for t in selected if re.search(p, t.ref, re.I)]
+            for f, p in cfg["anchors"].items()
+        }
+        report["selection"] = {
+            "policy_sha256": record["selection_policy_sha256"],
+            "pool": record["pool"],
+            "achieved": record["achieved"],
+            "cohorts_by_variant": {
+                v: dict(Counter(str(r["cohort"]) for r in rows if r["variant"] == v))
+                for v in ("clean", "noise15", "noise5", "control")
+            },
+            "cards": card_summary,
+            "exposure_audit_sha256": digest(args.inputs / policy["files"]["exposure_audit"]),
+        }
+    report |= {
         "variants": dict(Counter(r["variant"] for r in rows)),
         "replay_window_id": replay["replay_window_id"],
         "replay_turns": len(replay_turns),
@@ -1002,6 +1293,11 @@ def application_inputs(args, config):
     for lang, cfg in config["languages"].items():
         manifest = args.inputs / f"{lang}.jsonl"
         rows = [json.loads(line) for line in manifest.read_bytes().splitlines()]
+        locked = None
+        if "expansion" in cfg:
+            policy = json.loads((args.inputs / cfg["expansion"]).read_bytes())
+            locked = policy["cohorts"]["locked"]
+            rows = [r for r in rows if r["cohort"] == locked]
         clips = []
         for row in application_clips(rows, cfg, config["seed"]):
             path = args.data_root / row["path"]
@@ -1023,6 +1319,8 @@ def application_inputs(args, config):
                 }
             )
         record["languages"][lang] = {"manifest_sha256": digest(manifest), "clips": clips}
+        if locked is not None:
+            record["languages"][lang]["cohort"] = locked
     result = emit(args.application_inputs, json_bytes(record), not args.freeze)
     print(json.dumps({"application_inputs_sha256": result}), flush=True)
 

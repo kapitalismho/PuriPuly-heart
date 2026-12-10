@@ -1,0 +1,3801 @@
+{
+  "language": "ja",
+  "selection_policy_sha256": "ea1322ae941cd56fbdc692a89eaf1117c106d7cfbb0579f3a930845ae55102d7",
+  "source_revision": "30314ed88ed68e03e2c5a8a93d6ebb9f9eaba1e3",
+  "pool": {
+    "speaker_tracks": 224,
+    "conversations": 112,
+    "reserved_replay_conversation": "pair05-dialogue061",
+    "publisher_vad_turns": 885,
+    "transcribed_publisher_segments": 848,
+    "eligible_by_bin": {
+      "short": 44,
+      "medium": 261,
+      "long": 270
+    },
+    "eligible_after_locked_by_bin": {
+      "short": 4,
+      "medium": 221,
+      "long": 230
+    },
+    "eligible_after_locked_by_dyad": {
+      "pair01": {
+        "short": 0,
+        "medium": 55,
+        "long": 27
+      },
+      "pair02": {
+        "short": 3,
+        "medium": 69,
+        "long": 86
+      },
+      "pair03": {
+        "short": 1,
+        "medium": 97,
+        "long": 103
+      },
+      "pair05": {
+        "short": 0,
+        "medium": 0,
+        "long": 14
+      }
+    },
+    "eligible_after_locked_by_speaker": {
+      "spk01": {
+        "short": 0,
+        "medium": 26,
+        "long": 12
+      },
+      "spk02": {
+        "short": 0,
+        "medium": 29,
+        "long": 15
+      },
+      "spk03": {
+        "short": 3,
+        "medium": 32,
+        "long": 41
+      },
+      "spk04": {
+        "short": 0,
+        "medium": 37,
+        "long": 45
+      },
+      "spk05": {
+        "short": 0,
+        "medium": 51,
+        "long": 46
+      },
+      "spk06": {
+        "short": 1,
+        "medium": 46,
+        "long": 57
+      },
+      "spk09": {
+        "short": 0,
+        "medium": 0,
+        "long": 8
+      },
+      "spk10": {
+        "short": 0,
+        "medium": 0,
+        "long": 6
+      }
+    },
+    "eligible_after_locked_by_conversation": {
+      "pair01-dialogue011": {
+        "short": 0,
+        "medium": 3,
+        "long": 1
+      },
+      "pair01-dialogue012": {
+        "short": 0,
+        "medium": 3,
+        "long": 3
+      },
+      "pair01-dialogue013": {
+        "short": 0,
+        "medium": 2,
+        "long": 0
+      },
+      "pair01-dialogue014": {
+        "short": 0,
+        "medium": 3,
+        "long": 3
+      },
+      "pair01-dialogue015": {
+        "short": 0,
+        "medium": 1,
+        "long": 1
+      },
+      "pair01-dialogue026": {
+        "short": 0,
+        "medium": 0,
+        "long": 1
+      },
+      "pair01-dialogue027": {
+        "short": 0,
+        "medium": 2,
+        "long": 1
+      },
+      "pair01-dialogue028": {
+        "short": 0,
+        "medium": 1,
+        "long": 2
+      },
+      "pair01-dialogue029": {
+        "short": 0,
+        "medium": 0,
+        "long": 2
+      },
+      "pair01-dialogue037": {
+        "short": 0,
+        "medium": 1,
+        "long": 1
+      },
+      "pair01-dialogue038": {
+        "short": 0,
+        "medium": 4,
+        "long": 0
+      },
+      "pair01-dialogue039": {
+        "short": 0,
+        "medium": 3,
+        "long": 1
+      },
+      "pair01-dialogue040": {
+        "short": 0,
+        "medium": 2,
+        "long": 0
+      },
+      "pair01-dialogue041": {
+        "short": 0,
+        "medium": 4,
+        "long": 0
+      },
+      "pair01-dialogue042": {
+        "short": 0,
+        "medium": 2,
+        "long": 0
+      },
+      "pair01-dialogue043": {
+        "short": 0,
+        "medium": 3,
+        "long": 1
+      },
+      "pair01-dialogue044": {
+        "short": 0,
+        "medium": 1,
+        "long": 0
+      },
+      "pair01-dialogue045": {
+        "short": 0,
+        "medium": 1,
+        "long": 0
+      },
+      "pair01-dialogue046": {
+        "short": 0,
+        "medium": 2,
+        "long": 0
+      },
+      "pair01-dialogue052": {
+        "short": 0,
+        "medium": 1,
+        "long": 0
+      },
+      "pair01-dialogue053": {
+        "short": 0,
+        "medium": 4,
+        "long": 1
+      },
+      "pair01-dialogue054": {
+        "short": 0,
+        "medium": 2,
+        "long": 2
+      },
+      "pair01-dialogue055": {
+        "short": 0,
+        "medium": 1,
+        "long": 2
+      },
+      "pair01-dialogue056": {
+        "short": 0,
+        "medium": 3,
+        "long": 2
+      },
+      "pair01-dialogue062": {
+        "short": 0,
+        "medium": 1,
+        "long": 2
+      },
+      "pair01-dialogue065": {
+        "short": 0,
+        "medium": 3,
+        "long": 0
+      },
+      "pair01-dialogue066": {
+        "short": 0,
+        "medium": 2,
+        "long": 1
+      },
+      "pair02-dialogue007": {
+        "short": 0,
+        "medium": 1,
+        "long": 6
+      },
+      "pair02-dialogue008": {
+        "short": 0,
+        "medium": 2,
+        "long": 3
+      },
+      "pair02-dialogue009": {
+        "short": 0,
+        "medium": 3,
+        "long": 6
+      },
+      "pair02-dialogue010": {
+        "short": 1,
+        "medium": 2,
+        "long": 4
+      },
+      "pair02-dialogue011": {
+        "short": 0,
+        "medium": 0,
+        "long": 3
+      },
+      "pair02-dialogue030": {
+        "short": 0,
+        "medium": 2,
+        "long": 2
+      },
+      "pair02-dialogue031": {
+        "short": 1,
+        "medium": 6,
+        "long": 1
+      },
+      "pair02-dialogue032": {
+        "short": 0,
+        "medium": 2,
+        "long": 1
+      },
+      "pair02-dialogue033": {
+        "short": 0,
+        "medium": 2,
+        "long": 3
+      },
+      "pair02-dialogue034": {
+        "short": 1,
+        "medium": 3,
+        "long": 2
+      },
+      "pair02-dialogue040": {
+        "short": 0,
+        "medium": 2,
+        "long": 2
+      },
+      "pair02-dialogue041": {
+        "short": 0,
+        "medium": 0,
+        "long": 1
+      },
+      "pair02-dialogue042": {
+        "short": 0,
+        "medium": 2,
+        "long": 3
+      },
+      "pair02-dialogue043": {
+        "short": 0,
+        "medium": 3,
+        "long": 3
+      },
+      "pair02-dialogue044": {
+        "short": 0,
+        "medium": 2,
+        "long": 4
+      },
+      "pair02-dialogue050": {
+        "short": 0,
+        "medium": 4,
+        "long": 1
+      },
+      "pair02-dialogue051": {
+        "short": 0,
+        "medium": 3,
+        "long": 2
+      },
+      "pair02-dialogue052": {
+        "short": 0,
+        "medium": 2,
+        "long": 5
+      },
+      "pair02-dialogue053": {
+        "short": 0,
+        "medium": 0,
+        "long": 3
+      },
+      "pair02-dialogue054": {
+        "short": 0,
+        "medium": 5,
+        "long": 2
+      },
+      "pair02-dialogue055": {
+        "short": 0,
+        "medium": 4,
+        "long": 1
+      },
+      "pair02-dialogue056": {
+        "short": 0,
+        "medium": 1,
+        "long": 2
+      },
+      "pair02-dialogue057": {
+        "short": 0,
+        "medium": 2,
+        "long": 3
+      },
+      "pair02-dialogue058": {
+        "short": 0,
+        "medium": 3,
+        "long": 2
+      },
+      "pair02-dialogue059": {
+        "short": 0,
+        "medium": 4,
+        "long": 4
+      },
+      "pair02-dialogue080": {
+        "short": 0,
+        "medium": 6,
+        "long": 5
+      },
+      "pair02-dialogue081": {
+        "short": 0,
+        "medium": 1,
+        "long": 3
+      },
+      "pair02-dialogue082": {
+        "short": 0,
+        "medium": 1,
+        "long": 4
+      },
+      "pair02-dialogue083": {
+        "short": 0,
+        "medium": 1,
+        "long": 2
+      },
+      "pair02-dialogue084": {
+        "short": 0,
+        "medium": 0,
+        "long": 3
+      },
+      "pair03-dialogue001": {
+        "short": 0,
+        "medium": 2,
+        "long": 0
+      },
+      "pair03-dialogue002": {
+        "short": 0,
+        "medium": 0,
+        "long": 3
+      },
+      "pair03-dialogue003": {
+        "short": 0,
+        "medium": 8,
+        "long": 0
+      },
+      "pair03-dialogue004": {
+        "short": 0,
+        "medium": 4,
+        "long": 2
+      },
+      "pair03-dialogue005": {
+        "short": 0,
+        "medium": 5,
+        "long": 0
+      },
+      "pair03-dialogue031": {
+        "short": 0,
+        "medium": 2,
+        "long": 3
+      },
+      "pair03-dialogue032": {
+        "short": 0,
+        "medium": 2,
+        "long": 5
+      },
+      "pair03-dialogue033": {
+        "short": 0,
+        "medium": 1,
+        "long": 5
+      },
+      "pair03-dialogue034": {
+        "short": 0,
+        "medium": 0,
+        "long": 5
+      },
+      "pair03-dialogue035": {
+        "short": 1,
+        "medium": 3,
+        "long": 1
+      },
+      "pair03-dialogue036": {
+        "short": 0,
+        "medium": 3,
+        "long": 4
+      },
+      "pair03-dialogue037": {
+        "short": 0,
+        "medium": 7,
+        "long": 2
+      },
+      "pair03-dialogue038": {
+        "short": 0,
+        "medium": 2,
+        "long": 3
+      },
+      "pair03-dialogue039": {
+        "short": 0,
+        "medium": 1,
+        "long": 5
+      },
+      "pair03-dialogue040": {
+        "short": 0,
+        "medium": 6,
+        "long": 4
+      },
+      "pair03-dialogue050": {
+        "short": 0,
+        "medium": 3,
+        "long": 3
+      },
+      "pair03-dialogue051": {
+        "short": 0,
+        "medium": 5,
+        "long": 4
+      },
+      "pair03-dialogue052": {
+        "short": 0,
+        "medium": 3,
+        "long": 3
+      },
+      "pair03-dialogue053": {
+        "short": 0,
+        "medium": 8,
+        "long": 4
+      },
+      "pair03-dialogue054": {
+        "short": 0,
+        "medium": 2,
+        "long": 6
+      },
+      "pair03-dialogue055": {
+        "short": 0,
+        "medium": 3,
+        "long": 3
+      },
+      "pair03-dialogue086": {
+        "short": 0,
+        "medium": 5,
+        "long": 2
+      },
+      "pair03-dialogue087": {
+        "short": 0,
+        "medium": 3,
+        "long": 3
+      },
+      "pair03-dialogue088": {
+        "short": 0,
+        "medium": 1,
+        "long": 6
+      },
+      "pair03-dialogue089": {
+        "short": 0,
+        "medium": 3,
+        "long": 5
+      },
+      "pair03-dialogue090": {
+        "short": 0,
+        "medium": 0,
+        "long": 3
+      },
+      "pair03-dialogue091": {
+        "short": 0,
+        "medium": 1,
+        "long": 6
+      },
+      "pair03-dialogue092": {
+        "short": 0,
+        "medium": 2,
+        "long": 4
+      },
+      "pair03-dialogue093": {
+        "short": 0,
+        "medium": 4,
+        "long": 5
+      },
+      "pair03-dialogue094": {
+        "short": 0,
+        "medium": 4,
+        "long": 2
+      },
+      "pair03-dialogue095": {
+        "short": 0,
+        "medium": 4,
+        "long": 2
+      },
+      "pair05-dialogue016": {
+        "short": 0,
+        "medium": 0,
+        "long": 1
+      },
+      "pair05-dialogue019": {
+        "short": 0,
+        "medium": 0,
+        "long": 1
+      },
+      "pair05-dialogue033": {
+        "short": 0,
+        "medium": 0,
+        "long": 4
+      },
+      "pair05-dialogue034": {
+        "short": 0,
+        "medium": 0,
+        "long": 2
+      },
+      "pair05-dialogue035": {
+        "short": 0,
+        "medium": 0,
+        "long": 1
+      },
+      "pair05-dialogue051": {
+        "short": 0,
+        "medium": 0,
+        "long": 3
+      },
+      "pair05-dialogue052": {
+        "short": 0,
+        "medium": 0,
+        "long": 1
+      },
+      "pair05-dialogue054": {
+        "short": 0,
+        "medium": 0,
+        "long": 1
+      }
+    },
+    "eligible_after_locked_repeating_locked_text": 8
+  },
+  "achieved": {
+    "length_bucket": {
+      "short": {
+        "legacy-120": 40,
+        "added-80": 4,
+        "total": 44
+      },
+      "medium": {
+        "legacy-120": 40,
+        "added-80": 38,
+        "total": 78
+      },
+      "long": {
+        "legacy-120": 40,
+        "added-80": 38,
+        "total": 78
+      }
+    },
+    "speaker_id": {
+      "spk01": {
+        "legacy-120": 14,
+        "added-80": 11,
+        "total": 25
+      },
+      "spk02": {
+        "legacy-120": 16,
+        "added-80": 11,
+        "total": 27
+      },
+      "spk03": {
+        "legacy-120": 15,
+        "added-80": 11,
+        "total": 26
+      },
+      "spk04": {
+        "legacy-120": 15,
+        "added-80": 11,
+        "total": 26
+      },
+      "spk05": {
+        "legacy-120": 15,
+        "added-80": 12,
+        "total": 27
+      },
+      "spk06": {
+        "legacy-120": 15,
+        "added-80": 11,
+        "total": 26
+      },
+      "spk09": {
+        "legacy-120": 20,
+        "added-80": 7,
+        "total": 27
+      },
+      "spk10": {
+        "legacy-120": 10,
+        "added-80": 6,
+        "total": 16
+      }
+    },
+    "dyad_id": {
+      "pair01": {
+        "legacy-120": 30,
+        "added-80": 22,
+        "total": 52
+      },
+      "pair02": {
+        "legacy-120": 30,
+        "added-80": 22,
+        "total": 52
+      },
+      "pair03": {
+        "legacy-120": 30,
+        "added-80": 23,
+        "total": 53
+      },
+      "pair05": {
+        "legacy-120": 30,
+        "added-80": 13,
+        "total": 43
+      }
+    },
+    "conversation_id": {
+      "pair01-dialogue011": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue012": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue013": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue014": {
+        "legacy-120": 1,
+        "added-80": 2,
+        "total": 3
+      },
+      "pair01-dialogue015": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue026": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue027": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue028": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue029": {
+        "legacy-120": 2,
+        "added-80": 0,
+        "total": 2
+      },
+      "pair01-dialogue030": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair01-dialogue037": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue038": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue039": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue040": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair01-dialogue041": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue042": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue043": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue044": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair01-dialogue045": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair01-dialogue046": {
+        "legacy-120": 0,
+        "added-80": 1,
+        "total": 1
+      },
+      "pair01-dialogue052": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair01-dialogue053": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue054": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue055": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue056": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue062": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair01-dialogue063": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair01-dialogue064": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair01-dialogue065": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair01-dialogue066": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue007": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue008": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair02-dialogue009": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue010": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue011": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue030": {
+        "legacy-120": 0,
+        "added-80": 2,
+        "total": 2
+      },
+      "pair02-dialogue031": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue032": {
+        "legacy-120": 2,
+        "added-80": 0,
+        "total": 2
+      },
+      "pair02-dialogue033": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue034": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue040": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue041": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair02-dialogue042": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue043": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair02-dialogue044": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue050": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue051": {
+        "legacy-120": 0,
+        "added-80": 1,
+        "total": 1
+      },
+      "pair02-dialogue052": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue053": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue054": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue055": {
+        "legacy-120": 2,
+        "added-80": 0,
+        "total": 2
+      },
+      "pair02-dialogue056": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair02-dialogue057": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair02-dialogue058": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue059": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue080": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue081": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue082": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair02-dialogue083": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair02-dialogue084": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair03-dialogue001": {
+        "legacy-120": 0,
+        "added-80": 1,
+        "total": 1
+      },
+      "pair03-dialogue002": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue003": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue004": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue005": {
+        "legacy-120": 0,
+        "added-80": 1,
+        "total": 1
+      },
+      "pair03-dialogue031": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue032": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue033": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue034": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue035": {
+        "legacy-120": 2,
+        "added-80": 1,
+        "total": 3
+      },
+      "pair03-dialogue036": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue037": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue038": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair03-dialogue039": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue040": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue050": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair03-dialogue051": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue052": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair03-dialogue053": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair03-dialogue054": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair03-dialogue055": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue086": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue087": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue088": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue089": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair03-dialogue090": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair03-dialogue091": {
+        "legacy-120": 0,
+        "added-80": 1,
+        "total": 1
+      },
+      "pair03-dialogue092": {
+        "legacy-120": 2,
+        "added-80": 0,
+        "total": 2
+      },
+      "pair03-dialogue093": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue094": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair03-dialogue095": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair05-dialogue016": {
+        "legacy-120": 2,
+        "added-80": 1,
+        "total": 3
+      },
+      "pair05-dialogue018": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair05-dialogue019": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair05-dialogue020": {
+        "legacy-120": 2,
+        "added-80": 0,
+        "total": 2
+      },
+      "pair05-dialogue031": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair05-dialogue032": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair05-dialogue033": {
+        "legacy-120": 3,
+        "added-80": 3,
+        "total": 6
+      },
+      "pair05-dialogue034": {
+        "legacy-120": 2,
+        "added-80": 2,
+        "total": 4
+      },
+      "pair05-dialogue035": {
+        "legacy-120": 1,
+        "added-80": 1,
+        "total": 2
+      },
+      "pair05-dialogue051": {
+        "legacy-120": 3,
+        "added-80": 3,
+        "total": 6
+      },
+      "pair05-dialogue052": {
+        "legacy-120": 2,
+        "added-80": 1,
+        "total": 3
+      },
+      "pair05-dialogue053": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair05-dialogue054": {
+        "legacy-120": 2,
+        "added-80": 1,
+        "total": 3
+      },
+      "pair05-dialogue055": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair05-dialogue086": {
+        "legacy-120": 1,
+        "added-80": 0,
+        "total": 1
+      },
+      "pair05-dialogue088": {
+        "legacy-120": 2,
+        "added-80": 0,
+        "total": 2
+      },
+      "pair05-dialogue089": {
+        "legacy-120": 2,
+        "added-80": 0,
+        "total": 2
+      },
+      "pair05-dialogue090": {
+        "legacy-120": 2,
+        "added-80": 0,
+        "total": 2
+      }
+    }
+  },
+  "entries": [
+    {
+      "id": "ja-spk02-dialogue064-seg01",
+      "source_annotation_id": "spk02-dialogue064-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue064",
+      "source_start_s": 18.03904923599321,
+      "source_end_s": 19.533106960950768,
+      "source_annotation": "spk02/transcript_segment/dialogue064-seg01.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue064-seg01.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue055-seg08",
+      "source_annotation_id": "spk04-dialogue055-seg08",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue055",
+      "source_start_s": 46.10356536502547,
+      "source_end_s": 47.54668930390493,
+      "source_annotation": "spk04/transcript_segment/dialogue055-seg08.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue055-seg08.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue054-seg06",
+      "source_annotation_id": "spk10-dialogue054-seg06",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue054",
+      "source_start_s": 76.18845500848897,
+      "source_end_s": 77.46179966044141,
+      "source_annotation": "spk10/transcript_segment/dialogue054-seg06.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue054-seg06.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue032-seg01",
+      "source_annotation_id": "spk03-dialogue032-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue032",
+      "source_start_s": 38.2937181663837,
+      "source_end_s": 39.41426146010187,
+      "source_annotation": "spk03/transcript_segment/dialogue032-seg01.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue032-seg01.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue013-seg03",
+      "source_annotation_id": "spk02-dialogue013-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue013",
+      "source_start_s": 23.421052631578945,
+      "source_end_s": 24.235993208828525,
+      "source_annotation": "spk02/transcript_segment/dialogue013-seg03.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue013-seg03.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue010-seg06",
+      "source_annotation_id": "spk03-dialogue010-seg06",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue010",
+      "source_start_s": 63.59083191850594,
+      "source_end_s": 64.7453310696095,
+      "source_annotation": "spk03/transcript_segment/dialogue010-seg06.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue010-seg06.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue012-seg01",
+      "source_annotation_id": "spk02-dialogue012-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue012",
+      "source_start_s": 11.7062818336163,
+      "source_end_s": 13.081494057724958,
+      "source_annotation": "spk02/transcript_segment/dialogue012-seg01.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue012-seg01.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue050-seg04",
+      "source_annotation_id": "spk05-dialogue050-seg04",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue050",
+      "source_start_s": 50.78947368421053,
+      "source_end_s": 51.774193548387096,
+      "source_annotation": "spk05/transcript_segment/dialogue050-seg04.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue050-seg04.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue051-seg01",
+      "source_annotation_id": "spk09-dialogue051-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue051",
+      "source_start_s": 18.174872665534807,
+      "source_end_s": 19.040747028862476,
+      "source_annotation": "spk09/transcript_segment/dialogue051-seg01.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue051-seg01.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue009-seg04",
+      "source_annotation_id": "spk03-dialogue009-seg04",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue009",
+      "source_start_s": 50.61969439728353,
+      "source_end_s": 51.36672325976231,
+      "source_annotation": "spk03/transcript_segment/dialogue009-seg04.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue009-seg04.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue003-seg01",
+      "source_annotation_id": "spk05-dialogue003-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue003",
+      "source_start_s": 11.34974533106961,
+      "source_end_s": 12.385398981324279,
+      "source_annotation": "spk05/transcript_segment/dialogue003-seg01.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue003-seg01.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue031-seg03",
+      "source_annotation_id": "spk03-dialogue031-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue031",
+      "source_start_s": 27.716468590831923,
+      "source_end_s": 29.09168081494058,
+      "source_annotation": "spk03/transcript_segment/dialogue031-seg03.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue031-seg03.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue052-seg07",
+      "source_annotation_id": "spk04-dialogue052-seg07",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue052",
+      "source_start_s": 64.01528013582342,
+      "source_end_s": 65.40747028862478,
+      "source_annotation": "spk04/transcript_segment/dialogue052-seg07.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue052-seg07.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue065-seg01",
+      "source_annotation_id": "spk01-dialogue065-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue065",
+      "source_start_s": 15.67911714770798,
+      "source_end_s": 16.918505942275047,
+      "source_annotation": "spk01/transcript_segment/dialogue065-seg01.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue065-seg01.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue055-seg05",
+      "source_annotation_id": "spk09-dialogue055-seg05",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue055",
+      "source_start_s": 55.764006791171475,
+      "source_end_s": 56.782682512733444,
+      "source_annotation": "spk09/transcript_segment/dialogue055-seg05.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue055-seg05.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue032-seg03",
+      "source_annotation_id": "spk05-dialogue032-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue032",
+      "source_start_s": 45.66213921901528,
+      "source_end_s": 46.59592529711375,
+      "source_annotation": "spk05/transcript_segment/dialogue032-seg03.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue032-seg03.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue092-seg03",
+      "source_annotation_id": "spk06-dialogue092-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue092",
+      "source_start_s": 37.241086587436335,
+      "source_end_s": 38.3616298811545,
+      "source_annotation": "spk06/transcript_segment/dialogue092-seg03.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue092-seg03.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue092-seg03",
+      "source_annotation_id": "spk05-dialogue092-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue092",
+      "source_start_s": 38.378607809847196,
+      "source_end_s": 39.56706281833616,
+      "source_annotation": "spk05/transcript_segment/dialogue092-seg03.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue092-seg03.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue042-seg03",
+      "source_annotation_id": "spk01-dialogue042-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue042",
+      "source_start_s": 25.39049235993209,
+      "source_end_s": 25.78098471986418,
+      "source_annotation": "spk01/transcript_segment/dialogue042-seg03.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue042-seg03.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue032-seg04",
+      "source_annotation_id": "spk04-dialogue032-seg04",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue032",
+      "source_start_s": 49.821731748726656,
+      "source_end_s": 51.06112054329372,
+      "source_annotation": "spk04/transcript_segment/dialogue032-seg04.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue032-seg04.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue093-seg01",
+      "source_annotation_id": "spk06-dialogue093-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue093",
+      "source_start_s": 16.629881154499152,
+      "source_end_s": 18.03904923599321,
+      "source_annotation": "spk06/transcript_segment/dialogue093-seg01.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue093-seg01.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue033-seg02",
+      "source_annotation_id": "spk03-dialogue033-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue033",
+      "source_start_s": 55.32258064516129,
+      "source_end_s": 56.01867572156197,
+      "source_annotation": "spk03/transcript_segment/dialogue033-seg02.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue033-seg02.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue053-seg03",
+      "source_annotation_id": "spk01-dialogue053-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue053",
+      "source_start_s": 32.47028862478778,
+      "source_end_s": 33.70967741935484,
+      "source_annotation": "spk01/transcript_segment/dialogue053-seg03.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue053-seg03.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue080-seg11",
+      "source_annotation_id": "spk04-dialogue080-seg11",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue080",
+      "source_start_s": 61.06112054329372,
+      "source_end_s": 61.926994906621395,
+      "source_annotation": "spk04/transcript_segment/dialogue080-seg11.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue080-seg11.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue035-seg02",
+      "source_annotation_id": "spk06-dialogue035-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue035",
+      "source_start_s": 7.088285229202038,
+      "source_end_s": 8.582342954159593,
+      "source_annotation": "spk06/transcript_segment/dialogue035-seg02.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue035-seg02.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue041-seg01",
+      "source_annotation_id": "spk03-dialogue041-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue041",
+      "source_start_s": 34.03225806451613,
+      "source_end_s": 35.373514431239386,
+      "source_annotation": "spk03/transcript_segment/dialogue041-seg01.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue041-seg01.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue058-seg03",
+      "source_annotation_id": "spk04-dialogue058-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue058",
+      "source_start_s": 33.25127334465195,
+      "source_end_s": 34.235993208828525,
+      "source_annotation": "spk04/transcript_segment/dialogue058-seg03.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue058-seg03.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue029-seg01",
+      "source_annotation_id": "spk02-dialogue029-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue029",
+      "source_start_s": 12.079796264855688,
+      "source_end_s": 13.149405772495756,
+      "source_annotation": "spk02/transcript_segment/dialogue029-seg01.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue029-seg01.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue036-seg00",
+      "source_annotation_id": "spk05-dialogue036-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue036",
+      "source_start_s": 6.03565365025467,
+      "source_end_s": 7.292020373514431,
+      "source_annotation": "spk05/transcript_segment/dialogue036-seg00.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue036-seg00.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue038-seg04",
+      "source_annotation_id": "spk06-dialogue038-seg04",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue038",
+      "source_start_s": 49.49915110356537,
+      "source_end_s": 50.993208828522924,
+      "source_annotation": "spk06/transcript_segment/dialogue038-seg04.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue038-seg04.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue034-seg02",
+      "source_annotation_id": "spk04-dialogue034-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue034",
+      "source_start_s": 8.140916808149406,
+      "source_end_s": 9.34634974533107,
+      "source_annotation": "spk04/transcript_segment/dialogue034-seg02.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue034-seg02.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue035-seg07",
+      "source_annotation_id": "spk06-dialogue035-seg07",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue035",
+      "source_start_s": 52.674023769100174,
+      "source_end_s": 53.964346349745334,
+      "source_annotation": "spk06/transcript_segment/dialogue035-seg07.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue035-seg07.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue086-seg00",
+      "source_annotation_id": "spk05-dialogue086-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue086",
+      "source_start_s": 5.730050933786078,
+      "source_end_s": 7.224108658743633,
+      "source_annotation": "spk05/transcript_segment/dialogue086-seg00.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue086-seg00.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue040-seg00",
+      "source_annotation_id": "spk03-dialogue040-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue040",
+      "source_start_s": 6.528013582342954,
+      "source_end_s": 7.8013582342954155,
+      "source_annotation": "spk03/transcript_segment/dialogue040-seg00.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue040-seg00.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue039-seg08",
+      "source_annotation_id": "spk06-dialogue039-seg08",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue039",
+      "source_start_s": 56.23938879456706,
+      "source_end_s": 57.56366723259762,
+      "source_annotation": "spk06/transcript_segment/dialogue039-seg08.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue039-seg08.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue089-seg04",
+      "source_annotation_id": "spk09-dialogue089-seg04",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue089",
+      "source_start_s": 31.51952461799661,
+      "source_end_s": 32.84380305602716,
+      "source_annotation": "spk09/transcript_segment/dialogue089-seg04.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue089-seg04.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue090-seg04",
+      "source_annotation_id": "spk09-dialogue090-seg04",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue090",
+      "source_start_s": 50.00848896434635,
+      "source_end_s": 51.230899830220714,
+      "source_annotation": "spk09/transcript_segment/dialogue090-seg04.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue090-seg04.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue029-seg02",
+      "source_annotation_id": "spk01-dialogue029-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue029",
+      "source_start_s": 26.884550084889646,
+      "source_end_s": 27.292020373514433,
+      "source_annotation": "spk01/transcript_segment/dialogue029-seg02.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue029-seg02.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue044-seg05",
+      "source_annotation_id": "spk04-dialogue044-seg05",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue044",
+      "source_start_s": 37.597623089983024,
+      "source_end_s": 38.921901528013585,
+      "source_annotation": "spk04/transcript_segment/dialogue044-seg05.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue044-seg05.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue089-seg04",
+      "source_annotation_id": "spk06-dialogue089-seg04",
+      "cohort": "legacy-120",
+      "length_bucket": "short",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue089",
+      "source_start_s": 42.87775891341256,
+      "source_end_s": 43.94736842105263,
+      "source_annotation": "spk06/transcript_segment/dialogue089-seg04.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue089-seg04.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue028-seg00",
+      "source_annotation_id": "spk01-dialogue028-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue028",
+      "source_start_s": 5.5432937181663835,
+      "source_end_s": 9.227504244482175,
+      "source_annotation": "spk01/transcript_segment/dialogue028-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue028-seg00.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue062-seg00",
+      "source_annotation_id": "spk01-dialogue062-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue062",
+      "source_start_s": 1.366723259762309,
+      "source_end_s": 4.762308998302208,
+      "source_annotation": "spk01/transcript_segment/dialogue062-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue062-seg00.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue043-seg00",
+      "source_annotation_id": "spk01-dialogue043-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue043",
+      "source_start_s": 0.9083191850594228,
+      "source_end_s": 4.847198641765704,
+      "source_annotation": "spk01/transcript_segment/dialogue043-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue043-seg00.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue053-seg02",
+      "source_annotation_id": "spk03-dialogue053-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue053",
+      "source_start_s": 47.27504244482173,
+      "source_end_s": 49.21052631578947,
+      "source_annotation": "spk03/transcript_segment/dialogue053-seg02.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue053-seg02.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue038-seg02",
+      "source_annotation_id": "spk02-dialogue038-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue038",
+      "source_start_s": 19.787775891341255,
+      "source_end_s": 22.877758913412563,
+      "source_annotation": "spk02/transcript_segment/dialogue038-seg02.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue038-seg02.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue056-seg03",
+      "source_annotation_id": "spk03-dialogue056-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue056",
+      "source_start_s": 48.531409168081495,
+      "source_end_s": 52.01188455008489,
+      "source_annotation": "spk03/transcript_segment/dialogue056-seg03.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue056-seg03.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue014-seg02",
+      "source_annotation_id": "spk01-dialogue014-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue014",
+      "source_start_s": 24.72835314091681,
+      "source_end_s": 29.193548387096776,
+      "source_annotation": "spk01/transcript_segment/dialogue014-seg02.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue014-seg02.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue033-seg02",
+      "source_annotation_id": "spk09-dialogue033-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue033",
+      "source_start_s": 14.269949066213924,
+      "source_end_s": 16.273344651952463,
+      "source_annotation": "spk09/transcript_segment/dialogue033-seg02.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue033-seg02.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue026-seg00",
+      "source_annotation_id": "spk01-dialogue026-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue026",
+      "source_start_s": 1.5365025466893039,
+      "source_end_s": 4.745331069609508,
+      "source_annotation": "spk01/transcript_segment/dialogue026-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue026-seg00.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue082-seg04",
+      "source_annotation_id": "spk04-dialogue082-seg04",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue082",
+      "source_start_s": 42.77589134125637,
+      "source_end_s": 44.9660441426146,
+      "source_annotation": "spk04/transcript_segment/dialogue082-seg04.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue082-seg04.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue040-seg02",
+      "source_annotation_id": "spk06-dialogue040-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue040",
+      "source_start_s": 23.030560271646863,
+      "source_end_s": 26.35823429541596,
+      "source_annotation": "spk06/transcript_segment/dialogue040-seg02.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue040-seg02.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue041-seg02",
+      "source_annotation_id": "spk02-dialogue041-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue041",
+      "source_start_s": 15.0679117147708,
+      "source_end_s": 18.07300509337861,
+      "source_annotation": "spk02/transcript_segment/dialogue041-seg02.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue041-seg02.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue015-seg03",
+      "source_annotation_id": "spk02-dialogue015-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue015",
+      "source_start_s": 17.682512733446522,
+      "source_end_s": 20.77249575551783,
+      "source_annotation": "spk02/transcript_segment/dialogue015-seg03.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue015-seg03.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue034-seg03",
+      "source_annotation_id": "spk06-dialogue034-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue034",
+      "source_start_s": 52.70797962648557,
+      "source_end_s": 56.20543293718166,
+      "source_annotation": "spk06/transcript_segment/dialogue034-seg03.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue034-seg03.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue086-seg05",
+      "source_annotation_id": "spk09-dialogue086-seg05",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue086",
+      "source_start_s": 44.8811544991511,
+      "source_end_s": 48.12393887945671,
+      "source_annotation": "spk09/transcript_segment/dialogue086-seg05.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue086-seg05.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue004-seg02",
+      "source_annotation_id": "spk06-dialogue004-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue004",
+      "source_start_s": 21.977928692699493,
+      "source_end_s": 24.49066213921902,
+      "source_annotation": "spk06/transcript_segment/dialogue004-seg02.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue004-seg02.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue084-seg03",
+      "source_annotation_id": "spk04-dialogue084-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue084",
+      "source_start_s": 48.225806451612904,
+      "source_end_s": 49.88964346349746,
+      "source_annotation": "spk04/transcript_segment/dialogue084-seg03.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue084-seg03.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue053-seg03",
+      "source_annotation_id": "spk05-dialogue053-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue053",
+      "source_start_s": 38.97283531409168,
+      "source_end_s": 42.130730050933785,
+      "source_annotation": "spk05/transcript_segment/dialogue053-seg03.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue053-seg03.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue053-seg00",
+      "source_annotation_id": "spk09-dialogue053-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue053",
+      "source_start_s": 1.1969439728353142,
+      "source_end_s": 4.35483870967742,
+      "source_annotation": "spk09/transcript_segment/dialogue053-seg00.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue053-seg00.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue037-seg03",
+      "source_annotation_id": "spk05-dialogue037-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue037",
+      "source_start_s": 36.37521222410866,
+      "source_end_s": 38.2427843803056,
+      "source_annotation": "spk05/transcript_segment/dialogue037-seg03.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue037-seg03.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue051-seg07",
+      "source_annotation_id": "spk05-dialogue051-seg07",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue051",
+      "source_start_s": 61.112054329371816,
+      "source_end_s": 64.93208828522921,
+      "source_annotation": "spk05/transcript_segment/dialogue051-seg07.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue051-seg07.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue052-seg02",
+      "source_annotation_id": "spk05-dialogue052-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue052",
+      "source_start_s": 23.336162988115454,
+      "source_end_s": 26.98641765704584,
+      "source_annotation": "spk05/transcript_segment/dialogue052-seg02.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue052-seg02.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue051-seg03",
+      "source_annotation_id": "spk09-dialogue051-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue051",
+      "source_start_s": 22.164685908319186,
+      "source_end_s": 26.629881154499152,
+      "source_annotation": "spk09/transcript_segment/dialogue051-seg03.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue051-seg03.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue043-seg01",
+      "source_annotation_id": "spk04-dialogue043-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue043",
+      "source_start_s": 14.083191850594229,
+      "source_end_s": 17.07130730050934,
+      "source_annotation": "spk04/transcript_segment/dialogue043-seg01.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue043-seg01.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue056-seg02",
+      "source_annotation_id": "spk01-dialogue056-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue056",
+      "source_start_s": 26.71477079796265,
+      "source_end_s": 28.293718166383705,
+      "source_annotation": "spk01/transcript_segment/dialogue056-seg02.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue056-seg02.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue037-seg02",
+      "source_annotation_id": "spk02-dialogue037-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue037",
+      "source_start_s": 19.906621392190154,
+      "source_end_s": 22.843803056027163,
+      "source_annotation": "spk02/transcript_segment/dialogue037-seg02.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue037-seg02.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue016-seg06",
+      "source_annotation_id": "spk10-dialogue016-seg06",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue016",
+      "source_start_s": 34.830220713073004,
+      "source_end_s": 38.66723259762309,
+      "source_annotation": "spk10/transcript_segment/dialogue016-seg06.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue016-seg06.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue002-seg00",
+      "source_annotation_id": "spk05-dialogue002-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue002",
+      "source_start_s": 8.276740237691003,
+      "source_end_s": 11.298811544991512,
+      "source_annotation": "spk05/transcript_segment/dialogue002-seg00.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue002-seg00.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue040-seg00",
+      "source_annotation_id": "spk02-dialogue040-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue040",
+      "source_start_s": 0.8064516129032258,
+      "source_end_s": 3.200339558573854,
+      "source_annotation": "spk02/transcript_segment/dialogue040-seg00.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue040-seg00.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue030-seg01",
+      "source_annotation_id": "spk02-dialogue030-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue030",
+      "source_start_s": 11.179966044142615,
+      "source_end_s": 14.04923599320883,
+      "source_annotation": "spk02/transcript_segment/dialogue030-seg01.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue030-seg01.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue051-seg02",
+      "source_annotation_id": "spk09-dialogue051-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue051",
+      "source_start_s": 19.397283531409172,
+      "source_end_s": 21.51952461799661,
+      "source_annotation": "spk09/transcript_segment/dialogue051-seg02.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue051-seg02.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue018-seg00",
+      "source_annotation_id": "spk09-dialogue018-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue018",
+      "source_start_s": 1.2818336162988115,
+      "source_end_s": 4.083191850594227,
+      "source_annotation": "spk09/transcript_segment/dialogue018-seg00.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue018-seg00.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue052-seg00",
+      "source_annotation_id": "spk09-dialogue052-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue052",
+      "source_start_s": 1.0780984719864177,
+      "source_end_s": 4.3718166383701185,
+      "source_annotation": "spk09/transcript_segment/dialogue052-seg00.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue052-seg00.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue033-seg00",
+      "source_annotation_id": "spk09-dialogue033-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue033",
+      "source_start_s": 0.6027164685908319,
+      "source_end_s": 4.9830220713073015,
+      "source_annotation": "spk09/transcript_segment/dialogue033-seg00.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue033-seg00.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue054-seg05",
+      "source_annotation_id": "spk10-dialogue054-seg05",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue054",
+      "source_start_s": 67.49575551782684,
+      "source_end_s": 70.77249575551784,
+      "source_annotation": "spk10/transcript_segment/dialogue054-seg05.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue054-seg05.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue020-seg00",
+      "source_annotation_id": "spk09-dialogue020-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue020",
+      "source_start_s": 0.9252971137521222,
+      "source_end_s": 4.575551782682513,
+      "source_annotation": "spk09/transcript_segment/dialogue020-seg00.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue020-seg00.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue016-seg00",
+      "source_annotation_id": "spk09-dialogue016-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue016",
+      "source_start_s": 1.5534804753820035,
+      "source_end_s": 3.370118845500849,
+      "source_annotation": "spk09/transcript_segment/dialogue016-seg00.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue016-seg00.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue088-seg00",
+      "source_annotation_id": "spk09-dialogue088-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue088",
+      "source_start_s": 0.9592529711375213,
+      "source_end_s": 3.5229202037351444,
+      "source_annotation": "spk09/transcript_segment/dialogue088-seg00.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue088-seg00.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue033-seg04",
+      "source_annotation_id": "spk10-dialogue033-seg04",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue033",
+      "source_start_s": 39.50432937181664,
+      "source_end_s": 41.078098471986415,
+      "source_annotation": "spk10/transcript_segment/dialogue033-seg04.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue033-seg04.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue032-seg02",
+      "source_annotation_id": "spk09-dialogue032-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "medium",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue032",
+      "source_start_s": 37.35993208828523,
+      "source_end_s": 38.93887945670628,
+      "source_annotation": "spk09/transcript_segment/dialogue032-seg02.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue032-seg02.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue095-seg02",
+      "source_annotation_id": "spk06-dialogue095-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue095",
+      "source_start_s": 31.33276740237691,
+      "source_end_s": 43.86247877758913,
+      "source_annotation": "spk06/transcript_segment/dialogue095-seg02.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue095-seg02.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue033-seg01",
+      "source_annotation_id": "spk06-dialogue033-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue033",
+      "source_start_s": 14.337860780984721,
+      "source_end_s": 20.19524617996605,
+      "source_annotation": "spk06/transcript_segment/dialogue033-seg01.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue033-seg01.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue011-seg01",
+      "source_annotation_id": "spk02-dialogue011-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue011",
+      "source_start_s": 12.521222410865875,
+      "source_end_s": 17.325976230899833,
+      "source_annotation": "spk02/transcript_segment/dialogue011-seg01.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue011-seg01.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue057-seg00",
+      "source_annotation_id": "spk04-dialogue057-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue057",
+      "source_start_s": 1.8760611205432938,
+      "source_end_s": 7.784380305602717,
+      "source_annotation": "spk04/transcript_segment/dialogue057-seg00.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue057-seg00.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue007-seg00",
+      "source_annotation_id": "spk03-dialogue007-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue007",
+      "source_start_s": 47.25806451612903,
+      "source_end_s": 52.792869269949065,
+      "source_annotation": "spk03/transcript_segment/dialogue007-seg00.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue007-seg00.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue011-seg04",
+      "source_annotation_id": "spk04-dialogue011-seg04",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue011",
+      "source_start_s": 57.835314091680814,
+      "source_end_s": 62.792869269949065,
+      "source_annotation": "spk04/transcript_segment/dialogue011-seg04.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue011-seg04.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue035-seg00",
+      "source_annotation_id": "spk09-dialogue035-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue035",
+      "source_start_s": 0.9932088285229204,
+      "source_end_s": 9.36332767402377,
+      "source_annotation": "spk09/transcript_segment/dialogue035-seg00.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue035-seg00.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue031-seg03",
+      "source_annotation_id": "spk06-dialogue031-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue031",
+      "source_start_s": 44.18505942275043,
+      "source_end_s": 50.36502546689304,
+      "source_annotation": "spk06/transcript_segment/dialogue031-seg03.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue031-seg03.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue083-seg03",
+      "source_annotation_id": "spk04-dialogue083-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue083",
+      "source_start_s": 41.09507640067912,
+      "source_end_s": 47.34295415959253,
+      "source_annotation": "spk04/transcript_segment/dialogue083-seg03.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue083-seg03.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue094-seg01",
+      "source_annotation_id": "spk06-dialogue094-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue094",
+      "source_start_s": 10.263157894736842,
+      "source_end_s": 17.07130730050934,
+      "source_annotation": "spk06/transcript_segment/dialogue094-seg01.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue094-seg01.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue055-seg04",
+      "source_annotation_id": "spk02-dialogue055-seg04",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue055",
+      "source_start_s": 28.225806451612904,
+      "source_end_s": 35.98471986417657,
+      "source_annotation": "spk02/transcript_segment/dialogue055-seg04.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue055-seg04.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue088-seg03",
+      "source_annotation_id": "spk09-dialogue088-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue088",
+      "source_start_s": 31.893039049235995,
+      "source_end_s": 41.33276740237691,
+      "source_annotation": "spk09/transcript_segment/dialogue088-seg03.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue088-seg03.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue055-seg02",
+      "source_annotation_id": "spk03-dialogue055-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue055",
+      "source_start_s": 38.650254668930394,
+      "source_end_s": 45.54329371816638,
+      "source_annotation": "spk03/transcript_segment/dialogue055-seg02.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue055-seg02.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue089-seg00",
+      "source_annotation_id": "spk09-dialogue089-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue089",
+      "source_start_s": 0.7555178268251275,
+      "source_end_s": 6.511035653650255,
+      "source_annotation": "spk09/transcript_segment/dialogue089-seg00.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue089-seg00.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue054-seg00",
+      "source_annotation_id": "spk05-dialogue054-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue054",
+      "source_start_s": 5.577249575551782,
+      "source_end_s": 15.0679117147708,
+      "source_annotation": "spk05/transcript_segment/dialogue054-seg00.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue054-seg00.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue054-seg00",
+      "source_annotation_id": "spk01-dialogue054-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue054",
+      "source_start_s": 1.3157894736842106,
+      "source_end_s": 6.561969439728353,
+      "source_annotation": "spk01/transcript_segment/dialogue054-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue054-seg00.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue088-seg01",
+      "source_annotation_id": "spk06-dialogue088-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue088",
+      "source_start_s": 18.259762308998305,
+      "source_end_s": 23.505942275042443,
+      "source_annotation": "spk06/transcript_segment/dialogue088-seg01.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue088-seg01.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue050-seg02",
+      "source_annotation_id": "spk04-dialogue050-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue050",
+      "source_start_s": 16.74872665534805,
+      "source_end_s": 30.517826825127337,
+      "source_annotation": "spk04/transcript_segment/dialogue050-seg02.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue050-seg02.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue059-seg02",
+      "source_annotation_id": "spk03-dialogue059-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue059",
+      "source_start_s": 18.921901528013585,
+      "source_end_s": 25.916808149405774,
+      "source_annotation": "spk03/transcript_segment/dialogue059-seg02.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue059-seg02.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue066-seg01",
+      "source_annotation_id": "spk02-dialogue066-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue066",
+      "source_start_s": 18.71816638370119,
+      "source_end_s": 25.288624787775895,
+      "source_annotation": "spk02/transcript_segment/dialogue066-seg01.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue066-seg01.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue034-seg01",
+      "source_annotation_id": "spk10-dialogue034-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue034",
+      "source_start_s": 7.699490662139219,
+      "source_end_s": 21.04414261460102,
+      "source_annotation": "spk10/transcript_segment/dialogue034-seg01.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue034-seg01.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue054-seg01",
+      "source_annotation_id": "spk03-dialogue054-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue054",
+      "source_start_s": 11.298811544991512,
+      "source_end_s": 17.292020373514433,
+      "source_annotation": "spk03/transcript_segment/dialogue054-seg01.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue054-seg01.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue042-seg01",
+      "source_annotation_id": "spk03-dialogue042-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue042",
+      "source_start_s": 25.713073005093378,
+      "source_end_s": 30.551782682512737,
+      "source_annotation": "spk03/transcript_segment/dialogue042-seg01.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue042-seg01.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue063-seg00",
+      "source_annotation_id": "spk01-dialogue063-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue063",
+      "source_start_s": 0.7724957555178269,
+      "source_end_s": 6.018675721561969,
+      "source_annotation": "spk01/transcript_segment/dialogue063-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue063-seg00.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue081-seg00",
+      "source_annotation_id": "spk03-dialogue081-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue081",
+      "source_start_s": 1.8930390492359932,
+      "source_end_s": 7.308998302207131,
+      "source_annotation": "spk03/transcript_segment/dialogue081-seg00.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue081-seg00.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue087-seg02",
+      "source_annotation_id": "spk05-dialogue087-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue087",
+      "source_start_s": 34.33786078098472,
+      "source_end_s": 40.67062818336163,
+      "source_annotation": "spk05/transcript_segment/dialogue087-seg02.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue087-seg02.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue008-seg00",
+      "source_annotation_id": "spk04-dialogue008-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue008",
+      "source_start_s": 1.6723259762309,
+      "source_end_s": 10.076400679117148,
+      "source_annotation": "spk04/transcript_segment/dialogue008-seg00.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue008-seg00.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue052-seg01",
+      "source_annotation_id": "spk02-dialogue052-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue052",
+      "source_start_s": 20.602716468590835,
+      "source_end_s": 27.37691001697793,
+      "source_annotation": "spk02/transcript_segment/dialogue052-seg01.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue052-seg01.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue034-seg03",
+      "source_annotation_id": "spk10-dialogue034-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue034",
+      "source_start_s": 27.478777589134125,
+      "source_end_s": 40.94227504244482,
+      "source_annotation": "spk10/transcript_segment/dialogue034-seg03.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue034-seg03.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue090-seg00",
+      "source_annotation_id": "spk05-dialogue090-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue090",
+      "source_start_s": 10.33106960950764,
+      "source_end_s": 20.891341256366722,
+      "source_annotation": "spk05/transcript_segment/dialogue090-seg00.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue090-seg00.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue039-seg00",
+      "source_annotation_id": "spk01-dialogue039-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue039",
+      "source_start_s": 4.6943972835314085,
+      "source_end_s": 10.449915110356537,
+      "source_annotation": "spk01/transcript_segment/dialogue039-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue039-seg00.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue045-seg00",
+      "source_annotation_id": "spk01-dialogue045-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue045",
+      "source_start_s": 2.877758913412564,
+      "source_end_s": 9.210526315789474,
+      "source_annotation": "spk01/transcript_segment/dialogue045-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue045-seg00.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue090-seg00",
+      "source_annotation_id": "spk10-dialogue090-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue090",
+      "source_start_s": 0.008488964346349746,
+      "source_end_s": 5.492359932088286,
+      "source_annotation": "spk10/transcript_segment/dialogue090-seg00.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue090-seg00.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue052-seg01",
+      "source_annotation_id": "spk10-dialogue052-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue052",
+      "source_start_s": 5.577249575551782,
+      "source_end_s": 18.378607809847203,
+      "source_annotation": "spk10/transcript_segment/dialogue052-seg01.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue052-seg01.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue019-seg02",
+      "source_annotation_id": "spk10-dialogue019-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue019",
+      "source_start_s": 24.436332767402376,
+      "source_end_s": 34.60950764006791,
+      "source_annotation": "spk10/transcript_segment/dialogue019-seg02.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue019-seg02.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue020-seg01",
+      "source_annotation_id": "spk10-dialogue020-seg01",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue020",
+      "source_start_s": 4.575551782682513,
+      "source_end_s": 18.582342954159593,
+      "source_annotation": "spk10/transcript_segment/dialogue020-seg01.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue020-seg01.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue027-seg02",
+      "source_annotation_id": "spk02-dialogue027-seg02",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue027",
+      "source_start_s": 17.597623089983024,
+      "source_end_s": 22.589134125636676,
+      "source_annotation": "spk02/transcript_segment/dialogue027-seg02.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue027-seg02.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue055-seg00",
+      "source_annotation_id": "spk05-dialogue055-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue055",
+      "source_start_s": 5.831918505942275,
+      "source_end_s": 18.870967741935488,
+      "source_annotation": "spk05/transcript_segment/dialogue055-seg00.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue055-seg00.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue031-seg03",
+      "source_annotation_id": "spk09-dialogue031-seg03",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue031",
+      "source_start_s": 23.607809847198645,
+      "source_end_s": 28.2427843803056,
+      "source_annotation": "spk09/transcript_segment/dialogue031-seg03.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue031-seg03.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue044-seg00",
+      "source_annotation_id": "spk02-dialogue044-seg00",
+      "cohort": "legacy-120",
+      "length_bucket": "long",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue044",
+      "source_start_s": 5.152801358234296,
+      "source_end_s": 10.144312393887946,
+      "source_annotation": "spk02/transcript_segment/dialogue044-seg00.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue044-seg00.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue031-seg04",
+      "source_annotation_id": "spk03-dialogue031-seg04",
+      "cohort": "added-80",
+      "length_bucket": "short",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue031",
+      "source_start_s": 31.24787775891341,
+      "source_end_s": 32.35144312393888,
+      "source_annotation": "spk03/transcript_segment/dialogue031-seg04.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue031-seg04.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue010-seg04",
+      "source_annotation_id": "spk03-dialogue010-seg04",
+      "cohort": "added-80",
+      "length_bucket": "short",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue010",
+      "source_start_s": 51.04414261460102,
+      "source_end_s": 51.723259762309,
+      "source_annotation": "spk03/transcript_segment/dialogue010-seg04.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue010-seg04.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue034-seg02",
+      "source_annotation_id": "spk03-dialogue034-seg02",
+      "cohort": "added-80",
+      "length_bucket": "short",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue034",
+      "source_start_s": 49.787775891341255,
+      "source_end_s": 50.415959252971135,
+      "source_annotation": "spk03/transcript_segment/dialogue034-seg02.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue034-seg02.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue035-seg01",
+      "source_annotation_id": "spk06-dialogue035-seg01",
+      "cohort": "added-80",
+      "length_bucket": "short",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue035",
+      "source_start_s": 5.373514431239389,
+      "source_end_s": 6.409168081494059,
+      "source_annotation": "spk06/transcript_segment/dialogue035-seg01.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue035-seg01.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue051-seg02",
+      "source_annotation_id": "spk06-dialogue051-seg02",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue051",
+      "source_start_s": 38.63327674023769,
+      "source_end_s": 41.7572156196944,
+      "source_annotation": "spk06/transcript_segment/dialogue051-seg02.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue051-seg02.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue013-seg02",
+      "source_annotation_id": "spk02-dialogue013-seg02",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue013",
+      "source_start_s": 20.993208828522924,
+      "source_end_s": 22.894736842105267,
+      "source_annotation": "spk02/transcript_segment/dialogue013-seg02.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue013-seg02.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue083-seg06",
+      "source_annotation_id": "spk04-dialogue083-seg06",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue083",
+      "source_start_s": 67.37691001697792,
+      "source_end_s": 69.71986417657047,
+      "source_annotation": "spk04/transcript_segment/dialogue083-seg06.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue083-seg06.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue004-seg00",
+      "source_annotation_id": "spk06-dialogue004-seg00",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue004",
+      "source_start_s": 8.68421052631579,
+      "source_end_s": 12.35144312393888,
+      "source_annotation": "spk06/transcript_segment/dialogue004-seg00.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue004-seg00.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue014-seg02",
+      "source_annotation_id": "spk02-dialogue014-seg02",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue014",
+      "source_start_s": 21.6723259762309,
+      "source_end_s": 24.524617996604412,
+      "source_annotation": "spk02/transcript_segment/dialogue014-seg02.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue014-seg02.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue080-seg07",
+      "source_annotation_id": "spk04-dialogue080-seg07",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue080",
+      "source_start_s": 37.207130730050935,
+      "source_end_s": 39.61799660441426,
+      "source_annotation": "spk04/transcript_segment/dialogue080-seg07.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue080-seg07.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue054-seg05",
+      "source_annotation_id": "spk04-dialogue054-seg05",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue054",
+      "source_start_s": 41.94397283531409,
+      "source_end_s": 44.083191850594226,
+      "source_annotation": "spk04/transcript_segment/dialogue054-seg05.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue054-seg05.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue033-seg03",
+      "source_annotation_id": "spk04-dialogue033-seg03",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue033",
+      "source_start_s": 43.03056027164686,
+      "source_end_s": 46.120543293718164,
+      "source_annotation": "spk04/transcript_segment/dialogue033-seg03.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue033-seg03.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue027-seg00",
+      "source_annotation_id": "spk01-dialogue027-seg00",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue027",
+      "source_start_s": 2.062818336162988,
+      "source_end_s": 3.573853989813243,
+      "source_annotation": "spk01/transcript_segment/dialogue027-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue027-seg00.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue005-seg01",
+      "source_annotation_id": "spk06-dialogue005-seg01",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue005",
+      "source_start_s": 10.466893039049237,
+      "source_end_s": 14.337860780984721,
+      "source_annotation": "spk06/transcript_segment/dialogue005-seg01.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue005-seg01.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue040-seg00",
+      "source_annotation_id": "spk06-dialogue040-seg00",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue040",
+      "source_start_s": 1.6044142614601018,
+      "source_end_s": 5.458404074702887,
+      "source_annotation": "spk06/transcript_segment/dialogue040-seg00.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue040-seg00.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue012-seg00",
+      "source_annotation_id": "spk01-dialogue012-seg00",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue012",
+      "source_start_s": 7.173174872665536,
+      "source_end_s": 11.298811544991512,
+      "source_annotation": "spk01/transcript_segment/dialogue012-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue012-seg00.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue003-seg08",
+      "source_annotation_id": "spk05-dialogue003-seg08",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue003",
+      "source_start_s": 56.23938879456706,
+      "source_end_s": 58.87096774193549,
+      "source_annotation": "spk05/transcript_segment/dialogue003-seg08.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue003-seg08.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue036-seg00",
+      "source_annotation_id": "spk06-dialogue036-seg00",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue036",
+      "source_start_s": 1.7232597623089982,
+      "source_end_s": 5.780984719864177,
+      "source_annotation": "spk06/transcript_segment/dialogue036-seg00.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue036-seg00.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue001-seg01",
+      "source_annotation_id": "spk05-dialogue001-seg01",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue001",
+      "source_start_s": 12.249575551782684,
+      "source_end_s": 16.120543293718164,
+      "source_annotation": "spk05/transcript_segment/dialogue001-seg01.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue001-seg01.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue015-seg00",
+      "source_annotation_id": "spk01-dialogue015-seg00",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue015",
+      "source_start_s": 6.273344651952462,
+      "source_end_s": 8.531409168081495,
+      "source_annotation": "spk01/transcript_segment/dialogue015-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue015-seg00.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue094-seg04",
+      "source_annotation_id": "spk05-dialogue094-seg04",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue094",
+      "source_start_s": 37.10526315789474,
+      "source_end_s": 40.73853989813243,
+      "source_annotation": "spk05/transcript_segment/dialogue094-seg04.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue094-seg04.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue042-seg00",
+      "source_annotation_id": "spk01-dialogue042-seg00",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue042",
+      "source_start_s": 0.9932088285229204,
+      "source_end_s": 3.4210526315789473,
+      "source_annotation": "spk01/transcript_segment/dialogue042-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue042-seg00.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue031-seg03",
+      "source_annotation_id": "spk05-dialogue031-seg03",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue031",
+      "source_start_s": 39.397283531409165,
+      "source_end_s": 43.47198641765704,
+      "source_annotation": "spk05/transcript_segment/dialogue031-seg03.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue031-seg03.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue059-seg04",
+      "source_annotation_id": "spk03-dialogue059-seg04",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue059",
+      "source_start_s": 51.17996604414262,
+      "source_end_s": 52.80984719864177,
+      "source_annotation": "spk03/transcript_segment/dialogue059-seg04.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue059-seg04.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue088-seg03",
+      "source_annotation_id": "spk05-dialogue088-seg03",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue088",
+      "source_start_s": 55.0169779286927,
+      "source_end_s": 56.86757215619694,
+      "source_annotation": "spk05/transcript_segment/dialogue088-seg03.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue088-seg03.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue093-seg00",
+      "source_annotation_id": "spk05-dialogue093-seg00",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue093",
+      "source_start_s": 12.164685908319186,
+      "source_end_s": 16.511035653650254,
+      "source_annotation": "spk05/transcript_segment/dialogue093-seg00.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue093-seg00.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue054-seg05",
+      "source_annotation_id": "spk01-dialogue054-seg05",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue054",
+      "source_start_s": 34.38879456706282,
+      "source_end_s": 38.4125636672326,
+      "source_annotation": "spk01/transcript_segment/dialogue054-seg05.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue054-seg05.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue095-seg01",
+      "source_annotation_id": "spk05-dialogue095-seg01",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue095",
+      "source_start_s": 16.392190152801362,
+      "source_end_s": 19.821731748726656,
+      "source_annotation": "spk05/transcript_segment/dialogue095-seg01.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue095-seg01.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue009-seg03",
+      "source_annotation_id": "spk03-dialogue009-seg03",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue009",
+      "source_start_s": 42.47028862478778,
+      "source_end_s": 44.45670628183362,
+      "source_annotation": "spk03/transcript_segment/dialogue009-seg03.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue009-seg03.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue028-seg00",
+      "source_annotation_id": "spk02-dialogue028-seg00",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue028",
+      "source_start_s": 1.162988115449915,
+      "source_end_s": 5.203735144312395,
+      "source_annotation": "spk02/transcript_segment/dialogue028-seg00.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue028-seg00.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue056-seg01",
+      "source_annotation_id": "spk02-dialogue056-seg01",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue056",
+      "source_start_s": 13.539898132427846,
+      "source_end_s": 16.612903225806456,
+      "source_annotation": "spk02/transcript_segment/dialogue056-seg01.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue056-seg01.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue038-seg00",
+      "source_annotation_id": "spk01-dialogue038-seg00",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue038",
+      "source_start_s": 0.9252971137521222,
+      "source_end_s": 3.6757215619694397,
+      "source_annotation": "spk01/transcript_segment/dialogue038-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue038-seg00.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue041-seg00",
+      "source_annotation_id": "spk01-dialogue041-seg00",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue041",
+      "source_start_s": 5.696095076400679,
+      "source_end_s": 7.920203735144312,
+      "source_annotation": "spk01/transcript_segment/dialogue041-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue041-seg00.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue058-seg00",
+      "source_annotation_id": "spk03-dialogue058-seg00",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue058",
+      "source_start_s": 9.634974533106961,
+      "source_end_s": 13.879456706281834,
+      "source_annotation": "spk03/transcript_segment/dialogue058-seg00.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue058-seg00.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue066-seg02",
+      "source_annotation_id": "spk01-dialogue066-seg02",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue066",
+      "source_start_s": 15.407470288624788,
+      "source_end_s": 18.276740237691,
+      "source_annotation": "spk01/transcript_segment/dialogue066-seg02.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue066-seg02.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue039-seg01",
+      "source_annotation_id": "spk02-dialogue039-seg01",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue039",
+      "source_start_s": 10.619694397283531,
+      "source_end_s": 14.779286926994908,
+      "source_annotation": "spk02/transcript_segment/dialogue039-seg01.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue039-seg01.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue050-seg01",
+      "source_annotation_id": "spk04-dialogue050-seg01",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue050",
+      "source_start_s": 8.921901528013583,
+      "source_end_s": 13.268251273344653,
+      "source_annotation": "spk04/transcript_segment/dialogue050-seg01.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue050-seg01.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue042-seg02",
+      "source_annotation_id": "spk04-dialogue042-seg02",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue042",
+      "source_start_s": 31.230899830220714,
+      "source_end_s": 33.115449915110354,
+      "source_annotation": "spk04/transcript_segment/dialogue042-seg02.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue042-seg02.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue046-seg02",
+      "source_annotation_id": "spk02-dialogue046-seg02",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue046",
+      "source_start_s": 15.220713073005095,
+      "source_end_s": 17.41086587436333,
+      "source_annotation": "spk02/transcript_segment/dialogue046-seg02.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue046-seg02.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue030-seg01",
+      "source_annotation_id": "spk03-dialogue030-seg01",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue030",
+      "source_start_s": 25.27164685908319,
+      "source_end_s": 29.533106960950768,
+      "source_annotation": "spk03/transcript_segment/dialogue030-seg01.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue030-seg01.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue051-seg02",
+      "source_annotation_id": "spk04-dialogue051-seg02",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue051",
+      "source_start_s": 39.66893039049236,
+      "source_end_s": 43.845500848896435,
+      "source_annotation": "spk04/transcript_segment/dialogue051-seg02.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue051-seg02.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue091-seg03",
+      "source_annotation_id": "spk06-dialogue091-seg03",
+      "cohort": "added-80",
+      "length_bucket": "medium",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue091",
+      "source_start_s": 47.95415959252971,
+      "source_end_s": 49.88964346349746,
+      "source_annotation": "spk06/transcript_segment/dialogue091-seg03.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue091-seg03.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue039-seg04",
+      "source_annotation_id": "spk06-dialogue039-seg04",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue039",
+      "source_start_s": 24.117147707979626,
+      "source_end_s": 29.99151103565365,
+      "source_annotation": "spk06/transcript_segment/dialogue039-seg04.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue039-seg04.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue007-seg04",
+      "source_annotation_id": "spk04-dialogue007-seg04",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue007",
+      "source_start_s": 88.12393887945672,
+      "source_end_s": 97.27504244482174,
+      "source_annotation": "spk04/transcript_segment/dialogue007-seg04.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue007-seg04.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue040-seg01",
+      "source_annotation_id": "spk03-dialogue040-seg01",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue040",
+      "source_start_s": 16.460101867572156,
+      "source_end_s": 23.31918505942275,
+      "source_annotation": "spk03/transcript_segment/dialogue040-seg01.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue040-seg01.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue002-seg00",
+      "source_annotation_id": "spk06-dialogue002-seg00",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue002",
+      "source_start_s": 1.8930390492359932,
+      "source_end_s": 7.495755517826826,
+      "source_annotation": "spk06/transcript_segment/dialogue002-seg00.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue002-seg00.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue062-seg01",
+      "source_annotation_id": "spk01-dialogue062-seg01",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue062",
+      "source_start_s": 14.473684210526317,
+      "source_end_s": 24.320882852292023,
+      "source_annotation": "spk01/transcript_segment/dialogue062-seg01.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue062-seg01.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue081-seg01",
+      "source_annotation_id": "spk04-dialogue081-seg01",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue081",
+      "source_start_s": 7.954159592529711,
+      "source_end_s": 20.398981324278438,
+      "source_annotation": "spk04/transcript_segment/dialogue081-seg01.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue081-seg01.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue032-seg03",
+      "source_annotation_id": "spk06-dialogue032-seg03",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue032",
+      "source_start_s": 40.29711375212224,
+      "source_end_s": 45.560271646859086,
+      "source_annotation": "spk06/transcript_segment/dialogue032-seg03.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue032-seg03.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue044-seg01",
+      "source_annotation_id": "spk04-dialogue044-seg01",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue044",
+      "source_start_s": 11.146010186757216,
+      "source_end_s": 16.884550084889646,
+      "source_annotation": "spk04/transcript_segment/dialogue044-seg01.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue044-seg01.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue011-seg00",
+      "source_annotation_id": "spk03-dialogue011-seg00",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue011",
+      "source_start_s": 1.6383701188455009,
+      "source_end_s": 10.925297113752123,
+      "source_annotation": "spk03/transcript_segment/dialogue011-seg00.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue011-seg00.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue034-seg02",
+      "source_annotation_id": "spk05-dialogue034-seg02",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue034",
+      "source_start_s": 29.32937181663837,
+      "source_end_s": 35.50933786078099,
+      "source_annotation": "spk05/transcript_segment/dialogue034-seg02.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue034-seg02.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue087-seg01",
+      "source_annotation_id": "spk05-dialogue087-seg01",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue087",
+      "source_start_s": 15.967741935483872,
+      "source_end_s": 29.09168081494058,
+      "source_annotation": "spk05/transcript_segment/dialogue087-seg01.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue087-seg01.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue033-seg01",
+      "source_annotation_id": "spk05-dialogue033-seg01",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue033",
+      "source_start_s": 20.806451612903224,
+      "source_end_s": 27.122241086587437,
+      "source_annotation": "spk05/transcript_segment/dialogue033-seg01.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue033-seg01.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue051-seg00",
+      "source_annotation_id": "spk09-dialogue051-seg00",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue051",
+      "source_start_s": 7.393887945670629,
+      "source_end_s": 17.750424448217316,
+      "source_annotation": "spk09/transcript_segment/dialogue051-seg00.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue051-seg00.wav"
+    },
+    {
+      "id": "ja-spk04-dialogue052-seg01",
+      "source_annotation_id": "spk04-dialogue052-seg01",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk04",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue052",
+      "source_start_s": 23.573853989813244,
+      "source_end_s": 29.17657045840408,
+      "source_annotation": "spk04/transcript_segment/dialogue052-seg01.txt",
+      "source_audio_path": "spk04/speech_segment/dialogue052-seg01.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue037-seg04",
+      "source_annotation_id": "spk05-dialogue037-seg04",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue037",
+      "source_start_s": 39.73684210526316,
+      "source_end_s": 45.42444821731749,
+      "source_annotation": "spk05/transcript_segment/dialogue037-seg04.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue037-seg04.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue011-seg02",
+      "source_annotation_id": "spk02-dialogue011-seg02",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue011",
+      "source_start_s": 21.196943972835314,
+      "source_end_s": 29.75382003395586,
+      "source_annotation": "spk02/transcript_segment/dialogue011-seg02.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue011-seg02.wav"
+    },
+    {
+      "id": "ja-spk05-dialogue055-seg02",
+      "source_annotation_id": "spk05-dialogue055-seg02",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk05",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue055",
+      "source_start_s": 38.05602716468591,
+      "source_end_s": 48.51443123938879,
+      "source_annotation": "spk05/transcript_segment/dialogue055-seg02.txt",
+      "source_audio_path": "spk05/speech_segment/dialogue055-seg02.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue014-seg01",
+      "source_annotation_id": "spk01-dialogue014-seg01",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue014",
+      "source_start_s": 15.152801358234296,
+      "source_end_s": 21.48556876061121,
+      "source_annotation": "spk01/transcript_segment/dialogue014-seg01.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue014-seg01.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue033-seg03",
+      "source_annotation_id": "spk09-dialogue033-seg03",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue033",
+      "source_start_s": 16.56196943972835,
+      "source_end_s": 21.43463497453311,
+      "source_annotation": "spk09/transcript_segment/dialogue033-seg03.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue033-seg03.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue034-seg02",
+      "source_annotation_id": "spk09-dialogue034-seg02",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue034",
+      "source_start_s": 41.33276740237691,
+      "source_end_s": 51.7572156196944,
+      "source_annotation": "spk09/transcript_segment/dialogue034-seg02.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue034-seg02.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue053-seg01",
+      "source_annotation_id": "spk03-dialogue053-seg01",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue053",
+      "source_start_s": 16.120543293718164,
+      "source_end_s": 24.25297113752122,
+      "source_annotation": "spk03/transcript_segment/dialogue053-seg01.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue053-seg01.wav"
+    },
+    {
+      "id": "ja-spk03-dialogue030-seg00",
+      "source_annotation_id": "spk03-dialogue030-seg00",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk03",
+      "dyad_id": "pair02",
+      "conversation_id": "pair02-dialogue030",
+      "source_start_s": 2.01188455008489,
+      "source_end_s": 7.173174872665536,
+      "source_annotation": "spk03/transcript_segment/dialogue030-seg00.txt",
+      "source_audio_path": "spk03/speech_segment/dialogue030-seg00.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue035-seg03",
+      "source_annotation_id": "spk09-dialogue035-seg03",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue035",
+      "source_start_s": 71.87606112054328,
+      "source_end_s": 78.92190152801359,
+      "source_annotation": "spk09/transcript_segment/dialogue035-seg03.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue035-seg03.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue033-seg01",
+      "source_annotation_id": "spk10-dialogue033-seg01",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue033",
+      "source_start_s": 5.626485568760611,
+      "source_end_s": 14.185059422750426,
+      "source_annotation": "spk10/transcript_segment/dialogue033-seg01.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue033-seg01.wav"
+    },
+    {
+      "id": "ja-spk06-dialogue086-seg02",
+      "source_annotation_id": "spk06-dialogue086-seg02",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk06",
+      "dyad_id": "pair03",
+      "conversation_id": "pair03-dialogue086",
+      "source_start_s": 10.942275042444823,
+      "source_end_s": 19.227504244482176,
+      "source_annotation": "spk06/transcript_segment/dialogue086-seg02.txt",
+      "source_audio_path": "spk06/speech_segment/dialogue086-seg02.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue019-seg00",
+      "source_annotation_id": "spk09-dialogue019-seg00",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue019",
+      "source_start_s": 18.5144312393888,
+      "source_end_s": 24.354838709677423,
+      "source_annotation": "spk09/transcript_segment/dialogue019-seg00.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue019-seg00.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue037-seg00",
+      "source_annotation_id": "spk02-dialogue037-seg00",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue037",
+      "source_start_s": 0.9252971137521222,
+      "source_end_s": 6.69779286926995,
+      "source_annotation": "spk02/transcript_segment/dialogue037-seg00.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue037-seg00.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue054-seg06",
+      "source_annotation_id": "spk09-dialogue054-seg06",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue054",
+      "source_start_s": 71.11205432937183,
+      "source_end_s": 76.17147707979626,
+      "source_annotation": "spk09/transcript_segment/dialogue054-seg06.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue054-seg06.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue052-seg02",
+      "source_annotation_id": "spk10-dialogue052-seg02",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue052",
+      "source_start_s": 18.921901528013585,
+      "source_end_s": 23.607809847198645,
+      "source_annotation": "spk10/transcript_segment/dialogue052-seg02.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue052-seg02.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue051-seg00",
+      "source_annotation_id": "spk10-dialogue051-seg00",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue051",
+      "source_start_s": 0.8404074702886248,
+      "source_end_s": 7.088285229202038,
+      "source_annotation": "spk10/transcript_segment/dialogue051-seg00.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue051-seg00.wav"
+    },
+    {
+      "id": "ja-spk09-dialogue034-seg01",
+      "source_annotation_id": "spk09-dialogue034-seg01",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk09",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue034",
+      "source_start_s": 21.24787775891341,
+      "source_end_s": 27.325976230899833,
+      "source_annotation": "spk09/transcript_segment/dialogue034-seg01.txt",
+      "source_audio_path": "spk09/speech_segment/dialogue034-seg01.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue051-seg05",
+      "source_annotation_id": "spk10-dialogue051-seg05",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue051",
+      "source_start_s": 26.68081494057725,
+      "source_end_s": 37.10526315789474,
+      "source_annotation": "spk10/transcript_segment/dialogue051-seg05.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue051-seg05.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue043-seg01",
+      "source_annotation_id": "spk02-dialogue043-seg01",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue043",
+      "source_start_s": 12.249575551782684,
+      "source_end_s": 17.801358234295414,
+      "source_annotation": "spk02/transcript_segment/dialogue043-seg01.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue043-seg01.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue026-seg00",
+      "source_annotation_id": "spk02-dialogue026-seg00",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue026",
+      "source_start_s": 4.864176570458405,
+      "source_end_s": 15.71307300509338,
+      "source_annotation": "spk02/transcript_segment/dialogue026-seg00.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue026-seg00.wav"
+    },
+    {
+      "id": "ja-spk02-dialogue053-seg04",
+      "source_annotation_id": "spk02-dialogue053-seg04",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk02",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue053",
+      "source_start_s": 25.0,
+      "source_end_s": 32.47028862478778,
+      "source_annotation": "spk02/transcript_segment/dialogue053-seg04.txt",
+      "source_audio_path": "spk02/speech_segment/dialogue053-seg04.wav"
+    },
+    {
+      "id": "ja-spk01-dialogue055-seg00",
+      "source_annotation_id": "spk01-dialogue055-seg00",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk01",
+      "dyad_id": "pair01",
+      "conversation_id": "pair01-dialogue055",
+      "source_start_s": 1.6893039049235994,
+      "source_end_s": 6.578947368421053,
+      "source_annotation": "spk01/transcript_segment/dialogue055-seg00.txt",
+      "source_audio_path": "spk01/speech_segment/dialogue055-seg00.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue016-seg00",
+      "source_annotation_id": "spk10-dialogue016-seg00",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue016",
+      "source_start_s": 3.7775891341256367,
+      "source_end_s": 17.088285229202036,
+      "source_annotation": "spk10/transcript_segment/dialogue016-seg00.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue016-seg00.wav"
+    },
+    {
+      "id": "ja-spk10-dialogue033-seg03",
+      "source_annotation_id": "spk10-dialogue033-seg03",
+      "cohort": "added-80",
+      "length_bucket": "long",
+      "speaker_id": "spk10",
+      "dyad_id": "pair05",
+      "conversation_id": "pair05-dialogue033",
+      "source_start_s": 21.876061120543298,
+      "source_end_s": 31.04414261460102,
+      "source_annotation": "spk10/transcript_segment/dialogue033-seg03.txt",
+      "source_audio_path": "spk10/speech_segment/dialogue033-seg03.wav"
+    }
+  ]
+}
