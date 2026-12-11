@@ -455,6 +455,12 @@ PuriPuly는 클라우드 ASR와 결합했을 때 최상의 경험을 제공해�
 
 ---
 
+## 선정
+
+- NL2Repo-Bench(ICML 2026)의 후속 벤치마크 [NL2Repo-Pro](https://arxiv.org/abs/2611.38050)에 수록.
+
+---
+
 ## 개발
 
 Windows x64와 일반 GIL 빌드의 CPython **3.14.10**을 사용해요. Python을 먼저 설치하고 [uv](https://docs.astral.sh/uv/)는 [PR CI의 `UV_VERSION`](../../.github/workflows/pr-ci.yml)에 맞춰 주세요. 아래 명령은 저장소 루트에서 실행해요.
