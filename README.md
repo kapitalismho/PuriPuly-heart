@@ -444,6 +444,12 @@ See [`docs/architecture.md`](docs/architecture.md).
 
 ---
 
+## Recognition
+
+- Included in [NL2Repo-Pro](https://arxiv.org/abs/2611.38050), a follow-up to NL2Repo-Bench (ICML 2026).
+
+---
+
 ## Development
 
 Requires Windows x64, standard GIL-enabled CPython **3.14.10**, and [uv](https://docs.astral.sh/uv/) **0.13.6**, matching the CI pins. Install the selected Python explicitly before synchronizing the environment. Run these commands from the repository root.

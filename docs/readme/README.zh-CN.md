@@ -445,6 +445,12 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 
 ---
 
+## 收录
+
+- 收录于 NL2Repo-Bench（ICML 2026）的后续基准 [NL2Repo-Pro](https://arxiv.org/abs/2611.38050)。
+
+---
+
 ## 开发
 
 开发环境使用 Windows x64 和启用 GIL 的标准版 CPython **3.14.10**。请先安装 Python；[uv](https://docs.astral.sh/uv/) 的版本以 [PR CI 中的 `UV_VERSION`](../../.github/workflows/pr-ci.yml) 为准。以下命令均在仓库根目录运行。
