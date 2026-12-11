@@ -357,8 +357,8 @@ def _synthetic_manifests(directory, url):
         files = []
         for file_index, asset in enumerate(base.files):
             payload = f"owned-model-{index}-file-{file_index}".encode() * 8
-            for source in ("primary", "mirror"):
-                target = directory / source / model_id / asset.relative_path
+            for source, folder in (("huggingface", "primary"), ("hf_mirror", "mirror")):
+                target = directory / folder / model_id / asset.remote_path_for_source(source)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(payload)
             files.append(

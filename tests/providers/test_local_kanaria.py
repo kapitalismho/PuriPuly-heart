@@ -35,19 +35,28 @@ def send(payload):
     print(json.dumps(payload), flush=True)
 
 
-send({"event": "ready", "protocol": 1})
 initialize = "愛理"
 stdin = sys.stdin.buffer
+ready = {"event": "ready", "protocol": 1}
+if "--await-hotwords" in sys.argv:
+    header = json.loads(stdin.readline())
+    entries = header["entries"]
+    surfaces = [entry["surface"] for entry in entries]
+    if header["type"] != "hotwords" or "id" in header or "致命" in surfaces:
+        send({"event": "fatal", "error": f"cannot build hotwords {surfaces}"})
+        sys.exit(1)
+    initialize = next(
+        (entry["surface"] for entry in entries if entry["readings"] == ["あいり"]), "愛理"
+    )
+    rejected = surfaces.count("☃")
+    ready["hotwords"] = {"accepted": len(entries) - rejected, "rejected": rejected}
+send(ready)
 for line in stdin:
     command = json.loads(line)
     reply = {"id": command["id"], "status": "ok"}
-    if command["type"] == "hotwords":
-        entries = command["entries"]
-        initialize = next(
-            (entry["surface"] for entry in entries if entry["readings"] == ["あいり"]), "愛理"
-        )
-        rejected = [{"surface": "?", "reason": "not tokenizable"}] if len(entries) == 2 else []
-        reply.update(accepted=len(entries) - len(rejected), rejected=rejected, load_ms=1)
+    if command["type"] != "recognize":
+        send({"event": "fatal", "error": "unsupported request"})
+        sys.exit(1)
     else:
         sh = command["samples"]
         data = struct.unpack(f"<{sh}f", stdin.read(sh * 4))
@@ -69,7 +78,11 @@ for line in stdin:
     monkeypatch.setattr(
         LocalKanariaJapaneseSTTBackend,
         "_worker_command",
-        lambda _: [sys.executable, str(script)],
+        lambda backend: [
+            sys.executable,
+            str(script),
+            *(["--await-hotwords"] if backend.hotwords else []),
+        ],
     )
 
 
@@ -91,18 +104,20 @@ def test_kana_only_hotword_surfaces_get_hiragana_readings() -> None:
 
 
 @pytest.mark.asyncio
-async def test_worker_accepts_hints_and_survives_per_request_error(
+async def test_worker_loads_hints_before_ready_and_survives_per_request_error(
     tmp_path: Path, worker_script, caplog
 ) -> None:
-    backend = LocalKanariaJapaneseSTTBackend(model_dir=tmp_path, hotwords=("アイリ", "?"))
+    backend = LocalKanariaJapaneseSTTBackend(model_dir=tmp_path, hotwords=("アイリ", "☃"))
     try:
         session = await backend.open_session()
         client = backend._recognizer
         assert isinstance(client, KanariaWorkerProcess)
         assert "Kanaria rejected 1 word recognition hints" in caplog.text
+        assert "☃" not in caplog.text
         assert await backend.decode_f32(_audio(0.125, -0.375)) == "アイリ"
-        with pytest.raises(LocalKanariaInferenceError, match="rejected audio") as failure:
+        with pytest.raises(LocalKanariaInferenceError) as failure:
             await backend.decode_f32(_audio(-1.0))
+        assert "rejected audio" not in str(failure.value)
         assert backend.decode_failure_retryable(failure.value)
         assert await backend.decode_f32(_audio(0.125, -0.375)) == "アイリ"
         assert backend.worker_pid == client.pid
@@ -111,6 +126,26 @@ async def test_worker_accepts_hints_and_survives_per_request_error(
         await backend.close()
     assert client.returncode == 0
     assert not backend.is_loaded
+
+
+@pytest.mark.asyncio
+async def test_worker_without_hints_starts_without_header(tmp_path: Path, worker_script) -> None:
+    backend = LocalKanariaJapaneseSTTBackend(model_dir=tmp_path)
+    try:
+        assert await backend.decode_f32(_audio(0.125, -0.375)) == "愛理"
+    finally:
+        await backend.close()
+
+
+@pytest.mark.asyncio
+async def test_worker_startup_fatal_omits_hint_terms(tmp_path: Path, worker_script) -> None:
+    backend = LocalKanariaJapaneseSTTBackend(model_dir=tmp_path, hotwords=("致命",))
+    try:
+        with pytest.raises(LocalKanariaLoadError) as failure:
+            await backend.decode_f32(_audio(0.125, -0.375))
+    finally:
+        await backend.close()
+    assert "致命" not in str(failure.value)
 
 
 @pytest.mark.asyncio

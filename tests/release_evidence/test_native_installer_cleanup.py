@@ -363,7 +363,7 @@ def test_packaging_cleanup_requires_matching_retained_python_onnxruntime(defect:
 def test_generator_cli_accepts_optional_pruning_evidence_and_never_overwrites_it(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _, current, evidence = _selected_packaging()
+    obsolete, current, evidence = _selected_packaging()
     legacy = tmp_path / "legacy.json"
     native = tmp_path / "native.json"
     pruning = tmp_path / "native-packaging-pruning.json"
@@ -395,7 +395,7 @@ def test_generator_cli_accepts_optional_pruning_evidence_and_never_overwrites_it
         == 0
     )
     result = json.loads(capsys.readouterr().out)
-    assert result["obsolete_files"] == 8
+    assert result["obsolete_files"] == len(obsolete) + 1
     assert result["native_manifest_sha256"] == hashlib.sha256(native.read_bytes()).hexdigest()
     assert output.stat().st_size > 0
     evidence["obsolete_files"].append(_row("../unowned"))

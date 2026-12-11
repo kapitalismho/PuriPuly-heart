@@ -57,8 +57,10 @@ def kanaria_ort_dylib(executable: Path) -> Path:
     return executable.with_name(KANARIA_ORT_DYLIB)
 
 
-def kanaria_worker_command(executable: Path, *, model_dir: Path, threads: int) -> list[str]:
-    return [
+def kanaria_worker_command(
+    executable: Path, *, model_dir: Path, threads: int, await_hotwords: bool
+) -> list[str]:
+    command = [
         str(executable),
         "--model-dir",
         str(model_dir),
@@ -69,6 +71,9 @@ def kanaria_worker_command(executable: Path, *, model_dir: Path, threads: int) -
         "--beam-size",
         str(KANARIA_BEAM_SIZE),
     ]
+    if await_hotwords:
+        command.append("--await-hotwords")
+    return command
 
 
 def _kana_reading(term: str) -> list[str]:
@@ -135,20 +140,7 @@ class KanariaWorkerProcess:
             raise KanariaWorkerFailure("Kanaria ASR worker sent malformed output")
         return message
 
-    def wait_ready(self) -> None:
-        message = self._read_message()
-        if message.get("event") == "fatal":
-            raise KanariaWorkerFailure(
-                f"Kanaria ASR worker failed to start: {message.get('error')}"
-            )
-        if message.get("event") != "ready" or message.get("protocol") != 1:
-            raise KanariaWorkerFailure("Kanaria ASR worker did not announce protocol 1 readiness")
-
-    def _request(
-        self, header: dict[str, object], payload: memoryview | None = None
-    ) -> dict[str, object]:
-        self._next_id += 1
-        header["id"] = self._next_id
+    def _write(self, header: dict[str, object], payload: memoryview | None = None) -> None:
         stdin = self._process.stdin
         assert stdin is not None
         try:
@@ -158,21 +150,37 @@ class KanariaWorkerProcess:
             stdin.flush()
         except OSError as exc:
             raise KanariaWorkerFailure("Cannot write to the Kanaria ASR worker") from exc
+
+    def wait_ready(self, hotwords: Sequence[str]) -> int:
+        if hotwords:
+            self._write({"type": "hotwords", "entries": kanaria_hotword_entries(hotwords)})
+        message = self._read_message()
+        if message.get("event") == "fatal":
+            raise KanariaWorkerFailure("Kanaria ASR worker failed to start")
+        if message.get("event") != "ready" or message.get("protocol") != 1:
+            raise KanariaWorkerFailure("Kanaria ASR worker did not announce protocol 1 readiness")
+        if not hotwords:
+            return 0
+        counts = message.get("hotwords")
+        rejected = counts.get("rejected") if isinstance(counts, dict) else None
+        if not isinstance(rejected, int) or isinstance(rejected, bool):
+            raise KanariaWorkerFailure("Kanaria ASR worker omitted hotword validation results")
+        return rejected
+
+    def _request(
+        self, header: dict[str, object], payload: memoryview | None = None
+    ) -> dict[str, object]:
+        self._next_id += 1
+        header["id"] = self._next_id
+        self._write(header, payload)
         response = self._read_message()
         if response.get("id") != self._next_id:
             raise KanariaWorkerFailure("Kanaria ASR worker answered out of order")
         if response.get("status") == "error":
-            raise KanariaWorkerRequestError(str(response.get("error", "request failed")))
+            raise KanariaWorkerRequestError("Kanaria ASR worker rejected the recognition request")
         if response.get("status") != "ok":
             raise KanariaWorkerFailure("Kanaria ASR worker sent an unexpected response")
         return response
-
-    def set_hotwords(self, terms: Sequence[str]) -> list[dict[str, str]]:
-        result = self._request({"type": "hotwords", "entries": kanaria_hotword_entries(terms)})
-        rejected = result.get("rejected")
-        if not isinstance(rejected, list):
-            raise KanariaWorkerFailure("Kanaria ASR worker omitted hotword validation results")
-        return rejected
 
     def recognize(self, samples_f32: np.ndarray) -> str:
         if samples_f32.size > KANARIA_MAX_SAMPLES:
@@ -219,6 +227,7 @@ class LocalKanariaJapaneseSTTBackend(LocalOfflineSTTBackend):
             self.worker_executable or kanaria_worker_executable(),
             model_dir=self.model_dir,
             threads=self.num_threads,
+            await_hotwords=bool(self.hotwords),
         )
 
     def _validate_runtime_assets(self) -> None:
@@ -239,9 +248,9 @@ class LocalKanariaJapaneseSTTBackend(LocalOfflineSTTBackend):
         try:
             await run_owned_thread_call(spawn)
             assert client is not None
-            await client.call(client.wait_ready, KANARIA_READY_TIMEOUT_S)
-            if self.hotwords:
-                await client.call(lambda: self._apply_hotwords(client), KANARIA_READY_TIMEOUT_S)
+            rejected = await client.call(
+                lambda: client.wait_ready(self.hotwords), KANARIA_READY_TIMEOUT_S
+            )
         except BaseException as exc:
             if client is not None:
                 client.kill()
@@ -251,20 +260,13 @@ class LocalKanariaJapaneseSTTBackend(LocalOfflineSTTBackend):
             if isinstance(exc, (KanariaWorkerFailure, OSError)):
                 raise LocalKanariaLoadError(f"Kanaria ASR startup failed: {exc}") from exc
             raise
-        return client
-
-    def _apply_hotwords(self, client: KanariaWorkerProcess) -> None:
-        try:
-            rejected = client.set_hotwords(self.hotwords)
-        except KanariaWorkerRequestError:
-            logger.warning("[STT][%s] Kanaria hotwords could not be applied", self.provider_id)
-            return
         if rejected:
             logger.warning(
                 "[STT][%s] Kanaria rejected %d word recognition hints",
                 self.provider_id,
-                len(rejected),
+                rejected,
             )
+        return client
 
     @property
     def is_loaded(self) -> bool:

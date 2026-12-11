@@ -10,23 +10,15 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use parapper_models::backend::reazon_ort::{ReazonDecodingStrategy, ReazonSpeechOrtAsrEngine};
-use parapper_models::decoder::hotword::HotwordEntry;
 use parapper_models::{AsrEngine, AsrModel, AsrPrecision};
 use serde_json::{Value, json};
 
 use hotwords::Vocabulary;
-use protocol::{Args, Command, HotwordSpec, MAX_SAMPLES, Request};
+use protocol::{Args, Command, HotwordSpec, MAX_SAMPLES, Recognize};
 
 const PROTOCOL: u32 = 1;
 const PARAPPER_COMMIT: &str = "88f91f47b455d60bb4bba8e6362e25aaa4324c65";
 const TOKENS_FILE: &str = "tokens.txt";
-
-struct Worker {
-    args: Args,
-    vocabulary: Vocabulary,
-    engine: ReazonSpeechOrtAsrEngine,
-    hotwords: Vec<HotwordEntry>,
-}
 
 fn milliseconds(started: Instant) -> f64 {
     started.elapsed().as_secs_f64() * 1000.0
@@ -47,87 +39,65 @@ fn ort_api_version(path: &Path) -> Result<String> {
     }
 }
 
-impl Worker {
-    fn load_engine(args: &Args, hotwords: &[HotwordEntry]) -> Result<ReazonSpeechOrtAsrEngine> {
-        ReazonSpeechOrtAsrEngine::new_with_decoding_and_hotwords(
-            &args.model_dir,
-            AsrModel::KanariaJaLocal,
-            AsrPrecision::Int8Float32,
-            args.threads,
-            ReazonDecodingStrategy::ModifiedBeam {
-                beam_size: args.beam_size,
-            },
-            hotwords,
+fn start(
+    args: &Args,
+    hotwords: Option<Vec<HotwordSpec>>,
+) -> Result<(ReazonSpeechOrtAsrEngine, Value)> {
+    let ort_path = args.ort_dylib.canonicalize().with_context(|| {
+        format!(
+            "ONNX Runtime library not found: {}",
+            args.ort_dylib.display()
         )
-    }
-
-    fn start(args: Args) -> Result<(Self, Value)> {
-        let ort_path = args.ort_dylib.canonicalize().with_context(|| {
-            format!(
-                "ONNX Runtime library not found: {}",
-                args.ort_dylib.display()
-            )
-        })?;
-        let started = Instant::now();
-        drop(ort::init_from(&ort_path)?);
-        let vocabulary = Vocabulary::load(&args.model_dir.join(TOKENS_FILE))?;
-        let engine = Self::load_engine(&args, &[])?;
-        let load_ms = milliseconds(started);
-        let ready = json!({
-            "event": "ready",
-            "protocol": PROTOCOL,
-            "pid": std::process::id(),
-            "load_ms": load_ms,
-            "parapper_commit": PARAPPER_COMMIT,
-            "ort_api_version": ort_api_version(&ort_path)?,
-            "decoding": {"strategy": "ModifiedBeam", "beam_size": args.beam_size},
-            "threads": args.threads,
+    })?;
+    let started = Instant::now();
+    drop(ort::init_from(&ort_path)?);
+    let validation = hotwords
+        .map(|specs| {
+            Vocabulary::load(&args.model_dir.join(TOKENS_FILE))
+                .map(|vocabulary| vocabulary.validate(specs))
+        })
+        .transpose()?;
+    let engine = ReazonSpeechOrtAsrEngine::new_with_decoding_and_hotwords(
+        &args.model_dir,
+        AsrModel::KanariaJaLocal,
+        AsrPrecision::Int8Float32,
+        args.threads,
+        ReazonDecodingStrategy::ModifiedBeam {
+            beam_size: args.beam_size,
+        },
+        validation
+            .as_ref()
+            .map_or(&[], |validation| validation.accepted.as_slice()),
+    )?;
+    let mut ready = json!({
+        "event": "ready",
+        "protocol": PROTOCOL,
+        "pid": std::process::id(),
+        "load_ms": milliseconds(started),
+        "parapper_commit": PARAPPER_COMMIT,
+        "ort_api_version": ort_api_version(&ort_path)?,
+        "decoding": {"strategy": "ModifiedBeam", "beam_size": args.beam_size},
+        "threads": args.threads,
+    });
+    if let Some(validation) = validation {
+        ready["hotwords"] = json!({
+            "accepted": validation.accepted.len(),
+            "rejected": validation.rejected,
         });
-        Ok((
-            Self {
-                args,
-                vocabulary,
-                engine,
-                hotwords: Vec::new(),
-            },
-            ready,
-        ))
     }
+    Ok((engine, ready))
+}
 
-    fn set_hotwords(&mut self, id: u64, entries: Vec<HotwordSpec>) -> Value {
-        let validation = self.vocabulary.validate(entries);
-        let started = Instant::now();
-        if validation.accepted != self.hotwords {
-            match Self::load_engine(&self.args, &validation.accepted) {
-                Ok(engine) => {
-                    self.engine = engine;
-                    self.hotwords = validation.accepted;
-                }
-                Err(error) => {
-                    return json!({"id": id, "status": "error", "error": format!("{error:#}")});
-                }
-            }
-        }
-        json!({
+fn recognize(engine: &mut ReazonSpeechOrtAsrEngine, id: u64, samples: &[f32]) -> Value {
+    let started = Instant::now();
+    match engine.recognize(samples) {
+        Ok(transcript) => json!({
             "id": id,
             "status": "ok",
-            "accepted": self.hotwords.len(),
-            "rejected": validation.rejected,
-            "load_ms": milliseconds(started),
-        })
-    }
-
-    fn recognize(&mut self, id: u64, samples: &[f32]) -> Value {
-        let started = Instant::now();
-        match self.engine.recognize(samples) {
-            Ok(transcript) => json!({
-                "id": id,
-                "status": "ok",
-                "text": transcript.text,
-                "recognize_ms": milliseconds(started),
-            }),
-            Err(error) => json!({"id": id, "status": "error", "error": format!("{error:#}")}),
-        }
+            "text": transcript.text,
+            "recognize_ms": milliseconds(started),
+        }),
+        Err(error) => json!({"id": id, "status": "error", "error": format!("{error:#}")}),
     }
 }
 
@@ -175,34 +145,40 @@ fn discard_samples(stdin: &mut impl Read, samples: u64) -> Result<()> {
     Ok(())
 }
 
+fn read_header(stdin: &mut impl BufRead, header: &mut String) -> Result<bool> {
+    header.clear();
+    Ok(stdin.read_line(header)? != 0)
+}
+
 fn serve(args: Args, stdout: &mut impl Write) -> Result<()> {
-    let (mut worker, ready) = Worker::start(args)?;
-    emit(stdout, &ready)?;
     let mut stdin = BufReader::new(io::stdin().lock());
     let mut header = String::new();
-    loop {
-        header.clear();
-        if stdin.read_line(&mut header)? == 0 {
-            return Ok(());
+    let hotwords = if args.await_hotwords {
+        if !read_header(&mut stdin, &mut header)? {
+            bail!("stdin closed before the hotwords header");
         }
-        let response = match protocol::parse_request(&header)? {
-            Request::Hotwords { id, entries } => worker.set_hotwords(id, entries),
-            Request::Recognize { id, samples } if samples > MAX_SAMPLES => {
-                discard_samples(&mut stdin, samples)?;
-                json!({
-                    "id": id,
-                    "status": "error",
-                    "error": format!("recognize request exceeds {MAX_SAMPLES} samples"),
-                })
-            }
-            Request::Recognize { id, samples } => {
-                let audio = read_samples(&mut stdin, samples)?;
-                worker.recognize(id, &audio)
-            }
-            Request::Invalid { id, error } => json!({"id": id, "status": "error", "error": error}),
+        Some(protocol::parse_hotwords(&header)?)
+    } else {
+        None
+    };
+    let (mut engine, ready) = start(&args, hotwords)?;
+    emit(stdout, &ready)?;
+    while read_header(&mut stdin, &mut header)? {
+        let Recognize { id, samples } = protocol::parse_request(&header)?;
+        let response = if samples > MAX_SAMPLES {
+            discard_samples(&mut stdin, samples)?;
+            json!({
+                "id": id,
+                "status": "error",
+                "error": format!("recognize request exceeds {MAX_SAMPLES} samples"),
+            })
+        } else {
+            let audio = read_samples(&mut stdin, samples)?;
+            recognize(&mut engine, id, &audio)
         };
         emit(stdout, &response)?;
     }
+    Ok(())
 }
 
 fn main() {
@@ -252,9 +228,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires KANARIA_MODEL_DIR, KANARIA_ORT_DYLIB and KANARIA_TEST_WAV"]
-    fn recognizes_with_and_without_hotwords() {
-        let env = |name: &str| std::path::PathBuf::from(std::env::var_os(name).expect(name));
+    #[ignore = "requires KANARIA_MODEL_DIR, KANARIA_ORT_DYLIB, KANARIA_TEST_WAV, KANARIA_TEST_HOTWORD and KANARIA_TEST_READING"]
+    fn startup_hotwords_bias_recognition() {
+        let env = |name: &str| std::env::var(name).expect(name);
         let wav = std::fs::read(env("KANARIA_TEST_WAV")).unwrap();
         let data = wav
             .windows(4)
@@ -266,36 +242,42 @@ mod tests {
             .iter()
             .map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0)
             .collect();
-        let (mut worker, ready) = Worker::start(Args {
-            model_dir: env("KANARIA_MODEL_DIR"),
-            ort_dylib: env("KANARIA_ORT_DYLIB"),
+        let args = Args {
+            model_dir: env("KANARIA_MODEL_DIR").into(),
+            ort_dylib: env("KANARIA_ORT_DYLIB").into(),
             threads: 2,
             beam_size: 4,
-        })
-        .unwrap();
+            await_hotwords: false,
+        };
+        let surface = env("KANARIA_TEST_HOTWORD");
+        let (mut plain, ready) = start(&args, None).unwrap();
         assert_eq!(ready["ort_api_version"], "1.24.4");
-        let plain = worker.recognize(1, &samples);
-        assert!(plain["text"].as_str().unwrap().contains("愛理"), "{plain}");
-        let response = worker.set_hotwords(
-            2,
-            vec![
+        assert!(ready.get("hotwords").is_none());
+        let unbiased = recognize(&mut plain, 1, &samples);
+        assert!(
+            !unbiased["text"].as_str().unwrap().contains(&surface),
+            "{unbiased}"
+        );
+        drop(plain);
+        let (mut biased, ready) = start(
+            &args,
+            Some(vec![
                 HotwordSpec {
-                    surface: "アイリ".to_owned(),
-                    readings: vec!["あいり".to_owned()],
+                    surface: surface.clone(),
+                    readings: vec![env("KANARIA_TEST_READING")],
                 },
                 HotwordSpec {
                     surface: "Ⅻ☃".to_owned(),
                     readings: Vec::new(),
                 },
-            ],
-        );
-        assert_eq!(response["status"], "ok", "{response}");
-        assert_eq!(response["accepted"], 1);
-        assert_eq!(response["rejected"][0]["surface"], "Ⅻ☃");
-        let biased = worker.recognize(3, &samples);
+            ]),
+        )
+        .unwrap();
+        assert_eq!(ready["hotwords"], json!({"accepted": 1, "rejected": 1}));
+        let result = recognize(&mut biased, 2, &samples);
         assert!(
-            biased["text"].as_str().unwrap().contains("アイリ"),
-            "{biased}"
+            result["text"].as_str().unwrap().contains(&surface),
+            "{result}"
         );
     }
 }

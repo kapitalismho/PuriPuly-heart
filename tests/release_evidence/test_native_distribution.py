@@ -27,6 +27,7 @@ from puripuly_heart.release_evidence.native_distribution import (
     stage_sounddevice_portaudio_runtime,
     validate_target,
 )
+from tests.helpers.native_pe import write_pe
 
 
 def _record_digest(data: bytes) -> str:
@@ -412,6 +413,19 @@ def test_release_target_reports_missing_worker_payload_and_voice_binding(tmp_pat
     assert "touch-default.json" in str(missing.value)
     assert "PuriPulyHeartKanariaASRWorker.exe" in str(missing.value)
     assert repr(str(tmp_path / "kanaria_asr_worker/onnxruntime.dll")) in str(missing.value)
+
+
+def test_release_target_requires_worker_local_crt_even_with_app_root_copies(
+    tmp_path: Path,
+) -> None:
+    repo = Path(__file__).resolve().parents[2]
+    write_pe(tmp_path / "msvcp140_1.dll")
+    write_pe(tmp_path / "kanaria_asr_worker/onnxruntime.dll", ("MSVCP140_1.dll",))
+    with pytest.raises(FileNotFoundError) as missing:
+        validate_target(
+            tmp_path, repo / "native/windows_host/artifact-layout.json", tmp_path / "soxr.json"
+        )
+    assert repr(str(tmp_path / "kanaria_asr_worker/msvcp140_1.dll")) in str(missing.value)
 
 
 def test_bundled_voice_input_actions_resolve_for_either_selected_hand(

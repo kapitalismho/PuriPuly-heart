@@ -483,7 +483,7 @@ serious_python_windows = "$($spec.versions.serious_python)"
 
     Invoke-Checked -FilePath $ToolPython -ArgumentList @(
         "-m", "puripuly_heart.release_evidence.native_distribution", "stage-vc-runtime",
-        "--target-root", $artifactRoot, "--cmake-build-dir", $consoleBuildRoot,
+        "--target-root", $artifactRoot, "--cmake-build-dir", $consoleBuildRoot, "--layout", $layoutPath,
         "--output", (Join-Path $evidenceRoot "vc-runtime.json")
     ) -WorkingDirectory $repoRoot
     $compilePythonPath = $env:PYTHONPATH

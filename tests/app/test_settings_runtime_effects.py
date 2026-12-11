@@ -25,6 +25,7 @@ from puripuly_heart.config.prompts import get_translation_prompt_template
 from puripuly_heart.config.runtime_resolution import OPENAI_MODEL_GPT_6_LUNA
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core.orchestrator.configuration import TranslationRuntimeConfigurationOwner
+from puripuly_heart.core.runtime.local_asr_lifecycle import LOCAL_ASR_IDLE_RELEASE_SECONDS
 from tests.app.test_recognition_probe import ProbeRuntime, assert_isolated
 from tests.core.test_self_translation_low_latency import BlockingLLMProvider
 from tests.helpers.fakes import RecordingOscQueue
@@ -181,6 +182,26 @@ async def test_kanaria_hint_change_rebinds_idle_self_for_recognition_probe(
         assert fixture.construction[-1].custom_terms == {"ja": ("アイリ",)}
     finally:
         await fixture.close()
+
+
+@pytest.mark.parametrize("provider", ["local_cpu_auto", "local_kanaria_ja"])
+def test_peer_japanese_cpu_backend_releases_after_idle(provider: str) -> None:
+    base = AppSettingsVNext()
+    settings = replace(
+        base,
+        intent=replace(
+            base.intent,
+            peer_stt=replace(base.intent.peer_stt, provider=provider),
+            languages=replace(
+                base.intent.languages, peer_source_mode="manual", peer_source_language="ja"
+            ),
+        ),
+    )
+
+    config = build_peer_capture_session_config_from_vnext(settings)
+
+    assert config.model_id == "kanaria-v1.0-ja-q8"
+    assert config.release_backend_after == LOCAL_ASR_IDLE_RELEASE_SECONDS
 
 
 @pytest.mark.asyncio

@@ -28,7 +28,7 @@ def _toolchain(tmp_path: Path) -> tuple[Path, Path]:
     record = build / "CMakeFiles/3.31.10/CMakeCXXCompiler.cmake"
     record.parent.mkdir(parents=True)
     record.write_text(
-        f'set(CMAKE_CXX_COMPILER "{compiler.as_posix()}")\n' 'set(CMAKE_CXX_COMPILER_ID "MSVC")\n',
+        f'set(CMAKE_CXX_COMPILER "{compiler.as_posix()}")\nset(CMAKE_CXX_COMPILER_ID "MSVC")\n',
         encoding="utf-8",
     )
     crt = installation / "VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT"
@@ -226,3 +226,30 @@ def test_dynamic_cpu_module_must_match_x64_payload(tmp_path: Path) -> None:
     write_pe(root / "ggml-cpu-x64.dll", machine=0x14C)
     with pytest.raises(ValueError, match="x64"):
         validate_pe_dependencies(root, evidence)
+
+
+def test_process_directory_gets_its_own_crt_closure_instead_of_the_app_root_copy(
+    tmp_path: Path,
+) -> None:
+    build, _ = _toolchain(tmp_path)
+    root = tmp_path / "artifact"
+    write_pe(root / "host.exe", ("vcruntime140.dll",))
+    write_pe(root / "worker/worker.exe", ("vcruntime140.dll",))
+    write_pe(root / "worker/onnxruntime.dll", ("MSVCP140_1.dll",))
+    evidence = tmp_path / "vc-runtime.json"
+    unscoped = stage_vc_runtime(root, build)
+    evidence.write_text(json.dumps({**unscoped, "process_directories": ["worker"]}))
+    with pytest.raises(
+        FileNotFoundError, match="worker/onnxruntime.dll \\[import\\] -> msvcp140_1"
+    ):
+        validate_pe_dependencies(root, evidence)
+
+    runtime = stage_vc_runtime(root, build, ("worker",))
+    evidence.write_text(json.dumps(runtime), encoding="utf-8")
+    staged = {item["path"] for item in runtime["modules"]}
+    assert {"worker/msvcp140_1.dll", "worker/vcruntime140.dll"} <= staged
+    assert "worker/msvcp140.dll" not in staged
+    report = validate_pe_dependencies(root, evidence)
+    onnx = next(item for item in report["images"] if item["path"] == "worker/onnxruntime.dll")
+    assert onnx["search_directories"] == ["worker"]
+    assert onnx["imports"][0]["path"] == "worker/msvcp140_1.dll"

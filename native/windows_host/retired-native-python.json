@@ -143,6 +143,7 @@
     {"path": "site-packages/onnxruntime-1.28.0.dist-info/REQUESTED", "bytes": 0, "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
     {"path": "site-packages/onnxruntime-1.28.0.dist-info/top_level.txt", "bytes": 12, "sha256": "ce4fdf2447a4ad39bd0cbc57d8bc067a0a2456a3fa6e5a8f845a0c22e87436ff"},
     {"path": "site-packages/onnxruntime-1.28.0.dist-info/WHEEL", "bytes": 101, "sha256": "a48533112e6f0981ca051e807f15f10c5caa8d9f5c90285ebac78f7ead45612a"},
+    {"path": "site-packages/Scripts/onnxruntime.dll", "bytes": 17799168, "sha256": "7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25"},
     {"path": "site-packages/Scripts/sherpa-onnx-c-api.dll", "bytes": 4605952, "sha256": "2729a0da3fbd20fb4e14e157f7cc0e00af848b55f04121319d445c138aeba214"},
     {"path": "site-packages/Scripts/sherpa-onnx-cxx-api.dll", "bytes": 259584, "sha256": "5b92c60d4a73d340f5453e17b1c5caf28a6f3baec08dcb8d8951bd3ea842fbe5"},
     {"path": "site-packages/sherpa_onnx-1.13.4.dist-info/entry_points.txt", "bytes": 56, "sha256": "756136f401963456664e5edad4f1164e85b00ca0f74e35e5f2e967a3d58ac75b"},

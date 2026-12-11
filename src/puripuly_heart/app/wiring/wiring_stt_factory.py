@@ -68,7 +68,6 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_GPU_MODEL_ID,
     COHERE_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    KANARIA_JAPANESE_MODEL_ID,
 )
 from puripuly_heart.core.local_asr.local_stt_catalog import (
     LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER,
@@ -1746,9 +1745,7 @@ def build_peer_capture_session_config_from_vnext(
         provider_context=backend,
         local_provider=local_provider,
         release_backend_after=(
-            LOCAL_ASR_IDLE_RELEASE_SECONDS
-            if backend.provider in LOCAL_CPU_PROVIDERS and model_id != KANARIA_JAPANESE_MODEL_ID
-            else None
+            LOCAL_ASR_IDLE_RELEASE_SECONDS if backend.provider in LOCAL_CPU_PROVIDERS else None
         ),
         warmup=True,
         gpu_device_id=settings.intent.stt.gpu_device_id,

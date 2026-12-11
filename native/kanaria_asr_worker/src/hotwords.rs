@@ -3,7 +3,6 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use parapper_models::decoder::hotword::HotwordEntry;
 use parapper_models::decoder::reazon_hotword::reazon_hotword_graph;
-use serde::Serialize;
 
 use crate::protocol::HotwordSpec;
 
@@ -11,16 +10,10 @@ pub struct Vocabulary {
     tokens: Vec<String>,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
-pub struct Rejection {
-    pub surface: String,
-    pub reason: String,
-}
-
 #[derive(Debug, Default, PartialEq)]
 pub struct Validation {
     pub accepted: Vec<HotwordEntry>,
-    pub rejected: Vec<Rejection>,
+    pub rejected: usize,
 }
 
 impl Vocabulary {
@@ -65,27 +58,19 @@ impl Vocabulary {
                 readings: Vec::new(),
                 phrase_score: None,
             };
-            let mut reading_error = None;
             for reading in spec.readings {
                 if candidate.readings.contains(&reading) {
                     continue;
                 }
                 candidate.readings.push(reading);
-                if let Err(error) = self.check(std::slice::from_ref(&candidate)) {
+                if self.check(std::slice::from_ref(&candidate)).is_err() {
                     candidate.readings.pop();
-                    reading_error.get_or_insert(error);
                 }
             }
             validation.accepted.push(candidate);
-            if let Err(error) = self.check(&validation.accepted) {
-                let candidate = validation.accepted.pop().expect("candidate was pushed");
-                validation.rejected.push(Rejection {
-                    surface: candidate.surface,
-                    reason: match reading_error {
-                        Some(reading_error) => format!("{error:#}; {reading_error:#}"),
-                        None => format!("{error:#}"),
-                    },
-                });
+            if self.check(&validation.accepted).is_err() {
+                validation.accepted.pop();
+                validation.rejected += 1;
             }
         }
         validation
@@ -133,7 +118,7 @@ mod tests {
             spec("V R Chat", &[]),
             spec("愛", &["ア"]),
         ]);
-        assert_eq!(validation.rejected, Vec::new());
+        assert_eq!(validation.rejected, 0);
         assert_eq!(
             validation.accepted,
             vec![
@@ -153,20 +138,13 @@ mod tests {
             spec("愛理", &["ぽ"]),
         ]);
         assert_eq!(validation.accepted, vec![entry("アイリ", Vec::new())]);
-        let rejected: Vec<_> = validation
-            .rejected
-            .iter()
-            .map(|rejection| rejection.surface.as_str())
-            .collect();
-        assert_eq!(rejected, ["Kanaria", "   ", "愛理"]);
-        assert!(validation.rejected[0].reason.contains("out-of-vocabulary"));
-        assert!(validation.rejected[2].reason.contains("reading"));
+        assert_eq!(validation.rejected, 3);
     }
 
     #[test]
     fn drops_only_the_invalid_readings_of_an_entry() {
         let validation = vocabulary().validate(vec![spec("愛理", &["ぽ", "あいり", "あいり"])]);
-        assert_eq!(validation.rejected, Vec::new());
+        assert_eq!(validation.rejected, 0);
         assert_eq!(
             validation.accepted,
             vec![entry("愛理", vec!["あいり".to_owned()])]
@@ -178,7 +156,6 @@ mod tests {
         let validation =
             vocabulary().validate(vec![spec("アイリ", &[]), spec("愛理", &["あいり"])]);
         assert_eq!(validation.accepted, vec![entry("アイリ", Vec::new())]);
-        assert_eq!(validation.rejected.len(), 1);
-        assert_eq!(validation.rejected[0].surface, "愛理");
+        assert_eq!(validation.rejected, 1);
     }
 }
