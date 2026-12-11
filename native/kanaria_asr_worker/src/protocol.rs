@@ -18,6 +18,7 @@ pub struct Args {
 #[derive(Debug, PartialEq)]
 pub enum Command {
     Version,
+    CheckOrt(PathBuf),
     Serve(Args),
 }
 
@@ -29,6 +30,16 @@ pub fn parse_args(arguments: impl IntoIterator<Item = String>) -> Result<Command
             bail!("--version takes no other arguments");
         }
         return Ok(Command::Version);
+    }
+    if arguments.peek().is_some_and(|flag| flag == "--check-ort") {
+        arguments.next();
+        let path = arguments
+            .next()
+            .context("--check-ort requires a DLL path")?;
+        if arguments.next().is_some() {
+            bail!("--check-ort takes exactly one DLL path");
+        }
+        return Ok(Command::CheckOrt(PathBuf::from(path)));
     }
     let mut model_dir = None;
     let mut ort_dylib = None;
@@ -156,6 +167,10 @@ mod tests {
             expected(true)
         );
         assert_eq!(args(&["--version"]).unwrap(), Command::Version);
+        assert_eq!(
+            args(&["--check-ort", "onnxruntime.dll"]).unwrap(),
+            Command::CheckOrt(PathBuf::from("onnxruntime.dll"))
+        );
     }
 
     #[test]
@@ -175,6 +190,8 @@ mod tests {
         assert!(args(&[&FULL[..], &["--decoding", "greedy"]].concat()).is_err());
         assert!(args(&[&FULL[..], &["--await-hotwords", "--await-hotwords"]].concat()).is_err());
         assert!(args(&["--version", "--threads", "2"]).is_err());
+        assert!(args(&["--check-ort"]).is_err());
+        assert!(args(&["--check-ort", "onnxruntime.dll", "--version"]).is_err());
     }
 
     #[test]

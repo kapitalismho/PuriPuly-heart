@@ -305,7 +305,9 @@ def _wheel_library_directory(image: Path, target_root: Path) -> Path | None:
     return libraries if registers_directory else None
 
 
-def validate_pe_dependencies(target_root: Path, vc_runtime_path: Path) -> dict[str, Any]:
+def read_vc_runtime_stage(
+    target_root: Path, vc_runtime_path: Path
+) -> tuple[dict[str, Any], dict[Path, dict[str, Any]]]:
     runtime = json.loads(vc_runtime_path.read_text(encoding="utf-8"))
     if runtime.get("schema") != _RUNTIME_SCHEMA or not runtime.get("modules"):
         raise ValueError("missing official VC runtime staging evidence")
@@ -318,6 +320,11 @@ def validate_pe_dependencies(target_root: Path, vc_runtime_path: Path) -> dict[s
         if not path.is_file() or _sha256(path) != module["sha256"]:
             raise ValueError(f"staged VC runtime is missing or changed: {module['path']}")
         staged[path] = module
+    return runtime, staged
+
+
+def validate_pe_dependencies(target_root: Path, vc_runtime_path: Path) -> dict[str, Any]:
+    runtime, staged = read_vc_runtime_stage(target_root, vc_runtime_path)
     images = _images(target_root)
     by_directory: dict[Path, dict[str, Path]] = {}
     for image in images:

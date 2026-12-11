@@ -189,6 +189,11 @@ fn main() {
                 writeln!(stdout, "{}", env!("CARGO_PKG_VERSION"))?;
                 Ok(())
             }
+            Command::CheckOrt(path) => {
+                let path = path.canonicalize()?;
+                writeln!(stdout, "{}", ort_api_version(&path)?)?;
+                Ok(())
+            }
             Command::Serve(args) => serve(args, &mut stdout),
         });
     if let Err(error) = outcome {

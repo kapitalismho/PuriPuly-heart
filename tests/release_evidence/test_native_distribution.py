@@ -407,7 +407,10 @@ def test_release_target_reports_missing_worker_payload_and_voice_binding(tmp_pat
     actions.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(FileNotFoundError) as missing:
         validate_target(
-            tmp_path, repo / "native/windows_host/artifact-layout.json", tmp_path / "soxr.json"
+            tmp_path,
+            repo / "native/windows_host/artifact-layout.json",
+            tmp_path / "soxr.json",
+            tmp_path / "vc-runtime.json",
         )
     assert "PuriPulyHeartVoiceInput.exe" in str(missing.value)
     assert "touch-default.json" in str(missing.value)
@@ -423,7 +426,10 @@ def test_release_target_requires_worker_local_crt_even_with_app_root_copies(
     write_pe(tmp_path / "kanaria_asr_worker/onnxruntime.dll", ("MSVCP140_1.dll",))
     with pytest.raises(FileNotFoundError) as missing:
         validate_target(
-            tmp_path, repo / "native/windows_host/artifact-layout.json", tmp_path / "soxr.json"
+            tmp_path,
+            repo / "native/windows_host/artifact-layout.json",
+            tmp_path / "soxr.json",
+            tmp_path / "vc-runtime.json",
         )
     assert repr(str(tmp_path / "kanaria_asr_worker/msvcp140_1.dll")) in str(missing.value)
 
@@ -587,6 +593,7 @@ def test_validate_target_requires_the_deployed_python_archive(
             tmp_path,
             layout_path,
             tmp_path / "soxr.json",
+            tmp_path / "vc-runtime.json",
         )
 
 

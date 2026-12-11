@@ -9,6 +9,7 @@ from pefile import PE
 
 from puripuly_heart.release_evidence.native_pe import (
     read_pe_image,
+    read_vc_runtime_stage,
     resolve_msvc_redist,
     stage_vc_runtime,
     validate_pe_dependencies,
@@ -253,3 +254,8 @@ def test_process_directory_gets_its_own_crt_closure_instead_of_the_app_root_copy
     onnx = next(item for item in report["images"] if item["path"] == "worker/onnxruntime.dll")
     assert onnx["search_directories"] == ["worker"]
     assert onnx["imports"][0]["path"] == "worker/msvcp140_1.dll"
+
+    replaced = "worker/msvcp140_1.dll"
+    write_pe(root / replaced, ("vcruntime140.dll",), version="14.44.35212.0")
+    with pytest.raises(ValueError, match=f"missing or changed: {replaced}"):
+        read_vc_runtime_stage(root, evidence)

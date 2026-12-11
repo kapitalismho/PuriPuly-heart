@@ -1171,7 +1171,6 @@ class PeerCaptureSessionOwner:
                             "local_cohere_nano",
                             "local_gigaam",
                             "local_fun_asr_nano",
-                            "local_kanaria_ja",
                         }
                         and self._provider_signature == config.provider_signature
                         else "abort"

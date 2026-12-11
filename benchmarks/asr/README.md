@@ -10,6 +10,8 @@ Use this benchmark to separate two questions: **how well a resident recognizer d
 
 The adopted GPU comparison is `cohere-q6-k` against `qwen-q6-k`; Nano is `cohere-nano-q8-0`. The registry retains the earlier Cohere Q5/Q8 experiment arms, not additional product choices. Historical CPU comparators remain `granite` (EN), `fun-asr-mlt` (KO) and `fun-asr-nano` (ZH). Granite and Fun-ASR-MLT are benchmark-only models, no longer selectable in the app. Fun-ASR-Nano is a different model and remains the Mandarin CPU choice. The Japanese CPU choice is `kanaria-ja`, the app's Kanaria v1.0 worker with beam width 4; it replaced Japanese Parakeet after the [#614 comparison](https://github.com/kapitalismho/PuriPuly-heart/issues/614#issuecomment-7596269089).
 
+Kanaria uses an INT8 encoder and an FP32 decoder and joiner. Beam width controls how many recognition candidates it keeps, not the model's bit depth.
+
 ## Prepare data
 
 Run from the repository root in the locked Windows Python environment. Preparation uses NumPy and SciPy, not PyArrow. Choose a **fresh directory with room for the source archives, extracts and rendered WAVs**; the path below is an example.

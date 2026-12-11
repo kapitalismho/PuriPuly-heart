@@ -23,7 +23,11 @@ from typing import Any
 from packaging.requirements import Requirement
 
 from puripuly_heart.release_evidence.native_packaging_pruning import prune_runtime_dependencies
-from puripuly_heart.release_evidence.native_pe import stage_vc_runtime, vc_runtime_imports
+from puripuly_heart.release_evidence.native_pe import (
+    read_vc_runtime_stage,
+    stage_vc_runtime,
+    vc_runtime_imports,
+)
 
 _LAYOUT_SCHEMA = "puripuly-heart/native-artifact-layout/v1"
 _MANIFEST_SCHEMA = "puripuly-heart/native-artifact-manifest/v1"
@@ -416,7 +420,9 @@ def stage_sounddevice_portaudio_runtime(site_packages: Path) -> dict[str, list[s
     }
 
 
-def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -> dict[str, Any]:
+def validate_target(
+    target_root: Path, layout_path: Path, soxr_manifest: Path, vc_runtime_path: Path
+) -> dict[str, Any]:
     from puripuly_heart.release_evidence.managed_gemma_distribution import verify_package
     from puripuly_heart.release_evidence.release_identity import (
         verify_packaged_license_payloads,
@@ -485,12 +491,16 @@ def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -
             for binding in manifest["default_bindings"]
         )
     kanaria_directory = required_paths["kanaria_worker_executable"].parent
-    required.extend(
+    worker_crt = [
         kanaria_directory / name for name in sorted(vc_runtime_imports(kanaria_directory))
-    )
+    ]
+    required.extend(worker_crt)
     missing = sorted(str(path) for path in required if not path.is_file())
     if missing:
         raise FileNotFoundError(f"native artifact is incomplete: {missing}")
+    _, staged_crt = read_vc_runtime_stage(target_root, vc_runtime_path)
+    if unstaged := [path for path in worker_crt if path not in staged_crt]:
+        raise ValueError(f"Kanaria CRT is absent from the official staging evidence: {unstaged}")
     extensions = list((target_root / "site-packages/soxr").glob("soxr_ext*.pyd"))
     if len(extensions) != 1:
         raise ValueError("native artifact must contain one soxr extension")
@@ -1355,6 +1365,7 @@ def _parser() -> argparse.ArgumentParser:
     validate.add_argument("--target-root", type=Path, required=True)
     validate.add_argument("--layout", type=Path, required=True)
     validate.add_argument("--soxr-manifest", type=Path, required=True)
+    validate.add_argument("--vc-runtime", type=Path, required=True)
     validate.add_argument("--output", type=Path)
     manifest = commands.add_parser("manifest")
     manifest.add_argument("--target-root", type=Path, required=True)
@@ -1412,7 +1423,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "validate-target":
         _write_json(
             args.output,
-            validate_target(args.target_root, args.layout, args.soxr_manifest),
+            validate_target(args.target_root, args.layout, args.soxr_manifest, args.vc_runtime),
         )
     elif args.command == "manifest":
         create_manifest(args.target_root, args.layout, args.output)

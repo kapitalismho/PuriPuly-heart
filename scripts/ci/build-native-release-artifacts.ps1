@@ -182,6 +182,9 @@ function Assert-NativeInstalledRuntime {
     $kanaria = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.kanaria_worker_executable) `
         -ArgumentList @("--version") -StateRoot $StateRoot
     if ($kanaria.Output -ne $appVersion) { throw "$Label Kanaria ASR worker version mismatch." }
+    $ort = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.kanaria_worker_executable) `
+        -ArgumentList @("--check-ort", (Join-Path $RuntimeRoot $layout.kanaria_ort_dll)) -StateRoot $StateRoot
+    if ($ort.Output -ne $kanariaOrtVersion) { throw "$Label Kanaria ONNX Runtime version mismatch: $($ort.Output)" }
 }
 
 function Remove-InstallerLifecycleInstallations {
@@ -482,9 +485,12 @@ try {
         "--target-root", $OutputDir,
         "--layout", (Join-Path $repoRoot "native\windows_host\artifact-layout.json"),
         "--soxr-manifest", (Join-Path $BuildRoot "soxr-release-inputs\manifest.json"),
+        "--vc-runtime", (Join-Path $evidenceRoot "vc-runtime.json"),
         "--output", (Join-Path $evidenceRoot "release-target-validation.json")
     )
     $layout = Get-Content -LiteralPath (Join-Path $repoRoot "native\windows_host\artifact-layout.json") -Raw -Encoding utf8 | ConvertFrom-Json
+    $upstream = Get-Content -LiteralPath (Join-Path $repoRoot "native\windows_host\upstream-inputs.json") -Raw -Encoding utf8 | ConvertFrom-Json
+    $kanariaOrtVersion = $upstream.versions.kanaria_onnxruntime
     $metadataCheck = "import sys; from pathlib import Path; from puripuly_heart.release_evidence.release_identity import verify_pe_product_metadata; [verify_pe_product_metadata(Path(p), expected_version=sys.argv[1]) for p in sys.argv[2:]]"
     $hostExe = Join-Path $OutputDir "PuriPulyHeart.exe"
     Invoke-Checked -FilePath $ToolPython -ArgumentList @(

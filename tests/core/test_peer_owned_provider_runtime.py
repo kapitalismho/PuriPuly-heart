@@ -322,14 +322,12 @@ async def test_peer_capture_owner_requests_provider_and_never_constructs_it() ->
         ("local_gigaam", True),
         ("local_fun_asr_nano", True),
         ("local_cohere_nano", True),
-        ("local_kanaria_ja", True),
+        ("local_kanaria_ja", False),
         ("local_qwen_gpu", False),
         ("soniox", False),
     ],
 )
-async def test_peer_retain_reuses_cpu_models_without_changing_gpu_or_cloud_stop(
-    provider: str, retained: bool
-) -> None:
+async def test_peer_retain_keeps_only_eligible_cpu_backends(provider: str, retained: bool) -> None:
     events: list[str] = []
     channel_reset = ChannelReset(events)
     provider_runtime = FakePeerRuntime(events)
