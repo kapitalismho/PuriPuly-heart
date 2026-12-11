@@ -19,6 +19,7 @@ from puripuly_heart.core.stt.backend import (
 from puripuly_heart.providers.stt.local_cpp import LocalCppSTTBackend
 from puripuly_heart.providers.stt.local_cpu import create_local_cpu_backend
 from puripuly_heart.providers.stt.local_gpu import LocalGpuSTTBackend
+from puripuly_heart.providers.stt.local_kanaria import LocalKanariaJapaneseSTTBackend
 
 
 def record_native(row, result):
@@ -157,6 +158,8 @@ class ModelAdapter:
                 stream_label="self",
                 process_factory=self.observed,
             )
+            if isinstance(self.backend, LocalKanariaJapaneseSTTBackend):
+                self.backend.worker_executable = worker
         elif config["adapter"] == "gguf":
             self.backend = ExplicitGGUFBackend(
                 model_dir=model_root,

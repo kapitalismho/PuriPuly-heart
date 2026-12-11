@@ -144,7 +144,8 @@ try {
 }
 
 $layoutPath = Join-Path $repoRoot "native\windows_host\artifact-layout.json"
-$llamaRelativeRoot = (Get-Content -LiteralPath $layoutPath -Raw -Encoding utf8 | ConvertFrom-Json).llama_runtime_root
+$layout = Get-Content -LiteralPath $layoutPath -Raw -Encoding utf8 | ConvertFrom-Json
+$llamaRelativeRoot = $layout.llama_runtime_root
 $inputSpecPath = Join-Path $repoRoot "native\windows_host\upstream-inputs.json"
 $spec = Get-Content -LiteralPath $inputSpecPath -Raw -Encoding utf8 | ConvertFrom-Json
 $overlayRoot = Join-Path $repoRoot "native\windows_host\template"
@@ -449,6 +450,10 @@ serious_python_windows = "$($spec.versions.serious_python)"
     ) -WorkingDirectory $repoRoot
     & (Join-Path $PSScriptRoot "build-voice-input-release.ps1") -TargetDir $overlayTarget -OutputDir $artifactRoot
     & (Join-Path $PSScriptRoot "build-asr-worker-release.ps1") -TargetDir $asrTarget -OutputDir $artifactRoot
+    & (Join-Path $PSScriptRoot "build-kanaria-asr-worker-release.ps1") `
+        -TargetDir (Join-Path $BuildRoot "kanaria-asr") `
+        -OutputDir (Join-Path $artifactRoot (Split-Path -Parent $layout.kanaria_worker_executable)) `
+        -OrtArchive (Join-Path $inputIndex "onnxruntime-win-x64-$($spec.versions.kanaria_onnxruntime).zip")
     Copy-Item -LiteralPath (Join-Path $overlayTarget "release\PuriPulyHeartOverlay.exe") -Destination $artifactRoot -Force
     Copy-Item -LiteralPath (Join-Path $repoRoot "third_party\openvr\win64\openvr_api.dll") -Destination $artifactRoot -Force
     $cmakeCommand = (Get-Command cmake -ErrorAction Stop).Source
@@ -478,7 +483,7 @@ serious_python_windows = "$($spec.versions.serious_python)"
 
     Invoke-Checked -FilePath $ToolPython -ArgumentList @(
         "-m", "puripuly_heart.release_evidence.native_distribution", "stage-vc-runtime",
-        "--target-root", $artifactRoot, "--cmake-build-dir", $consoleBuildRoot,
+        "--target-root", $artifactRoot, "--cmake-build-dir", $consoleBuildRoot, "--layout", $layoutPath,
         "--output", (Join-Path $evidenceRoot "vc-runtime.json")
     ) -WorkingDirectory $repoRoot
     $compilePythonPath = $env:PYTHONPATH

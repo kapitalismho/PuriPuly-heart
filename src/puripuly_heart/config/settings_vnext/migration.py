@@ -36,6 +36,7 @@ def is_vnext_settings_dict(data: Mapping[str, Any]) -> bool:
 
 _LOCAL_QWEN_PROVIDER = "local_qwen"
 _LOCAL_CPU_AUTO_PROVIDER = "local_cpu_auto"
+_LOCAL_KANARIA_JAPANESE_PROVIDER = "local_kanaria_ja"
 _LOCAL_QWEN_CPU_AUTO_MIGRATION_VERSION = 30
 _PEER_SOURCE_AUTO_MIGRATION_VERSION = 31
 _MULTI_MODEL_GEMMA_MIGRATION_VERSION = 32
@@ -686,11 +687,13 @@ def _migrate_peer_source_auto_mode(intent: dict[str, Any]) -> None:
 def _migrate_retired_local_asr_providers(configuration: dict[str, Any]) -> None:
     for channel in ("stt", "peer_stt"):
         block = configuration.get(channel)
-        if isinstance(block, dict) and block.get("provider") in (
-            "local_granite",
-            "local_fun_asr_mlt_nano",
-        ):
+        if not isinstance(block, dict):
+            continue
+        provider = block.get("provider")
+        if provider in ("local_granite", "local_fun_asr_mlt_nano"):
             block["provider"] = _LOCAL_CPU_AUTO_PROVIDER
+        elif provider == "local_parakeet_ja":
+            block["provider"] = _LOCAL_KANARIA_JAPANESE_PROVIDER
 
 
 def _migrate_default_gemini_transcribe_model(configuration: dict[str, Any]) -> None:

@@ -36,9 +36,19 @@ pwsh -File scripts/ci/build-asr-worker-release.ps1 -TargetDir build/asr-worker-c
 
 This entry point applies the required upstream patches. Review the [Fun-ASR language overlay](../native/asr_worker/cmake/funasr-language.cmake) when changing the transcribe.cpp pin; do not bypass it with a plain Cargo build.
 
+## Kanaria ASR worker builds
+
+The Japanese CPU model runs in a separate worker with its own pinned ONNX Runtime. Build and stage it with:
+
+```powershell
+pwsh -File scripts/ci/build-kanaria-asr-worker-release.ps1
+```
+
+The script verifies the pinned ONNX Runtime archive and places `PuriPulyHeartKanariaASRWorker.exe` and `onnxruntime.dll` in `build/kanaria_asr_worker/`, where a source checkout looks for them. Install the Japanese model separately through local ASR setup.
+
 ## Releases
 
-1. Synchronize versions in `pyproject.toml`, `src/puripuly_heart/__init__.py`, `installer/application-identity.iss`, `native/overlay/Cargo.toml`, and `native/asr_worker/Cargo.toml`.
+1. Synchronize versions in `pyproject.toml`, `src/puripuly_heart/__init__.py`, `installer/application-identity.iss`, `native/overlay/Cargo.toml`, `native/asr_worker/Cargo.toml`, and `native/kanaria_asr_worker/Cargo.toml`.
 2. Create and push a `vMAJOR.MINOR.PATCH` tag for that commit. Pushing the tag does not start a build.
 3. In GitHub Actions, open [Native Release](workflows/release-native.yml) and open the **Run workflow** menu. Choose `dev` in the **Branch** dropdown, enter the existing release tag in the `tag` field, and click **Run workflow**. The workflow builds the verified tag commit, not the tip of `dev`, and attaches the Windows installer to a draft release.
 4. After the workflow succeeds, review the draft and publish it separately. Never move a published release tag; ship fixes under a new version.

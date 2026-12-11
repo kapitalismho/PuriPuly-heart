@@ -84,7 +84,7 @@ _LOCAL_ASR_PROVIDERS = frozenset(
         "local_cohere_nano",
         "local_gigaam",
         "local_fun_asr_nano",
-        "local_parakeet_ja",
+        "local_kanaria_ja",
         "local_qwen_gpu",
         "local_cohere_gpu",
     }

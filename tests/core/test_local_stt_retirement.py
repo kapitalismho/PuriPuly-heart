@@ -15,8 +15,8 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
     LOCAL_QWEN_GPU_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
     load_local_stt_asset_manifest,
 )
 from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
@@ -29,6 +29,7 @@ from puripuly_heart.core.local_asr.retired_cpu_assets import cleanup_retired_cpu
 
 OLD_QWEN = "qwen3-asr-0.6b-int8-sherpa"
 OLD_PARAKEET = "parakeet-tdt-0.6b-v3-int8-sherpa"
+OLD_PARAKEET_JAPANESE = "parakeet-tdt-ctc-0.6b-ja-int8-sherpa"
 OLD_ORUKEET = "orukeet-q8-0-transcribe-cpu"
 OLD_GIGAAM = "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu"
 
@@ -36,6 +37,8 @@ OLD_GIGAAM = "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu"
 def _payload_relative_path(model_id: str) -> str:
     if model_id == OLD_GIGAAM:
         return "gigaam-v3-e2e-ctc-Q8_0.gguf"
+    if model_id == OLD_PARAKEET_JAPANESE:
+        return "model.int8.onnx"
     return "transcribe-cpp/orukeet-Q8_0.gguf" if model_id == OLD_ORUKEET else "decoder.int8.onnx"
 
 
@@ -84,13 +87,13 @@ def test_retirement_reclaims_only_verified_transfer_for_retired_identity(tmp_pat
 def test_removes_recognized_main_backup_staging_deleting_without_restore(tmp_path) -> None:
     directories = [
         _seed(tmp_path, model_id, suffix)
-        for model_id in (OLD_QWEN, OLD_PARAKEET, OLD_ORUKEET, OLD_GIGAAM)
+        for model_id in (OLD_QWEN, OLD_PARAKEET, OLD_PARAKEET_JAPANESE, OLD_ORUKEET, OLD_GIGAAM)
         for suffix in ("", ".backup", f".staging-{uuid4().hex}", f".deleting-{uuid4().hex}")
     ]
     directories.append(_seed(tmp_path, OLD_GIGAAM, ".staging-is-A1B2C3D4E5"))
     protected = {}
     for name in (
-        PARAKEET_JAPANESE_MODEL_ID,
+        KANARIA_JAPANESE_MODEL_ID,
         LOCAL_QWEN_GPU_MODEL_ID,
         COHERE_NANO_MODEL_ID,
         GIGAAM_MODEL_ID,
@@ -359,7 +362,9 @@ def test_orukeet_identity_requires_native_cpu_engine(tmp_path) -> None:
     assert (directory / _payload_relative_path(OLD_ORUKEET)).exists()
 
 
-@pytest.mark.parametrize("retired_model_id", [OLD_ORUKEET, OLD_QWEN, OLD_PARAKEET, OLD_GIGAAM])
+@pytest.mark.parametrize(
+    "retired_model_id", [OLD_ORUKEET, OLD_QWEN, OLD_PARAKEET, OLD_PARAKEET_JAPANESE, OLD_GIGAAM]
+)
 @pytest.mark.parametrize("identity_source", ["model_id", "manifest"])
 async def test_retired_models_cannot_be_reinstalled_from_supplied_sources(
     tmp_path, retired_model_id, identity_source

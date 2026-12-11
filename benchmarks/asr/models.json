@@ -30,9 +30,9 @@
       "adapter": "app",
       "model_id": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu"
     },
-    "sherpa-ja": {
+    "kanaria-ja": {
       "adapter": "app",
-      "model_id": "parakeet-tdt-ctc-0.6b-ja-int8-sherpa"
+      "model_id": "kanaria-v1.0-ja-q8"
     },
     "fun-asr-nano": {
       "adapter": "app",

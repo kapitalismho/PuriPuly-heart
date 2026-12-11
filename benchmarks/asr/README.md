@@ -8,7 +8,9 @@ Use this benchmark to separate two questions: **how well a resident recognizer d
 - [inputs/](inputs/) pins audio definitions, independent references, noise parents and replay windows. Keep the entire directory, including the reviewed EdAcc conversation regions, with each frozen study.
 - Use separate config, inputs, data, model and result paths. Local media, weights and results are not tracked benchmark definitions; do not overwrite previous evidence or redistribute licensed recordings or reference excerpts.
 
-The adopted GPU comparison is `cohere-q6-k` against `qwen-q6-k`; Nano is `cohere-nano-q8-0`. The registry retains the earlier Cohere Q5/Q8 experiment arms, not additional product choices. Historical CPU comparators remain `granite` (EN), `fun-asr-mlt` (KO), `sherpa-ja` (JA) and `fun-asr-nano` (ZH). Granite and Fun-ASR-MLT are benchmark-only models, no longer selectable in the app. Fun-ASR-Nano is a different model and remains the Mandarin CPU choice.
+The adopted GPU comparison is `cohere-q6-k` against `qwen-q6-k`; Nano is `cohere-nano-q8-0`. The registry retains the earlier Cohere Q5/Q8 experiment arms, not additional product choices. Historical CPU comparators remain `granite` (EN), `fun-asr-mlt` (KO) and `fun-asr-nano` (ZH). Granite and Fun-ASR-MLT are benchmark-only models, no longer selectable in the app. Fun-ASR-Nano is a different model and remains the Mandarin CPU choice. The Japanese CPU choice is `kanaria-ja`, the app's Kanaria v1.0 worker with beam width 4; it replaced Japanese Parakeet after the [#614 comparison](https://github.com/kapitalismho/PuriPuly-heart/issues/614#issuecomment-7596269089).
+
+Kanaria uses an INT8 encoder and an FP32 decoder and joiner. Beam width controls how many recognition candidates it keeps, not the model's bit depth.
 
 ## Prepare data
 
@@ -57,7 +59,7 @@ This mode writes or compares only the explicitly named inventory; it does not re
 
 ## Run
 
-Use a matching [staged ASR worker](../../.github/CONTRIBUTING.md#native-asr-worker-builds), native libraries, headers and runtime inventory. Cohere requires the pinned transcribe.cpp v0.6.0 worker; an engine upgrade also requires fresh transcribe.cpp baseline measurements. Keep Japanese Parakeet on its sherpa-onnx runtime.
+Use a matching [staged ASR worker](../../.github/CONTRIBUTING.md#native-asr-worker-builds), native libraries, headers and runtime inventory. Cohere requires the pinned transcribe.cpp v0.6.0 worker; an engine upgrade also requires fresh transcribe.cpp baseline measurements. `kanaria-ja` uses the [staged Kanaria worker](../../.github/CONTRIBUTING.md#kanaria-asr-worker-builds) with its sibling ONNX Runtime DLL; omit `--worker` to use `build/kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe`. It runs without recognition hints.
 
 ```powershell
 $cell = @('--config', "$R/models.json", '--inputs', "$R/inputs", '--data-root', "$R/data",
@@ -73,7 +75,7 @@ uv run --locked python "$B/score.py" --results "$R/runs" --output "$R/summary.js
 ```
 
 - `--model` is required. Download accepts `huggingface` or `hf_mirror` and does not need audio or a running worker. Explicit files use `--model-root`; app-managed assets use `--app-model-root`, which can point to existing verified installations instead of the isolated example root.
-- Inference requires `--language` and explicit `--data-root`. Select a supported pair, such as Nano/`en` or `sherpa-ja`/`ja`. Change the model in `$cell` for another arm; use fresh output paths for repeated runs.
+- Inference requires `--language` and explicit `--data-root`. Select a supported pair, such as Nano/`en` or `kanaria-ja`/`ja`. Change the model in `$cell` for another arm; use fresh output paths for repeated runs.
 - `smoke` normally decodes three clean clips. `primary` times preloaded PCM to returned recognizer text. `replay` paces clean and +15 dB 120-second windows through the Silero gate, queue and experiment consumer.
 - For GPU comparisons, select `cohere-q6-k` or `qwen-q6-k` and use `--device` with the same discovered Vulkan device ID. GPU replay supports `--replay-channels self-peer`, which mirrors one gate to two channels; it is not independent two-source capture or proof of live Peer publication.
 

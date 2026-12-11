@@ -168,9 +168,11 @@ Source: "{#MyPackagedAppDir}\{#MyCliExeName}"; DestDir: "{app}"; Flags: ignoreve
 Source: "{#MyStagedOverlayDir}\{#MyOverlayExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyPackagedAppDir}\{#MyVoiceInputExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyPackagedAppDir}\{#MyASRWorkerExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyPackagedAppDir}\{#MyKanariaWorkerDir}\{#MyKanariaWorkerExeName}"; DestDir: "{app}\{#MyKanariaWorkerDir}"; Flags: ignoreversion
+Source: "{#MyPackagedAppDir}\{#MyKanariaWorkerDir}\onnxruntime.dll"; DestDir: "{app}\{#MyKanariaWorkerDir}"; Flags: ignoreversion
 ; Installer build/install never resolves SteamVR paths for openvr_api.dll.
 ; Bundled CJK font is staged at {#MyPackagedAppDir}\{#NotoCjkFontRelativePath}; the recursive packaged-tree copy installs it to {app}\{#NotoCjkFontRelativePath}.
-Source: "{#MyPackagedAppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "{#MyAppExeName},{#MyCliExeName},{#MyOverlayExeName},{#MyVoiceInputExeName},{#MyASRWorkerExeName},assets\photo\mbnv4_text_seg.onnx"
+Source: "{#MyPackagedAppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "{#MyAppExeName},{#MyCliExeName},{#MyOverlayExeName},{#MyVoiceInputExeName},{#MyASRWorkerExeName},\{#MyKanariaWorkerDir}\{#MyKanariaWorkerExeName},\{#MyKanariaWorkerDir}\onnxruntime.dll,assets\photo\mbnv4_text_seg.onnx"
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
 [Icons]

@@ -10,7 +10,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
     InstalledLocalSTTManifest,
     LocalSTTAssetFile,
@@ -32,7 +32,7 @@ ROUTES = (
     ("ru", GIGAAM_MODEL_ID),
     ("zh", FUN_ASR_NANO_MODEL_ID),
     ("ko", COHERE_NANO_MODEL_ID),
-    ("ja", PARAKEET_JAPANESE_MODEL_ID),
+    ("ja", KANARIA_JAPANESE_MODEL_ID),
 )
 
 
@@ -85,7 +85,7 @@ def test_cpu_auto_routes_declared_languages_by_priority(language: str, model_id:
         (" EN_us ", COHERE_NANO_MODEL_ID),
         ("zh-Hant-HK", FUN_ASR_NANO_MODEL_ID),
         ("ko_KR", COHERE_NANO_MODEL_ID),
-        ("ja-JP", PARAKEET_JAPANESE_MODEL_ID),
+        ("ja-JP", KANARIA_JAPANESE_MODEL_ID),
         ("pt_BR", COHERE_NANO_MODEL_ID),
         ("ru_RU", GIGAAM_MODEL_ID),
         (" VI_vn ", COHERE_NANO_MODEL_ID),
@@ -148,12 +148,12 @@ def test_one_model_identity_cannot_satisfy_another(tmp_path: Path) -> None:
     }
     for model_id, manifest in manifests.items():
         _write_install(tmp_path, manifest, model_id.encode())
-    japanese_dir = tmp_path / PARAKEET_JAPANESE_MODEL_ID
+    japanese_dir = tmp_path / KANARIA_JAPANESE_MODEL_ID
     other_identity = (tmp_path / COHERE_NANO_MODEL_ID / "installed-manifest.json").read_bytes()
     (japanese_dir / "installed-manifest.json").write_bytes(other_identity)
     snapshot = inspect_required_cpu_model_installs(tmp_path, manifests=manifests)
     assert not snapshot.cpu_auto_available
-    assert snapshot.state_for(PARAKEET_JAPANESE_MODEL_ID).status == "invalid"
+    assert snapshot.state_for(KANARIA_JAPANESE_MODEL_ID).status == "invalid"
     assert snapshot.state_for(COHERE_NANO_MODEL_ID).status == "ready"
 
 

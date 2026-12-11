@@ -87,7 +87,7 @@ describe('app protocol contracts', () => {
     );
   });
 
-  it.each([[7, false], [8, false], [9, true]] as const)('offers the chatbox format template only to compatible apps (protocol %i)', (protocol, offered) => {
+  it.each([[7, false], [8, false], [9, true], [10, true]] as const)('offers the chatbox format template only to compatible apps (protocol %i)', (protocol, offered) => {
     const parameters = contracts.get(protocol)!.tools.find(({ name }) => name === 'manage_proposal')?.parameters;
     const field = ['properties', 'changes', 'properties', 'chatbox.source.format'];
     if (offered) expect(parameters).toHaveProperty(field, { type: 'string' });
@@ -108,6 +108,8 @@ describe('app protocol contracts', () => {
     expect(providers).toContain('local_qwen_gpu');
     for (const provider of ['local_cohere_nano', 'local_cohere_gpu']) expect(providers.includes(provider)).toBe(protocol >= 9);
     for (const provider of ['local_granite', 'local_fun_asr_mlt_nano']) expect(providers.includes(provider)).toBe(protocol < 9);
+    expect(providers.includes('local_kanaria_ja')).toBe(protocol >= 10);
+    expect(providers.includes('local_parakeet_ja')).toBe(protocol < 10);
   });
 
   it.each(supportedProtocols)('serves recorded protocol %i app requests with that protocol contract', async (protocol) => {

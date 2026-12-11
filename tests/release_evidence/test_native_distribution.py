@@ -27,6 +27,7 @@ from puripuly_heart.release_evidence.native_distribution import (
     stage_sounddevice_portaudio_runtime,
     validate_target,
 )
+from tests.helpers.native_pe import write_pe
 
 
 def _record_digest(data: bytes) -> str:
@@ -395,7 +396,7 @@ def test_bundle_cli_and_manifest_preserve_required_payload(
     assert "app/puripuly_heart/data/prompts/system.txt" in inventory
 
 
-def test_release_target_reports_missing_voice_worker_and_referenced_binding(tmp_path: Path) -> None:
+def test_release_target_reports_missing_worker_payload_and_voice_binding(tmp_path: Path) -> None:
     repo = Path(__file__).resolve().parents[2]
     actions = tmp_path / "app/puripuly_heart/data/voice_input/actions.json"
     actions.parent.mkdir(parents=True)
@@ -406,10 +407,31 @@ def test_release_target_reports_missing_voice_worker_and_referenced_binding(tmp_
     actions.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(FileNotFoundError) as missing:
         validate_target(
-            tmp_path, repo / "native/windows_host/artifact-layout.json", tmp_path / "soxr.json"
+            tmp_path,
+            repo / "native/windows_host/artifact-layout.json",
+            tmp_path / "soxr.json",
+            tmp_path / "vc-runtime.json",
         )
     assert "PuriPulyHeartVoiceInput.exe" in str(missing.value)
     assert "touch-default.json" in str(missing.value)
+    assert "PuriPulyHeartKanariaASRWorker.exe" in str(missing.value)
+    assert repr(str(tmp_path / "kanaria_asr_worker/onnxruntime.dll")) in str(missing.value)
+
+
+def test_release_target_requires_worker_local_crt_even_with_app_root_copies(
+    tmp_path: Path,
+) -> None:
+    repo = Path(__file__).resolve().parents[2]
+    write_pe(tmp_path / "msvcp140_1.dll")
+    write_pe(tmp_path / "kanaria_asr_worker/onnxruntime.dll", ("MSVCP140_1.dll",))
+    with pytest.raises(FileNotFoundError) as missing:
+        validate_target(
+            tmp_path,
+            repo / "native/windows_host/artifact-layout.json",
+            tmp_path / "soxr.json",
+            tmp_path / "vc-runtime.json",
+        )
+    assert repr(str(tmp_path / "kanaria_asr_worker/msvcp140_1.dll")) in str(missing.value)
 
 
 def test_bundled_voice_input_actions_resolve_for_either_selected_hand(
@@ -571,6 +593,7 @@ def test_validate_target_requires_the_deployed_python_archive(
             tmp_path,
             layout_path,
             tmp_path / "soxr.json",
+            tmp_path / "vc-runtime.json",
         )
 
 

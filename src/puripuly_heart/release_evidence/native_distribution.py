@@ -22,12 +22,12 @@ from typing import Any
 
 from packaging.requirements import Requirement
 
-from puripuly_heart.release_evidence.native_packaging_pruning import (
-    ONNX_CAPI_RELATIVE_DIR,
-    ONNX_PRELOAD_DLLS,
-    prune_runtime_dependencies,
+from puripuly_heart.release_evidence.native_packaging_pruning import prune_runtime_dependencies
+from puripuly_heart.release_evidence.native_pe import (
+    read_vc_runtime_stage,
+    stage_vc_runtime,
+    vc_runtime_imports,
 )
-from puripuly_heart.release_evidence.native_pe import stage_vc_runtime
 
 _LAYOUT_SCHEMA = "puripuly-heart/native-artifact-layout/v1"
 _MANIFEST_SCHEMA = "puripuly-heart/native-artifact-manifest/v1"
@@ -99,10 +99,11 @@ class NativeArtifactLayout:
             "soxr_runtime_root",
             "soxr_compliance_root",
             "llama_runtime_root",
-            "local_sherpa_runtime_root",
             "overlay_executable",
             "voice_input_executable",
             "asr_worker_executable",
+            "kanaria_worker_executable",
+            "kanaria_ort_dll",
             "openvr_dll",
             "artifact_manifest",
         }
@@ -127,10 +128,12 @@ class NativeArtifactLayout:
             raise ValueError("native Python executable must be python.exe")
         if values["stdlib_archive"] != "python314.zip":
             raise ValueError("native standard library archive must be python314.zip")
-        if values["local_sherpa_runtime_root"] != str(ONNX_CAPI_RELATIVE_DIR):
-            raise ValueError(
-                "native sherpa preload must use the canonical ONNX Runtime capi directory"
-            )
+        if (
+            values["kanaria_worker_executable"]
+            != "kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe"
+            or values["kanaria_ort_dll"] != "kanaria_asr_worker/onnxruntime.dll"
+        ):
+            raise ValueError("Kanaria worker and ONNX Runtime must use the canonical worker paths")
         if values["python_archive"] != str(
             PurePosixPath(values["application_root"]) / "python.zip"
         ):
@@ -417,7 +420,9 @@ def stage_sounddevice_portaudio_runtime(site_packages: Path) -> dict[str, list[s
     }
 
 
-def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -> dict[str, Any]:
+def validate_target(
+    target_root: Path, layout_path: Path, soxr_manifest: Path, vc_runtime_path: Path
+) -> dict[str, Any]:
     from puripuly_heart.release_evidence.managed_gemma_distribution import verify_package
     from puripuly_heart.release_evidence.release_identity import (
         verify_packaged_license_payloads,
@@ -436,6 +441,8 @@ def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -
             "overlay_executable",
             "voice_input_executable",
             "asr_worker_executable",
+            "kanaria_worker_executable",
+            "kanaria_ort_dll",
             "openvr_dll",
         )
     }
@@ -459,10 +466,8 @@ def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -
         ),
         target_root / "site-packages/soxr/soxr.dll",
         target_root.joinpath("site-packages", *_SOUNDDEVICE_STANDARD_DLL.parts),
-        *(
-            layout.resolve(target_root, "local_sherpa_runtime_root") / name
-            for name in ONNX_PRELOAD_DLLS
-        ),
+        required_paths["kanaria_ort_dll"].with_name("LICENSE"),
+        required_paths["kanaria_ort_dll"].with_name("ThirdPartyNotices.txt"),
         *(
             target_root / name
             for name in (
@@ -485,9 +490,17 @@ def validate_target(target_root: Path, layout_path: Path, soxr_manifest: Path) -
             voice_actions.parent / _safe_relative(binding["binding_url"])
             for binding in manifest["default_bindings"]
         )
+    kanaria_directory = required_paths["kanaria_worker_executable"].parent
+    worker_crt = [
+        kanaria_directory / name for name in sorted(vc_runtime_imports(kanaria_directory))
+    ]
+    required.extend(worker_crt)
     missing = sorted(str(path) for path in required if not path.is_file())
     if missing:
         raise FileNotFoundError(f"native artifact is incomplete: {missing}")
+    _, staged_crt = read_vc_runtime_stage(target_root, vc_runtime_path)
+    if unstaged := [path for path in worker_crt if path not in staged_crt]:
+        raise ValueError(f"Kanaria CRT is absent from the official staging evidence: {unstaged}")
     extensions = list((target_root / "site-packages/soxr").glob("soxr_ext*.pyd"))
     if len(extensions) != 1:
         raise ValueError("native artifact must contain one soxr extension")
@@ -1327,6 +1340,7 @@ def _parser() -> argparse.ArgumentParser:
     vc_runtime = commands.add_parser("stage-vc-runtime")
     vc_runtime.add_argument("--target-root", type=Path, required=True)
     vc_runtime.add_argument("--cmake-build-dir", type=Path, required=True)
+    vc_runtime.add_argument("--layout", type=Path, required=True)
     vc_runtime.add_argument("--output", type=Path, required=True)
     wheel = commands.add_parser("finalize-soxr-wheel")
     wheel.add_argument("--wheel", type=Path, required=True)
@@ -1351,6 +1365,7 @@ def _parser() -> argparse.ArgumentParser:
     validate.add_argument("--target-root", type=Path, required=True)
     validate.add_argument("--layout", type=Path, required=True)
     validate.add_argument("--soxr-manifest", type=Path, required=True)
+    validate.add_argument("--vc-runtime", type=Path, required=True)
     validate.add_argument("--output", type=Path)
     manifest = commands.add_parser("manifest")
     manifest.add_argument("--target-root", type=Path, required=True)
@@ -1386,7 +1401,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "prune-runtime":
         _write_json(args.output, prune_runtime_dependencies(args.target_root))
     elif args.command == "stage-vc-runtime":
-        _write_json(args.output, stage_vc_runtime(args.target_root, args.cmake_build_dir))
+        layout = NativeArtifactLayout.load(args.layout)
+        worker_directory = PurePosixPath(layout.values["kanaria_worker_executable"]).parent
+        _write_json(
+            args.output,
+            stage_vc_runtime(args.target_root, args.cmake_build_dir, (str(worker_directory),)),
+        )
     elif args.command == "finalize-soxr-wheel":
         _write_json(None, finalize_soxr_wheel(args.wheel, args.dll, args.output))
     elif args.command == "render-template":
@@ -1403,7 +1423,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "validate-target":
         _write_json(
             args.output,
-            validate_target(args.target_root, args.layout, args.soxr_manifest),
+            validate_target(args.target_root, args.layout, args.soxr_manifest, args.vc_runtime),
         )
     elif args.command == "manifest":
         create_manifest(args.target_root, args.layout, args.output)

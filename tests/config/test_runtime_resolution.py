@@ -317,7 +317,7 @@ def test_stt_runtime_intent_normalizes_legacy_vad_floor_for_both_channels(
         ("local_orukeet", "local_cpu_auto"),
         ("local_fun_asr_nano", "local_fun_asr_nano"),
         ("local_cohere_nano", "local_cohere_nano"),
-        ("local_parakeet_ja", "local_parakeet_ja"),
+        ("local_kanaria_ja", "local_kanaria_ja"),
         ("local_qwen_gpu", "local_qwen_gpu"),
         ("local_parakeet_v3", "local_cpu_auto"),
         ("local_qwen", "local_cpu_auto"),

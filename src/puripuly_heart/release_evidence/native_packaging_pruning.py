@@ -10,13 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 PRUNING_SCHEMA = "puripuly-heart/native-packaging-pruning/v1"
-ONNX_CAPI_RELATIVE_DIR = PurePosixPath("site-packages/onnxruntime/capi")
 ONNX_PRELOAD_DLLS = ("onnxruntime.dll", "onnxruntime_providers_shared.dll")
-SHERPA_DUPLICATE_DLLS = (
-    "onnxruntime.dll",
-    "sherpa-onnx-c-api.dll",
-    "sherpa-onnx-cxx-api.dll",
-)
 SCIENTIFIC_TEST_ROOTS = {
     "numpy": (
         "numpy/_core/tests",
@@ -72,7 +66,6 @@ SCIENTIFIC_TEST_ROOTS = {
 _QUALIFIED_WHEELS = {
     "numpy": ("2.5.1", "cp314-cp314-win_amd64"),
     "scipy": ("1.18.0", "cp314-cp314-win_amd64"),
-    "sherpa_onnx_core": ("2.0.3", "py3-none-win_amd64"),
     "onnxruntime": ("1.32.0", "cp314-cp314-win_amd64"),
 }
 _NATIVE_SUFFIXES = {".dll", ".pyd", ".so", ".dylib", ".lib", ".a"}
@@ -206,15 +199,6 @@ def prune_runtime_dependencies(target_root: Path) -> dict[str, Any]:
                     retained.append(identity)
                 else:
                     removals[identity["path"]] = identity
-    duplicates = []
-    for dll in SHERPA_DUPLICATE_DLLS:
-        rows = ownership["sherpa_onnx_core"]
-        duplicate = _owned_identity(target_root, site_packages, f"Scripts/{dll}", rows)
-        canonical = _owned_identity(target_root, site_packages, f"sherpa_onnx/lib/{dll}", rows)
-        if (duplicate["bytes"], duplicate["sha256"]) != (canonical["bytes"], canonical["sha256"]):
-            raise ValueError(f"sherpa duplicate differs from retained canonical DLL: {dll}")
-        removals[duplicate["path"]] = duplicate
-        duplicates.append({"removed": duplicate["path"], "canonical": canonical})
     preload = [
         _owned_identity(
             target_root, site_packages, f"onnxruntime/capi/{dll}", ownership["onnxruntime"]
@@ -265,7 +249,6 @@ def prune_runtime_dependencies(target_root: Path) -> dict[str, Any]:
         "obsolete_files": obsolete_files,
         "source_wheels": [value[2] for value in wheels.values()],
         "retained_test_payloads": retained,
-        "sherpa_duplicates": duplicates,
         "onnx_preload": {
             "canonical_files": preload,
             "obsolete_paths_staged": False,

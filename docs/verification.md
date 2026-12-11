@@ -50,6 +50,8 @@ Choose the entrypoint by the suspected loss: [audio tests](cli.md#peer-capture-a
 
 For local model selection or retirement, compare the ordinary provider choices, saved settings after restart, effective per-channel model and installed assets. Exercise an old saved selection through migration and an unsupported source language through rejection; neither may silently choose a different inference service. When changing a shared GPU model, keep another channel active long enough to establish whether its resident worker and subsequent recognition survive a rejected conflicting request.
 
+For Japanese on CPU, verify that both Kanaria and Auto Select (CPU) use Kanaria with a Japanese source. With Talk active, replay the same mono 16 kHz WAV containing a Japanese name before and after adding its preferred spelling under **Word Recognition Hints**, then remove it and replay again. Confirm the next utterance uses the new hints without restarting the app. Repeat with a non-Japanese source under CPU Auto to confirm the editor is hidden. This checks hint application, not general recognition quality.
+
 For a direct switch between installed GPU models, select one through `asr set`, use `recognition.probe` to get a final, then select the other without restarting the app. With Talk and Listen off, the switch must leave both off. With Talk on and no conflicting Peer model, check that a new utterance reaches the newly selected model. A conflicting active Peer or unavailable target model must not evict a working recognizer.
 
 A prepared WAV source may replace the physical input before composition while the ordinary capture owner, VAD, turn ledger, recognizer and publication path remain intact. Record that controlled acquisition boundary; it is not microphone or desktop-loopback evidence. Injecting a recognizer result after composition does not establish that the real capture owner permits publication.
@@ -61,6 +63,8 @@ For automatic installation, click Talk while the selected GPU model is missing. 
 For process-target recovery, make an owned unavailable target available again and use `audio.retry`. Check a fresh transcript through the ordinary Peer owner, not just a successful source reopen. A superseded or cancelled request must not reactivate capture; an admission conflict is not a retryable process-target failure.
 
 For local CPU/GPU model experiments, use `benchmarks/asr/run.py` with separate `--config`, `--worker`, `--inputs`, `--data-root` and `--output` paths to preserve earlier evidence. Keep the worker executable, native libraries, headers and runtime inventory from one build; an engine upgrade requires fresh baseline measurements too. Reuse frozen audio and independent references. A new language needs a corpus-specific preparation path, not just a language flag. Compare configured language separately from any language actually reported by the model.
+
+For the current Japanese CPU benchmark, select `--model kanaria-ja --language ja`. Use the staged `build/kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe` with its sibling `onnxruntime.dll`, or supply the matching executable with `--worker`. The benchmark uses beam width 4 with no recognition hints; keep older measurements in separate output directories.
 
 Preparation and inference require an explicit `--data-root`. Ordinary preparation and `--check-only` reconstruction also require `--report-dir`, because both write preparation evidence; the separate `--application-inputs` mode writes only its explicitly named inventory. Use fresh data and report locations rather than relying on defaults that could refer to an earlier experiment.
 
@@ -176,6 +180,8 @@ Canonical configuration selects the ordinary decision chain and the adopted Muse
 ## Build and packaging checks
 
 A source checkout can find a DLL, font, model or prompt that an installed app cannot. Use a disposable stage and trace loaded resources to that copy via the [runtime layout](../src/puripuly_heart/runtime_layout.py) and [release evidence checks](../tests/release_evidence/). For a GUI renderer claim, capture the GUI child's stderr, identify its loaded library and observe that same process. For interrupted model downloads or repair, restart on the same disposable state and verify readiness only after integrity validation; preserve live workers and unrelated files.
+
+To exercise Japanese local CPU ASR from source on Windows x64, run `pwsh -File scripts/ci/build-kanaria-asr-worker-release.ps1`. This builds and stages the Kanaria worker and verifies the pinned ONNX Runtime download. The worker and DLL must both be present in `build/kanaria_asr_worker/`; install the Japanese model separately through local ASR setup. A source decode does not verify that Setup installs those files.
 
 For network claims, use the packaged app's ordinary CA/proxy path and identify its loaded TLS backend. Observe the negotiated key-exchange group on that connection; a cipher name or crypto wheel version is not evidence of it. An edge response may describe the proxy-to-server leg rather than the app socket; the [bounded Broker TLS probe](https://github.com/kapitalismho/PuriPuly-heart/issues/567#issuecomment-7405864865) describes attribution and privacy limits.
 

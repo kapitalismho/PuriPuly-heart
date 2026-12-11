@@ -2921,7 +2921,7 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
             "local_gigaam",
             "local_fun_asr_nano",
             "local_cohere_nano",
-            "local_parakeet_ja",
+            "local_kanaria_ja",
             "local_qwen_gpu",
         }
         for field in ("stt.provider", "peer_stt.provider"):
