@@ -428,6 +428,7 @@ class HttpxOpenRouterClient:
         return {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
+            **network_clients.openrouter_app_headers(),
         }
 
     async def translate(

@@ -297,6 +297,8 @@ async def test_httpx_openrouter_client_builds_reasoning_disabled_request_with_la
     headers = fake_client.last_request["headers"]
     assert headers["Authorization"] == "Bearer test-key"
     assert headers["Content-Type"] == "application/json"
+    assert headers["HTTP-Referer"] == "https://github.com/kapitalismho/PuriPuly-heart"
+    assert headers["X-OpenRouter-Title"] == "PuriPuly <3"
 
     body = fake_client.last_request["json"]
     assert body["model"] == "google/gemma-4-26b-a4b-it"
