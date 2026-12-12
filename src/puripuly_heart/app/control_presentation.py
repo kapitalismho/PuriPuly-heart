@@ -110,7 +110,7 @@ _DEFINITIONS = {
     "translation": ("settings.section.translation", "provider", "api"),
 }
 for _reading in READING_SETTINGS:
-    _DEFINITIONS[f"readings.{_reading}"] = (f"settings.readings.{_reading}", "boolean", "general")
+    _DEFINITIONS[f"readings.{_reading}"] = (f"settings.readings.{_reading}", "boolean", "overlay")
 _LANGUAGE_CODE_FIELDS = (
     "source",
     "secondary_source",

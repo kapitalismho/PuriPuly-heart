@@ -333,10 +333,7 @@ COMMAND_ARGUMENTS = {
 IMMEDIATE = {
     "locale": lambda v: LocaleSettingsIntent(v),
     "clipboard.enabled": lambda v: ClipboardSettingsIntent(v),
-    **{
-        f"readings.{key}": lambda v, k=key: ReadingSettingsIntent(k, v)
-        for key in READING_SETTINGS
-    },
+    **{f"readings.{key}": lambda v, k=key: ReadingSettingsIntent(k, v) for key in READING_SETTINGS},
     "photo.enabled": lambda v: PhotoEnabledSettingsIntent(v),
     "photo.route": lambda v: PhotoRouteSettingsIntent(v),
     "photo.delete_translated": lambda v: PhotoDeleteTranslatedSettingsIntent(v),

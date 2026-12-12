@@ -75,7 +75,6 @@ from puripuly_heart.app.ports.settings_view import (
     QwenBeijingApiHostEdit,
     QwenRegionEdit,
     QwenSingaporeApiHostEdit,
-    ReadingSetting,
     ReadingSettingsIntent,
     ScribeSpeakerDiarizationEdit,
     SelfSttProviderEdit,
@@ -153,7 +152,6 @@ from puripuly_heart.core.chatbox_format import (
 from puripuly_heart.core.diagnostics import exception_diagnostics
 from puripuly_heart.core.http_extensions import http_extension_secret_key
 from puripuly_heart.core.language import get_stt_compatibility_warning
-from puripuly_heart.core.readings.assets import READING_DICTIONARY_ID
 from puripuly_heart.core.stt.custom import (
     CustomSTTConfigurationError,
     normalize_custom_stt_extra,
@@ -950,7 +948,7 @@ class SettingsView(ft.Column):
             self._chatbox_source_text,
             self._osc_connection_text,
             self._clipboard_auto_translate_text,
-            *self._reading_buttons.values(),
+            *(button for _, button in self._readings_views),
             *(button for _, button in self._model_assets_labels),
             self._activation_notice_button,
             self._audio_test_text,
@@ -1620,25 +1618,7 @@ class SettingsView(ft.Column):
         )
 
         self._model_assets_labels: list[tuple[ft.Text, ft.Container]] = []
-        self._reading_titles = {}
-        self._reading_buttons = {}
-        reading_cards = []
-        for setting in READING_SETTINGS:
-            title = ft.Text(
-                t(f"settings.readings.{setting}"),
-                size=24,
-                weight=ft.FontWeight.BOLD,
-                color=COLOR_SECONDARY,
-            )
-            button = self._build_clickable_text(
-                t("settings.option.off"),
-                lambda e, key=setting: self._toggle_reading(key),
-                toggle=True,
-            )
-            button.tooltip = t(f"settings.description.readings.{setting}")
-            self._reading_titles[setting] = title
-            self._reading_buttons[setting] = button
-            reading_cards.append(self._wrap_unit_card(title=title, value=button))
+        self._readings_views: list[tuple[ft.Text, ft.Container]] = []
 
         self._telemetry_enabled_text = self._build_clickable_text(
             t("settings.telemetry.state.off"),
@@ -1857,9 +1837,8 @@ class SettingsView(ft.Column):
                 vrchat_mic_intercept=vrc_mic_card,
                 telemetry_enabled=self._telemetry_enabled_card,
                 activation_notice=self._activation_notice_card,
-                model_assets=self._build_model_assets_card(READING_DICTIONARY_ID),
+                activation_notice_middle=self._wrap_empty_unit_card(),
                 activation_notice_trailing=self._wrap_empty_unit_card(),
-                readings=tuple(reading_cards),
             ),
             placeholder_factory=lambda: self._vrchat_osc_card,
         )
@@ -2248,7 +2227,10 @@ class SettingsView(ft.Column):
             actions=(self._desktop_overlay_primary_action, self._desktop_overlay_open_agent_action),
         )
         self._overlay_empty_card = self._wrap_empty_unit_card()
-        self._overlay_desktop_reset_spacer = self._wrap_empty_unit_card()
+        self._overlay_vr_readings_card, self._overlay_vr_readings_text = self._build_readings_card()
+        self._overlay_desktop_readings_card, self._overlay_desktop_readings_text = (
+            self._build_readings_card()
+        )
 
         self._overlay_surface = compose_settings_overlay_surface(
             SettingsOverlaySurfaceSlots(
@@ -2261,12 +2243,13 @@ class SettingsView(ft.Column):
                 offset_y=self._overlay_offset_y_card,
                 text_scale=self._overlay_text_scale_card,
                 vr_reset=self._overlay_vr_reset_card,
+                vr_readings=self._overlay_vr_readings_card,
                 desktop_size=self._desktop_overlay_size_card,
                 desktop_lock=self._desktop_overlay_lock_card,
                 desktop_background_alpha=self._desktop_overlay_background_alpha_card,
                 desktop_swap_caption_languages=self._desktop_overlay_swap_caption_languages_card,
+                desktop_readings=self._overlay_desktop_readings_card,
                 desktop_reset=self._overlay_desktop_reset_card,
-                desktop_reset_spacer=self._overlay_desktop_reset_spacer,
                 desktop_status=self._desktop_overlay_status_card,
                 desktop_status_trailing=self._overlay_empty_card,
             ),
@@ -4150,7 +4133,7 @@ class SettingsView(ft.Column):
             if general.clipboard_auto_translate_enabled
             else "settings.clipboard_auto_translate.off"
         )
-        self._sync_reading_cards()
+        self._sync_readings_card()
         self._sync_telemetry_enabled_card(general)
         self._sync_activation_notice_card()
         self._sync_photo_setting_cards()
@@ -7226,24 +7209,95 @@ class SettingsView(ft.Column):
             )
         )
 
-    def _toggle_reading(self, setting: ReadingSetting) -> None:
+    def _build_readings_card(self) -> tuple[SettingsUnitCard, ft.Container]:
+        title = ft.Text(
+            t("settings.readings"),
+            size=24,
+            weight=ft.FontWeight.BOLD,
+            color=COLOR_SECONDARY,
+        )
+        button = self._build_clickable_text(
+            t("settings.option.off"),
+            self._on_readings_click,
+            max_lines=2,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        button.disabled = True
+        self._readings_views.append((title, button))
+        return self._wrap_unit_card(title=title, value=button), button
+
+    def _selected_reading_settings(self) -> tuple[str, ...]:
+        if self._general_snapshot is None:
+            return ()
+        return tuple(
+            setting for setting in READING_SETTINGS if getattr(self._general_snapshot, setting)
+        )
+
+    def _readings_display_label(self) -> str:
+        selected = self._selected_reading_settings()
+        if not selected:
+            return t("settings.option.off")
+        if len(selected) == 1:
+            return t(f"settings.readings.{selected[0]}")
+        return t("settings.readings.count", count=len(selected))
+
+    def _on_readings_click(self, e) -> None:
+        if (
+            not is_control_mounted(self)
+            or self._general_snapshot is None
+            or (e is not None and getattr(getattr(e, "control", None), "disabled", False))
+            or all(button.disabled for _, button in self._readings_views)
+        ):
+            return
+        options = [
+            OptionItem(
+                value=setting,
+                label=t(f"settings.readings.{setting}"),
+            )
+            for setting in READING_SETTINGS
+        ]
+        SettingsModal(
+            self.page,
+            t("settings.readings.modal_title"),
+            options,
+            lambda _value: None,
+            show_description=False,
+            multi_select=True,
+            min_selected=0,
+            on_selection_change=self._on_readings_changed,
+        ).open(self._selected_reading_settings())
+
+    def _on_readings_changed(self, values: tuple[str, ...]) -> None:
         if self._general_snapshot is None:
             return
-        enabled = not getattr(self._general_snapshot, setting)
-        self._general_snapshot = replace(self._general_snapshot, **{setting: enabled})
-        button = self._reading_buttons[setting]
-        button.content.value = t("settings.option.on" if enabled else "settings.option.off")
-        self._animate_toggle(button, enabled)
-        self._emit_settings_changed(ReadingSettingsIntent(setting, enabled))
+        selected = set(values)
+        changes = [
+            (setting, setting in selected)
+            for setting in READING_SETTINGS
+            if getattr(self._general_snapshot, setting) != (setting in selected)
+        ]
+        if not changes:
+            return
+        self._invalidate_overlay_cascade()
+        self._general_snapshot = replace(
+            self._general_snapshot,
+            **{setting: enabled for setting, enabled in changes},
+        )
+        self._sync_readings_card()
+        for setting, enabled in changes:
+            self._emit_settings_changed(ReadingSettingsIntent(setting, enabled))
 
-    def _sync_reading_cards(self) -> None:
-        for setting, button in self._reading_buttons.items():
-            enabled = self._general_snapshot is not None and getattr(
-                self._general_snapshot, setting
-            )
-            button.content.value = t("settings.option.on" if enabled else "settings.option.off")
-            button.tooltip = t(f"settings.description.readings.{setting}")
-            self._reading_titles[setting].value = t(f"settings.readings.{setting}")
+    def _sync_readings_card(self) -> None:
+        title_text = t("settings.readings")
+        value_text = self._readings_display_label()
+        disabled = self._general_snapshot is None
+        for title, button in self._readings_views:
+            title.value = title_text
+            self._set_unit_card_value_text(button, value_text)
+            button.disabled = disabled
+            if disabled:
+                self._disable_card_hover(button)
+            _update_control_if_mounted(button)
 
     def _on_clipboard_auto_translate_click(self, e) -> None:
         """Toggle clipboard auto-translate immediately from the unit card."""
@@ -7490,7 +7544,7 @@ class SettingsView(ft.Column):
         self._osc_connection_title.value = t("settings.osc.connection.title")
         self._chatbox_source_title.value = t("settings.chatbox_include_source")
         self._clipboard_auto_translate_title.value = t("settings.clipboard_auto_translate")
-        self._sync_reading_cards()
+        self._sync_readings_card()
         self._photo_enabled_title.value = t("settings.photo.enabled.title")
         self._photo_model_title.value = t("settings.photo.model.title")
         self._photo_route_title.value = t("settings.photo.route.title")

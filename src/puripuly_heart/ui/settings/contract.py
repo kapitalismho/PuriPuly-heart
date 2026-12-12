@@ -248,9 +248,8 @@ class SettingsGeneralSurfaceSlots:
     vrchat_mic_intercept: ft.Control
     telemetry_enabled: ft.Control
     activation_notice: ft.Control
-    model_assets: ft.Control
+    activation_notice_middle: ft.Control
     activation_notice_trailing: ft.Control
-    readings: tuple[ft.Control, ft.Control, ft.Control]
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,12 +275,13 @@ class SettingsOverlaySurfaceSlots:
     offset_y: ft.Control
     text_scale: ft.Control
     vr_reset: ft.Control
+    vr_readings: ft.Control
     desktop_size: ft.Control
     desktop_lock: ft.Control
     desktop_background_alpha: ft.Control
     desktop_swap_caption_languages: ft.Control
+    desktop_readings: ft.Control
     desktop_reset: ft.Control
-    desktop_reset_spacer: ft.Control
     desktop_status: ft.Control
     desktop_status_trailing: ft.Control
 

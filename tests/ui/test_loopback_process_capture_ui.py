@@ -341,6 +341,44 @@ def test_settings_modal_multi_select_toggles_without_closing(monkeypatch) -> Non
         page.loop.close()
 
 
+def test_settings_modal_multi_select_allows_clearing_when_min_selected_is_zero(
+    monkeypatch,
+) -> None:
+    page = LoopPage()
+    changes: list[tuple[str, ...]] = []
+    modal = SettingsModal(
+        page=page,
+        title="Reading Guides",
+        options=[
+            OptionItem(value="japanese_furigana", label="Japanese furigana"),
+            OptionItem(value="korean_romanization", label="Korean romanization"),
+        ],
+        on_select=lambda _value: None,
+        multi_select=True,
+        min_selected=0,
+        on_selection_change=lambda values: changes.append(values),
+    )
+    try:
+        modal.open(())
+        first, second = modal._option_list.controls
+        for card in (first, second):
+            Mount(monkeypatch, card, page)
+
+        first.on_click(None)
+        second.on_click(None)
+        first.on_click(None)
+        second.on_click(None)
+        assert changes == [
+            ("japanese_furigana",),
+            ("japanese_furigana", "korean_romanization"),
+            ("korean_romanization",),
+            (),
+        ]
+        assert page.closed == []
+    finally:
+        page.loop.close()
+
+
 def test_settings_modal_renders_unsectioned_options_without_loading_section() -> None:
     modal = SettingsModal(
         page=SimpleNamespace(open=lambda *_a, **_k: None, close=lambda *_a, **_k: None),
