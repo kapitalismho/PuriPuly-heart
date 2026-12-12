@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ _QUEUE_BYTES = 64_000
 _QUEUE_FRAMES = 128
 _TAIL_FRAME_S = 0.1
 _TAIL_FRAMES = 30
+_QUIET_TAIL_FRAMES = math.ceil(_TEXT_QUIET_S / _TAIL_FRAME_S)
 _SILENCE = bytes(3_200)
 
 logger = logging.getLogger(__name__)
@@ -101,6 +103,7 @@ class _Target:
 
     def reset_evidence(self) -> None:
         self.has_speech = False
+        self.tail_frames = 0
         self.sent_speech_at = None
         self.has_translation = self.has_input = self.same_language = self.other_language = False
 
@@ -259,12 +262,19 @@ class DirectVoiceChannel:
             self._append_text(0, text)
 
     def _on_translation(self, lane: _Target, text: str) -> None:
-        if self._accepts(lane):
-            if not lane.has_translation and text.strip():
+        if not self._accepts(lane):
+            return
+        if text.strip():
+            if self._gated and lane.tail_frames < _QUIET_TAIL_FRAMES:
+                if not lane.tail_frames:
+                    lane.next_tail_at = asyncio.get_running_loop().time() + _TAIL_FRAME_S
+                    lane.wake.set()
+                lane.tail_frames = _QUIET_TAIL_FRAMES
+            if not lane.has_translation:
                 lane.has_translation = True
                 if self._on_target_progress is not None:
                     self._on_target_progress(lane.language)
-            self._append_text(1 + lane.index, text)
+        self._append_text(1 + lane.index, text)
 
     def _source_only(self, lane: _Target) -> bool:
         if lane.other_language:

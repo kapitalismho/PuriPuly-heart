@@ -220,6 +220,63 @@ async def test_gate_drains_paced_audio_but_can_receive_after_three_seconds(clock
         await h.channel.close()
 
 
+async def test_muted_translation_keeps_only_its_own_audio_clock_running_until_quiet(clock):
+    h = Harness()
+    try:
+        h.channel.feed(b"\x01\0", speech=True)
+        await clock.advance()
+        en, ja = h.sessions["en"][0], h.sessions["ja"][0]
+        h.channel.gate_closed()
+        ja.translation("四時")
+        await clock.advance()
+        for _ in range(28):
+            await clock.advance(0.101)
+        en.translation("Not three")
+        ja.translation(" ")
+        for _ in range(6):
+            await clock.advance(0.101)
+        assert en.audio[1:] == [bytes(3200)] * 34
+        assert ja.audio[1:] == [bytes(3200)] * 30
+        assert h.snapshots[-1].translations == ("Not three", "四時")
+        en.translation(", but four")
+        for _ in range(10):
+            await clock.advance(0.101)
+        final = h.snapshots[-1]
+        assert final.final and final.translations == ("Not three, but four", "四時")
+        sent = len(en.audio)
+        en.translation(" stale")
+        await clock.advance(0.2)
+        assert len(en.audio) == sent and h.snapshots[-1] == final
+    finally:
+        await h.channel.close()
+
+
+async def test_late_muted_fragment_restarts_padding_but_never_past_settlement(clock):
+    h = Harness(("en",))
+    try:
+        h.channel.feed(b"\x01\0", speech=True)
+        await clock.advance()
+        session = h.sessions["en"][0]
+        h.channel.gate_closed()
+        await clock.advance()
+        for _ in range(32):
+            await clock.advance(0.101)
+        assert len(session.audio) == 31
+        session.translation("late")
+        await clock.advance()
+        await clock.advance(0.101)
+        assert session.audio[1:] == [bytes(3200)] * 31
+        for _ in range(47):
+            session.translation(" more")
+            await clock.advance(0.101)
+        assert h.snapshots[-1].final
+        sent = len(session.audio)
+        await clock.advance(0.2)
+        assert len(session.audio) == sent
+    finally:
+        await h.channel.close()
+
+
 async def test_slow_target_and_late_timer_do_not_burst_silence_or_hold_sibling(clock):
     h = Harness()
     captured, zero = b"\x01\x00", bytes(3200)
