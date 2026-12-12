@@ -41,6 +41,8 @@ Chatbot admission, photo translation and support reception have separate switche
 
 Relay owns its dedicated D1 and [migrations](migrations/). Broker reads aggregates through its `AGENT_USAGE_DB` binding to the same `AGENT_USAGE_D1_DATABASE_ID_PRODUCTION`, not Broker's own DB. For the timestamp rollout, [migration 0008](migrations/0008_photo_request_timestamp.sql) and compatible Relay code precede the Broker reader. [Broker's report guide](../broker/README.md#daily-discord-report) explains what its counts mean. Code-only deployment leaves `apply_migrations` off; pending migrations need an explicit decision because database changes do not roll back with Worker code.
 
+`GEMINI_DECISION_TIER` in [wrangler.jsonc](wrangler.jsonc) must match the Google project's billing (`free` or `paid`); the preparer refuses to deploy without it, because Relay cannot price Google classification otherwise. Attempts that end without a usage receipt are counted per model in `provider_missing_usage_daily` by `outcome`: `provider_error` (non-2xx or a failed stream event), `network_error`, `timeout` (Relay's deadline), `aborted` (client or Relay cancellation), `invalid_response`, `interrupted` (stream ended without a terminal event) or `no_usage` (completed without usage).
+
 ## Support Reports
 
 A user click authorizes a support upload that can contain conversation and logs. This is a separate data path from normal usage accounting. The [privacy policy](../../PRIVACY.md#6-puri-assistant-and-voluntary-support-reports) describes the distinction.
