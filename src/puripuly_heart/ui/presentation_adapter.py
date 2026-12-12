@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ from puripuly_heart.app.ports.ui_presentation import (
     UiPresentationPort,
 )
 from puripuly_heart.core.readings import ReadingService
+from puripuly_heart.domain.models import Transcript
 from puripuly_heart.ui.event_bridge import (
     AppDashboardEventDestination,
     AppHistoryEventDestination,
@@ -101,6 +103,11 @@ class FletUiPresentationAdapter:
             run_task(coroutine_factory, *args)
             return True
         return False
+
+    @property
+    def mic_final_sink(self) -> Callable[[Transcript], None] | None:
+        dictation = getattr(self._app, "dictation_source", None)
+        return dictation.publish_final if dictation is not None else None
 
     def create_ui_event_bridge(
         self,

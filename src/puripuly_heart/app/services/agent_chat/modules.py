@@ -88,6 +88,7 @@ MODULE_FIELDS = {
         "overlay.desktop_size",
         "osc.connection",
         "chatbox.source.enabled",
+        "chatbox.source.format",
         "chatbox.activation_notice.enabled",
         "vrc_mic_intercept.enabled",
     ),

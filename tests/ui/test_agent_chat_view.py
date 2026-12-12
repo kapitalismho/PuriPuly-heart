@@ -636,6 +636,184 @@ async def test_voice_dictation_fills_input_and_stop_sends():
 
 
 @pytest.mark.asyncio
+async def test_voice_accepts_independent_mic_finals_once_without_translation():
+    from time import monotonic
+
+    from puripuly_heart.core.audio.ownership import AudioSegmentIdentity
+    from puripuly_heart.core.stt.backend import (
+        STTProviderTurnIdentity,
+        STTProviderTurnTerminal,
+        STTRecognitionUnit,
+    )
+    from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionUnitIdentity
+    from puripuly_heart.ui.app import _AgentDictationSource
+    from tests.helpers.fakes import RecordingOscQueue
+    from tests.helpers.translation_owners import compose_translation_test_harness
+
+    app = SimpleNamespace(
+        conversation_history=ConversationHistory(), view_dashboard=SimpleNamespace(is_stt_on=True)
+    )
+    app.dictation_source = _AgentDictationSource(app)
+    harness = compose_translation_test_harness(
+        stt=None, llm=None, osc=RecordingOscQueue(), low_latency_mode=False, ui_queue_maxsize=32
+    )
+    harness.self_owner.mic_final_sink = FletUiPresentationAdapter(app).mic_final_sink
+    view, tasks = view_for(Owner(snapshot()), dictation=app.dictation_source)
+    stream = RecognitionStreamIdentity("self", 1, 2, "epoch", ("gemini_transcribe",))
+
+    async def receive(index: int, *, at: float | None = None) -> None:
+        await harness.self_owner.handle_recognition_unit(
+            STTRecognitionUnit(
+                RecognitionUnitIdentity(stream, uuid4(), index), "네", observed_at=at
+            )
+        )
+
+    try:
+        await harness.start()
+        view._input.value = "기존"
+        view._voice_tile._on_click()
+        await harness.self_owner.submit_text("manual")
+        await harness.self_owner.handle_stt_event(
+            STTProviderTurnTerminal(
+                STTProviderTurnIdentity(
+                    AudioSegmentIdentity(1, 1, uuid4(), 1), "epoch", "turn", ("rolling_free",)
+                ),
+                "degraded",
+                text="provisional",
+                text_authority="degraded",
+                failure_reason="provider_final_timeout",
+                epoch_disposition="retire",
+            )
+        )
+        await receive(1, at=monotonic() - 1)
+        assert view._input.value == "기존"
+        await receive(2)
+        await receive(3)
+        assert view._input.value == "기존 네 네"
+        view._stop_dictation(send=False)
+        await receive(4)
+        assert view._input.value == "기존 네 네"
+    finally:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await harness.stop()
+
+
+async def receive_gemini_receipt_before_and_after_recording_start(self_owner):
+    from time import monotonic
+
+    from puripuly_heart.core.stt.backend import STTRecognitionUnit
+    from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionUnitIdentity
+
+    stream = RecognitionStreamIdentity("self", 1, 2, "epoch", ("gemini_transcribe",))
+    for i, (word, offset) in enumerate((("old", -1.0), (",current", 0.0)), 1):
+        await self_owner.handle_recognition_unit(
+            STTRecognitionUnit(
+                RecognitionUnitIdentity(stream, uuid4(), i),
+                word,
+                observed_at=monotonic() + offset,
+                estimated_last_speech_at=monotonic() - 2.0,
+            )
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("low_latency", [False, True])
+async def test_voice_filters_queued_gemini_receipts_across_recording_start(low_latency):
+    from puripuly_heart.ui.app import _AgentDictationSource
+    from tests.helpers.fakes import RecordingOscQueue
+    from tests.helpers.translation_owners import compose_translation_test_harness
+
+    harness = compose_translation_test_harness(
+        stt=None,
+        llm=None,
+        osc=RecordingOscQueue(),
+        low_latency_mode=low_latency,
+        low_latency_finalize_wait_ms=400,
+    )
+    app = SimpleNamespace(
+        conversation_history=ConversationHistory(), view_dashboard=SimpleNamespace(is_stt_on=True)
+    )
+    app.dictation_source = _AgentDictationSource(app)
+    presentation = FletUiPresentationAdapter(app)
+    harness.self_owner.mic_final_sink = presentation.mic_final_sink
+    bridge = presentation.create_ui_event_bridge(
+        event_queue=harness.ui_events, runtime_logging=None
+    )
+    owner = Owner(snapshot())
+    view, tasks = view_for(owner, dictation=app.dictation_source)
+    try:
+        await harness.start()
+        view._voice_tile._on_click()
+        await receive_gemini_receipt_before_and_after_recording_start(harness.self_owner)
+        assert not harness.ui_events.empty()
+        assert view._input.value == "current"
+        if low_latency:
+            assert harness.self_owner.merge_buffer is not None
+        view._voice_tile._on_click()
+        await harness.translation_turns.wait_for_idle()
+        while not harness.ui_events.empty():
+            await bridge._handle_event(harness.ui_events.get_nowait())
+        await asyncio.gather(*tasks, return_exceptions=True)
+        assert [call for call in owner.calls if call[0] == "send"] == [("send", "current")]
+    finally:
+        view._stop_dictation(send=False)
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await harness.stop()
+
+
+@pytest.mark.asyncio
+async def test_started_application_delivers_fresh_self_finals_to_voice_draft(tmp_path, monkeypatch):
+    from puripuly_heart.composition.application_runtime import compose_application_runtime
+    from puripuly_heart.ui.app import _AgentDictationSource
+    from tests.app.test_application_control_contract import isolated_settings
+
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(path)
+    host = SimpleNamespace(
+        conversation_history=ConversationHistory(),
+        view_dashboard=SimpleNamespace(is_stt_on=True, set_self_turn=lambda _snapshot: None),
+    )
+    host.dictation_source = _AgentDictationSource(host)
+    application = compose_application_runtime(
+        presentation=FletUiPresentationAdapter(host), config_path=path
+    )
+    owner = Owner(snapshot())
+    view, tasks = view_for(owner, dictation=host.dictation_source)
+    try:
+        await application.start()
+        view._input.value = "draft"
+        view._voice_tile._on_click()
+        await receive_gemini_receipt_before_and_after_recording_start(
+            application.control().pipeline.self_translation_channel
+        )
+        assert view._input.value == "draft current"
+        assert not any(
+            record.turn_status == "complete"
+            for record in host.conversation_history.conversation_records
+        )
+        view._stop_dictation(send=False)
+        assert view._input.value == "draft current"
+        async with asyncio.timeout(5):
+            while not any(
+                record.channel == "self" and record.turn_status == "complete"
+                for record in host.conversation_history.conversation_records
+            ):
+                await asyncio.sleep(0.01)
+        assert [
+            record.source_text
+            for record in host.conversation_history.conversation_records
+            if record.channel == "self"
+        ] == ["old,current"]
+        assert view._input.value == "draft current"
+        assert not [call for call in owner.calls if call[0] == "send"]
+    finally:
+        view._stop_dictation(send=False)
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await application.stop()
+
+
+@pytest.mark.asyncio
 async def test_voice_limit_ends_dictation_and_keeps_text(monkeypatch):
     monkeypatch.setattr(agent_chat, "DICTATION_LIMIT_S", 0.01)
     owner = Owner(snapshot())

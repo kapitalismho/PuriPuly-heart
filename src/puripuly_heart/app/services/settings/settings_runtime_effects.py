@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from puripuly_heart.app.ports.desktop_overlay import DesktopOverlayRuntimeEffectsPort
 from puripuly_heart.app.ports.overlay_calibration import (
@@ -46,6 +46,7 @@ from puripuly_heart.app.wiring.wiring_stt_factory import (
     build_self_stt_runtime_signature_from_vnext,
 )
 from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
+    build_translation_runtime_config,
     replace_translation_runtime_settings,
 )
 from puripuly_heart.config.prompts import resolve_system_prompt
@@ -62,6 +63,7 @@ from puripuly_heart.core.orchestrator.configuration import (
     TranslationRuntimeConfigChange,
 )
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
+from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine
 
 from .settings_projection import SettingsProjectionOwner
 
@@ -69,6 +71,7 @@ from .settings_projection import SettingsProjectionOwner
 @dataclass(slots=True)
 class SettingsRuntimeEffectsState:
     audio_test_signature: object | None = None
+    preset_language_cleanup: set[str] = field(default_factory=set)
 
 
 def managed_gemma_prefix_refresh_required(
@@ -406,28 +409,64 @@ class SettingsRuntimeEffectsAdapter:
     def sync_stt_signatures(self, settings: AppSettingsVNext) -> None:
         self._sync_stt_signatures(settings)
 
+    def preset_configuration_converged(self, settings: AppSettingsVNext) -> bool:
+        owner = self._pipeline.translation_runtime_configuration
+        if owner is None or self._state.preset_language_cleanup:
+            return False
+        current = owner.snapshot().value
+        return current == build_translation_runtime_config(
+            project_translation_runtime_settings_from_vnext(self._canonical_settings(settings)),
+            current=current,
+        )
+
+    async def apply_preset_configuration(self, settings: AppSettingsVNext) -> None:
+        owner = self._pipeline.translation_runtime_configuration
+        if owner is None:
+            return
+        current = owner.snapshot().value
+        next_config = build_translation_runtime_config(
+            project_translation_runtime_settings_from_vnext(self._canonical_settings(settings)),
+            current=current,
+        )
+        pending = self._state.preset_language_cleanup
+        if next_config != current:
+            change = owner.replace(next_config)
+            if change.self_language_changed:
+                pending.add("self")
+            if change.peer_language_changed:
+                pending.add("peer")
+        for channel in ("self", "peer"):
+            if channel in pending:
+                await self._clear_language_runtime_state(channel, strict_runtime_errors=True)
+                pending.remove(channel)
+
     def _self_runtime_converged(self, settings: AppSettingsVNext) -> bool | None:
         capture_provider = getattr(self, "_self_capture", None)
         capture = capture_provider() if callable(capture_provider) else None
         if capture is None:
             return None
         expected = build_self_capture_session_config_from_vnext(self._canonical_settings(settings))
-        if not capture.snapshot.desired_active:
-            runtime = getattr(self._pipeline, "local_asr_runtime", None)
-            channel = runtime.snapshot.channel_for("self") if runtime is not None else None
+        snapshot = capture.snapshot
+        runtime = getattr(self._pipeline, "local_asr_runtime", None)
+        channel = runtime.snapshot.channel_for("self") if runtime is not None else None
+        if not snapshot.desired_active:
+            attached = runtime.current_provider("self") if runtime is not None else None
+            if (
+                isinstance(attached, ScopedRecognitionEngine)
+                and attached.is_live
+                and attached.scoped_settings_scope != expected.provider_configuration_scope
+            ):
+                return False
             return (
                 False
                 if (
-                    capture.snapshot.failure_reason is not None
+                    snapshot.failure_reason is not None
                     and (channel is None or channel.provider_id != expected.provider_id)
                 )
                 else None
             )
-        local_asr_runtime = getattr(self._pipeline, "local_asr_runtime", None)
-        if local_asr_runtime is None:
+        if channel is None:
             return False
-        snapshot = capture.snapshot
-        channel = local_asr_runtime.snapshot.channel_for("self")
         provider_status = getattr(snapshot.provider_status, "value", snapshot.provider_status)
         return bool(
             channel.provider_id == expected.provider_id
@@ -516,7 +555,7 @@ class SettingsRuntimeEffectsAdapter:
             self._clipboard.strict_runtime_errors = previous_strict_runtime_errors
         await self._provisioning.inspect_cpu()
         await self._provisioning.inspect_gpu(
-            explicit_intent=self._gpu.state_provider().selected_provider_requires_model,
+            explicit_intent=bool(self._gpu.state_provider().selected_model_ids),
         )
         self._clear_local_pending()
 

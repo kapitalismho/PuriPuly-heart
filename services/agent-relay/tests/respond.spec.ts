@@ -381,8 +381,8 @@ describe('authenticated agent relay', () => {
     const warn = vi.spyOn(console, 'warn');
     const consoleError = vi.spyOn(console, 'error');
     const response = await relay.fetch(request(), env);
-    expect(response.status).toBe(502);
-    expect(await response.json()).toMatchObject({ error: { code: 'upstream_capability_unavailable' } });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: 'service_shutdown' } });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(log).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();
@@ -396,8 +396,8 @@ describe('authenticated agent relay', () => {
     expect(await rejected.text()).not.toContain('synthetic-test-key');
     fetch.mockRejectedValueOnce(new Error('private input synthetic-test-key'));
     const offline = await relay.fetch(request(), env);
-    expect(offline.status).toBe(502);
-    expect(await offline.text()).not.toContain('synthetic-test-key');
+    expect(offline.status).toBe(503);
+    expect(await offline.json()).toMatchObject({ error: { code: 'service_shutdown', message: expect.not.stringContaining('synthetic-test-key') } });
     fetch.mockResolvedValueOnce(new Response('private input synthetic-test-key'));
     expect((await relay.fetch(request(), env)).status).toBe(502);
     fetch.mockResolvedValueOnce(responseEvents({ output: [] }));

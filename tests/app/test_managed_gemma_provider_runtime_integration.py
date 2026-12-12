@@ -19,17 +19,17 @@ from puripuly_heart.config.translation_values import (
     TranslationConnection,
     TranslationModel,
 )
+from puripuly_heart.core.runtime.provider_handle import ProviderRuntimeHandle
 
 
-class RecordingLlmRuntime:
+class RecordingLlmRuntime(ProviderRuntimeHandle):
     def __init__(self, events: list[object]) -> None:
+        super().__init__(name="recording-llm", provider=object())
         self.events = events
-        self.provider = object()
 
     async def replace_provider(self, provider: object | None, *, start: bool) -> object | None:
         assert start is False
-        previous = self.provider
-        self.provider = provider
+        previous = await super().replace_provider(provider, start=start)
         self.events.append(("replace", provider))
         return previous
 
@@ -563,6 +563,7 @@ async def _composed_signature_application(
         root.mkdir()
         monkeypatch.setenv(name, str(root))
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-signature-test")
+    monkeypatch.setenv("SONIOX_API_KEY", "isolated-stt-transport")
     monkeypatch.setattr(
         runtime_profile, "default_threads_profile_path", lambda: tmp_path / "threads.json"
     )
@@ -944,3 +945,39 @@ async def test_composed_initial_binding_retains_launch_snapshot_when_intent_adva
             fixture.control, "Synthetic completed advanced snapshot consumer."
         )
         assert fixture.native.readiness.effective_backend == "cpu"
+
+
+@pytest.mark.asyncio
+async def test_managed_gemma_preset_remains_converged_after_another_language_prefix(
+    tmp_path, monkeypatch
+):
+    async with _composed_signature_application(tmp_path, monkeypatch) as fixture:
+        enabled = await _control_operation(
+            fixture.control, "translation.set", {"enabled": True}, "enable-managed-preset"
+        )
+        assert enabled["status"] == "applied"
+        current = fixture.app.compatibility_settings()
+        candidate = replace(
+            current,
+            intent=replace(
+                current.intent,
+                languages=replace(current.intent.languages, secondary_target_language="ja"),
+            ),
+        )
+        outcome = await fixture.app.apply_preset_candidate(candidate)
+        assert outcome.saved and outcome.applied
+        selected = managed_gemma_selection(candidate)
+        translated = await fixture.native.translate(
+            backend=selected.backend,
+            source_language=selected.source_language,
+            target_language="ja",
+            system_prompt="synthetic secondary language prefix",
+            user_message="synthetic input for the secondary target",
+            vulkan_device=selected.vulkan_device,
+        )
+        assert translated.text == "translated"
+        assert fixture.native.readiness.target_language == "ja"
+        assert fixture.app.state().translation_runtime_ready
+        assert fixture.app.preset_runtime_converged(candidate)
+        assert fixture.construction.calls == ["initial"]
+        assert len(fixture.commands) == 1

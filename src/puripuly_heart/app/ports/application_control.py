@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from puripuly_heart.core.voice_input.decision import DecisionResult
 
 
 class ApplicationControl(Protocol):
@@ -15,6 +18,8 @@ class ApplicationControl(Protocol):
     def capabilities(self) -> dict: ...
 
     async def query(self, name: str, arguments: dict) -> dict: ...
+
+    async def interpret_voice(self, transcript: str) -> DecisionResult: ...
 
     async def submit(
         self,

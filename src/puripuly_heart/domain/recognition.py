@@ -105,6 +105,7 @@ class RecognitionTextOrigin:
     native: NativeTranscriptionEvidence | None = None
     source_binding: Literal["stream_scoped", "local_segment"] = "stream_scoped"
     order_basis: Literal["provider_receipt", "source_order"] = "provider_receipt"
+    observed_at: float | None = None
 
 
 def slice_recognition_origins(

@@ -6,6 +6,8 @@ Relay turns an authenticated request into a model call. The Python app owns the 
 
 [Broker](../broker/README.md#puri-installation-tokens) authenticates the installation; model and support requests require its bearer even on loopback. [Protocol contracts](src/contracts.ts) and [model instructions](prompts/agent/) ship with the **Worker**, not with an already installed Python client. Roll out support for a new client protocol on Relay first. During the transition, old supported clients still speak the old protocol.
 
+The current app requests protocol **v10**, which replaces the Japanese Parakeet CPU choice with Kanaria. Relay retains separate v6/v7/v8/v9 contracts for older clients. Deploy v10-capable Relay code before distributing the updated app; updating the Python client alone does not update the remote catalog.
+
 ## Local Development
 
 After [workspace setup](../README.md#local-verification), a contract or tool-schema change can be checked with synthetic requests from the repository root:
@@ -38,6 +40,8 @@ Chatbot admission, photo translation and support reception have separate switche
 ## Daily Usage Reporting
 
 Relay owns its dedicated D1 and [migrations](migrations/). Broker reads aggregates through its `AGENT_USAGE_DB` binding to the same `AGENT_USAGE_D1_DATABASE_ID_PRODUCTION`, not Broker's own DB. For the timestamp rollout, [migration 0008](migrations/0008_photo_request_timestamp.sql) and compatible Relay code precede the Broker reader. [Broker's report guide](../broker/README.md#daily-discord-report) explains what its counts mean. Code-only deployment leaves `apply_migrations` off; pending migrations need an explicit decision because database changes do not roll back with Worker code.
+
+`GEMINI_DECISION_TIER` in [wrangler.jsonc](wrangler.jsonc) must match the Google project's billing (`free` or `paid`); the preparer refuses to deploy without it, because Relay cannot price Google classification otherwise. Attempts that end without a usage receipt are counted per model in `provider_missing_usage_daily` by `outcome`: `provider_error` (non-2xx or a failed stream event), `network_error`, `timeout` (Relay's deadline), `aborted` (client or Relay cancellation), `invalid_response`, `interrupted` (stream ended without a terminal event) or `no_usage` (completed without usage).
 
 ## Support Reports
 

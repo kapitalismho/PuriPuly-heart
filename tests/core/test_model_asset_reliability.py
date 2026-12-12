@@ -18,7 +18,8 @@ from puripuly_heart.core import feature_diagnostics, network_clients
 from puripuly_heart.core.diagnostics import diagnostic_operation, serialize_diagnostics
 from puripuly_heart.core.local_asr import local_stt_runtime_installer as installer
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    GRANITE_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
+    LOCAL_GPU_MODEL_IDS,
     LOCAL_QWEN_GPU_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
     load_local_stt_asset_manifest,
@@ -39,7 +40,7 @@ from tests.core.runtime.test_local_asr_provisioning import (
     _owner,
 )
 
-ASR_IDS = (*REQUIRED_CPU_LOCAL_STT_MODEL_IDS, LOCAL_QWEN_GPU_MODEL_ID)
+ASR_IDS = (*REQUIRED_CPU_LOCAL_STT_MODEL_IDS, *LOCAL_GPU_MODEL_IDS)
 SOURCE_ERRORS = (
     "download_failed",
     "download_timeout",
@@ -546,7 +547,7 @@ async def test_cancelled_deletion_retains_real_lease_until_worker_settles(
 
     else:
         owner = _owner(MutableProvisioningBackend(_all_states()), model_root=tmp_path)
-        model_id = GRANITE_MODEL_ID
+        model_id = COHERE_NANO_MODEL_ID
         install = tmp_path / load_local_stt_asset_manifest(model_id).install_dirname
 
         def operation():
@@ -658,7 +659,7 @@ async def test_source_causes_reach_asset_results_when_optional_sinks_fail(
             model_root=tmp_path / "asr-models",
             cpu_model_inspector=backend.inspect_cpu,
             gpu_model_inspector=backend.inspect_gpu,
-            gpu_manifest_loader=lambda: manifest,
+            gpu_manifest_loader=lambda model_id: manifest,
             huggingface_downloader=Downloader(),
             state_changed=unavailable,
             diagnostic_sink=unavailable,

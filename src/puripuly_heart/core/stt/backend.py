@@ -40,6 +40,7 @@ class STTChannelAvailability(str, Enum):
 class STTSessionProjection:
     mode: Literal["legacy", "scoped"] = "legacy"
     provider_epoch_id: str | None = None
+    command: bool = False
 
     def __post_init__(self) -> None:
         if self.mode == "scoped":
@@ -48,6 +49,8 @@ class STTSessionProjection:
             return
         if self.mode != "legacy":
             raise ValueError(f"unknown STT session projection mode: {self.mode!r}")
+        if self.command:
+            raise ValueError("command STT requires a scoped projection")
         if self.provider_epoch_id is not None:
             raise ValueError("legacy STT session projection cannot have a provider epoch")
 

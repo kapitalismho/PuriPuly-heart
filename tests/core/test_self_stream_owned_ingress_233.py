@@ -303,6 +303,92 @@ async def test_submitted_pcm_input_does_not_complete_scoped_source_obligation():
 
 
 @pytest.mark.asyncio
+async def test_rolling_fallback_preserves_successor_speech_while_sealing_gemini():
+    sender = Sender()
+    clock = SystemClock()
+    harness = compose_translation_test_harness(
+        stt=ControlledRecognitionProvider(),
+        llm=None,
+        osc=ChatboxPaginator(sender=sender, clock=clock),
+        clock=clock,
+        low_latency_mode=True,
+        low_latency_finalize_wait_ms=30,
+    )
+    ingress = OwnedIngress(harness, clock)
+    scope = ingress.ledger.settings.recognition_scope
+    stream = RecognitionStreamIdentity("self", 1, 0, "old", scope, "gemini_transcribe")
+    try:
+        await harness.self_owner.handle_recognition_unit(
+            STTRecognitionUnit(RecognitionUnitIdentity(stream, uuid4(), 1), "Gemini")
+        )
+        b, request_b = await ingress.start()
+        await ingress.vad(SpeechEnd(b))
+        c, request_c = await ingress.start()
+        await ingress.terminal(request_b, "final", "fallback")
+        await harness.self_owner.merge_buffer.finalize_wait_task
+        assert sender.packets == ["Gemini"]
+        await ingress.vad(SpeechEnd(c))
+        await ingress.terminal(request_c, "final", "continued")
+        await until(lambda: sender.packets == ["Gemini", "fallback continued"])
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.asyncio
+async def test_gemini_submission_does_not_close_the_resumed_draft_or_claim_its_text():
+    sender = Sender()
+    clock = SystemClock()
+    harness = compose_translation_test_harness(
+        stt=ControlledRecognitionProvider(),
+        llm=None,
+        osc=ChatboxPaginator(sender=sender, clock=clock),
+        clock=clock,
+        low_latency_mode=True,
+        low_latency_finalize_wait_ms=50,
+    )
+    ingress = OwnedIngress(harness, clock)
+    callbacks = TranslationChannelOwnerCallbacks(harness.stt_sessions)
+    callbacks.bind_self(harness.self_owner)
+    callbacks.bind_self_capture(
+        SimpleNamespace(
+            snapshot=SimpleNamespace(generation=1),
+            note_input_terminal=lambda _event: None,
+            is_current_recognition_stream=lambda stream: stream.activation_generation == 1,
+        )
+    )
+    try:
+        segment_id, request = await ingress.start()
+        stream = RecognitionStreamIdentity(
+            "self",
+            request.segment.activation_generation,
+            request.segment.capture_epoch,
+            request.provider_epoch_id,
+            request.settings_scope,
+            recognizer_id="gemini_transcribe",
+        )
+        first = STTRecognitionUnit(RecognitionUnitIdentity(stream, uuid4(), 1), "날 사랑해")
+        await callbacks.self_event_handler(STTRecognitionUnitTerminal(first, "final"))
+        await ingress.vad(SpeechEnd(segment_id))
+        await callbacks.self_event_handler(
+            STTProviderInputTerminal(request, "submitted", "self", independent_recognition=True)
+        )
+        resumed_id, resumed = await ingress.start()
+        await harness.self_owner.merge_buffer.finalize_wait_task
+        assert not sender.packets
+        await ingress.vad(SpeechEnd(resumed_id))
+        await callbacks.self_event_handler(
+            STTProviderInputTerminal(resumed, "submitted", "self", independent_recognition=True)
+        )
+        second = STTRecognitionUnit(RecognitionUnitIdentity(stream, uuid4(), 2), "? 그렇지")
+        await callbacks.self_event_handler(STTRecognitionUnitTerminal(second, "final"))
+        await callbacks.self_event_handler(STTRecognitionUnitTerminal(second, "final"))
+        await asyncio.wait_for(harness.translation_turns.wait_for_idle(), 1.0)
+        assert sender.packets == ["날 사랑해? 그렇지"]
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.asyncio
 async def test_independent_submitted_before_end_repeats_then_scoped_source_handoff_fences_old_input():
     sender = Sender()
     clock = SystemClock()

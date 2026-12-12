@@ -20,15 +20,15 @@ import numpy as np
 from puripuly_heart import __version__
 from puripuly_heart.app.adapters.asr_worker_process import DefaultASRWorkerProcessFactory
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
     load_local_stt_asset_manifest,
 )
 from puripuly_heart.core.local_asr.local_stt_catalog import inspect_required_cpu_model_installs
 from puripuly_heart.providers.stt.local_cpu import create_local_cpu_backend
+from puripuly_heart.providers.stt.local_kanaria import kanaria_ort_dylib, kanaria_worker_executable
 from puripuly_heart.runtime_layout import current_runtime_layout
 
 REPORT_SCHEMA = "puripuly-heart/local-cpu-real-decode/v1"
@@ -44,9 +44,9 @@ class DecodeCase:
 
 DECODE_CASES = (
     DecodeCase(
-        model_id=GRANITE_MODEL_ID,
+        model_id=COHERE_NANO_MODEL_ID,
         source_language="en",
-        audio_filename="granite-en.wav",
+        audio_filename="cohere-nano-en.wav",
         source_url=(
             "https://raw.githubusercontent.com/handy-computer/transcribe.cpp/"
             "8facde6fcd8fb9caa585a5788ab450df6e8ec7db/samples/fleurs-en.wav"
@@ -62,13 +62,12 @@ DECODE_CASES = (
         ),
     ),
     DecodeCase(
-        model_id=PARAKEET_JAPANESE_MODEL_ID,
+        model_id=KANARIA_JAPANESE_MODEL_ID,
         source_language="ja",
-        audio_filename="parakeet-ja.wav",
+        audio_filename="kanaria-ja.wav",
         source_url=(
-            "https://huggingface.co/csukuangfj/"
-            "sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8/resolve/"
-            "bef18eb066808c90bd0f5df5be685767b0732de8/test_wavs/test_ja_1.wav"
+            "https://raw.githubusercontent.com/handy-computer/transcribe.cpp/"
+            "8facde6fcd8fb9caa585a5788ab450df6e8ec7db/samples/fleurs-ja.wav"
         ),
     ),
     DecodeCase(
@@ -81,9 +80,9 @@ DECODE_CASES = (
         ),
     ),
     DecodeCase(
-        model_id=FUN_ASR_MLT_NANO_MODEL_ID,
+        model_id=COHERE_NANO_MODEL_ID,
         source_language="ko",
-        audio_filename="fun-asr-mlt-nano-ko.wav",
+        audio_filename="cohere-nano-ko.wav",
         source_url=(
             "https://raw.githubusercontent.com/handy-computer/transcribe.cpp/"
             "8facde6fcd8fb9caa585a5788ab450df6e8ec7db/samples/ko-short.wav"
@@ -267,6 +266,7 @@ async def run_evidence(
             )
             for case in DECODE_CASES
         ]
+        worker = kanaria_worker_executable()
         report = {
             "schema": REPORT_SCHEMA,
             "status": "passed",
@@ -280,9 +280,11 @@ async def run_evidence(
                 "python": platform.python_version(),
                 "platform": platform.platform(),
             },
+            "kanaria_runtime": [
+                {"path": str(path), "sha256": _sha256(path)}
+                for path in (worker, kanaria_ort_dylib(worker))
+            ],
             "runtime_modules": [
-                _runtime_module_identity("sherpa_onnx"),
-                _runtime_module_identity("onnxruntime"),
                 _runtime_module_identity("soxr"),
             ],
             "model_root": str(resolved_model_root),

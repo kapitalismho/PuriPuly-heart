@@ -10,11 +10,10 @@ from pathlib import Path
 
 from puripuly_heart.core.asr_worker import ASRWorkerProcessFactoryPort
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
     LocalSTTAssetManifest,
     default_local_stt_model_root,
     load_local_stt_asset_manifest,
@@ -22,7 +21,10 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
 from puripuly_heart.core.local_asr.local_stt_catalog import (
     LOCAL_CPU_DIRECT_PROVIDER_BY_MODEL,
     LocalCPUAutoUnavailableError,
+    LocalSTTUnsupportedLanguageError,
+    canonical_local_stt_language_code,
     inspect_required_cpu_model_installs,
+    local_cpu_model_supports_language,
     resolve_cpu_auto_model,
 )
 from puripuly_heart.core.owned_thread import run_owned_thread_call
@@ -43,20 +45,17 @@ LocalCPUBackendFactory = Callable[..., STTBackend]
 
 def local_cpu_backend_type(model_id: str) -> type[STTBackend]:
     if model_id in {
-        GRANITE_MODEL_ID,
+        COHERE_NANO_MODEL_ID,
         GIGAAM_MODEL_ID,
         FUN_ASR_NANO_MODEL_ID,
-        FUN_ASR_MLT_NANO_MODEL_ID,
     }:
         from puripuly_heart.providers.stt.local_cpp import LocalCppSTTBackend
 
         return LocalCppSTTBackend
-    if model_id == PARAKEET_JAPANESE_MODEL_ID:
-        from puripuly_heart.providers.stt.local_parakeet_sherpa import (
-            LocalParakeetJapaneseSherpaSTTBackend,
-        )
+    if model_id == KANARIA_JAPANESE_MODEL_ID:
+        from puripuly_heart.providers.stt.local_kanaria import LocalKanariaJapaneseSTTBackend
 
-        return LocalParakeetJapaneseSherpaSTTBackend
+        return LocalKanariaJapaneseSTTBackend
     raise ValueError(f"Unsupported local CPU model: {model_id}")
 
 
@@ -72,8 +71,13 @@ def create_local_cpu_backend(
     decode_clock: Callable[[], float] = time.perf_counter,
     queue_clock: Callable[[], float] = time.monotonic,
     attempt_log_sink: Callable[[str, int], None] | None = None,
+    hotwords: tuple[str, ...] = (),
 ) -> STTBackend:
     backend_type = local_cpu_backend_type(model_id)
+    if not local_cpu_model_supports_language(model_id, source_language):
+        raise LocalSTTUnsupportedLanguageError(
+            f"{model_id} does not support source language: {source_language}"
+        )
     manifest = load_local_stt_asset_manifest(model_id)
     resolved_root = model_root or default_local_stt_model_root()
     common = {
@@ -85,19 +89,19 @@ def create_local_cpu_backend(
         "queue_clock": queue_clock,
         "attempt_log_sink": attempt_log_sink,
     }
-    if model_id != PARAKEET_JAPANESE_MODEL_ID:
+    if model_id != KANARIA_JAPANESE_MODEL_ID:
         return backend_type(
             **common,
             model_id=model_id,
             provider_id=LOCAL_CPU_DIRECT_PROVIDER_BY_MODEL[model_id],
             language_hint=(
                 None
-                if model_id in {GRANITE_MODEL_ID, GIGAAM_MODEL_ID}
-                else source_language.split("-")[0].lower()
+                if model_id == GIGAAM_MODEL_ID
+                else canonical_local_stt_language_code(source_language)
             ),
             process_factory=process_factory,
         )
-    return backend_type(**common)
+    return backend_type(**common, hotwords=hotwords)
 
 
 @dataclass(slots=True)
@@ -111,6 +115,7 @@ class LocalCPUAutoSTTBackend(STTBackend):
     decode_clock: Callable[[], float] = field(default_factory=lambda: time.perf_counter)
     queue_clock: Callable[[], float] = field(default_factory=lambda: time.monotonic)
     attempt_log_sink: Callable[[str, int], None] | None = field(default=None, repr=False)
+    hotwords: tuple[str, ...] = ()
     manifests: Mapping[str, LocalSTTAssetManifest] | None = None
     backend_factory: LocalCPUBackendFactory = create_local_cpu_backend
     _delegate: STTBackend | None = field(init=False, default=None, repr=False)
@@ -151,12 +156,12 @@ class LocalCPUAutoSTTBackend(STTBackend):
                 raise RuntimeError("CPU Auto backend is closed")
             return session
 
-    async def open_probe_session(self, *, projection: STTSessionProjection) -> STTBackendSession:
+    async def open_isolated_session(self, *, projection: STTSessionProjection) -> STTBackendSession:
         async with self._load_lock:
             delegate = await self._ensure_delegate_locked()
             if not isinstance(delegate, LocalOfflineSTTBackend):
-                raise TypeError("CPU recognition probe requires the configured offline backend")
-            return await delegate.open_probe_session(projection=projection)
+                raise TypeError("isolated CPU recognition requires the configured offline backend")
+            return await delegate.open_isolated_session(projection=projection)
 
     async def reconfigure_session_options(self, options: LocalASRSessionOptions) -> None:
         async with self._load_lock:
@@ -202,6 +207,7 @@ class LocalCPUAutoSTTBackend(STTBackend):
             raise RuntimeError("CPU Auto backend is closed")
         if self._delegate is not None:
             return self._delegate
+        model_id = resolve_cpu_auto_model(self.source_language)
         snapshot = await run_owned_thread_call(
             partial(
                 inspect_required_cpu_model_installs,
@@ -214,7 +220,6 @@ class LocalCPUAutoSTTBackend(STTBackend):
             raise RuntimeError("CPU Auto backend is closed")
         if not snapshot.cpu_auto_available:
             raise LocalCPUAutoUnavailableError(snapshot)
-        model_id = resolve_cpu_auto_model(self.source_language)
         await run_owned_thread_call(partial(local_cpu_backend_type, model_id))
         if self._closed:
             raise RuntimeError("CPU Auto backend is closed")
@@ -229,6 +234,7 @@ class LocalCPUAutoSTTBackend(STTBackend):
             decode_clock=self.decode_clock,
             queue_clock=self.queue_clock,
             attempt_log_sink=self.attempt_log_sink,
+            hotwords=self.hotwords,
         )
         self._resolved_model_id = model_id
         self._delegate = delegate

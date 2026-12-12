@@ -321,6 +321,7 @@ class SettingsModal:
                 ],
                 spacing=8,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
             )
         else:
             content = ft.Text(
@@ -336,7 +337,7 @@ class SettingsModal:
             bgcolor=bg_color,
             border_radius=16,
             border=border,
-            padding=ft.Padding.all(24),
+            padding=ft.Padding.symmetric(horizontal=24, vertical=12),
             alignment=ft.Alignment.CENTER,
             on_click=None if option.disabled else lambda e, val=option.value: self._select(val),
             on_hover=None if option.disabled else self._on_item_hover,

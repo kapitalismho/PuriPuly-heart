@@ -63,6 +63,7 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureTargetStatus,
 )
 from puripuly_heart.core.storage.secrets import EncryptedFileSecretStore
+from puripuly_heart.core.voice_input import VoiceInputRuntime
 from puripuly_heart.core.vrchat_scene_service import VrchatSceneService
 from puripuly_heart.domain.events import (
     SelfTurnPresentation,
@@ -187,6 +188,65 @@ async def test_failed_shared_control_publication_holds_settings_until_osc_receiv
         assert discover(settings) is None
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as contender:
             contender.bind(address)
+
+
+@pytest.mark.asyncio
+async def test_voice_input_failure_is_not_activation_and_invalid_edits_preserve_other_domains(
+    tmp_path, monkeypatch, memory_osc_transports
+) -> None:
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(path)
+    voice_input = VoiceInputRuntime()
+    presentation = HeadlessApplicationPresentation()
+    app = application_runtime.compose_application_runtime(
+        presentation=presentation, config_path=path, voice_input=voice_input
+    )
+    presentation.application = app
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("voice-input-control")
+        resources = ("settings.current", "capture.channels", "overlay.status", "photo.status")
+        before = [await control.query(name, {}) for name in resources]
+
+        async def set_input(arguments):
+            accepted = await control.submit("voice_input.set", arguments, request_id=uuid4().hex)
+            result = await control.wait(accepted["operation_id"], timeout=5)
+            assert result["terminal"] is True
+            return result
+
+        initial = await control.query("voice_input.status", {})
+        assert initial["enabled"] is False and initial["worker_running"] is False
+        for invalid in (
+            {"enabled": 1},
+            {"enabled": True, "hand": []},
+            {"enabled": True, "ready": True},
+            {"hand": "left"},
+        ):
+            assert (await set_input(invalid))["status"] == "rejected"
+        assert await control.query("voice_input.status", {}) == initial
+
+        with monkeypatch.context() as stage:
+            stage.setenv("PURIPULY_HEART_NATIVE_RESOURCE_ROOT", str(tmp_path / "no-assets"))
+            failed = await set_input({"enabled": True})
+        assert failed["status"] == "failed"
+        attempted = failed["voice_input"]
+        assert attempted["enabled"] is True and attempted["hand"] == "left"
+        assert attempted["worker_running"] is False and attempted["ready"] is False
+        assert attempted["reason"] == "actions_missing"
+        assert (await control.query("voice_input.status", {}))["session"] == attempted["session"]
+        disabled = await set_input({"enabled": False})
+        assert disabled["status"] == "applied"
+        assert disabled["voice_input"]["enabled"] is False
+        assert disabled["voice_input"]["session"] is None
+        assert [await control.query(name, {}) for name in resources] == before
+    finally:
+        await app.stop()
+    with monkeypatch.context() as stage:
+        stage.setenv("PURIPULY_HEART_NATIVE_RESOURCE_ROOT", str(tmp_path / "no-assets"))
+        with pytest.raises(RuntimeError, match="closed"):
+            await voice_input.configure(enabled=True)
 
 
 class ObservedLock(asyncio.Lock):
@@ -1147,7 +1207,9 @@ async def test_settings_apply_and_read_secondary_source_language(tmp_path, monke
     path = tmp_path / "settings.json"
     isolated_settings(path)
     settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["settings_version"] = 61
     settings["intent"]["stt"]["provider"] = "gemini_transcribe"
+    settings["intent"]["stt"]["gemini_transcribe"]["model"] = "gemini-3.5-transcribe-live"
     settings["intent"]["languages"]["source_language"] = "ko"
     settings["intent"]["languages"]["target_language"] = "en"
     path.write_text(json.dumps(settings), encoding="utf-8")
@@ -1157,6 +1219,7 @@ async def test_settings_apply_and_read_secondary_source_language(tmp_path, monke
         control = app.control()
         control.bind_instance("secondary-source-control")
         catalog = await control.query("settings.choices", {})
+        assert catalog["models"]["stt"]["gemini_transcribe"] == ["gemini-transcribe-live-1"]
         choices = catalog["choices"]["languages"]
         assert choices["secondary_source_unset"] == ""
         assert set(choices["secondary_source_codes"]) == set(choices["codes"]) - {"ko"}
@@ -1167,6 +1230,9 @@ async def test_settings_apply_and_read_secondary_source_language(tmp_path, monke
         )
         assert (await control.wait(pending["operation_id"], timeout=5))["status"] == "applied"
         current = await control.query("settings.current", {})
+        assert current["settings"]["intent"]["stt"]["gemini_transcribe"]["model"] == (
+            "gemini-transcribe-live-1"
+        )
         languages = current["settings"]["intent"]["languages"]
         assert languages["secondary_source_language"] == "en"
         assert languages["source_language"] == "ko"
@@ -2498,6 +2564,101 @@ async def test_activation_notice_cli_catalog_apply_and_durable_reload(
         await restarted.stop()
 
 
+@pytest.mark.asyncio
+async def test_chatbox_format_cli_apply_remembers_custom_template(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(path)
+    app = compose_headless_application(path)
+    key = "chatbox.source.format"
+    custom = "[{translation}]\\n{original}"
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("chatbox-format-control")
+        catalog = await control.query("settings.choices", {})
+        assert catalog["field_schemas"][key] == {"type": "string", "free_form": False}
+
+        async def apply(value: object, request_id: str) -> tuple[str, dict]:
+            submitted = await control.submit(
+                "settings.apply", {"changes": {key: value}}, request_id=request_id
+            )
+            result = await control.wait(submitted["operation_id"], timeout=5)
+            osc = (await control.query("settings.current", {}))["settings"]["intent"]["osc"]
+            return result["status"], osc
+
+        status, osc = await apply(custom, "custom-format")
+        assert status == "applied"
+        assert (osc["chatbox_source_format"], osc["chatbox_custom_format"]) == (custom, custom)
+
+        status, osc = await apply("{original} ({translation})", "standard-format")
+        assert status == "applied"
+        assert osc["chatbox_source_format"] == "{original} ({translation})"
+        assert osc["chatbox_custom_format"] == custom
+
+        for index, invalid in enumerate(("{original}", "{translation}" + "x" * 120, None, 1)):
+            status, after = await apply(invalid, f"invalid-format-{index}")
+            assert status == "rejected"
+            assert after == osc
+    finally:
+        await app.stop()
+
+
+@pytest.mark.asyncio
+async def test_chatbox_previous_template_reaches_output_after_apply_and_restart(
+    tmp_path, monkeypatch, memory_osc_transports
+) -> None:
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(
+        path,
+        osc=replace(AppSettingsVNext().intent.osc, activation_notice_enabled=False),
+    )
+
+    async def send(app, *texts: str) -> list[str]:
+        control = app.control()
+        chatboxes = control.pipeline.sender.chatboxes
+        start = len(chatboxes)
+        for count, text in enumerate(texts, start=1):
+            submitted = await control.submit("text.submit", {"text": text}, request_id=text)
+            assert (await control.wait(submitted["operation_id"], timeout=5))["status"] == "applied"
+            async with asyncio.timeout(5):
+                while len(chatboxes) < start + count:
+                    await asyncio.sleep(0.01)
+        return chatboxes[start:]
+
+    async def apply(app, template: str, request_id: str) -> None:
+        control = app.control()
+        submitted = await control.submit(
+            "settings.apply",
+            {"changes": {"chatbox.source.enabled": True, "chatbox.source.format": template}},
+            request_id=request_id,
+        )
+        assert (await control.wait(submitted["operation_id"], timeout=5))["status"] == "applied"
+
+    previous = "{previous_original:30}\\n{translation}"
+    app = compose_headless_application(path)
+    try:
+        await app.start()
+        app.control().bind_instance("chatbox-previous")
+        assert await send(app, "one", "two") == ["one", "two"]
+        await apply(app, previous, "previous-on")
+        assert await send(app, "three", "four") == ["three", "three\nfour"]
+        await apply(app, "{original}\\n{translation}", "previous-off")
+        assert await send(app, "five") == ["five"]
+        await apply(app, previous, "previous-on-again")
+    finally:
+        await app.stop()
+
+    restarted = compose_headless_application(path)
+    try:
+        await restarted.start()
+        restarted.control().bind_instance("chatbox-previous-restarted")
+        assert await send(restarted, "six", "seven") == ["six", "six\nseven"]
+    finally:
+        await restarted.stop()
+
+
 class _ManagedStatusApplication(UiManagedRuntimeAdapter):
     def state(self):
         return SimpleNamespace(peer_translation_eula_accepted=False)
@@ -2720,7 +2881,7 @@ async def test_control_model_commands_download_import_delete_cancel_and_report_a
             model_root=tmp_path / "models",
             choices=(
                 ModelAssetChoice(
-                    "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
+                    "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
                     "Granite",
                     "d",
                     "asr",
@@ -2736,7 +2897,7 @@ async def test_control_model_commands_download_import_delete_cancel_and_report_a
         download = await control.submit(
             "models.download",
             {
-                "model_id": "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
+                "model_id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
                 "source": "hf-mirror",
             },
             request_id="download",
@@ -2745,7 +2906,7 @@ async def test_control_model_commands_download_import_delete_cancel_and_report_a
         assert (await control.query("models.status", {}))["assets"][0]["status"] == "downloading"
         cancel = await control.submit(
             "models.cancel",
-            {"model_id": "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu"},
+            {"model_id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu"},
             request_id="cancel",
         )
         assert (await control.wait(cancel["operation_id"], timeout=5))["status"] == "cancelled"
@@ -2811,23 +2972,29 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
         catalog = await control.query("settings.choices", {})
         local_choices = {
             "local_cpu_auto",
-            "local_granite",
+            "local_cohere_gpu",
             "local_gigaam",
             "local_fun_asr_nano",
-            "local_fun_asr_mlt_nano",
-            "local_parakeet_ja",
+            "local_cohere_nano",
+            "local_kanaria_ja",
             "local_qwen_gpu",
         }
         for field in ("stt.provider", "peer_stt.provider"):
             choices = set(catalog["choices"][field])
             assert local_choices <= choices
-            assert not choices & {"local_qwen", "local_parakeet_v3", "local_orukeet"}
+            assert not choices & {
+                "local_qwen",
+                "local_parakeet_v3",
+                "local_orukeet",
+                "local_granite",
+                "local_fun_asr_mlt_nano",
+            }
         for index, (command, arguments, expected) in enumerate(
             (
                 (
                     "provider.apply",
-                    {"self": "local_granite", "peer": "local_gigaam"},
-                    ("local_granite", "local_gigaam"),
+                    {"self": "local_cohere_nano", "peer": "local_gigaam"},
+                    ("local_cohere_nano", "local_gigaam"),
                 ),
                 (
                     "provider.apply",
@@ -2846,8 +3013,8 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
                 ),
                 (
                     "provider.apply",
-                    {"channel": "peer", "provider": "local_fun_asr_mlt_nano"},
-                    ("local_cpu_auto", "local_fun_asr_mlt_nano"),
+                    {"channel": "peer", "provider": "local_cohere_nano"},
+                    ("local_cpu_auto", "local_cohere_nano"),
                 ),
             )
         ):
@@ -2869,7 +3036,7 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
                 assert not effective[channel]["effective_active"]
         persisted = json.loads(path.read_text(encoding="utf-8"))["intent"]
         assert persisted["stt"]["provider"] == "local_cpu_auto"
-        assert persisted["peer_stt"]["provider"] == "local_fun_asr_mlt_nano"
+        assert persisted["peer_stt"]["provider"] == "local_cohere_nano"
     finally:
         await app.stop()
 

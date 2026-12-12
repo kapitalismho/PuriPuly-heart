@@ -14,6 +14,7 @@ class TranslationRuntimeSettingsValues:
     self_source_mode: str
     system_prompt: str
     chatbox_include_source: bool
+    chatbox_source_format: str
     hangover_s: float
     peer_hangover_s: float
     low_latency_mode: bool

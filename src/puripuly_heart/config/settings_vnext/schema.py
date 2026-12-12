@@ -17,19 +17,26 @@ from puripuly_heart.config.provider_values import (
     CUSTOM_STT_REALTIME_LEGACY,
     CUSTOM_STT_REALTIME_PROFILES,
     ELEVENLABS_SCRIBE_STT_MODEL,
+    GEMINI_TRANSCRIBE_STT_MODEL,
     normalize_cloud_free_tier_providers,
     normalize_stt_provider,
 )
 from puripuly_heart.config.resolved import normalize_legacy_vad_onset_threshold
 from puripuly_heart.config.service_endpoints import DEFAULT_OPENROUTER_BROKER_BASE_URL
+from puripuly_heart.config.settings_vnext.preset_schema import PresetSettings
 from puripuly_heart.config.vad_defaults import DEFAULT_LOW_LATENCY_VAD_HANGOVER_MS
+from puripuly_heart.core.chatbox_format import (
+    DEFAULT_CHATBOX_CUSTOM_FORMAT,
+    DEFAULT_CHATBOX_SOURCE_FORMAT,
+    normalize_chatbox_source_format,
+)
 from puripuly_heart.core.language import SUPPORTED_LANGUAGES
 from puripuly_heart.core.translation_policy import (
     FIXED_TRANSLATION_POLICY,
     TranslationRuntimePolicy,
 )
 
-VNEXT_SETTINGS_SCHEMA_VERSION: Final = 61
+VNEXT_SETTINGS_SCHEMA_VERSION: Final = 62
 OSC_DEFAULT_HOST: Final = "127.0.0.1"
 OSC_DEFAULT_SEND_PORT: Final = 9000
 OSC_DEFAULT_RECEIVE_PORT: Final = 9001
@@ -363,7 +370,7 @@ class DeepgramSTTIntent:
 
 @dataclass(frozen=True, slots=True)
 class GeminiTranscribeSTTIntent:
-    model: str = "gemini-3.5-transcribe-live"
+    model: str = GEMINI_TRANSCRIBE_STT_MODEL
 
 
 @dataclass(frozen=True, slots=True)
@@ -732,6 +739,8 @@ class OscIntent:
     chatbox_max_chars: int = 144
     vrc_mic_intercept: bool = False
     chatbox_include_source: bool = False
+    chatbox_source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
+    chatbox_custom_format: str = DEFAULT_CHATBOX_CUSTOM_FORMAT
     activation_notice_enabled: bool = True
 
     def __post_init__(self) -> None:
@@ -762,6 +771,18 @@ class OscIntent:
         if self.chatbox_max_chars <= 0:
             raise ValueError("OSC chatbox_max_chars must be > 0")
         object.__setattr__(self, "connection_mode", mode)
+        object.__setattr__(
+            self,
+            "chatbox_source_format",
+            normalize_chatbox_source_format(self.chatbox_source_format),
+        )
+        object.__setattr__(
+            self,
+            "chatbox_custom_format",
+            normalize_chatbox_source_format(
+                self.chatbox_custom_format, DEFAULT_CHATBOX_CUSTOM_FORMAT
+            ),
+        )
         object.__setattr__(self, "port", send_port)
         object.__setattr__(self, "send_port", send_port)
         object.__setattr__(self, "receive_port", receive_port)
@@ -854,6 +875,7 @@ class UserIntentSettings:
     telemetry: TelemetryIntent = field(default_factory=TelemetryIntent)
     prompts: PromptIntent = field(default_factory=PromptIntent)
     photo: PhotoIntent = field(default_factory=PhotoIntent)
+    presets: PresetSettings = field(default_factory=PresetSettings)
 
 
 @dataclass(frozen=True, slots=True)

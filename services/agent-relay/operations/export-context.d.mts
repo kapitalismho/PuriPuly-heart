@@ -6,6 +6,7 @@ export function exportRelayContext(options: {
   migrations?: string;
   compatibilityDate: string;
   compatibilityFlags?: string[];
+  museBenchmark?: boolean;
 }): Promise<{
   format: 'puri-agent-relay-context-1';
   relay_build: string;

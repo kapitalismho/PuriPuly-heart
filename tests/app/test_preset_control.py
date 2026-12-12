@@ -1,0 +1,401 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import replace
+from types import SimpleNamespace
+
+from puripuly_heart.app.adapters.settings_vnext_canonical_persistence import (
+    SettingsVNextCanonicalPersistenceAdapter,
+)
+from puripuly_heart.app.language_selection import LanguageSelectionChange
+from puripuly_heart.app.ports.settings_view import SettingsApplyOutcome
+from puripuly_heart.app.services.application_control import ApplicationControlOwner
+from puripuly_heart.app.services.application_control_events import ControlEvents
+from puripuly_heart.app.services.canonical_settings_persistence import SettingsOwner
+from puripuly_heart.app.services.http_extension_registry import HttpExtensionRegistryService
+from puripuly_heart.app.services.settings.settings_transaction_result import (
+    SettingsTransactionResultOwner,
+)
+from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, CustomSTTIntent
+from puripuly_heart.config.settings_vnext.serialization import to_json_text
+from puripuly_heart.core.http_extensions import HttpExtensionRegistry
+from puripuly_heart.core.messages import (
+    TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED,
+    TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_DEGRADED,
+    TransactionResult,
+)
+
+
+class PresetHarness:
+    def __init__(self, path):
+        path.write_text(to_json_text(AppSettingsVNext()), encoding="utf-8")
+        self.settings = SettingsOwner(path, SettingsVNextCanonicalPersistenceAdapter())
+        self.settings.start()
+        self.results = SettingsTransactionResultOwner()
+        self.effective = self.settings.require_committed().intent.languages.target_language
+        self.reasons = ()
+        self.fail_targets = set()
+        self.extensions = None
+        self.control = ApplicationControlOwner(
+            application=self,
+            settings=self.settings,
+            pipeline=None,
+            results=self.results,
+            events=ControlEvents(),
+            provisioning=lambda: None,
+            gpu=lambda: None,
+            peer=lambda: None,
+            calibration=lambda: None,
+            gemma=lambda: None,
+            sync_ui=lambda: None,
+            locale_choices=("en",),
+            localize=str,
+            gemma_selection=lambda _value: None,
+            preset_readiness=SimpleNamespace(inspect=self.inspect),
+        )
+        self.control.bind_instance("preset-test-host")
+        self.requests = 0
+
+    def http_extension_registry(self):
+        return self.extensions
+
+    async def inspect(self, candidates):
+        return [self.reasons for _ in candidates]
+
+    def preset_runtime_converged(self, candidate):
+        return self.effective == candidate.intent.languages.target_language
+
+    async def apply_preset_candidate(self, candidate, *, http_extension=None):
+        current = self.settings.require_committed()
+        if current != candidate:
+            self.settings.commit_delta(current, candidate)
+            self.results.mark_settings_committed()
+        target = candidate.intent.languages.target_language
+        if target in self.fail_targets:
+            self.effective = None
+            status = TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_DEGRADED
+        else:
+            self.effective = target
+            status = TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED
+        transaction = TransactionResult(status, None, None)
+        self.results.set(transaction)
+        return SettingsApplyOutcome(True, self.effective == target, transaction)
+
+    async def operation(self, verb, args, *, revision=None):
+        self.requests += 1
+        receipt = await self.control.submit(
+            f"presets.{verb}", args, request_id=str(self.requests), expected_revision=revision
+        )
+        return await self.control.wait(receipt["operation_id"], timeout=5)
+
+    async def presets(self, *, configuration=False):
+        return await self.control.query("presets.inspect", {"include_configuration": configuration})
+
+    def change_language(self, target):
+        current = self.settings.require_committed()
+        languages = replace(current.intent.languages, target_language=target)
+        self.change_intent(languages=languages)
+
+    def change_intent(self, **changes):
+        current = self.settings.require_committed()
+        updated = replace(current, intent=replace(current.intent, **changes))
+        self.settings.commit_delta(current, updated)
+
+
+async def test_alias_slot_identity_and_reapply_recovery(tmp_path) -> None:
+    h = PresetHarness(tmp_path / "settings.json")
+    empty = await h.presets()
+    assert [item["state"] for item in empty["slots"]] == ["empty", "empty", "empty"]
+    saved = await h.operation("save", {"slot": 1}, revision=empty["revision"])
+    assert saved["status"] == "applied"
+    named = await h.operation("rename", {"slot": 1, "alias": " Ｓｔｕｄｉｏ  East "})
+    assert named["status"] == "applied"
+    assert named["slot_revision"] != saved["slot_revision"]
+    duplicate = await h.operation("rename", {"slot": 2, "alias": "studio east"})
+    assert duplicate["error"]["code"] == "duplicate_alias"
+    reserved = await h.operation("rename", {"slot": 2, "alias": "Talk off"})
+    assert reserved["error"]["code"] == "invalid_or_reserved_alias"
+    fuzzy = await h.operation("apply", {"selector": "studio eas"})
+    assert fuzzy["error"]["code"] == "unknown_preset"
+    stale = await h.operation("apply", {"selector": 1, "slot_revision": saved["slot_revision"]})
+    assert stale["error"]["code"] == "slot_revision_conflict"
+    stale = await h.operation("save", {"slot": 2}, revision=saved["revision"])
+    assert stale["error"]["code"] == "revision_conflict"
+
+    h.change_language("ja")
+    assert (await h.presets())["slots"][0]["state"] == "modified"
+    local = (await h.presets(configuration=True))["slots"][0]
+    assert local["configuration"]["languages"]["target_language"] == "en"
+    assert "configuration" not in (await h.presets())["slots"][0]
+    assert "presets" not in (await h.control.query("settings.current", {}))["settings"]["intent"]
+    h.fail_targets.add("en")
+    result = await h.operation(
+        "apply", {"selector": "studio east", "slot_revision": named["slot_revision"]}
+    )
+    assert result["terminal"] and result["status"] == "degraded" and result["saved"]
+    assert not result["runtime_converged"]
+    match = (await h.presets())["slots"][0]
+    assert match["state"] == "matching" and match["runtime_converged"] is False
+    assert (await h.operation("apply", {"selector": 1}))["status"] == "degraded"
+    h.fail_targets.clear()
+    assert (await h.operation("apply", {"selector": 1}))["status"] == "applied"
+    noop = await h.operation("apply", {"selector": "1"})
+    assert noop["terminal"] and noop["status"] == "noop" and h.effective == "en"
+
+
+async def test_slot_and_language_change_reject_same_readiness_without_writes(tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    h = PresetHarness(path)
+    await h.operation("save", {"slot": 1})
+    before = path.read_bytes()
+    h.reasons = ("Peer auto detection is unavailable.",)
+    presets = await h.presets()
+    assert presets["slots"][0]["state"] == "unavailable"
+    assert presets["slots"][1]["state"] == "empty"
+    result = await h.operation("apply", {"selector": 1})
+    change = LanguageSelectionChange("ko", "ja", "en", "ko", "auto", (), ())
+    direct = await h.control.apply_language_candidate(change, expected_revision=presets["revision"])
+    assert result["status"] == direct["status"] == "rejected"
+    assert (
+        result["error"]
+        == direct["error"]
+        == {
+            "code": "configuration_unavailable",
+            "reasons": list(h.reasons),
+        }
+    )
+    assert path.read_bytes() == before and h.effective == "en"
+
+    h.reasons = ()
+    completed = await h.control.apply_language_candidate(
+        change, expected_revision=presets["revision"]
+    )
+    assert completed["status"] == "applied" and h.effective == "ja"
+    assert h.settings.require_committed().intent.languages.peer_source_mode == "auto"
+    old = await h.control.apply_language_candidate(change, expected_revision=presets["revision"])
+    assert old["error"]["code"] == "revision_conflict"
+
+
+async def test_candidate_rejects_settings_changed_during_async_preflight(tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    h = PresetHarness(path)
+    await h.operation("save", {"slot": 1})
+    h.change_language("ja")
+    entered = asyncio.Event()
+    proceed = asyncio.Event()
+
+    async def inspect(candidates):
+        entered.set()
+        await proceed.wait()
+        return [() for _ in candidates]
+
+    h.control.preset_readiness = SimpleNamespace(inspect=inspect)
+    submitted = await h.control.submit("presets.apply", {"selector": 1}, request_id="mid-preflight")
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        h.change_language("fr")
+        competing_commit = path.read_bytes()
+    finally:
+        proceed.set()
+    result = await h.control.wait(submitted["operation_id"], timeout=5)
+    assert result["terminal"] and result["error"]["code"] == "revision_conflict"
+    assert h.settings.require_committed().intent.languages.target_language == "fr"
+    assert path.read_bytes() == competing_commit
+
+
+async def test_realtime_custom_credentials_reject_save_without_exposing_private_readback(
+    tmp_path,
+) -> None:
+    path = tmp_path / "settings.json"
+    h = PresetHarness(path)
+    initial = h.settings.require_committed()
+    private_prompt = "synthetic private recognition prompt"
+    private_word = "synthetic private recognition term"
+    options = {"max_tokens": 100, "cache_key": "ordinary-option", "prompt": private_prompt}
+    custom = CustomSTTIntent(
+        mode="realtime",
+        compatibility="openai_realtime",
+        endpoint="wss://localhost/v1",
+        extra=options,
+    )
+    stt = replace(
+        initial.intent.stt,
+        provider="custom_realtime",
+        custom=custom,
+        custom_terms={"en": [private_word]},
+    )
+    h.change_intent(stt=stt)
+    saved = await h.operation("save", {"slot": 1})
+    assert saved["status"] == "applied"
+    inspected = await h.presets(configuration=True)
+    scoped = inspected["slots"][0]["configuration"]["stt"]
+    assert scoped["custom_terms"] == "<redacted>"
+    assert scoped["custom"]["extra"] == {**options, "prompt": "<redacted>"}
+    assert private_prompt not in json.dumps(inspected) and private_word not in json.dumps(inspected)
+    persisted = json.loads(path.read_bytes())["intent"]["presets"]["slots"][0]["configuration"]
+    assert persisted["stt"]["custom_terms"] == {"en": [private_word]}
+    assert persisted["stt"]["custom"]["extra"] == options
+
+    transport_secret = "synthetic-private-subscription-credential"
+    h.change_intent(
+        stt=replace(
+            stt, custom=replace(custom, extra={**options, "subscription-key": transport_secret})
+        )
+    )
+    before = path.read_bytes()
+    current = await h.control.query("settings.current", {})
+    assert transport_secret not in json.dumps(current)
+    rejected = await h.operation("save", {"slot": 1}, revision=current["revision"])
+    assert rejected["status"] == "rejected" and rejected["error"]["code"] == "inline_credentials"
+    assert transport_secret not in json.dumps(rejected)
+    assert rejected["revision"] == current["revision"] and path.read_bytes() == before
+    assert (await h.presets(configuration=True))["slots"][0] == {
+        **inspected["slots"][0],
+        "state": "modified",
+        "runtime_converged": None,
+    }
+
+    restored = await h.operation("apply", {"selector": 1, "slot_revision": saved["slot_revision"]})
+    assert restored["status"] == "applied"
+    assert h.settings.require_committed().intent.stt.custom.extra == options
+    assert h.settings.require_committed().intent.stt.custom_terms == {"en": [private_word]}
+
+
+def _http_preset_fixture(h, tmp_path):
+    directory = tmp_path / "extensions"
+    h.extensions = HttpExtensionRegistryService(HttpExtensionRegistry(directory))
+    h.extensions.reload()
+    translation = h.settings.require_committed().intent.translation
+    h.change_intent(
+        translation=replace(
+            translation,
+            model="custom_http",
+            connection="custom_http",
+            http_extension_id="synthetic",
+        )
+    )
+    definition = {
+        "schema_version": 1,
+        "id": "synthetic",
+        "name": "Synthetic translator",
+        "url": "http://127.0.0.1:8080/original",
+        "request": {"body": {"type": "json", "value": {"text": "{{text}}"}}},
+        "response": {"type": "text"},
+    }
+    return directory / "synthetic.json", definition
+
+
+async def test_http_preset_requires_saved_definition_and_can_rebind_by_explicit_save(
+    tmp_path,
+) -> None:
+    path = tmp_path / "settings.json"
+    h = PresetHarness(path)
+    source, definition = _http_preset_fixture(h, tmp_path)
+    missing = await h.operation("save", {"slot": 1})
+    assert missing["saved"] and missing["configuration_state"] == "unavailable"
+    assert (await h.presets())["slots"][0]["state"] == "unavailable"
+
+    source.write_text(json.dumps(definition), encoding="utf-8")
+    h.extensions.reload()
+    before = path.read_bytes()
+    unbound = await h.operation("apply", {"selector": 1}, revision=missing["revision"])
+    assert unbound["status"] == "rejected"
+    assert "save this preset again" in unbound["error"]["reasons"][0]
+    assert unbound["revision"] == missing["revision"] and path.read_bytes() == before
+
+    bound = await h.operation("save", {"slot": 1}, revision=missing["revision"])
+    assert bound["status"] == "applied" and bound["slot_revision"] != missing["slot_revision"]
+    persisted = json.loads(path.read_bytes())["intent"]["presets"]["slots"][0]
+    assert (
+        persisted["http_extension_fingerprint"]
+        == h.extensions.snapshot.get("synthetic").fingerprint
+    )
+    assert definition["url"] not in json.dumps(persisted)
+    assert (await h.operation("apply", {"selector": 1}))["status"] == "noop"
+
+    h.change_language("ja")
+    original_bytes = path.read_bytes()
+    revision = (await h.presets())["revision"]
+    updated = {**definition, "url": "http://127.0.0.1:8080/replacement"}
+    changed_body = {**definition, "request": {"body": {"type": "none"}}}
+    for changed in (updated, changed_body, None):
+        if changed is None:
+            source.unlink()
+        else:
+            source.write_text(json.dumps(changed), encoding="utf-8")
+        h.extensions.reload()
+        inspect = await h.presets()
+        assert inspect["slots"][0]["state"] == "unavailable"
+        assert inspect["slots"][0]["runtime_converged"] is None
+        result = await h.operation("apply", {"selector": 1}, revision=revision)
+        assert result["status"] == "rejected" and result["revision"] == revision
+        assert result["error"]["reasons"] == inspect["slots"][0]["reasons"]
+        assert path.read_bytes() == original_bytes
+        assert h.settings.require_committed().intent.languages.target_language == "ja"
+
+    source.write_text(json.dumps(definition), encoding="utf-8")
+    h.extensions.reload()
+    assert (await h.presets())["slots"][0]["state"] == "modified"
+    restored = await h.operation("apply", {"selector": 1}, revision=revision)
+    assert restored["status"] == "applied" and h.effective == "en"
+
+    source.write_text(json.dumps(updated), encoding="utf-8")
+    h.extensions.reload()
+    assert (await h.presets())["slots"][0]["state"] == "unavailable"
+    rebound = await h.operation("save", {"slot": 1}, revision=restored["revision"])
+    assert rebound["status"] == "applied" and rebound["slot_revision"] != bound["slot_revision"]
+    stale = await h.operation("apply", {"selector": 1, "slot_revision": bound["slot_revision"]})
+    assert stale["error"]["code"] == "slot_revision_conflict"
+    assert (await h.presets())["slots"][0]["state"] == "matching"
+    assert (await h.operation("apply", {"selector": 1}))["status"] == "noop"
+
+
+async def test_http_registry_reload_during_preflight_cannot_apply_replacement(tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    h = PresetHarness(path)
+    source, definition = _http_preset_fixture(h, tmp_path)
+    source.write_text(json.dumps(definition), encoding="utf-8")
+    h.extensions.reload()
+    await h.operation("save", {"slot": 1})
+    h.change_language("ja")
+    before = path.read_bytes()
+    revision = (await h.presets())["revision"]
+    entered = asyncio.Event()
+    proceed = asyncio.Event()
+
+    async def inspect(candidates):
+        entered.set()
+        await proceed.wait()
+        return [() for _ in candidates]
+
+    h.control.preset_readiness = SimpleNamespace(inspect=inspect)
+    submitted = await h.control.submit("presets.apply", {"selector": 1}, request_id="reload")
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        definition["url"] = "http://127.0.0.1:8080/replacement"
+        source.write_text(json.dumps(definition), encoding="utf-8")
+        h.extensions.reload()
+    finally:
+        proceed.set()
+    result = await h.control.wait(submitted["operation_id"], timeout=5)
+    assert result["status"] == "rejected" and result["revision"] == revision
+    assert "HTTP extension changed" in result["error"]["reasons"][0]
+    assert path.read_bytes() == before
+    assert h.settings.require_committed().intent.languages.target_language == "ja"
+
+
+async def test_preset_ignores_changes_to_global_broker_authority(tmp_path) -> None:
+    h = PresetHarness(tmp_path / "settings.json")
+    await h.operation("save", {"slot": 1})
+    broker = "https://new-authority.invalid"
+    translation = h.settings.require_committed().intent.translation
+    h.change_intent(translation=replace(translation, openrouter_broker_base_url=broker))
+    assert (await h.presets())["slots"][0]["state"] == "matching"
+    assert (await h.operation("apply", {"selector": 1}))["status"] == "noop"
+
+    h.change_language("ja")
+    assert (await h.operation("apply", {"selector": 1}))["status"] == "applied"
+    current = h.settings.require_committed().intent
+    assert current.translation.openrouter_broker_base_url == broker
+    assert current.languages.target_language == "en"

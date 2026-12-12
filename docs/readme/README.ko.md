@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.13.0-blue" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.14.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
   <img src="https://img.shields.io/badge/python-3.14-yellow" alt="Python" />
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Platform" />
@@ -59,7 +59,7 @@ VRChat, Discord를 포함하여 여러 환경에서 사용 가능해요.
 - **양방향 음성 번역** — 상대 음성도 같이 번역, VR 자막 오버레이 지원
 - **사진 번역** — VR 속에서 찍은 사진을 바로 번역, 매일 무료 제공
 - **설정 없이 바로 사용** — 직접 복잡하게 설정할 필요 없이 내장 에이전트가 최적의 경험을 제공해요
-- **가장 강력한 로컬 풀스택** — Granite Speech 5.0에서 Gemma 4까지, 지금 가장 효율적인 모델을 탑재
+- **로컬 음성 인식과 번역** — Cohere·Qwen 음성 인식과 Gemma 번역을 내 컴퓨터에서 실행해요.
 
 ## 자주 묻는 질문
 
@@ -80,11 +80,11 @@ VRChat, Discord를 포함하여 여러 환경에서 사용 가능해요.
 
 ## 번역 품질 비교
 
-![문장당 평균 에러 페널티 차트. 한국어 → 영어/일본어/중국어(간체), 216개 멀티턴 샘플, Gemba MQM 평가, 낮을수록 좋음. 파란색 막대는 PuriPuly에서 사용할 수 있는 모델: GPT 6 Luna (0.189), DeepSeek V4.1 Flash (0.452), Gemma 4 26B A4B (0.639), Index-Translate 35B (1.090), Gemma 4 E4B QAT Q4 (1.927). 주황색 막대는 외부 비교 대상: Qwen 3.8 Live Translate (1.168), Papago (2.784), Gemini 3.5 Translate (2.969), Soniox Translate (3.501), DeepL (3.938), Google Translation (4.477). Qwen 3.8, Gemini 3.5, Soniox는 문자 오류율(CER) 5% 이하인 결과만 선별. 평가 모델: GPT-6 Astra (high reasoning effort).](../images/performance/1.png)
+![문장당 평균 에러 페널티 차트. 한국어 → 영어/일본어/중국어(간체), 216개 멀티턴 샘플, Gemba MQM 평가, 낮을수록 좋음. 코랄색 막대는 PuriPuly에서 사용할 수 있는 모델: GPT-6 Luna (0.189), DeepSeek V4.1 Flash (0.452), Gemma 4 26B A4B (0.639), Index-Translate 35B A3B (1.090), Gemma 4 E4B QAT Q4 (1.927). 회색 막대는 외부 비교 대상: Qwen 3.8 Live Translate (1.168), Papago (2.784), Gemini 3.5 Live Translate (2.969), Soniox Translate (3.501), DeepL (3.938), Google Translate (4.477). Qwen 3.8, Gemini 3.5, Soniox는 문자 오류율(CER) 5% 이하인 결과만 선별. 평가 모델: GPT-6 Astra (high reasoning effort).](../images/performance/1.png)
 
-![무료 옵션의 문장당 평균 오류 페널티. 한국어에서 영어, 일본어, 중국어 간체로 번역한 216개 멀티턴 샘플을 Gemba MQM으로 평가했으며 낮을수록 좋음. PuriPuly의 Index-Translate 35B (1.103), VRCLS (2.694), KiKitan의 Gemini 3.5 Live Translate (2.969), VRCS의 PLaMo 3 Translate 0.8B Q4 (3.932), VRCT의 DeepL (3.974), KiKitan과 VRCT의 Google Translation (4.503), OVR Overlay Translator의 Hy-MT2 1.8B Q4 (5.048). Gemini 3.5 Live Translate 점수는 문자 오류율이 5% 이하인 224개 셀로 산출. 평가 모델은 GPT-6 Astra이며 추론 강도는 높음.](../images/performance/2.png)
+![무료 옵션의 문장당 평균 오류 페널티. 한국어에서 영어, 일본어, 중국어 간체로 번역한 216개 멀티턴 샘플을 Gemba MQM으로 평가했으며 낮을수록 좋음. 각 막대는 점수와 PuriPuly 대비 배수를 표시. PuriPuly의 Index-Translate 35B A3B 1.103 (1.0×), VRCLS 2.694 (2.4×), KiKitan의 Gemini 3.5 Live Translate 2.969 (2.7×), VRCS의 PLaMo 3 Translate 0.8B Q4 3.932 (3.6×), VRCT의 DeepL 3.974 (3.6×), KiKitan과 VRCT의 Google Translate 4.503 (4.1×), OVR Overlay Translator의 Hy-MT2 1.8B Q4 5.048 (4.6×). Gemini 3.5 Live Translate는 문자 오류율(CER)이 5% 이하인 결과만 선택. 평가 모델은 GPT-6 Astra이며 추론 강도는 높음.](../images/performance/2.png)
 
-- 파란색 막대는 벤치마크 당시 PuriPuly의 구성이에요.
+- 코랄색 막대는 벤치마크 당시 PuriPuly의 구성이에요.
 - 마이크로소프트의 Gemba MQM 프레임워크를 사용해서 실험했어요.
 - 실제 대화 환경과 가깝게 맥락을 포함한 멀티턴 환경으로 구성했어요.
 - 전체 실험 결과는 [여기](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)를 참조해주세요.
@@ -151,7 +151,7 @@ VRChat, Discord를 포함하여 여러 환경에서 사용 가능해요.
 | ----------------- | ----------- | --- | ---------- |
 | **Deepgram**      | $200        | 없음  | 카드 등록 불필요 |
 | **ElevenLabs**    | 10,000 크레딧 | 매월 갱신 | 카드 등록 불필요 |
-| **Gemini 3.5 Transcribe** | 프리티어 | 없음 | 프리티어에서 사실상 무제한 |
+| **Gemini Transcribe Live 1** | 프리티어 | 없음 | 프리티어에서 사실상 무제한 |
 | **Alibaba Cloud** | 모델당 100만 토큰 | 90일 | 싱가포르 리전 기준 |
 | **Alibaba Cloud** | ¥300        | 1년  | 중국 내 학생 대상 |
 
@@ -168,12 +168,12 @@ GPU 추론은 Vulkan을 사용했어요. Radeon이든 Arc든 제조사와 상관
 
 | 모델                         | 실행 환경 | 양자화  |
 | -------------------------- | ----- | ---- |
-| Granite Speech 5.0 Multilingual | CPU | Q8_0 |
-| GigaAM-v3 e2e-CTC | CPU | Q8_0 |
+| Cohere Transcribe 2 Nano | CPU | Q8_0 |
+| GigaAM-v4 e2e-RNN-T | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
-| Fun-ASR-MLT-Nano-2512 | CPU | Q8_0 |
-| Parakeet TDT-CTC 0.6B (ja) | CPU   | INT8 |
+| Kanaria v1.0 (ja)          | CPU   | INT8 |
 | Qwen3-ASR 1.7B             | GPU   | Q6_K |
+| Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI 호환 API              | —     | —    |
 
 **LLM**
@@ -227,7 +227,7 @@ Soniox/Gemini/Deepgram이 차단된 지역이라면 아래와 같은 조합으�
 PuriPuly는 클라우드 ASR와 결합했을 때 최상의 경험을 제공해요.
 또한 클라우드 프리 티어 옵션을 통해 무료로 사용할 수 있어요.
 
-클라우드 ASR은 우선 Gemini 3.5 Transcribe으로 시작하는걸 추천해요.
+클라우드 ASR은 우선 Gemini Transcribe Live 1으로 시작하는걸 추천해요.
 
 <details>
 <summary><h3>OpenRouter</h3></summary>
@@ -452,6 +452,12 @@ PuriPuly는 클라우드 ASR와 결합했을 때 최상의 경험을 제공해�
 ## 아키텍처
 
 [`docs/architecture.md`](../architecture.md)를 참고하세요.
+
+---
+
+## 선정
+
+- NL2Repo-Bench(ICML 2026)의 후속 벤치마크 [NL2Repo-Pro](https://arxiv.org/abs/2611.38050)에 수록.
 
 ---
 

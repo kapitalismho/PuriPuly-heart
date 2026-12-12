@@ -1,0 +1,35 @@
+{
+  "controller_type": "oculus_touch",
+  "name": "Voice control for Touch",
+  "description": "Digital Trigger and Grip on either Touch controller",
+  "bindings": {
+    "/actions/voice": {
+      "sources": [
+        {
+          "path": "/user/hand/left/input/trigger",
+          "mode": "button",
+          "parameters": { "force_input": "value", "haptic_amplitude": "0" },
+          "inputs": { "click": { "output": "/actions/voice/in/trigger" } }
+        },
+        {
+          "path": "/user/hand/left/input/grip",
+          "mode": "button",
+          "parameters": { "force_input": "value", "haptic_amplitude": "0" },
+          "inputs": { "click": { "output": "/actions/voice/in/grip" } }
+        },
+        {
+          "path": "/user/hand/right/input/trigger",
+          "mode": "button",
+          "parameters": { "force_input": "value", "haptic_amplitude": "0" },
+          "inputs": { "click": { "output": "/actions/voice/in/trigger" } }
+        },
+        {
+          "path": "/user/hand/right/input/grip",
+          "mode": "button",
+          "parameters": { "force_input": "value", "haptic_amplitude": "0" },
+          "inputs": { "click": { "output": "/actions/voice/in/grip" } }
+        }
+      ]
+    }
+  }
+}

@@ -17,6 +17,10 @@ from puripuly_heart.config.provider_values import (
     STTProviderName,
 )
 from puripuly_heart.config.translation_values import TranslationConnection, TranslationModel
+from puripuly_heart.core.chatbox_format import (
+    DEFAULT_CHATBOX_CUSTOM_FORMAT,
+    DEFAULT_CHATBOX_SOURCE_FORMAT,
+)
 from puripuly_heart.core.messages import TransactionResult
 
 
@@ -150,6 +154,8 @@ class GeneralSettingsSnapshot:
     photo_enabled: bool = True
     photo_route: str = "managed"
     photo_delete_translated: bool = False
+    chatbox_source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
+    chatbox_custom_format: str = DEFAULT_CHATBOX_CUSTOM_FORMAT
     japanese_furigana: bool = False
     korean_romanization: bool = False
     mandarin_pinyin: bool = False
@@ -245,6 +251,12 @@ class VrcMicInterceptSettingsIntent:
 @dataclass(frozen=True, slots=True)
 class ChatboxSourceSettingsIntent:
     enabled: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ChatboxSourceFormatSettingsIntent:
+    format: str
+    custom_format: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,6 +373,7 @@ ImmediateSettingsIntent: TypeAlias = (
     | OscConnectionSettingsIntent
     | VrcMicInterceptSettingsIntent
     | ChatboxSourceSettingsIntent
+    | ChatboxSourceFormatSettingsIntent
     | ActivationNoticeSettingsIntent
     | ClipboardSettingsIntent
     | ReadingSettingsIntent
@@ -531,6 +544,7 @@ __all__ = [
     "AudioInputSettingsIntent",
     "AudioSettingsChange",
     "AudioSettingsIntent",
+    "ChatboxSourceFormatSettingsIntent",
     "ChatboxSourceSettingsIntent",
     "CloudFreeTierProvidersEdit",
     "ScribeSpeakerDiarizationEdit",

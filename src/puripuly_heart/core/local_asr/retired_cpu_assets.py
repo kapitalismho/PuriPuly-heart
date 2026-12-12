@@ -66,6 +66,13 @@ _RETIRED_PAYLOADS = {
         ),
         "tokens.txt": (93939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
     },
+    "parakeet-tdt-ctc-0.6b-ja-int8-sherpa": {
+        "model.int8.onnx": (
+            655542604,
+            "3addd00ef5bd1742078389e540b77394e4a508bdf2f4c9ad1b4a76d93e76598e",
+        ),
+        "tokens.txt": (28557, "732f64c53909f2620c713f4106b487d92e6f54a6915b3cd3d1dbd32f9f4f392a"),
+    },
 }
 RETIRED_CPU_ASR_MODEL_IDS = frozenset(_RETIRED_PAYLOADS)
 _RETIRED_ENGINES = {
@@ -73,11 +80,13 @@ _RETIRED_ENGINES = {
     "orukeet-q8-0-transcribe-cpu": "transcribe.cpp-cpu",
     "qwen3-asr-0.6b-int8-sherpa": "sherpa-onnx",
     "parakeet-tdt-0.6b-v3-int8-sherpa": "sherpa-onnx",
+    "parakeet-tdt-ctc-0.6b-ja-int8-sherpa": "sherpa-onnx",
 }
 _RETIRED_SETUP_STAGING_SOURCES = {
     "orukeet-q8-0-transcribe-cpu": frozenset({"huggingface", "hf_mirror"}),
     "qwen3-asr-0.6b-int8-sherpa": frozenset({"huggingface", "modelscope"}),
     "parakeet-tdt-0.6b-v3-int8-sherpa": frozenset({"huggingface", "hf_mirror"}),
+    "parakeet-tdt-ctc-0.6b-ja-int8-sherpa": frozenset({"huggingface", "hf_mirror"}),
 }
 _INSTALLED_MANIFEST = "installed-manifest.json"
 _PENDING_MANIFEST = ".retirement-pending.json"

@@ -92,7 +92,7 @@ class TranslationChannelOwnerCallbacks:
             if self._self_capture is not None:
                 self._self_capture.note_input_terminal(event)
             if self._self_scoped_event_is_current(event):
-                self._require_self().release_input_segment(event)
+                await self._require_self().release_input_segment(event)
             await self._after_self_input_terminal(event)
             return
         if isinstance(event, STTProviderEpochEnded):
@@ -322,7 +322,7 @@ class TranslationChannelOwnerCallbacks:
                 if self._self_capture is not None:
                     self._self_capture.note_input_terminal(event)
                 if self._self_scoped_event_is_current(event):
-                    self._require_self().release_input_segment(event)
+                    await self._require_self().release_input_segment(event)
                 await self._after_self_input_terminal(event)
             else:
                 admissions = self._require_peer_capture().note_input_terminal(event)

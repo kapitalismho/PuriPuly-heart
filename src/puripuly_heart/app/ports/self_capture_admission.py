@@ -8,7 +8,6 @@ from puripuly_heart.core.self_capture import SelfCaptureSessionConfig
 
 
 class SelfCaptureAdmissionEffectType(str, Enum):
-    RETAIN_GPU_PENDING_INTENT = "retain_gpu_pending_intent"
     REJECT_UNSUPPORTED_LANGUAGE = "reject_unsupported_language"
     RETAIN_DOWNLOAD_PENDING_INTENT = "retain_download_pending_intent"
     REQUEST_LOCAL_REPAIR = "request_local_repair"
@@ -18,8 +17,7 @@ class SelfCaptureAdmissionEffectType(str, Enum):
 class SelfCaptureAdmissionState:
     settings_available: bool
     runtime_available: bool
-    gpu_status: str | None
-    local_cpu_supported: bool
+    local_supported: bool
     local_runtime_status: str
     activation_generation: int
 
@@ -35,7 +33,7 @@ SelfCaptureAdmissionStateProvider = Callable[
     [SelfCaptureSessionConfig],
     SelfCaptureAdmissionState,
 ]
-SelfCaptureGpuActivationValidator = Callable[[], Awaitable[bool]]
+SelfCaptureGpuActivationValidator = Callable[[], Awaitable[str]]
 SelfCaptureAdmissionEffectSink = Callable[[SelfCaptureAdmissionEffect], object]
 
 

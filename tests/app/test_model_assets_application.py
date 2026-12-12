@@ -12,8 +12,8 @@ from puripuly_heart.app.services import model_assets
 from puripuly_heart.app.services.model_assets import ModelAssetsApplication, ModelAssetsError
 from puripuly_heart.app.services.model_assets_catalog import ModelAssetChoice
 from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
     LOCAL_QWEN_GPU_MODEL_ID,
     InstalledLocalSTTManifest,
     load_local_stt_asset_manifest,
@@ -23,7 +23,7 @@ from puripuly_heart.core.model_asset_diagnostics import model_asset_failure_diag
 
 GEMMA_ID = "gemma-test"
 CHOICES = (
-    ModelAssetChoice(GRANITE_MODEL_ID, "Granite Speech 5.0", "d.granite", "asr", 10),
+    ModelAssetChoice(COHERE_NANO_MODEL_ID, "Cohere Transcribe 2 Nano", "d.cohere_nano", "asr", 10),
     ModelAssetChoice(GIGAAM_MODEL_ID, "GigaAM-v4 e2e-RNN-T Q8_0", "d.gigaam", "asr", 15),
     ModelAssetChoice(LOCAL_QWEN_GPU_MODEL_ID, "Qwen GPU", "d.gpu", "asr", 20),
     ModelAssetChoice(
@@ -129,7 +129,7 @@ async def test_entries_report_disk_integrity_without_touching_owners(tmp_path) -
 
     entries = {entry.model_id: entry for entry in await service.refresh()}
 
-    assert entries[GRANITE_MODEL_ID].status == "missing"
+    assert entries[COHERE_NANO_MODEL_ID].status == "missing"
     assert entries[GEMMA_ID].status == "invalid"
     assert entries[GEMMA_ID].required_files == ("model.gguf", "draft.gguf")
     assert provisioning.requests == []
@@ -237,7 +237,7 @@ async def test_refresh_reinspects_replacement_install_and_clears_diagnostics(
 @pytest.mark.parametrize(
     ("model_id", "backend"),
     (
-        (GRANITE_MODEL_ID, "cpu"),
+        (COHERE_NANO_MODEL_ID, "cpu"),
         (GIGAAM_MODEL_ID, "cpu"),
         (LOCAL_QWEN_GPU_MODEL_ID, "gpu"),
     ),
@@ -253,7 +253,7 @@ async def test_asr_download_reports_progress_for_the_selected_model_without_chan
     assert _status(service, model_id) == "downloading"
     assert service.entry(model_id).progress_percent == 42
     with pytest.raises(ModelAssetsError) as busy:
-        await service.download(GRANITE_MODEL_ID)
+        await service.download(COHERE_NANO_MODEL_ID)
     assert busy.value.failure_code == "task_busy"
 
     provisioning.release.set()
@@ -275,7 +275,7 @@ async def test_failure_is_recorded_on_the_entry_and_cleared_by_the_next_attempt(
     )
     provisioning.result = SimpleNamespace(
         cancelled=False,
-        failed_model_ids=(GRANITE_MODEL_ID,),
+        failed_model_ids=(COHERE_NANO_MODEL_ID,),
         failure_codes=("connection_failed",),
         failure_diagnostics=diagnostics,
         recovery_diagnostics=(),
@@ -283,12 +283,12 @@ async def test_failure_is_recorded_on_the_entry_and_cleared_by_the_next_attempt(
     )
 
     with pytest.raises(ModelAssetsError) as caught:
-        await service.download(GRANITE_MODEL_ID)
+        await service.download(COHERE_NANO_MODEL_ID)
 
     assert caught.value.failure_code == "connection_failed"
-    assert service.entry(GRANITE_MODEL_ID).failure_code == "connection_failed"
+    assert service.entry(COHERE_NANO_MODEL_ID).failure_code == "connection_failed"
     assert caught.value.failure_diagnostics is diagnostics
-    assert service.entry(GRANITE_MODEL_ID).failure_diagnostics is diagnostics
+    assert service.entry(COHERE_NANO_MODEL_ID).failure_diagnostics is diagnostics
     provisioning.result = SimpleNamespace(
         cancelled=False,
         failed_model_ids=(),
@@ -297,9 +297,9 @@ async def test_failure_is_recorded_on_the_entry_and_cleared_by_the_next_attempt(
         recovery_diagnostics=(),
         secondary_diagnostics=(),
     )
-    await service.download(GRANITE_MODEL_ID)
-    assert service.entry(GRANITE_MODEL_ID).failure_code is None
-    assert service.entry(GRANITE_MODEL_ID).failure_diagnostics is None
+    await service.download(COHERE_NANO_MODEL_ID)
+    assert service.entry(COHERE_NANO_MODEL_ID).failure_code is None
+    assert service.entry(COHERE_NANO_MODEL_ID).failure_diagnostics is None
 
 
 @pytest.mark.asyncio
@@ -307,16 +307,16 @@ async def test_cancel_targets_the_model_assets_origin_and_is_not_reported_as_fai
     tmp_path,
 ) -> None:
     service, provisioning, _gemma = _service(tmp_path)
-    task = asyncio.create_task(service.download(GRANITE_MODEL_ID))
+    task = asyncio.create_task(service.download(COHERE_NANO_MODEL_ID))
     await provisioning.started.wait()
 
-    assert await service.cancel(GRANITE_MODEL_ID) is True
+    assert await service.cancel(COHERE_NANO_MODEL_ID) is True
     with pytest.raises(ModelAssetsError) as caught:
         await task
 
     assert caught.value.failure_code == "cancelled"
     assert provisioning.cancelled == [("cpu", "model_assets")]
-    assert service.entry(GRANITE_MODEL_ID).failure_code is None
+    assert service.entry(COHERE_NANO_MODEL_ID).failure_code is None
     assert not service.busy
 
 
@@ -324,10 +324,10 @@ async def test_cancel_targets_the_model_assets_origin_and_is_not_reported_as_fai
 async def test_delete_refuses_models_in_use_and_otherwise_uses_the_owning_backend(
     tmp_path,
 ) -> None:
-    service, provisioning, gemma = _service(tmp_path, active=frozenset({GRANITE_MODEL_ID}))
+    service, provisioning, gemma = _service(tmp_path, active=frozenset({COHERE_NANO_MODEL_ID}))
 
     with pytest.raises(ModelAssetsError) as caught:
-        await service.delete(GRANITE_MODEL_ID)
+        await service.delete(COHERE_NANO_MODEL_ID)
     assert caught.value.failure_code == "model_in_use"
     assert provisioning.deleted == []
 

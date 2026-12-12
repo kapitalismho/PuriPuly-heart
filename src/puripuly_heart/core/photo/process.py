@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import cast
 
 from puripuly_heart.core.lifecycle import LifecycleScope
-from puripuly_heart.core.local_asr.local_sherpa_runtime import resolve_local_sherpa_runtime_dir
 from puripuly_heart.core.overlay.manifest import OverlayLaunchManifest
 from puripuly_heart.core.overlay.process_adapter import (
     OverlayManagedProcess,
@@ -31,10 +30,13 @@ class PhotoProcessRunner:
         executable = DefaultOverlayProcessRunner(executable_path=self.executable_path).prepare(
             cast(OverlayLaunchManifest, manifest)
         )
-        if current_runtime_layout().host_kind == "native":
+        layout = current_runtime_layout()
+        if layout.host_kind == "native":
             manifest["image"] = {
                 "model_path": str(executable.parent / "assets/photo/mbnv4_text_seg.onnx"),
-                "runtime_path": str(resolve_local_sherpa_runtime_dir() / "onnxruntime.dll"),
+                "runtime_path": str(
+                    layout.native("site-packages", "onnxruntime", "capi", "onnxruntime.dll")
+                ),
             }
         return executable
 

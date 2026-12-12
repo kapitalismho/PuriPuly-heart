@@ -174,7 +174,7 @@ async def test_router_routes_the_complete_public_control_matrix() -> None:
 @pytest.mark.parametrize("parameter", ["PuriPuly_SelfASR", "PuriPuly_PeerASR"])
 @pytest.mark.parametrize(
     ("identifier", "provider"),
-    [(1, "local_cpu_auto"), (16, "local_granite"), (17, "local_gigaam")],
+    [(1, "local_cpu_auto"), (19, "local_cohere_nano"), (17, "local_gigaam")],
 )
 async def test_router_applies_canonical_cpu_asr_slot_meanings(
     parameter: str, identifier: int, provider: str

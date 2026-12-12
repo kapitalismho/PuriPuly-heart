@@ -303,6 +303,15 @@ class Translation:
 
 
 @dataclass(frozen=True, slots=True)
+class ChatboxRetention:
+    template: str
+    seconds: int
+    original: str
+    translation: str
+    templated: bool
+
+
+@dataclass(frozen=True, slots=True)
 class OSCMessage:
     utterance_id: UUID
     text: str
@@ -315,6 +324,7 @@ class OSCMessage:
     self_speech: bool = False
     operation_id: str | None = None
     request_id: str | None = None
+    retention: ChatboxRetention | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.presentation_revision, bool) or not isinstance(

@@ -20,6 +20,16 @@ from .protocol import PhotoProviderError
 _IMAGE_TIMING_STAGES = frozenset({"mask", "erase", "typeset", "roi_upload", "compose_gpu"})
 
 
+def _encoded_snapshot(connection: ServerConnection, snapshot: dict) -> str:
+    photo = snapshot.get("photo")
+    request = connection.request
+    supported = request is not None and request.headers.get_all("X-Puripuly-Photo-Layout") == ["1"]
+    if photo and photo.get("blocks") and not supported:
+        blocks = [{k: v for k, v in block.items() if k != "layout"} for block in photo["blocks"]]
+        snapshot = {**snapshot, "photo": {**photo, "blocks": blocks}}
+    return json.dumps(snapshot, separators=(",", ":"))
+
+
 def valid_wrist_calibration(value: object) -> bool:
     def rigid(matrix):
         if not isinstance(matrix, list) or len(matrix) != 3:
@@ -406,7 +416,7 @@ class PhotoBridge:
             generation = self._generation
             self._connection = connection
             snapshot = self._snapshot
-            await connection.send(json.dumps(snapshot, separators=(",", ":")))
+            await connection.send(_encoded_snapshot(connection, snapshot))
             sender = self._scope.create_task(
                 self._send(connection, snapshot["revision"]), name=f"writer-{uuid4()}"
             )
@@ -454,7 +464,7 @@ class PhotoBridge:
                 self._changed.clear()
                 if self._snapshot["revision"] != revision:
                     snapshot = self._snapshot
-                    await connection.send(json.dumps(snapshot, separators=(",", ":")))
+                    await connection.send(_encoded_snapshot(connection, snapshot))
                     revision = snapshot["revision"]
                 while self._commands:
                     await connection.send(

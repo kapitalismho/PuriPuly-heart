@@ -94,10 +94,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the desktop Flet overlay preview",
     )
     sub.add_parser(
-        "local-sherpa-runtime-check",
-        help="Verify the Local sherpa Windows runtime DLL directory",
-    )
-    sub.add_parser(
         "soxr-runtime-check",
         help="Verify the packaged soxr runtime contract and smoke resample",
     )
@@ -148,12 +144,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     return parser
-
-
-def run_local_sherpa_runtime_check() -> int:
-    from puripuly_heart.app.local_sherpa_runtime_check import run_local_sherpa_runtime_check as run
-
-    return run()
 
 
 def run_soxr_runtime_check() -> int:
@@ -496,9 +486,6 @@ def main(argv: list[str] | None = None) -> int:
                 debug_ui_preview=debug_ui_preview,
                 runtime_logging_sinks=logging_sinks,
             )
-
-        if args.command == "local-sherpa-runtime-check":
-            return run_local_sherpa_runtime_check()
 
         if args.command == "soxr-runtime-check":
             return run_soxr_runtime_check()

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from puripuly_heart.config.settings_vnext.preset_projection import snapshot_preset
 from puripuly_heart.config.settings_vnext.schema import (
     VNEXT_SETTINGS_SCHEMA_VERSION,
     AppSettingsVNext,
@@ -58,6 +59,48 @@ def _write_json_bytes(path: Path, data: dict[str, Any]) -> bytes:
     raw_bytes = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
     path.write_bytes(raw_bytes)
     return raw_bytes
+
+
+@pytest.mark.parametrize(
+    ("settings_version", "saved_model", "expected_model"),
+    [
+        (61, "gemini-3.5-transcribe-live", "gemini-transcribe-live-1"),
+        (61, "custom-live-model", "custom-live-model"),
+        (VNEXT_SETTINGS_SCHEMA_VERSION, "gemini-3.5-transcribe-live", "gemini-3.5-transcribe-live"),
+    ],
+)
+def test_gemini_default_model_switch_preserves_stt_choices_and_saved_presets(
+    tmp_path, settings_version, saved_model, expected_model
+):
+    defaults = AppSettingsVNext()
+    raw = _serialization().to_dict(defaults)
+    raw["settings_version"] = settings_version
+    intent = raw["intent"]
+    intent["stt"]["provider"] = "rolling_free"
+    intent["stt"]["gemini_transcribe"]["model"] = saved_model
+    intent["stt"]["low_latency_vad_hangover_ms"] = 420
+    intent["stt"]["custom_terms"]["en"] = ["PuriPuly"]
+    intent["peer_stt"]["provider"] = "gemini_transcribe"
+    preset = intent["presets"]["slots"][0]
+    configuration = snapshot_preset(defaults)
+    configuration["stt"]["provider"] = "gemini_transcribe"
+    configuration["stt"]["gemini_transcribe"]["model"] = saved_model
+    configuration["peer_stt"]["provider"] = "rolling_free"
+    preset["configuration"] = configuration
+
+    path = tmp_path / "settings.json"
+    _write_json_bytes(path, raw)
+    loaded = _compat().load_vnext_settings(path)
+    assert loaded.ok
+    persisted = json.loads(path.read_text(encoding="utf-8"))
+    intent["stt"]["gemini_transcribe"]["model"] = expected_model
+    preset["configuration"]["stt"]["gemini_transcribe"]["model"] = expected_model
+    assert persisted["intent"] == intent
+    assert persisted["settings_version"] == VNEXT_SETTINGS_SCHEMA_VERSION
+
+    reopened = _compat().load_vnext_settings(path)
+    assert reopened.ok and not reopened.migrated
+    assert reopened.settings == loaded.settings
 
 
 @pytest.mark.parametrize(("version", "model"), [(55, "scribe_v2_realtime"), (56, "scribe_v3_live")])

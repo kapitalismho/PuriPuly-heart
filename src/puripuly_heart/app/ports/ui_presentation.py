@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -18,6 +19,7 @@ from puripuly_heart.app.ports.ui_models import (
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.readings import ReadingService
 from puripuly_heart.core.runtime.output import UIEventBridgePort as OutputEventBridgePort
+from puripuly_heart.domain.models import Transcript
 
 
 class UIEventBridgePort(OutputEventBridgePort, Protocol):
@@ -41,6 +43,9 @@ class SettingsRenderResult:
 
 
 class UiPresentationPort(Protocol):
+    @property
+    def mic_final_sink(self) -> Callable[[Transcript], None] | None: ...
+
     @property
     def debug_ui_preview(self) -> bool: ...
 

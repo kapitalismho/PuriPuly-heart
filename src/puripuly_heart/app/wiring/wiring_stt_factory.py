@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -10,6 +10,7 @@ from pathlib import Path
 from puripuly_heart.app.adapters.asr_worker_process import DefaultASRWorkerProcessFactory
 from puripuly_heart.app.services.local_asr.local_asr_selection import (
     LOCAL_CPU_PROVIDERS,
+    local_asr_uses_kanaria_hotwords,
     resolve_local_asr_selection,
 )
 from puripuly_heart.config.alibaba_connection import resolve_alibaba_connection
@@ -18,6 +19,8 @@ from puripuly_heart.config.capture_target_resolution import (
 )
 from puripuly_heart.config.provider_values import (
     CUSTOM_STT_REALTIME_LEGACY,
+    GEMINI_TRANSCRIBE_STT_MODEL,
+    LOCAL_GPU_PROVIDERS,
     STT_INTERNAL_SAMPLE_RATE_HZ,
     QwenRegion,
     STTProviderName,
@@ -38,6 +41,7 @@ from puripuly_heart.config.runtime_resolution import (
     CREDENTIAL_REF_SONIOX_STT,
     GEMINI_TRANSCRIBE_STT_MAX_CUSTOM_VOCABULARY_TERMS,
     QWEN_AUDIO_STT_MODEL,
+    SONIOX_STT_DEFAULT_ENDPOINT,
     SONIOX_STT_DEFAULT_KEEPALIVE_INTERVAL_S,
     SONIOX_STT_DEFAULT_TRAILING_SILENCE_MS,
     SONIOX_STT_MODEL_RT_V6,
@@ -46,8 +50,6 @@ from puripuly_heart.config.runtime_resolution import (
     STT_PROVIDER_ELEVENLABS_SCRIBE,
     STT_PROVIDER_GEMINI_TRANSCRIBE,
     STT_PROVIDER_LOCAL_CPU_AUTO,
-    STT_PROVIDER_LOCAL_PARAKEET_JAPANESE,
-    STT_PROVIDER_LOCAL_QWEN_GPU,
     STT_PROVIDER_QWEN_AUDIO,
     STT_PROVIDER_ROLLING_FREE,
     STT_PROVIDER_SONIOX,
@@ -63,11 +65,17 @@ from puripuly_heart.core.asr_worker import ASRWorkerProcessFactoryPort
 from puripuly_heart.core.language import get_local_qwen_language_hint
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
 from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_GPU_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
-    LOCAL_QWEN_GPU_MODEL_ID,
 )
-from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER
+from puripuly_heart.core.local_asr.local_stt_catalog import (
+    LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER,
+    LOCAL_GPU_MODEL_BY_PROVIDER,
+    LocalSTTUnsupportedLanguageError,
+    canonical_local_stt_language_code,
+)
+from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.peer_capture import (
     PeerCaptureLanguageFacts,
     PeerCaptureSessionConfig,
@@ -92,6 +100,7 @@ from puripuly_heart.core.stt.custom_vocab import (
     get_effective_custom_terms,
 )
 from puripuly_heart.core.stt.rolling import (
+    RollingCredentialPolicy,
     RollingMemberBinding,
     RollingMemberCredential,
     RollingProviderDefinition,
@@ -495,6 +504,9 @@ def _self_stt_custom_vocabulary_signature_for_provider(
 ) -> tuple[bool, tuple[str, ...]]:
     provider = settings.intent.stt.provider
     enabled = settings.intent.stt.custom_vocabulary_enabled
+    if local_asr_uses_kanaria_hotwords(provider, source_languages[0]):
+        terms = _self_stt_custom_terms(settings, source_languages)
+        return bool(terms), terms
     if provider in {
         STTProviderName.DEEPGRAM.value,
         STTProviderName.SONIOX.value,
@@ -528,14 +540,16 @@ def build_local_asr_session_options(
     source_mode: str = "manual",
     model_id: str | None = None,
 ) -> LocalASRSessionOptions:
+    if model_id in {COHERE_NANO_MODEL_ID, COHERE_GPU_MODEL_ID}:
+        hint = canonical_local_stt_language_code(source_language)
+    elif source_mode == "auto" or model_id == GIGAAM_MODEL_ID:
+        hint = None
+    else:
+        hint = get_local_qwen_language_hint(source_language)
     return LocalASRSessionOptions(
         source_language=source_language,
         source_mode=source_mode,
-        language_hint=(
-            None
-            if source_mode == "auto" or model_id in {GRANITE_MODEL_ID, GIGAAM_MODEL_ID}
-            else get_local_qwen_language_hint(source_language)
-        ),
+        language_hint=hint,
     )
 
 
@@ -570,8 +584,8 @@ def build_self_local_asr_transition_request_from_vnext(
 ) -> LocalASRTransitionRequest | None:
     provider = settings.intent.stt.provider
     source_language = settings.intent.languages.source_language
-    if provider == STTProviderName.LOCAL_QWEN_GPU.value:
-        model_id = LOCAL_QWEN_GPU_MODEL_ID
+    if provider in LOCAL_GPU_PROVIDERS:
+        model_id = LOCAL_GPU_MODEL_BY_PROVIDER[provider]
         actual_provider = provider
     elif provider in LOCAL_CPU_PROVIDERS:
         decision = resolve_local_asr_selection(provider, source_language)
@@ -665,7 +679,7 @@ def build_self_capture_session_config_from_vnext(
         expected_languages=_self_stt_languages(settings, resolved.source_mode),
         session_options=transition.session_options if transition is not None else None,
         local_cpu=runtime_provider in LOCAL_CPU_PROVIDERS,
-        local_gpu=runtime_provider == STTProviderName.LOCAL_QWEN_GPU.value,
+        local_gpu=runtime_provider in LOCAL_GPU_PROVIDERS,
         release_backend_after=(
             LOCAL_ASR_IDLE_RELEASE_SECONDS if runtime_provider in LOCAL_CPU_PROVIDERS else None
         ),
@@ -721,7 +735,7 @@ def build_self_stt_runtime_signature_from_vnext(settings: AppSettingsVNext) -> t
         intent.audio.ring_buffer_ms,
         STT_INTERNAL_SAMPLE_RATE_HZ,
         1,
-        intent.stt.gpu_device_id if provider == STTProviderName.LOCAL_QWEN_GPU.value else None,
+        intent.stt.gpu_device_id if provider in LOCAL_GPU_PROVIDERS else None,
         intent.stt.deepgram.model if provider == STTProviderName.DEEPGRAM.value else None,
         (
             intent.stt.gemini_transcribe.model
@@ -766,6 +780,11 @@ def build_self_stt_runtime_signature_from_vnext(settings: AppSettingsVNext) -> t
         _self_custom_realtime_profile(settings),
         intent.stt.custom.endpoint if is_custom_stt_provider(provider) else None,
         intent.stt.custom.model if is_custom_stt_provider(provider) else None,
+        (
+            _custom_stt_extra_signature(intent.stt.custom.extra)
+            if is_custom_stt_provider(provider)
+            else None
+        ),
         custom_vocab_enabled,
         custom_terms,
     )
@@ -850,7 +869,7 @@ def build_self_stt_provider_signature_from_vnext(settings: AppSettingsVNext) -> 
         intent.stt.custom.model if is_custom_stt_provider(provider) else None,
         custom_extra_signature,
         custom_stt_secret_generation() if is_custom_stt_provider(provider) else None,
-        intent.stt.gpu_device_id if provider == STTProviderName.LOCAL_QWEN_GPU.value else None,
+        intent.stt.gpu_device_id if provider in LOCAL_GPU_PROVIDERS else None,
         custom_vocab_enabled,
         custom_terms,
     )
@@ -899,6 +918,31 @@ def _resolved_int_option(
     if isinstance(value, int) and not isinstance(value, bool):
         return value
     return default
+
+
+def _soniox_connection_options(config: ResolvedSTTConfig) -> tuple[str, float, int]:
+    return (
+        config.endpoint or SONIOX_STT_DEFAULT_ENDPOINT,
+        _resolved_float_option(
+            config.provider_options,
+            "keepalive_interval_s",
+            default=SONIOX_STT_DEFAULT_KEEPALIVE_INTERVAL_S,
+        ),
+        _resolved_int_option(
+            config.provider_options,
+            "trailing_silence_ms",
+            default=SONIOX_STT_DEFAULT_TRAILING_SILENCE_MS,
+        ),
+    )
+
+
+def validate_soniox_runtime_config(config: ResolvedSTTConfig) -> None:
+    from puripuly_heart.providers.stt.soniox import validate_soniox_connection
+
+    endpoint, keepalive, silence = _soniox_connection_options(config)
+    validate_soniox_connection(
+        endpoint=endpoint, keepalive_interval_s=keepalive, trailing_silence_ms=silence
+    )
 
 
 def _resolved_bool_option(
@@ -983,6 +1027,13 @@ _ROLLING_SECRET_ENV = {
 }
 
 
+_ROLLING_MEMBER_SECRET_KEYS = {
+    STTProviderName.ELEVENLABS_SCRIBE: "elevenlabs_scribe_api_key",
+    STTProviderName.GEMINI_TRANSCRIBE: "gemini_api_key",
+    STTProviderName.DEEPGRAM: _DEEPGRAM_SECRET_KEY,
+}
+
+
 @dataclass(frozen=True, slots=True)
 class _DeepgramSecretView:
     pending_snapshot: str | None = field(default=None, repr=False)
@@ -1005,6 +1056,20 @@ class STTCredentials:
     def bind(self, secret_key: str, secrets: SecretStore) -> RollingMemberCredential:
         if secret_key not in self._members:
             self._initialize_rolling_secret(secret_key, secrets.get(secret_key))
+        return self._members[secret_key]
+
+    async def bind_async(self, secret_key: str, secrets: SecretStore) -> RollingMemberCredential:
+        credential = self._members.get(secret_key)
+        if credential is not None:
+            return credential
+        try:
+            stored = await run_owned_thread_call(partial(secrets.get, secret_key))
+        except Exception as exc:
+            credential = self._members.get(secret_key)
+            if credential is not None:
+                return credential
+            raise ConnectionError("Rolling credential lookup failed") from exc
+        self._initialize_rolling_secret(secret_key, stored)
         return self._members[secret_key]
 
     def begin_secret_change(self, secret_key: str, value: str | None) -> None:
@@ -1031,10 +1096,56 @@ class STTCredentials:
             credential.update(value or os.getenv(_ROLLING_SECRET_ENV[secret_key], ""))
 
 
+def _rolling_members(config: ResolvedSTTConfig) -> tuple[STTProviderName, ...]:
+    members = normalize_cloud_free_tier_providers(config.provider_options.get("members"))
+    return tuple(
+        m for m in members if m != STTProviderName.DEEPGRAM or config.source_mode != "auto"
+    ) or (STTProviderName.ELEVENLABS_SCRIBE,)
+
+
+async def prepare_rolling_stt_credentials(
+    config: ResolvedSTTConfig, secrets: SecretStore, credentials: STTCredentials
+) -> None:
+    for member in _rolling_members(config):
+        await credentials.bind_async(_ROLLING_MEMBER_SECRET_KEYS[member], secrets)
+
+
+def resolve_stt_credentials(
+    config: ResolvedSTTConfig,
+    secrets: SecretStore,
+    *,
+    stt_credentials: STTCredentials | None = None,
+) -> dict[str, str]:
+    if config.provider == STT_PROVIDER_DEEPGRAM:
+        key = _deepgram_api_key_for_resolved_credential(
+            config.credential, secrets=secrets, stt_credentials=stt_credentials
+        )
+    elif config.provider in STT_CUSTOM_PROVIDERS:
+        key = (
+            (secrets.get("custom_stt_api_key") or "").strip()
+            if config.credential.reference == CREDENTIAL_REF_CUSTOM_STT
+            else ""
+        )
+    else:
+        resolver = _STT_CREDENTIAL_RESOLVERS.get(config.provider)
+        if resolver is None:
+            raise ValueError(f"Unsupported STT provider: {config.provider}")
+        key = resolver(config.credential, secrets=secrets)
+    return {config.provider: key}
+
+
+_STT_CREDENTIAL_RESOLVERS = {
+    STT_PROVIDER_SONIOX: _soniox_api_key_for_resolved_credential,
+    STT_PROVIDER_GEMINI_TRANSCRIBE: _gemini_api_key_for_resolved_credential,
+    STT_PROVIDER_ELEVENLABS_SCRIBE: _elevenlabs_scribe_api_key_for_resolved_credential,
+    STT_PROVIDER_QWEN_AUDIO: _qwen_api_key_for_resolved_credential,
+}
+
+
 def _prepared_rolling_definition(
     *,
     name: STTProviderName,
-    credential: RollingMemberCredential,
+    credential: RollingMemberCredential | Callable[[], Awaitable[RollingMemberCredential]],
     build: Callable[[str], STTBackend],
 ) -> RollingProviderDefinition:
     binding = RollingMemberBinding(name=name, build=build, credential=credential)
@@ -1053,6 +1164,8 @@ def _create_rolling_stt_backend(
     *,
     secrets: SecretStore,
     credentials: STTCredentials,
+    policy: RollingCredentialPolicy | Callable[[], RollingCredentialPolicy] | None,
+    lazy: bool,
 ) -> STTBackend:
     from puripuly_heart.core.language import get_deepgram_language
     from puripuly_heart.providers.stt.elevenlabs_scribe import scribe_language_code
@@ -1060,9 +1173,7 @@ def _create_rolling_stt_backend(
 
     keyterms = _resolved_stt_keyterms(config)
     auto_language = config.source_mode == "auto"
-    gemini_model = (
-        str(config.provider_options.get("gemini_model") or "") or "gemini-3.5-transcribe-live"
-    )
+    gemini_model = str(config.provider_options.get("gemini_model") or GEMINI_TRANSCRIBE_STT_MODEL)
     deepgram_model = str(config.provider_options.get("deepgram_model") or "") or "nova-3"
     rolling_option_codes = config.provider_options.get("language_codes")
     if (
@@ -1080,15 +1191,6 @@ def _create_rolling_stt_backend(
     scribe_language_code_value = (
         None if auto_language else scribe_language_code(config.source_language)
     )
-    enabled_members = {
-        provider.value
-        for provider in normalize_cloud_free_tier_providers(config.provider_options.get("members"))
-    }
-    include_gemini = STTProviderName.GEMINI_TRANSCRIBE.value in enabled_members
-    include_scribe = STTProviderName.ELEVENLABS_SCRIBE.value in enabled_members
-    include_deepgram = STTProviderName.DEEPGRAM.value in enabled_members and not auto_language
-    if not include_gemini and not include_scribe and not include_deepgram:
-        include_scribe = True
 
     def build_gemini(api_key: str) -> STTBackend:
         from puripuly_heart.providers.stt.gemini_transcribe import GeminiTranscribeSTTBackend
@@ -1126,32 +1228,26 @@ def _create_rolling_stt_backend(
             drain_timeout_s=config.drain_timeout_s,
         )
 
-    definitions: list[RollingProviderDefinition] = []
-    if include_scribe:
-        definitions.append(
-            _prepared_rolling_definition(
-                name=STTProviderName.ELEVENLABS_SCRIBE,
-                credential=credentials.bind("elevenlabs_scribe_api_key", secrets),
-                build=build_scribe,
-            )
+    builders = {
+        STTProviderName.ELEVENLABS_SCRIBE: build_scribe,
+        STTProviderName.GEMINI_TRANSCRIBE: build_gemini,
+        STTProviderName.DEEPGRAM: build_deepgram,
+    }
+    definitions = tuple(
+        _prepared_rolling_definition(
+            name=name,
+            credential=(
+                partial(credentials.bind_async, _ROLLING_MEMBER_SECRET_KEYS[name], secrets)
+                if lazy
+                else credentials.bind(_ROLLING_MEMBER_SECRET_KEYS[name], secrets)
+            ),
+            build=builders[name],
         )
-    if include_gemini:
-        definitions.append(
-            _prepared_rolling_definition(
-                name=STTProviderName.GEMINI_TRANSCRIBE,
-                credential=credentials.bind("gemini_api_key", secrets),
-                build=build_gemini,
-            )
-        )
-    if include_deepgram:
-        definitions.append(
-            _prepared_rolling_definition(
-                name=STTProviderName.DEEPGRAM,
-                credential=credentials.bind(_DEEPGRAM_SECRET_KEY, secrets),
-                build=build_deepgram,
-            )
-        )
-    return RollingSTTBackend(providers=tuple(definitions), channel=config.channel)
+        for name in _rolling_members(config)
+    )
+    return RollingSTTBackend(
+        definitions, channel=config.channel, policy=policy or RollingCredentialPolicy()
+    )
 
 
 def _resolved_qwen_audio_language_hints(config: ResolvedSTTConfig) -> tuple[str, ...]:
@@ -1171,6 +1267,9 @@ def create_stt_backend_from_resolved_config(
     config: ResolvedSTTConfig,
     *,
     secrets: SecretStore,
+    resolved_credentials: Mapping[str, str] | None = None,
+    rolling_policy: RollingCredentialPolicy | Callable[[], RollingCredentialPolicy] | None = None,
+    rolling_lazy: bool = False,
     gpu_runtime: SharedGpuASRRuntime | None = None,
     gpu_model_path: Path | None = None,
     gpu_device_id: str = "auto",
@@ -1192,6 +1291,7 @@ def create_stt_backend_from_resolved_config(
             stream_label=stream_label,
             process_factory=asr_process_factory or DefaultASRWorkerProcessFactory(),
             attempt_log_sink=basic_log_sink,
+            hotwords=keyterms,
         )
     if (model_id := LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER.get(config.provider)) is not None:
         from puripuly_heart.providers.stt.local_cpu import create_local_cpu_backend
@@ -1204,8 +1304,9 @@ def create_stt_backend_from_resolved_config(
             stream_label=stream_label,
             process_factory=asr_process_factory or DefaultASRWorkerProcessFactory(),
             attempt_log_sink=basic_log_sink,
+            hotwords=keyterms,
         )
-    if config.provider == STT_PROVIDER_LOCAL_QWEN_GPU:
+    if config.provider in LOCAL_GPU_PROVIDERS:
         if gpu_runtime is None:
             raise RuntimeError("Local Vulkan ASR worker is not available")
         if config.channel not in {"self", "peer"}:
@@ -1213,24 +1314,33 @@ def create_stt_backend_from_resolved_config(
         from puripuly_heart.core.local_asr.local_gpu_assets import local_gpu_model_path
         from puripuly_heart.providers.stt.local_gpu import LocalGpuSTTBackend
 
+        model_id = LOCAL_GPU_MODEL_BY_PROVIDER[config.provider]
+        if not resolve_local_asr_selection(config.provider, config.source_language).supported:
+            raise LocalSTTUnsupportedLanguageError(
+                f"Cohere does not support source language: {config.source_language}"
+            )
         return LocalGpuSTTBackend(
             runtime=gpu_runtime,
             channel=config.channel,
-            model_path=gpu_model_path or local_gpu_model_path(),
-            model_id=LOCAL_QWEN_GPU_MODEL_ID,
+            model_path=gpu_model_path or local_gpu_model_path(model_id=model_id),
+            model_id=model_id,
             device_id=gpu_device_id,
             sample_rate_hz=config.sample_rate_hz,
             source_mode=config.source_mode,
-            language_hint=(
-                None
-                if config.source_mode == "auto"
-                else get_local_qwen_language_hint(config.source_language)
-            ),
+            language_hint=build_local_asr_session_options(
+                source_language=config.source_language,
+                source_mode=config.source_mode,
+                model_id=model_id,
+            ).language_hint,
         )
 
     if config.provider == STT_PROVIDER_ROLLING_FREE:
         return _create_rolling_stt_backend(
-            config, secrets=secrets, credentials=stt_credentials or STTCredentials()
+            config,
+            secrets=secrets,
+            credentials=stt_credentials or STTCredentials(),
+            policy=rolling_policy,
+            lazy=rolling_lazy,
         )
 
     if config.provider == STT_PROVIDER_DEEPGRAM:
@@ -1243,7 +1353,8 @@ def create_stt_backend_from_resolved_config(
             secrets=secrets,
             stt_credentials=stt_credentials,
         )
-        resolve_key()
+        if resolved_credentials is None:
+            resolve_key()
         return DeepgramRealtimeSTTBackend(
             api_key=resolve_key,
             model=config.model or "nova-3",
@@ -1254,10 +1365,16 @@ def create_stt_backend_from_resolved_config(
             drain_timeout_s=config.drain_timeout_s,
         )
 
+    credentials = (
+        resolved_credentials
+        if resolved_credentials is not None
+        else resolve_stt_credentials(config, secrets, stt_credentials=stt_credentials)
+    )
+    api_key = credentials[config.provider]
+
     if config.provider == STT_PROVIDER_GEMINI_TRANSCRIBE:
         from puripuly_heart.providers.stt.gemini_transcribe import GeminiTranscribeSTTBackend
 
-        api_key = _gemini_api_key_for_resolved_credential(config.credential, secrets=secrets)
         language_codes_value = config.provider_options.get("language_codes")
         language_codes = (
             tuple(language_codes_value)
@@ -1269,7 +1386,7 @@ def create_stt_backend_from_resolved_config(
         _log_gemini_vocabulary_truncation(len(keyterms), len(vocabulary))
         return GeminiTranscribeSTTBackend(
             api_key=api_key,
-            model=config.model or "gemini-3.5-transcribe-live",
+            model=config.model or GEMINI_TRANSCRIBE_STT_MODEL,
             language_codes=language_codes,
             custom_vocabulary=vocabulary,
             sample_rate_hz=config.sample_rate_hz,
@@ -1281,9 +1398,6 @@ def create_stt_backend_from_resolved_config(
             scribe_keyterms,
         )
 
-        api_key = _elevenlabs_scribe_api_key_for_resolved_credential(
-            config.credential, secrets=secrets
-        )
         language_code_value = config.provider_options.get("language_code")
         language_code = (
             str(language_code_value)
@@ -1300,7 +1414,6 @@ def create_stt_backend_from_resolved_config(
 
     if config.provider == STT_PROVIDER_QWEN_AUDIO:
         model = config.model or QWEN_AUDIO_STT_MODEL
-        api_key = _qwen_api_key_for_resolved_credential(config.credential, secrets=secrets)
         from puripuly_heart.providers.stt.qwen_audio import QwenAudioStreamingSTTBackend
 
         return QwenAudioStreamingSTTBackend(
@@ -1316,23 +1429,15 @@ def create_stt_backend_from_resolved_config(
     if config.provider == STT_PROVIDER_SONIOX:
         from puripuly_heart.providers.stt.soniox import SonioxRealtimeSTTBackend
 
-        api_key = _soniox_api_key_for_resolved_credential(config.credential, secrets=secrets)
+        endpoint, keepalive, silence = _soniox_connection_options(config)
         return SonioxRealtimeSTTBackend(
             api_key=api_key,
             model=config.model or SONIOX_STT_MODEL_RT_V6,
-            endpoint=config.endpoint or "wss://stt-rt.soniox.com/transcribe-websocket",
+            endpoint=endpoint,
             language_hints=_resolved_soniox_language_hints(config),
             sample_rate_hz=config.sample_rate_hz,
-            keepalive_interval_s=_resolved_float_option(
-                config.provider_options,
-                "keepalive_interval_s",
-                default=SONIOX_STT_DEFAULT_KEEPALIVE_INTERVAL_S,
-            ),
-            trailing_silence_ms=_resolved_int_option(
-                config.provider_options,
-                "trailing_silence_ms",
-                default=SONIOX_STT_DEFAULT_TRAILING_SILENCE_MS,
-            ),
+            keepalive_interval_s=keepalive,
+            trailing_silence_ms=silence,
             enable_language_identification=_resolved_bool_option(
                 config.provider_options,
                 "enable_language_identification",
@@ -1354,9 +1459,6 @@ def create_stt_backend_from_resolved_config(
     if config.provider in STT_CUSTOM_PROVIDERS:
         from puripuly_heart.providers.stt.custom import CustomSTTBackend
 
-        api_key = ""
-        if config.credential.reference == CREDENTIAL_REF_CUSTOM_STT:
-            api_key = (secrets.get("custom_stt_api_key") or "").strip()
         mode = str(config.provider_options.get("mode") or "")
         compatibility = str(config.provider_options.get("compatibility") or "")
         extra = config.provider_options.get("extra")
@@ -1469,12 +1571,12 @@ def resolve_peer_stt_config(settings: AppSettingsVNext) -> ResolvedPeerSTTConfig
 
     if provider in {
         STTProviderName.LOCAL_CPU_AUTO,
-        STTProviderName.LOCAL_GRANITE,
+        STTProviderName.LOCAL_COHERE_NANO,
         STTProviderName.LOCAL_GIGAAM,
         STTProviderName.LOCAL_FUN_ASR_NANO,
-        STTProviderName.LOCAL_FUN_ASR_MLT_NANO,
-        STTProviderName.LOCAL_PARAKEET_JAPANESE,
+        STTProviderName.LOCAL_KANARIA_JAPANESE,
         STTProviderName.LOCAL_QWEN_GPU,
+        STTProviderName.LOCAL_COHERE_GPU,
     }:
         return ResolvedPeerSTTConfig(
             provider=provider,
@@ -1512,6 +1614,7 @@ def build_peer_stt_provider_signature_from_vnext(settings: AppSettingsVNext) -> 
         resolved.model,
         resolved.endpoint,
         resolved.region,
+        resolved.drain_timeout_s,
         (
             resolve_alibaba_connection(
                 settings.intent.translation.qwen.region,
@@ -1528,11 +1631,7 @@ def build_peer_stt_provider_signature_from_vnext(settings: AppSettingsVNext) -> 
         resolved.provider_options.get("language_codes"),
         resolved.provider_options.get("language_code"),
         resolved.provider_options.get("auto_language", False),
-        (
-            settings.intent.stt.gpu_device_id
-            if resolved.provider == STT_PROVIDER_LOCAL_QWEN_GPU
-            else None
-        ),
+        (settings.intent.stt.gpu_device_id if resolved.provider in LOCAL_GPU_PROVIDERS else None),
         resolved.provider_options.get("language_hints_strict", False),
         resolved.provider_options.get("mode"),
         resolved.provider_options.get("compatibility"),
@@ -1583,8 +1682,8 @@ def build_peer_capture_session_config_from_vnext(
     capture_target = resolve_desktop_audio_capture_target(desktop_audio.capture_target)
     target = build_peer_capture_target_from_vnext(settings)
     model_id = None
-    if backend.provider == STTProviderName.LOCAL_QWEN_GPU.value:
-        model_id = LOCAL_QWEN_GPU_MODEL_ID
+    if backend.provider in LOCAL_GPU_PROVIDERS:
+        model_id = LOCAL_GPU_MODEL_BY_PROVIDER[backend.provider]
     elif backend.provider in LOCAL_CPU_PROVIDERS:
         model_id = resolve_local_asr_selection(
             backend.provider,
@@ -1593,6 +1692,7 @@ def build_peer_capture_session_config_from_vnext(
     local_provider = backend.provider in {
         *LOCAL_CPU_PROVIDERS,
         STTProviderName.LOCAL_QWEN_GPU.value,
+        STTProviderName.LOCAL_COHERE_GPU.value,
     }
     session_options = (
         build_local_asr_session_options(
@@ -1624,6 +1724,7 @@ def build_peer_capture_session_config_from_vnext(
             desktop_audio.vad_pre_roll_ms,
             settings.intent.languages.peer_source_mode,
             settings.intent.languages.peer_source_language,
+            tuple(settings.intent.languages.peer_expected_languages),
             provider_signature,
         ),
         capture_signature=capture_signature,
@@ -1644,10 +1745,7 @@ def build_peer_capture_session_config_from_vnext(
         provider_context=backend,
         local_provider=local_provider,
         release_backend_after=(
-            LOCAL_ASR_IDLE_RELEASE_SECONDS
-            if backend.provider in LOCAL_CPU_PROVIDERS
-            and backend.provider != STT_PROVIDER_LOCAL_PARAKEET_JAPANESE
-            else None
+            LOCAL_ASR_IDLE_RELEASE_SECONDS if backend.provider in LOCAL_CPU_PROVIDERS else None
         ),
         warmup=True,
         gpu_device_id=settings.intent.stt.gpu_device_id,

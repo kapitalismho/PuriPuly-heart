@@ -5,11 +5,14 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from puripuly_heart.config.provider_values import STTProviderName
+from puripuly_heart.config.provider_values import (
+    GEMINI_TRANSCRIBE_STT_MODEL,
+    LOCAL_GPU_PROVIDERS,
+    STTProviderName,
+)
 from puripuly_heart.config.runtime_resolution import (
     DEEPGRAM_STT_MODEL_NOVA_3,
     ELEVENLABS_SCRIBE_STT_MODEL,
-    GEMINI_TRANSCRIBE_STT_MODEL,
     QWEN_AUDIO_STT_MODEL,
     SONIOX_STT_MODEL_RT_V6,
 )
@@ -20,7 +23,7 @@ from puripuly_heart.core.diagnostic_validation import (
 )
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeDiagnostic
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    LOCAL_QWEN_GPU_MODEL_ID,
+    LOCAL_GPU_MODEL_IDS,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
 )
 
@@ -36,7 +39,7 @@ _PROVIDER_IDENTITIES = frozenset(provider.value for provider in STTProviderName)
 _MODEL_IDENTITIES = frozenset(
     (
         *REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
-        LOCAL_QWEN_GPU_MODEL_ID,
+        *LOCAL_GPU_MODEL_IDS,
         DEEPGRAM_STT_MODEL_NOVA_3,
         ELEVENLABS_SCRIBE_STT_MODEL,
         GEMINI_TRANSCRIBE_STT_MODEL,
@@ -97,16 +100,14 @@ def _channel_label(channel: object) -> str:
 def _model_label(model_id: object) -> str:
     token = _safe_token(model_id, "")
     normalized = token.casefold()
-    if "granite" in normalized:
-        return "Granite Speech 5.0"
+    if "cohere" in normalized:
+        return "Cohere Transcribe 2 Nano" if "nano" in normalized else "Cohere Transcribe 2"
     if "gigaam" in normalized:
         return "GigaAM-v4"
-    if "fun-asr-mlt" in normalized:
-        return "Fun-ASR-MLT-Nano"
     if "fun-asr-nano" in normalized:
         return "Fun-ASR-Nano"
-    if "parakeet" in normalized:
-        return "Parakeet"
+    if "kanaria" in normalized:
+        return "Kanaria"
     if "qwen" in normalized:
         return "Qwen"
     return "selected model"
@@ -138,7 +139,6 @@ class LocalASRDiagnosticsOwner:
     diagnostic_log_sink: LocalASRDiagnosticLogSink = field(repr=False)
     gpu_effect_sink: LocalASRDiagnosticsGpuEffectSink = field(repr=False)
     gpu_discovery_origin_provider: LocalASRGpuDiscoveryOriginProvider = field(repr=False)
-    gpu_provider_id: str
     _applied_selections: dict[str, tuple[str | None, str | None, str | None]] = field(
         default_factory=dict, init=False, repr=False
     )
@@ -298,7 +298,10 @@ class LocalASRDiagnosticsOwner:
                     origin=self.gpu_discovery_origin_provider(),
                 )
             )
-        elif diagnostic.event in {"activation_failed", "worker_failed"}:
+        elif (
+            diagnostic.event in {"activation_failed", "worker_failed"}
+            and diagnostic.failure_code != "model_change_requires_quiesce"
+        ):
             self.gpu_effect_sink(
                 LocalASRDiagnosticsGpuEffect(
                     state="activation_failed",
@@ -309,7 +312,7 @@ class LocalASRDiagnosticsOwner:
 
     def transition_diagnostic(self, fields: dict[str, object]) -> None:
         actual_provider = str(fields.get("actual_provider") or "")
-        if actual_provider == self.gpu_provider_id:
+        if actual_provider in LOCAL_GPU_PROVIDERS:
             return
         outcome = _safe_token(fields.get("outcome"), "")
         if outcome != "failed":

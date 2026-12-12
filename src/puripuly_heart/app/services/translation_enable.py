@@ -77,6 +77,7 @@ class TranslationEnableOwner:
     mutation_settled: Callable[[], None] | None = None
     intent_enabled: bool = False
     generation: int = 0
+    ensure_selected_runtime: Callable[[], Awaitable[bool]] | None = None
     _ingress_stopped: bool = field(init=False, default=False, repr=False)
     _active_requests: dict[asyncio.Task | None, int] = field(
         init=False, default_factory=dict, repr=False
@@ -89,6 +90,25 @@ class TranslationEnableOwner:
 
     def intent_matches(self, *, enabled: bool, generation: int) -> bool:
         return generation == self.generation and self.intent_enabled == bool(enabled)
+
+    def reconcile_prepared_runtime(self) -> bool:
+        if not self.intent_enabled:
+            return True
+        state = self.state_provider()
+        if (
+            self._ingress_stopped
+            or state.ingress_frozen
+            or not state.runtime_available
+            or not state.llm_available
+            or (state.managed_selected and not state.managed_local_key_available)
+        ):
+            return False
+        if not state.translation_enabled:
+            self.clear_context()
+            self.runtime_sink(True)
+            self.dashboard_sink(True)
+            self.log_basic("[Translation] Enabled")
+        return True
 
     def _publish_starting(self, starting: bool) -> None:
         if self.starting_sink is not None:
@@ -134,6 +154,16 @@ class TranslationEnableOwner:
         if enabled:
             self._publish_starting(True)
         try:
+            if enabled and self.ensure_selected_runtime is not None:
+                selected_ready = await self.ensure_selected_runtime()
+                if not self.intent_matches(enabled=True, generation=request_generation):
+                    return False
+                state = self.state_provider()
+                if not selected_ready and not state.managed_selected:
+                    self.runtime_sink(False)
+                    self.dashboard_sink(False)
+                    self.log_error("Translation is ON but LLM provider is not configured.")
+                    return False
             if enabled and state.managed_selected:
                 if not await self._prepare_managed(
                     request_generation, state, allow_authorization=allow_authorization
@@ -195,6 +225,16 @@ class TranslationEnableOwner:
         if result.transaction_result is not None:
             self.result_sink(result.transaction_result)
         if result.ready:
+            if self.ensure_selected_runtime is not None:
+                selected = await self.ensure_selected_runtime()
+                if not self.intent_matches(enabled=True, generation=request_generation):
+                    return False
+                if not selected:
+                    self.runtime_sink(False)
+                    self.dashboard_sink(False)
+                    return False
+                self.usage_refresh_sink()
+                return True
             current = self.state_provider()
             if not current.llm_available:
                 await self.runtime_ensurer("if_missing")

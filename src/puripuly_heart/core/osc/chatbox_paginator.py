@@ -8,6 +8,13 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 from uuid import UUID
 
+from puripuly_heart.core.chatbox_format import (
+    CHATBOX_MAX_LINES,
+    DEFAULT_CHATBOX_SOURCE_FORMAT,
+    chatbox_retention,
+    compose_chatbox_with_previous,
+    format_chatbox_source,
+)
 from puripuly_heart.core.clock import Clock
 from puripuly_heart.core.diagnostic_validation import (
     DIAGNOSTIC_REDACTION_MARKER,
@@ -20,7 +27,7 @@ from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.osc.sender import OscSender
 from puripuly_heart.core.output.chatbox import SelfUtterancePublication, SystemDisclosurePublication
 from puripuly_heart.core.runtime_logging import SessionRuntimeLoggingService
-from puripuly_heart.domain.models import OSCMessage
+from puripuly_heart.domain.models import ChatboxRetention, OSCMessage
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +61,9 @@ class ChatboxPaginator:
     )
     _stream_final_revisions: dict[tuple[UUID, int], bool] = field(
         default_factory=dict, init=False, repr=False
+    )
+    _recent_messages: list[tuple[UUID, ChatboxRetention, float]] = field(
+        default_factory=list, init=False, repr=False
     )
     last_failure_diagnostics: ErrorDiagnostics | None = field(default=None, init=False)
     delivery_observer_failure: ErrorDiagnostics | None = field(default=None, init=False)
@@ -238,6 +248,7 @@ class ChatboxPaginator:
             self.sender.send_chatbox(text)
         except Exception as exc:
             return False, self._local_send_diagnostics(exc)
+        self._recent_messages.clear()
         return True, None
 
     def send_typing(self, is_typing: bool) -> None:
@@ -306,6 +317,7 @@ class ChatboxPaginator:
         self._pending_pages.clear()
         self._pending_messages.clear()
         self._stream_final_revisions.clear()
+        self._recent_messages.clear()
         self._next_page_at = 0.0
         self._schedule_changed.set()
         self._active_message = None
@@ -506,12 +518,14 @@ class ChatboxPaginator:
             )
             return
 
+        parts, recent_messages = self._stack_recent_messages(message, parts)
         page_count = len(parts)
         self._active_message = message
         self._active_page_index = 0
         self._active_page_count = page_count
         self._active_message_has_success = False
-        self._send_page(mode="queued", text=parts[0], remaining_parts=page_count - 1)
+        if self._send_page(mode="queued", text=parts[0], remaining_parts=page_count - 1):
+            self._recent_messages = recent_messages
 
         if page_count > 1:
             del parts[0]
@@ -525,6 +539,23 @@ class ChatboxPaginator:
         self._active_message = None
         self._active_page_index = 0
         self._active_page_count = 0
+
+    def _stack_recent_messages(
+        self, message: OSCMessage, parts: list[str]
+    ) -> tuple[list[str], list[tuple[UUID, ChatboxRetention, float]]]:
+        retention = message.retention
+        if retention is None or len(parts) != 1:
+            return parts, []
+        now = self.clock.now()
+        current = (message.utterance_id, retention, now)
+        others = [entry for entry in self._recent_messages if entry[0] != message.utterance_id]
+        if not others or now - others[-1][2] > retention.seconds:
+            return parts, [current]
+        previous = others[-1]
+        stacked = compose_chatbox_with_previous(retention, parts[0], previous[1])
+        if len(stacked) > self.max_chars or stacked.count("\n") >= CHATBOX_MAX_LINES:
+            return parts, [previous, current]
+        return [stacked], [previous, current]
 
     def _drain_pending_messages(self) -> None:
         while self._pending_messages and not self._is_paginating():
@@ -555,6 +586,7 @@ class ChatboxPaginator:
             width=self.max_chars,
             break_long_words=True,
             break_on_hyphens=False,
+            replace_whitespace=False,
         )
 
     def _send_page(self, *, mode: str, text: str, remaining_parts: int) -> bool:
@@ -696,6 +728,7 @@ class ChatboxPaginatorOutputAdapter:
     paginator: ChatboxPaginator
     render_system_disclosure: Callable[[SystemDisclosurePublication], str]
     include_source: bool = True
+    source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
 
     async def publish_self_utterance(self, publication: SelfUtterancePublication) -> None:
         metadata = publication.metadata
@@ -724,6 +757,7 @@ class ChatboxPaginatorOutputAdapter:
             presentation_revision=revision,
             target_indexes=target_indexes,
             target_languages=target_languages,
+            retention=self._chatbox_retention(publication),
         )
         self.paginator.enqueue(message)
         self.paginator.send_typing(False)
@@ -736,13 +770,25 @@ class ChatboxPaginatorOutputAdapter:
         )
         self.paginator.enqueue(message)
 
+    def _chatbox_retention(self, publication: SelfUtterancePublication) -> ChatboxRetention | None:
+        if not self.include_source:
+            return None
+        transcript_text = publication.transcript_text or ""
+        translation_text = publication.translation_text
+        return chatbox_retention(
+            self.source_format,
+            transcript_text,
+            translation_text,
+            templated=bool(transcript_text) and translation_text is not None,
+        )
+
     def _merge_chatbox_text(self, publication: SelfUtterancePublication) -> str:
         transcript_text = publication.transcript_text or ""
         translation_text = publication.translation_text
         if translation_text is None:
             return transcript_text
         if self.include_source and transcript_text:
-            return f"{transcript_text} ({translation_text})"
+            return format_chatbox_source(self.source_format, transcript_text, translation_text)
         return translation_text
 
     @staticmethod

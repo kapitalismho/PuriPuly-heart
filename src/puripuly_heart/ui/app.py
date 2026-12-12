@@ -62,6 +62,8 @@ from puripuly_heart.core.lifecycle import (
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.owned_thread import wait_for_owned_future
 from puripuly_heart.core.qq_auth_diagnostics import exception_fields, log_qq_auth
+from puripuly_heart.core.stt.recognition_units import gemini_publication_text
+from puripuly_heart.domain.models import Transcript
 from puripuly_heart.ui.agent_chat_preview import AgentChatPreview, PreviewFamily
 from puripuly_heart.ui.components.agent_secure_entry import AgentSecureEntryController
 from puripuly_heart.ui.components.audio_test_dialog import AudioTestDialog
@@ -167,21 +169,50 @@ class _AgentDictationSource:
 
     def __init__(self, app: "TranslatorApp") -> None:
         self._app = app
+        self._on_final: Callable[[Transcript], None] | None = None
+
+    def publish_final(self, transcript: Transcript) -> None:
+        if self._on_final is not None:
+            self._on_final(transcript)
 
     def observe(self, callback):  # noqa: ANN001, ANN201
         started = time.monotonic()
-        seen: set[str] = set()
+        admitted: set[str] = set()
 
         def turn(snapshot, source: str) -> None:  # noqa: ANN001
             if source not in {"Mic", None}:
                 return
             identity = str(snapshot.utterance_id)
-            if identity not in seen and snapshot.created_at < started:
-                return
-            seen.add(identity)
-            callback(identity, snapshot.source_text, bool(snapshot.source_closed))
+            if identity not in admitted and snapshot.created_at >= started:
+                callback(identity, snapshot.source_text, bool(snapshot.source_closed))
 
-        return self._app.conversation_history.observe_self_turns(turn)
+        def final(transcript: Transcript) -> None:
+            text = transcript.text
+            if transcript.created_at is None or transcript.created_at < started:
+                offset = next(
+                    (
+                        origin.text_start
+                        for origin in transcript.recognition_origins
+                        if origin.observed_at is not None and origin.observed_at >= started
+                    ),
+                    None,
+                )
+                if offset is None:
+                    return
+                text = gemini_publication_text(text[offset:]).strip()
+            if text:
+                identity = str(transcript.utterance_id)
+                admitted.add(identity)
+                callback(identity, text, True)
+
+        remove_turn = self._app.conversation_history.observe_self_turns(turn)
+        self._on_final = final
+
+        def unsubscribe() -> None:
+            self._on_final = None
+            remove_turn()
+
+        return unsubscribe
 
     def ensure_capture(self):  # noqa: ANN201
         dashboard = self._app.view_dashboard
@@ -246,6 +277,7 @@ class TranslatorApp:
         self._theme_config_path = Path(config_path)
         self._theme_preference_pending: bool | None = None
         self._theme_preference_write: asyncio.Task[None] | None = None
+        self.dictation_source = _AgentDictationSource(self)
         self._presentation_adapter = FletUiPresentationAdapter(self)
         application = application_factory(
             presentation=self._presentation_adapter,
@@ -648,7 +680,7 @@ class TranslatorApp:
                 open_folder=open_log_folder,
                 show_snackbar=self._show_snackbar,
                 conversation_history=self.conversation_history,
-                dictation=_AgentDictationSource(self),
+                dictation=self.dictation_source,
             ),
         )
         self.view_about = AboutView()
