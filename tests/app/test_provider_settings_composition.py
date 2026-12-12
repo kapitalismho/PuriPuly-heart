@@ -15,7 +15,6 @@ from puripuly_heart.app.wiring.wiring_stt_factory import (
     build_self_capture_session_config_from_vnext,
 )
 from puripuly_heart.composition.application_runtime import compose_application_runtime
-from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.settings_vnext.facade import load_vnext_settings, save_vnext_settings
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.ui.components.settings.settings_modal import SettingsModal
@@ -174,9 +173,7 @@ async def test_shared_speaker_recognition_survives_overlapping_apply_and_provide
     committed = app._settings.settings.canonical
     assert committed is not None
     assert _diarization_values(committed) == {"soniox": True, "elevenlabs_scribe": True}
-    assert view._peer_stt_text.content.value == view._stt_provider_display_label(
-        STTProviderName.SONIOX
-    )
+    assert view._peer_stt_text.content.value == t("provider.soniox")
     assert shown() == t("settings.option.off")
     assert view.has_provider_changes
 
@@ -236,8 +233,9 @@ async def test_custom_realtime_gui_profile_draft_is_committed_with_endpoint_and_
     )
 
 
-async def test_voice_route_pickers_apply_independently_of_stt_and_text_translation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("enter", "leave"), [(0, 1), (1, 2), (2, 0)])
+async def test_live_translate_links_all_pickers_and_restores_the_previous_engines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enter: int, leave: int
 ) -> None:
     monkeypatch.setattr(SettingsView, "_load_secrets", lambda self, *_: None)
     monkeypatch.setattr(SettingsView, "update", lambda self: None)
@@ -272,13 +270,21 @@ async def test_voice_route_pickers_apply_independently_of_stt_and_text_translati
 
     direct = "gemini-4-live-translate"
     legacy = "asr_llm"
-    for control in (view._self_voice_text, view._peer_voice_text):
-        control.on_click(None)
-        modal, current = opened.pop()
-        assert current == legacy
-        option = next(option for option in modal._options if option.value == direct)
-        modal._on_select(option.value)
-    assert view._gemini_key.visible
+    controls = (view._stt_text, view._peer_stt_text, view._llm_text)
+    previous = tuple(control.content.value for control in controls)
+    original = (
+        initial.intent.stt.provider,
+        initial.intent.peer_stt.provider,
+        initial.intent.translation.model,
+    )
+    controls[enter].on_click(None)
+    modal, current = opened.pop()
+    assert current == original[enter]
+    option = next(option for option in modal._options if option.value == direct)
+    modal._on_select(option.value)
+    assert all(control.content.value == option.label for control in controls)
+    assert view._gemini_key.visible and view._voice_translation_help.visible
+    assert not view._soniox_key.visible and not view._custom_vocab_card.visible
     assert load_vnext_settings(path).settings == initial
 
     intent = view.build_provider_apply_settings()
@@ -294,19 +300,21 @@ async def test_voice_route_pickers_apply_independently_of_stt_and_text_translati
     assert state_from_settings(first_saved).self_secondary_source_language == ""
     assert project_translation_runtime_settings_from_vnext(first_saved).self_source_mode == "manual"
 
-    view._self_voice_text.on_click(None)
+    controls[leave].on_click(None)
     modal, current = opened.pop()
     assert current == direct
-    modal._on_select(legacy)
-    assert view._gemini_key.visible
-    revert_self = view.build_provider_apply_settings()
-    assert revert_self is not None
-    assert (await app.apply_settings_change(revert_self)).saved
+    modal._on_select(original[leave])
+    assert not view._gemini_key.visible and view._soniox_key.visible
+    assert not view._voice_translation_help.visible
+    assert tuple(control.content.value for control in controls) == previous
+    revert = view.build_provider_apply_settings()
+    assert revert is not None
+    assert (await app.apply_settings_change(revert)).saved
 
     saved = load_vnext_settings(path).settings
     assert saved is not None
     assert saved.intent.translation.self_voice_route == legacy
-    assert saved.intent.translation.peer_voice_route == direct
+    assert saved.intent.translation.peer_voice_route == legacy
     assert saved.intent.translation.model == initial.intent.translation.model
     assert saved.intent.translation.connection == initial.intent.translation.connection
     assert saved.intent.stt == initial.intent.stt

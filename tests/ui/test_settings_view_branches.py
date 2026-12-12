@@ -289,13 +289,12 @@ def test_cpu_stt_picker_uses_only_the_model_name_for_gigaam_and_keeps_cpu_auto_s
 ) -> None:
     view, _store = _make_settings_view(monkeypatch, settings_events)
 
-    for option_item in (view._classified_stt_option_item, view._classified_peer_stt_option_item):
-        gigaam = option_item(STTProviderName.LOCAL_GIGAAM)
-        assert gigaam.description == ""
+    gigaam = view._stt_option_item(STTProviderName.LOCAL_GIGAAM)
+    assert gigaam.description == ""
 
-        cpu_auto = option_item(STTProviderName.LOCAL_CPU_AUTO)
-        assert cpu_auto.disabled is False
-        assert cpu_auto.description == t("provider.local_cpu_auto.description")
+    cpu_auto = view._stt_option_item(STTProviderName.LOCAL_CPU_AUTO)
+    assert cpu_auto.disabled is False
+    assert cpu_auto.description == t("provider.local_cpu_auto.description")
 
 
 def test_telemetry_card_loads_state_and_toggles_enabled(
@@ -2188,10 +2187,7 @@ def test_local_stt_menu_choice_changes_only_the_selected_channel(
 
     monkeypatch.setattr(settings_view, "SettingsModal", DummyModal)
 
-    if peer:
-        view._on_peer_stt_click(None)
-    else:
-        view._on_stt_click(None)
+    (view._peer_stt_text if peer else view._stt_text).on_click(None)
 
     option = next(option for option in captured["options"] if option.value == provider.value)
     assert option.disabled is False
