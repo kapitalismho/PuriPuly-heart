@@ -1,5 +1,5 @@
 import { contracts } from './contracts';
-import { beforeAbort, Lifetime, requestLifetime } from './lifetime';
+import { abortOutcome, beforeAbort, deadlineExceeded, Lifetime, requestLifetime } from './lifetime';
 import { checkReceipt, decider, deciderBase, endpoint, google, isMuse, Model, muse, museBase, Policy, ProviderEnv, ProviderFailure, providerFailure, ResponseModel, terra, unavailable } from './providers';
 import { ClassifyRequest, RespondRequest } from './requests';
 import { responseRequest } from './response-request';
@@ -32,12 +32,20 @@ async function post(env: ProviderEnv, model: Model, body: string, signal: AbortS
   const { url, headers } = endpoint(env, model);
   if (signal.aborted) throw unavailable();
   const attempt = recorder.start(model);
-  const response = await beforeAbort(signal, () => fetch(url, { method: 'POST', headers, body, signal, redirect: 'manual' }));
+  let response: Response;
+  try {
+    response = await beforeAbort(signal, () => fetch(url, { method: 'POST', headers, body, signal, redirect: 'manual' }));
+  } catch (err) {
+    attempt.outcome = signal.aborted ? abortOutcome(signal) : 'network_error';
+    throw err;
+  }
   if (response.status >= 300 && response.status < 400) {
+    attempt.outcome = 'provider_error';
     void response.body?.cancel();
     throw new ProviderFailure('provider_configuration_error');
   }
   if (!response.ok) {
+    attempt.outcome = 'provider_error';
     const result = await json(response, signal).catch(() => undefined);
     if (isRecord(result)) {
       attempt.usage = model === google ? decisionUsage(model, result) : result.usage;
@@ -70,10 +78,15 @@ export async function classify(env: ProviderEnv, policy: Policy, a: Accounting, 
       const { response, attempt } = await post(env, model, JSON.stringify({ model,
         ...(model === google ? { input: data } : { state: data, provider: { data_collection: 'deny' } }),
         questions: schema }), life.abort.signal, recorder);
-      const result = await json(response, life.abort.signal);
-      attempt.usage = decisionUsage(model, result);
-      if (isRecord(result)) attempt.served = result.model;
-      return normalizeDecision(model, schema, result);
+      try {
+        const result = await json(response, life.abort.signal);
+        attempt.usage = decisionUsage(model, result);
+        if (isRecord(result)) attempt.served = result.model;
+        return normalizeDecision(model, schema, result);
+      } catch (err) {
+        attempt.outcome = life.abort.signal.aborted ? abortOutcome(life.abort.signal) : 'invalid_response';
+        throw err;
+      }
     } catch (err) {
       if (err instanceof ProviderFailure && err.code === 'provider_refusal') return {
         model, requested_model: model, model_source: 'request', answers: refusedAnswers,
@@ -107,11 +120,12 @@ export async function respond(env: ProviderEnv, policy: Policy, a: Accounting, b
       if (model === museBase && candidates[next - 2] === muse && !freeUnavailable(a, muse)) continue;
       if (!available(a, model)) continue;
       const round = requestLifetime(a.deadline, life.abort.signal);
-      const timer = model === terra && next < candidates.length ? setTimeout(() => round.abort.abort(), 15_000) : undefined;
+      const timer = model === terra && next < candidates.length ? setTimeout(() => round.abort.abort(deadlineExceeded()), 15_000) : undefined;
       const clear = () => clearTimeout(timer);
       try {
         const result = await post(env, model, responseRequest(model, body, a, allowance), round.abort.signal, recorder);
         if (!result.response.body || result.response.headers.get('content-type')?.split(';')[0] !== 'text/event-stream') {
+          result.attempt.outcome = 'invalid_response';
           void result.response.body?.cancel();
           throw new ProviderFailure('upstream_invalid_response');
         }
@@ -119,6 +133,7 @@ export async function respond(env: ProviderEnv, policy: Policy, a: Accounting, b
           const route = model === museBase ? 'muse-paid' : 'muse';
           if (a.route !== route) {
             try { await pinMuse(a, route); } catch {
+              result.attempt.outcome = 'aborted';
               void result.response.body.cancel();
               throw new ProviderFailure('service_shutdown');
             }

@@ -108,7 +108,7 @@ describe('manual relay deployment preparation', () => {
     const configText = await readFile(join(path, 'wrangler.json'), 'utf8');
     const config = JSON.parse(configText);
     expect(config).toMatchObject({ name: 'puripuly-heart-agent-relay', workers_dev: true, preview_urls: false,
-      observability: { enabled: false }, vars: { AGENT_SERVICE_ENABLED: 'false', SUPPORT_REPORTS_ENABLED: 'false' },
+      observability: { enabled: false }, vars: { AGENT_SERVICE_ENABLED: 'false', SUPPORT_REPORTS_ENABLED: 'false', GEMINI_DECISION_TIER: 'free' },
       secrets: { required: ['PURI_TOKEN_SECRET'] } });
     expect(config.routes).toEqual([{ pattern: 'puripuly-relay.salee.sarl', zone_name: 'salee.sarl', custom_domain: true }]);
     expect(config.r2_buckets).toBeUndefined();
@@ -297,7 +297,7 @@ describe('manual relay deployment preparation', () => {
         rows.push({ kind: 'migration', name, table_name: '' });
       }
       for (const table of ['usage_daily', 'support_daily', 'prompt_turns', 'request_slots', 'protocol_daily', 'photo_admissions',
-        'terra_daily', 'provider_cooldowns', 'provider_usage_daily']) {
+        'terra_daily', 'provider_cooldowns', 'provider_usage_daily', 'provider_missing_usage_daily']) {
         for (const row of database.prepare('SELECT name FROM pragma_table_info(?)').all(table)) {
           rows.push({ kind: 'column', name: String(row.name), table_name: table });
         }

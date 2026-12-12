@@ -21,6 +21,7 @@ const requiredColumns = {
   provider_cooldowns: ['scope', 'until_ms'],
   provider_usage_daily: ['utc_date', 'model', 'served_model', 'attempts', 'input_tokens', 'output_tokens',
     'missing_usage_count', 'cost_usd', 'unknown_cost_count'],
+  provider_missing_usage_daily: ['utc_date', 'model', 'outcome', 'attempts'],
   request_slots: ['installation_hash', 'slot', 'owner', 'turn_id', 'classification', 'expires_at'],
   protocol_daily: ['installation_hash', 'utc_date', 'agent_protocol', 'requests'],
   photo_admissions: ['installation_hash', 'request_id', 'period_start', 'requested_at', 'owner', 'expires_at', 'settled',
@@ -75,6 +76,10 @@ export async function prepareDeployment({ env, directory, fetcher = fetch }) {
   const config = JSON.parse(await readFile(resolve(root, 'wrangler.jsonc'), 'utf8'));
   const museMode = env.AGENT_MUSE_MODE || config.vars.AGENT_MUSE_MODE;
   if (!['qualified', 'disabled'].includes(museMode)) throw new Error('Canonical AGENT_MUSE_MODE must be qualified or disabled.');
+  // Without a declared tier every Google classification is counted as unknown cost.
+  if (!['free', 'paid'].includes(config.vars.GEMINI_DECISION_TIER)) {
+    throw new Error('Checked-in GEMINI_DECISION_TIER must be free or paid to match the Google project billing.');
+  }
   if (config.name !== workerName || config.d1_databases?.length !== 1
     || config.d1_databases[0].binding !== 'AGENT_USAGE_DB'
     || config.d1_databases[0].database_id !== 'REQUIRED_AT_DEPLOY_TIME'

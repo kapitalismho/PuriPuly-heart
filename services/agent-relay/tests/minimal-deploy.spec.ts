@@ -68,7 +68,7 @@ function expectAdmissionMigration(value: DeployScenario) {
 
 function deployed(before: ReturnType<typeof readWorker>, vars: Record<string, string> = {}) {
   return { ...before, deployments: before.deployments + 1,
-    vars: { ...before.vars, AGENT_DECISION_MODE: 'chain', AGENT_MUSE_MODE: 'qualified', ...vars } };
+    vars: { ...before.vars, AGENT_DECISION_MODE: 'chain', AGENT_MUSE_MODE: 'qualified', GEMINI_DECISION_TIER: 'free', ...vars } };
 }
 
 describe('minimal production Relay deployment', () => {
