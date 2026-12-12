@@ -389,9 +389,15 @@ class SettingsRuntimeEffectsAdapter:
         if output_runtime is not None:
             output_runtime.activation_notice_enabled = settings.intent.osc.activation_notice_enabled
 
+    def _apply_chatbox_retention(self, settings: AppSettingsVNext) -> None:
+        paginator = getattr(self._pipeline, "osc", None)
+        if paginator is not None:
+            paginator.retention_s = float(settings.intent.osc.chatbox_retention_s)
+
     def restore_memory(self, settings: AppSettingsVNext) -> None:
         restored_settings = copy.deepcopy(settings)
         self.apply_activation_notice(restored_settings)
+        self._apply_chatbox_retention(restored_settings)
         self._calibration.sync_from_settings(restored_settings)
         config_owner = self._pipeline.translation_runtime_configuration
         if config_owner is not None:
@@ -544,6 +550,7 @@ class SettingsRuntimeEffectsAdapter:
         ):
             await self._sync_photo()
         self.apply_activation_notice(settings)
+        self._apply_chatbox_retention(settings)
         await self._desktop_overlay.apply_controls(transition.desktop_runtime_controls)
         previous_strict_runtime_errors = self._clipboard.strict_runtime_errors
         self._clipboard.strict_runtime_errors = strict_runtime_errors

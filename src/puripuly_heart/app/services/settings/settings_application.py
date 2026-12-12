@@ -16,6 +16,7 @@ from puripuly_heart.app.ports.settings_view import (
     ActivationNoticeSettingsIntent,
     AudioInputSettingsIntent,
     AudioSettingsIntent,
+    ChatboxRetentionSettingsIntent,
     ChatboxSourceFormatSettingsIntent,
     ChatboxSourceSettingsIntent,
     ClipboardSettingsIntent,
@@ -352,6 +353,7 @@ def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
         photo_delete_translated=intent.photo.delete_translated,
         chatbox_source_format=intent.osc.chatbox_source_format,
         chatbox_custom_format=intent.osc.chatbox_custom_format,
+        chatbox_retention_s=intent.osc.chatbox_retention_s,
     )
 
 
@@ -615,6 +617,11 @@ def materialize_immediate_settings_intent(
                 chatbox_source_format=intent.format,
                 chatbox_custom_format=intent.custom_format,
             ),
+        )
+    elif isinstance(intent, ChatboxRetentionSettingsIntent):
+        updated = _with_intent(
+            updated,
+            osc=replace(updated.intent.osc, chatbox_retention_s=intent.seconds),
         )
     elif isinstance(intent, ActivationNoticeSettingsIntent):
         updated = _with_intent(

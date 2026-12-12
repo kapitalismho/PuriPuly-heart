@@ -28,6 +28,7 @@ from puripuly_heart.config.vad_defaults import DEFAULT_LOW_LATENCY_VAD_HANGOVER_
 from puripuly_heart.core.chatbox_format import (
     DEFAULT_CHATBOX_CUSTOM_FORMAT,
     DEFAULT_CHATBOX_SOURCE_FORMAT,
+    normalize_chatbox_retention_s,
     normalize_chatbox_source_format,
 )
 from puripuly_heart.core.language import SUPPORTED_LANGUAGES
@@ -741,6 +742,7 @@ class OscIntent:
     chatbox_include_source: bool = False
     chatbox_source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
     chatbox_custom_format: str = DEFAULT_CHATBOX_CUSTOM_FORMAT
+    chatbox_retention_s: int = 0
     activation_notice_enabled: bool = True
 
     def __post_init__(self) -> None:
@@ -782,6 +784,11 @@ class OscIntent:
             normalize_chatbox_source_format(
                 self.chatbox_custom_format, DEFAULT_CHATBOX_CUSTOM_FORMAT
             ),
+        )
+        object.__setattr__(
+            self,
+            "chatbox_retention_s",
+            normalize_chatbox_retention_s(self.chatbox_retention_s),
         )
         object.__setattr__(self, "port", send_port)
         object.__setattr__(self, "send_port", send_port)

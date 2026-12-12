@@ -6217,6 +6217,40 @@ def test_on_vrc_mic_click_toggles_immediately_without_modal(
     assert modal_calls == []
 
 
+def test_chatbox_retention_modal_selection_updates_card_and_settings(
+    monkeypatch: pytest.MonkeyPatch, settings_events
+) -> None:
+    settings = _vnext()
+    changed: list[AppSettingsVNext] = []
+    view, _ = _make_settings_view(monkeypatch, settings_events)
+    settings_events.load(view, settings, config_path=Path("settings.json"))
+    settings_events.on_change = lambda incoming: changed.append(incoming)
+    attach_dummy_page(monkeypatch, view)
+    opened: list[tuple[list[str], str]] = []
+
+    class DummyModal:
+        def __init__(self, _page, _title, options, on_select, **_kwargs) -> None:
+            self.options = options
+            self.on_select = on_select
+
+        def open(self, current: str) -> None:
+            opened.append(([option.value for option in self.options], current))
+            self.on_select("15")
+
+    monkeypatch.setattr(settings_view, "SettingsModal", DummyModal)
+    monkeypatch.setattr(type(view._chatbox_retention_text), "update", lambda self: None)
+
+    assert view._chatbox_retention_text.content.value == t("settings.chatbox_retention.off")
+    view._on_chatbox_retention_click(None)
+
+    assert opened == [(["0", "5", "10", "15", "30"], "0")]
+    assert view._chatbox_retention_text.content.value == t(
+        "settings.chatbox_retention.seconds", seconds=15
+    )
+    assert len(changed) == 1
+    assert changed[0].intent.osc.chatbox_retention_s == 15
+
+
 def test_on_vrc_mic_selected_without_settings_returns_early(
     monkeypatch: pytest.MonkeyPatch, settings_events
 ) -> None:

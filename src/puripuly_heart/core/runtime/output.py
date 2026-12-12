@@ -1096,6 +1096,7 @@ class OutputRuntime:
             self_speech=self_speech,
             operation_id=operation_id,
             request_id=request_id,
+            retainable=channel == "self",
         )
         publication_kind = publication_kind or (
             PUBLICATION_KIND_PEER_SUBTITLE if channel == "peer" else PUBLICATION_KIND_SELF_UTTERANCE

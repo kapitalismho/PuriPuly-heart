@@ -30,6 +30,7 @@ from puripuly_heart.app.ports.settings_view import (
     ActivationNoticeSettingsIntent,
     AudioInputSettingsIntent,
     AudioSettingsIntent,
+    ChatboxRetentionSettingsIntent,
     ChatboxSourceFormatSettingsIntent,
     ChatboxSourceSettingsIntent,
     ClipboardSettingsIntent,
@@ -144,8 +145,10 @@ from puripuly_heart.config.translation_values import (
     supported_translation_connections,
 )
 from puripuly_heart.core.chatbox_format import (
+    CHATBOX_RETENTION_OPTIONS_S,
     DEFAULT_CHATBOX_SOURCE_FORMAT,
     chatbox_output_mode,
+    normalize_chatbox_retention_s,
 )
 from puripuly_heart.core.diagnostics import exception_diagnostics
 from puripuly_heart.core.http_extensions import http_extension_secret_key
@@ -483,6 +486,18 @@ class _ChatGptAccountView:
     connect: ft.Control
     usage: ft.Control
     sign_out: ft.Control
+
+
+def _chatbox_retention_label(seconds: int) -> str:
+    if seconds <= 0:
+        return t("settings.chatbox_retention.off")
+    return t("settings.chatbox_retention.seconds", seconds=seconds)
+
+
+def _chatbox_retention_description(seconds: int) -> str:
+    if seconds <= 0:
+        return t("settings.chatbox_retention.off_desc")
+    return t("settings.chatbox_retention.seconds_desc", seconds=seconds)
 
 
 class SettingsView(ft.Column):
@@ -944,6 +959,7 @@ class SettingsView(ft.Column):
             self._llm_text,
             self._ui_text,
             self._chatbox_source_text,
+            self._chatbox_retention_text,
             self._osc_connection_text,
             self._clipboard_auto_translate_text,
             self._activation_notice_button,
@@ -1629,6 +1645,21 @@ class SettingsView(ft.Column):
             value=self._telemetry_enabled_text,
         )
 
+        self._chatbox_retention_text = self._build_clickable_text(
+            _chatbox_retention_label(0),
+            self._on_chatbox_retention_click,
+        )
+        self._chatbox_retention_title = ft.Text(
+            t("settings.chatbox_retention.title"),
+            size=24,
+            weight=ft.FontWeight.BOLD,
+            color=COLOR_SECONDARY,
+        )
+        self._chatbox_retention_card = self._wrap_unit_card(
+            title=self._chatbox_retention_title,
+            value=self._chatbox_retention_text,
+        )
+
         self._activation_notice_title = ft.Text(
             t("settings.activation_notice.title"),
             size=24,
@@ -1830,7 +1861,7 @@ class SettingsView(ft.Column):
                 vrchat_mic_intercept=vrc_mic_card,
                 telemetry_enabled=self._telemetry_enabled_card,
                 activation_notice=self._activation_notice_card,
-                activation_notice_middle=self._wrap_empty_unit_card(),
+                activation_notice_middle=self._chatbox_retention_card,
                 activation_notice_trailing=self._wrap_empty_unit_card(),
             ),
             placeholder_factory=lambda: self._vrchat_osc_card,
@@ -3410,6 +3441,14 @@ class SettingsView(ft.Column):
             self._telemetry_enabled_display_label(settings),
         )
 
+    def _sync_chatbox_retention_card(self) -> None:
+        settings = self._general_snapshot
+        seconds = settings.chatbox_retention_s if settings is not None else 0
+        self._set_unit_card_value_text(
+            self._chatbox_retention_text,
+            _chatbox_retention_label(seconds),
+        )
+
     def _sync_activation_notice_card(self) -> None:
         settings = self._general_snapshot
         enabled = settings.activation_notice_enabled if settings is not None else True
@@ -4126,6 +4165,7 @@ class SettingsView(ft.Column):
             else "settings.clipboard_auto_translate.off"
         )
         self._sync_telemetry_enabled_card(general)
+        self._sync_chatbox_retention_card()
         self._sync_activation_notice_card()
         self._sync_photo_setting_cards()
         # Prompt
@@ -7156,6 +7196,45 @@ class SettingsView(ft.Column):
                 self._chatbox_source_text, snapshot.chatbox_include_source, bounce=False
             )
 
+    def _on_chatbox_retention_click(self, e) -> None:
+        _ = e
+        if not is_control_mounted(self) or self._general_snapshot is None:
+            return
+        options = [
+            OptionItem(
+                value=str(seconds),
+                label=_chatbox_retention_label(seconds),
+                description=_chatbox_retention_description(seconds),
+            )
+            for seconds in CHATBOX_RETENTION_OPTIONS_S
+        ]
+        modal = SettingsModal(
+            self.page,
+            t("settings.chatbox_retention.title"),
+            options,
+            self._on_chatbox_retention_selected,
+            show_description=True,
+        )
+        modal.open(str(self._general_snapshot.chatbox_retention_s))
+
+    def _on_chatbox_retention_selected(self, value: str) -> None:
+        if self._general_snapshot is None:
+            return
+        try:
+            seconds = normalize_chatbox_retention_s(int(value))
+        except ValueError:
+            return
+        if self._general_snapshot.chatbox_retention_s == seconds:
+            return
+        self._emit_runtime_basic(f"[Settings] Chatbox retention changed: {seconds}s")
+        self._general_snapshot = replace(
+            self._general_snapshot,
+            chatbox_retention_s=seconds,
+        )
+        self._sync_chatbox_retention_card()
+        _update_control_if_mounted(self._chatbox_retention_text)
+        self._emit_settings_changed(ChatboxRetentionSettingsIntent(seconds))
+
     def _on_osc_connection_click(self, e) -> None:
         _ = e
         if self._general_snapshot is None or not is_control_mounted(self):
@@ -7453,6 +7532,8 @@ class SettingsView(ft.Column):
         self._photo_delete_title.value = t("settings.photo.delete_translated.title")
         self._telemetry_enabled_title.value = t("settings.telemetry.title")
         self._activation_notice_title.value = t("settings.activation_notice.title")
+        self._chatbox_retention_title.value = t("settings.chatbox_retention.title")
+        self._sync_chatbox_retention_card()
         self._sync_activation_notice_card()
         self._peer_provider_title.value = t("settings.section.peer_stt")
         self._gpu_device_title.value = t("settings.gpu_device.asr")
