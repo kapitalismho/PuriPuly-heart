@@ -102,7 +102,7 @@ Manual text bypasses recognition and enters Self translation and output. The rec
 
 ### Caption Reading Aids
 
-Apply `{"changes":{"readings.japanese_furigana":true}}`; the other [reading aids](readings.md) are `readings.korean_romanization` and `readings.mandarin_pinyin`. Furigana downloads `unidic-lite-1.0.8` if needed: follow it with `models status` and use `models cancel` or `models download` with `--model-id unidic-lite-1.0.8`. Turn furigana off before `models delete`.
+Apply `{"changes":{"readings.japanese_furigana":true}}`; the other reading aids are `readings.korean_romanization` and `readings.mandarin_pinyin`. Furigana downloads `unidic-lite-1.0.8` if needed: follow it with `models status` and use `models cancel` or `models download` with `--model-id unidic-lite-1.0.8`. Turn furigana off before `models delete`.
 
 ### Local Speech Recognition
 

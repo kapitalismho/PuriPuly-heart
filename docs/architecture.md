@@ -72,7 +72,7 @@ For a wrong prompt or history, inspect [request preparation](../src/puripuly_hea
 
 ### Captions and reading aids
 
-The [presenter](../src/puripuly_heart/core/overlay/presenter.py) owns turn order, slots and expiry. [SteamVR](../native/overlay/src/turn_motion.rs) and [desktop Flutter](../extensions/puri_scroll/src/flutter/puri_scroll/lib/caption_column.dart) animate locally without new snapshots. The [reading service](../src/puripuly_heart/core/readings/service.py) shares [reading aids](readings.md) across views; late readings do not restart motion or extend expiry. For the Japanese dictionary, start at the [reading application](../src/puripuly_heart/app/services/reading_application.py).
+The [presenter](../src/puripuly_heart/core/overlay/presenter.py) owns turn order, slots and expiry. [SteamVR](../native/overlay/src/turn_motion.rs) and [desktop Flutter](../extensions/puri_scroll/src/flutter/puri_scroll/lib/caption_column.dart) animate locally without new snapshots. The [reading service](../src/puripuly_heart/core/readings/service.py) shares reading aids across views; late readings do not restart motion or extend expiry. For the Japanese dictionary, start at the [reading application](../src/puripuly_heart/app/services/reading_application.py).
 
 ### Isolated photo requests
 
