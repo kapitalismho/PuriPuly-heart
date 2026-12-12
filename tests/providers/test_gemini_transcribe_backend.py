@@ -418,6 +418,41 @@ def test_gemini_transcribe_language_codes() -> None:
     assert gemini_transcribe_language_codes("xx") == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("channel", "message", "expected"),
+    [
+        ("self", "final:? 그렇지", (True, "? 그렇지")),
+        ("self", "final:, 시작. 어, 같이 할 수 있구나.", (True, ", 시작. 어, 같이 할 수 있구나.")),
+        ("self", "final:?", (True, "?")),
+        ("self", "final:.NET 버전 알아?", (True, ".NET 버전 알아?")),
+        ("peer", "final:?그렇지", (True, "그렇지")),
+        ("peer", "final:,그렇지", (True, "그렇지")),
+        ("peer", "final:? ! 그렇지", (True, "그렇지")),
+        ("peer", "final:? ．５秒", (True, "．５秒")),
+        ("peer", "interim:。とにかく", (False, "とにかく")),
+        ("peer", "final:、助けてくれ。", (True, "助けてくれ。")),
+    ],
+)
+async def test_scoped_transcription_preserves_self_boundaries_and_cleans_peer(
+    channel: str, message: str, expected: tuple[bool, str]
+) -> None:
+    from puripuly_heart.domain.recognition import RecognitionStreamIdentity
+    from tests.helpers.scoped_provider_sessions import _gemini_session
+
+    kind, text = message.split(":", 1)
+    session, live = await _gemini_session(epoch="epoch")
+    try:
+        await session.begin_stream(
+            RecognitionStreamIdentity(channel, 1, 1, "epoch", ("gemini_transcribe",))
+        )
+        live.push(_final(text) if kind == "final" else _interim(text))
+        unit = await asyncio.wait_for(anext(session.turn_events()), 1)
+        assert (unit.is_final, unit.text) == expected
+    finally:
+        await session.close()
+
+
 def _final(text: str):
     from google.genai import types
 

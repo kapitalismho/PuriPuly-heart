@@ -2207,8 +2207,10 @@ def compose_application_runtime(
         active_runtime_logging: object,
     ) -> UIEventBridgePort:
         event_queue = pipeline.ui_events
-        if event_queue is None:
+        owner = pipeline.self_translation_channel
+        if event_queue is None or owner is None:
             raise RuntimeError("UI Event Bridge owner is unavailable")
+        owner.mic_final_sink = presentation.mic_final_sink
         return presentation.create_ui_event_bridge(
             event_queue=ObservedEventQueue(event_queue, control_events),
             runtime_logging=active_runtime_logging,

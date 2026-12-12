@@ -5244,6 +5244,406 @@ async def test_ordered_gemini_fence_arms_unit_open_at_write_with_absolute_grace(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("channel", "preview", "onset"),
+    [
+        ("self", False, False),
+        ("self", False, True),
+        ("peer", True, True),
+        ("peer", False, True),
+        ("peer", True, False),
+    ],
+)
+async def test_gemini_missed_local_onset_keeps_native_final_across_guard(
+    channel: str, preview: bool, onset: bool
+) -> None:
+    from tests.helpers.scoped_provider_sessions import _gemini_message, _gemini_session
+
+    ledger = PeerAudioSegmentLedger(activation_generation=3, settings=settings("gemini_transcribe"))
+    clock = ControlledMonotonicClock()
+    wires = []
+    emitted = []
+
+    async def factory(_settings, epoch):
+        session, live = await _gemini_session(epoch=epoch)
+        wires.append(live)
+        return session
+
+    engine = ScopedRecognitionEngine(
+        factory,
+        channel=channel,
+        event_sink=emitted.append,
+        monotonic_clock=clock.now,
+        sleep=clock.sleep,
+        watchdog_resolver=lambda _: watchdogs(
+            max_session_age_s=10.0, write_timeout_s=2.0, drain_timeout_s=0.2
+        ),
+    )
+    try:
+        start, chunk, end = segment_events(ledger, start_sample=0, now=0)
+        await engine.handle_owned_vad_event(start)
+        await engine.handle_owned_vad_event(chunk)
+        await clock.advance_to(7.70)
+        await engine.handle_owned_vad_event(end)
+        await clock.advance_to(7.75)
+        await engine.handle_stream_input(stream_input(ledger, 10, 16))
+        if preview:
+            wires[0].push(_gemini_message(interim="late"))
+            await wait_until(lambda: any(isinstance(e, STTRecognitionUnit) for e in emitted))
+        await clock.advance_to(7.78)
+        successor = asyncio.create_task(
+            engine.handle_stream_input(stream_input(ledger, 16, 20, speech_observed=onset))
+        )
+        await wait_until(lambda: any(t < 10 and not f.done() for t, f in clock.sleepers))
+        assert len(wires) == 1
+        assert wires[0].sent[-1] == {"audio_stream_end": True}
+        if not preview or onset:
+            wires[0].push(_gemini_message(final="late final"))
+            await wait_until(
+                lambda: any(isinstance(e, STTRecognitionUnitTerminal) for e in emitted)
+            )
+            assert [e.unit.text for e in emitted if isinstance(e, STTRecognitionUnitTerminal)] == [
+                "late final"
+            ]
+        await clock.advance_to(7.99)
+        await asyncio.wait_for(successor, 1.0)
+        assert len(wires) == 2
+        assert wires[1].sent[0]["audio"]["data"] == float32_to_pcm16le_bytes(
+            np.full(4, 0.4, dtype=np.float32)
+        )
+    finally:
+        await engine.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sealed_at", [9.4, 9.9])
+async def test_peer_preview_at_cap_sends_first_successor_frame_to_new_session(
+    sealed_at: float,
+) -> None:
+    from tests.helpers.scoped_provider_sessions import _gemini_message, _gemini_session
+
+    ledger = PeerAudioSegmentLedger(activation_generation=3, settings=settings("gemini_transcribe"))
+    clock = ControlledMonotonicClock()
+    sessions = []
+    emitted = []
+
+    async def factory(_settings, epoch):
+        session, live = await _gemini_session(epoch=epoch)
+        sessions.append(live)
+        return session
+
+    engine = ScopedRecognitionEngine(
+        factory,
+        channel="peer",
+        event_sink=emitted.append,
+        monotonic_clock=clock.now,
+        sleep=clock.sleep,
+        watchdog_resolver=lambda _: watchdogs(max_session_age_s=10.0, drain_timeout_s=0.5),
+    )
+    try:
+        start, chunk, end = segment_events(ledger, start_sample=0, now=0)
+        await engine.handle_owned_vad_event(start)
+        await engine.handle_owned_vad_event(chunk)
+        await clock.advance_to(sealed_at)
+        sessions[0].push(_gemini_message(interim="unfinished"))
+        await wait_until(lambda: any(isinstance(e, STTRecognitionUnit) for e in emitted))
+        await engine.handle_owned_vad_event(end)
+        frame = stream_input(ledger, 10, 16, speech_observed=True)
+        successor = asyncio.create_task(engine.handle_stream_input(frame))
+        await wait_until(lambda: sum(not f.done() for _, f in clock.sleepers) >= 2)
+        await clock.advance_to(min(sealed_at + 0.5, 10.0))
+        await asyncio.wait_for(successor, 1.0)
+        assert len(sessions) == 2
+        assert sessions[0].sent[-1] == {"audio_stream_end": True}
+        assert [item["audio"]["data"] for item in sessions[1].sent] == [
+            float32_to_pcm16le_bytes(frame.event.chunk)
+        ]
+    finally:
+        await engine.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["self", "peer"])
+async def test_gemini_ceiling_rotation_at_speech_start_keeps_whole_utterance(channel: str) -> None:
+    from tests.helpers.scoped_provider_sessions import _gemini_message, _gemini_session
+
+    ledger = PeerAudioSegmentLedger(activation_generation=3, settings=settings("gemini_transcribe"))
+    clock = ControlledMonotonicClock()
+    sessions = []
+    emitted: list[object] = []
+
+    async def factory(_settings, epoch):
+        session, live = await _gemini_session(epoch=epoch)
+        sessions.append((session, live))
+        return session
+
+    engine = ScopedRecognitionEngine(
+        factory,
+        channel=channel,
+        event_sink=emitted.append,
+        monotonic_clock=clock.now,
+        sleep=clock.sleep,
+        watchdog_resolver=lambda _: watchdogs(max_session_age_s=10.0, write_timeout_s=2.0),
+    )
+    try:
+        for event in segment_events(ledger, start_sample=0, now=0.0):
+            await engine.handle_owned_vad_event(event)
+        for i in range(5):
+            await clock.advance_to(7.79 + i * 0.032)
+            await engine.handle_stream_input(
+                stream_input(ledger, 10 + i * 2, 12 + i * 2, speech_observed=i == 3)
+            )
+        await clock.advance_to(7.95)
+        successor = asyncio.create_task(
+            engine.handle_stream_input(stream_input(ledger, 20, 26, speech_observed=True))
+        )
+        await wait_until(lambda: any(t < 10 and not f.done() for t, f in clock.sleepers))
+        assert sessions[0][1].sent[-1] == {"audio_stream_end": True}
+        await clock.advance_to(7.99)
+        await asyncio.wait_for(successor, 1.0)
+        for event in segment_events(ledger, start_sample=20, now=7.99):
+            await engine.handle_owned_vad_event(event)
+
+        assert len(sessions) == 2
+        assert not any(
+            isinstance(e, STTProviderInputTerminal | STTProviderTurnTerminal)
+            and e.outcome == "failed"
+            for e in emitted
+        )
+        old_live, live = sessions[0][1], sessions[1][1]
+        assert b"".join(
+            item["audio"]["data"] for item in old_live.sent if "audio" in item
+        ) == float32_to_pcm16le_bytes(
+            np.array([0.1] * 2 + [0.2] * 4 + [0.3] * 4 + [0.4] * 10, np.float32)
+        )
+        assert b"".join(
+            item["audio"]["data"] for item in live.sent if "audio" in item
+        ) == float32_to_pcm16le_bytes(np.array([0.4] * 6 + [0.3] * 4, np.float32))
+        assert live.sent[-1] == {"audio_stream_end": True}
+        live.push(_gemini_message(final="whole utterance"))
+        await wait_until(lambda: any(isinstance(e, STTRecognitionUnitTerminal) for e in emitted))
+        assert [e.unit.text for e in emitted if isinstance(e, STTRecognitionUnitTerminal)] == [
+            "whole utterance"
+        ]
+    finally:
+        await engine.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["self", "peer"])
+async def test_gemini_seal_near_ceiling_keeps_session_until_its_final(channel: str) -> None:
+    from tests.helpers.scoped_provider_sessions import _gemini_message, _gemini_session
+
+    ledger = PeerAudioSegmentLedger(activation_generation=3, settings=settings("gemini_transcribe"))
+    clock = ControlledMonotonicClock()
+    sessions = []
+    emitted: list[object] = []
+
+    async def factory(_settings, epoch):
+        session, live = await _gemini_session(epoch=epoch)
+        sessions.append((session, live))
+        return session
+
+    engine = ScopedRecognitionEngine(
+        factory,
+        channel=channel,
+        event_sink=emitted.append,
+        monotonic_clock=clock.now,
+        sleep=clock.sleep,
+        watchdog_resolver=lambda _: watchdogs(max_session_age_s=10.0, write_timeout_s=2.0),
+    )
+    try:
+        start, chunk, end = segment_events(ledger, start_sample=0, now=0.0)
+        await engine.handle_owned_vad_event(start)
+        await engine.handle_owned_vad_event(chunk)
+        await clock.advance_to(9.0)
+        await engine.handle_owned_vad_event(end)
+        session, live = sessions[0]
+        successor = asyncio.create_task(
+            engine.handle_stream_input(stream_input(ledger, 10, 16, speech_observed=True))
+        )
+        await wait_until(lambda: any(t < 10 and not f.done() for t, f in clock.sleepers))
+        live.push(_gemini_message(final="sealed near ceiling"))
+        await wait_until(lambda: any(isinstance(e, STTRecognitionUnitTerminal) for e in emitted))
+        assert [e.unit.text for e in emitted if isinstance(e, STTRecognitionUnitTerminal)] == [
+            "sealed near ceiling"
+        ]
+        assert len(sessions) == 1 and engine._session is session and not live.closed
+        assert live.sent[-1] == {"audio_stream_end": True}
+        await clock.advance_to(9.04)
+        await asyncio.wait_for(successor, 1)
+        assert len(sessions) == 2
+        for event in segment_events(ledger, start_sample=10, now=9.04):
+            await engine.handle_owned_vad_event(event)
+        next_live = sessions[1][1]
+        assert b"".join(
+            item["audio"]["data"] for item in next_live.sent if "audio" in item
+        ) == float32_to_pcm16le_bytes(np.array([0.4] * 6 + [0.3] * 4, np.float32))
+        next_live.push(_gemini_message(final="fresh"))
+        await wait_until(
+            lambda: len([e for e in emitted if isinstance(e, STTRecognitionUnitTerminal)]) == 2
+        )
+        assert [e.unit.text for e in emitted if isinstance(e, STTRecognitionUnitTerminal)] == [
+            "sealed near ceiling",
+            "fresh",
+        ]
+    finally:
+        await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_peer_gemini_opens_fresh_epoch_for_long_speech_crossing_old_guard() -> None:
+    from types import SimpleNamespace
+
+    from puripuly_heart.app.wiring.wiring_local_asr_provider_runtime import _recognition_watchdogs
+
+    config = SimpleNamespace(provider="gemini_transcribe", channel="peer", drain_timeout_s=2.0)
+    ledger = PeerAudioSegmentLedger(activation_generation=3, settings=settings(config.provider))
+    clock = ControlledMonotonicClock()
+    sessions = []
+    emitted = []
+
+    async def factory(_settings, _epoch):
+        session = ControlledStreamSession()
+        sessions.append(session)
+        return session
+
+    engine = ScopedRecognitionEngine(
+        factory,
+        channel="peer",
+        event_sink=emitted.append,
+        monotonic_clock=clock.now,
+        sleep=clock.sleep,
+        watchdog_resolver=lambda _: _recognition_watchdogs(config),
+    )
+    try:
+        await engine.observe_source_activity(speech_observed=True)
+        for event in segment_events(ledger, start_sample=0, now=0):
+            await engine.handle_owned_vad_event(event)
+        await clock.advance_to(530.98)
+        await engine.handle_stream_input(stream_input(ledger, 10, 16, speech_observed=True))
+        await clock.advance_to(531.04)
+        await engine.handle_stream_input(stream_input(ledger, 16, 20, speech_observed=True))
+        start, chunk, end = segment_events(ledger, start_sample=10, now=531.04)
+        await engine.handle_owned_vad_event(start)
+        await engine.handle_owned_vad_event(chunk)
+        await clock.advance_to(540.18)
+        await engine.handle_owned_vad_event(end)
+        assert [e.outcome for e in emitted if isinstance(e, STTProviderInputTerminal)] == [
+            "submitted",
+            "submitted",
+        ]
+        assert len(sessions) == 2
+        assert [
+            (part.normalized_start_sample, part.normalized_end_sample)
+            for _, spans in sessions[1].audio
+            for part in spans
+        ] == [(10, 16), (16, 20)]
+    finally:
+        await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_expired_peer_preview_accepts_final_at_second_seal_inside_guard() -> None:
+    ledger = PeerAudioSegmentLedger(activation_generation=3, settings=settings("gemini_transcribe"))
+    clock = ControlledMonotonicClock()
+    sessions = []
+    emitted = []
+
+    async def factory(_settings, _epoch):
+        session = ControlledStreamSession()
+        sessions.append(session)
+        return session
+
+    engine = ScopedRecognitionEngine(
+        factory,
+        channel="peer",
+        event_sink=emitted.append,
+        monotonic_clock=clock.now,
+        sleep=clock.sleep,
+        watchdog_resolver=lambda _: watchdogs(max_session_age_s=10.0, write_timeout_s=2.0),
+    )
+    try:
+        start, chunk, end = segment_events(
+            ledger, start_sample=0, now=0, reason="silence", trailing_silence_ms=900
+        )
+        await engine.handle_owned_vad_event(start)
+        await engine.handle_owned_vad_event(chunk)
+        stream = sessions[0].stream
+        uid = uuid4()
+        sessions[0].emit(
+            STTRecognitionUnit(RecognitionUnitIdentity(stream, uid, 1), "preview", is_final=False)
+        )
+        await wait_until(lambda: any(isinstance(e, STTRecognitionUnit) for e in emitted))
+        await engine.handle_owned_vad_event(end)
+        await wait_until(lambda: any(isinstance(e, STTRecognitionPreviewDeadline) for e in emitted))
+        await clock.advance_to(7.93)
+        await engine.handle_stream_input(stream_input(ledger, 10, 16, speech_observed=True))
+        await clock.advance_to(7.97)
+        for event in segment_events(
+            ledger, start_sample=10, now=7.97, reason="silence", trailing_silence_ms=900
+        ):
+            await engine.handle_owned_vad_event(event)
+        sessions[0].emit(STTRecognitionUnit(RecognitionUnitIdentity(stream, uid, 2), "corrected"))
+        await wait_until(lambda: any(isinstance(e, STTRecognitionUnitTerminal) for e in emitted))
+        assert [e.unit.text for e in emitted if isinstance(e, STTRecognitionUnitTerminal)] == [
+            "corrected"
+        ]
+        await clock.advance_to(8.1)
+        successor = stream_input(ledger, 20, 24)
+        await engine.handle_stream_input(successor)
+        assert sessions[1].audio[0][1] == successor.event.capture
+    finally:
+        await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_streamed_onset_crossing_guard_stays_on_one_session_until_seal() -> None:
+    ledger = PeerAudioSegmentLedger(activation_generation=3, settings=settings("gemini_transcribe"))
+    clock = ControlledMonotonicClock()
+    sessions = []
+    emitted = []
+
+    async def factory(_settings, _epoch):
+        session = ControlledStreamSession()
+        sessions.append(session)
+        return session
+
+    engine = ScopedRecognitionEngine(
+        factory,
+        event_sink=emitted.append,
+        monotonic_clock=clock.now,
+        sleep=clock.sleep,
+        watchdog_resolver=lambda _: watchdogs(max_session_age_s=10.0, write_timeout_s=2.0),
+    )
+    try:
+        for event in segment_events(ledger, start_sample=0, now=0):
+            await engine.handle_owned_vad_event(event)
+        await clock.advance_to(7.93)
+        await engine.handle_stream_input(stream_input(ledger, 10, 16, speech_observed=True))
+        await clock.advance_to(7.97)
+        await engine.handle_stream_input(stream_input(ledger, 16, 20, speech_observed=True))
+        for event in segment_events(ledger, start_sample=10, now=7.97):
+            await engine.handle_owned_vad_event(event)
+        assert [e.outcome for e in emitted if isinstance(e, STTProviderInputTerminal)] == [
+            "submitted",
+            "submitted",
+        ]
+        assert len(sessions) == 1
+        await clock.advance_to(8.1)
+        await engine.handle_stream_input(stream_input(ledger, 20, 24))
+        assert [
+            (span.normalized_start_sample, span.normalized_end_sample)
+            for session in sessions
+            for _, ranges in session.audio
+            for span in ranges
+        ] == [(0, 2), (2, 6), (6, 10), (10, 16), (16, 20), (20, 24)]
+        assert len(sessions) == 2
+    finally:
+        await engine.close()
+
+
+@pytest.mark.asyncio
 async def test_stalled_gemini_unit_resumes_only_with_fresh_speech() -> None:
     ledger = PeerAudioSegmentLedger(activation_generation=3, settings=settings("gemini_transcribe"))
     clock = ControlledMonotonicClock(value=100.0)
@@ -5493,6 +5893,56 @@ async def test_independent_new_stream_does_not_reuse_retired_speech(boundary: st
         assert [(event.unit.text, event.unit.estimated_last_speech_at) for event in finals] == [
             ("current", 14 / 16000 if boundary == "capture_epoch_with_speech" else None)
         ]
+    finally:
+        await engine.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["self", "peer"])
+@pytest.mark.parametrize("during_drain", [False, True])
+async def test_planned_rotation_preserves_original_silence_deadline(
+    channel: str, during_drain: bool
+) -> None:
+    ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings("gemini_transcribe"))
+    clock = ControlledMonotonicClock(value=100)
+    sessions = []
+
+    async def factory(_settings, _epoch):
+        session = ControlledStreamSession()
+        sessions.append(session)
+        return session
+
+    engine = ScopedRecognitionEngine(
+        factory,
+        channel=channel,
+        watchdog_resolver=lambda _: watchdogs(max_session_age_s=61, write_timeout_s=2),
+        monotonic_clock=clock.now,
+        sleep=clock.sleep,
+        event_sink=lambda _: None,
+    )
+    try:
+        start, chunk, end = segment_events(ledger, start_sample=0, now=100)
+        await engine.handle_owned_vad_event(start)
+        await engine.handle_owned_vad_event(chunk)
+        if during_drain:
+            await clock.advance_to(159.99)
+        await engine.handle_owned_vad_event(end)
+        if during_drain:
+            quiet = asyncio.create_task(engine.handle_stream_input(stream_input(ledger, 10, 16)))
+            await wait_until(lambda: any(t > 160 and not f.done() for t, f in clock.sleepers))
+            await clock.advance_to(160.03)
+            await asyncio.wait_for(quiet, 1.0)
+        else:
+            await clock.advance_to(159)
+            await engine.handle_stream_input(stream_input(ledger, 10, 16))
+            assert sessions[1].audio[-1][1] == (span(10, 10, 16),)
+            await clock.advance_to(160)
+        count = 1 if during_drain else 2
+        await wait_until(lambda: ("close",) in sessions[count - 1].calls)
+        await engine.handle_stream_input(stream_input(ledger, 16, 20))
+        assert len(sessions) == count
+        await engine.handle_stream_input(stream_input(ledger, 20, 26, speech_observed=True))
+        assert len(sessions) == count + 1
     finally:
         await engine.close()
 

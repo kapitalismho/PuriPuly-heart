@@ -393,6 +393,12 @@ def _recognition_watchdogs(config: object) -> STTRecognitionWatchdogs:
         final_timeout_s=final_timeout_s,
         drain_timeout_s=drain_timeout_s,
         max_session_age_s=max_session_age_s,
+        stream_turn_limit_s=(
+            ListenDeliveryController.CLOUD_HARD_LIMIT_S
+            if provider_id == STTProviderName.GEMINI_TRANSCRIBE.value
+            and getattr(config, "channel") == "peer"
+            else 0.0
+        ),
         connect_recovery_cooldown_s=(
             30.0
             if provider_id == STTProviderName.QWEN_AUDIO.value

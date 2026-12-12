@@ -89,6 +89,7 @@ class HeadlessApplicationPresentation:
     """Nonvisual scheduling, localization, event consumption and interaction state."""
 
     debug_ui_preview = False
+    mic_final_sink = None
 
     def __init__(self) -> None:
         self.application: UiApplicationPort | None = None

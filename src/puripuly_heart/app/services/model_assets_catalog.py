@@ -29,7 +29,7 @@ def model_asset_choices() -> tuple[ModelAssetChoice, ...]:
         (COHERE_NANO_MODEL_ID, "Cohere Transcribe 2 Nano Q8_0", "cohere_nano"),
         (GIGAAM_MODEL_ID, "GigaAM-v4 e2e-RNN-T Q8_0", "gigaam"),
         (FUN_ASR_NANO_MODEL_ID, "Fun-ASR-Nano-2512 Q8_0", "fun_asr_nano"),
-        (KANARIA_JAPANESE_MODEL_ID, "Kanaria v1.0 Japanese Q8", "kanaria_ja"),
+        (KANARIA_JAPANESE_MODEL_ID, "Kanaria v1.0 Q8", "kanaria_ja"),
         (LOCAL_QWEN_GPU_MODEL_ID, "Qwen3 ASR 1.7B Q6_K", "qwen_gpu"),
         (COHERE_GPU_MODEL_ID, "Cohere Transcribe 2 2B Q6_K", "cohere_gpu"),
     ):

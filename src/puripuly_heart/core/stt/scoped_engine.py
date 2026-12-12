@@ -157,6 +157,7 @@ class STTRecognitionWatchdogs:
     connect_retry_base_s: float = 0.8
     connect_retry_max_s: float = 1.6
     connect_recovery_cooldown_s: float | None = None
+    stream_turn_limit_s: float = 0.0
 
     def __post_init__(self) -> None:
         values = (
@@ -254,6 +255,9 @@ class _StreamRecovery:
     require_speech: bool = False
     resume_pre_roll: bool = False
     allow_rolling_turn_fallback: bool = False
+    speech_in_progress: bool = False
+    drain_until_s: float = 0.0
+    unfenced_audio: bool = False
 
 
 @dataclass(slots=True)
@@ -357,7 +361,7 @@ class ScopedRecognitionEngine:
     _session_retirement_requested: bool = field(init=False, default=False, repr=False)
     _source_speech_active: bool = field(init=False, default=False, repr=False)
     _last_source_speech_at_s: float | None = field(init=False, default=None, repr=False)
-    _last_native_speech_at_s: float | None = field(init=False, default=None, repr=False)
+    _idle_anchor_s: float = field(init=False, default=0.0, repr=False)
     _source_work_pending: bool = field(init=False, default=False, repr=False)
     _lifetime_task: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
     _lifetime_deadline_s: float | None = field(init=False, default=None, repr=False)
@@ -557,7 +561,55 @@ class ScopedRecognitionEngine:
             if owned.event.boundary_reason not in (None, "source_eof"):
                 await self.abort(reason=owned.event.boundary_reason)
                 return
+            if self._session_near_ceiling(include_guard=False):
+                await self._end_current_session()
             recovery = self._stream_recovery
+            rotation_idle_anchor = None
+            if (
+                recovery is not None
+                and not recovery.pending
+                and not self._turns
+                and not recovery.speech_in_progress
+                and owned.event.boundary_reason is None
+                and self._session_near_ceiling()
+                and self._recovery_matches(recovery, owned)
+            ):
+                if recovery.unfenced_audio:
+                    session = self._session
+                    assert isinstance(session, STTIndependentRecognitionSession)
+                    assert self._session_watchdogs is not None
+                    if not await self._run_stream_write(
+                        session,
+                        session.end_stream(reason="provider_session_lifetime_exceeded"),
+                        self._session_watchdogs.write_timeout_s,
+                        recovery=recovery,
+                    ):
+                        return self._stream_recovery is not None and self._stream_recovery.pending
+                    self._note_stream_fence(recovery, self._session_watchdogs.drain_timeout_s)
+                remaining = recovery.drain_until_s - self.monotonic_clock()
+                if remaining > 0:
+                    await self.sleep(remaining)
+                if self._closed or authority_generation != self._authority_generation:
+                    return
+                if not self._recovery_matches(recovery, owned):
+                    await self.abort(reason="stream_input_ownership_changed")
+                    return
+                if recovery is self._stream_recovery and not recovery.pending:
+                    assert self._session_watchdogs is not None
+                    idle = not owned.event.speech_observed and self._idle_expired(
+                        self._session_watchdogs
+                    )
+                    rotation_idle_anchor = self._idle_anchor_s
+                    self._retire_current_session(
+                        reason=(
+                            "provider_idle_timeout"
+                            if idle
+                            else "provider_session_lifetime_exceeded"
+                        ),
+                        resume_stream=True,
+                        require_speech=idle,
+                    )
+                recovery = self._stream_recovery
             resume_pre_roll = False
             if recovery is not None:
                 if recovery.pending and not self._recovery_matches(recovery, owned):
@@ -588,6 +640,9 @@ class ScopedRecognitionEngine:
                             self._stream_recovery = None
                             self._notify_terminal_failure(exc)
                         return
+                    if rotation_idle_anchor is not None and not owned.event.speech_observed:
+                        self._idle_anchor_s = rotation_idle_anchor
+                        self._schedule_lifetime_check()
                     session = self._session
                     if (
                         recovery.allow_rolling_turn_fallback
@@ -717,6 +772,9 @@ class ScopedRecognitionEngine:
                 owned, session, stream, watchdogs, owned.event.chunk, owned.event.capture
             ):
                 return
+            if self._stream_recovery is not None:
+                self._stream_recovery.speech_in_progress = owned.event.speech_observed
+                self._stream_recovery.unfenced_audio = True
             if owned.event.boundary_reason is not None and session is self._session:
                 self._stream_recovery = None
                 await self._run_stream_write(
@@ -725,6 +783,15 @@ class ScopedRecognitionEngine:
                     watchdogs.write_timeout_s + watchdogs.drain_timeout_s,
                 )
                 await self._await_event_drain(self.event_drain_timeout_s)
+
+    def _note_stream_fence(self, recovery: _StreamRecovery, drain_timeout_s: float) -> None:
+        assert self._session_opened_at_s is not None and self._session_max_age_s is not None
+        recovery.speech_in_progress = False
+        recovery.unfenced_audio = False
+        recovery.drain_until_s = min(
+            self.monotonic_clock() + drain_timeout_s,
+            self._session_opened_at_s + self._session_max_age_s,
+        )
 
     async def _send_stream_payload(
         self,
@@ -1490,7 +1557,7 @@ class ScopedRecognitionEngine:
             await self._emit(
                 STTRecognitionPreviewDeadline(stream, open_unit_id, state.preview_expires_at_s)
             )
-        elif written_at_s >= state.preview_expires_at_s:
+        elif written_at_s >= state.preview_expires_at_s and not self._session_near_ceiling():
             async with self._input_lock:
                 if self._recognition_stream == stream:
                     await self._end_current_session(
@@ -1703,7 +1770,7 @@ class ScopedRecognitionEngine:
             if self._ended_provider_epoch_id == self._provider_epoch_id:
                 self._retire_current_session(watchdogs)
             elif self._session_scope == scope:
-                if not self._session_near_ceiling():
+                if not self._session_near_ceiling(include_guard=self._recognition_stream is None):
                     return
                 self._retire_current_session(
                     reason="provider_session_lifetime_exceeded", resume_stream=True
@@ -1802,6 +1869,7 @@ class ScopedRecognitionEngine:
                     while len(self._epoch_providers) > 64:
                         self._epoch_providers.popitem(last=False)
                     self._session_opened_at_s = self.monotonic_clock()
+                    self._idle_anchor_s = self._session_opened_at_s
                     self._session_watchdogs = watchdogs
                     provider_max_age = getattr(session, "max_session_age_s", None)
                     if provider_max_age is not None and provider_max_age <= 0:
@@ -2109,7 +2177,7 @@ class ScopedRecognitionEngine:
                         continue
                     stream = event.identity.stream
                     if event.text.strip():
-                        self._last_native_speech_at_s = self.monotonic_clock()
+                        self._idle_anchor_s = self.monotonic_clock()
                         self._schedule_lifetime_check()
                     native = event.provenance.transcription
                     if native is None or native.timestamp_basis is None:
@@ -2838,7 +2906,16 @@ class ScopedRecognitionEngine:
             or self._ended_provider_epoch_id == turn.identity.provider_epoch_id
         ):
             self._session_retirement_requested = True
-        if self._session_near_ceiling():
+        if (
+            turn.independent_recognition
+            and terminal.outcome == "submitted"
+            and self._stream_recovery is not None
+            and turn.identity.provider_epoch_id == self._provider_epoch_id
+            and self._session_opened_at_s is not None
+            and self._session_max_age_s is not None
+        ):
+            self._note_stream_fence(self._stream_recovery, turn.watchdogs.drain_timeout_s)
+        elif self._session_near_ceiling():
             self._session_retirement_requested = True
         if (
             turn.independent_recognition
@@ -3039,7 +3116,7 @@ class ScopedRecognitionEngine:
             return False
         if not self._turns:
             return True
-        if self._session_near_ceiling():
+        if self._session_near_ceiling(include_guard=self._recognition_stream is None):
             self._session_retirement_requested = True
         session = self._session
         allowed = (
@@ -3054,15 +3131,20 @@ class ScopedRecognitionEngine:
             self._turn_resolved.clear()
         return allowed
 
-    def _session_near_ceiling(self) -> bool:
+    def _session_near_ceiling(self, *, include_guard: bool = True) -> bool:
         opened_at = self._session_opened_at_s
         ceiling = self._session_max_age_s
         watchdogs = self._session_watchdogs
         if opened_at is None or ceiling is None or watchdogs is None:
             return False
+        if not include_guard:
+            return self.monotonic_clock() >= opened_at + ceiling
+        turn_budget = watchdogs.final_timeout_s
+        if self._recognition_stream is not None:
+            turn_budget = max(turn_budget, watchdogs.stream_turn_limit_s)
         guard = min(
             ceiling / 2,
-            watchdogs.write_timeout_s + watchdogs.final_timeout_s + watchdogs.drain_timeout_s,
+            watchdogs.write_timeout_s + turn_budget + watchdogs.drain_timeout_s,
         )
         return self.monotonic_clock() >= opened_at + ceiling - guard
 
@@ -3113,7 +3195,10 @@ class ScopedRecognitionEngine:
             recovery.require_speech = require_speech
             recovery.allow_rolling_turn_fallback = (
                 recovery.settings.provider_id == "rolling_free"
-                and (failed or reason == "gemini_preview_stalled")
+                and (
+                    failed
+                    or reason in {"gemini_preview_stalled", "provider_session_lifetime_exceeded"}
+                )
             )
             if failed and recovery.allow_rolling_turn_fallback:
                 recovery.require_speech = True
@@ -3143,7 +3228,6 @@ class ScopedRecognitionEngine:
                     else ("next_frame" if recovery is not None else "none")
                 ),
             )
-        self._last_native_speech_at_s = None
         if epoch_id is not None:
             self._retiring_provider_epoch_ids.add(epoch_id)
         self._session = None
@@ -3181,6 +3265,19 @@ class ScopedRecognitionEngine:
                 or self._failure_diagnostics(None, "provider_recovery_exhausted", "receive")
             )
 
+    def _idle_deadline(self, watchdogs: STTRecognitionWatchdogs) -> float:
+        anchor = max(self._idle_anchor_s, self._last_source_speech_at_s or 0.0)
+        return anchor + watchdogs.idle_timeout_s
+
+    def _idle_expired(self, watchdogs: STTRecognitionWatchdogs) -> bool:
+        return (
+            self.session_lifetime_enabled
+            and not self._source_speech_active
+            and not self._source_work_pending
+            and not self._turns
+            and self.monotonic_clock() >= self._idle_deadline(watchdogs)
+        )
+
     def _schedule_lifetime_check(self) -> None:
         opened_at = self._session_opened_at_s
         watchdogs = self._session_watchdogs
@@ -3191,12 +3288,7 @@ class ScopedRecognitionEngine:
             opened_at + self._session_max_age_s if self._session_max_age_s is not None else None
         )
         idle_due_at = (
-            max(
-                opened_at,
-                self._last_source_speech_at_s or opened_at,
-                self._last_native_speech_at_s or opened_at,
-            )
-            + watchdogs.idle_timeout_s
+            self._idle_deadline(watchdogs)
             if self.session_lifetime_enabled and not self._source_speech_active
             else None
         )
@@ -3298,21 +3390,7 @@ class ScopedRecognitionEngine:
                 ):
                     await self._end_current_session()
                     return
-                if (
-                    self.session_lifetime_enabled
-                    and not self._source_speech_active
-                    and not self._source_work_pending
-                    and not self._turns
-                    and now
-                    >= (
-                        max(
-                            opened_at,
-                            self._last_source_speech_at_s or opened_at,
-                            self._last_native_speech_at_s or opened_at,
-                        )
-                        + watchdogs.idle_timeout_s
-                    )
-                ):
+                if self._idle_expired(watchdogs):
                     self._retire_current_session(
                         watchdogs,
                         reason="provider_idle_timeout",
