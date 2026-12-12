@@ -1,6 +1,22 @@
 from __future__ import annotations
 
 import unicodedata
+from dataclasses import dataclass
+
+import regex
+
+_GRAPHEME = regex.compile(r"\X")
+
+
+@dataclass(frozen=True, slots=True)
+class CaptionFragment:
+    text: str
+    start: int
+    end: int
+    # Raw source intervals discarded when one stock line strips a run of
+    # terminators. Keep its last original terminator, including an intact CRLF.
+    omissions: tuple[tuple[int, int], ...] = ()
+
 
 PEER_LINE_WIDTH_EM = (4096 - 2 * (48 + 24 + 5)) / 132 * 0.95
 _MAX_CHAR_WIDTH_EM = 1.15
@@ -39,16 +55,18 @@ def estimate_peer_translation_lines(
     return sum(_caption_char_width_em(char) for char in source_text) / width_limit * ratio
 
 
-def _wrap_bounds(text: str, width_limit: float) -> tuple[list[float], list[int], list[int]]:
+def _wrap_bounds(text: list[str], width_limit: float) -> tuple[list[float], list[int], list[int]]:
     size = len(text)
     widths = [0.0]
     spaces = [0]
     newlines = [size] * (size + 1)
     for index, char in enumerate(text):
-        widths.append(widths[-1] + (0.0 if char == "\n" else _caption_char_width_em(char)))
+        widths.append(
+            widths[-1] + (0.0 if "\n" in char else max(map(_caption_char_width_em, char)))
+        )
         spaces.append(index + 1 if char.isspace() else spaces[-1])
     for index in range(size - 1, -1, -1):
-        newlines[index] = index if text[index] == "\n" else newlines[index + 1]
+        newlines[index] = index if "\n" in text[index] else newlines[index + 1]
     raw_ends = [size] * (size + 1)
     line_ends = [size] * (size + 1)
     end = 0
@@ -65,12 +83,12 @@ def _wrap_bounds(text: str, width_limit: float) -> tuple[list[float], list[int],
     return widths, raw_ends, line_ends
 
 
-def _boundary_ranks(text: str) -> list[int]:
+def _boundary_ranks(text: list[str]) -> list[int]:
     closing = "\"')]}”’」』】）》〉"
     ranks = [0]
     for index, char in enumerate(text):
-        following = text[index + 1 : index + 2]
-        if char == "\n":
+        following = text[index + 1] if index + 1 < len(text) else ""
+        if "\n" in char:
             rank = 3
         elif char.isspace():
             rank = max(1, ranks[-1])
@@ -88,20 +106,34 @@ def _boundary_ranks(text: str) -> list[int]:
     return ranks
 
 
-def peer_translation_fragments(text: str, *, text_scale: float = 1.0) -> tuple[str, ...]:
+def _omitted_terminators(text: str, content_end: int, end: int) -> tuple[int, int] | None:
+    if end - content_end > 1:
+        kept = end - (2 if text.endswith("\r\n", content_end, end) else 1)
+        if kept > content_end:
+            return content_end, kept
+    return None
+
+
+def peer_caption_fragments(text: str, *, text_scale: float = 1.0) -> tuple[CaptionFragment, ...]:
     if not text:
         return ()
     width_limit = PEER_LINE_WIDTH_EM / max(1.0, text_scale)
     if (len(text) + 1) * _MAX_CHAR_WIDTH_EM <= width_limit and "\n" not in text:
-        return (text.rstrip("\r"),)
-    widths, raw_ends, line_ends = _wrap_bounds(text, width_limit)
-    size = len(text)
+        line = text.rstrip("\r")
+        omission = _omitted_terminators(text, len(line), len(text))
+        return (CaptionFragment(line, 0, len(text), (omission,) if omission else ()),)
+    clusters = _GRAPHEME.findall(text)
+    offsets = [0]
+    for cluster in clusters:
+        offsets.append(offsets[-1] + len(cluster))
+    widths, raw_ends, line_ends = _wrap_bounds(clusters, width_limit)
+    size = len(clusters)
     line_counts = [0] * (size + 1)
     for start in range(size - 1, -1, -1):
         line_counts[start] = 1 + line_counts[line_ends[start]]
     remaining = (line_counts[0] + 1) // 2
-    ranks = _boundary_ranks(text) if remaining > 1 else []
-    fragments: list[str] = []
+    ranks = _boundary_ranks(clusters) if remaining > 1 else []
+    fragments = []
     start = 0
     while remaining:
         cut = size
@@ -116,7 +148,7 @@ def peer_translation_fragments(text: str, *, text_scale: float = 1.0) -> tuple[s
             attached = [
                 end
                 for end in feasible
-                if text[end : end + 1] not in ".,;:!?…。。，、；：！？\"')]}”’」』】）》〉"
+                if clusters[end] not in ".,;:!?…。。，、；：！？\"')]}”’」』】）》〉"
             ]
             candidates = attached or feasible
             preferred = [
@@ -132,15 +164,24 @@ def peer_translation_fragments(text: str, *, text_scale: float = 1.0) -> tuple[s
             else:
                 cut = min(candidates, key=lambda end: abs(widths[end] - widths[start] - target))
         lines: list[str] = []
+        omissions = ()
         cursor = start
         while cursor < cut:
             end = cut if cut <= raw_ends[cursor] else line_ends[cursor]
-            lines.append(text[cursor:end].rstrip("\r\n"))
+            line = text[offsets[cursor] : offsets[end]].rstrip("\r\n")
+            omission = _omitted_terminators(text, offsets[cursor] + len(line), offsets[end])
+            if omission is not None:
+                omissions += (omission,)
+            lines.append(line)
             cursor = end
-        fragments.append("\n".join(lines))
+        fragments.append(CaptionFragment("\n".join(lines), offsets[start], offsets[cut], omissions))
         start = cut
         remaining -= 1
     return tuple(fragments)
+
+
+def peer_translation_fragments(text: str, *, text_scale: float = 1.0) -> tuple[str, ...]:
+    return tuple(f.text for f in peer_caption_fragments(text, text_scale=text_scale))
 
 
 def peer_fragment_reading_budget(text: str) -> float:

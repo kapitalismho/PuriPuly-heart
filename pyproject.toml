@@ -41,6 +41,10 @@ dependencies = [
   "huggingface-hub==2.3.0",
   "hf-xet==1.7.1",
   "soxr==1.2.0",
+  "mecab-python3==1.0.12",
+  "pypinyin==0.55.0",
+  "ko-pron==1.3",
+  "regex==2026.12.6",
 ]
 
 [project.scripts]

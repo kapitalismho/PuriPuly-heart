@@ -60,6 +60,8 @@ def _status_label(entry: object) -> str:
 
 def _size_label(entry: object) -> str:
     size = int(getattr(entry, "size_bytes", 0) or 0)
+    if size < 1024**3:
+        return f"{size / 1024**2:.1f} MB"
     return f"{size / 1024**3:.1f} GB"
 
 
@@ -146,12 +148,19 @@ class ModelAssetsDialog:
     def selected_model_id(self) -> str | None:
         return self._selected
 
-    def open(self) -> None:
+    def open(self, model_id: str | None = None) -> None:
         if self._is_open:
+            if model_id is not None:
+                self.select(model_id)
             return
         entries = self.application.model_asset_entries()
+        if model_id is not None:
+            self._selected = model_id
         if self._selected is None and entries:
-            self._selected = entries[0].model_id
+            self._selected = next(
+                (entry.model_id for entry in entries if entry.status in _BUSY_STATUSES),
+                entries[0].model_id,
+            )
         self._confirm_delete = None
         self._action_signature = None
         dialog = self._build_dialog(entries)
@@ -279,7 +288,7 @@ class ModelAssetsDialog:
     def _build_dialog(self, entries) -> ft.AlertDialog:
         self._cards = {}
         items: list[ft.Control] = []
-        for purpose in ("asr", "translation"):
+        for purpose in dict.fromkeys(entry.purpose for entry in entries):
             items.append(build_section_header(t("model_assets.group." + purpose)))
             for entry in (item for item in entries if item.purpose == purpose):
                 card = ModalCard(

@@ -89,8 +89,14 @@ fn assert_calibrated_two_slot_frames_fit(renderer: CaptionRenderer) {
         }
         assert_eq!(runtime.state().calibration().text_scale, scale);
         assert_eq!(frame.layout().visible_blocks.len(), 2);
-        for (index, block) in frame.layout().visible_blocks.iter().enumerate() {
-            assert_close(block.bounds.top_px, 40.0 + index as f32 * (468.0 * scale + 36.0));
+        let upper = &frame.layout().visible_blocks[0].bounds;
+        let lower = &frame.layout().visible_blocks[1].bounds;
+        let raster = puripuly_heart_overlay::basic_scroll::SCALE;
+        let top_margin = (upper.top_px * raster).round();
+        let bottom_margin = (frame.height() as f32 * raster).round() - (lower.bottom_px * raster).round();
+        assert!((top_margin - bottom_margin).abs() <= 1.0);
+        assert_close((lower.top_px * raster).round() - (upper.bottom_px * raster).round(), 27.0);
+        for block in &frame.layout().visible_blocks {
             assert_close(block.bounds.bottom_px - block.bounds.top_px, 468.0 * scale);
             assert!(block.visual_bounds.top_px >= 0.0);
             assert!(block.visual_bounds.bottom_px <= frame.height() as f32);

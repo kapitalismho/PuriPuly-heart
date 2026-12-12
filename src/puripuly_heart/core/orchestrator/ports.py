@@ -5,6 +5,7 @@ from typing import Protocol
 
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.output.models import OutputRoutingDecision
+from puripuly_heart.domain.readings import ReadingContext
 
 
 class TranslationRuntimeLoggingPort(Protocol):
@@ -44,6 +45,7 @@ class TranslationRuntimeLoggingPort(Protocol):
         target_language: str | None,
         metadata: Mapping[str, str | int | float | bool | None] | None = None,
         correlation_id: str | None = None,
+        reading_context: ReadingContext = ReadingContext(),
     ) -> None: ...
 
     def record_request_context(

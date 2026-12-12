@@ -857,6 +857,13 @@ class PhotoIntent:
 
 
 @dataclass(frozen=True, slots=True)
+class ReadingsIntent:
+    japanese_furigana: bool = False
+    korean_romanization: bool = False
+    mandarin_pinyin: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class UserIntentSettings:
     translation: TranslationIntent = field(default_factory=TranslationIntent)
     local_llm: LocalLLMIntent = field(default_factory=LocalLLMIntent)
@@ -866,6 +873,7 @@ class UserIntentSettings:
     audio: AudioIntent = field(default_factory=AudioIntent)
     desktop_audio: DesktopAudioIntent = field(default_factory=DesktopAudioIntent)
     overlay: OverlayIntent = field(default_factory=OverlayIntent)
+    readings: ReadingsIntent = field(default_factory=ReadingsIntent)
     osc: OscIntent = field(default_factory=OscIntent)
     secrets: SecretsIntent = field(default_factory=SecretsIntent)
     ui: UiIntent = field(default_factory=UiIntent)
@@ -1216,6 +1224,7 @@ __all__ = [
     "ProviderVerificationEntry",
     "ProviderVerificationState",
     "QwenTranslationIntent",
+    "ReadingsIntent",
     "RUNTIME_ONLY_LEGACY_SETTINGS_PATHS",
     "STTIntent",
     "SecretsIntent",

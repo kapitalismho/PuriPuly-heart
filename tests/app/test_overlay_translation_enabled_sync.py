@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 import pytest
+from websockets.asyncio.client import connect
 
 from puripuly_heart.app.services.overlay import overlay_application as overlay_app_module
 from puripuly_heart.app.services.overlay.overlay_application import (
@@ -35,6 +37,7 @@ from puripuly_heart.core.orchestrator.configuration import (
 )
 from puripuly_heart.core.overlay.bridge import OverlayBridge
 from puripuly_heart.core.overlay.manifest import (
+    OVERLAY_CONTRACT_VERSION,
     OVERLAY_EXECUTION_CONTRACT,
     OVERLAY_NATIVE_RETRY_CONTRACT,
     OVERLAY_SPEAKER_IDENTITY_CONTRACT,
@@ -504,9 +507,11 @@ async def test_disabled_startup_first_snapshot_is_source_primary(
     assert receipt["terminal_cause"] is None
 
 
+@pytest.mark.parametrize("age", [7.9, 8.0], ids=["still-valid", "expired"])
 async def test_restart_reuse_rebuilds_visible_row_as_source_primary(
     monkeypatch: pytest.MonkeyPatch,
     fake_process_runner: Any,
+    age: float,
 ) -> None:
     config_owner = TranslationRuntimeConfigurationOwner(
         TranslationRuntimeConfig(translation_enabled=True)
@@ -519,6 +524,11 @@ async def test_restart_reuse_rebuilds_visible_row_as_source_primary(
         assert owner.state == "connected"
         first_presenter = cast(OverlayPresenter, first_runtime.presenter)
         assert first_presenter.translation_enabled is True
+
+        async def hold_expiry_timer(_delay: float) -> None:
+            await asyncio.Future()
+
+        first_presenter.sleep = hold_expiry_timer
         adapter = OverlayEventAdapter(clock=FakeClock(_now=10.0))
         peer_turn_id = uuid4()
         await first_presenter.emit(
@@ -562,6 +572,27 @@ async def test_restart_reuse_rebuilds_visible_row_as_source_primary(
         assert after.primary_text == "peer source toggle"
         assert after.secondary_text == ""
         assert after.secondary_enabled is False
+        cast(FakeClock, owner.clock).advance(age)
+        bridge = cast(OverlayBridge, second_bridge)
+        auth = {
+            "type": "auth",
+            "session_token": bridge.session_token,
+            "contract_version": OVERLAY_CONTRACT_VERSION,
+            "overlay_instance_id": second_runtime.overlay_instance_id,
+            "runtime_generation": 1,
+            "capabilities": {
+                "execution_contract": OVERLAY_EXECUTION_CONTRACT,
+                "native_presentation_retry": OVERLAY_NATIVE_RETRY_CONTRACT,
+                "speaker_identity_presentation": OVERLAY_SPEAKER_IDENTITY_CONTRACT,
+            },
+        }
+        async with connect(bridge.url, ping_interval=None) as ws:
+            await ws.send(json.dumps(auth))
+            frame = json.loads(await asyncio.wait_for(ws.recv(), 1.0))
+        assert frame["type"] == "snapshot"
+        assert frame["payload"]["revision"] == reused.snapshot().revision
+        assert frame["payload"]["blocks"] == ([after.to_dict()] if age < 8.0 else [])
+        assert reused.snapshot().blocks == [after]
     finally:
         await owner.teardown(preserve_presenter_state=False)
 

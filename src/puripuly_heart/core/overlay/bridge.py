@@ -6,7 +6,7 @@ import logging
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable, Coroutine, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import InitVar, dataclass, field, replace
 from typing import Any
 
 import websockets
@@ -173,6 +173,7 @@ class OverlayBridge:
     desktop_runtime_controls_enabled: bool = False
     task_factory: Any | None = None
     clock: Clock = field(default_factory=SystemClock)
+    initial_block_expirations: InitVar[Mapping[str, float | None] | None] = None
 
     url: str = field(init=False, default="")
     messages: _BoundedReverseMessageQueue = field(
@@ -217,7 +218,7 @@ class OverlayBridge:
     _stopping: bool = field(init=False, default=False)
     last_failure: ErrorDiagnostics | None = field(init=False, default=None)
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, initial_block_expirations: Mapping[str, float | None] | None) -> None:
         if self.initial_snapshot is None:
             initial_snapshot = OverlayPresentationSnapshot()
         elif isinstance(self.initial_snapshot, OverlayPresentationSnapshot):
@@ -226,6 +227,7 @@ class OverlayBridge:
             initial_snapshot = OverlayPresentationSnapshot.from_dict(self.initial_snapshot)
         self._mailbox = OverlayBridgeMailbox(
             initial_snapshot=initial_snapshot,
+            initial_block_expirations=initial_block_expirations,
             clock=self.clock,
             scene_byte_limit=_SCENE_BYTE_LIMIT,
             control_byte_limit=_CONTROL_BYTE_LIMIT,
@@ -1038,9 +1040,7 @@ class OverlayBridge:
     def _startup_runtime_controls(self) -> list[dict[str, Any]] | None:
         if not self.desktop_runtime_controls_enabled:
             return None
-        controls: list[dict[str, Any]] = []
-        controls.extend(dict(control) for control in self._mailbox.initial_desktop_runtime_controls)
-        return controls
+        return self._mailbox.initial_desktop_runtime_controls
 
     def _desktop_runtime_control_message(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return {

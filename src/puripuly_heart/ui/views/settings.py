@@ -27,6 +27,7 @@ from puripuly_heart.app.ports.settings_secrets import (
     SettingsSecretsPort,
 )
 from puripuly_heart.app.ports.settings_view import (
+    READING_SETTINGS,
     ActivationNoticeSettingsIntent,
     AudioInputSettingsIntent,
     AudioSettingsIntent,
@@ -75,6 +76,7 @@ from puripuly_heart.app.ports.settings_view import (
     QwenBeijingApiHostEdit,
     QwenRegionEdit,
     QwenSingaporeApiHostEdit,
+    ReadingSettingsIntent,
     ScribeSpeakerDiarizationEdit,
     SelfSttProviderEdit,
     SelfVadSettingsIntent,
@@ -538,7 +540,7 @@ class SettingsView(ft.Column):
         self.on_open_agent: Callable[[], None] | None = None
         self.on_start_audio_test: Callable[[], None] | None = None
         self.on_gpu_discovery_requested: Callable[[], object] | None = None
-        self.on_open_model_assets: Callable[[], None] | None = None
+        self.on_open_model_assets: Callable[[str | None], None] | None = None
         self.on_telemetry_enabled_change: Callable[[bool], None] | None = None
         self.on_list_loopback_capture_options: Callable[[], object] | None = None
         self.on_list_loopback_process_options: Callable[[], object] | None = None
@@ -954,6 +956,8 @@ class SettingsView(ft.Column):
             self._chatbox_source_text,
             self._osc_connection_text,
             self._clipboard_auto_translate_text,
+            *(button for _, button in self._readings_views),
+            *(button for _, button in self._model_assets_labels),
             self._activation_notice_button,
             self._audio_test_text,
             self._vrc_mic_text,
@@ -1624,6 +1628,9 @@ class SettingsView(ft.Column):
             value=self._clipboard_auto_translate_text,
         )
 
+        self._model_assets_labels: list[tuple[ft.Text, ft.Container]] = []
+        self._readings_views: list[tuple[ft.Text, ft.Container]] = []
+
         self._telemetry_enabled_text = self._build_clickable_text(
             t("settings.telemetry.state.off"),
             self._on_telemetry_enabled_click,
@@ -1897,20 +1904,7 @@ class SettingsView(ft.Column):
             title=self._gpu_llm_title,
             value=self._gpu_llm_text,
         )
-        self._model_assets_title = ft.Text(
-            t("settings.model_assets"),
-            size=24,
-            weight=ft.FontWeight.BOLD,
-            color=COLOR_SECONDARY,
-        )
-        self._model_assets_text = self._build_clickable_text(
-            t("settings.model_assets.action"),
-            self._on_model_assets_click,
-        )
-        self._model_assets_card = self._wrap_unit_card(
-            title=self._model_assets_title,
-            value=self._model_assets_text,
-        )
+        self._model_assets_card = self._build_model_assets_card()
 
         self._overlay_translation_title = ft.Text(
             t("settings.overlay.show_translation"),
@@ -2244,7 +2238,10 @@ class SettingsView(ft.Column):
             actions=(self._desktop_overlay_primary_action, self._desktop_overlay_open_agent_action),
         )
         self._overlay_empty_card = self._wrap_empty_unit_card()
-        self._overlay_desktop_reset_spacer = self._wrap_empty_unit_card()
+        self._overlay_vr_readings_card, self._overlay_vr_readings_text = self._build_readings_card()
+        self._overlay_desktop_readings_card, self._overlay_desktop_readings_text = (
+            self._build_readings_card()
+        )
 
         self._overlay_surface = compose_settings_overlay_surface(
             SettingsOverlaySurfaceSlots(
@@ -2257,12 +2254,13 @@ class SettingsView(ft.Column):
                 offset_y=self._overlay_offset_y_card,
                 text_scale=self._overlay_text_scale_card,
                 vr_reset=self._overlay_vr_reset_card,
+                vr_readings=self._overlay_vr_readings_card,
                 desktop_size=self._desktop_overlay_size_card,
                 desktop_lock=self._desktop_overlay_lock_card,
                 desktop_background_alpha=self._desktop_overlay_background_alpha_card,
                 desktop_swap_caption_languages=self._desktop_overlay_swap_caption_languages_card,
+                desktop_readings=self._overlay_desktop_readings_card,
                 desktop_reset=self._overlay_desktop_reset_card,
-                desktop_reset_spacer=self._overlay_desktop_reset_spacer,
                 desktop_status=self._desktop_overlay_status_card,
                 desktop_status_trailing=self._overlay_empty_card,
             ),
@@ -3082,9 +3080,19 @@ class SettingsView(ft.Column):
             on_select=self._on_llm_gpu_device_selected,
         )
 
-    def _on_model_assets_click(self, _event) -> None:
+    def _build_model_assets_card(self, model_id: str | None = None) -> SettingsUnitCard:
+        title = ft.Text(
+            t("settings.model_assets"), size=24, weight=ft.FontWeight.BOLD, color=COLOR_SECONDARY
+        )
+        button = self._build_clickable_text(
+            t("settings.model_assets.action"), lambda e: self._on_model_assets_click(e, model_id)
+        )
+        self._model_assets_labels.append((title, button))
+        return self._wrap_unit_card(title=title, value=button)
+
+    def _on_model_assets_click(self, _event, model_id: str | None = None) -> None:
         if self.on_open_model_assets is not None:
-            self.on_open_model_assets()
+            self.on_open_model_assets(model_id)
 
     def _on_gpu_device_selected(self, value: str) -> None:
         if self._provider_snapshot is None:
@@ -4077,6 +4085,7 @@ class SettingsView(ft.Column):
             if general.clipboard_auto_translate_enabled
             else "settings.clipboard_auto_translate.off"
         )
+        self._sync_readings_card()
         self._sync_telemetry_enabled_card(general)
         self._sync_activation_notice_card()
         self._sync_photo_setting_cards()
@@ -7164,6 +7173,96 @@ class SettingsView(ft.Column):
             )
         )
 
+    def _build_readings_card(self) -> tuple[SettingsUnitCard, ft.Container]:
+        title = ft.Text(
+            t("settings.readings"),
+            size=24,
+            weight=ft.FontWeight.BOLD,
+            color=COLOR_SECONDARY,
+        )
+        button = self._build_clickable_text(
+            t("settings.option.off"),
+            self._on_readings_click,
+            max_lines=2,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        button.disabled = True
+        self._readings_views.append((title, button))
+        return self._wrap_unit_card(title=title, value=button), button
+
+    def _selected_reading_settings(self) -> tuple[str, ...]:
+        if self._general_snapshot is None:
+            return ()
+        return tuple(
+            setting for setting in READING_SETTINGS if getattr(self._general_snapshot, setting)
+        )
+
+    def _readings_display_label(self) -> str:
+        selected = self._selected_reading_settings()
+        if not selected:
+            return t("settings.option.off")
+        if len(selected) == 1:
+            return t(f"settings.readings.{selected[0]}")
+        return t("settings.readings.count", count=len(selected))
+
+    def _on_readings_click(self, e) -> None:
+        if (
+            not is_control_mounted(self)
+            or self._general_snapshot is None
+            or (e is not None and getattr(getattr(e, "control", None), "disabled", False))
+            or all(button.disabled for _, button in self._readings_views)
+        ):
+            return
+        options = [
+            OptionItem(
+                value=setting,
+                label=t(f"settings.readings.{setting}"),
+            )
+            for setting in READING_SETTINGS
+        ]
+        SettingsModal(
+            self.page,
+            t("settings.readings.modal_title"),
+            options,
+            lambda _value: None,
+            show_description=False,
+            multi_select=True,
+            min_selected=0,
+            on_selection_change=self._on_readings_changed,
+        ).open(self._selected_reading_settings())
+
+    def _on_readings_changed(self, values: tuple[str, ...]) -> None:
+        if self._general_snapshot is None:
+            return
+        selected = set(values)
+        changes = [
+            (setting, setting in selected)
+            for setting in READING_SETTINGS
+            if getattr(self._general_snapshot, setting) != (setting in selected)
+        ]
+        if not changes:
+            return
+        self._invalidate_overlay_cascade()
+        self._general_snapshot = replace(
+            self._general_snapshot,
+            **{setting: enabled for setting, enabled in changes},
+        )
+        self._sync_readings_card()
+        for setting, enabled in changes:
+            self._emit_settings_changed(ReadingSettingsIntent(setting, enabled))
+
+    def _sync_readings_card(self) -> None:
+        title_text = t("settings.readings")
+        value_text = self._readings_display_label()
+        disabled = self._general_snapshot is None
+        for title, button in self._readings_views:
+            title.value = title_text
+            self._set_unit_card_value_text(button, value_text)
+            button.disabled = disabled
+            if disabled:
+                self._disable_card_hover(button)
+            _update_control_if_mounted(button)
+
     def _on_clipboard_auto_translate_click(self, e) -> None:
         """Toggle clipboard auto-translate immediately from the unit card."""
         if self._general_snapshot is None:
@@ -7409,6 +7508,7 @@ class SettingsView(ft.Column):
         self._osc_connection_title.value = t("settings.osc.connection.title")
         self._chatbox_source_title.value = t("settings.chatbox_include_source")
         self._clipboard_auto_translate_title.value = t("settings.clipboard_auto_translate")
+        self._sync_readings_card()
         self._photo_enabled_title.value = t("settings.photo.enabled.title")
         self._photo_model_title.value = t("settings.photo.model.title")
         self._photo_route_title.value = t("settings.photo.route.title")
@@ -7421,11 +7521,9 @@ class SettingsView(ft.Column):
         self._peer_provider_title.value = t("settings.section.peer_stt")
         self._gpu_device_title.value = t("settings.gpu_device.asr")
         self._gpu_llm_title.value = t("settings.gpu_device.llm")
-        self._model_assets_title.value = t("settings.model_assets")
-        self._set_unit_card_value_text(
-            self._model_assets_text,
-            t("settings.model_assets.action"),
-        )
+        for title, button in self._model_assets_labels:
+            title.value = t("settings.model_assets")
+            self._set_unit_card_value_text(button, t("settings.model_assets.action"))
         self._overlay_target_title.value = t("settings.overlay.caption_location")
         self._overlay_translation_title.value = t("settings.overlay.show_translation")
         self._overlay_peer_original_title.value = t("settings.overlay.show_peer_original")

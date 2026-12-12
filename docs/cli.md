@@ -57,7 +57,7 @@ puripuly.exe settings apply --file .\changes.json --expected-revision <revision>
 | --- | --- |
 | Translation | Choose a compatible model and connection together from `settings choices`. `translation set on` requests activation, not model preparation. |
 | Second Self language | Apply `{"changes":{"languages":{"secondary_source":"en"}}}`. An empty string or the primary language clears it. Read `settings.intent.languages.secondary_source_language` in `settings current`. A provider that cannot use both languages ignores the saved hint. |
-| SteamVR compatibility | Apply `{"changes":{"overlay.vr_compatibility_mode":true}}` to add bounded resubmissions. This does not turn captions on. `overlay status` reports `effective_vr_compatibility_mode`, null unless SteamVR captions are ready. |
+| SteamVR compatibility | Apply `{"changes":{"overlay.vr_compatibility_mode":true}}` to resubmit the settled image once. This does not turn captions on. `overlay status` reports `effective_vr_compatibility_mode`, null unless SteamVR captions are ready. |
 | Presets | `presets inspect` lists slots. `presets apply` accepts a slot or alias; `--slot-revision` guards the selected preset separately from the settings revision. |
 
 ### Readiness
@@ -99,6 +99,10 @@ Manual text bypasses recognition and enters Self translation and output. The rec
 `voice-input set on --hand right` enables gesture input for this session. `voice-input status` shows session and turn metadata, not transcript text. `voice-input set off` ends the session.
 
 `voice-input interpret --stdin` classifies a transcript of up to 512 characters without executing it. Use stdin, not a generic query or `text submit`. Here `accepted` means classified, not applied. The returned plan can contain private information. Provider access and charges may apply.
+
+### Caption Reading Aids
+
+Apply `{"changes":{"readings.japanese_furigana":true}}`; the other reading aids are `readings.korean_romanization` and `readings.mandarin_pinyin`. Furigana downloads `unidic-lite-1.0.8` if needed: follow it with `models status` and use `models cancel` or `models download` with `--model-id unidic-lite-1.0.8`. Turn furigana off before `models delete`.
 
 ### Local Speech Recognition
 

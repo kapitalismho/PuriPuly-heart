@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::mem::ManuallyDrop;
 use std::rc::Rc;
 
 use super::{
@@ -143,7 +142,7 @@ unsafe extern "C" fn set_flag(
 }
 
 struct ControlledOwner {
-    owner: ManuallyDrop<WindowsOpenVrOverlay>,
+    owner: WindowsOpenVrOverlay,
     _overlay: Box<openvr_sys::VR_IVROverlay_FnTable>,
     _system: Box<openvr_sys::VR_IVRSystem_FnTable>,
     _compositor: Box<openvr_sys::VR_IVRCompositor_FnTable>,
@@ -164,7 +163,7 @@ impl ControlledOwner {
         let mut compositor: Box<openvr_sys::VR_IVRCompositor_FnTable> =
             Box::new(unsafe { std::mem::zeroed() });
         compositor.GetTrackingSpace = Some(tracking_origin);
-        let owner = ManuallyDrop::new(WindowsOpenVrOverlay {
+        let owner = WindowsOpenVrOverlay {
             overlay_api: &mut *overlay,
             system_api: &mut *system,
             compositor_api: Some(&mut *compositor),
@@ -173,6 +172,7 @@ impl ControlledOwner {
             applied_placement_policy: None,
             tracked_presentation: None,
             card_presentation: None,
+            submitted_frame_texture: RefCell::default(),
             visible: false,
             output_adapter: OpenVrOutputAdapter {
                 identity: AdapterIdentity::Unavailable,
@@ -191,7 +191,7 @@ impl ControlledOwner {
                 hand_references: RefCell::new(PhotoHandReferences::default()),
                 _runtime: OpenVrRuntimeLease { shutdown: || {} },
             }),
-        });
+        };
         Self {
             owner,
             _overlay: overlay,
@@ -384,4 +384,149 @@ fn placement_owner_keeps_explicit_reanchor_and_pose_recovery_independent() {
     fixture.owner.apply_calibration(&head).unwrap();
     assert_eq!(counts(), [3, 2, 3, 3, 2]);
     API.with_borrow(|api| assert_eq!(api.relative, Some(relative(&head))));
+}
+
+#[test]
+fn caption_aspect_verifies_wide_or_restores_square_without_moving_the_panel() {
+    use std::cell::Cell;
+    thread_local! {
+        static ACTUAL: Cell<f32> = const { Cell::new(1.) };
+    }
+    unsafe extern "C" fn set(handle: u64, aspect: f32) -> openvr_sys::EVROverlayError {
+        ACTUAL.set(match handle {
+            1 => aspect,
+            2 => 1.,
+            3 if aspect == 1. => 1.,
+            _ => 0.75,
+        });
+        openvr_sys::EVROverlayError_VROverlayError_None
+    }
+    unsafe extern "C" fn get(_: u64, aspect: *mut f32) -> openvr_sys::EVROverlayError {
+        unsafe { *aspect = ACTUAL.get() };
+        openvr_sys::EVROverlayError_VROverlayError_None
+    }
+    reset();
+    for handle in 1..=4 {
+        ACTUAL.set(1.);
+        let mut fixture = ControlledOwner::new(handle);
+        fixture._overlay.SetOverlayTexelAspect = Some(set);
+        assert!(!fixture.owner.configure_caption_aspect(0.5).unwrap());
+        assert_eq!(ACTUAL.get(), 1.);
+        fixture._overlay.GetOverlayTexelAspect = Some(get);
+        let result = fixture.owner.configure_caption_aspect(0.5);
+        if handle == 4 {
+            assert!(matches!(result, Err(OpenVrError::Calibration(_))));
+        } else {
+            assert_eq!(result.unwrap(), handle == 1);
+            assert_eq!(ACTUAL.get(), if handle == 1 { 0.5 } else { 1. });
+        }
+    }
+    assert_eq!(counts(), [0; 5]);
+}
+
+#[tokio::test]
+async fn basic_scroll_submits_compact_images_and_retains_only_successful_replacements() {
+    use crate::basic_scroll::{Geometry, WIDTH};
+    use crate::{
+        CaptionBlock, CaptionLayoutPolicy, CaptionPresentation, CaptionRenderer,
+        ReadinessCancellation, ReadinessOutcome,
+    };
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC;
+
+    thread_local! {
+        static PUBLISHED: RefCell<Option<(u64, usize)>> = const { RefCell::new(None) };
+    }
+    unsafe extern "C" fn publish(
+        handle: u64,
+        texture: *mut openvr_sys::Texture_t,
+    ) -> openvr_sys::EVROverlayError {
+        let texture = unsafe { &*texture };
+        if texture.eType != openvr_sys::ETextureType_TextureType_DirectX {
+            return openvr_sys::EVROverlayError_VROverlayError_InvalidTexture;
+        }
+        PUBLISHED.set(Some((handle, texture.handle as usize)));
+        openvr_sys::EVROverlayError_VROverlayError_None
+    }
+    unsafe extern "C" fn reject(
+        _: u64,
+        _: *mut openvr_sys::Texture_t,
+    ) -> openvr_sys::EVROverlayError {
+        openvr_sys::EVROverlayError_VROverlayError_InvalidTexture
+    }
+    unsafe extern "C" fn destroy(_: u64) -> openvr_sys::EVROverlayError {
+        openvr_sys::EVROverlayError_VROverlayError_None
+    }
+
+    reset();
+    PUBLISHED.set(None);
+    let mut fixture = ControlledOwner::new(77);
+    fixture._overlay.DestroyOverlay = Some(destroy);
+    fixture.owner.configure_overlay().unwrap();
+    let renderer = CaptionRenderer::new_for_scroll_view(None, Geometry::new(1.0)).unwrap();
+    for (scale, shift, clear) in [(1.0, 0.0, false), (1.2, -20.5, false), (1.2, 0.0, true)] {
+        let g = Geometry::new(scale);
+        fixture.owner.apply_calibration(&OverlayCalibration {
+            text_scale: scale,
+            ..Default::default()
+        }).unwrap();
+        let presentation = CaptionPresentation {
+            text_scale: scale,
+            speaker_divider: true,
+            ..Default::default()
+        };
+        let (baseline_width, baseline_height) =
+            CaptionLayoutPolicy::default().surface_size_for_presentation(&presentation);
+        renderer.set_presentation(presentation);
+        let mut turns = if clear { vec![] } else {
+            vec![CaptionBlock::new("first", "First"), CaptionBlock::new("next", "Next")]
+        };
+        g.place(&mut turns);
+        let source = renderer.prepare_scroll_source(turns, g).unwrap();
+        let frame = renderer.compose_scroll_pose(&source, shift).unwrap();
+        assert_eq!(frame.layout().speaker_divider.is_some(), !clear);
+        assert_eq!(frame.is_fully_transparent(), clear);
+        assert_eq!(
+            renderer.prepare_frame_for_submission(&ReadinessCancellation::default()).await,
+            ReadinessOutcome::Ready
+        );
+
+        let texture = frame.d3d11_texture().unwrap();
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { texture.GetDesc(&mut desc) };
+        assert_eq!((desc.Width, desc.Height), (WIDTH / 2, g.height / 2));
+        let composed = frame.composed_texture().unwrap();
+        let mut panel = D3D11_TEXTURE2D_DESC::default();
+        unsafe { composed.GetDesc(&mut panel) };
+        assert_eq!((panel.Width, panel.Height), (WIDTH, g.height));
+        assert_ne!(composed, texture);
+        let width_m = API.with_borrow(|api| api.width.unwrap());
+        let height_m = width_m * desc.Height as f32 / desc.Width as f32;
+        let baseline_height_m =
+            DEFAULT_OVERLAY_WIDTH_METERS * scale * baseline_height as f32 / baseline_width as f32;
+        assert!((height_m - baseline_height_m).abs() <= width_m / desc.Width as f32);
+
+        if let Some(old) = PUBLISHED.with_borrow(|published| *published) {
+            fixture._overlay.SetOverlayTexture = Some(reject);
+            assert!(fixture.owner.submit_frame(&frame).is_err());
+            let held = fixture.owner.submitted_frame_texture.borrow();
+            assert_eq!(held.as_ref().unwrap().as_raw() as usize, old.1);
+            assert_ne!(old.1, texture.as_raw() as usize);
+        }
+        fixture._overlay.SetOverlayTexture = Some(publish);
+        fixture.owner.submit_frame(&frame).unwrap();
+        renderer.commit_scroll_frame(&frame);
+        assert_eq!(PUBLISHED.with_borrow(|p| *p), Some((77, texture.as_raw() as usize)));
+        if !clear {
+            assert!(fixture.owner.set_overlay_visible(true).is_err());
+            assert_eq!(fixture.owner.submitted_frame_texture.borrow().as_ref(), Some(texture));
+            PUBLISHED.set(None);
+            fixture.owner.submit_frame(&frame).unwrap();
+            assert_eq!(PUBLISHED.with_borrow(|p| *p), Some((77, texture.as_raw() as usize)));
+        }
+        fixture.owner.set_overlay_visible(false).unwrap();
+        assert_eq!(fixture.owner.submitted_frame_texture.borrow().as_ref(), Some(texture));
+    }
+    fixture.owner.release_resources().unwrap();
+    assert!(fixture.owner.submitted_frame_texture.borrow().is_none());
 }

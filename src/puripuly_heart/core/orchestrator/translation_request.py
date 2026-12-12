@@ -1057,6 +1057,7 @@ class TranslationRequestOwner:
                 translation.target_language,
                 target_language,
             ),
+            reading_target_language=target_language,
             channel=channel,
             created_at=translation.created_at,
             update_id=translation.update_id,

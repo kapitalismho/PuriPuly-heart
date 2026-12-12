@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import threading
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import Future as ConcurrentFuture
 from dataclasses import dataclass, field, replace
@@ -245,6 +246,7 @@ from puripuly_heart.ui.desktop_overlay_surface.contract import (
 from puripuly_heart.ui.desktop_overlay_surface.contract import (
     _RetainedDesktopCaptionSurface as _RetainedDesktopCaptionSurface,
 )
+from puripuly_heart.ui.desktop_overlay_surface.motion import DesktopCaptionSmooth
 from puripuly_heart.ui.desktop_overlay_surface.renderer import (
     _DESKTOP_PREVIEW_SECRET_PATTERNS as _DESKTOP_PREVIEW_SECRET_PATTERNS,
 )
@@ -755,6 +757,7 @@ async def _default_flet_app_runner(
     with patch_hidden_view_launcher(
         on_process_started=on_process_started,
         process_owner=process_owner,
+        dev_source_root=current_runtime_layout().app_resource_root,
     ):
         await ft.run_async(
             main=target,
@@ -763,10 +766,16 @@ async def _default_flet_app_runner(
         )
 
 
-def _default_preview_app_runner(target: Callable[[Any], object]) -> object:
+async def _default_preview_app_runner(target: Callable[[Any], object]) -> object:
     import flet as ft
 
-    return ft.run_async(main=target)
+    from puripuly_heart.ui.flet_desktop_runtime import patch_hidden_view_launcher
+
+    layout = current_runtime_layout()
+    if layout.host_kind == "native":
+        return await ft.run_async(main=target)
+    with patch_hidden_view_launcher(dev_source_root=layout.app_resource_root):
+        return await ft.run_async(main=target)
 
 
 _REAL_DEFAULT_PREVIEW_APP_RUNNER = _default_preview_app_runner
@@ -858,6 +867,7 @@ class FletDesktopRendererWindow:
         self._startup_timeout_s = max(0.1, float(startup_timeout_s))
         self._wait_until_ready_timeout_s = max(0.1, float(wait_until_ready_timeout_s))
         self._preview_catalog = preview_catalog
+        self._caption_motion = DesktopCaptionSmooth() if preview_catalog is None else None
         self._preview_fixture_id = preview_catalog.fixtures[0].id if preview_catalog else None
         self._preview_background_surface_id = _DESKTOP_PREVIEW_DEFAULT_BACKGROUND_SURFACE_ID
         self._preview_background_alpha = _DESKTOP_PREVIEW_DEFAULT_BACKGROUND_ALPHA
@@ -966,6 +976,8 @@ class FletDesktopRendererWindow:
         self._page_ready.clear()
         self._closed.clear()
         self._page_start_error = None
+        if self._caption_motion is not None:
+            self._caption_motion.reset(self._retained_caption_surface)
         self._retained_caption_surface = None
         self._preview_stage = None
         self._preview_backdrop = None
@@ -1025,6 +1037,9 @@ class FletDesktopRendererWindow:
 
     async def close(self) -> None:
         self._closed.set()
+        if self._caption_motion is not None:
+            self._caption_motion.reset(self._retained_caption_surface)
+            self._snapshot = OverlayPresentationSnapshot()
         coordinator = self._startup_coordinator
         if coordinator is not None:
             coordinator.retire()
@@ -1109,16 +1124,19 @@ class FletDesktopRendererWindow:
             raise ExceptionGroup("desktop window cleanup failed", failures) from failures[0]
 
     async def dispatch_snapshot(self, snapshot: OverlayPresentationSnapshot) -> None:
-        if snapshot.revision <= self._last_snapshot_revision:
+        if self._closed.is_set() or snapshot.revision <= self._last_snapshot_revision:
             return
 
+        animate_changes = (
+            self.startup_generation != 0 and snapshot.calibration == self._snapshot.calibration
+        )
         self._snapshot = snapshot
         self._last_snapshot_revision = snapshot.revision
-        self._render_page()
+        self._render_page(animate_changes=animate_changes)
 
     async def advance_snapshot_history(self, snapshot: OverlayPresentationSnapshot) -> None:
         page = self._page
-        if page is None or self._preview_catalog is not None:
+        if page is None or self._closed.is_set() or self._caption_motion is None:
             return
         plan = _build_unfitted_desktop_caption_plan(
             snapshot,
@@ -1128,6 +1146,7 @@ class FletDesktopRendererWindow:
             interaction_mode=self._interaction_mode,
         )
         self._plan_with_caption_fitting(plan)
+        self._caption_motion.retire_missing(plan)
 
     def renderer_visual_state(self) -> dict[str, object]:
         trace = self._last_render_trace
@@ -1284,7 +1303,7 @@ class FletDesktopRendererWindow:
                     else None
                 ),
             )
-            coordinator.advance(DesktopOverlayStartupPhase.READY)
+            coordinator.advance(DesktopOverlayStartupPhase.READY, caption_motion="smooth")
         except Exception as exc:
             self._page_start_error = exc
             raise
@@ -1459,13 +1478,13 @@ class FletDesktopRendererWindow:
             emit_event=True,
         )
 
-    def _render_page(self) -> None:
+    def _render_page(self, *, animate_changes: bool = False) -> None:
         page = self._page
-        if page is None:
+        if page is None or self._closed.is_set():
             return
         import flet as ft
 
-        if self._preview_catalog is not None:
+        if self._caption_motion is None:
             plan = self._current_preview_caption_plan()
             if self._retained_caption_surface is None:
                 root = self._build_preview_root(ft, plan)
@@ -1504,16 +1523,15 @@ class FletDesktopRendererWindow:
                 background_alpha=plan.background_alpha,
             )
         )
+        mount = self._retained_caption_surface is None
         if self._retained_caption_surface is None:
             self._retained_caption_surface = _build_retained_desktop_caption_surface(
                 ft,
                 plan,
                 empty_lock_label=desktop_empty_lock_action_label(self._locale),
                 on_empty_lock=self._on_empty_lock_action_click,
-                include_drag_area=True,
+                preview=False,
             )
-            page.add(self._retained_caption_surface.root)
-            self._apply_interaction_window_chrome()
         else:
             _apply_retained_desktop_caption_plan(
                 ft,
@@ -1521,6 +1539,15 @@ class FletDesktopRendererWindow:
                 plan,
                 empty_lock_label=desktop_empty_lock_action_label(self._locale),
             )
+        self._caption_motion.apply(
+            self._retained_caption_surface,
+            plan,
+            self._snapshot.expires_at_ms if isinstance(self._snapshot, _TimedSnapshot) else None,
+            allow_motion=animate_changes,
+        )
+        if mount:
+            page.add(self._retained_caption_surface.root)
+            self._apply_interaction_window_chrome()
         page.update()
 
     def _apply_interaction_window_chrome(self) -> None:
@@ -1808,7 +1835,7 @@ class FletDesktopRendererWindow:
             plan,
             empty_lock_label=desktop_empty_lock_action_label(self._locale),
             on_empty_lock=self._on_empty_lock_action_click,
-            include_drag_area=False,
+            preview=True,
         )
         self._preview_busy_background = self._build_preview_busy_background(
             ft,
@@ -2125,7 +2152,7 @@ class FletDesktopRendererWindow:
         for slot in fitted_plan.slots:
             for line in slot.lines:
                 key = (slot.occupant_key, slot.appearance_seq, line.slot)
-                self._caption_font_scale_ceiling_by_region[key] = line.font_scale
+                self._caption_font_scale_ceiling_by_region[key] = line.width_scale
         return fitted_plan
 
     def _emit_render_transition(self, trace: _DesktopRenderTrace) -> None:
@@ -3613,11 +3640,25 @@ def _load_bridge_message(raw_message: object) -> dict[str, object]:
     return payload
 
 
+@dataclass(frozen=True, slots=True)
+class _TimedSnapshot(OverlayPresentationSnapshot):
+    expires_at_ms: dict[str, int] = field(default_factory=dict)
+
+
 def _parse_snapshot_message(message: dict[str, object]) -> OverlayPresentationSnapshot:
     payload = message.get("payload")
     if not isinstance(payload, dict):
         raise ValueError("desktop overlay snapshot payload must be an object")
-    return OverlayPresentationSnapshot.from_dict(payload)
+    expirations = message.get("caption_expires_at_ms")
+    if not isinstance(expirations, list):
+        return OverlayPresentationSnapshot.from_dict(payload)
+    snapshot = _TimedSnapshot.from_dict(payload)
+    if len(expirations) == len(snapshot.blocks):
+        latest_ms = time.time_ns() // 1_000_000 + (2**31 - 1)
+        for block, ms in zip(snapshot.blocks, expirations, strict=True):
+            if type(ms) is int and 0 <= ms <= latest_ms:
+                snapshot.expires_at_ms[block.id] = ms
+    return snapshot
 
 
 def _parse_runtime_control_payload(message: dict[str, object]) -> dict[str, object] | None:

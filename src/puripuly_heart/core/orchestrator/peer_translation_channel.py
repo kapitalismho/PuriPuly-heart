@@ -633,6 +633,10 @@ class PeerTranslationChannelOwner:
             created_at=self.clock.now(),
             channel="peer",
             final_language_runs=terminal.final_language_runs,
+            reading_context=replace(
+                receipt.segment.settings.reading_context,
+                detected_language=terminal.reading_detected_language,
+            ),
             final_speaker_runs=terminal.final_speaker_runs,
             recognition_origins=terminal.recognition_origins,
             publication_generation=receipt.identity.activation_generation,
@@ -929,6 +933,10 @@ class PeerTranslationChannelOwner:
         if cancellation_requested():
             raise asyncio.CancelledError
         if result.output is not None:
+            result = replace(
+                result,
+                output=replace(result.output, reading_context=child.transcript.reading_context),
+            )
             await self.output_projection.project_peer_overlay(
                 self._prepared_output_submission(result.output),
                 early=True,

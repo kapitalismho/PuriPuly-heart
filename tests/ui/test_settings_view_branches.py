@@ -2437,7 +2437,7 @@ def test_gpu_card_click_opens_column_modal_and_refresh_requests_discovery(
             opened.append(current)
 
     monkeypatch.setattr(settings_view, "SettingsModal", CapturingModal)
-    view.on_open_model_assets = lambda: requests.append("model_assets")
+    view.on_open_model_assets = lambda _model_id: requests.append("model_assets")
     view._on_gpu_device_click(None)
     view._on_llm_gpu_device_click(None)
     view._on_model_assets_click(None)
@@ -4331,6 +4331,11 @@ def test_overlay_single_action_cards_use_broad_value_slot_click_targets(
             t("settings.overlay.calibration.anchor.head_locked"),
         ),
         (
+            _overlay_tab_card(view, t("settings.readings")),
+            view._overlay_vr_readings_text,
+            t("settings.option.off"),
+        ),
+        (
             _overlay_tab_card(desktop_view, t("settings.overlay.desktop.size.title")),
             desktop_view._desktop_overlay_size_button,
             t("settings.overlay.desktop.size.option.medium"),
@@ -4339,6 +4344,11 @@ def test_overlay_single_action_cards_use_broad_value_slot_click_targets(
             _overlay_tab_card(desktop_view, t("settings.overlay.desktop.lock.title")),
             desktop_view._desktop_overlay_lock_button,
             t("settings.overlay.desktop.lock.value.move"),
+        ),
+        (
+            _overlay_tab_card(desktop_view, t("settings.readings")),
+            desktop_view._overlay_desktop_readings_text,
+            t("settings.option.off"),
         ),
     ]
 
@@ -4647,6 +4657,130 @@ def test_desktop_gui_background_transparency_card_clamps_to_zero_and_one(
         == pytest.approx(1.0)
     )
     assert view._desktop_overlay_background_alpha_value_text.value == "0%"
+
+
+@pytest.mark.parametrize("locale", ["en", "ko", "ja", "ru", "zh-CN"])
+def test_overlay_tab_places_readings_card_in_row_2_col_1_for_vr_and_desktop(
+    monkeypatch, settings_events, locale
+):
+    old_locale = i18n_module.get_locale()
+    try:
+        i18n_module.set_locale(locale)
+        view, _ = _make_settings_view(monkeypatch, settings_events, settings=AppSettingsVNext())
+        general_rows = _subtab_controls(view, "general")
+        assert len(general_rows) == 5
+        assert t("settings.model_assets") not in _general_tab_card_titles(view)
+        assert t("settings.readings") not in _general_tab_card_titles(view)
+        assert _row_card_titles(general_rows[4]) == [t("settings.activation_notice.title")]
+        assert len(_row_cards(general_rows[4])) == 3
+
+        assert _row_card_titles(view._overlay_vr_rows[0]) == [
+            t("settings.readings"),
+            t("settings.overlay.calibration.anchor"),
+            t("settings.overlay.calibration.distance"),
+        ]
+        assert _row_card_titles(view._overlay_vr_rows[1]) == [
+            t("settings.overlay.calibration.offset_x"),
+            t("settings.overlay.calibration.offset_y"),
+            t("settings.overlay.calibration.text_scale"),
+        ]
+        assert _row_card_titles(view._overlay_vr_rows[2]) == [
+            t("settings.overlay.position_reset.vr.title")
+        ]
+        assert len(_row_cards(view._overlay_vr_rows[2])) == 3
+        assert view._overlay_vr_readings_text.content.value == t("settings.option.off")
+
+        view._on_overlay_target_selected("desktop")
+        assert _row_card_titles(view._overlay_desktop_rows[0]) == [
+            t("settings.readings"),
+            t("settings.overlay.desktop.size.title"),
+            t("settings.overlay.desktop.lock.title"),
+        ]
+        assert _row_card_titles(view._overlay_desktop_rows[1]) == [
+            t("settings.overlay.desktop.background_alpha.title"),
+            t("settings.overlay.desktop.swap_caption_languages.title"),
+            t("settings.overlay.position_reset.desktop.title"),
+        ]
+        assert len(_row_cards(view._overlay_desktop_rows[1])) == 3
+        assert view._overlay_desktop_readings_text.content.value == t("settings.option.off")
+        assert "\n" not in t("settings.readings.modal_title")
+    finally:
+        i18n_module.set_locale(old_locale)
+
+
+def test_caption_readings_modal_multi_select_updates_summary_and_reloads(
+    monkeypatch, settings_events
+) -> None:
+    view, _ = _make_settings_view(monkeypatch, settings_events, settings=AppSettingsVNext())
+    page = attach_dummy_page(monkeypatch, view)
+    captured: dict[str, object] = {}
+
+    class DummyModal:
+        def __init__(self, page_arg, title, options, on_select, **kwargs) -> None:
+            assert page_arg is page
+            captured["title"] = title
+            captured["options"] = options
+            captured["kwargs"] = kwargs
+
+        def open(self, current) -> None:
+            captured["current"] = current
+
+    monkeypatch.setattr(settings_view, "SettingsModal", DummyModal)
+    view._on_readings_click(None)
+
+    assert captured["title"] == t("settings.readings.modal_title")
+    assert captured["current"] == ()
+    assert [(item.value, item.label, item.description) for item in captured["options"]] == [
+        ("japanese_furigana", t("settings.readings.japanese_furigana"), ""),
+        ("korean_romanization", t("settings.readings.korean_romanization"), ""),
+        ("mandarin_pinyin", t("settings.readings.mandarin_pinyin"), ""),
+    ]
+    assert captured["kwargs"]["show_description"] is False
+    assert captured["kwargs"]["multi_select"] is True
+    assert captured["kwargs"]["min_selected"] == 0
+
+    on_change = captured["kwargs"]["on_selection_change"]
+    on_change(("korean_romanization",))
+    assert view._overlay_vr_readings_text.content.value == t(
+        "settings.readings.korean_romanization"
+    )
+    assert view._overlay_desktop_readings_text.content.value == t(
+        "settings.readings.korean_romanization"
+    )
+
+    on_change(("korean_romanization", "japanese_furigana"))
+    assert view._overlay_vr_readings_text.content.value == t("settings.readings.count", count=2)
+    assert view._overlay_desktop_readings_text.content.value == t(
+        "settings.readings.count", count=2
+    )
+
+    on_change(("korean_romanization", "japanese_furigana", "mandarin_pinyin"))
+    assert view._overlay_vr_readings_text.content.value == t("settings.readings.count", count=3)
+    assert view._overlay_desktop_readings_text.content.value == t(
+        "settings.readings.count", count=3
+    )
+
+    on_change(("korean_romanization", "mandarin_pinyin"))
+    saved = settings_events.settings
+    assert saved.intent.readings.korean_romanization and saved.intent.readings.mandarin_pinyin
+    assert not saved.intent.readings.japanese_furigana
+    settings_events.load(view, saved, config_path=Path("settings.json"))
+    assert view._overlay_vr_readings_text.content.value == t("settings.readings.count", count=2)
+    assert view._overlay_desktop_readings_text.content.value == t(
+        "settings.readings.count", count=2
+    )
+
+    view._on_overlay_target_selected("desktop")
+    assert view._overlay_desktop_readings_text.content.value == t(
+        "settings.readings.count", count=2
+    )
+
+    on_change(())
+    assert view._overlay_vr_readings_text.content.value == t("settings.option.off")
+    assert view._overlay_desktop_readings_text.content.value == t("settings.option.off")
+    assert not settings_events.settings.intent.readings.korean_romanization
+    assert not settings_events.settings.intent.readings.mandarin_pinyin
+    assert not settings_events.settings.intent.readings.japanese_furigana
 
 
 @pytest.fixture

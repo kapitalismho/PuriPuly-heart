@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+import time
 from collections import OrderedDict, deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -30,6 +31,7 @@ class SceneEnvelope:
     operation_identity: Mapping[str, str | None] = field(
         default_factory=current_diagnostic_operation
     )
+    rejection: OverlayDeliveryReceipt | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +68,7 @@ class OverlayBridgeMailbox:
         *,
         initial_snapshot: OverlayPresentationSnapshot,
         clock: Clock,
+        initial_block_expirations: Mapping[str, float | None] | None = None,
         scene_byte_limit: int,
         control_byte_limit: int,
         control_slot_limit: int,
@@ -75,8 +78,6 @@ class OverlayBridgeMailbox:
         self._scene_byte_limit = scene_byte_limit
         self._control_byte_limit = control_byte_limit
         self._control_slot_limit = control_slot_limit
-        self.snapshot = initial_snapshot
-        self.current_scene = self.make_scene(initial_snapshot, {})
         self.pending_scene: SceneEnvelope | None = None
         self.active_scene: SceneEnvelope | None = None
         self.pending_controls: OrderedDict[str, ControlEnvelope] = OrderedDict()
@@ -85,6 +86,10 @@ class OverlayBridgeMailbox:
         self.startup_barrier_epoch: int | None = None
         self.last_snapshot_revision = initial_snapshot.revision
         self.delivery_receipts: deque[OverlayDeliveryReceipt] = deque(maxlen=delivery_receipt_limit)
+        self.current_scene = self.make_scene(initial_snapshot, initial_block_expirations or {})
+        self.snapshot = initial_snapshot
+        if self.current_scene.rejection is not None:
+            self.snapshot = self.current_scene.snapshot
 
     @property
     def retained_scene_bytes(self) -> int:
@@ -102,35 +107,72 @@ class OverlayBridgeMailbox:
         *,
         startup_runtime_controls: Iterable[Mapping[str, Any]] | None = None,
     ) -> SceneEnvelope:
-        payload: dict[str, Any] = {
-            "type": "snapshot",
-            "payload": snapshot.to_dict(),
-        }
-        if startup_runtime_controls is not None:
-            payload["startup_runtime_controls"] = [
-                dict(control) for control in startup_runtime_controls
-            ]
-        message = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        controls = (
+            [dict(control) for control in startup_runtime_controls]
+            if startup_runtime_controls is not None
+            else None
+        )
+        message = self._scene_message(snapshot, controls)
+        rejection = None
+        if len(message.encode("utf-8")) > self._scene_byte_limit:
+            for candidate in self._without_guides(snapshot):
+                message = self._scene_message(candidate, controls)
+                if len(message.encode("utf-8")) <= self._scene_byte_limit:
+                    snapshot = candidate
+                    break
+            else:
+                rejection = self.record_delivery(
+                    outcome="delivery_rejected",
+                    scene_revision=snapshot.revision,
+                    cause="scene_payload_exhausted",
+                )
+                snapshot = replace(
+                    snapshot,
+                    blocks=[],
+                    speaker_divider=False,
+                    lower_slot=False,
+                    native_fresh_render_generations=None,
+                    native_fresh_render_targets=None,
+                    native_quiet_tail_episodes=None,
+                )
+                block_expirations = {}
+                message = self._scene_message(snapshot, controls)
         return SceneEnvelope(
             snapshot=snapshot,
             message=message,
             block_expirations=dict(block_expirations),
             admitted_at=self._clock.now(),
+            rejection=rejection,
         )
+
+    @staticmethod
+    def _scene_message(
+        snapshot: OverlayPresentationSnapshot, controls: list[dict[str, Any]] | None
+    ) -> str:
+        payload: dict[str, Any] = {"type": "snapshot", "payload": snapshot.to_dict()}
+        if controls is not None:
+            payload["startup_runtime_controls"] = controls
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
     def rebuild_current(
         self,
         *,
         startup_runtime_controls: Iterable[Mapping[str, Any]] | None = None,
     ) -> None:
+        previous = self.current_scene
         self.current_scene = replace(
             self.make_scene(
-                self.current_scene.snapshot,
-                self.current_scene.block_expirations,
+                self.snapshot,
+                previous.block_expirations,
                 startup_runtime_controls=startup_runtime_controls,
             ),
-            operation_identity=self.current_scene.operation_identity,
+            operation_identity=previous.operation_identity,
+            admitted_at=previous.admitted_at,
         )
+        if self.current_scene.rejection is not None:
+            self.snapshot = self.current_scene.snapshot
+        if self.pending_scene is previous:
+            self.pending_scene = self.current_scene
 
     def admit_scene(
         self,
@@ -155,48 +197,53 @@ class OverlayBridgeMailbox:
             block_expirations,
             startup_runtime_controls=startup_runtime_controls,
         )
-        if len(envelope.message.encode("utf-8")) > self._scene_byte_limit:
-            safety_snapshot = replace(
-                snapshot,
-                blocks=[],
-                speaker_divider=False,
-                native_fresh_render_generations=None,
-                native_fresh_render_targets=None,
-                native_quiet_tail_episodes=None,
-            )
-            envelope = self.make_scene(
-                safety_snapshot,
-                {},
-                startup_runtime_controls=startup_runtime_controls,
-            )
-            self.snapshot = safety_snapshot
-            self.current_scene = envelope
-            self.pending_scene = envelope
-            receipt = self.record_delivery(
-                outcome="delivery_rejected",
-                scene_revision=snapshot.revision,
-                cause="scene_payload_exhausted",
-            )
+        self.current_scene = envelope
+        if envelope.rejection is not None:
+            self.snapshot = envelope.snapshot
+            receipt = envelope.rejection
         else:
             self.snapshot = snapshot
-            self.current_scene = envelope
             if self.pending_scene is not None:
                 self.record_delivery(
                     outcome="superseded_product",
                     scene_revision=self.pending_scene.snapshot.revision,
                     cause="newer_scene",
                 )
-            self.pending_scene = envelope
             receipt = self.record_delivery(
                 outcome="admitted",
                 scene_revision=snapshot.revision,
                 cause=None,
             )
+        self.pending_scene = envelope
         return SceneAdmission(
             receipt=receipt,
             stored_snapshot=self.snapshot,
             writer_required=True,
         )
+
+    @staticmethod
+    def _without_guides(
+        snapshot: OverlayPresentationSnapshot,
+    ) -> Iterator[OverlayPresentationSnapshot]:
+        primary = any(b.primary_readings is not None for b in snapshot.blocks)
+        secondary = any(b.secondary_readings is not None for b in snapshot.blocks)
+        for omit_primary, omit_secondary in ((True, False), (False, True), (True, True)):
+            if (omit_primary and not primary) or (omit_secondary and not secondary):
+                continue
+            blocks = [
+                (
+                    replace(
+                        b,
+                        primary_readings=None if omit_primary else b.primary_readings,
+                        secondary_readings=None if omit_secondary else b.secondary_readings,
+                    )
+                    if (omit_primary and b.primary_readings is not None)
+                    or (omit_secondary and b.secondary_readings is not None)
+                    else b
+                )
+                for b in snapshot.blocks
+            ]
+            yield replace(snapshot, blocks=blocks)
 
     def enqueue_control(
         self,
@@ -270,7 +317,38 @@ class OverlayBridgeMailbox:
         *,
         startup_runtime_controls: Iterable[Mapping[str, Any]] | None = None,
     ) -> str:
+        has_guards = any(
+            block.direct_voice_is_current is not None for block in envelope.snapshot.blocks
+        )
+        if not envelope.block_expirations and not has_guards:
+            return envelope.message
+        sent_ns = time.time_ns()
         now = self._clock.now()
+        scene = self._pruned_scene(envelope, now, startup_runtime_controls)
+        if not envelope.block_expirations:
+            return scene.message
+        expires_at_ms = [
+            (
+                (sent_ns + round((deadline - now) * 1_000_000_000)) // 1_000_000
+                if (deadline := envelope.block_expirations.get(block.id)) is not None
+                and deadline - now <= (2**31 - 1) / 1000
+                else None
+            )
+            for block in scene.snapshot.blocks
+        ]
+        if not any(value is not None for value in expires_at_ms):
+            return scene.message
+        timing = ',"caption_expires_at_ms":' + json.dumps(expires_at_ms, separators=(",", ":"))
+        if len(scene.message.encode("utf-8")) + len(timing) > self._scene_byte_limit:
+            return scene.message
+        return f"{scene.message[:-1]}{timing}}}"
+
+    def _pruned_scene(
+        self,
+        envelope: SceneEnvelope,
+        now: float,
+        startup_runtime_controls: Iterable[Mapping[str, Any]] | None,
+    ) -> SceneEnvelope:
         valid_blocks = []
         revoked = False
         for block in envelope.snapshot.blocks:
@@ -283,7 +361,7 @@ class OverlayBridgeMailbox:
                 continue
             valid_blocks.append(block)
         if len(valid_blocks) == len(envelope.snapshot.blocks):
-            return envelope.message
+            return envelope
         visible = {block.id for block in valid_blocks}
         scene_drawable = any(
             NativeRetryIntentProjection._scene_drawable(block) for block in valid_blocks
@@ -330,6 +408,7 @@ class OverlayBridgeMailbox:
             envelope.snapshot,
             blocks=valid_blocks,
             speaker_divider=False,
+            lower_slot=envelope.snapshot.retains_lower_slot(valid_blocks),
             native_fresh_render_generations=NativeFreshRenderGenerations(
                 self=self_generation if self_target is not None else None,
                 peer=(
@@ -351,7 +430,7 @@ class OverlayBridgeMailbox:
             snapshot,
             {},
             startup_runtime_controls=startup_runtime_controls,
-        ).message
+        )
 
     def record_delivery(
         self,

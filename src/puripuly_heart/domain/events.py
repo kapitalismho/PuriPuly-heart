@@ -9,6 +9,7 @@ from uuid import UUID
 from puripuly_heart.core.messages import ErrorDiagnostics, UserErrorReport, UserMessageRef
 
 from .models import ChannelId, Transcript, Translation
+from .readings import ReadingContext
 
 
 def bound_direct_caption_text(text: str) -> str:
@@ -125,6 +126,7 @@ class SelfTurnPresentation:
     status: Literal["active", "complete", "failed", "cancelled", "expired"]
     targets: tuple[SelfTurnTargetPresentation, ...]
     created_at: float
+    reading_context: ReadingContext = ReadingContext()
     direct_voice_channel: ChannelId | None = None
 
 

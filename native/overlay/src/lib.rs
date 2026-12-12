@@ -1,3 +1,4 @@
+pub mod basic_scroll;
 pub mod bridge;
 mod frame_cycle;
 pub mod logging;
@@ -5,6 +6,7 @@ pub mod manifest;
 pub mod openvr;
 pub mod photo;
 pub mod presentation;
+pub mod readings;
 pub mod renderer;
 mod retry_episode;
 pub mod runtime;
@@ -12,6 +14,9 @@ mod runtime_diagnostics;
 pub use runtime_diagnostics::{NativeCause, NativeFailure};
 mod spatial_policy;
 pub mod state;
+pub mod turn_motion;
+#[cfg(windows)]
+mod win_wait;
 
 pub use bridge::{BridgeClient, BridgeError, BridgeIncoming, OverlayBridgeEvent};
 pub use logging::OverlayLogger;
@@ -40,7 +45,7 @@ pub use renderer::{
     BundledFaceSet, CaptionBlock, CaptionBlockVariant, CaptionChannel, CaptionDebugOverlay,
     CaptionLayoutPolicy, CaptionLayoutResult, CaptionLineLayout, CaptionPresentation,
     CaptionRenderError, CaptionRenderer, DamageBand, FontFallbackReason, FontLanguageBucket,
-    FontResolver, FontSource, FontWeight, RenderedFrame, ResolvedFontStyle, SpeakerDividerBand,
+    FontResolver, FontSource, FontWeight, RenderedFrame, ScrollSource, ResolvedFontStyle, SpeakerDividerBand,
     SpeakerStyle, StyleBucketSourceCount, TextFamilyKey, TextLocaleKey, TextStyleDescriptor,
     TextStyleKey, VisibleCaptionBlock, BUNDLED_FONT_FILE_NAMES,
 };

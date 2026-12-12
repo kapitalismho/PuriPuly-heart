@@ -21,12 +21,18 @@ use windows_core::BOOL;
 use windows_numerics::Matrix3x2;
 
 #[cfg(windows)]
+#[path = "guide_mask.rs"]
+mod guide_mask;
+
+#[cfg(windows)]
 #[implement(IDWriteTextRenderer)]
 struct GeometryTextRenderer {
-    d2d_context: ID2D1DeviceContext,
+    paint: Option<(
+        ID2D1DeviceContext,
+        ID2D1SolidColorBrush,
+        ID2D1SolidColorBrush,
+    )>,
     d2d_factory: ID2D1Factory1,
-    fill_brush: ID2D1SolidColorBrush,
-    outline_brush: ID2D1SolidColorBrush,
     outline_stroke_width_px: f32,
 }
 
@@ -69,12 +75,12 @@ impl IDWritePixelSnapping_Impl for GeometryTextRenderer_Impl {
 impl IDWriteTextRenderer_Impl for GeometryTextRenderer_Impl {
     fn DrawGlyphRun(
         &self,
-        _clientdrawingcontext: *const core::ffi::c_void,
+        client: *const core::ffi::c_void,
         baselineoriginx: f32,
         baselineoriginy: f32,
         _measuringmode: DWRITE_MEASURING_MODE,
         glyphrun: *const DWRITE_GLYPH_RUN,
-        _glyphrundescription: *const DWRITE_GLYPH_RUN_DESCRIPTION,
+        description: *const DWRITE_GLYPH_RUN_DESCRIPTION,
         _clientdrawingeffect: windows::core::Ref<windows::core::IUnknown>,
     ) -> windows::core::Result<()> {
         let Some(glyph_run) = (unsafe { glyphrun.as_ref() }) else {
@@ -85,13 +91,24 @@ impl IDWriteTextRenderer_Impl for GeometryTextRenderer_Impl {
         };
 
         let path = unsafe { self.d2d_factory.CreatePathGeometry()? };
+        let filtered = if self.paint.is_some() && !client.is_null() {
+            let mask = unsafe { &mut *client.cast_mut().cast::<guide_mask::GuideMask>() };
+            unsafe { mask.glyphs(&self.d2d_factory, font_face, glyph_run, description)? }
+        } else {
+            guide_mask::Glyphs::Original
+        };
+        let indices = match &filtered {
+            guide_mask::Glyphs::Original => glyph_run.glyphIndices,
+            guide_mask::Glyphs::OmitRun => return Ok(()),
+            guide_mask::Glyphs::Substitute(indices) => indices.as_ptr(),
+        };
         let sink = unsafe { path.Open()? };
         let simplified_sink: ID2D1SimplifiedGeometrySink = sink.cast()?;
         let is_right_to_left = glyph_run.bidiLevel % 2 == 1;
         unsafe {
             font_face.GetGlyphRunOutline(
                 glyph_run.fontEmSize,
-                glyph_run.glyphIndices,
+                indices,
                 Some(glyph_run.glyphAdvances),
                 Some(glyph_run.glyphOffsets),
                 glyph_run.glyphCount,
@@ -110,16 +127,42 @@ impl IDWriteTextRenderer_Impl for GeometryTextRenderer_Impl {
             M31: baselineoriginx,
             M32: baselineoriginy,
         };
-        unsafe {
-            self.d2d_context.SetTransform(&transform);
-            self.d2d_context.DrawGeometry(
-                &path,
-                &self.outline_brush,
-                self.outline_stroke_width_px,
-                None,
-            );
-            self.d2d_context.FillGeometry(&path, &self.fill_brush, None);
-            self.d2d_context.SetTransform(&identity_transform());
+        if let Some((context, fill, outline)) = &self.paint {
+            unsafe {
+                context.SetTransform(&transform);
+                context.DrawGeometry(&path, outline, self.outline_stroke_width_px, None);
+                context.FillGeometry(&path, fill, None);
+                context.SetTransform(&identity_transform());
+            }
+        } else {
+            let bounds = unsafe {
+                path.GetWidenedBounds(self.outline_stroke_width_px, None, Some(&transform), 0.1)?
+            };
+            if bounds.left < bounds.right && bounds.top < bounds.bottom {
+                let union = unsafe {
+                    &mut *client
+                        .cast_mut()
+                        .cast::<Option<super::types::VisualBounds>>()
+                };
+                *union = Some(union.map_or_else(
+                    || {
+                        super::types::VisualBounds::new(
+                            bounds.left,
+                            bounds.top,
+                            bounds.right,
+                            bounds.bottom,
+                        )
+                    },
+                    |r| {
+                        super::types::VisualBounds::new(
+                            r.left_px.min(bounds.left),
+                            r.top_px.min(bounds.top),
+                            r.right_px.max(bounds.right),
+                            r.bottom_px.max(bounds.bottom),
+                        )
+                    },
+                ));
+            }
         }
 
         Ok(())
@@ -162,6 +205,24 @@ impl IDWriteTextRenderer_Impl for GeometryTextRenderer_Impl {
 }
 
 #[cfg(windows)]
+pub(super) fn outlined_bounds(
+    factory: &ID2D1Factory1,
+    layout: &IDWriteTextLayout,
+) -> windows::core::Result<Option<super::types::VisualBounds>> {
+    let renderer: IDWriteTextRenderer = GeometryTextRenderer {
+        paint: None,
+        d2d_factory: factory.clone(),
+        outline_stroke_width_px: super::types::outline_stroke_width_px(),
+    }
+    .into();
+    let mut bounds: Option<super::types::VisualBounds> = None;
+    unsafe {
+        layout.Draw(Some((&raw mut bounds).cast()), &renderer, 0., 0.)?;
+    }
+    Ok(bounds)
+}
+
+#[cfg(windows)]
 pub(crate) fn render_text_layout_to_command_list(
     cache_context: &ID2D1DeviceContext,
     d2d_factory: &ID2D1Factory1,
@@ -169,6 +230,27 @@ pub(crate) fn render_text_layout_to_command_list(
     fill_brush: &ID2D1SolidColorBrush,
     outline_brush: &ID2D1SolidColorBrush,
     outline_stroke_width_px: f32,
+) -> Result<ID2D1CommandList, CaptionRenderError> {
+    record_text_layout(
+        cache_context,
+        d2d_factory,
+        text_layout,
+        fill_brush,
+        outline_brush,
+        outline_stroke_width_px,
+        None,
+    )
+}
+
+#[cfg(windows)]
+pub(super) fn record_text_layout(
+    cache_context: &ID2D1DeviceContext,
+    d2d_factory: &ID2D1Factory1,
+    text_layout: &IDWriteTextLayout,
+    fill_brush: &ID2D1SolidColorBrush,
+    outline_brush: &ID2D1SolidColorBrush,
+    outline_stroke_width_px: f32,
+    omit: Option<std::ops::Range<u32>>,
 ) -> Result<ID2D1CommandList, CaptionRenderError> {
     let previous_target = unsafe { cache_context.GetTarget().ok() };
     let command_list = unsafe {
@@ -182,16 +264,24 @@ pub(crate) fn render_text_layout_to_command_list(
     }
 
     let renderer = GeometryTextRenderer {
-        d2d_context: cache_context.clone(),
+        paint: Some((
+            cache_context.clone(),
+            fill_brush.clone(),
+            outline_brush.clone(),
+        )),
         d2d_factory: d2d_factory.clone(),
-        fill_brush: fill_brush.clone(),
-        outline_brush: outline_brush.clone(),
         outline_stroke_width_px,
     };
     let text_renderer: IDWriteTextRenderer = renderer.into();
+    let mut mask = omit.map(|range| guide_mask::GuideMask { range, covered: 0 });
+    let client = mask.as_mut().map(|m| {
+        std::ptr::from_mut(m)
+            .cast::<core::ffi::c_void>()
+            .cast_const()
+    });
     let draw_result = unsafe {
         text_layout
-            .Draw(None, &text_renderer, 0.0, 0.0)
+            .Draw(client, &text_renderer, 0.0, 0.0)
             .map_err(|error| CaptionRenderError::from_windows("draw", error))
     };
     let end_draw_result = unsafe {
@@ -210,6 +300,11 @@ pub(crate) fn render_text_layout_to_command_list(
                 .Close()
                 .map_err(|error| CaptionRenderError::from_windows("draw", error))?;
         },
+    }
+    if mask.is_some_and(|m| m.covered != m.range.end - m.range.start) {
+        return Err(CaptionRenderError::Draw(
+            "retained guide range not covered by glyph runs".into(),
+        ));
     }
 
     Ok(command_list)

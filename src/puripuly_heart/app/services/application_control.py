@@ -18,6 +18,7 @@ from puripuly_heart.app.language_selection import LanguageSelectionChange
 from puripuly_heart.app.ports.managed_gemma_translation import ManagedGemmaTranslationSelection
 from puripuly_heart.app.ports.settings_secrets import SettingsSecretValuesSnapshot
 from puripuly_heart.app.ports.settings_view import (
+    READING_SETTINGS,
     ActivationNoticeSettingsIntent,
     AudioInputSettingsIntent,
     AudioSettingsIntent,
@@ -59,6 +60,7 @@ from puripuly_heart.app.ports.settings_view import (
     QwenBeijingApiHostEdit,
     QwenRegionEdit,
     QwenSingaporeApiHostEdit,
+    ReadingSettingsIntent,
     ScribeSpeakerDiarizationEdit,
     SelfSttProviderEdit,
     SelfVadSettingsIntent,
@@ -194,7 +196,7 @@ COMMANDS = {
     "models.install": "Install or repair selected CPU/GPU ASR assets",
     "models.prepare": "Inspect CPU or GPU model readiness and integrity",
     "models.cancel": "Cancel an active CPU/GPU model installation or one model download",
-    "models.download": "Download or repair one local model (ASR or Gemma)",
+    "models.download": "Download or repair an ASR model, translation model, or reading dictionary",
     "models.import": "Import one Gemma model from a folder with the pinned files",
     "models.delete": "Delete one installed local model",
     "gemma.prepare": "Prepare managed local Gemma model assets",
@@ -314,7 +316,7 @@ COMMAND_ARGUMENTS = {
     },
     "models.download": {
         "model_id": "models.status assets ID",
-        "source": "optional auto, huggingface, modelscope or hf-mirror (default auto)",
+        "source": "auto (default); ASR and translation models also accept huggingface, modelscope or hf-mirror",
     },
     "models.import": {
         "model_id": "importable models.status assets ID",
@@ -336,6 +338,7 @@ COMMAND_ARGUMENTS = {
 IMMEDIATE = {
     "locale": lambda v: LocaleSettingsIntent(v),
     "clipboard.enabled": lambda v: ClipboardSettingsIntent(v),
+    **{f"readings.{key}": lambda v, k=key: ReadingSettingsIntent(k, v) for key in READING_SETTINGS},
     "photo.enabled": lambda v: PhotoEnabledSettingsIntent(v),
     "photo.route": lambda v: PhotoRouteSettingsIntent(v),
     "photo.delete_translated": lambda v: PhotoDeleteTranslatedSettingsIntent(v),
@@ -402,6 +405,7 @@ SETTINGS_FIELDS = (
 BOOLEAN_FIELDS = frozenset(
     {
         "clipboard.enabled",
+        *(f"readings.{key}" for key in READING_SETTINGS),
         "photo.enabled",
         "photo.delete_translated",
         "chatbox.source.enabled",
@@ -815,6 +819,7 @@ class ApplicationControlOwner:
     preset_readiness: PresetReadiness | None = None
     voice_input: VoiceInputRuntime = field(default_factory=VoiceInputRuntime)
     decisions: DecisionOwner | None = None
+    committed_observer: Callable[[AppSettingsVNext], None] | None = None
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resource_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _stop_requested: asyncio.Event = field(default_factory=asyncio.Event)
@@ -983,7 +988,7 @@ class ApplicationControlOwner:
         runtime_logging = getattr(self.application, "_runtime_logging", None)
         if runtime_logging is not None:
             runtime_logging.bind_instance(instance_id)
-        self.settings.observe_commits(self._publish_committed)
+        self.settings.observe_commits(self.committed_observer or self._publish_committed)
 
     async def wait_for_stop_request(self) -> None:
         await self._stop_requested.wait()

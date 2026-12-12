@@ -15,6 +15,7 @@ from puripuly_heart.app.services.application_shutdown import (
 from puripuly_heart.core.lifecycle import LifecycleScope
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.runtime.logging import emit_safe_fallback_log
+from puripuly_heart.domain.readings import ReadingContext
 
 
 @dataclass(slots=True)
@@ -212,6 +213,7 @@ class ApplicationRuntimeLoggingOwner:
         target_language: str | None,
         metadata: Mapping[str, str | int | float | bool | None] | None = None,
         correlation_id: str | None = None,
+        reading_context: ReadingContext = ReadingContext(),
     ) -> None:
         try:
             self.service.record_conversation_observation(
@@ -223,6 +225,7 @@ class ApplicationRuntimeLoggingOwner:
                 target_language=target_language,
                 metadata=metadata,
                 correlation_id=correlation_id,
+                reading_context=reading_context,
             )
         except Exception as exc:
             self.fallback_logger.error(

@@ -400,6 +400,12 @@ serious_python_windows = "$($spec.versions.serious_python)"
         "--site-packages", (Join-Path $artifactRoot "site-packages"),
         "--output", (Join-Path $evidenceRoot "sounddevice-runtime.json")
     ) -WorkingDirectory $repoRoot
+    Invoke-Checked -FilePath $ToolPython -ArgumentList @(
+        "-m", "puripuly_heart.release_evidence.native_distribution",
+        "stage-mecab-runtime",
+        "--site-packages", (Join-Path $artifactRoot "site-packages"),
+        "--output", (Join-Path $evidenceRoot "mecab-runtime.json")
+    ) -WorkingDirectory $repoRoot
 
 
     $previousProjectEnvironment = $env:UV_PROJECT_ENVIRONMENT
