@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import sys
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     LocalSTTModelMissingError,
 )
 from puripuly_heart.providers.stt.local_kanaria import (
+    KANARIA_WORKER_EXECUTABLE,
     KanariaWorkerProcess,
     LocalKanariaInferenceError,
     LocalKanariaJapaneseSTTBackend,
@@ -75,15 +77,14 @@ for line in stdin:
         encoding="utf-8",
     )
     monkeypatch.setattr(LocalKanariaJapaneseSTTBackend, "_validate_runtime_assets", lambda _: None)
-    monkeypatch.setattr(
-        LocalKanariaJapaneseSTTBackend,
-        "_worker_command",
-        lambda backend: [
-            sys.executable,
-            str(script),
-            *(["--await-hotwords"] if backend.hotwords else []),
-        ],
-    )
+    popen = subprocess.Popen
+
+    def launch_script(command, **options):
+        executable, *arguments = command
+        assert Path(executable).name == KANARIA_WORKER_EXECUTABLE
+        return popen([sys.executable, str(script), *arguments], **options)
+
+    monkeypatch.setattr(subprocess, "Popen", launch_script)
 
 
 def _audio(*samples: float) -> np.ndarray:
