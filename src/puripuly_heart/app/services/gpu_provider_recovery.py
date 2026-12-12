@@ -16,6 +16,13 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     ProviderRuntimeRecoveryQuiesce,
     ProviderRuntimeTerminalFailureSink,
 )
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
+from puripuly_heart.core.messages import (
+    CONTENT_POLICY_METADATA_ONLY,
+    DIAGNOSTIC_CATEGORY_LIFECYCLE,
+    DIAGNOSTIC_VISIBILITY_BASIC,
+    ErrorDiagnostics,
+)
 
 GpuProviderRecoveryReason = Literal["manual_retry", "settings_restart"]
 GpuProviderRecoveryStatus = Literal["skipped", "applied", "incomplete", "failed"]
@@ -66,6 +73,7 @@ class GpuProviderRecoveryResult:
     reason: GpuProviderRecoveryReason
     channels: frozenset[ProviderRuntimeChannel]
     snapshot: LocalASRProviderRuntimeSnapshot | None
+    failure_diagnostics: ErrorDiagnostics | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,7 +161,7 @@ class GpuProviderRecoveryOwner:
                     or snapshot.gpu.retry_required
                     or not channels.issubset(snapshot.gpu.active_channels)
                 ):
-                    execution.on_incomplete(snapshot)
+                    execution.on_incomplete(execution.runtime.snapshot)
                     self._emit(
                         GpuProviderRecoveryDiagnostic(
                             outcome="incomplete",
@@ -166,6 +174,7 @@ class GpuProviderRecoveryOwner:
                         reason=execution.reason,
                         channels=channels,
                         snapshot=snapshot,
+                        failure_diagnostics=_target_readiness_diagnostics(execution, snapshot),
                     )
                 for item in sorted(
                     prepared,
@@ -267,6 +276,32 @@ class GpuProviderRecoveryOwner:
         if self._lock is None:
             self._lock = asyncio.Lock()
         return self._lock
+
+
+def _target_readiness_diagnostics(
+    execution: GpuProviderRecoveryExecution,
+    snapshot: LocalASRProviderRuntimeSnapshot,
+) -> ErrorDiagnostics | None:
+    if snapshot.gpu.phase in {"available", "ready"}:
+        return None
+    request = execution.channels[0].request
+    return ErrorDiagnostics(
+        component="stt.provider_runtime",
+        operation="readiness",
+        code=snapshot.gpu.failure_code or "provider_readiness_unavailable",
+        category=DIAGNOSTIC_CATEGORY_LIFECYCLE,
+        visibility=DIAGNOSTIC_VISIBILITY_BASIC,
+        content_policy=CONTENT_POLICY_METADATA_ONLY,
+        status_code=None,
+        retry_after_ms=None,
+        channel=request.channel if len(execution.channels) == 1 else None,
+        fields={
+            "stage": "readiness",
+            "backend": "gpu",
+            "provider": request.provider_id,
+            "model_id": LOCAL_GPU_MODEL_BY_PROVIDER[request.provider_id],
+        },
+    )
 
 
 __all__ = [

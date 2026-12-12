@@ -102,9 +102,11 @@ class ProviderRuntimeConvergenceError(RuntimeError):
         *,
         failure_diagnostics: ErrorDiagnostics | None = None,
         code: str = "stt_runtime_apply_not_converged",
+        causes: tuple[ErrorDiagnostics, ...] = (),
     ) -> None:
         self.code = code
         self.failure_diagnostics = failure_diagnostics
+        self.causes = causes
         super().__init__(message)
 
 
@@ -443,6 +445,7 @@ def _settings_mutation_diagnostics(
         content_policy=CONTENT_POLICY_METADATA_ONLY,
         status_code=None,
         retry_after_ms=None,
+        causes=(exception.causes if isinstance(exception, ProviderRuntimeConvergenceError) else ()),
         fields={
             "surface": surface,
             "phase": (

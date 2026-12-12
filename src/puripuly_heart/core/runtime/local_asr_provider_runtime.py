@@ -334,10 +334,30 @@ class LocalASRProviderRuntimeOwner:
         device_id: str,
         allow_device_change: bool,
         model_id: str,
+        record: bool = True,
     ) -> LocalASRProviderRuntimeSnapshot:
         self._require_open("inspect GPU readiness")
         if not device_id.strip():
             raise ValueError("device_id must be non-empty")
+
+        async def settle(
+            phase: ProviderRuntimeGpuPhase,
+            failure_code: str | None,
+            diagnostic: ProviderRuntimeDiagnostic | None = None,
+        ) -> LocalASRProviderRuntimeSnapshot:
+            if record:
+                self._gpu_phase = phase
+                self._gpu_failure_code = failure_code
+            if diagnostic is not None:
+                await self._emit_diagnostic(diagnostic)
+            if not record:
+                current = self.snapshot
+                return replace(
+                    current, gpu=replace(current.gpu, phase=phase, failure_code=failure_code)
+                )
+            await self._publish_state()
+            return self.snapshot
+
         async with self._operation():
             if not explicit_intent:
                 self._gpu_phase = "inactive"
@@ -369,24 +389,19 @@ class LocalASRProviderRuntimeOwner:
             if not self._gpu_devices:
                 if self._gpu_phase == "failed":
                     return self.snapshot
-                self._gpu_phase = "unsupported"
-                self._gpu_failure_code = "no_supported_gpu"
-                await self._publish_state()
-                return self.snapshot
+                return await settle("unsupported", "no_supported_gpu")
             if device_id != "auto" and device_id not in known_devices:
-                self._gpu_phase = "failed"
-                self._gpu_failure_code = "saved_device_missing"
-                await self._emit_diagnostic(
+                return await settle(
+                    "failed",
+                    "saved_device_missing",
                     ProviderRuntimeDiagnostic(
                         event="gpu_readiness",
                         outcome="failed",
                         phase="device_validation",
                         device_id=device_id,
                         failure_code="saved_device_missing",
-                    )
+                    ),
                 )
-                await self._publish_state()
-                return self.snapshot
             active_channels = frozenset(getattr(self._gpu_runtime, "active_channels", ()))
             configured_device_id = getattr(
                 self._gpu_runtime,
@@ -399,58 +414,55 @@ class LocalASRProviderRuntimeOwner:
                 and device_id != configured_device_id
                 and not allow_device_change
             ):
-                self._gpu_phase = "failed"
-                self._gpu_failure_code = "device_change_requires_quiesce"
-                await self._emit_diagnostic(
+                return await settle(
+                    "failed",
+                    "device_change_requires_quiesce",
                     ProviderRuntimeDiagnostic(
                         event="gpu_readiness",
                         outcome="failed",
                         phase="device_validation",
                         device_id=device_id,
                         failure_code="device_change_requires_quiesce",
-                    )
+                    ),
                 )
+            if record:
+                self._gpu_phase = "validating"
+                self._gpu_failure_code = None
                 await self._publish_state()
-                return self.snapshot
-            self._gpu_phase = "validating"
-            self._gpu_failure_code = None
-            await self._publish_state()
             provisioning = await self._provisioning.inspect_gpu(
                 model_ids=(model_id,),
                 explicit_intent=True,
                 verify_checksums=False,
             )
             status = provisioning.state_for(model_id).status
+            phase: ProviderRuntimeGpuPhase
             if status == "ready":
                 runtime_state = _enum_value(getattr(self._gpu_runtime, "state", "idle"))
-                self._gpu_phase = (
+                phase = (
                     "ready"
                     if runtime_state == "ready"
                     and getattr(self._gpu_runtime, "configured_model_id", model_id) == model_id
                     else "available"
                 )
-                self._gpu_failure_code = None
             elif status in {"missing", "not_requested"}:
-                self._gpu_phase = "not_installed"
-                self._gpu_failure_code = status
+                phase = "not_installed"
             elif status == "downloading":
-                self._gpu_phase = "installing"
-                self._gpu_failure_code = status
+                phase = "installing"
             else:
-                self._gpu_phase = "invalid"
-                self._gpu_failure_code = status
-            await self._emit_diagnostic(
+                phase = "invalid"
+            failure_code = None if status == "ready" else status
+            return await settle(
+                phase,
+                failure_code,
                 ProviderRuntimeDiagnostic(
                     event="gpu_readiness",
                     outcome="ready" if status == "ready" else "unavailable",
-                    phase=self._gpu_phase,
+                    phase=phase,
                     device_id=device_id,
                     model_id=model_id,
-                    failure_code=None if status == "ready" else status,
-                )
+                    failure_code=failure_code,
+                ),
             )
-            await self._publish_state()
-            return self.snapshot
 
     async def replace_provider(
         self,
@@ -1265,19 +1277,23 @@ class LocalASRProviderRuntimeOwner:
                     model_id = LOCAL_GPU_MODEL_BY_PROVIDER[
                         next(iter(targets.values())).request.provider_id
                     ]
+                    resident_model_id = getattr(self._gpu_runtime, "configured_model_id", None)
+                    preserve_resident = (
+                        request.reason == "settings_restart"
+                        and getattr(self._gpu_runtime, "configured_device_id", None)
+                        == request.device_id
+                        and resident_model_id is not None
+                        and resident_model_id != model_id
+                    )
                     readiness = await self._inspect_gpu_readiness(
                         explicit_intent=True,
                         device_id=request.device_id,
                         allow_device_change=True,
                         model_id=model_id,
+                        record=not preserve_resident,
                     )
                     if readiness.gpu.phase not in {"available", "ready"}:
-                        if (
-                            request.reason == "settings_restart"
-                            and readiness.gpu.configured_device_id == request.device_id
-                            and readiness.gpu.configured_model_id is not None
-                            and readiness.gpu.configured_model_id != model_id
-                        ):
+                        if preserve_resident:
                             return readiness
                         unavailable_phase = readiness.gpu.phase
                         unavailable_failure_code = readiness.gpu.failure_code

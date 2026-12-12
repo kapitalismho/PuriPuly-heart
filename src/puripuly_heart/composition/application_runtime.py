@@ -1848,7 +1848,12 @@ def compose_application_runtime(
             )
         )
         if result.status != "applied":
-            raise ProviderRuntimeConvergenceError(f"GPU settings restart {result.status}")
+            raise ProviderRuntimeConvergenceError(
+                f"GPU settings restart {result.status}",
+                causes=(
+                    (result.failure_diagnostics,) if result.failure_diagnostics is not None else ()
+                ),
+            )
 
     chatgpt_session = ChatGptSession(secret_store=create_settings_secret_store)
     chatgpt_account = ChatGptAccountOwner(
