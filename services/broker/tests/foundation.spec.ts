@@ -7,6 +7,7 @@ describe('broker foundation', () => {
   it('publishes the Broker boundary and managed trial policy', async () => {
     const managedPath = {
       provider: 'OpenRouter',
+      startupReason: 'llm_start',
       models: [
         'google/gemma-4-26b-a4b-it',
         'google/gemma-4-31b-it',
@@ -68,6 +69,15 @@ describe('broker foundation', () => {
       },
       managedTrialPolicy: {
         managedPath,
+        postReleaseRoutes: {
+          translation: { method: 'POST', endpoint: '/api/v1/chat/completions', models: managedPath.models },
+          voiceDecision: {
+            method: 'POST',
+            endpoint: '/api/alpha/decisions',
+            model: 'perplexity/pplx-decider-v1.3:free',
+            provider: { only: ['perplexity'], allow_fallbacks: false },
+          },
+        },
         budget: { currency: 'USD', hardLimit: 0.07, limitReset: null },
         onboardingCostAccounting: {
           scope: 'llm-only',

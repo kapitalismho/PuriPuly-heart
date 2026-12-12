@@ -91,7 +91,8 @@ export async function receivePhoto(
       }),
     }));
     if (upstream.ok && upstream.body && upstream.headers.get('content-type')?.split(';')[0] === 'text/event-stream') {
-      return responseStream(upstream, abort, request.signal, settle, release, context, { photo: true });
+      return responseStream({ response: upstream, signal: abort.signal }, { source: request.signal, settle,
+        cancel: () => abort.abort(), release: () => { abort.abort(); release(); }, context, photo: true });
     }
     abort.abort();
     await upstream.body?.cancel();

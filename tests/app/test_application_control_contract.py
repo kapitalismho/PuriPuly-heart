@@ -5,6 +5,7 @@ import json
 import logging
 import socket
 import sys
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -30,14 +31,20 @@ from puripuly_heart.app.services.overlay.overlay_application import OverlayAppli
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
 )
-from puripuly_heart.app.wiring import wiring_audio_test
+from puripuly_heart.app.wiring import wiring_audio_test, wiring_runtime_pipeline
 from puripuly_heart.composition import application_runtime
 from puripuly_heart.composition.headless_application import (
     HeadlessApplicationPresentation,
     compose_headless_application,
 )
-from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, SecretsIntent
+from puripuly_heart.config.settings_vnext.schema import (
+    AppSettingsVNext,
+    PhotoIntent,
+    SecretsIntent,
+    STTIntent,
+)
 from puripuly_heart.config.settings_vnext.serialization import to_dict
+from puripuly_heart.core.asr_worker import ASRWorkerDevice
 from puripuly_heart.core.audio.format import AudioFrameF32
 from puripuly_heart.core.audio.source import (
     MicrophoneTestRouteObservation,
@@ -55,6 +62,9 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureTargetResolution,
     PeerCaptureTargetStatus,
 )
+from puripuly_heart.core.storage.secrets import EncryptedFileSecretStore
+from puripuly_heart.core.voice_input import VoiceInputRuntime
+from puripuly_heart.core.vrchat_scene_service import VrchatSceneService
 from puripuly_heart.domain.events import (
     SelfTurnPresentation,
     SelfTurnTargetPresentation,
@@ -63,9 +73,11 @@ from puripuly_heart.domain.events import (
 )
 from puripuly_heart.domain.models import Transcript, Translation
 from tests.app.test_overlay_process_manager import FakeOverlayManagedProcess
+from tests.helpers.scoped_provider_sessions import _deepgram_result
+from tests.providers.test_deepgram_reuse import _InstalledSdkWire
 
 
-def isolated_settings(path, *, osc=None):
+def isolated_settings(path, *, osc=None, stt=None, photo=None):
     settings = AppSettingsVNext()
     settings = replace(
         settings,
@@ -73,6 +85,8 @@ def isolated_settings(path, *, osc=None):
             settings.intent,
             secrets=SecretsIntent(backend="encrypted_file", encrypted_file_path="secrets.json"),
             osc=osc if osc is not None else replace(settings.intent.osc, connection_mode="off"),
+            stt=stt if stt is not None else settings.intent.stt,
+            photo=photo if photo is not None else settings.intent.photo,
             telemetry=replace(settings.intent.telemetry, enabled=False),
         ),
     )
@@ -174,6 +188,65 @@ async def test_failed_shared_control_publication_holds_settings_until_osc_receiv
         assert discover(settings) is None
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as contender:
             contender.bind(address)
+
+
+@pytest.mark.asyncio
+async def test_voice_input_failure_is_not_activation_and_invalid_edits_preserve_other_domains(
+    tmp_path, monkeypatch, memory_osc_transports
+) -> None:
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(path)
+    voice_input = VoiceInputRuntime()
+    presentation = HeadlessApplicationPresentation()
+    app = application_runtime.compose_application_runtime(
+        presentation=presentation, config_path=path, voice_input=voice_input
+    )
+    presentation.application = app
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("voice-input-control")
+        resources = ("settings.current", "capture.channels", "overlay.status", "photo.status")
+        before = [await control.query(name, {}) for name in resources]
+
+        async def set_input(arguments):
+            accepted = await control.submit("voice_input.set", arguments, request_id=uuid4().hex)
+            result = await control.wait(accepted["operation_id"], timeout=5)
+            assert result["terminal"] is True
+            return result
+
+        initial = await control.query("voice_input.status", {})
+        assert initial["enabled"] is False and initial["worker_running"] is False
+        for invalid in (
+            {"enabled": 1},
+            {"enabled": True, "hand": []},
+            {"enabled": True, "ready": True},
+            {"hand": "left"},
+        ):
+            assert (await set_input(invalid))["status"] == "rejected"
+        assert await control.query("voice_input.status", {}) == initial
+
+        with monkeypatch.context() as stage:
+            stage.setenv("PURIPULY_HEART_NATIVE_RESOURCE_ROOT", str(tmp_path / "no-assets"))
+            failed = await set_input({"enabled": True})
+        assert failed["status"] == "failed"
+        attempted = failed["voice_input"]
+        assert attempted["enabled"] is True and attempted["hand"] == "left"
+        assert attempted["worker_running"] is False and attempted["ready"] is False
+        assert attempted["reason"] == "actions_missing"
+        assert (await control.query("voice_input.status", {}))["session"] == attempted["session"]
+        disabled = await set_input({"enabled": False})
+        assert disabled["status"] == "applied"
+        assert disabled["voice_input"]["enabled"] is False
+        assert disabled["voice_input"]["session"] is None
+        assert [await control.query(name, {}) for name in resources] == before
+    finally:
+        await app.stop()
+    with monkeypatch.context() as stage:
+        stage.setenv("PURIPULY_HEART_NATIVE_RESOURCE_ROOT", str(tmp_path / "no-assets"))
+        with pytest.raises(RuntimeError, match="closed"):
+            await voice_input.configure(enabled=True)
 
 
 class ObservedLock(asyncio.Lock):
@@ -1134,7 +1207,9 @@ async def test_settings_apply_and_read_secondary_source_language(tmp_path, monke
     path = tmp_path / "settings.json"
     isolated_settings(path)
     settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["settings_version"] = 61
     settings["intent"]["stt"]["provider"] = "gemini_transcribe"
+    settings["intent"]["stt"]["gemini_transcribe"]["model"] = "gemini-3.5-transcribe-live"
     settings["intent"]["languages"]["source_language"] = "ko"
     settings["intent"]["languages"]["target_language"] = "en"
     path.write_text(json.dumps(settings), encoding="utf-8")
@@ -1144,6 +1219,7 @@ async def test_settings_apply_and_read_secondary_source_language(tmp_path, monke
         control = app.control()
         control.bind_instance("secondary-source-control")
         catalog = await control.query("settings.choices", {})
+        assert catalog["models"]["stt"]["gemini_transcribe"] == ["gemini-transcribe-live-1"]
         choices = catalog["choices"]["languages"]
         assert choices["secondary_source_unset"] == ""
         assert set(choices["secondary_source_codes"]) == set(choices["codes"]) - {"ko"}
@@ -1154,6 +1230,9 @@ async def test_settings_apply_and_read_secondary_source_language(tmp_path, monke
         )
         assert (await control.wait(pending["operation_id"], timeout=5))["status"] == "applied"
         current = await control.query("settings.current", {})
+        assert current["settings"]["intent"]["stt"]["gemini_transcribe"]["model"] == (
+            "gemini-transcribe-live-1"
+        )
         languages = current["settings"]["intent"]["languages"]
         assert languages["secondary_source_language"] == "en"
         assert languages["source_language"] == "ko"
@@ -1815,6 +1894,109 @@ async def test_declared_extension_secret_roundtrip_is_private_and_revision_safe(
         await app.stop()
 
 
+async def test_composed_rolling_probe_uses_saved_credential_edits(
+    tmp_path, monkeypatch, memory_osc_transports
+):
+    from puripuly_heart.core import network_clients
+
+    passphrase = "isolated-test-passphrase"
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", passphrase)
+    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
+    path = tmp_path / "settings.json"
+    isolated_settings(
+        path,
+        stt=STTIntent(provider="rolling_free", cloud_free_tier_providers=["deepgram"]),
+        photo=PhotoIntent(enabled=False),
+    )
+    key = "deepgram_api_key"
+    credentials = {
+        "initial": "synthetic-original-key",
+        "replaced": "synthetic-replacement-key",
+        "restored": "synthetic-restored-key",
+    }
+    vault = EncryptedFileSecretStore(tmp_path / "secrets.json", passphrase=passphrase)
+    vault.set(key, credentials["initial"])
+    labels = {f"Token {value}": phase for phase, value in credentials.items()}
+    connections = []
+    final = _deepgram_result("synthetic recognition", from_finalize=True).model_dump_json()
+
+    class RecognitionWire(_InstalledSdkWire):
+        transport = SimpleNamespace(abort=lambda: None)
+
+        async def send(self, payload):
+            if isinstance(payload, str) and json.loads(payload)["type"] == "Finalize":
+                self.messages.put_nowait(final)
+
+    @asynccontextmanager
+    async def connect(_url, *, additional_headers, **_options):
+        connections.append(labels.get(additional_headers.get("Authorization"), "unexpected"))
+        wire = RecognitionWire()
+        try:
+            yield wire
+        finally:
+            await wire.close()
+
+    monkeypatch.setattr(network_clients, "external_websocket_connect", connect)
+    monkeypatch.setattr(
+        wiring_runtime_pipeline,
+        "_default_vrchat_scene_service",
+        lambda: VrchatSceneService(
+            snapshots=SimpleNamespace(snapshots=lambda: ()),
+            log_directory=tmp_path / "empty-scene",
+        ),
+    )
+    app = compose_headless_application(path)
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("rolling-credential-control")
+
+        async def run(command, arguments, *, request_id):
+            admitted = await control.submit(command, arguments, request_id=request_id)
+            receipt = await control.wait(admitted["operation_id"], timeout=5)
+            assert receipt["terminal"] is True
+            return receipt
+
+        async def self_channel():
+            return (await control.query("capture.channels", {}))["channels"]["self"]
+
+        prepared = await self_channel()
+        assert prepared["runtime_provider"] == "rolling_free"
+        generation = prepared["provider"]["generation"]
+        assert not prepared["effective_active"] and not connections
+
+        observed = {}
+        for phase in ("initial", "replaced", "deleted", "restored"):
+            before = len(connections)
+            if phase != "initial":
+                value = credentials.get(phase)
+                args = {"name": key}
+                if value is not None:
+                    args["value"] = value
+                command = "secrets.delete" if value is None else "secrets.set"
+                edit = await run(command, args, request_id=phase)
+                assert edit["status"] == "applied"
+                if vault.get(key) != value:
+                    pytest.fail(f"{phase}: applied secret edit did not match the saved value")
+                assert len(connections) == before, f"{phase}: edit opened a connection"
+
+            probe = await run("recognition.probe", {"channel": "self"}, request_id=f"probe-{phase}")
+            assert probe["configured_provider"] == "rolling_free"
+            assert probe["captured_generation"] == probe["current_generation"] == generation
+            observed[phase] = (connections[before:], probe["status"], probe["exercised_provider"])
+
+        assert observed == {
+            "initial": (["initial"], "applied", "deepgram"),
+            "replaced": (["replaced"], "applied", "deepgram"),
+            "deleted": ([], "failed", None),
+            "restored": (["restored"], "applied", "deepgram"),
+        }
+        channel = await self_channel()
+        assert not channel["desired_active"] and not channel["effective_active"]
+    finally:
+        await app.stop()
+
+
 class LoudnessEngine:
     def speech_probability(self, samples, *, sample_rate_hz):
         return 0.9 if float(np.max(np.abs(samples))) > 0.1 else 0.05
@@ -2382,6 +2564,46 @@ async def test_activation_notice_cli_catalog_apply_and_durable_reload(
         await restarted.stop()
 
 
+@pytest.mark.asyncio
+async def test_chatbox_format_cli_apply_remembers_custom_template(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(path)
+    app = compose_headless_application(path)
+    key = "chatbox.source.format"
+    custom = "[{translation}]\\n{original}"
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("chatbox-format-control")
+        catalog = await control.query("settings.choices", {})
+        assert catalog["field_schemas"][key] == {"type": "string", "free_form": False}
+
+        async def apply(value: object, request_id: str) -> tuple[str, dict]:
+            submitted = await control.submit(
+                "settings.apply", {"changes": {key: value}}, request_id=request_id
+            )
+            result = await control.wait(submitted["operation_id"], timeout=5)
+            osc = (await control.query("settings.current", {}))["settings"]["intent"]["osc"]
+            return result["status"], osc
+
+        status, osc = await apply(custom, "custom-format")
+        assert status == "applied"
+        assert (osc["chatbox_source_format"], osc["chatbox_custom_format"]) == (custom, custom)
+
+        status, osc = await apply("{original} ({translation})", "standard-format")
+        assert status == "applied"
+        assert osc["chatbox_source_format"] == "{original} ({translation})"
+        assert osc["chatbox_custom_format"] == custom
+
+        for index, invalid in enumerate(("{original}", "{translation}" + "x" * 120, None, 1)):
+            status, after = await apply(invalid, f"invalid-format-{index}")
+            assert status == "rejected"
+            assert after == osc
+    finally:
+        await app.stop()
+
+
 class _ManagedStatusApplication(UiManagedRuntimeAdapter):
     def state(self):
         return SimpleNamespace(peer_translation_eula_accepted=False)
@@ -2604,7 +2826,7 @@ async def test_control_model_commands_download_import_delete_cancel_and_report_a
             model_root=tmp_path / "models",
             choices=(
                 ModelAssetChoice(
-                    "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
+                    "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
                     "Granite",
                     "d",
                     "asr",
@@ -2620,7 +2842,7 @@ async def test_control_model_commands_download_import_delete_cancel_and_report_a
         download = await control.submit(
             "models.download",
             {
-                "model_id": "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
+                "model_id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
                 "source": "hf-mirror",
             },
             request_id="download",
@@ -2629,7 +2851,7 @@ async def test_control_model_commands_download_import_delete_cancel_and_report_a
         assert (await control.query("models.status", {}))["assets"][0]["status"] == "downloading"
         cancel = await control.submit(
             "models.cancel",
-            {"model_id": "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu"},
+            {"model_id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu"},
             request_id="cancel",
         )
         assert (await control.wait(cancel["operation_id"], timeout=5))["status"] == "cancelled"
@@ -2695,23 +2917,29 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
         catalog = await control.query("settings.choices", {})
         local_choices = {
             "local_cpu_auto",
-            "local_granite",
+            "local_cohere_gpu",
             "local_gigaam",
             "local_fun_asr_nano",
-            "local_fun_asr_mlt_nano",
-            "local_parakeet_ja",
+            "local_cohere_nano",
+            "local_kanaria_ja",
             "local_qwen_gpu",
         }
         for field in ("stt.provider", "peer_stt.provider"):
             choices = set(catalog["choices"][field])
             assert local_choices <= choices
-            assert not choices & {"local_qwen", "local_parakeet_v3", "local_orukeet"}
+            assert not choices & {
+                "local_qwen",
+                "local_parakeet_v3",
+                "local_orukeet",
+                "local_granite",
+                "local_fun_asr_mlt_nano",
+            }
         for index, (command, arguments, expected) in enumerate(
             (
                 (
                     "provider.apply",
-                    {"self": "local_granite", "peer": "local_gigaam"},
-                    ("local_granite", "local_gigaam"),
+                    {"self": "local_cohere_nano", "peer": "local_gigaam"},
+                    ("local_cohere_nano", "local_gigaam"),
                 ),
                 (
                     "provider.apply",
@@ -2730,8 +2958,8 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
                 ),
                 (
                     "provider.apply",
-                    {"channel": "peer", "provider": "local_fun_asr_mlt_nano"},
-                    ("local_cpu_auto", "local_fun_asr_mlt_nano"),
+                    {"channel": "peer", "provider": "local_cohere_nano"},
+                    ("local_cpu_auto", "local_cohere_nano"),
                 ),
             )
         ):
@@ -2753,7 +2981,108 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
                 assert not effective[channel]["effective_active"]
         persisted = json.loads(path.read_text(encoding="utf-8"))["intent"]
         assert persisted["stt"]["provider"] == "local_cpu_auto"
-        assert persisted["peer_stt"]["provider"] == "local_fun_asr_mlt_nano"
+        assert persisted["peer_stt"]["provider"] == "local_cohere_nano"
+    finally:
+        await app.stop()
+
+
+@pytest.mark.parametrize(
+    ("device_id", "recovery"),
+    [
+        pytest.param("auto", None, id="auto"),
+        pytest.param("vulkan-index-0", None, id="named"),
+        pytest.param("auto", "failed", id="failed"),
+        pytest.param("auto", "incomplete", id="incomplete"),
+    ],
+)
+async def test_gpu_only_apply_preserves_saved_preference_through_runtime_outcome(
+    tmp_path, monkeypatch, memory_osc_transports, device_id, recovery
+):
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    stt = AppSettingsVNext().intent.stt
+    isolated_settings(
+        path,
+        stt=replace(
+            stt,
+            provider=stt.provider if recovery is None else "local_qwen_gpu",
+            gpu_device_id="previous-device",
+        ),
+    )
+    app = compose_headless_application(path)
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("gpu-preference")
+        if device_id != "auto":
+            device = ASRWorkerDevice(
+                device_id=device_id,
+                registry_index=0,
+                name="Test GPU",
+                description="Test GPU",
+                device_type="discrete",
+                memory_total_bytes=8_000_000_000,
+                memory_free_bytes=4_000_000_000,
+            )
+            snapshot = control.pipeline.local_asr_runtime.snapshot
+            control.gpu().observe_runtime(
+                replace(snapshot, gpu=replace(snapshot.gpu, phase="idle", devices=(device,)))
+            )
+            choices = (await control.query("settings.choices", {}))["choices"]["stt.gpu_device_id"]
+            assert any(choice["value"] == device_id and choice["available"] for choice in choices)
+        current = await control.query("settings.current", {})
+        original_bytes = path.read_bytes()
+        rejected = await control.submit(
+            "settings.apply",
+            {"changes": {"stt.gpu_device_id": "unknown-device"}},
+            request_id="invalid-gpu",
+        )
+        receipt = await control.wait(rejected["operation_id"], timeout=5)
+        assert receipt["status"] == "rejected" and receipt["terminal"]
+        assert receipt["error"]["code"] == "invalid_arguments"
+        assert await control.query("settings.current", {}) == current
+        assert path.read_bytes() == original_bytes
+
+        attempts = []
+        if recovery is not None:
+            capture = control.pipeline.self_capture
+            monkeypatch.setattr(capture, "_desired_active", True)
+            runtime = control.pipeline.local_asr_runtime
+
+            async def recover(request, *, quiesce):
+                attempts.append(
+                    (request.device_id, tuple(c.request.channel for c in request.channels))
+                )
+                if recovery == "failed":
+                    capture.invalidate_intent()
+                    raise RuntimeError("controlled GPU activation failure")
+                return runtime.snapshot
+
+            monkeypatch.setattr(runtime, "recover_gpu", recover)
+
+        submitted = await control.submit(
+            "settings.apply",
+            {"changes": {"stt.gpu_device_id": device_id}},
+            request_id="select-gpu",
+            expected_revision=current["revision"],
+        )
+        receipt = await control.wait(submitted["operation_id"], timeout=5)
+        expected = "applied" if recovery is None else "degraded"
+        assert receipt["terminal"] and receipt["status"] == expected
+        assert receipt["transaction"]["status"] == f"settings_commit_success_runtime_{expected}"
+        assert attempts == ([] if recovery is None else [(device_id, ("self",))])
+        updated = await control.query("settings.current", {})
+        assert updated["revision"] == receipt["revision"] == current["revision"] + 1
+        expected_intent = deepcopy(current["settings"]["intent"])
+        expected_intent["stt"]["gpu_device_id"] = device_id
+        assert updated["settings"]["intent"] == expected_intent
+        assert app._input_runtime.self_capture.settings_provider().config.gpu_device_id == device_id
+        persisted = json.loads(path.read_text(encoding="utf-8"))["intent"]
+        assert persisted["stt"]["gpu_device_id"] == device_id
+        channels = (await control.query("capture.channels", {}))["channels"]
+        assert channels["self"]["desired_active"] is (recovery == "incomplete")
+        assert not channels["self"]["effective_active"]
+        assert not channels["peer"]["desired_active"]
     finally:
         await app.stop()
 

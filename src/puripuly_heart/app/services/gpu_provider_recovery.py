@@ -149,7 +149,8 @@ class GpuProviderRecoveryOwner:
                     quiesce=execution.quiesce,
                 )
                 if channels and (
-                    snapshot.gpu.retry_required
+                    snapshot.gpu.phase not in {"available", "ready"}
+                    or snapshot.gpu.retry_required
                     or not channels.issubset(snapshot.gpu.active_channels)
                 ):
                     execution.on_incomplete(snapshot)

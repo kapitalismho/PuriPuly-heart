@@ -30,7 +30,7 @@ from puripuly_heart.core.diagnostic_validation import (
 from puripuly_heart.core.first_party_http import is_cf_ray
 from puripuly_heart.core.lifecycle import LIFECYCLE_SHUTDOWN_PHASE_ORDER
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    LOCAL_QWEN_GPU_MODEL_ID,
+    LOCAL_GPU_MODEL_IDS,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
 )
 from puripuly_heart.core.messages import (
@@ -218,6 +218,7 @@ _ENUM_FIELDS = {
             "service_turn_exhausted",
             "service_busy",
             "request_too_large",
+            "request_rejected",
             "service_allowance_exhausted",
             "service_shutdown",
             "unsupported_protocol",
@@ -234,7 +235,7 @@ _ENUM_FIELDS = {
     "audio_restore_peer": frozenset(
         {"not_needed", "restored", "skipped", "failed", "cleanup_pending"}
     ),
-    "model_id": frozenset((*REQUIRED_CPU_LOCAL_STT_MODEL_IDS, LOCAL_QWEN_GPU_MODEL_ID)),
+    "model_id": frozenset((*REQUIRED_CPU_LOCAL_STT_MODEL_IDS, *LOCAL_GPU_MODEL_IDS)),
     "destination": frozenset(
         {
             "conversation_feed",
@@ -293,9 +294,7 @@ _ENUM_FIELDS = {
             "gpu",
             "whisper",
             "faster_whisper",
-            "parakeet",
-            "sherpa",
-            "sherpa_onnx",
+            "kanaria",
             "custom",
             "managed",
             "custom_http",

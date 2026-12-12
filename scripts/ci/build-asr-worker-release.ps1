@@ -56,10 +56,15 @@ try {
     $expected = @($sources.files.PSObject.Properties.Name)
     if (@(Compare-Object $actual $expected).Count -ne 0) { throw "Current-build runtime inventory differs from installed DLLs" }
     $linkManifest = Get-Content -LiteralPath $sources.link_manifest -Raw | ConvertFrom-Json
-    if (-not $linkManifest.shared -or [string]::IsNullOrWhiteSpace($linkManifest.module_dir)) {
+    if (-not $linkManifest.shared -or -not $linkManifest.backend_dl -or [string]::IsNullOrWhiteSpace($linkManifest.module_dir)) {
         throw "Current-build transcribe manifest does not describe dynamic shared backends"
     }
-    $installManifest = Join-Path (Split-Path -Parent (Split-Path -Parent $sources.link_manifest)) "build\install_manifest.txt"
+    if (@(Compare-Object @("cpu", "vulkan") @($linkManifest.backends)).Count -ne 0) {
+        throw "ASR runtime must contain only CPU and Vulkan backends"
+    }
+    $prefix = Split-Path -Parent (Split-Path -Parent $sources.link_manifest)
+    $abiHash = (Get-Content -Raw -LiteralPath (Join-Path $prefix "$($linkManifest.include_dir)\transcribe.abihash")).Trim()
+    $installManifest = Join-Path $prefix "build\install_manifest.txt"
     $installedDlls = @(Get-Content -LiteralPath $installManifest | Where-Object {
         [IO.Path]::GetExtension($_) -eq ".dll"
     } | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object -Unique)
@@ -98,6 +103,12 @@ try {
         build_id = $buildId
         target_dir = $TargetDir
         cpu_selection = "upstream-cpuid"
+        engine = [ordered]@{
+            version = $linkManifest.version
+            commit = $linkManifest.commit
+            public_header_hash = $abiHash
+            backends = $linkManifest.backends
+        }
         files = $inventory
     }
     $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $oldInventory -Encoding utf8NoBOM

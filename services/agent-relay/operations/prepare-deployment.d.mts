@@ -10,4 +10,5 @@ export function prepareDeployment(options: {
 export function verifyDeploymentSchema(options: {
   payload: unknown;
   initializedOnly?: boolean;
-}): Promise<void>;
+  applyingMigrations?: boolean;
+}): Promise<boolean>;

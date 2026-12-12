@@ -16,18 +16,21 @@ from puripuly_heart.app.services.local_asr.local_asr_cpu_repair import (
     LocalASRCpuRepairOwner,
     LocalASRCpuRepairRequest,
 )
-from puripuly_heart.app.services.local_asr.local_asr_readiness import LocalASRReadinessOwner
+from puripuly_heart.app.services.local_asr.local_asr_readiness import (
+    LocalASRReadinessGpuValidator,
+    LocalASRReadinessOwner,
+)
 from puripuly_heart.app.services.local_asr.local_asr_selection import (
     local_asr_status_for_provider,
     required_local_asr_model_ids,
 )
 from puripuly_heart.app.services.peer_application import PeerApplicationOwner
-from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimePort,
     ProviderRuntimeChannelSnapshot,
 )
 from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRProvisioningPort
+from puripuly_heart.core.peer_capture import PeerCaptureAdmissionStatus
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
 
 from .wiring_composition import (
@@ -80,10 +83,8 @@ class LocalASRApplicationRuntime:
         *,
         activation_generation: int | None = None,
     ) -> bool:
-        return await self.readiness.ensure_peer_ready(
-            activation_generation=activation_generation,
-            gpu_provider_id=STTProviderName.LOCAL_QWEN_GPU.value,
-        )
+        result = await self.readiness.admit_peer(activation_generation=activation_generation)
+        return result.status is PeerCaptureAdmissionStatus.ADMITTED
 
     async def close(self) -> None:
         self.cpu_repair.reset_all()
@@ -97,9 +98,7 @@ def compose_local_asr_application(
     self_capture_provider: Callable[[], SelfCaptureSessionOwner | None],
     peer_provider: Callable[[], PeerApplicationOwner],
     provisioning_provider: Callable[[], LocalASRProvisioningPort],
-    gpu_state_provider: Callable[[], str],
-    retain_gpu_pending: Callable[[LocalASRChannel], None],
-    validate_gpu_activation: Callable[[], Awaitable[bool]],
+    validate_gpu_activation: LocalASRReadinessGpuValidator,
     dashboard_enabled_sink: Callable[[bool], None],
     dashboard_needs_key_sink: Callable[[bool], None],
     message_sink: Callable[[str], None],
@@ -129,7 +128,6 @@ def compose_local_asr_application(
         runtime_available=lambda: runtime_provider() is not None,
         self_capture_provider=self_capture_provider,
         peer=peer_provider,
-        gpu_state_provider=gpu_state_provider,
         provisioning_snapshot=lambda: provisioning_provider().snapshot,
     )
     notice = LocalASRNoticeProjector(
@@ -148,9 +146,7 @@ def compose_local_asr_application(
 
     effects = LocalASRApplicationEffectsAdapter(
         self_capture_provider=self_capture_provider,
-        peer=peer_provider,
         cpu_repair=repair,
-        retain_gpu_pending=retain_gpu_pending,
         repair_request=lambda status, channel, generation: repair().request_repair(
             LocalASRCpuRepairRequest(
                 status=status,
@@ -187,8 +183,6 @@ def compose_local_asr_application(
         rebuild_self_provider=rebuild_self_provider,
         probe_self_provider=probe_self_provider,
         validate_gpu_activation=validate_gpu_activation,
-        gpu_state_provider=gpu_state_provider,
-        retain_gpu_pending=retain_gpu_pending,
         load_log_sink=load_log_sink,
     )
     return LocalASRApplicationRuntime(

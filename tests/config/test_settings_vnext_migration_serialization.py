@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from puripuly_heart.config.settings_vnext.preset_projection import snapshot_preset
 from puripuly_heart.config.settings_vnext.schema import (
     VNEXT_SETTINGS_SCHEMA_VERSION,
     AppSettingsVNext,
@@ -58,6 +59,48 @@ def _write_json_bytes(path: Path, data: dict[str, Any]) -> bytes:
     raw_bytes = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
     path.write_bytes(raw_bytes)
     return raw_bytes
+
+
+@pytest.mark.parametrize(
+    ("settings_version", "saved_model", "expected_model"),
+    [
+        (61, "gemini-3.5-transcribe-live", "gemini-transcribe-live-1"),
+        (61, "custom-live-model", "custom-live-model"),
+        (VNEXT_SETTINGS_SCHEMA_VERSION, "gemini-3.5-transcribe-live", "gemini-3.5-transcribe-live"),
+    ],
+)
+def test_gemini_default_model_switch_preserves_stt_choices_and_saved_presets(
+    tmp_path, settings_version, saved_model, expected_model
+):
+    defaults = AppSettingsVNext()
+    raw = _serialization().to_dict(defaults)
+    raw["settings_version"] = settings_version
+    intent = raw["intent"]
+    intent["stt"]["provider"] = "rolling_free"
+    intent["stt"]["gemini_transcribe"]["model"] = saved_model
+    intent["stt"]["low_latency_vad_hangover_ms"] = 420
+    intent["stt"]["custom_terms"]["en"] = ["PuriPuly"]
+    intent["peer_stt"]["provider"] = "gemini_transcribe"
+    preset = intent["presets"]["slots"][0]
+    configuration = snapshot_preset(defaults)
+    configuration["stt"]["provider"] = "gemini_transcribe"
+    configuration["stt"]["gemini_transcribe"]["model"] = saved_model
+    configuration["peer_stt"]["provider"] = "rolling_free"
+    preset["configuration"] = configuration
+
+    path = tmp_path / "settings.json"
+    _write_json_bytes(path, raw)
+    loaded = _compat().load_vnext_settings(path)
+    assert loaded.ok
+    persisted = json.loads(path.read_text(encoding="utf-8"))
+    intent["stt"]["gemini_transcribe"]["model"] = expected_model
+    preset["configuration"]["stt"]["gemini_transcribe"]["model"] = expected_model
+    assert persisted["intent"] == intent
+    assert persisted["settings_version"] == VNEXT_SETTINGS_SCHEMA_VERSION
+
+    reopened = _compat().load_vnext_settings(path)
+    assert reopened.ok and not reopened.migrated
+    assert reopened.settings == loaded.settings
 
 
 @pytest.mark.parametrize(("version", "model"), [(55, "scribe_v2_realtime"), (56, "scribe_v3_live")])
@@ -117,6 +160,45 @@ def test_concurrency_upgrade_preserves_custom_values_and_runs_once(
         == expected
     )
     assert tuple(tmp_path.glob("settings.json.pre-v*.bak")) == backups
+
+
+@pytest.mark.parametrize(
+    ("version", "saved_hangover", "expected"),
+    [
+        (59, 500, 400),
+        (60, 500, 400),
+        (60, None, 400),
+        (60, 0, 0),
+        (60, 600, 600),
+        (60, 700, 700),
+        (61, 500, 500),
+    ],
+)
+def test_self_hangover_upgrade_preserves_custom_values_and_runs_once(
+    tmp_path: Path, version: int, saved_hangover: int | None, expected: int
+) -> None:
+    raw = _serialization().to_dict(AppSettingsVNext())
+    raw["settings_version"] = version
+    if saved_hangover is None:
+        raw["intent"]["stt"].pop("low_latency_vad_hangover_ms")
+    else:
+        raw["intent"]["stt"]["low_latency_vad_hangover_ms"] = saved_hangover
+    peer = raw["intent"]["desktop_audio"].copy()
+    path = tmp_path / "settings.json"
+    original = _write_json_bytes(path, raw)
+
+    result = _compat().load_vnext_settings(path)
+
+    assert result.ok
+    assert result.settings.intent.stt.low_latency_vad_hangover_ms == expected
+    persisted = json.loads(path.read_text(encoding="utf-8"))
+    assert persisted["intent"]["stt"]["low_latency_vad_hangover_ms"] == expected
+    assert persisted["intent"]["desktop_audio"] == peer
+    if version < 61:
+        assert result.backup_path.read_bytes() == original
+    reopened = _compat().load_vnext_settings(path)
+    assert reopened.ok and not reopened.migrated
+    assert reopened.settings.intent.stt.low_latency_vad_hangover_ms == expected
 
 
 def test_main_input_first_launch_flag_survives_reload_and_defaults_off(

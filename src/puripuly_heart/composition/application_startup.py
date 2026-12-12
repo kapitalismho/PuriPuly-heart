@@ -60,7 +60,7 @@ class ApplicationStartupAdapter:
         self.settings.remember_projection(loaded_settings)
         await self.provisioning.inspect_cpu()
         await self.provisioning.inspect_gpu(
-            explicit_intent=self.gpu_state().selected_provider_requires_model,
+            explicit_intent=bool(self.gpu_state().selected_model_ids),
         )
         settings = self.settings.canonical
         if settings is None:

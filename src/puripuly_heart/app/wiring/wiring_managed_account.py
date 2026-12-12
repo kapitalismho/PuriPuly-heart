@@ -108,6 +108,7 @@ class ManagedTranslationRuntimeAccess:
         TranslationRuntimeConfigurationPort | None,
     ]
     rebuild_llm: Callable[[], Awaitable[object]]
+    ensure_selected: Callable[[], Awaitable[bool]] | None = None
 
     def presence(self) -> tuple[bool, bool]:
         runtime = self.llm_runtime_provider()
@@ -508,6 +509,7 @@ def compose_managed_account(
         founder_route=usage_owner.should_route_to_founder_letter,
         pending_sink=auth_owner.set_pending,
         runtime_ensurer=runtime.ensure,
+        ensure_selected_runtime=runtime.ensure_selected,
         usage_refresh_sink=usage_owner.schedule_usage_refresh,
         usage_refresh_now=lambda: usage_owner.refresh(auto_show_founder_letter=False),
         runtime_sink=lambda enabled: _set_runtime_enabled(

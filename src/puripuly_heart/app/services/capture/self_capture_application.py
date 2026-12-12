@@ -59,6 +59,13 @@ class SelfCaptureApplicationOwner:
             self.clear_gpu_pending()
         if enabled and self.runtime_available():
             self.mark_promo_eligible()
+        await self._apply_and_project(enabled)
+
+    async def resume_after_model_install(self) -> bool:
+        await self._apply_and_project(True)
+        return True
+
+    async def _apply_and_project(self, enabled: bool) -> None:
         snapshot = await self.run_switch(desired=enabled)
         if snapshot is None or snapshot.state is not SelfCaptureSessionState.ADMISSION_PENDING:
             self.dashboard_enabled_sink(

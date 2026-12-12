@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.13.0-blue" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.14.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
   <img src="https://img.shields.io/badge/python-3.14-yellow" alt="Python" />
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Platform" />
@@ -58,7 +58,7 @@ VRChatやDiscordを含む、さまざまな環境で使えます。
 - **双方向の音声翻訳** — 相手の音声も一緒に翻訳、VR字幕オーバーレイ対応
 - **写真翻訳** — VR内で撮った写真をすぐ翻訳、毎日無料で利用可能
 - **設定なしですぐ使える** — 自分で複雑に設定しなくても、内蔵エージェントが最適な体験を提供します。
-- **最強のローカルフルスタック** — Granite Speech 5.0からGemma 4まで、今一番効率的なモデルだけを搭載。
+- **ローカル音声認識と翻訳** — Cohere・Qwenの音声認識とGemmaの翻訳を自分のPCで実行できます。
 
 ## よくある質問
 
@@ -82,11 +82,11 @@ VRChatやDiscordを含む、さまざまな環境で使えます。
 ---
 
 ## 翻訳比較
-![文あたり平均エラーペナルティチャート。韓国語→英語/日本語/中国語（簡体）、216マルチターンサンプル、Gemba MQM評価、低いほど良い。青い棒はPuriPulyで使用できるモデル：GPT 6 Luna (0.189)、DeepSeek V4.1 Flash (0.452)、Gemma 4 26B A4B (0.639)、Index-Translate 35B (1.090)、Gemma 4 E4B QAT Q4 (1.927)。オレンジの棒は外部の比較対象：Qwen 3.8 Live Translate (1.168)、Papago (2.784)、Gemini 3.5 Translate (2.969)、Soniox Translate (3.501)、DeepL (3.938)、Google Translation (4.477)。Qwen 3.8、Gemini 3.5、Sonioxは文字誤り率（CER）が5%以下の結果のみを選別。評価モデル：GPT-6 Astra (high reasoning effort)。](../images/performance/1.png)
+![文あたり平均エラーペナルティチャート。韓国語→英語/日本語/中国語（簡体）、216マルチターンサンプル、Gemba MQM評価、低いほど良い。コーラルの棒はPuriPulyで使用できるモデル：GPT-6 Luna (0.189)、DeepSeek V4.1 Flash (0.452)、Gemma 4 26B A4B (0.639)、Index-Translate 35B A3B (1.090)、Gemma 4 E4B QAT Q4 (1.927)。グレーの棒は外部の比較対象：Qwen 3.8 Live Translate (1.168)、Papago (2.784)、Gemini 3.5 Live Translate (2.969)、Soniox Translate (3.501)、DeepL (3.938)、Google Translate (4.477)。Qwen 3.8、Gemini 3.5、Sonioxは文字誤り率（CER）が5%以下の結果のみを選別。評価モデル：GPT-6 Astra (high reasoning effort)。](../images/performance/1.png)
 
-![無料オプションの文あたり平均エラーペナルティ。韓国語から英語、日本語、中国語（簡体字）への翻訳。216件のマルチターンサンプルをGemba MQMで評価。低いほど良い。PuriPulyのIndex-Translate 35B (1.103)、VRCLS (2.694)、KiKitanのGemini 3.5 Live Translate (2.969)、VRCSのPLaMo 3 Translate 0.8B Q4 (3.932)、VRCTのDeepL (3.974)、KiKitanとVRCTのGoogle Translation (4.503)、OVR Overlay TranslatorのHy-MT2 1.8B Q4 (5.048)。Gemini 3.5 Live Translateは文字誤り率5%以下の224セルで集計。評価モデルはGPT-6 Astra（high reasoning effort）。](../images/performance/2.png)
+![無料オプションの文あたり平均エラーペナルティ。韓国語から英語、日本語、中国語（簡体字）への翻訳。216件のマルチターンサンプルをGemba MQMで評価。低いほど良い。各棒にスコアとPuriPuly比の倍率を表示。PuriPulyのIndex-Translate 35B A3B 1.103 (1.0×)、VRCLS 2.694 (2.4×)、KiKitanのGemini 3.5 Live Translate 2.969 (2.7×)、VRCSのPLaMo 3 Translate 0.8B Q4 3.932 (3.6×)、VRCTのDeepL 3.974 (3.6×)、KiKitanとVRCTのGoogle Translate 4.503 (4.1×)、OVR Overlay TranslatorのHy-MT2 1.8B Q4 5.048 (4.6×)。Gemini 3.5 Live Translateは文字誤り率（CER）5%以下の結果のみ選択。評価モデルはGPT-6 Astra（high reasoning effort）。](../images/performance/2.png)
 
-- 青い棒はベンチマーク時のPuriPuly構成です。
+- コーラルの棒はベンチマーク時のPuriPuly構成です。
 - マイクロソフトのGemba MQMフレームワークを使って実験しました。
 - 実際の会話に近づけるため、マルチターン環境で構成しました。
 - 全体の実験結果は[こちら](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)を参照してください。
@@ -144,7 +144,7 @@ VRChatやDiscordを含む、さまざまな環境で使えます。
 |--------|------------|------|------|
 | **Deepgram** | $200 | なし | カード登録不要 |
 | **ElevenLabs** | 10,000クレジット | 毎月更新 | カード登録不要 |
-| **Gemini 3.5 Transcribe** | 無料枠 | なし | 無料枠で実質無制限 |
+| **Gemini Transcribe Live 1** | 無料枠 | なし | 無料枠で実質無制限 |
 | **Alibaba Cloud** | モデルごと100万トークン | 90日 | シンガポールリージョン基準 |
 | **Alibaba Cloud** | ¥300 | 1年 | 中国国内の学生向け |
 
@@ -159,12 +159,12 @@ GPU推論はVulkanを使用しています。RadeonでもArcでも、ベンダ�
 
 | モデル | 実行環境 | 量子化 |
 |---|---|---|
-| Granite Speech 5.0 Multilingual | CPU | Q8_0 |
-| GigaAM-v3 e2e-CTC | CPU | Q8_0 |
+| Cohere Transcribe 2 Nano | CPU | Q8_0 |
+| GigaAM-v4 e2e-RNN-T | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
-| Fun-ASR-MLT-Nano-2512 | CPU | Q8_0 |
-| Parakeet TDT-CTC 0.6B (ja) | CPU | INT8 |
+| Kanaria v1.0 (ja) | CPU | INT8 |
 | Qwen3-ASR 1.7B | GPU | Q6_K |
+| Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI互換API | — | — |
 
 **LLM**
@@ -217,7 +217,7 @@ Soniox / Gemini / Deepgramへのアクセスがブロックされている地域
 PuriPulyはクラウドASRと組み合わせると最良の体験になります。
 また、Cloud Free Tierオプションを使えば無料で利用できます。
 
-クラウドASRは、まず **Gemini 3.5 Transcribe** から始めるのをおすすめします。
+クラウドASRは、まず **Gemini Transcribe Live 1** から始めるのをおすすめします。
 
 <details>
 <summary><h3>OpenRouter</h3></summary>
@@ -441,6 +441,12 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 ## アーキテクチャ
 
 [`docs/architecture.md`](../architecture.md) を参照してください。
+
+---
+
+## 選出
+
+- NL2Repo-Bench（ICML 2026）の後続ベンチマーク [NL2Repo-Pro](https://arxiv.org/abs/2611.38050) に収録。
 
 ---
 

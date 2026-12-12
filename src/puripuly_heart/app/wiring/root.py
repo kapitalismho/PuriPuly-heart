@@ -17,6 +17,7 @@ from puripuly_heart.app.ports.provider_channel_runtime import ProviderChannelRes
 from puripuly_heart.app.ports.secret_store import SecretStorePort
 from puripuly_heart.app.wiring import wiring_llm_factory as _llm_factory
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import LocalASRProviderRuntimePort
+from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRInstallResultHandler
 from puripuly_heart.core.local_asr.local_stt_huggingface_xet_adapter import (
     HuggingFaceXetDownloadAdapter,
 )
@@ -204,11 +205,13 @@ def create_local_asr_provisioning_owner(
     *,
     model_root: Path | None = None,
     state_changed: ProvisioningStateChanged | None = None,
+    gpu_install_result: LocalASRInstallResultHandler | None = None,
     diagnostic_sink: ProvisioningDiagnosticSink | None = None,
 ) -> LocalASRProvisioningOwner:
     return LocalASRProvisioningOwner(
         model_root=model_root,
         state_changed=state_changed,
+        gpu_install_result=gpu_install_result,
         diagnostic_sink=diagnostic_sink,
         huggingface_downloader=HuggingFaceXetDownloadAdapter(),
     )

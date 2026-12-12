@@ -515,25 +515,18 @@ def test_main_default_gui_passes_debug_ui_preview_flag(monkeypatch, tmp_path) ->
     assert calls["debug_ui_preview"] is True
 
 
-@pytest.mark.parametrize(
-    ("command", "runner"),
-    [
-        ("local-sherpa-runtime-check", "run_local_sherpa_runtime_check"),
-        ("soxr-runtime-check", "run_soxr_runtime_check"),
-    ],
-)
-def test_main_runtime_check_dispatches_runner(monkeypatch, tmp_path, command, runner) -> None:
+def test_main_soxr_runtime_check_dispatches_runner(monkeypatch, tmp_path) -> None:
     calls = []
 
     def run_check() -> int:
-        calls.append(command)
+        calls.append("soxr-runtime-check")
         return 0
 
-    monkeypatch.setattr(main_module, runner, run_check)
+    monkeypatch.setattr(main_module, "run_soxr_runtime_check", run_check)
 
     config_path = tmp_path / "settings.json"
-    assert main_module.main(["--config", str(config_path), command]) == 0
-    assert calls == [command]
+    assert main_module.main(["--config", str(config_path), "soxr-runtime-check"]) == 0
+    assert calls == ["soxr-runtime-check"]
 
 
 def test_main_local_asr_production_composition_evidence_dispatches_paths(
@@ -842,144 +835,6 @@ def test_run_soxr_runtime_check_writes_json_report_when_env_var_is_set(
     assert payload["expected_sibling_dll_path"] == str(runtime_paths.sibling_dll_path)
     assert payload["imported_extension_path"] == str(runtime_paths.extension_path)
     assert payload["loaded_sibling_dll_path"] == str(runtime_paths.sibling_dll_path)
-
-
-def test_run_local_sherpa_runtime_check_imports_sherpa_onnx_and_offline_recognizer_before_reporting_success(
-    monkeypatch, capsys, tmp_path
-) -> None:
-    try:
-        runtime_check_module = importlib.import_module(
-            "puripuly_heart.app.local_sherpa_runtime_check"
-        )
-    except ModuleNotFoundError:  # pragma: no cover - red phase guard
-        pytest.fail("local_sherpa_runtime_check module is missing")
-
-    monkeypatch.setattr(runtime_check_module.sys, "platform", "win32", raising=False)
-    monkeypatch.setattr(
-        runtime_check_module.local_sherpa_runtime,
-        "ensure_local_sherpa_windows_runtime",
-        lambda: tmp_path,
-    )
-
-    imported_modules: list[str] = []
-    real_import_module = runtime_check_module.importlib.import_module
-
-    def fake_import_module(name: str, *args, **kwargs):
-        if name == "sherpa_onnx":
-            imported_modules.append(name)
-            return ModuleType("sherpa_onnx")
-        if name == "sherpa_onnx.offline_recognizer":
-            imported_modules.append(name)
-            return ModuleType("sherpa_onnx.offline_recognizer")
-        return real_import_module(name, *args, **kwargs)
-
-    monkeypatch.setattr(runtime_check_module.importlib, "import_module", fake_import_module)
-
-    result = runtime_check_module.run_local_sherpa_runtime_check()
-
-    assert result == 0
-    assert imported_modules == ["sherpa_onnx", "sherpa_onnx.offline_recognizer"]
-    assert capsys.readouterr().out.strip() == f"local_sherpa_runtime_dir={tmp_path}"
-
-
-def test_run_local_sherpa_runtime_check_rejects_non_windows(monkeypatch, capsys) -> None:
-    runtime_check_module = importlib.import_module("puripuly_heart.app.local_sherpa_runtime_check")
-
-    monkeypatch.setattr(runtime_check_module, "sys", ModuleType("sys"), raising=False)
-    monkeypatch.setattr(runtime_check_module.sys, "platform", "linux", raising=False)
-
-    result = runtime_check_module.run_local_sherpa_runtime_check()
-
-    assert result == 2
-    assert capsys.readouterr().out.strip() == (
-        "Error: local-sherpa-runtime-check is only supported on Windows"
-    )
-
-
-def test_run_local_sherpa_runtime_check_reports_bootstrap_failure(monkeypatch, capsys) -> None:
-    runtime_check_module = importlib.import_module("puripuly_heart.app.local_sherpa_runtime_check")
-    runtime_error = importlib.import_module("puripuly_heart.core.local_asr.local_sherpa_runtime")
-
-    monkeypatch.setattr(runtime_check_module, "sys", ModuleType("sys"), raising=False)
-    monkeypatch.setattr(runtime_check_module.sys, "platform", "win32", raising=False)
-
-    def raise_bootstrap_error() -> None:
-        raise runtime_error.LocalSherpaRuntimeBootstrapError("missing runtime dlls")
-
-    monkeypatch.setattr(
-        runtime_check_module.local_sherpa_runtime,
-        "ensure_local_sherpa_windows_runtime",
-        raise_bootstrap_error,
-    )
-
-    result = runtime_check_module.run_local_sherpa_runtime_check()
-
-    assert result == 2
-    assert capsys.readouterr().out.strip() == (
-        "Error: failed to verify Local sherpa Windows runtime DLL directory: missing runtime dlls"
-    )
-
-
-def test_run_local_sherpa_runtime_check_reports_bootstrap_failure_after_runtime_module_reload(
-    monkeypatch, capsys, tmp_path
-) -> None:
-    runtime_check_module = importlib.reload(
-        importlib.import_module("puripuly_heart.app.local_sherpa_runtime_check")
-    )
-    runtime_module = importlib.import_module("puripuly_heart.core.local_asr.local_sherpa_runtime")
-
-    runtime_module = importlib.reload(runtime_module)
-
-    monkeypatch.setattr(runtime_check_module, "sys", ModuleType("sys"), raising=False)
-    monkeypatch.setattr(runtime_check_module.sys, "platform", "win32", raising=False)
-    monkeypatch.setattr(runtime_module.sys, "platform", "win32")
-
-    missing_runtime_dir = tmp_path / "missing-runtime"
-    monkeypatch.setattr(
-        runtime_module, "resolve_local_sherpa_runtime_dir", lambda: missing_runtime_dir
-    )
-
-    try:
-        result = runtime_check_module.run_local_sherpa_runtime_check()
-    finally:
-        importlib.reload(runtime_check_module)
-
-    assert result == 2
-    assert capsys.readouterr().out.strip() == (
-        "Error: failed to verify Local sherpa Windows runtime DLL directory: "
-        f"local sherpa runtime directory does not exist: {missing_runtime_dir}"
-    )
-
-
-def test_run_local_sherpa_runtime_check_reports_sherpa_onnx_import_failure(
-    monkeypatch, capsys, tmp_path
-) -> None:
-    runtime_check_module = importlib.import_module("puripuly_heart.app.local_sherpa_runtime_check")
-
-    monkeypatch.setattr(runtime_check_module, "sys", ModuleType("sys"), raising=False)
-    monkeypatch.setattr(runtime_check_module.sys, "platform", "win32", raising=False)
-    monkeypatch.setattr(
-        runtime_check_module.local_sherpa_runtime,
-        "ensure_local_sherpa_windows_runtime",
-        lambda: tmp_path,
-    )
-    real_import_module = runtime_check_module.importlib.import_module
-
-    def fake_import_module(name: str, *args, **kwargs):
-        if name == "sherpa_onnx":
-            return ModuleType("sherpa_onnx")
-        if name == "sherpa_onnx.offline_recognizer":
-            raise ImportError("native extension load failed")
-        return real_import_module(name, *args, **kwargs)
-
-    monkeypatch.setattr(runtime_check_module.importlib, "import_module", fake_import_module)
-
-    result = runtime_check_module.run_local_sherpa_runtime_check()
-
-    assert result == 2
-    assert capsys.readouterr().out.strip() == (
-        "Error: failed to import sherpa_onnx: native extension load failed"
-    )
 
 
 def test_load_settings_or_default_loads_when_exists(monkeypatch, tmp_path) -> None:

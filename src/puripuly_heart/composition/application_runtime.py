@@ -9,7 +9,7 @@ import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 from puripuly_heart.app.adapters.application_runtime_shutdown import (
     ApplicationRuntimeShutdownAdapter,
@@ -119,10 +119,14 @@ from puripuly_heart.app.services.overlay.overlay_calibration_application import 
     OverlayCalibrationApplicationOwner,
 )
 from puripuly_heart.app.services.photo_application import PhotoApplicationOwner
+from puripuly_heart.app.services.preset_readiness import PresetReadiness
 from puripuly_heart.app.services.provider.provider_credential_verification import (
     ProviderCredentialVerificationInteractionOwner,
 )
-from puripuly_heart.app.services.provider.provider_runtime_apply import ProviderRuntimeApplyPlan
+from puripuly_heart.app.services.provider.provider_runtime_apply import (
+    ProviderRuntimeApplyPlan,
+    ProviderRuntimeConvergenceError,
+)
 from puripuly_heart.app.services.provider.provider_settings import (
     ProviderApplicationOwner,
     ProviderSettingsOwner,
@@ -204,6 +208,7 @@ from puripuly_heart.app.wiring.wiring_peer_application import (
     PeerApplicationRuntime,
     compose_peer_application,
 )
+from puripuly_heart.app.wiring.wiring_preset_readiness import preset_readiness_runtime
 from puripuly_heart.app.wiring.wiring_provider_runtime import (
     ProviderRuntimeComponents,
     ProviderRuntimeSignatures,
@@ -218,9 +223,11 @@ from puripuly_heart.app.wiring.wiring_runtime_pipeline import (
     RuntimePipelineHandle,
     RuntimePipelineLauncher,
 )
+from puripuly_heart.app.wiring.wiring_stt_factory import STTCredentials
 from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
     replace_translation_runtime_enabled,
 )
+from puripuly_heart.app.wiring.wiring_voice_decision import compose_decisions
 from puripuly_heart.app.wiring.wiring_vrc_mic_sync import compose_vrc_mic_sync
 from puripuly_heart.composition.application_startup import (
     ApplicationStartupAdapter,
@@ -230,6 +237,7 @@ from puripuly_heart.composition.application_state import ApplicationUiStateAdapt
 from puripuly_heart.config.alibaba_connection import resolve_alibaba_connection
 from puripuly_heart.config.paths import default_http_extensions_dir, user_config_dir
 from puripuly_heart.config.provider_values import (
+    LOCAL_GPU_PROVIDERS,
     LLMProviderName,
     OpenRouterCredentialSource,
     QwenRegion,
@@ -261,6 +269,7 @@ from puripuly_heart.core.local_asr.local_asr_provisioning import (
     LocalASRProvisioningPort,
     LocalASRProvisioningSnapshot,
 )
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.local_translation.assets import GEMMA_26B_MODEL_ID
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.observability import DiagnosticEvent
@@ -281,14 +290,17 @@ from puripuly_heart.core.runtime.vrchat_osc_presence import (
 )
 from puripuly_heart.core.runtime_logging import RuntimeLoggingSinks
 from puripuly_heart.core.self_capture import (
+    SelfCaptureSessionConfig,
     SelfCaptureSessionSnapshot,
-    SelfCaptureSessionState,
 )
 from puripuly_heart.core.telemetry import (
     AppActiveDayTelemetryService,
     HttpAppActiveDayTelemetryClient,
 )
 from puripuly_heart.core.translation_policy import FIXED_TRANSLATION_POLICY
+from puripuly_heart.core.voice_input import VoiceInputRuntime
+from puripuly_heart.core.voice_input.capture import VoiceCommandCapture, VoiceCommandOutcome
+from puripuly_heart.core.voice_input.decision import VoiceDecisionOutcome
 from puripuly_heart.runtime_layout import current_runtime_layout
 
 STT_RESET_DEADLINE_S = 300.0
@@ -406,6 +418,7 @@ def _copy_provider_prompt_apply_fields(
             stt=replace(
                 target.intent.stt,
                 provider=source.intent.stt.provider,
+                gpu_device_id=source.intent.stt.gpu_device_id,
                 cloud_free_tier_providers=list(source.intent.stt.cloud_free_tier_providers),
                 custom=copy.deepcopy(source.intent.stt.custom),
                 elevenlabs_scribe=replace(
@@ -458,6 +471,9 @@ def compose_application_runtime(
     config_path: Path,
     runtime_logging_sinks: RuntimeLoggingSinks | None = None,
     vrchat_osc_presence: VrchatOscPresencePort | None = None,
+    voice_input: VoiceInputRuntime | None = None,
+    voice_command_sink: Callable[[VoiceCommandOutcome], None] | None = None,
+    voice_decision_sink: Callable[[VoiceDecisionOutcome], None] | None = None,
     local_asr_evidence_sink: (
         Callable[[LocalASRProductionCompositionAccessPort], None] | None
     ) = None,
@@ -642,6 +658,13 @@ def compose_application_runtime(
 
     async def sync_local_translation_demand() -> None:
         desired, settings_value = _managed_gemma_demand()
+        if (
+            settings_value is not None
+            and settings.peer_translation_enabled()
+            and settings_value.state.peer_translation.eula_accepted
+        ):
+            await provider_runtime.ensure_selected_translation()
+            desired, settings_value = _managed_gemma_demand()
         await sync_managed_gemma_demand(
             managed_gemma=managed_gemma,
             settings=settings_value,
@@ -854,12 +877,16 @@ def compose_application_runtime(
         value = current_settings()
         return GpuRuntimeInteractionState(
             settings_available=value is not None,
-            selected_provider_requires_model=bool(
-                value is not None
-                and (
-                    value.intent.stt.provider == STTProviderName.LOCAL_QWEN_GPU.value
-                    or value.intent.peer_stt.provider == STTProviderName.LOCAL_QWEN_GPU.value
+            selected_model_ids=(
+                tuple(
+                    dict.fromkeys(
+                        LOCAL_GPU_MODEL_BY_PROVIDER[provider]
+                        for provider in (value.intent.stt.provider, value.intent.peer_stt.provider)
+                        if provider in LOCAL_GPU_PROVIDERS
+                    )
                 )
+                if value is not None
+                else ()
             ),
             locale=value.intent.ui.locale if value is not None else None,
             device_id=value.intent.stt.gpu_device_id if value is not None else "auto",
@@ -928,7 +955,6 @@ def compose_application_runtime(
                 diagnostic_log_sink=log_diagnostic,
                 gpu_effect_sink=require_gpu().apply_diagnostics_effect,
                 gpu_discovery_origin_provider=lambda: require_gpu().snapshot.discovery_origin,
-                gpu_provider_id=STTProviderName.LOCAL_QWEN_GPU.value,
             )
         return local_asr_diagnostics
 
@@ -964,25 +990,36 @@ def compose_application_runtime(
         if provisioning is None:
             provisioning = create_local_asr_provisioning_owner(
                 state_changed=on_provisioning_state,
+                gpu_install_result=lambda result: require_gpu().resume_installed(
+                    result, resume_gpu_channel
+                ),
                 diagnostic_sink=on_provisioning_diagnostic,
             )
         return provisioning
 
-    async def validate_gpu_activation() -> bool:
-        return await require_gpu().validate_activation()
+    async def resume_gpu_channel(channel: GpuASRChannel, model_id: str) -> None:
+        value = current_settings()
+        if value is None:
+            return
+        provider = (value.intent.stt if channel == "self" else value.intent.peer_stt).provider
+        if LOCAL_GPU_MODEL_BY_PROVIDER.get(provider) != model_id:
+            return
+        if channel == "self":
+            if pipeline.self_capture is not None and pipeline.self_capture.snapshot.desired_active:
+                await require_self_application().resume_after_model_install()
+        elif peer_activation_requested():
+            await refresh_overlay_runtime_dependencies()
 
-    async def resume_self_after_cpu_repair() -> bool:
-        snapshot = await require_self_application().run_switch(desired=True)
-        presentation.set_dashboard_stt_enabled(
-            bool(
-                snapshot is not None
-                and snapshot.desired_active
-                and snapshot.state is not SelfCaptureSessionState.FAULTED
-                and snapshot.has_loop_task
-            )
+    async def validate_gpu_activation(
+        channel: GpuASRChannel, is_current: Callable[[], bool] | None = None
+    ) -> str:
+        settings = current_settings()
+        if settings is None:
+            return "gpu_unavailable"
+        provider = (settings.intent.stt if channel == "self" else settings.intent.peer_stt).provider
+        return await require_gpu().validate_activation(
+            channel, model_id=LOCAL_GPU_MODEL_BY_PROVIDER[provider], is_current=is_current
         )
-        require_local_asr().adapters.notice.sync()
-        return True
 
     async def resume_peer_after_cpu_repair() -> None:
         await refresh_overlay_runtime_dependencies()
@@ -1014,8 +1051,8 @@ def compose_application_runtime(
                     peer_source_language=(
                         languages.peer_source_language or languages.source_language
                     ),
-                    self_gpu_provider=self_provider == STTProviderName.LOCAL_QWEN_GPU.value,
-                    peer_gpu_provider=peer_provider == STTProviderName.LOCAL_QWEN_GPU.value,
+                    self_gpu_provider=self_provider in LOCAL_GPU_PROVIDERS,
+                    peer_gpu_provider=peer_provider in LOCAL_GPU_PROVIDERS,
                     peer_requested=peer_local_stt_requested(),
                     peer_activation_requested=peer_activation_requested(),
                 )
@@ -1026,11 +1063,7 @@ def compose_application_runtime(
                 self_capture_provider=lambda: pipeline.self_capture,
                 peer_provider=lambda: require_peer().owner,
                 provisioning_provider=require_provisioning,
-                gpu_state_provider=lambda: require_gpu().snapshot.ui_state,
-                retain_gpu_pending=lambda channel: require_gpu().retain_pending(
-                    cast(GpuASRChannel, channel)
-                ),
-                validate_gpu_activation=validate_gpu_activation,
+                validate_gpu_activation=lambda current: validate_gpu_activation("peer", current),
                 dashboard_enabled_sink=presentation.set_dashboard_stt_enabled,
                 dashboard_needs_key_sink=presentation.set_dashboard_stt_needs_key,
                 message_sink=show_short_message,
@@ -1041,7 +1074,7 @@ def compose_application_runtime(
                         settings.require_committed()
                     )
                 ),
-                resume_self=resume_self_after_cpu_repair,
+                resume_self=lambda: require_self_application().resume_after_model_install(),
                 resume_peer=resume_peer_after_cpu_repair,
                 load_log_sink=require_local_asr_diagnostics().log_load_result,
             )
@@ -1270,6 +1303,8 @@ def compose_application_runtime(
                     peer_owner_provider=lambda: peer.owner if peer is not None else None,
                     peer_capture_provider=peer_capture_session,
                     set_peer_enabled=set_peer_capture_enabled,
+                    temporary_microphone=lambda: capture_factory.microphone.temporary_usage,
+                    interrupt_microphone=lambda: capture_factory.microphone.interrupt_temporary_usage(),
                 ),
                 log_sink=log_basic,
                 log_diagnostic=log_diagnostic,
@@ -1374,10 +1409,7 @@ def compose_application_runtime(
         base: AppSettingsVNext,
         next_value: AppSettingsVNext,
     ) -> bool:
-        local_providers = {
-            *LOCAL_CPU_PROVIDERS,
-            STTProviderName.LOCAL_QWEN_GPU.value,
-        }
+        local_providers = LOCAL_CPU_PROVIDERS | LOCAL_GPU_PROVIDERS
         self_owner = pipeline.self_capture
         self_changed = (
             self_owner is not None
@@ -1445,32 +1477,10 @@ def compose_application_runtime(
         return settings_application
 
     def merge_provider_settings(pending):
-        value = current_settings()
+        value = settings.committed_settings or current_settings()
         if value is None:
             return copy.deepcopy(pending)
         merged = _copy_provider_prompt_apply_fields(pending, copy.deepcopy(value))
-        config_owner = pipeline.translation_runtime_configuration
-        if config_owner is not None:
-            configuration = config_owner.snapshot().value
-            merged = replace(
-                merged,
-                intent=replace(
-                    merged.intent,
-                    languages=replace(
-                        merged.intent.languages,
-                        source_language=configuration.source_language,
-                        target_language=configuration.target_language,
-                        secondary_target_language=(
-                            configuration.self_target_languages[1]
-                            if len(configuration.self_target_languages) > 1
-                            else ""
-                        ),
-                        peer_source_language=configuration.peer_source_language,
-                        peer_target_language=configuration.peer_target_language,
-                        peer_source_mode=configuration.peer_source_mode,
-                    ),
-                ),
-            )
         if (
             not stt_supports_auto_language_detection(
                 merged.intent.peer_stt.provider,
@@ -1513,7 +1523,7 @@ def compose_application_runtime(
         if provider is None:
             signatures.mark_llm_retry()
         else:
-            signatures.sync_llm(value)
+            signatures.sync_llm(value, pipeline.llm_runtime)
         sync_non_provider_signatures()
 
     def require_provider_verifier() -> ProviderVerifierPort:
@@ -1545,6 +1555,7 @@ def compose_application_runtime(
                     config_path=config_path,
                 ).get(secret_key),
                 results=require_settings_application().results,
+                secret_binding=stt_credentials,
             )
         return provider_settings
 
@@ -1650,6 +1661,8 @@ def compose_application_runtime(
             )
         return audio_diagnostics
 
+    stt_credentials = STTCredentials()
+
     def build_local_asr_factory(
         secrets: object,
     ) -> LocalASRProviderRuntimeFactory:
@@ -1659,6 +1672,7 @@ def compose_application_runtime(
                 clock=clock,
                 reset_deadline_s=STT_RESET_DEADLINE_S,
                 gpu_model_path=None,
+                stt_credentials=stt_credentials,
                 on_final_transcript_suppressed=(
                     require_audio_diagnostics().on_final_transcript_suppressed
                 ),
@@ -1688,12 +1702,8 @@ def compose_application_runtime(
         return GpuProviderRecoveryApplicationRequest(
             device_id=gpu_device_id,
             reason=reason,
-            self_gpu_selected=(
-                canonical.intent.stt.provider == STTProviderName.LOCAL_QWEN_GPU.value
-            ),
-            peer_gpu_selected=(
-                canonical.intent.peer_stt.provider == STTProviderName.LOCAL_QWEN_GPU.value
-            ),
+            self_gpu_selected=(canonical.intent.stt.provider in LOCAL_GPU_PROVIDERS),
+            peer_gpu_selected=(canonical.intent.peer_stt.provider in LOCAL_GPU_PROVIDERS),
             self_desired=bool(
                 pipeline.self_capture is not None and pipeline.self_capture.snapshot.desired_active
             ),
@@ -1718,6 +1728,7 @@ def compose_application_runtime(
             ),
             should_refresh_self=bool(plan is not None and plan.should_refresh_self_stt),
             should_refresh_peer=bool(plan is not None and plan.should_refresh_peer),
+            active_channels_only=bool(plan is not None and plan.preset),
         )
 
     async def suspend_gpu_consumers(
@@ -1774,12 +1785,10 @@ def compose_application_runtime(
         canonical_provider=lambda: None if current_settings() is None else current_canonical(),
         self_admission=create_self_capture_admission_adapter(
             state_provider=(require_local_asr().adapters.state.self_admission),
-            validate_gpu_activation=validate_gpu_activation,
+            validate_gpu_activation=lambda: validate_gpu_activation("self"),
             effect_sink=(require_local_asr().adapters.effects.apply_self_admission),
         ),
-        ensure_peer_local_ready=lambda generation: require_local_asr().ensure_peer_ready(
-            activation_generation=generation,
-        ),
+        admit_peer_local=lambda: require_local_asr().readiness.admit_peer(),
         clock=clock,
         log_basic=log_basic,
         log_diagnostic=log_diagnostic,
@@ -1830,7 +1839,7 @@ def compose_application_runtime(
         )
 
     async def recover_gpu(value, plan: ProviderRuntimeApplyPlan) -> None:
-        await require_gpu_recovery().recover(
+        result = await require_gpu_recovery().recover(
             lambda: gpu_recovery_request(
                 settings.project(value, authoritative=True),
                 reason="settings_restart",
@@ -1838,6 +1847,8 @@ def compose_application_runtime(
                 peer_enabled=settings.peer_translation_enabled(),
             )
         )
+        if result.status != "applied":
+            raise ProviderRuntimeConvergenceError(f"GPU settings restart {result.status}")
 
     chatgpt_session = ChatGptSession(secret_store=create_settings_secret_store)
     chatgpt_account = ChatGptAccountOwner(
@@ -2029,6 +2040,12 @@ def compose_application_runtime(
         managed_gemma=managed_gemma,
         signatures=signatures,
         chatgpt_session=chatgpt_session,
+        translation_intent_enabled=lambda: bool(
+            managed_account is not None and managed_account.translation.intent_enabled
+        ),
+        reconcile_prepared_translation=lambda: (
+            require_managed_account().translation.reconcile_prepared_runtime()
+        ),
     )
 
     def apply_managed_usage_view(state) -> None:
@@ -2065,6 +2082,7 @@ def compose_application_runtime(
                 lambda: pipeline.translation_runtime_configuration
             ),
             rebuild_llm=provider_runtime.llm_rebuild.rebuild,
+            ensure_selected=provider_runtime.ensure_selected_translation,
         ),
         ingress_provider=lambda: ingress.frozen,
         pending_sink=presentation.set_dashboard_managed_auth_pending,
@@ -2117,7 +2135,6 @@ def compose_application_runtime(
         ),
         llm_retry_pending=lambda: signatures.last_llm_provider == (),
         mark_llm_retry=signatures.mark_llm_retry,
-        rolling_stt_secret_rebind=provider_runtime.effects.rebind_rolling_stt_secret,
     )
     require_settings_application().provider_runtime = provider_runtime.runtime
 
@@ -2190,8 +2207,10 @@ def compose_application_runtime(
         active_runtime_logging: object,
     ) -> UIEventBridgePort:
         event_queue = pipeline.ui_events
-        if event_queue is None:
+        owner = pipeline.self_translation_channel
+        if event_queue is None or owner is None:
             raise RuntimeError("UI Event Bridge owner is unavailable")
+        owner.mic_final_sink = presentation.mic_final_sink
         return presentation.create_ui_event_bridge(
             event_queue=ObservedEventQueue(event_queue, control_events),
             runtime_logging=active_runtime_logging,
@@ -2280,8 +2299,6 @@ def compose_application_runtime(
     )
 
     def model_assets_active_ids() -> frozenset[str]:
-        from puripuly_heart.core.local_asr.local_stt_assets import LOCAL_QWEN_GPU_MODEL_ID
-
         active: set[str] = set()
         runtime = pipeline.local_asr_runtime
         snapshot = getattr(runtime, "snapshot", None) if runtime is not None else None
@@ -2291,8 +2308,8 @@ def compose_application_runtime(
                 for channel in snapshot.channels
                 if channel.model_id and channel.has_resources
             )
-            if snapshot.gpu.model_resident:
-                active.add(LOCAL_QWEN_GPU_MODEL_ID)
+            if snapshot.gpu.configured_model_id is not None:
+                active.add(snapshot.gpu.configured_model_id)
         if managed_gemma.active_model_id is not None:
             active.add(managed_gemma.active_model_id)
         return frozenset(active)
@@ -2406,6 +2423,7 @@ def compose_application_runtime(
                 managed=managed_account,
                 calibration=calibration_owner,
                 audio_test=lambda: audio_test,
+                translation_provider_bound=provider_runtime.translation_provider_bound,
             ),
         ),
         runtime_shutdown=runtime_shutdown,
@@ -2437,11 +2455,67 @@ def compose_application_runtime(
         ),
     )
 
+    def on_decision(outcome: VoiceDecisionOutcome) -> None:
+        control_events.publish({"topic": "voice_input", **outcome.metadata()})
+        if voice_decision_sink is not None:
+            voice_decision_sink(outcome)
+
+    def active_decision_runtime(current: AppSettingsVNext):
+        configuration = pipeline.translation_runtime_configuration
+        if configuration is None:
+            return None
+        value = configuration.snapshot().value
+        if not (value.translation_enabled or value.peer_translation_enabled):
+            return None
+        return (
+            pipeline.llm_runtime if provider_runtime.translation_provider_ready(current) else None
+        )
+
+    decisions = compose_decisions(
+        settings=lambda: settings.committed_settings,
+        config_path=config_path,
+        active_runtime=active_decision_runtime,
+        observe=on_decision,
+    )
+
+    if voice_input is None:
+
+        def on_command(event: VoiceCommandOutcome) -> None:
+            decisions.capture_outcome(event)
+            control_events.publish({"topic": "voice_input", **event.metadata()})
+            if voice_command_sink is not None:
+                voice_command_sink(event)
+
+        def command_config() -> SelfCaptureSessionConfig:
+            if audio_test is not None and (
+                audio_test.active
+                or (
+                    audio_test.owner_if_created is not None
+                    and audio_test.owner_if_created.diagnosing
+                )
+            ):
+                raise RuntimeError("microphone is reserved for an audio test")
+            return build_self_capture_session_config_from_vnext(current_canonical())
+
+        commands = VoiceCommandCapture(
+            microphone=capture_factory.microphone,
+            configuration=command_config,
+            provider_request=capture_factory.self_provider_request,
+            runtime=local_asr_runtime,
+            acknowledge=lambda identity, **facts: voice_input.acknowledge_capture(
+                identity, **facts
+            ),
+            observe=on_command,
+        )
+        voice_input = VoiceInputRuntime(capture=commands, decisions=decisions)
+
     control = ApplicationControlOwner(
         application=application,
         settings=settings,
         pipeline=pipeline,
         results=settings_owner.results,
+        voice_input=voice_input,
+        decisions=decisions,
         events=control_events,
         provisioning=lambda: provisioning,
         gpu=lambda: gpu,
@@ -2452,6 +2526,13 @@ def compose_application_runtime(
         locale_choices=presentation.available_locales(),
         localize=presentation.localize,
         gemma_selection=managed_gemma_selection,
+        preset_readiness=PresetReadiness(
+            application,
+            preset_readiness_runtime(
+                provisioning=lambda: provisioning, model_assets=model_assets.readiness_snapshot
+            ),
+            settings.require_committed,
+        ),
         recognition_probe_request=lambda canonical, channel: (
             build_self_stt_provider_request_from_vnext(canonical)
             if channel == "self"
@@ -2546,6 +2627,12 @@ def compose_application_runtime(
                 owner_name="ApplicationControlOwner",
                 callback_name="drain_operations",
                 callback=control.drain_operations,
+            ),
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
+                owner_name="VoiceInputRuntime",
+                callback_name="close",
+                callback=control.voice_input.close,
             ),
             application_shutdown_callback(
                 phase=SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL,

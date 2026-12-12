@@ -1,0 +1,31 @@
+{
+  "manifest_version": 1,
+  "installed_manifest_version": 1,
+  "model_id": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+  "engine": "transcribe.cpp-vulkan",
+  "license": "Apache-2.0",
+  "upstream_repo": "CohereLabs/cohere-transcribe-2.0",
+  "install_dirname": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+  "installed_manifest_filename": "installed-manifest.json",
+  "sources": {
+    "huggingface": {
+      "name": "huggingface",
+      "repo_id": "handy-computer/cohere-transcribe-2.0-gguf",
+      "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+      "download_url_template": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/{path}"
+    },
+    "hf_mirror": {
+      "name": "hf_mirror",
+      "repo_id": "handy-computer/cohere-transcribe-2.0-gguf",
+      "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+      "download_url_template": "https://hf-mirror.com/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/{path}"
+    }
+  },
+  "files": [
+    {
+      "relative_path": "cohere-transcribe-2.0-Q6_K.gguf",
+      "sha256": "917dce43b6fa76512bb33d1beb80b67e626e578b0fb7791639bf3de2ffb08f09",
+      "size_bytes": 1838045568
+    }
+  ]
+}

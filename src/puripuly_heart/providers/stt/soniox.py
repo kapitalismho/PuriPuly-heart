@@ -23,6 +23,7 @@ from websockets.exceptions import (
     InvalidURI,
     ProtocolError,
 )
+from websockets.uri import parse_uri
 
 from puripuly_heart.core import network_clients
 from puripuly_heart.core.audio.format import AudioCaptureSpan
@@ -230,6 +231,21 @@ class _FinalToken:
     attribution_state: str = "missing"
 
 
+def validate_soniox_connection(
+    *, endpoint: str, keepalive_interval_s: float, trailing_silence_ms: int
+) -> None:
+    if not endpoint:
+        raise PermanentSTTScopedSessionError("endpoint must be non-empty")
+    try:
+        parse_uri(endpoint)
+    except InvalidURI, ValueError:
+        raise PermanentSTTScopedSessionError("configure a valid WebSocket endpoint") from None
+    if keepalive_interval_s <= 0:
+        raise PermanentSTTScopedSessionError("keepalive_interval_s must be > 0")
+    if trailing_silence_ms < 0:
+        raise PermanentSTTScopedSessionError("trailing_silence_ms must be >= 0")
+
+
 @dataclass(slots=True)
 class SonioxRealtimeSTTBackend(STTBackend):
     """Soniox Realtime STT Backend using WebSocket API."""
@@ -259,12 +275,11 @@ class SonioxRealtimeSTTBackend(STTBackend):
             raise PermanentSTTScopedSessionError("sample_rate_hz must be 8000 or 16000")
         if not self.api_key:
             raise PermanentSTTScopedSessionError("api_key must be non-empty")
-        if not self.endpoint:
-            raise PermanentSTTScopedSessionError("endpoint must be non-empty")
-        if self.keepalive_interval_s <= 0:
-            raise PermanentSTTScopedSessionError("keepalive_interval_s must be > 0")
-        if self.trailing_silence_ms < 0:
-            raise PermanentSTTScopedSessionError("trailing_silence_ms must be >= 0")
+        validate_soniox_connection(
+            endpoint=self.endpoint,
+            keepalive_interval_s=self.keepalive_interval_s,
+            trailing_silence_ms=self.trailing_silence_ms,
+        )
         if self.connect_timeout_s <= 0:
             raise PermanentSTTScopedSessionError("connect_timeout_s must be > 0")
         if self.language_hints_strict and not self.language_hints:
@@ -520,7 +535,7 @@ class _SonioxSession(STTBackendSession):
             "enable_endpoint_detection": False,
             "enable_language_identification": self.enable_language_identification,
             "enable_speaker_diarization": self.enable_speaker_diarization,
-            "enable_reconnect": True,
+            "enable_reconnect": not self.projection.command,
         }
         if self.language_hints:
             config["language_hints"] = self.language_hints
@@ -588,6 +603,9 @@ class _SonioxSession(STTBackendSession):
         self._keepalive_task = asyncio.create_task(self._ping_loop())
 
     def _acknowledge(self, request: int) -> None:
+        if self.projection.command:
+            self._acked_request = request
+            return
         while self._acked_request < request:
             self._unacked_bytes -= len(self._unacked.popleft())
             self._acked_request += 1
@@ -618,6 +636,7 @@ class _SonioxSession(STTBackendSession):
     ) -> bool:
         if (
             self._stopped
+            or self.projection.command
             or self._stream_ended
             or self._terminal_queued
             or isinstance(exception, _StreamFailure)
@@ -733,7 +752,9 @@ class _SonioxSession(STTBackendSession):
             ws = self._ws
             if self._stream_ended or ws is None:
                 raise RuntimeError("Soniox stream ended")
-            if not self._unsequenced_stream:
+            if self.projection.command:
+                self._sent_request += 1
+            elif not self._unsequenced_stream:
                 if (
                     len(self._unacked) >= _MAX_REPLAY_REQUESTS
                     or self._unacked_bytes + len(payload) > _MAX_REPLAY_BYTES
@@ -1708,6 +1729,8 @@ class _SonioxSession(STTBackendSession):
         sealed_content_ranges: tuple[AudioCaptureSpan, ...],
         seal_reason: str,
     ) -> bytes:
+        if seal_reason == "command_release":
+            return bytes(self.sample_rate_hz * _SELECTIVE_PADDING_MS // 1000 * 2)
         if self._scoped_channel != "peer":
             return b""
         if seal_reason == "delivery_deadline":

@@ -22,7 +22,9 @@ from puripuly_heart.app.services.settings.settings_transaction_result import (
 from puripuly_heart.app.wiring.wiring_local_asr_provider_runtime import SharedSTTProviderFactory
 from puripuly_heart.core.clock import SystemClock
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
+from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.runtime.local_asr_provider_runtime import LocalASRProviderRuntimeOwner
+from puripuly_heart.core.storage.secrets import InMemorySecretStore
 from puripuly_heart.providers.stt.local_session import LocalOfflineSTTBackend
 from puripuly_heart.runtime_layout import current_runtime_layout
 from tests.core.runtime.test_local_asr_provider_runtime import FakeGpuRuntime, _resolved_config
@@ -31,7 +33,7 @@ from tests.providers.test_local_cpu_backends import _scoped_request
 
 class ControlledLocalBackend(LocalOfflineSTTBackend):
     def __init__(self, root, channel, *, text="synthetic recognition", failure=None, hold=False):
-        super().__init__(root, "controlled", "local_fun_asr_mlt_nano", stream_label=channel)
+        super().__init__(root, "controlled", "local_cohere_nano", stream_label=channel)
         self.text = text
         self.failure = failure
         self.hold = hold
@@ -44,14 +46,18 @@ class ControlledLocalBackend(LocalOfflineSTTBackend):
     def _validate_runtime_assets(self):
         return None
 
-    def _create_recognizer(self):
+    async def _load_resource(self):
         self.loads += 1
         return object()
 
     async def _close_resource(self, resource):
         self.closes += 1
 
-    def _decode_f32_sync(self, recognizer, samples):
+    async def _decode_owned(self, samples):
+        await self._ensure_recognizer()
+        return await run_owned_thread_call(lambda: self._decode_samples(samples))
+
+    def _decode_samples(self, samples):
         self.decoded.append(samples.copy())
         self.entered.set()
         if self.hold:
@@ -61,7 +67,7 @@ class ControlledLocalBackend(LocalOfflineSTTBackend):
         return self.text
 
 
-def request(channel, provider="local_fun_asr_mlt_nano"):
+def request(channel, provider="local_cohere_nano"):
     config = _resolved_config(channel, provider)
     return ProviderRuntimeBuildRequest(
         config,
@@ -89,7 +95,16 @@ class ProbeRuntime:
             return backend
 
         monkeypatch.setattr(runtime_wiring, "create_stt_backend_from_resolved_config", create)
-        self.factory = SharedSTTProviderFactory(SimpleNamespace(), SystemClock(), 1, None)
+        secrets = InMemorySecretStore()
+        for key in (
+            "deepgram_api_key",
+            "gemini_api_key",
+            "elevenlabs_scribe_api_key",
+            "soniox_api_key",
+            "alibaba_api_key_beijing",
+        ):
+            secrets.set(key, "controlled")
+        self.factory = SharedSTTProviderFactory(secrets, SystemClock(), 1, None)
         self.runtime = LocalASRProviderRuntimeOwner(
             provider_factory=self.factory,
             gpu_runtime_factory=FakeGpuRuntime,
@@ -466,7 +481,7 @@ def test_bundled_speech_is_single_known_asset_and_resolves_independent_of_cwd(
 
 
 async def test_missing_native_assets_do_not_start_a_worker_or_report_success(tmp_path, monkeypatch):
-    from puripuly_heart.core.local_asr.local_stt_assets import FUN_ASR_MLT_NANO_MODEL_ID
+    from puripuly_heart.core.local_asr.local_stt_assets import COHERE_NANO_MODEL_ID
     from puripuly_heart.providers.stt.local_cpp import LocalCppSTTBackend
     from tests.providers.test_local_cpp_backend import WorkerFactory
 
@@ -476,8 +491,8 @@ async def test_missing_native_assets_do_not_start_a_worker_or_report_success(tmp
         monkeypatch,
         lambda config: LocalCppSTTBackend(
             model_dir=tmp_path / "absent",
-            model_id=FUN_ASR_MLT_NANO_MODEL_ID,
-            provider_id="local_fun_asr_mlt_nano",
+            model_id=COHERE_NANO_MODEL_ID,
+            provider_id="local_cohere_nano",
             stream_label=config.channel,
             process_factory=workers,
         ),
@@ -666,7 +681,7 @@ async def test_rolling_receipt_identifies_only_the_exercised_member(tmp_path, mo
     )
     fixture = ProbeRuntime(tmp_path, monkeypatch, lambda config: rolling)
     fixture.requests[channel] = request(channel, "rolling_free")
-    before = dict(rolling._states)
+    before = rolling.statuses()
     try:
         result = await fixture.submit(channel)
         assert_isolated(result)
@@ -675,7 +690,7 @@ async def test_rolling_receipt_identifies_only_the_exercised_member(tmp_path, mo
         assert result["exercised_provider"] == "gemini_transcribe"
         assert result["recognition_scope"] == "single_eligible_rolling_member"
         assert result["final_event"] == "final_recognition_unit"
-        assert rolling._states == before and rolling._last_failures == {}
+        assert rolling.statuses() == before
         assert transport.closed
     finally:
         await fixture.close()

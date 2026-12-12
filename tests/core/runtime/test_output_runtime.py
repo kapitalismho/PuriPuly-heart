@@ -2872,3 +2872,34 @@ async def test_runtime_preserves_accepted_cause_and_owner_history_with_failed_re
     assert owner.routing_decisions[-1] is result.decision
     assert "private" not in repr(result.decision)
     await owner.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source_format", "expected"),
+    [
+        ("{original} ({translation})", "안녕 (Hello)"),
+        ("{original}\\n{translation}", "안녕\nHello"),
+        ("{translation} / {original}", "Hello / 안녕"),
+    ],
+)
+async def test_output_runtime_applies_chatbox_source_format(
+    source_format: str, expected: str
+) -> None:
+    OutputRuntime = _output_runtime_class()
+    clock = FakeClock()
+    sender = FakeSender()
+    owner = OutputRuntime(chatbox=ChatboxPaginator(sender=sender, clock=clock), clock=clock)
+
+    result = await owner.publish_chatbox(
+        publication_id=uuid4(),
+        channel="self",
+        transcript_text="안녕",
+        translation_text="Hello",
+        include_source=True,
+        source_format=source_format,
+    )
+
+    assert result.decision.decision == "published"
+    assert sender.sent == [expected]
+    await owner.close()

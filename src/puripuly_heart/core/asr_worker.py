@@ -26,6 +26,8 @@ class ASRWorkerActivation:
     device: ASRWorkerDevice
     model_load_seconds: float
     warmup_seconds: float
+    model_arch: str | None = None
+    backend: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

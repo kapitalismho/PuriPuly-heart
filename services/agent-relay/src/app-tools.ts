@@ -223,6 +223,9 @@ export const appTools = [
             "chatbox.source.enabled": {
               "type": "boolean"
             },
+            "chatbox.source.format": {
+              "type": "string"
+            },
             "clipboard.enabled": {
               "type": "boolean"
             },
@@ -638,12 +641,12 @@ export const appTools = [
           "type": "string",
           "enum": [
             "local_cpu_auto",
-            "local_granite",
+            "local_cohere_nano",
             "local_gigaam",
             "local_fun_asr_nano",
-            "local_fun_asr_mlt_nano",
-            "local_parakeet_ja",
+            "local_kanaria_ja",
             "local_qwen_gpu",
+            "local_cohere_gpu",
             "deepgram",
             "gemini_transcribe",
             "elevenlabs_scribe",

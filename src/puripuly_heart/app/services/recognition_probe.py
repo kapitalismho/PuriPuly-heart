@@ -92,7 +92,7 @@ async def run_recognition_probe(
             captured_settings_revision=revision,
             current_settings_revision=revision,
         )
-        async with runtime.recognition_probe_provider(channel, request) as (
+        async with runtime.isolated_recognition_provider(channel, request) as (
             engine,
             admitted_generation,
         ):

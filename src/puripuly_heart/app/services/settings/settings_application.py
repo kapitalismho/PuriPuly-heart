@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 from collections.abc import Awaitable, Callable
@@ -15,6 +16,7 @@ from puripuly_heart.app.ports.settings_view import (
     ActivationNoticeSettingsIntent,
     AudioInputSettingsIntent,
     AudioSettingsIntent,
+    ChatboxSourceFormatSettingsIntent,
     ChatboxSourceSettingsIntent,
     ClipboardSettingsIntent,
     CloudFreeTierProvidersEdit,
@@ -116,6 +118,7 @@ from puripuly_heart.config.resolved import (
     is_valid_vad_onset_threshold,
 )
 from puripuly_heart.config.runtime_resolution import stt_secondary_source_language_codes
+from puripuly_heart.config.settings_vnext.preset_projection import preset_configuration_equal
 from puripuly_heart.config.settings_vnext.schema import (
     AppSettingsVNext,
     DesktopFletOverlayPositionIntent,
@@ -127,8 +130,10 @@ from puripuly_heart.config.translation_values import (
     TranslationModel,
     provider_llm_for_translation,
 )
+from puripuly_heart.core.http_extensions import LoadedHttpExtension
 from puripuly_heart.core.messages import (
     RUNTIME_APPLY_STATUS_APPLIED,
+    TRANSACTION_STATUS_SETTINGS_COMMIT_FAILED,
     TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED,
     TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_DEGRADED,
     TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_INTERRUPTED,
@@ -345,6 +350,8 @@ def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
         photo_enabled=intent.photo.enabled,
         photo_route=intent.photo.route,
         photo_delete_translated=intent.photo.delete_translated,
+        chatbox_source_format=intent.osc.chatbox_source_format,
+        chatbox_custom_format=intent.osc.chatbox_custom_format,
     )
 
 
@@ -599,6 +606,15 @@ def materialize_immediate_settings_intent(
         updated = _with_intent(
             updated,
             osc=replace(updated.intent.osc, chatbox_include_source=intent.enabled),
+        )
+    elif isinstance(intent, ChatboxSourceFormatSettingsIntent):
+        updated = _with_intent(
+            updated,
+            osc=replace(
+                updated.intent.osc,
+                chatbox_source_format=intent.format,
+                chatbox_custom_format=intent.custom_format,
+            ),
         )
     elif isinstance(intent, ActivationNoticeSettingsIntent):
         updated = _with_intent(
@@ -1033,6 +1049,122 @@ class SettingsApplicationOwner:
             == TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED
         )
 
+    def preset_runtime_converged(self, candidate: AppSettingsVNext) -> bool:
+        runtime = self.provider_runtime
+        return (
+            runtime is not None
+            and self.runtime_effects.preset_configuration_converged(candidate)
+            and runtime.preset_runtime_converged(candidate)
+        )
+
+    async def apply_preset_candidate(
+        self,
+        candidate: AppSettingsVNext,
+        *,
+        http_extension: LoadedHttpExtension | None = None,
+        publish_runtime_state: Callable[[], Awaitable[None]] | None = None,
+    ) -> TransactionResult:
+        previous = self.settings.require_committed()
+        try:
+            if not preset_configuration_equal(previous, candidate):
+                self.settings.commit_delta(previous, candidate)
+                self.results.mark_settings_committed()
+        except Exception as exc:
+            result = TransactionResult(
+                status=TRANSACTION_STATUS_SETTINGS_COMMIT_FAILED,
+                message=None,
+                diagnostics=(
+                    self.settings.last_failure
+                    or _settings_mutation_diagnostics(
+                        component="settings_repository",
+                        operation="apply_preset_candidate",
+                        code="settings_save_failed",
+                        exception=exc,
+                    )
+                ),
+            )
+            self._set_result(result)
+            return result
+
+        try:
+            current = self.settings.require_committed()
+            runtime = self.provider_runtime
+            if runtime is None or runtime.retire_preset_translation is None:
+                raise RuntimeError("Preset runtime is unavailable")
+            if not preset_configuration_equal(current, candidate):
+                raise asyncio.CancelledError
+            runtime.require_preset_extension_current(http_extension)
+            await runtime.retire_preset_translation(current)
+            current = self.settings.require_committed()
+            if not preset_configuration_equal(current, candidate):
+                raise asyncio.CancelledError
+            runtime.require_preset_extension_current(http_extension)
+            await self.runtime_effects.apply_preset_configuration(current)
+            current = self.settings.require_committed()
+            if not preset_configuration_equal(current, candidate):
+                raise asyncio.CancelledError
+            runtime.require_preset_extension_current(http_extension)
+            plan = runtime.build_preset_plan(current, http_extension=http_extension)
+            runtime_result = await ProviderRuntimeApplyAdapter(
+                owner=runtime,
+                settings_provider=lambda: current,
+                plan=plan,
+                surface="configuration_preset",
+                operation="apply_preset_runtime",
+            ).apply_runtime(
+                RuntimeApplyRequest(
+                    settings_values={},
+                    reason="configuration_preset",
+                    correlation_id=None,
+                )
+            )
+            if publish_runtime_state is not None:
+                await publish_runtime_state()
+            effective_settings = self.settings.require_committed()
+            if runtime_result.status != RUNTIME_APPLY_STATUS_APPLIED:
+                result = _runtime_apply_result_as_degraded_transaction(runtime_result)
+            else:
+                runtime.require_preset_extension_current(http_extension)
+                if not (
+                    preset_configuration_equal(effective_settings, candidate)
+                    and self.preset_runtime_converged(effective_settings)
+                ):
+                    raise RuntimeError("Preset runtime did not converge to the saved selection")
+                result = TransactionResult(
+                    status=TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED,
+                    message=None,
+                    diagnostics=None,
+                )
+        except asyncio.CancelledError:
+            result = TransactionResult(
+                status=TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_INTERRUPTED,
+                message=None,
+                diagnostics=_settings_mutation_diagnostics(
+                    component="settings_application",
+                    operation="apply_preset_runtime",
+                    code="runtime_apply_interrupted",
+                ),
+            )
+        except Exception as exc:
+            result = _stt_language_audio_runtime_degraded_transaction_result(
+                code=_exception_code(exc, "preset_runtime_apply_exception"),
+                exception=exc,
+            )
+        self._set_result(result)
+        try:
+            self.projection.remember_all(self.settings.canonical)
+            self.sync_ui()
+        except Exception as exc:
+            self.results.add_secondary(
+                _settings_mutation_diagnostics(
+                    component="settings_application",
+                    operation="preset_presentation",
+                    code="settings_commit_notification_failed",
+                    exception=exc,
+                )
+            )
+        return result
+
     async def _route(
         self,
         next_settings: AppSettingsVNext,
@@ -1256,6 +1388,17 @@ class SettingsApplicationOwner:
         committed_settings: AppSettingsVNext,
         reload_settings_view: bool = True,
     ) -> None:
+        device = committed_settings.intent.stt.gpu_device_id
+        if device != base_settings.intent.stt.gpu_device_id:
+            base_settings = replace(
+                base_settings,
+                intent=replace(
+                    base_settings.intent,
+                    stt=replace(base_settings.intent.stt, gpu_device_id=device),
+                ),
+            )
+            if base_settings == committed_settings:
+                return
         restored = await self.settings.commit_delta_async(committed_settings, base_settings)
         self.results.mark_settings_reverted()
         await self.apply_direct(

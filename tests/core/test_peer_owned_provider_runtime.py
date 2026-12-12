@@ -254,10 +254,11 @@ def make_config(provider: str) -> PeerCaptureSessionConfig:
             if provider
             in {
                 "local_cpu_auto",
-                "local_granite",
+                "local_cohere_gpu",
                 "local_gigaam",
                 "local_fun_asr_nano",
-                "local_fun_asr_mlt_nano",
+                "local_cohere_nano",
+                "local_kanaria_ja",
             }
             else None
         ),
@@ -317,18 +318,16 @@ async def test_peer_capture_owner_requests_provider_and_never_constructs_it() ->
     ("provider", "retained"),
     [
         ("local_cpu_auto", True),
-        ("local_granite", True),
+        ("local_cohere_gpu", False),
         ("local_gigaam", True),
         ("local_fun_asr_nano", True),
-        ("local_fun_asr_mlt_nano", True),
-        ("local_parakeet_ja", False),
+        ("local_cohere_nano", True),
+        ("local_kanaria_ja", False),
         ("local_qwen_gpu", False),
         ("soniox", False),
     ],
 )
-async def test_peer_retain_reuses_new_cpu_models_without_changing_japanese_gpu_or_cloud_stop(
-    provider: str, retained: bool
-) -> None:
+async def test_peer_retain_keeps_only_eligible_cpu_backends(provider: str, retained: bool) -> None:
     events: list[str] = []
     channel_reset = ChannelReset(events)
     provider_runtime = FakePeerRuntime(events)

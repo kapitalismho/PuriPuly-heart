@@ -362,8 +362,8 @@ def _synthetic_manifests(directory, url):
         files = []
         for file_index, asset in enumerate(base.files):
             payload = f"owned-model-{index}-file-{file_index}".encode() * 8
-            for source in ("primary", "mirror"):
-                target = directory / source / model_id / asset.relative_path
+            for source, folder in (("huggingface", "primary"), ("hf_mirror", "mirror")):
+                target = directory / folder / model_id / asset.remote_path_for_source(source)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(payload)
             files.append(
@@ -834,7 +834,10 @@ def test_full_setup_compiles_current_model_include_and_emits_canonical_product_m
         "PuriPulyHeart.exe",
         "puripuly.exe",
         "PuriPulyHeartOverlay.exe",
+        "PuriPulyHeartVoiceInput.exe",
         "PuriPulyHeartASRWorker.exe",
+        "kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe",
+        "kanaria_asr_worker/onnxruntime.dll",
         *helper_payload,
     ):
         payload = f"nonexecuted packaging fixture {name}".encode()

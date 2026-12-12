@@ -3,6 +3,7 @@ export type RelayDailyUsage = {
     classification_calls: number;
     response_calls: number;
     missing_usage_calls: number;
+    unknown_cost_calls: number;
     cost_usd: number;
   };
   photo: {
@@ -23,6 +24,7 @@ export async function getRelayDailyUsage(db: D1Database, reportDateUtc: string):
   }
   const result = await db.prepare(`
     SELECT chatbot.classification_calls, chatbot.response_calls, chatbot.missing_usage_calls,
+      (SELECT COALESCE(SUM(unknown_cost_count), 0) FROM provider_usage_daily WHERE utc_date = ?) AS unknown_cost_calls,
       chatbot.chatbot_cost_usd, photo.requests, photo.unsettled_requests,
       photo.missing_usage_requests, photo.estimated_date_requests, photo.photo_cost_usd
     FROM (
@@ -41,13 +43,13 @@ export async function getRelayDailyUsage(db: D1Database, reportDateUtc: string):
       FROM photo_admissions
       WHERE COALESCE(requested_at, period_start) >= ? AND COALESCE(requested_at, period_start) < ?
     ) AS photo
-  `).bind(reportDateUtc, start, start + 86_400_000).all<Record<string, number>>();
+  `).bind(reportDateUtc, reportDateUtc, start, start + 86_400_000).all<Record<string, number>>();
   if (!result || result.success !== true || !Array.isArray(result.results) || result.results.length !== 1) {
     throw new Error('relay_usage_unavailable');
   }
   const row = result.results[0];
   if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('relay_usage_unavailable');
-  for (const key of ['classification_calls', 'response_calls', 'missing_usage_calls', 'requests',
+  for (const key of ['classification_calls', 'response_calls', 'missing_usage_calls', 'unknown_cost_calls', 'requests',
     'unsettled_requests', 'missing_usage_requests', 'estimated_date_requests']) {
     if (!Number.isSafeInteger(row[key]) || row[key] < 0) throw new Error('relay_usage_unavailable');
   }
@@ -63,6 +65,7 @@ export async function getRelayDailyUsage(db: D1Database, reportDateUtc: string):
       classification_calls: row.classification_calls,
       response_calls: row.response_calls,
       missing_usage_calls: row.missing_usage_calls,
+      unknown_cost_calls: row.unknown_cost_calls,
       cost_usd: row.chatbot_cost_usd,
     },
     photo: {

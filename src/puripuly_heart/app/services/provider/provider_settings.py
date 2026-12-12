@@ -17,6 +17,7 @@ from puripuly_heart.app.ports.settings_repository import (
 )
 from puripuly_heart.app.services.canonical_settings_persistence import SettingsOwner
 from puripuly_heart.app.services.secret_settings_transaction import (
+    SecretBindingObserver,
     SecretSettingsTransaction,
 )
 from puripuly_heart.app.services.settings.settings_mutation import (
@@ -95,10 +96,6 @@ class ProviderStrictSettingsSaveFailed(Exception):
         super().__init__("Provider settings persistence failed")
 
 
-def _noop_rolling_stt_secret_rebind(_secret_key: str, _value: str) -> None:
-    return None
-
-
 class _HttpExtensionSecretSettingsRepository:
     async def load(self) -> SettingsSnapshot:
         return SettingsSnapshot(values={}, revision=None)
@@ -132,10 +129,6 @@ class ProviderApplicationOwner:
     compensate_local_asr: ProviderSettingsCompensation
     llm_retry_pending: Callable[[], bool]
     mark_llm_retry: Callable[[], None]
-    rolling_stt_secret_rebind: Callable[[str, str], None] = _noop_rolling_stt_secret_rebind
-
-    def rebind_rolling_stt_secret(self, secret_key: str, value: str) -> None:
-        self.rolling_stt_secret_rebind(secret_key, value)
 
     async def apply(
         self,
@@ -739,6 +732,7 @@ class ProviderSettingsOwner:
     active_secret_provider: ProviderActiveSecretProvider
     secret_change: ProviderSecretChangeOwner = field(default_factory=ProviderSecretChangeOwner)
     results: SettingsTransactionResultOwner = field(default_factory=SettingsTransactionResultOwner)
+    secret_binding: SecretBindingObserver | None = None
 
     def verification_binding(
         self,
@@ -854,6 +848,7 @@ class ProviderSettingsOwner:
         transaction = SecretSettingsTransaction(
             secret_store=self.secret_store_factory(current),
             settings_repository=repository,
+            secret_binding=self.secret_binding,
         )
         return ProviderSecretChangeExecution(
             transaction=transaction,

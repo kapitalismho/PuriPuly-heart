@@ -1,0 +1,381 @@
+{
+  "language": "ko",
+  "replay_window_id": "r2-ko-A0051_S0002_0_G0101-79",
+  "duration_s": 120,
+  "source_session": "A0051_S0002_0_G0101",
+  "source_start_s": 79,
+  "source_end_s": 199,
+  "source_tracks": {
+    "WAV/A0051_S0002_0_G0101.wav": "bfe6c723db35604fb67b2ec015e4a5c61ce41ada730707fc843e0763993de50f"
+  },
+  "mix_policy": "Original continuous mono source at unchanged offsets.",
+  "source_condition": "One continuous smartphone channel and its own publisher annotations only, not a synchronized two-party conversation. Peer speech audibility in this channel is not independently established.",
+  "paths": {
+    "clean": "ko/replay-clean.wav",
+    "noise15": "ko/replay-noise15.wav"
+  },
+  "sha256": {
+    "clean": "f0d149aea55e5c8718abb40164aadd0f67bf47ef72216b6c41054b74c2f0ff40",
+    "noise15": "0fb123e5fb5436abe3cca8468954ff2c1a3e8a1a60a50890f929560d42a4cf96"
+  },
+  "noise": {
+    "snr_target_db": 15,
+    "pcm16_snr_db": 15.00000021442611,
+    "joint_gain": 1.0,
+    "seed": 15309022213162403737
+  },
+  "turns": [
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0016",
+      "offset_s": 0.25,
+      "duration_s": 2.0900000000000034,
+      "speech_end_s": 2.3400000000000034,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "그래서 거기서 좀 충격적이었었고",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:16",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0017",
+      "offset_s": 3.819999999999993,
+      "duration_s": 0.8300000000000125,
+      "speech_end_s": 4.650000000000006,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "근데 또",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:17",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0018",
+      "offset_s": 9.486999999999995,
+      "duration_s": 1.034000000000006,
+      "speech_end_s": 10.521,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "그치. 뭐",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:18",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0019",
+      "offset_s": 10.521,
+      "duration_s": 7.688999999999993,
+      "speech_end_s": 18.209999999999994,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "어떻게 생각하면은 그 의사라는 직업이 뭐 돈을 많이 벌 수 있어서 하는 사람도 있겠지만은 어떻게 보면 의사란 의사는 그런",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:19",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0020",
+      "offset_s": 20.17,
+      "duration_s": 2.2099999999999937,
+      "speech_end_s": 22.379999999999995,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "어 사- 어 사명감을 가지고 하잖아.",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:20",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0021",
+      "offset_s": 22.959999999999994,
+      "duration_s": 1.5800000000000125,
+      "speech_end_s": 24.540000000000006,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "근데 그 사명감이 좀",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:21",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0022",
+      "offset_s": 24.67,
+      "duration_s": 0.9500000000000028,
+      "speech_end_s": 25.620000000000005,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "요즘에",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:22",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0023",
+      "offset_s": 25.959999999999994,
+      "duration_s": 1.1000000000000085,
+      "speech_end_s": 27.060000000000002,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "들어서",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:23",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0024",
+      "offset_s": 27.25,
+      "duration_s": 2.6899999999999977,
+      "speech_end_s": 29.939999999999998,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "가지고 있는 사람들이 있을까 라는 의문도 들기도 해.",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:24",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0025",
+      "offset_s": 30.730000000000004,
+      "duration_s": 1.6700000000000017,
+      "speech_end_s": 32.400000000000006,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "그냥 진짜 돈만 보고",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:25",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0026",
+      "offset_s": 40.269999999999996,
+      "duration_s": 1.2800000000000011,
+      "speech_end_s": 41.55,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "그치. 그치.",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:26",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0027",
+      "offset_s": 43.989999999999995,
+      "duration_s": 0.8299999999999983,
+      "speech_end_s": 44.81999999999999,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "어",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:27",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0028",
+      "offset_s": 45.7,
+      "duration_s": 3.1700000000000017,
+      "speech_end_s": 48.870000000000005,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "오래 해도 뭐 중요한 것 들은 안 놓잖아?",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:28",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0029",
+      "offset_s": 52.06,
+      "duration_s": 0.7700000000000102,
+      "speech_end_s": 52.83000000000001,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "음",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:29",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0030",
+      "offset_s": 54.099999999999994,
+      "duration_s": 1.4000000000000057,
+      "speech_end_s": 55.5,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "근데 또 보면은 지금",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:30",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0031",
+      "offset_s": 55.72,
+      "duration_s": 3.259999999999991,
+      "speech_end_s": 58.97999999999999,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "코로나 일 구로 그 의사분들이나 또 간호사분들 많이",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:31",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0032",
+      "offset_s": 59.25999999999999,
+      "duration_s": 1.1000000000000227,
+      "speech_end_s": 60.360000000000014,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "고생들 하시잖아?",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:32",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0033",
+      "offset_s": 61.96000000000001,
+      "duration_s": 0.7699999999999818,
+      "speech_end_s": 62.72999999999999,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "근데 또 이제",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:33",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0034",
+      "offset_s": 62.83000000000001,
+      "duration_s": 0.5,
+      "speech_end_s": 63.33000000000001,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "막",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:34",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0035",
+      "offset_s": 63.46000000000001,
+      "duration_s": 2.1200000000000045,
+      "speech_end_s": 65.58000000000001,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "갑질하는 환자들도 있는",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:35",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0036",
+      "offset_s": 65.86000000000001,
+      "duration_s": 2.0299999999999727,
+      "speech_end_s": 67.88999999999999,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "경우도 허다하고 요즘 들어서는",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:36",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0037",
+      "offset_s": 68.47,
+      "duration_s": 0.5600000000000023,
+      "speech_end_s": 69.03,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "좀",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:37",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0038",
+      "offset_s": 69.07,
+      "duration_s": 1.5500000000000114,
+      "speech_end_s": 70.62,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "이상한 사람들이 많은 것 같아.",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:38",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0039",
+      "offset_s": 75.88,
+      "duration_s": 0.7400000000000091,
+      "speech_end_s": 76.62,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "음",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:39",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0040",
+      "offset_s": 83.74000000000001,
+      "duration_s": 1.3400000000000034,
+      "speech_end_s": 85.08000000000001,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "근데 그거는 되게",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:40",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0041",
+      "offset_s": 85.18,
+      "duration_s": 4.219999999999999,
+      "speech_end_s": 89.4,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "그러면 그 건 어떻게 생각해? 그 수술실 C C T V 에 대해선?",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:41",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0042",
+      "offset_s": 95.71000000000001,
+      "duration_s": 1.4000000000000057,
+      "speech_end_s": 97.11000000000001,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "이게 웃긴 게",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:42",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0043",
+      "offset_s": 97.15,
+      "duration_s": 3.799999999999983,
+      "speech_end_s": 100.94999999999999,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "그 기사를 난 며- 몇 개 봤었거든? C C T V 에 대해서?",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:43",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0044",
+      "offset_s": 101.44,
+      "duration_s": 3.920000000000016,
+      "speech_end_s": 105.36000000000001,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "근데 이게 왜 문제가 됐냐면은 그 뭐 의료사고라든가",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:44",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0045",
+      "offset_s": 105.46000000000001,
+      "duration_s": 6.5,
+      "speech_end_s": 111.96000000000001,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "아니면 대리 수술 이런 것 때문에 지금 수수술- 수술실에 C C T V 를 설치하자 이런 게 올라왔었는데",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:45",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0046",
+      "offset_s": 112.30000000000001,
+      "duration_s": 1.3999999999999773,
+      "speech_end_s": 113.69999999999999,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "의사들 입장에서는",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:46",
+      "speaker_id": "G0101"
+    },
+    {
+      "id": "ko-A0051_S0002_0_G0101-L0047",
+      "offset_s": 113.88999999999999,
+      "duration_s": 5.930000000000007,
+      "speech_end_s": 119.82,
+      "speech_end_method": "Publisher annotation end (JA publisher VAD), not a listened endpoint.",
+      "reference_available": true,
+      "reference": "C C T V 가 설치하면은 그 부담감에 대해서 자신의 실력을 제대로 발휘할 수 없다 이렇게 나오는 거야.",
+      "source_annotation": "TXT/A0051_S0002_0_G0101.txt:47",
+      "speaker_id": "G0101"
+    }
+  ]
+}

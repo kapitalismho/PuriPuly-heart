@@ -9,6 +9,10 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol, runtime_checkable
 from uuid import UUID, uuid4
 
+from puripuly_heart.core.chatbox_format import (
+    DEFAULT_CHATBOX_SOURCE_FORMAT,
+    format_chatbox_source,
+)
 from puripuly_heart.core.clock import Clock, SystemClock
 from puripuly_heart.core.diagnostic_validation import (
     DIAGNOSTIC_REDACTION_MARKER,
@@ -988,6 +992,7 @@ class OutputRuntime:
                             state.configuration.chatbox_include_source
                             and len(snapshot.targets) == 1
                         ),
+                        source_format=state.configuration.chatbox_source_format,
                     )
                     fingerprint = (payload, snapshot.source_text, indexes, languages)
                     if (
@@ -1039,6 +1044,7 @@ class OutputRuntime:
                                     state.configuration.chatbox_include_source
                                     and len(snapshot.targets) == 1
                                 ),
+                                source_format=state.configuration.chatbox_source_format,
                                 presentation_revision=snapshot.revision,
                                 turn_generation=snapshot.turn_generation,
                                 turn_order=snapshot.turn_order,
@@ -1076,6 +1082,7 @@ class OutputRuntime:
         transcript_text: str,
         translation_text: str | None,
         include_source: bool,
+        source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT,
         publication_kind: OutputPublicationKind | None = None,
         presentation_revision: int = 0,
         turn_generation: int | None = None,
@@ -1093,6 +1100,7 @@ class OutputRuntime:
                 transcript_text=transcript_text,
                 translation_text=translation_text,
                 include_source=include_source,
+                source_format=source_format,
             ),
             created_at=self.clock.now(),
             turn_generation=turn_generation,
@@ -2672,11 +2680,12 @@ class OutputRuntime:
         transcript_text: str,
         translation_text: str | None,
         include_source: bool,
+        source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT,
     ) -> str:
         if translation_text is None:
             return transcript_text
         if include_source:
-            return f"{transcript_text} ({translation_text})"
+            return format_chatbox_source(source_format, transcript_text, translation_text)
         return translation_text
 
     def record_ui_publication(

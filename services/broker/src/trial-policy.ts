@@ -1,12 +1,13 @@
-export const MANAGED_TRIAL_ALLOWED_MODELS = [
+export const MANAGED_TRANSLATION_START_MODELS: readonly string[] = [
   'google/gemma-4-26b-a4b-it',
   'google/gemma-4-31b-it',
   'deepseek/deepseek-v4.1-flash-1017',
-] as const;
+];
 
 const MANAGED_FREE_TRIAL_POLICY = {
   provider: 'OpenRouter',
-  models: MANAGED_TRIAL_ALLOWED_MODELS,
+  startupReason: 'llm_start',
+  models: MANAGED_TRANSLATION_START_MODELS,
 } as const;
 
 export const TRIAL_PROVIDER_POLICY = {
@@ -72,6 +73,19 @@ export const MANAGED_TRIAL_LIVE_USAGE_POLICY = {
 
 export const MANAGED_TRIAL_POLICY = {
   managedPath: MANAGED_FREE_TRIAL_POLICY,
+  postReleaseRoutes: {
+    translation: {
+      method: 'POST',
+      endpoint: '/api/v1/chat/completions',
+      models: MANAGED_TRANSLATION_START_MODELS,
+    },
+    voiceDecision: {
+      method: 'POST',
+      endpoint: '/api/alpha/decisions',
+      model: 'perplexity/pplx-decider-v1.3:free',
+      provider: { only: ['perplexity'], allow_fallbacks: false },
+    },
+  },
   budget: MANAGED_TRIAL_BUDGET_POLICY,
   onboardingCostAccounting: MANAGED_TRIAL_COST_ACCOUNTING_POLICY,
   entitlement: MANAGED_TRIAL_ENTITLEMENT_POLICY,

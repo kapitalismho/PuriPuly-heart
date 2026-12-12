@@ -34,6 +34,7 @@ def build_translation_runtime_config(
         system_prompt=settings.system_prompt,
         concurrency_limit=settings.concurrency_limit,
         chatbox_include_source=settings.chatbox_include_source,
+        chatbox_source_format=settings.chatbox_source_format,
         fallback_transcript_only=(
             value.fallback_transcript_only
             if fallback_transcript_only is None

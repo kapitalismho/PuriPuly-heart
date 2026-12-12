@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
@@ -10,6 +11,7 @@ from dataclasses import field as dataclass_field
 from puripuly_heart.app.ports.runtime_apply import RuntimeApplyRequest
 from puripuly_heart.app.ports.settings_runtime_effects import SettingsRuntimeState
 from puripuly_heart.core.diagnostics import safe_exception_fields
+from puripuly_heart.core.http_extensions import LoadedHttpExtension
 from puripuly_heart.core.messages import (
     CONTENT_POLICY_METADATA_ONLY,
     DIAGNOSTIC_CATEGORY_LIFECYCLE,
@@ -39,6 +41,8 @@ class ProviderRuntimeApplyPlan:
     should_refresh_peer: bool
     should_refresh_self_stt: bool
     coordinated_gpu_restart: bool = False
+    preset: bool = False
+    http_extension: LoadedHttpExtension | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +61,7 @@ ProviderRuntimeStateProvider = Callable[[object], ProviderRuntimeState]
 ProviderRuntimeCommonEffect = Callable[[object], None]
 ProviderRuntimeAsyncEffect = Callable[[], Awaitable[None]]
 ProviderRuntimeSettingsEffect = Callable[[object], Awaitable[None]]
+PresetTranslationEffect = Callable[[object, LoadedHttpExtension | None], Awaitable[None]]
 ProviderRuntimeGpuEffect = Callable[
     [object, ProviderRuntimeApplyPlan],
     Awaitable[None],
@@ -92,10 +97,23 @@ class ProviderRuntimeConvergenceError(RuntimeError):
     code = "stt_runtime_apply_not_converged"
 
     def __init__(
-        self, message: str, *, failure_diagnostics: ErrorDiagnostics | None = None
+        self,
+        message: str,
+        *,
+        failure_diagnostics: ErrorDiagnostics | None = None,
+        code: str = "stt_runtime_apply_not_converged",
     ) -> None:
+        self.code = code
         self.failure_diagnostics = failure_diagnostics
         super().__init__(message)
+
+
+class PresetHttpExtensionChanged(ProviderRuntimeConvergenceError):
+    code = "preset_http_extension_changed"
+    reason = "Translation: the saved HTTP extension changed; restore it or replace this preset."
+
+    def __init__(self) -> None:
+        super().__init__(self.reason, code=self.code)
 
 
 class _ProviderRuntimeApplyFailures(RuntimeError):
@@ -139,13 +157,16 @@ class LlmProviderRebuildOwner:
         context: LlmProviderRebuildContext | None,
         *,
         propagate_failure: bool = False,
+        refresh_usage: bool = True,
+        provider_factory: LlmProviderFactory | None = None,
     ) -> bool:
         if context is None:
             return False
+        factory = provider_factory or self.provider_factory
         try:
             outcome = await self.runtime.rebuild_llm_provider(
                 replace_provider=context.replace_provider,
-                create_provider=lambda: self.provider_factory(context.settings),
+                create_provider=lambda: factory(context.settings),
             )
         except BaseException:
             self.retry_sink()
@@ -177,7 +198,8 @@ class LlmProviderRebuildOwner:
                 "outcome=applied"
             )
         try:
-            await self.usage_refresh()
+            if refresh_usage:
+                await self.usage_refresh()
         except Exception:
             if propagate_failure and outcome.error is not None:
                 raise outcome.error
@@ -211,6 +233,16 @@ class ProviderRuntimeOwner:
     peer_runtime_convergence: ProviderRuntimePeerConvergenceProvider = (
         _unknown_peer_runtime_convergence
     )
+    preset_translation_converged: Callable[[object], bool] = lambda _settings: False
+    retire_preset_translation: ProviderRuntimeSettingsEffect | None = None
+    apply_preset_translation: PresetTranslationEffect | None = None
+    preset_selection_current: Callable[[object], bool] = lambda _settings: True
+    preset_gpu_restart_required: Callable[[object], bool] = lambda _settings: False
+    preset_extension_current: Callable[[LoadedHttpExtension], bool] = lambda _extension: False
+
+    def require_preset_extension_current(self, extension: LoadedHttpExtension | None) -> None:
+        if extension is not None and not self.preset_extension_current(extension):
+            raise PresetHttpExtensionChanged
 
     def build_plan(
         self,
@@ -257,27 +289,64 @@ class ProviderRuntimeOwner:
             ),
         )
 
+    def build_preset_plan(
+        self, settings: object, *, http_extension: LoadedHttpExtension | None = None
+    ) -> ProviderRuntimeApplyPlan:
+        refresh_self = (
+            self.state_provider(settings).self_stt_desired
+            and self.self_runtime_convergence(settings) is not True
+        )
+        refresh_peer = self.peer_runtime_convergence(settings) is False
+        return ProviderRuntimeApplyPlan(
+            should_rebuild_llm=False,
+            should_refresh_peer=refresh_peer,
+            should_refresh_self_stt=refresh_self,
+            coordinated_gpu_restart=self.preset_gpu_restart_required(settings),
+            preset=True,
+            http_extension=http_extension,
+        )
+
+    def preset_runtime_converged(self, settings: object) -> bool:
+        return (
+            (
+                not self.state_provider(settings).self_stt_desired
+                or self.self_runtime_convergence(settings) is True
+            )
+            and not self.preset_gpu_restart_required(settings)
+            and self.peer_runtime_convergence(settings) is not False
+            and self.preset_translation_converged(settings)
+        )
+
     async def apply(
         self,
         settings: object,
         plan: ProviderRuntimeApplyPlan,
     ) -> object:
-        self.common_effect(settings)
+        if not plan.preset:
+            self.common_effect(settings)
         llm_error: Exception | None = None
-        if plan.should_rebuild_llm:
-            try:
-                await self.rebuild_llm(settings)
-            except Exception as exc:
-                llm_error = exc
+        self._require_current_preset(settings, plan)
         try:
+            if plan.preset and self.apply_preset_translation is not None:
+                await self.apply_preset_translation(settings, plan.http_extension)
+            elif plan.should_rebuild_llm:
+                await self.rebuild_llm(settings)
+        except Exception as exc:
+            llm_error = exc
+        try:
+            self._require_current_preset(settings, plan)
             if plan.coordinated_gpu_restart:
                 await self.recover_gpu(settings, plan)
             else:
                 if plan.should_refresh_peer:
                     await self.refresh_peer(settings)
-                if plan.should_refresh_self_stt:
+                self._require_current_preset(settings, plan)
+                if plan.should_refresh_self_stt and (
+                    not plan.preset or self.state_provider(settings).self_stt_desired
+                ):
                     await self.refresh_self_stt(settings)
-            self._require_stt_runtime_convergence(settings)
+            self._require_current_preset(settings, plan)
+            self._require_stt_runtime_convergence(settings, preset=plan.preset)
             self.signature_sink(settings)
         except Exception as exc:
             if llm_error is not None:
@@ -287,16 +356,23 @@ class ProviderRuntimeOwner:
             raise llm_error
         return settings
 
-    def _require_stt_runtime_convergence(self, settings: object) -> None:
-        if self.self_runtime_convergence(settings) is False:
+    def _require_current_preset(self, settings: object, plan: ProviderRuntimeApplyPlan) -> None:
+        if plan.preset and not self.preset_selection_current(settings):
+            raise asyncio.CancelledError
+
+    def _require_stt_runtime_convergence(self, settings: object, *, preset: bool = False) -> None:
+        state = self.state_provider(settings)
+        if (not preset or state.self_stt_desired) and self.self_runtime_convergence(
+            settings
+        ) is False:
             raise ProviderRuntimeConvergenceError(
                 "Self STT runtime did not converge to requested settings",
-                failure_diagnostics=self.state_provider(settings).self_failure_diagnostics,
+                failure_diagnostics=state.self_failure_diagnostics,
             )
         if self.peer_runtime_convergence(settings) is False:
             raise ProviderRuntimeConvergenceError(
                 "Peer STT runtime did not converge to requested settings",
-                failure_diagnostics=self.state_provider(settings).peer_failure_diagnostics,
+                failure_diagnostics=state.peer_failure_diagnostics,
             )
 
     def unavailable_result(
@@ -307,6 +383,8 @@ class ProviderRuntimeOwner:
         operation: str,
         surface: str,
     ) -> RuntimeApplyResult | None:
+        if plan.preset:
+            return None
         state = self.state_provider(settings)
         if not state.runtime_available:
             return None
@@ -395,7 +473,7 @@ def _exception_code(exc: BaseException, fallback: str) -> str:
     )
 
     if isinstance(exc, ProviderRuntimeConvergenceError):
-        return ProviderRuntimeConvergenceError.code
+        return exc.code
     if isinstance(exc, SelfCaptureRuntimeApplyError):
         return SelfCaptureRuntimeApplyError.code
     return fallback

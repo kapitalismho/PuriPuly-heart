@@ -337,20 +337,6 @@ async def participant(name, root, sdk, monkeypatch, *, vrchat=True):
         def noop(*args, **kwargs):
             return None
 
-        captures = capture.CaptureOwnerFactory(
-            canonical_provider=lambda: settings,
-            self_admission=Admission(),
-            ensure_peer_local_ready=None,
-            clock=clock,
-            log_basic=noop,
-            log_diagnostic=noop,
-            source_wrapper=lambda source: source,
-            self_state_sink=noop,
-            self_diagnostic_sink=noop,
-            peer_state_sink=noop,
-            peer_diagnostic_sink=noop,
-            local_asr_diagnostic_sink=noop,
-        )
         secrets = InMemorySecretStore()
         secrets.set("gemini_api_key", name)
         secrets.set("local_llm_api_key", name)
@@ -385,6 +371,20 @@ async def participant(name, root, sdk, monkeypatch, *, vrchat=True):
                     ring_buffer_ms=c.vad_pre_roll_ms,
                     hangover_ms=c.vad_hangover_ms,
                 ),
+            )
+            captures = capture.CaptureOwnerFactory(
+                canonical_provider=lambda: settings,
+                self_admission=Admission(),
+                admit_peer_local=None,
+                clock=clock,
+                log_basic=noop,
+                log_diagnostic=noop,
+                source_wrapper=lambda source: source,
+                self_state_sink=noop,
+                self_diagnostic_sink=noop,
+                peer_state_sink=noop,
+                peer_diagnostic_sink=noop,
+                local_asr_diagnostic_sink=noop,
             )
             pipeline = await compose_runtime_pipeline(
                 inputs=inputs,

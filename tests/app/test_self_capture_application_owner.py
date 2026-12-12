@@ -207,7 +207,7 @@ async def test_replace_provider_propagates_updated_config_by_capture_activity(
     factory = CaptureOwnerFactory(
         canonical_provider=AppSettingsVNext,
         self_admission=cast(Any, None),
-        ensure_peer_local_ready=cast(Any, None),
+        admit_peer_local=cast(Any, None),
         clock=cast(Any, None),
         log_basic=lambda _message: None,
         log_diagnostic=lambda _message: None,

@@ -237,6 +237,31 @@ async def test_photo_settings_change_through_the_normal_approval_card(catalog):
 
 
 @pytest.mark.asyncio
+async def test_current_agent_asr_choices_admit_cohere_and_reject_retired_providers(catalog):
+    control = Control(catalog)
+    tools, _actions, _events = adapter(control)
+    try:
+        changes = {"stt.provider": "local_cohere_gpu", "peer_stt.provider": "local_cohere_nano"}
+        proposed = await tools.execute(
+            "manage_proposal", {"action": "settings", "changes": changes}
+        )
+        assert proposed["status"] == "needs_confirmation"
+        await tools.confirm(proposed["confirmation"]["id"], True)
+        assert control.submissions[0]["changes"] == changes
+        for key, retired in (
+            ("stt.provider", "local_fun_asr_mlt_nano"),
+            ("peer_stt.provider", "local_granite"),
+        ):
+            rejected = await tools.execute(
+                "manage_proposal", {"action": "settings", "changes": {key: retired}}
+            )
+            assert rejected["status"] != "needs_confirmation"
+        assert len(control.submissions) == 1
+    finally:
+        await tools.close()
+
+
+@pytest.mark.asyncio
 async def test_settings_proposal_ignores_a_report_summary(catalog):
     control = Control(catalog)
     tools, _actions, _events = adapter(control)

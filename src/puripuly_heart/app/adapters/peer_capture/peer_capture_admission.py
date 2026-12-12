@@ -10,7 +10,7 @@ from puripuly_heart.core.peer_capture import (
 )
 
 PeerCaptureRuntimeAvailable = Callable[[], bool]
-PeerCaptureLocalReadiness = Callable[[], Awaitable[bool]]
+PeerCaptureLocalReadiness = Callable[[], Awaitable[PeerCaptureAdmission]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,12 +24,8 @@ class PeerCaptureAdmissionAdapter:
                 PeerCaptureAdmissionStatus.REJECTED,
                 reason="runtime_unavailable",
             )
-        if config.local_provider and not await self.ensure_local_ready():
-            return PeerCaptureAdmission(
-                PeerCaptureAdmissionStatus.PENDING,
-                reason="provider_unavailable",
-                retain_intent=True,
-            )
+        if config.local_provider:
+            return await self.ensure_local_ready()
         return PeerCaptureAdmission(PeerCaptureAdmissionStatus.ADMITTED)
 
 

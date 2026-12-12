@@ -33,11 +33,13 @@ Discord、QQ 和托管服务会处理认证数据、账号引用值、安装/设
 
 助手请求
 
-Puri 在您发送消息时启动，无需单独的同意对话框。消息、必要的对话/工具结果，以及列入允许清单的应用状态和诊断摘要，会经项目的 relay 发送至 OpenAI。不会自动包含语音转写、翻译、音频、原始日志、完整设置或密钥。
+Puri 在您发送消息时启动，无需单独的同意对话框。为对请求分类，项目的 relay 会将当前消息、最多四条近期消息的摘录及简短任务摘要直接发送至 Google 的 Gemini Decision 1。Google 不可用时，相同数据可能经 OpenRouter 发送至 Perplexity 的 Decider V1.3。
+
+回复由 OpenAI 的 Terra 生成。Terra 达到每日路由阈值或不可用时，Meta 的 Muse Ember 1.1 可能经 OpenRouter 回复。回复模型会收到消息、必要的对话/工具历史，以及列入允许清单的应用状态和诊断摘要。OpenRouter 免费服务不可用时，可能以项目账户使用同一模型的付费服务。不会自动包含语音转写、翻译、音频、原始日志、完整设置或密钥。
 
 请仅在设置的安全输入框中填写密钥，切勿在聊天中输入。已知模式拦截无法识别所有秘密信息。Puri 历史保存在应用内存中，与语音转写分开。重置后可能保留本次应用运行的报告存档；重启应用会清除它。
 
-Broker 验证安装身份并签发短期令牌。Relay 和 OpenAI 收到的是派生的安装标识符（HMAC），而非原始 ID。必需的用量、费用及错误统计，以及随机提示轮次标识符，均与可选统计分开。每日限额按提交的提示轮次计算，而非模型调用次数或费用。普通 relay 存储和日志不保留对话内容、设置值或原始诊断数据。
+Broker 验证安装身份并签发短期令牌。Relay 收到的是派生的安装标识符（HMAC），而非原始 ID，并仅将其作为安全标识符传给 OpenAI。发往 Google 和 OpenRouter 的请求不包含该标识符或提示轮次标识符，但消息内容并不因此匿名。必需的用量、费用及错误统计，以及随机提示轮次标识符，均与可选统计分开。每日限额按提交的提示轮次计算，而非模型调用次数或费用。普通 relay 存储和日志不保留对话内容、设置值或原始诊断数据。
 
 OpenAI 的 store:false 不等于 Zero Data Retention。根据其数据控制说明（查阅日期：2026-10-30）：
 - 除非主动选择参与，否则 API 数据不会用于训练。
@@ -45,6 +47,12 @@ OpenAI 的 store:false 不等于 Zero Data Retention。根据其数据控制说�
 - 加密提示缓存张量可保留最多 24 小时。
 - 特殊保留控制需供应商批准。
 https://developers.openai.com/api/docs/guides/your-data
+
+Google（分类）使用免费的 Gemini API 层级：输入和输出可能用于改进 Google 产品并由人工审核员阅读，并会为滥用监控和法定披露保留 55 天。请勿发送个人、敏感或机密信息。
+https://aistudio.google.com/docs/terms
+
+发往 OpenRouter（备用路径）的请求附带 data_collection: deny，Muse 请求附带 store:false，但均不保证零保留。免费 Decider 端点标注为不使用提示训练、也不保留提示。Muse 可能由 Meta（提示保留 30 天）或 Google Vertex（无常规保留，但可能为滥用监控保留）托管，两者均未标注使用提示训练。托管方和条款可能变化。
+https://openrouter.ai/docs/guides/privacy/data-collection
 
 自愿支持报告
 

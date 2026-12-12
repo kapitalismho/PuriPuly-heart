@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { contracts, currentProtocol, supportedProtocols } from '../src/contracts';
 import relay from '../src/index';
-import { classifierInstructions, workInstructions } from '../src/instructions';
+import { workInstructions } from '../src/instructions';
 import { classifierQuestions } from '../src/scope';
 import { photoPolicy } from '../src/usage';
-import { authHeaders, installationHash, responseEvents, testEnv } from './fixtures';
+import { authHeaders, decisionResult, installationHash, responseEvents, testEnv } from './fixtures';
 import { authoredGuide, expectCurrentDiagnosis } from './troubleshooting';
 
 type AppRequest = { path: string; body: { agent_protocol: number; route?: string; allow_tools?: boolean; input: Record<string, unknown>[] } };
@@ -87,6 +87,13 @@ describe('app protocol contracts', () => {
     );
   });
 
+  it.each([[7, false], [8, false], [9, true], [10, true]] as const)('offers the chatbox format template only to compatible apps (protocol %i)', (protocol, offered) => {
+    const parameters = contracts.get(protocol)!.tools.find(({ name }) => name === 'manage_proposal')?.parameters;
+    const field = ['properties', 'changes', 'properties', 'chatbox.source.format'];
+    if (offered) expect(parameters).toHaveProperty(field, { type: 'string' });
+    else expect(parameters).not.toHaveProperty(field);
+  });
+
   it('offers the VR compatibility setting only to apps that accept it', () => {
     const offered = (protocol: number) => contracts.get(protocol)!.tools
       .find(({ name }) => name === 'manage_proposal')?.parameters as { properties: { changes: { properties: Record<string, unknown> } } };
@@ -94,11 +101,22 @@ describe('app protocol contracts', () => {
     expect(offered(8).properties.changes.properties['overlay.vr_compatibility_mode']).toEqual({ type: 'boolean' });
   });
 
+  it.each(supportedProtocols)('offers only the compatible local ASR providers to protocol %i', (protocol) => {
+    const tool = contracts.get(protocol)!.tools.find(({ name }) => name === (protocol === 6 ? 'propose_app' : 'manage_proposal'))!;
+    const params = tool.parameters as { $defs: { stt_provider: { enum: string[] } } };
+    const providers = params.$defs.stt_provider.enum;
+    expect(providers).toContain('local_qwen_gpu');
+    for (const provider of ['local_cohere_nano', 'local_cohere_gpu']) expect(providers.includes(provider)).toBe(protocol >= 9);
+    for (const provider of ['local_granite', 'local_fun_asr_mlt_nano']) expect(providers.includes(provider)).toBe(protocol < 9);
+    expect(providers.includes('local_kanaria_ja')).toBe(protocol >= 10);
+    expect(providers.includes('local_parakeet_ja')).toBe(protocol < 10);
+  });
+
   it.each(supportedProtocols)('serves recorded protocol %i app requests with that protocol contract', async (protocol) => {
     const contract = contracts.get(protocol)!;
     const names = contract.tools.map((tool) => tool.name);
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => String(url).endsWith('/decisions')
-      ? Response.json({ answers: [], usage: { input_tokens: 1, output_tokens: 0 } })
+      ? Response.json(decisionResult())
       : responseEvents({ object: 'response', status: 'completed', output: [] }));
     const env = testEnv();
     for (const { path, body } of recorded.get(protocol)!) {
@@ -108,24 +126,9 @@ describe('app protocol contracts', () => {
       expect(response.status, `${path} ${body.route ?? ''}`).toBe(200);
       const wireBody = fetch.mock.calls.at(-1)![1]?.body as string;
       const sent = JSON.parse(wireBody);
-      expect(sent.input.slice(sent.input.length - body.input.length)).toEqual(body.input);
       if (path === '/v1/classify') {
-        expect(sent.questions.map(({ name }: { name: string }) => name))
-          .toEqual(expect.arrayContaining(contract.contextModules.map(({ name }) => `context_${name}`)));
-        expect(wireBody).toBe(JSON.stringify({
-          model: 'gpt-6-luna',
-          input: [{
-            role: 'developer',
-            content: [{
-              type: 'input_text',
-              text: classifierInstructions(contract),
-              prompt_cache_breakpoint: { mode: 'explicit' },
-            }],
-          }, ...body.input],
-          safety_identifier: installationHash,
-          questions: classifierQuestions(contract),
-          prompt_cache_options: { mode: 'explicit', ttl: '30m' },
-        }));
+        expect(Object.keys(sent.questions)).toEqual(expect.arrayContaining(contract.contextModules.map(({ name }) => `context_${name}`)));
+        expect(sent).toEqual({ model: 'gemini-decision-1', input: body.input[0].content, questions: classifierQuestions(contract) });
       } else if (body.route === 'work' || body.route === 'unclear') {
         expectCurrentDiagnosis(sent.input[0], `protocol ${protocol} ${path} ${body.route}`);
         expect(wireBody).toBe(JSON.stringify({

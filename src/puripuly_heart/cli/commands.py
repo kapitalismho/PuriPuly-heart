@@ -18,6 +18,7 @@ from puripuly_heart.cli.transport import ControlTransportError, follow, request
 
 EXIT_CODES = {
     "applied": 0,
+    "noop": 0,
     "degraded": 4,
     "rejected": 4,
     "persistence_failed": 4,
@@ -435,7 +436,21 @@ async def _run(args: argparse.Namespace) -> int:
     if args.domain == "capabilities":
         _emit(await request(record, "capabilities", timeout=args.timeout))
         return 0
+    if args.domain == "voice-input" and args.action == "interpret":
+        from puripuly_heart.core.voice_input.decision import MAX_TRANSCRIPT
+
+        transcript = sys.stdin.read(MAX_TRANSCRIPT + 3).removesuffix("\n").removesuffix("\r")
+        result = await request(
+            record,
+            "query",
+            {"name": "voice_input.interpret", "values": {"transcript": transcript}},
+            timeout=args.timeout,
+        )
+        _emit(result)
+        return 0 if result["status"] == "accepted" else EXIT_CODES.get(result["status"], 4)
     if args.domain == "query":
+        if args.name == "voice_input.interpret":
+            raise ValueError("Use voice-input interpret --stdin for a private transcript")
         _emit(
             await request(
                 record,
@@ -445,8 +460,22 @@ async def _run(args: argparse.Namespace) -> int:
             )
         )
         return 0
+    if args.domain == "presets" and args.action == "inspect":
+        _emit(
+            await request(
+                record,
+                "query",
+                {
+                    "name": "presets.inspect",
+                    "values": {"include_configuration": args.include_configuration},
+                },
+                timeout=args.timeout,
+            )
+        )
+        return 0
     query_name = {
         ("capture", "status"): "capture.channels",
+        ("voice-input", "status"): "voice_input.status",
         ("asr", "status"): "providers.status",
         ("settings", "current"): "settings.current",
         ("settings", "choices"): "settings.choices",
@@ -471,7 +500,9 @@ async def _run(args: argparse.Namespace) -> int:
     if args.domain in (
         "command",
         "settings",
+        "presets",
         "capture",
+        "voice-input",
         "translation",
         "asr",
         "secrets",
@@ -494,10 +525,24 @@ async def _run(args: argparse.Namespace) -> int:
                 return await _stop(record, args)
         elif args.domain == "settings":
             name, values = "settings.apply", _parse_arguments(args)
+        elif args.domain == "presets":
+            name = f"presets.{args.action}"
+            if args.action == "apply":
+                values = {"selector": args.selector}
+                if args.slot_revision is not None:
+                    values["slot_revision"] = args.slot_revision
+            else:
+                values = {"slot": args.slot}
+                if args.action == "rename":
+                    values["alias"] = args.alias
         elif args.domain == "capture":
             name, values = "capture.set", {"channel": args.channel, "enabled": args.state == "on"}
             if args.accept_peer_terms:
                 values["accept_terms"] = True
+        elif args.domain == "voice-input":
+            name, values = "voice_input.set", {"enabled": args.state == "on"}
+            if args.hand is not None:
+                values["hand"] = args.hand
         elif args.domain == "translation":
             name, values = "translation.set", {"enabled": args.state == "on"}
         elif args.domain == "asr":

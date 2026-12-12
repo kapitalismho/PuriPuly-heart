@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from puripuly_heart.app.ports.capture_vad_runtime import (
     PeerCaptureVadEventRuntime,
@@ -25,6 +25,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     ProviderRuntimeBuildRequest,
 )
 from puripuly_heart.core.peer_capture import (
+    PeerCaptureAdmission,
     PeerCaptureDiagnostic,
     PeerCaptureSessionConfig,
     PeerCaptureSessionSnapshot,
@@ -39,6 +40,7 @@ from puripuly_heart.core.self_capture import (
     SelfCaptureSessionSnapshot,
 )
 from puripuly_heart.core.stt.diagnostics import recognition_cause
+from puripuly_heart.core.voice_input.microphone import SharedMicrophone
 
 from .root import (
     compose_peer_capture_session_owner,
@@ -125,7 +127,7 @@ class CaptureDiagnosticsAdapter:
 class CaptureOwnerFactory:
     canonical_provider: Callable[[], AppSettingsVNext | None]
     self_admission: SelfCaptureAdmissionPort
-    ensure_peer_local_ready: Callable[[int | None], Awaitable[bool]]
+    admit_peer_local: Callable[[], Awaitable[PeerCaptureAdmission]]
     clock: Clock
     log_basic: Callable[[str], None]
     log_diagnostic: Callable[[str], None]
@@ -135,6 +137,19 @@ class CaptureOwnerFactory:
     peer_state_sink: Callable[[PeerCaptureSessionSnapshot], None]
     peer_diagnostic_sink: Callable[[PeerCaptureDiagnostic], None]
     local_asr_diagnostic_sink: Callable[[object], None]
+    microphone: SharedMicrophone = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "microphone",
+            SharedMicrophone(
+                create_self_capture_source_adapter(
+                    log_diagnostic=self.log_diagnostic,
+                    wrap_source=self.source_wrapper,
+                )
+            ),
+        )
 
     def compose_self(
         self,
@@ -148,10 +163,7 @@ class CaptureOwnerFactory:
             channel_reset=channel_reset,
             admission=self.self_admission,
             provider_request_factory=self.self_provider_request,
-            source_factory=create_self_capture_source_adapter(
-                log_diagnostic=self.log_diagnostic,
-                wrap_source=self.source_wrapper,
-            ),
+            source_factory=self.microphone,
             vad_factory=create_self_capture_vad_adapter(),
             run_audio_loop=create_self_capture_audio_loop_adapter(
                 audio_gate_provider=lambda: audio_gate,
@@ -176,7 +188,7 @@ class CaptureOwnerFactory:
                 runtime_available=lambda: (
                     self.canonical_provider() is not None and vad_runtime is not None
                 ),
-                ensure_local_ready=lambda: self.ensure_peer_local_ready(None),
+                ensure_local_ready=self.admit_peer_local,
             ),
             target_resolver=create_peer_capture_target_resolver_adapter(),
             clock=self.clock,

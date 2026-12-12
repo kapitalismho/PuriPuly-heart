@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import logging
 import tempfile
-import unicodedata
 import wave
 from collections.abc import Awaitable
 from dataclasses import dataclass, field, replace
@@ -24,7 +23,6 @@ from puripuly_heart.core.diagnostics import emit_failure
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.local_asr.local_stt_assets import (
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
     load_local_stt_asset_manifest,
 )
 from puripuly_heart.core.owned_thread import run_owned_thread_call
@@ -47,7 +45,7 @@ class LocalCppSTTBackend(LocalOfflineSTTBackend):
 
     def __post_init__(self) -> None:
         super(LocalCppSTTBackend, self).__post_init__()
-        if self.model_id in {GRANITE_MODEL_ID, GIGAAM_MODEL_ID}:
+        if self.model_id == GIGAAM_MODEL_ID:
             self.language_hint = None
         if self.stream_label not in {"self", "peer"}:
             raise ValueError("native CPU channel must be self or peer")
@@ -61,9 +59,7 @@ class LocalCppSTTBackend(LocalOfflineSTTBackend):
         return client.pid if client is not None else None
 
     async def reconfigure_session_options(self, options: LocalASRSessionOptions) -> None:
-        self.language_hint = (
-            None if self.model_id in {GRANITE_MODEL_ID, GIGAAM_MODEL_ID} else options.language_hint
-        )
+        self.language_hint = None if self.model_id == GIGAAM_MODEL_ID else options.language_hint
 
     async def close(self) -> None:
         if self._quarantined_client is not None:
@@ -197,15 +193,7 @@ class LocalCppSTTBackend(LocalOfflineSTTBackend):
                     ),
                     request_id=request_id,
                 )
-                text = result.text.strip()
-                if self.model_id == GRANITE_MODEL_ID and "<|nospeech|>" in text:
-                    remainder = text.replace("<|nospeech|>", "")
-                    if all(
-                        char.isspace() or unicodedata.category(char).startswith("P")
-                        for char in remainder
-                    ):
-                        return ""
-                return text
+                return result.text.strip()
         except (ASRWorkerRequestError, ASRWorkerClosedError) as exc:
             self._failed_recognizer = True
             exc.failure_resource_id = self._resource_id

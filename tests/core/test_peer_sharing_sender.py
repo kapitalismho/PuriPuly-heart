@@ -159,14 +159,14 @@ async def test_native_gemini_units_survive_cutoff_only_on_ordinary_self(
         lives[0].push(_gemini_message(final=""))
         lives[0].push(_gemini_message(final="repeat"))
         lives[0].push(_gemini_message(final="repeat"))
-        await wait_until(lambda: len(local.messages) == 3)
+        await wait_until(lambda: len(local.messages) == 1)
+        assert [msg.text for msg in local.messages] == ["one repeat repeat"]
         assert [unit.text for _, unit in sent] == [" one ", "repeat", "repeat"]
         assert len({unit.unit_id for _, unit in sent}) == 3
         assert all(
             scope == "a" and unit.estimated and unit.seal is None and unit.gap_s is None
             for scope, unit in sent
         )
-        assert [str(msg.utterance_id) for msg in local.messages] == [u.unit_id for _, u in sent]
         assert engine.is_at_turn_boundary
         cutoff_at = time.monotonic()
         new_scope = {"room": "b", "roster": "a/new-roster", "stop": "a"}[cutoff]
@@ -180,22 +180,24 @@ async def test_native_gemini_units_survive_cutoff_only_on_ordinary_self(
             lambda: len(lives) == 2 and any(i.get("audio_stream_end") for i in lives[1].sent)
         )
         lives[1].push(_gemini_message(final="fresh"))
-        await wait_until(lambda: len(local.messages) == 4)
+        await wait_until(lambda: len(local.messages) == 2)
         # A slow old final arrives after the successor has already published; neither waits.
         offset += 6
         await asyncio.sleep(0)
         assert not lives[0].closed
         lives[0].push(_gemini_message(final="old pending"))
-        await wait_until(lambda: len(local.messages) == 5)
+        await wait_until(lambda: len(local.messages) == 3)
         assert [msg.text for msg in local.messages] == [
+            "one repeat repeat",
+            "fresh",
+            "old pending",
+        ]
+        assert [text for text, _ in origins if text] == [
             " one ",
             "repeat",
             "repeat",
             "fresh",
             "old pending",
-        ]
-        assert [str(identity.unit_id) for text, identity in origins if text] == [
-            str(msg.utterance_id) for msg in local.messages
         ]
         assert origins[-1][1].stream == origins[0][1].stream != origins[-2][1].stream
         assert [unit.text for _, unit in sent] == [" one ", "repeat", "repeat", "fresh"]
@@ -511,7 +513,7 @@ def test_only_active_sharing_shortens_self_hangover(active, frames, expected_chu
     )
     sender = SelfSourceSender(lambda *_: None, lambda _: None)
     sender.set_scope("a")
-    sender.set_capture(1, "local_granite")
+    sender.set_capture(1, "local_cohere_nano")
     sender.set_dispatch_active(active)
     gate.sharing_segments = sender.sharing_segments
     chunk = np.ones(gate.chunk_samples, np.float32)
@@ -541,7 +543,7 @@ async def test_segment_authority_is_captured_at_onset_and_self_still_merges():
     async def factory(_, epoch):
         return session
 
-    async with _pipeline("local_granite", factory, low_latency=True) as setup:
+    async with _pipeline("local_cohere_nano", factory, low_latency=True) as setup:
         _, sink, local, sender, sent, readiness, capture = setup
         assert sender.ready
         first = await _onset(sink, 0)
@@ -606,7 +608,7 @@ async def _mute_boundary(sink):
 @pytest.mark.asyncio
 async def test_mute_preserves_delayed_sealed_final_but_not_open_speech():
     session = _DelayedSegmentSession()
-    async with _pipeline("local_granite", session.open) as setup:
+    async with _pipeline("local_cohere_nano", session.open) as setup:
         _, sink, local, _, sent, readiness, _ = setup
         sealed = await _onset(sink, 0)
         await sink.handle_vad_event(SpeechEnd(sealed, reason="decay"))
@@ -639,7 +641,7 @@ async def test_mute_preserves_delayed_sealed_final_but_not_open_speech():
 @pytest.mark.parametrize("next_scope", ["new room", "new roster", None])
 async def test_scope_change_revokes_sealed_final_held_across_mute(next_scope):
     session = _DelayedSegmentSession()
-    async with _pipeline("local_granite", session.open) as setup:
+    async with _pipeline("local_cohere_nano", session.open) as setup:
         _, sink, local, sender, sent, _, _ = setup
         sealed = await _onset(sink, 0)
         await sink.handle_vad_event(SpeechEnd(sealed))
@@ -668,7 +670,7 @@ def test_segment_timing_uses_gated_capture_not_final_or_seal_receipt():
     sent = []
     sender = SelfSourceSender(lambda _, unit: sent.append(unit), lambda _: None, clock=lambda: now)
     sender.set_scope("room")
-    sender.set_capture(1, "local_granite")
+    sender.set_capture(1, "local_cohere_nano")
     capture = sender.capture
     assert capture is not None
 
@@ -707,7 +709,7 @@ def test_healthy_segment_recognizer_readvertises_on_verified_roster_change():
     a, b, c = network.clients.values()
     routes = []
     run = _SharingRun(a, SimpleNamespace(set_scope=lambda *route: routes.append(route)))
-    run.sender.set_capture(1, "local_granite")
+    run.sender.set_capture(1, "local_cohere_nano")
 
     def change(roster):
         for name, client in network.clients.items():

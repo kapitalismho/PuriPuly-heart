@@ -35,8 +35,7 @@ def _state(**changes: object) -> SelfCaptureAdmissionState:
     baseline = SelfCaptureAdmissionState(
         settings_available=True,
         runtime_available=True,
-        gpu_status="ready",
-        local_cpu_supported=True,
+        local_supported=True,
         local_runtime_status="ready",
         activation_generation=7,
     )
@@ -46,13 +45,13 @@ def _state(**changes: object) -> SelfCaptureAdmissionState:
 def _adapter(
     *,
     states: list[SelfCaptureAdmissionState],
-    validation_result: bool = True,
+    validation_result: str = "ready",
     effects: list[SelfCaptureAdmissionEffect] | None = None,
 ) -> tuple[SelfCaptureAdmissionAdapter, list[bool]]:
     validation_calls: list[bool] = []
     effect_calls = effects if effects is not None else []
 
-    async def validate_gpu_activation() -> bool:
+    async def validate_gpu_activation() -> str:
         validation_calls.append(True)
         return validation_result
 
@@ -111,7 +110,7 @@ async def test_adapter_maps_remote_provider_runtime_availability(
 async def test_adapter_admits_valid_gpu_without_effects() -> None:
     effects: list[SelfCaptureAdmissionEffect] = []
     adapter, validation_calls = _adapter(
-        states=[_state(gpu_status="validating")],
+        states=[_state()],
         effects=effects,
     )
 
@@ -124,73 +123,36 @@ async def test_adapter_admits_valid_gpu_without_effects() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "gpu_status",
-    ["not_installed", "invalid", "install_failed", "installing"],
-)
-async def test_adapter_retains_pending_gpu_intent_from_refreshed_state(
-    gpu_status: str,
-) -> None:
-    effects: list[SelfCaptureAdmissionEffect] = []
-    adapter, validation_calls = _adapter(
-        states=[
-            _state(gpu_status="validating"),
-            _state(gpu_status=gpu_status),
-        ],
-        validation_result=False,
-        effects=effects,
-    )
-
+async def test_adapter_retains_only_joined_install_intent() -> None:
+    adapter, _ = _adapter(states=[_state()], validation_result="installing")
     result = await adapter.admit(_config(local_gpu=True))
-
     assert result.status is SelfCaptureAdmissionStatus.PENDING
-    assert result.reason == gpu_status
-    assert result.retain_intent is True
-    assert validation_calls == [True]
-    assert effects == [
-        SelfCaptureAdmissionEffect(
-            SelfCaptureAdmissionEffectType.RETAIN_GPU_PENDING_INTENT,
-            status=gpu_status,
-        )
-    ]
+    assert result.reason == "installing" and result.retain_intent
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("gpu_status", "reason"),
+    "reason",
     [
-        ("unsupported", "unsupported"),
-        ("activation_failed", "activation_failed"),
-        (None, "gpu_unavailable"),
+        "unsupported",
+        "activation_failed",
+        "gpu_unavailable",
+        "model_change_requires_quiesce",
+        "task_busy",
     ],
 )
-async def test_adapter_rejects_terminal_gpu_status_without_effect(
-    gpu_status: str | None,
-    reason: str,
-) -> None:
-    effects: list[SelfCaptureAdmissionEffect] = []
-    adapter, _ = _adapter(
-        states=[
-            _state(gpu_status="validating"),
-            _state(gpu_status=gpu_status),
-        ],
-        validation_result=False,
-        effects=effects,
-    )
-
+async def test_adapter_rejects_request_local_reason_without_retaining_intent(reason: str) -> None:
+    adapter, _ = _adapter(states=[_state()], validation_result=reason)
     result = await adapter.admit(_config(local_gpu=True))
-
     assert result.status is SelfCaptureAdmissionStatus.REJECTED
-    assert result.reason == reason
-    assert result.retain_intent is False
-    assert effects == []
+    assert result.reason == reason and not result.retain_intent
 
 
 @pytest.mark.asyncio
 async def test_adapter_rejects_unsupported_local_cpu_with_explicit_effect() -> None:
     effects: list[SelfCaptureAdmissionEffect] = []
     adapter, _ = _adapter(
-        states=[_state(local_cpu_supported=False)],
+        states=[_state(local_supported=False)],
         effects=effects,
     )
 
@@ -281,7 +243,7 @@ async def test_adapter_maps_ready_local_cpu_runtime_availability(
 
 @pytest.mark.asyncio
 async def test_adapter_propagates_gpu_validation_exception_and_cancellation() -> None:
-    async def fail_validation() -> bool:
+    async def fail_validation() -> str:
         raise RuntimeError("validation failed")
 
     adapter = SelfCaptureAdmissionAdapter(
@@ -292,7 +254,7 @@ async def test_adapter_propagates_gpu_validation_exception_and_cancellation() ->
     with pytest.raises(RuntimeError, match="validation failed"):
         await adapter.admit(_config(local_gpu=True))
 
-    async def cancel_validation() -> bool:
+    async def cancel_validation() -> str:
         raise asyncio.CancelledError
 
     adapter = SelfCaptureAdmissionAdapter(
@@ -310,8 +272,8 @@ async def test_adapter_propagates_effect_failure() -> None:
         raise RuntimeError("effect failed")
 
     adapter = SelfCaptureAdmissionAdapter(
-        state_provider=lambda _config: _state(local_cpu_supported=False),
-        validate_gpu_activation=lambda: asyncio.sleep(0, result=True),
+        state_provider=lambda _config: _state(local_supported=False),
+        validate_gpu_activation=lambda: asyncio.sleep(0, result="ready"),
         effect_sink=fail_effect,
     )
 

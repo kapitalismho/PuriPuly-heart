@@ -85,7 +85,7 @@
 | ---: | --- |
 | 0 | Auto Select (CPU Inference) |
 | 1 | Legacy CPU ASR input → Auto Select (CPU Inference) |
-| 2 | Parakeet TDT-CTC 0.6B (ja) |
+| 2 | Kanaria v1.0 (ja) |
 | 3 | Legacy CPU Qwen input → Auto Select (CPU Inference) |
 | 4 | Qwen3 ASR 1.7B |
 | 5 | Deepgram |
@@ -97,13 +97,18 @@
 | 12 | Qwen Audio 3.1 ASR Flash Streaming |
 | 13 | Free cloud ASR auto-selection (ElevenLabs Scribe → Gemini → Deepgram) |
 | 14 | Fun-ASR-Nano-2512 (Chinese) |
-| 15 | Fun-ASR-MLT-Nano-2512 (31 languages) |
-| 16 | Granite Speech 5.0 Multilingual (7 languages) |
-| 17 | GigaAM-v3 e2e-CTC (Russian only) |
+| 15 | Retired: Fun-ASR-MLT-Nano-2512 |
+| 16 | Retired: Granite Speech 5.0 Multilingual |
+| 17 | GigaAM-v4 e2e-RNN-T (Russian and English) |
+| 18 | Cohere Transcribe 2 2B (GPU, Q6_K) |
+| 19 | Cohere Transcribe 2 Nano (CPU, Q8_0) |
 
 - Used by: `PuriPuly_SelfASR`, `PuriPuly_PeerASR`
-- ID `6` is retired and rejected as an unknown ASR value. Qwen Audio uses ID `12`.
+- IDs `6`, `15` and `16` are retired and rejected as unknown ASR values on both channels; they are not reassigned. Qwen Audio uses ID `12`.
 - Legacy inputs `1` and `3` normalize to Auto ID `0` on both channels.
+- CPU Auto uses the configured source language: Nano for `ar/de/el/en/es/fr/it/ko/nl/pl/pt/vi`, Kanaria for `ja`, Fun-ASR-Nano for `zh`, and GigaAM for `ru`. Unsupported languages do not trigger GPU or cloud fallback.
+- ID `2` previously selected Parakeet TDT-CTC 0.6B (ja); it now selects Kanaria, and saved Parakeet settings migrate to Kanaria.
+- Saved Granite/Fun-ASR-MLT settings migrate to CPU Auto, but sending their retired OSC IDs does not perform that migration. Update avatar controls to a current provider ID.
 
 ### Translation model IDs
 

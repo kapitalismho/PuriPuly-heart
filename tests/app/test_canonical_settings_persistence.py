@@ -903,15 +903,15 @@ def test_successful_cpu_upgrade_retires_assets_and_retries_on_canonical_restart(
     from puripuly_heart.config.settings_vnext import serialization
     from puripuly_heart.core.local_asr import retired_cpu_assets
     from puripuly_heart.core.local_asr.local_stt_assets import (
+        KANARIA_JAPANESE_MODEL_ID,
         LOCAL_QWEN_GPU_MODEL_ID,
-        PARAKEET_JAPANESE_MODEL_ID,
     )
 
     root = tmp_path / "models"
     monkeypatch.setattr(retired_cpu_assets, "default_local_stt_model_root", lambda: root)
     retired = _seed_retired_cpu_install(root)
     protected = []
-    for name in (LOCAL_QWEN_GPU_MODEL_ID, PARAKEET_JAPANESE_MODEL_ID, "unrelated"):
+    for name in (LOCAL_QWEN_GPU_MODEL_ID, KANARIA_JAPANESE_MODEL_ID, "unrelated"):
         directory = root / name
         directory.mkdir()
         sentinel = directory / "user-data.bin"

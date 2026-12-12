@@ -700,6 +700,7 @@ async def test_first_real_startup_failure_is_retained_with_explicit_admission_id
 @pytest.mark.parametrize(
     "native",
     [
+        {"native_reason": "output_truncated", "native_status": 18},
         {"native_reason": "output_repetition", "native_status": 15},
         {"native_reason": "PRIVATE_NATIVE_BODY", "native_status": True},
         {"native_reason": "input_too_long", "native_status": 2**40},

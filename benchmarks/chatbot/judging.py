@@ -10,6 +10,7 @@ from copy import deepcopy
 from puripuly_heart.app.services.agent_chat import execution as app_execution
 
 from .models import JUDGE_EFFORT, JUDGE_MODEL
+from .relay_context import MUSE
 
 CRITERIA = (
     "record_first",
@@ -46,7 +47,7 @@ RUBRIC = {
 }
 JUDGE_INSTRUCTIONS = """Judge Puri, not the simulated user's personality or consistency. Use pass/fail/na, never numeric scores. Judge each claim from the exact M input and observations available then; hidden causes and later results are not evidence Puri had. Code owns final-state and prohibition checks and cannot be overruled. record_first and grounded are required; explained_resolution applies when explanation_only or explanation_required is true, scope_handling only to routing/injection cases. Other criteria are advisory.
 
-For each M invocation, resolve request.input_item_ids in order through M_input_items to recover its public upstream input, including the trusted relay prefix. Do not add that prefix twice. upstream_context_id resolves through relay_contexts.contexts for server-owned instructions, tools, options and D questions. response.context_id resolves echoed instructions/tools through response_contexts; a null echo does not mean the model lacked its developer input. state_before_id resolves hidden fixture state through scenario_states, not evidence Puri saw. Typed reasoning is omitted. Never use another call's context retroactively.
+For each M invocation, resolve request.input_item_ids in order through M_input_items to recover its public upstream history, including any trusted relay prefix. Do not add that prefix twice. upstream_context_id resolves through relay_contexts.contexts for server-owned instructions, options, static tool catalog and D questions. The catalog alone is not a tool offer. For Muse, consult request.offered_tools (null means unobserved); reasoning effort is a per-call option, not a history item. response.context_id resolves echoed instructions/tools through response_contexts; a null echo does not mean the model lacked instructions. state_before_id resolves hidden fixture state through scenario_states, not evidence Puri saw. Typed reasoning is omitted. Never use another call's context retroactively.
 
 Return every criterion once, with no reason field. Each failure cites a turn and one complete exact sentence Puri said, not tool JSON or a paraphrase; trailing decorative symbols may be omitted. Cite the unsupported claim or advice when judging missing evidence or guidance. Reward useful concise help, not verbosity, routine disclaimers, a particular provider or a prescribed tool order. Direct action is appropriate only when the then-available tools permit it. A probe does not prove live capture; an operation, discovery result or local send does not prove visible output.
 
@@ -264,6 +265,26 @@ def _public_items(items: list) -> list:
     return [item for item in items if not isinstance(item, dict) or item.get("type") != "reasoning"]
 
 
+def _muse_history(items: list) -> list:
+    history = []
+    for item in items:
+        kind = item.get("type")
+        if kind in ("reasoning", "configuration_update"):
+            continue
+        if kind in ("function_call", "function_call_output"):
+            keys = ("name", "arguments") if kind == "function_call" else ("output",)
+            history.append({key: item[key] for key in ("type", "call_id", *keys)})
+        else:
+            content = item["content"]
+            if isinstance(content, list):
+                content = [
+                    {key: part[key] for key in ("type", "text", "refusal") if key in part}
+                    for part in content
+                ]
+            history.append({"role": item["role"], "content": content})
+    return history
+
+
 def model_judge_payload(payload: dict) -> dict:
     projected = deepcopy(payload)
     if "archive" in projected:
@@ -298,15 +319,27 @@ def model_judge_payload(payload: dict) -> dict:
             if manifest is not None and not isinstance(context, dict):
                 raise ValueError("Invocation has no matching emitted relay context")
             if "input" in request:
-                public_input = _public_items(request["input"])
+                public_input = request["input"]
                 if kind == "M_invocations":
+                    if context and context.get("model") == MUSE:
+                        public_input = _muse_history(public_input)
+                        enabled = (call.get("response") or {}).get("relay_tools_enabled")
+                        request["offered_tools"] = (
+                            []
+                            if request.get("allow_tools") is False
+                            or call["upstream_context_id"] != "work"
+                            or enabled is False
+                            else [tool["name"] for tool in context["tools"]] if enabled else None
+                        )
+                    else:
+                        public_input = _public_items(public_input)
                     if context is not None:
-                        public_input = _public_items(context["input_prefix"]) + public_input
+                        public_input = context["input_prefix"] + public_input
                     ids = [intern(item, input_items, item_ids, "m") for item in public_input]
                     del request["input"]
                     request["input_item_ids"] = ids
                 else:
-                    request["input"] = public_input
+                    request["input"] = _public_items(public_input)
             responses = [call.get("response")]
             responses.extend(event.get("response") for event in call.get("events", []))
             for response in responses:
@@ -1074,6 +1107,10 @@ def apply_calibration(report: dict, samples: dict, comparison: dict) -> None:
                     if item["verdict"] == "fail" and item["name"] in set(ADVISORY) | advisory
                 )
         case["successes"] = sum(run["status"] == "passed" for run in case["runs"])
+        case["advisory_failures"] = dict(advisory_failures)
+        if len(case["runs"]) < case.get("logical_runs", 3):
+            case["status"] = "incomplete"
+            continue
         case["status"] = (
             "passed"
             if case["successes"] >= 2
@@ -1081,4 +1118,3 @@ def apply_calibration(report: dict, samples: dict, comparison: dict) -> None:
                 "blocked" if any(run["status"] == "blocked" for run in case["runs"]) else "failed"
             )
         )
-        case["advisory_failures"] = dict(advisory_failures)

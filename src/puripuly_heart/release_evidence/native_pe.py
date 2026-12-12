@@ -164,7 +164,19 @@ def resolve_msvc_redist(cmake_build_dir: Path) -> dict[str, str]:
     }
 
 
-def stage_vc_runtime(target_root: Path, cmake_build_dir: Path) -> dict[str, Any]:
+def vc_runtime_imports(directory: Path) -> set[str]:
+    return {
+        name
+        for path in directory.glob("*")
+        if path.is_file() and path.suffix.lower() in {".dll", ".exe"}
+        for _, name in read_pe_image(path).imports
+        if _VC_NAME.fullmatch(name)
+    }
+
+
+def stage_vc_runtime(
+    target_root: Path, cmake_build_dir: Path, process_directories: tuple[str, ...] = ()
+) -> dict[str, Any]:
     toolchain = resolve_msvc_redist(cmake_build_dir)
     redist = Path(toolchain["redist_root"])
     crt_directories = sorted(redist.glob("Microsoft.VC*.CRT"))
@@ -202,10 +214,35 @@ def stage_vc_runtime(target_root: Path, cmake_build_dir: Path) -> dict[str, Any]
     for name, image in source_images.items():
         if image.company != "Microsoft Corporation" or image.debug or _DEBUG_DLL.fullmatch(name):
             raise ValueError(f"not an official Microsoft release VC runtime: {image.path}")
+    local: dict[str, set[Path]] = {}
+    for directory in process_directories:
+        root = target_root / directory
+        pending = [
+            name
+            for image in images
+            if image.path.parent == root
+            for _, name in image.imports
+            if _VC_NAME.fullmatch(name)
+        ]
+        if not pending:
+            raise ValueError(f"process directory imports no VC runtime: {directory}")
+        while pending:
+            name = pending.pop()
+            if name not in sources:
+                raise FileNotFoundError(f"selected official x64 redist cannot supply {name}")
+            if root / name in local.setdefault(name, set()):
+                continue
+            local[name].add(root / name)
+            pending.extend(
+                dependency
+                for _, dependency in source_images[name].imports
+                if _VC_NAME.fullmatch(dependency)
+            )
     modules = []
     for name, source in sorted(sources.items()):
         destinations = {target_root / name}
         destinations.update(image.path for image in images if image.path.name.lower() == name)
+        destinations.update(local.get(name, ()))
         digest = _sha256(source)
         for destination in sorted(destinations):
             shutil.copy2(source, destination)
@@ -223,6 +260,7 @@ def stage_vc_runtime(target_root: Path, cmake_build_dir: Path) -> dict[str, Any]
         "file_version": next(iter(versions)),
         "modules": modules,
         "excluded_debug_interpreter_modules": excluded,
+        "process_directories": list(process_directories),
     }
 
 
@@ -267,7 +305,9 @@ def _wheel_library_directory(image: Path, target_root: Path) -> Path | None:
     return libraries if registers_directory else None
 
 
-def validate_pe_dependencies(target_root: Path, vc_runtime_path: Path) -> dict[str, Any]:
+def read_vc_runtime_stage(
+    target_root: Path, vc_runtime_path: Path
+) -> tuple[dict[str, Any], dict[Path, dict[str, Any]]]:
     runtime = json.loads(vc_runtime_path.read_text(encoding="utf-8"))
     if runtime.get("schema") != _RUNTIME_SCHEMA or not runtime.get("modules"):
         raise ValueError("missing official VC runtime staging evidence")
@@ -280,6 +320,11 @@ def validate_pe_dependencies(target_root: Path, vc_runtime_path: Path) -> dict[s
         if not path.is_file() or _sha256(path) != module["sha256"]:
             raise ValueError(f"staged VC runtime is missing or changed: {module['path']}")
         staged[path] = module
+    return runtime, staged
+
+
+def validate_pe_dependencies(target_root: Path, vc_runtime_path: Path) -> dict[str, Any]:
+    runtime, staged = read_vc_runtime_stage(target_root, vc_runtime_path)
     images = _images(target_root)
     by_directory: dict[Path, dict[str, Path]] = {}
     for image in images:
@@ -293,13 +338,18 @@ def validate_pe_dependencies(target_root: Path, vc_runtime_path: Path) -> dict[s
     evidence = []
     missing = []
     wheel_directories: dict[tuple[str, ...], Path | None] = {}
+    process_roots = {target_root / directory for directory in runtime["process_directories"]}
     for image in images:
-        search = [
-            image.path.parent,
-            target_root,
-            target_root / "DLLs",
-            target_root / "site-packages",
-        ]
+        search = (
+            [image.path.parent]
+            if image.path.parent in process_roots
+            else [
+                image.path.parent,
+                target_root,
+                target_root / "DLLs",
+                target_root / "site-packages",
+            ]
+        )
         package_key = image.path.relative_to(target_root).parts[:2]
         if package_key not in wheel_directories:
             wheel_directories[package_key] = _wheel_library_directory(image.path, target_root)

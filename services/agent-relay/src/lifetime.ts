@@ -1,7 +1,8 @@
 export const requestDeadlineMs = 300_000;
 export const requestLeaseMs = 360_000;
 
-export function requestLifetime(deadline: number, source: AbortSignal) {
+export type Lifetime = { abort: AbortController; release(): void };
+export function requestLifetime(deadline: number, source: AbortSignal): Lifetime {
   const abort = new AbortController();
   const cancel = () => abort.abort();
   const timer = setTimeout(cancel, Math.max(0, deadline - Date.now()));

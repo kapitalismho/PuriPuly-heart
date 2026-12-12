@@ -6,7 +6,7 @@ from typing import Literal, Protocol, TypedDict
 
 from puripuly_heart.core.messages import DiagnosticCategory, DiagnosticFieldValue, ErrorDiagnostics
 
-AGENT_CHAT_PROTOCOL = 8
+AGENT_CHAT_PROTOCOL = 10
 
 AgentEffort = Literal["low", "medium", "high"]
 AgentRoute = Literal["work", "social", "out_of_scope", "unclear"]
@@ -65,14 +65,17 @@ class AgentServiceError(AgentTransportError):
             "service_turn_exhausted",
             "service_busy",
             "request_too_large",
+            "request_rejected",
             "service_allowance_exhausted",
             "service_shutdown",
             "unsupported_protocol",
         ],
         *,
         evidence: AgentFailureEvidence | None = None,
+        provider_receipt: dict | None = None,
     ) -> None:
         super().__init__(code, evidence=evidence)
+        self.provider_receipt = provider_receipt
 
 
 class AgentTokenPort(Protocol):

@@ -98,8 +98,10 @@ def test_codec_rejects_wrong_types_unknown_ids_and_unknown_parameters() -> None:
         decode_control_message("/avatar/parameters/PuriPuly_Talk", 1)
     with pytest.raises(UnknownOscControlValueError):
         decode_control_message("/avatar/parameters/PuriPuly_SelfASR", 99)
-    with pytest.raises(UnknownOscControlValueError):
-        decode_control_message("/avatar/parameters/PuriPuly_SelfASR", 6)
+    for identifier in (6, 15, 16):
+        for channel in ("Self", "Peer"):
+            with pytest.raises(UnknownOscControlValueError):
+                decode_control_message(f"/avatar/parameters/PuriPuly_{channel}ASR", identifier)
     with pytest.raises(UnknownOscControlValueError):
         decode_control_message("/avatar/parameters/PuriPuly_Translator", 12)
     with pytest.raises(OscControlCodecError):
@@ -111,15 +113,15 @@ def test_codec_rejects_wrong_types_unknown_ids_and_unknown_parameters() -> None:
     [
         (0, "local_cpu_auto"),
         (1, "local_cpu_auto"),
-        (2, "local_parakeet_ja"),
+        (2, "local_kanaria_ja"),
         (3, "local_cpu_auto"),
         (10, "gemini_transcribe"),
         (11, "elevenlabs_scribe"),
         (12, "qwen_audio"),
         (13, "rolling_free"),
         (14, "local_fun_asr_nano"),
-        (15, "local_fun_asr_mlt_nano"),
-        (16, "local_granite"),
+        (18, "local_cohere_gpu"),
+        (19, "local_cohere_nano"),
         (17, "local_gigaam"),
     ],
 )
@@ -199,7 +201,7 @@ def test_osc_public_abi_snapshot_is_append_only_and_exact() -> None:
     assert dict(ASR_IDS) == {
         0: "local_cpu_auto",
         1: "local_cpu_auto",
-        2: "local_parakeet_ja",
+        2: "local_kanaria_ja",
         3: "local_cpu_auto",
         4: "local_qwen_gpu",
         5: "deepgram",
@@ -211,8 +213,8 @@ def test_osc_public_abi_snapshot_is_append_only_and_exact() -> None:
         12: "qwen_audio",
         13: "rolling_free",
         14: "local_fun_asr_nano",
-        15: "local_fun_asr_mlt_nano",
-        16: "local_granite",
+        18: "local_cohere_gpu",
+        19: "local_cohere_nano",
         17: "local_gigaam",
     }
     assert dict(TRANSLATION_MODEL_IDS) == {
