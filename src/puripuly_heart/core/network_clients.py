@@ -19,9 +19,16 @@ from .external_network import (
     validate_http_proxy,
 )
 
+OPENROUTER_APP_URL = "https://github.com/kapitalismho/PuriPuly-heart"
+OPENROUTER_APP_TITLE = "PuriPuly <3"
+
 
 def first_party_user_agent() -> str:
     return f"PuriPulyHeart/{__version__}"
+
+
+def openrouter_app_headers() -> dict[str, str]:
+    return {"HTTP-Referer": OPENROUTER_APP_URL, "X-OpenRouter-Title": OPENROUTER_APP_TITLE}
 
 
 class _HTTPResponseStream(httpx.SyncByteStream):

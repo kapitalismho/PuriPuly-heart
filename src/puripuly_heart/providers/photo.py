@@ -668,6 +668,15 @@ class OpenAIPhotoConnection(_PhotoConnection):
                     limits=httpx.Limits(max_connections=1, max_keepalive_connections=1),
                 )
 
+    def _headers(self) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+        if self._relayed:
+            headers["User-Agent"] = network_clients.first_party_user_agent()
+        return headers
+
     def _body(self, image: PreparedPhoto, target_language: str) -> dict:
         return {
             **_luna_payload(image, target_language),
@@ -689,12 +698,7 @@ class OpenAIPhotoConnection(_PhotoConnection):
                 sent = True
                 self._sent()
 
-        headers = {
-            "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
-        }
-        if self._relayed:
-            headers["User-Agent"] = network_clients.first_party_user_agent()
+        headers = self._headers()
         try:
             async with asyncio.timeout(self._timeout):
                 assert self._http is not None
@@ -826,6 +830,9 @@ class OpenRouterPhotoConnection(OpenAIPhotoConnection):
             raise PhotoProviderError("photo_connection_closed", retryable=False)
         self._api_key = await self._credential()
         await super().preopen()
+
+    def _headers(self) -> dict[str, str]:
+        return {**super()._headers(), **network_clients.openrouter_app_headers()}
 
     def _body(self, image: PreparedPhoto, target_language: str) -> dict:
         return {
