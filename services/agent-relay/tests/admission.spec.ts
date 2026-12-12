@@ -337,7 +337,7 @@ describe('absolute provider lifetime', () => {
     }
   });
 
-  it('aborts a provider that never returns headers without holding the slot until lease expiry', async () => {
+  it('aborts a stalled Decider before the reserved Google window and both at the classifier deadline without holding the slot', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(start);
     const dispatched = Promise.withResolvers<void>();
@@ -350,13 +350,19 @@ describe('absolute provider lifetime', () => {
     try {
       const pending = relay.fetch(request(true), { ...testEnv(), AGENT_USAGE_DB: db });
       await dispatched.promise;
-      await vi.advanceTimersByTimeAsync(4800);
-      expect((await pending).status).toBe(502);
+      await vi.advanceTimersByTimeAsync(3800);
+      expect(upstream).toHaveBeenCalledTimes(2);
       expect((upstream.mock.calls[0][1]?.signal as AbortSignal).aborted).toBe(true);
+      expect((upstream.mock.calls[1][1]?.signal as AbortSignal).aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect((await pending).status).toBe(502);
+      expect(upstream.mock.calls.map(([url]) => url)).toEqual(['https://openrouter.ai/api/alpha/decisions',
+        'https://generativelanguage.googleapis.com/v1beta/decisions']);
+      expect((upstream.mock.calls[1][1]?.signal as AbortSignal).aborted).toBe(true);
       expect(sqlite.prepare('SELECT * FROM request_slots').all()).toEqual([]);
       expect(sqlite.prepare('SELECT decisions_calls, missing_usage_count FROM usage_daily').get())
         .toEqual({ decisions_calls: 2, missing_usage_count: 2 });
-      finish.resolve(Response.json(returned));
+      finish.resolve(Response.json(decisionResult()));
       await finish.promise;
     } finally {
       sqlite.close();

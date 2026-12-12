@@ -49,7 +49,7 @@ afterEach(() => {
 });
 
 describe('shared installation admission', () => {
-  it.each(supportedProtocols)('routes protocol %i classification directly to Google and eligible responses to Terra', async (protocol) => {
+  it.each(supportedProtocols)('routes protocol %i classification to free Decider and eligible responses to Terra', async (protocol) => {
     const upstream = mockProviders();
     const env = testEnv();
     expect((await relay.fetch(post('/v1/classify', classifyBody(protocol)), env)).status).toBe(200);
@@ -61,7 +61,7 @@ describe('shared installation admission', () => {
       }
     }
     expect(sentModels(upstream)).toEqual([
-      ['https://generativelanguage.googleapis.com/v1beta/decisions', 'gemini-decision-1'],
+      ['https://openrouter.ai/api/alpha/decisions', 'perplexity/pplx-decider-v1.3:free'],
       ...Array(4).fill(['https://api.openai.com/v1/responses', 'gpt-5.6-terra']),
     ]);
   });
@@ -106,8 +106,8 @@ describe('shared installation admission', () => {
     expect(reply.status).toBe(503);
     expect(await reply.json()).toMatchObject({ error: { code: 'service_shutdown' } });
     expect(sentModels(upstream)).toEqual([
-      ['https://generativelanguage.googleapis.com/v1beta/decisions', 'gemini-decision-1'],
       ['https://openrouter.ai/api/alpha/decisions', 'perplexity/pplx-decider-v1.3:free'],
+      ['https://generativelanguage.googleapis.com/v1beta/decisions', 'gemini-decision-1'],
       ['https://api.openai.com/v1/responses', 'gpt-5.6-terra'],
     ]);
   });
@@ -158,7 +158,7 @@ describe('shared installation admission', () => {
       expect(sqlite.prepare('SELECT agent_protocol, requests FROM protocol_daily WHERE installation_hash = ?')
         .all(installationHash)).toEqual([{ agent_protocol: protocol, requests: 16 }]);
       expect(upstream).toHaveBeenCalledTimes(17);
-      expect(new Set(sentModels(upstream).map(([, model]) => model))).toEqual(new Set(['gemini-decision-1', 'gpt-5.6-terra']));
+      expect(new Set(sentModels(upstream).map(([, model]) => model))).toEqual(new Set(['perplexity/pplx-decider-v1.3:free', 'gpt-5.6-terra']));
     } finally {
       sqlite.close();
     }

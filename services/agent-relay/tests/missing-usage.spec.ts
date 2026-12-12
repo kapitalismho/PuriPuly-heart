@@ -25,7 +25,7 @@ it.each([
   ['paid', 0, 100 * 0.10 / 1_000_000],
 ])('prices Google classification by the declared tier %s', async (tier, unknown, cost) => {
   const { sqlite, db } = accountingDatabase();
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(decisionResult()));
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(decisionResult(google)));
   try {
     const env = { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'benchmark-only', GEMINI_DECISION_TIER: tier };
     expect((await relay.fetch(request(1, true), env)).status).toBe(200);

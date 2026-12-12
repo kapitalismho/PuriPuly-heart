@@ -27,7 +27,7 @@ export function providerPolicy(env: ProviderEnv): Policy {
   if (deciderId !== decider && deciderId !== deciderBase || museId !== muse && museId !== museBase) throw configuration();
   return { benchmark, museEnabled: benchmark || env.AGENT_MUSE_MODE === 'qualified', muse: benchmark ? muse : museId,
     decisions: env.AGENT_DECISION_MODE === 'decider-only' ? [decider] : benchmark ? [google]
-      : deciderId === decider ? [google, decider, deciderBase] : [google, deciderId] };
+      : deciderId === decider ? [decider, deciderBase, google] : [deciderId, google] };
 }
 
 export function endpoint(env: ProviderEnv, model: Model) {

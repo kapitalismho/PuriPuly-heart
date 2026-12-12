@@ -185,7 +185,7 @@ describe('manual relay deployment preparation', () => {
       output: [], usage: { input_tokens, output_tokens: 1, cost: 0 } });
     const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected upstream request'))
       .mockResolvedValueOnce(completed(terra)).mockResolvedValueOnce(unavailable())
-      .mockResolvedValueOnce(Response.json({ ...decisionResult(), model: decider }))
+      .mockResolvedValueOnce(Response.json(decisionResult(google)))
       .mockResolvedValueOnce(completed(terra, terraDailyTokens)).mockResolvedValueOnce(completed(muse))
       .mockResolvedValueOnce(unavailable()).mockResolvedValueOnce(completed(muse));
     try {
@@ -194,7 +194,7 @@ describe('manual relay deployment preparation', () => {
         .toMatchObject([{ type: 'completed', response: { model: terra } }]);
       const adopted = await bindings('');
       const decision = await relay.fetch(request('classify', 1), adopted);
-      expect(await decision.json()).toMatchObject({ requested_model: decider, answers: expect.arrayContaining([{ name: 'route', type: 'choice', choice: 'work' }]) });
+      expect(await decision.json()).toMatchObject({ requested_model: google, answers: expect.arrayContaining([{ name: 'route', type: 'choice', choice: 'work' }]) });
       for (const [id, model] of [[1, terra], [2, muse], [1, muse]] as const) {
         const response = await relay.fetch(request('respond', id), adopted);
         expect(await relayEvents(response)).toMatchObject([{ type: 'completed', response: { model } }]);
@@ -202,7 +202,7 @@ describe('manual relay deployment preparation', () => {
       const stopped = await relay.fetch(request('respond', 3), rollback);
       expect(stopped.status).toBe(503);
       expect(await stopped.json()).toMatchObject({ error: { code: 'service_shutdown' } });
-      expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([terra, google, decider, terra, muse, terra, muse]);
+      expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([terra, decider, google, terra, muse, terra, muse]);
     } finally { sqlite.close(); vi.useRealTimers(); }
   });
 

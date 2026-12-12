@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { vi } from 'vitest';
 import { Accounting, usageRecorder } from '../src/usage';
-import { google, muse, terra } from '../src/providers';
+import { decider, DecisionModel, google, muse, terra } from '../src/providers';
 
 export const tokenSecret = 'puri-330-relay-synthetic-secret-32-bytes';
 export const installationHash = createHmac('sha256', 'synthetic-separate-identity-secret').update('synthetic-installation').digest('hex');
@@ -98,16 +98,19 @@ export function testEnv() {
     AGENT_USAGE_DB: usageDatabase().db };
 }
 
-export function decisionResult() {
+export function decisionResult(model: DecisionModel = decider) {
   const choice = (choice: string) => ({ type: 'choice', choice });
-  return { answers: { route: choice('work'), effort: choice('medium'), context_relation: choice('new'),
+  const answers = { route: choice('work'), effort: choice('medium'), context_relation: choice('new'),
     ...Object.fromEntries(['audio', 'recognition', 'translation', 'accounts', 'languages', 'output', 'general']
-      .map((module) => [`context_${module}`, choice('omit')])) }, usage: { total_input_tokens: 100, total_output_tokens: 0 } };
+      .map((module) => [`context_${module}`, choice('omit')])) };
+  return model === google
+    ? { answers, usage: { total_input_tokens: 100, total_output_tokens: 0 } }
+    : { model, answers, usage: { input_tokens: 100, output_tokens: 2, cost: model === decider ? 0 : 0.003 } };
 }
 
 export function singleAttempt(a: Accounting, value?: { usage?: unknown }) {
   const recorder = usageRecorder(a);
-  recorder.start(a.route === null ? google : a.route === 'terra' ? terra : muse).usage = value?.usage;
+  recorder.start(a.route === null ? decider : a.route === 'terra' ? terra : muse).usage = value?.usage;
   return recorder.settle;
 }
 

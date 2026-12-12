@@ -65,13 +65,17 @@ async function failure(a: Accounting, model: Model, err: unknown, cancelled: boo
   if (fault.scope && fault.until) await coolDown(a, fault.scope, fault.until);
 }
 
+const googleBudgetMs = 1000;
+
 export async function classify(env: ProviderEnv, policy: Policy, a: Accounting, body: ClassifyRequest, signal: AbortSignal,
   recorder: Recorder, deadline: number) {
   const schema = questions.get(body.agent_protocol)!;
-  for (const model of policy.decisions) {
+  const fallback = policy.decisions.indexOf(google);
+  for (const [index, model] of policy.decisions.entries()) {
     if (model === deciderBase && policy.decisions.includes(decider) && !freeUnavailable(a, decider)) continue;
-    if (!available(a, model) || signal.aborted || Date.now() >= deadline) continue;
-    const budget = model === google ? Math.min(deadline, Date.now() + 1000) : deadline;
+    const limit = index < fallback && available(a, google) ? deadline - googleBudgetMs : deadline;
+    if (!available(a, model) || signal.aborted || Date.now() >= limit) continue;
+    const budget = model === google ? Math.min(deadline, Date.now() + googleBudgetMs) : limit;
     const life = requestLifetime(budget, signal);
     try {
       const data = body.input[0].content;
