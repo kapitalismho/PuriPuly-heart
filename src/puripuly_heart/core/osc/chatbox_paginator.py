@@ -559,6 +559,7 @@ class ChatboxPaginator:
             width=self.max_chars,
             break_long_words=True,
             break_on_hyphens=False,
+            replace_whitespace=False,
         )
 
     def _send_page(self, *, mode: str, text: str, remaining_parts: int) -> bool:

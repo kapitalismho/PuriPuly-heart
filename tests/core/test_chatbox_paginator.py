@@ -818,7 +818,7 @@ def test_two_line_translation_preserves_newline_across_pagination() -> None:
     ("turn_generation", "turn_order"),
     [pytest.param(None, None, id="no-turn-identity"), pytest.param(1, 0, id="single-target-turn")],
 )
-def test_single_target_multiline_messages_keep_legacy_wrapping(
+def test_single_target_multiline_messages_wrap_words_and_keep_page_newlines(
     turn_generation: int | None, turn_order: int | None
 ) -> None:
     clock = FakeClock()
@@ -840,8 +840,18 @@ def test_single_target_multiline_messages_keep_legacy_wrapping(
     )
     clock.advance(3.0)
     paginator.process_due()
+    paginator.enqueue(
+        _message(
+            "ab\ncd ef",
+            clock,
+            turn_generation=turn_generation,
+            turn_order=None if turn_order is None else turn_order + 1,
+        )
+    )
+    clock.advance(3.0)
+    paginator.process_due()
 
-    assert sender.sent == ["abcd", "efgh"]
+    assert sender.sent == ["abcd", "efgh", "ab\ncd", "ef"]
 
 
 @pytest.mark.parametrize(
