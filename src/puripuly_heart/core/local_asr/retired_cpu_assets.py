@@ -12,11 +12,34 @@ from .local_stt_runtime_installer import _acquire_asr_lease, _ProtectedASRPath
 from .local_stt_transfer_scratch import cleanup_transfer_scratch
 
 _GIGAAM_V3_MODEL_ID = "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu"
+_GRANITE_MODEL_ID = "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu"
+_FUN_ASR_MLT_NANO_MODEL_ID = "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu"
+_PARAKEET_JAPANESE_MODEL_ID = "parakeet-tdt-ctc-0.6b-ja-int8-sherpa"
+_INSTALLER_STAGED_MODEL_IDS = frozenset(
+    {
+        _GIGAAM_V3_MODEL_ID,
+        _GRANITE_MODEL_ID,
+        _FUN_ASR_MLT_NANO_MODEL_ID,
+        _PARAKEET_JAPANESE_MODEL_ID,
+    }
+)
 _RETIRED_PAYLOADS = {
     _GIGAAM_V3_MODEL_ID: {
         "gigaam-v3-e2e-ctc-Q8_0.gguf": (
             272151136,
             "9ccce4750dc813a493d96ca15ee251712bedec15ac9a02fa3d2bd732f08ae5eb",
+        ),
+    },
+    _GRANITE_MODEL_ID: {
+        "granite-speech-5.0-470m-turboctc-multilingual-Q8_0.gguf": (
+            505663136,
+            "f3efdc05b85b3a764bb5bb7022e69f61cafcecc11605c881c6396a6ed07ec91b",
+        ),
+    },
+    _FUN_ASR_MLT_NANO_MODEL_ID: {
+        "Fun-ASR-MLT-Nano-2512-Q8_0.gguf": (
+            891271392,
+            "419d350b220d5a1d398740ec1511c8ea751517f2157043a73a399b76b60f21e4",
         ),
     },
     "orukeet-q8-0-transcribe-cpu": {
@@ -77,6 +100,8 @@ _RETIRED_PAYLOADS = {
 RETIRED_CPU_ASR_MODEL_IDS = frozenset(_RETIRED_PAYLOADS)
 _RETIRED_ENGINES = {
     _GIGAAM_V3_MODEL_ID: "transcribe.cpp-cpu",
+    _GRANITE_MODEL_ID: "transcribe.cpp-cpu",
+    _FUN_ASR_MLT_NANO_MODEL_ID: "transcribe.cpp-cpu",
     "orukeet-q8-0-transcribe-cpu": "transcribe.cpp-cpu",
     "qwen3-asr-0.6b-int8-sherpa": "sherpa-onnx",
     "parakeet-tdt-0.6b-v3-int8-sherpa": "sherpa-onnx",
@@ -127,7 +152,7 @@ def _candidate_model_id(name: str) -> str | None:
                 if len(token) == 32 and all(char in "0123456789abcdef" for char in token):
                     return model_id
                 if (
-                    model_id == _GIGAAM_V3_MODEL_ID
+                    model_id in _INSTALLER_STAGED_MODEL_IDS
                     and suffix == ".staging-"
                     and re.fullmatch(r"is-[0-9A-Z]{10}", token)
                 ):
