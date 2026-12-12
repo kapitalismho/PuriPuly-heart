@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal, Protocol
@@ -25,7 +24,6 @@ class Intent(StrEnum):
     TOGGLE_CAPTIONS = "toggle_captions"
     TOGGLE_ALL = "toggle_all"
     STATUS = "status"
-    NONE = "none"
 
 
 class RejectedDecision(ValueError):
@@ -70,9 +68,16 @@ class Operation:
     argument: PresetRef | str | bool | AllPatch | None
 
 
+class Omission(StrEnum):
+    UNSUPPORTED = "unsupported"
+    INVALID = "invalid"
+    UNCLEAR = "unclear"
+
+
 @dataclass(frozen=True, slots=True)
-class CommandPlan:
-    blocks: tuple[tuple[Operation, ...], ...]
+class DesiredSettings:
+    goals: tuple[Operation, ...]
+    omissions: tuple[Omission, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +100,7 @@ class DecisionResult:
     status: DecisionStatus
     route: str | None = None
     reason: str | None = None
-    plan: CommandPlan | None = None
+    settings: DesiredSettings | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,52 +163,24 @@ def bind_operation(intent: object, argument: object, context: DecisionContext) -
     raise RejectedDecision("invalid_operand")
 
 
-def _writes(op: Operation) -> Mapping[str, object]:
-    match op.intent:
-        case Intent.TOGGLE_ALL:
-            return {c: v for c in CONTROLS if (v := getattr(op.argument, c)) != "keep"}
-        case Intent.APPLY_PRESET:
-            return dict.fromkeys(("preset", "self", "peer", "dst2"), op.argument)
-        case Intent.SET_LANG_BOTH:
-            return {"self": op.argument, "peer": op.argument}
-        case Intent.SET_SELF_TARGET:
-            return {"self": op.argument}
-        case Intent.SET_PEER_SOURCE | Intent.SET_PEER_AUTO:
-            return {"peer": op.argument}
-        case Intent.SET_SELF_DST2:
-            return {"dst2": op.argument}
-        case _:
-            return {op.intent.value.removeprefix("toggle_"): op.argument}
+_TARGETS = {
+    Intent.TOGGLE_ALL: CONTROLS,
+    Intent.SET_LANG_BOTH: ("self", "peer"),
+    Intent.SET_SELF_TARGET: ("self",),
+    Intent.SET_PEER_SOURCE: ("peer",),
+    Intent.SET_PEER_AUTO: ("peer",),
+}
 
 
-def validate_plan(blocks: tuple[tuple[Operation, ...], ...]) -> CommandPlan:
-    if not 1 <= sum(map(len, blocks)) <= 5 or not all(blocks):
-        raise RejectedDecision("invalid_size")
-    for block in blocks:
-        seen = {}
-        for op in block:
-            if op.intent is Intent.STATUS and len(block) != 1:
-                raise RejectedDecision("status_boundary")
-            writes = _writes(op)
-            if any(k in seen and seen[k] != v for k, v in writes.items()):
-                raise RejectedDecision("conflicting_block")
-            seen.update(writes)
-    return CommandPlan(blocks)
-
-
-def decode_plan(value: object, context: DecisionContext) -> CommandPlan:
-    if type(value) is not dict or value.keys() != {"blocks"} or type(value["blocks"]) is not list:
-        raise RejectedDecision("invalid_shape")
-    if not value["blocks"]:
-        raise RejectedDecision("no_command")
-    blocks = []
-    for block in value["blocks"]:
-        if type(block) is not list or not 1 <= len(block) <= 5 or len(blocks) >= 5:
-            raise RejectedDecision("invalid_size")
-        ops = []
-        for row in block:
-            if type(row) is not dict or row.keys() != {"intent", "argument"}:
-                raise RejectedDecision("invalid_shape")
-            ops.append(bind_operation(row["intent"], row["argument"], context))
-        blocks.append(tuple(ops))
-    return validate_plan(tuple(blocks))
+def make_settings(
+    goals: tuple[Operation, ...], omissions: tuple[Omission, ...] = ()
+) -> DesiredSettings:
+    if not goals:
+        raise RejectedDecision("no_supported_goal")
+    seen = set()
+    for op in goals:
+        targets = _TARGETS.get(op.intent) or (op.intent.value.removeprefix("toggle_"),)
+        if not seen.isdisjoint(targets):
+            raise RejectedDecision("conflicting_targets")
+        seen.update(targets)
+    return DesiredSettings(goals, omissions)
