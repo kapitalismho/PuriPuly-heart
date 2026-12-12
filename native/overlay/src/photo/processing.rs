@@ -8,6 +8,17 @@ use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 use unicode_normalization::UnicodeNormalization;
 
+pub(super) mod balloons;
+mod ink;
+mod lettering;
+mod paper;
+mod preservation;
+mod print;
+mod qr;
+pub(super) use ink::{accent, inset_color, muted_outline};
+pub(super) use lettering::{balloon_pair, panels};
+pub(super) use preservation::{inset_caption, preserve_number};
+
 use super::telea;
 pub use super::telea::Workspace;
 
@@ -101,6 +112,29 @@ pub struct ErasePatch {
     pub pixels: RgbaImage,
 }
 
+impl ErasePatch {
+    pub(super) fn protect(&mut self, preserved: &[Rect]) {
+        for b in preserved {
+            let left = (b.left.floor() as u32).saturating_sub(self.rect.x);
+            let top = (b.top.floor() as u32).saturating_sub(self.rect.y);
+            let right = (b.right.ceil() as u32)
+                .saturating_sub(self.rect.x)
+                .min(self.rect.width);
+            let bottom = (b.bottom.ceil() as u32)
+                .saturating_sub(self.rect.y)
+                .min(self.rect.height);
+            if left >= right {
+                continue;
+            }
+            for y in top..bottom {
+                for x in left..right {
+                    self.pixels.get_pixel_mut(x, y)[3] = 0;
+                }
+            }
+        }
+    }
+}
+
 pub struct PreparedRegion {
     pub bbox: Rect,
     pub roi: PixelRect,
@@ -112,6 +146,20 @@ pub struct PreparedRegion {
     pub erase: Option<ErasePatch>,
     pub mask_ms: f64,
     pub erase_ms: f64,
+}
+
+impl PreparedRegion {
+    pub(super) fn backdrop(&self, photo: &WorkingPhoto, x: u32, y: u32) -> Option<[u8; 3]> {
+        if let Some(patch) = &self.erase {
+            if let Some(Rgba([r, g, b, 255])) = patch
+                .pixels
+                .get_pixel_checked(x.wrapping_sub(patch.rect.x), y.wrapping_sub(patch.rect.y))
+            {
+                return Some([*r, *g, *b]);
+            }
+        }
+        photo.pixels.get_pixel_checked(x, y).map(|p| p.0)
+    }
 }
 
 pub fn keep_original(source: &str, translation: &str) -> bool {
@@ -188,7 +236,14 @@ fn geometry(
         bbox.height()
     };
     let glyph = (extent / source_line_count as f32).max(8.0 * photo.reference_scale);
-    let padding = (RECOVERY_REACH * glyph)
+    let reach = if source_line_count == 2 && bbox.height() > 6.0 * bbox.width() {
+        bbox.width()
+    } else if source_line_count >= 6 && bbox.height() > 1.6 * bbox.width() {
+        glyph.max((bbox.height() / source_line_count as f32).min(bbox.width() / 3.0))
+    } else {
+        glyph
+    };
+    let padding = (RECOVERY_REACH * reach)
         .round_ties_even()
         .clamp(6.0 * photo.reference_scale, 80.0 * photo.reference_scale)
         .round_ties_even()
@@ -341,19 +396,12 @@ impl MaskProcessor {
         })
     }
 
-    pub fn prepare(
+    fn segment(
         &mut self,
         photo: &WorkingPhoto,
-        bbox: Rect,
-        source_line_count: u32,
-        erase_source: &RgbImage,
-        workspace: &mut telea::Workspace,
-    ) -> Result<PreparedRegion, String> {
-        let mask_start = Instant::now();
-        if erase_source.dimensions() != photo.pixels.dimensions() {
-            return Err("photo_erase_source_dimensions".into());
-        }
-        let (bbox, roi, glyph_size) = geometry(photo, bbox, source_line_count)?;
+        roi: PixelRect,
+        levels: Option<&[u8; 256]>,
+    ) -> Result<GrayImage, String> {
         let horizontal = roi.width >= roi.height;
         let mut foreground = GrayImage::new(roi.width, roi.height);
         for (start, end) in tiles(roi.width.max(roi.height), roi.width.min(roi.height)) {
@@ -373,6 +421,11 @@ impl MaskProcessor {
                 }
             };
             resize_tile(&photo.pixels, tile, &mut self.input);
+            if let Some(table) = levels {
+                for byte in &mut self.input {
+                    *byte = table[*byte as usize];
+                }
+            }
             let input = TensorRef::from_array_view((
                 [1usize, 3, MODEL_SIZE, MODEL_SIZE],
                 self.input.as_slice(),
@@ -394,20 +447,127 @@ impl MaskProcessor {
             }
             merge_tile_mask(&mut foreground, roi, tile, values);
         }
-        let core = clipped_core(&foreground, roi, bbox);
-        let vertical = bbox.height() > 1.6 * bbox.width();
-        let recovered = recover_owned_lines(&foreground, &core, glyph_size, vertical);
-        let mask = dilate(
-            &recovered,
-            erase_radius(glyph_size, photo.reference_scale),
-            true,
-        );
+        Ok(foreground)
+    }
+
+    fn refine_mask(
+        &mut self,
+        photo: &WorkingPhoto,
+        roi: PixelRect,
+        bbox: Rect,
+        source_line_count: u32,
+        foreground: &mut GrayImage,
+    ) -> Result<Option<Rect>, String> {
+        if source_line_count == 1 {
+            if let Some(levels) = lettering::faint_display(photo, roi, bbox, foreground) {
+                let detail = self.segment(photo, roi, Some(&levels))?;
+                let ink = clipped_core(&detail, roi, bbox);
+                let count = ink.as_raw().iter().filter(|&&p| p != 0).count();
+                if (0.18..0.78).contains(&(count as f32 / (bbox.width() * bbox.height()))) {
+                    for (pixel, extra) in foreground.iter_mut().zip(ink.iter()) {
+                        *pixel |= *extra;
+                    }
+                }
+            }
+        }
+        let Some(band) = lettering::missed_band(photo, roi, bbox, foreground, source_line_count)
+        else {
+            return Ok(None);
+        };
+        let pad = if source_line_count == 1 {
+            (bbox.top.floor() as u32).saturating_sub(roi.y)
+        } else {
+            (bbox.height() / source_line_count as f32).ceil() as u32
+        };
+        let y = (band.top.floor() as u32).saturating_sub(pad).max(roi.y);
+        let bottom = (band.bottom.ceil() as u32 + pad).min(roi.y + roi.height);
+        let sample = PixelRect {
+            y,
+            height: bottom - y,
+            ..roi
+        };
+        let detail = self.segment(photo, sample, None)?;
+        let ink = clipped_core(&detail, sample, band);
+        let density = ink.as_raw().iter().filter(|&&p| p != 0).count() as f32
+            / (band.width() * band.height());
+        if !(0.07..=0.70).contains(&density) || (source_line_count == 1 && density <= 0.34) {
+            return Ok(None);
+        }
+        for (x, y, p) in detail.enumerate_pixels() {
+            if p[0] != 0 {
+                foreground.put_pixel(x, y + sample.y - roi.y, *p);
+            }
+        }
+        Ok((source_line_count == 1).then_some(band))
+    }
+
+    pub fn prepare(
+        &mut self,
+        photo: &WorkingPhoto,
+        bbox: Rect,
+        source_line_count: u32,
+        erase_source: &RgbImage,
+        workspace: &mut telea::Workspace,
+    ) -> Result<PreparedRegion, String> {
+        let mask_start = Instant::now();
+        if erase_source.dimensions() != photo.pixels.dimensions() {
+            return Err("photo_erase_source_dimensions".into());
+        }
+        let bbox = clipped_bbox(photo, bbox)?;
+        let untrimmed = print::text_bounds(photo, bbox, source_line_count);
+        let bounded = qr::code_margin(photo, untrimmed);
+        let (bbox, roi, glyph_size) = geometry(photo, bounded, source_line_count)?;
+        let mut foreground = self.segment(photo, roi, None)?;
+        let (bbox, glyph_size) =
+            match self.refine_mask(photo, roi, bbox, source_line_count, &mut foreground)? {
+                Some(display) => (display, display.height()),
+                None => (bbox, glyph_size),
+            };
+        let bbox = if source_line_count == 1 {
+            lettering::align_row(roi, bbox, &foreground)
+        } else {
+            bbox
+        };
+        let bbox = if (2..=3).contains(&source_line_count) {
+            match balloon_pair(photo, roi, bbox, &foreground) {
+                Some([left, right]) => Rect {
+                    left: left.left,
+                    right: right.right,
+                    ..bbox
+                },
+                None => bbox,
+            }
+        } else {
+            bbox
+        };
+        let mut core = clipped_core(&foreground, roi, bbox);
+        if let Some([left, right]) = panels(photo, roi, bbox, &core) {
+            for (x, y, pixel) in core.enumerate_pixels_mut() {
+                let px = (roi.x + x) as f32 + 0.5;
+                if px >= left.right && px < right.left {
+                    pixel[0] = 0;
+                    foreground.put_pixel(x, y, Luma([0]));
+                }
+            }
+        }
         let fill = fill_color(photo, roi, &core, glyph_size);
-        let mask_ms = mask_start.elapsed().as_secs_f64() * 1000.0;
-        let erase_start = Instant::now();
-        let erase = Some(erase_patch(photo, roi, &mask, erase_source, workspace)?);
-        let erase_ms = erase_start.elapsed().as_secs_f64() * 1000.0;
-        Ok(PreparedRegion {
+        let display = lettering::display_strip(photo, roi, bbox, &core, fill).or_else(|| {
+            if source_line_count != 2 {
+                return None;
+            }
+            lettering::paired_columns(photo, roi, bbox, &foreground, fill)
+        });
+        let (bbox, glyph_size, core) = if let Some(display) = display {
+            let (_, _, size) = geometry(photo, display, source_line_count)?;
+            (display, size, clipped_core(&foreground, roi, display))
+        } else {
+            (bbox, glyph_size, core)
+        };
+        let (vertical, glyph_size) =
+            lettering::recovery_geometry(&core, bbox, glyph_size, source_line_count);
+        let mut recovered = recover_owned_lines(&foreground, &core, glyph_size, vertical);
+        lettering::recover_strokes(photo, roi, bbox, &core, fill, &mut recovered);
+        let mut region = PreparedRegion {
             bbox,
             roi,
             core,
@@ -415,10 +575,27 @@ impl MaskProcessor {
             glyph_size,
             source_lines: source_line_count,
             fill,
-            erase,
-            mask_ms,
-            erase_ms,
-        })
+            erase: None,
+            mask_ms: 0.0,
+            erase_ms: 0.0,
+        };
+        ink::recover_outline(photo, &mut region);
+        if bounded != untrimmed {
+            for (x, y, m) in region.recovered.enumerate_pixels_mut() {
+                let px = (roi.x + x) as f32;
+                let py = (roi.y + y) as f32;
+                if (bounded.left > untrimmed.left && px < bounded.left)
+                    || (bounded.right < untrimmed.right && px > bounded.right)
+                    || (bounded.top > untrimmed.top && py < bounded.top)
+                    || (bounded.bottom < untrimmed.bottom && py > bounded.bottom)
+                {
+                    m[0] = 0;
+                }
+            }
+        }
+        region.mask_ms = mask_start.elapsed().as_secs_f64() * 1000.0;
+        refresh_erase(photo, &mut region, erase_source, workspace)?;
+        Ok(region)
     }
 }
 
@@ -513,10 +690,10 @@ fn recover_owned_lines(
         }
     }
     let mut lines = vec![(0u32, 0u32); parts.len()];
-    for i in 0..parts.len() {
+    for (i, part) in parts.iter().enumerate() {
         let r = root(&mut parent, i);
-        lines[r].0 += parts[i].inside;
-        lines[r].1 += parts[i].total;
+        lines[r].0 += part.inside;
+        lines[r].1 += part.total;
     }
     let owned: Vec<bool> = (0..parts.len())
         .map(|i| {
@@ -537,7 +714,8 @@ fn recover_owned_lines(
 
 #[inline]
 fn erase_radius(glyph_size: f32, reference_scale: f32) -> u32 {
-    (0.05 * glyph_size).round_ties_even().max(1.0) as u32 + reference_scale.ceil().max(1.0) as u32
+    let radius = (0.05 * glyph_size).min((6.0 * reference_scale).max(4.0));
+    radius.round_ties_even().max(1.0) as u32 + reference_scale.ceil().max(1.0) as u32
 }
 
 fn dilate(core: &GrayImage, radius: u32, ellipse: bool) -> GrayImage {
@@ -638,8 +816,15 @@ impl ColorHistogram {
         if self.count == 0 {
             return [0.0; 3];
         }
-        let low = (self.count - 1) / 2;
-        let high = self.count / 2;
+        self.at_ranks((self.count - 1) / 2, self.count / 2)
+    }
+
+    fn percentile(&self, percent: usize) -> [u8; 3] {
+        let rank = (self.count - 1) * percent / 100;
+        self.at_ranks(rank, rank).map(|v| v as u8)
+    }
+
+    fn at_ranks(&self, low: usize, high: usize) -> [f32; 3] {
         std::array::from_fn(|channel| {
             let mut total = 0;
             let mut lower = 0;
@@ -730,12 +915,37 @@ pub fn refresh_erase(
     workspace: &mut Workspace,
 ) -> Result<(), String> {
     let start = Instant::now();
-    let mask = dilate(
-        &region.recovered,
-        erase_radius(region.glyph_size, photo.reference_scale),
-        true,
-    );
-    region.erase = Some(erase_patch(photo, region.roi, &mask, erase_source, workspace)?);
+    let matte = ink::smooth_paper(photo, region);
+    let radius = if matte {
+        (region.glyph_size * 0.08)
+            .min(40.0 * photo.reference_scale)
+            .ceil() as u32
+    } else {
+        erase_radius(region.glyph_size, photo.reference_scale)
+    };
+    let mut mask = dilate(&region.recovered, radius, true);
+    let border = ink::border_samples(&photo.pixels, region, &mut mask);
+    let mut patch = erase_patch(photo, region.roi, &mask, erase_source, workspace)?;
+    for (y, sample) in border {
+        for x in 0..region.roi.width {
+            let px = patch.pixels.get_pixel_mut(x, y);
+            if mask.get_pixel(x, y)[0] != 0 && (0..3).any(|i| px[i].abs_diff(sample[i]) > 12) {
+                let original = erase_source.get_pixel(region.roi.x + x, region.roi.y + y).0;
+                *px = Rgba([
+                    sample[0],
+                    sample[1],
+                    sample[2],
+                    if original == sample { 0 } else { 255 },
+                ]);
+            }
+        }
+    }
+    ink::suppress_bleed(photo, erase_source, region, &mask, &mut patch);
+    if matte {
+        ink::smooth_halo(region.glyph_size, &mut patch);
+    }
+    paper::finish_paper(photo, region, erase_source, &mut patch);
+    region.erase = Some(patch);
     region.erase_ms += start.elapsed().as_secs_f64() * 1000.0;
     Ok(())
 }
