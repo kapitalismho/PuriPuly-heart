@@ -57,7 +57,7 @@ puripuly.exe settings apply --file .\changes.json --expected-revision <revision>
 | --- | --- |
 | Translation | Choose a compatible model and connection together from `settings choices`. `translation set on` requests activation, not model preparation. |
 | Second Self language | Apply `{"changes":{"languages":{"secondary_source":"en"}}}`. An empty string or the primary language clears it. Read `settings.intent.languages.secondary_source_language` in `settings current`. A provider that cannot use both languages ignores the saved hint. |
-| SteamVR compatibility | Apply `{"changes":{"overlay.vr_compatibility_mode":true}}` or select VR (Compatibility Mode) in Settings → Overlay → Overlay mode. With the default smooth motion, this allows one extra submission after the image settles. It is off by default and does not turn captions on. `overlay status` reports `effective_vr_compatibility_mode`, null unless SteamVR captions are ready. |
+| SteamVR compatibility | Apply `{"changes":{"overlay.vr_compatibility_mode":true}}` to resubmit the settled image once. This does not turn captions on. `overlay status` reports `effective_vr_compatibility_mode`, null unless SteamVR captions are ready. |
 | Presets | `presets inspect` lists slots. `presets apply` accepts a slot or alias; `--slot-revision` guards the selected preset separately from the settings revision. |
 
 ### Readiness
@@ -102,9 +102,7 @@ Manual text bypasses recognition and enters Self translation and output. The rec
 
 ### Caption Reading Aids
 
-Use `settings apply` with `{"changes":{"readings.japanese_furigana":true}}`. The other [reading aids](readings.md) use `readings.korean_romanization` and `readings.mandarin_pinyin`. Each defaults to `false`.
-
-Enabling furigana downloads the dictionary if needed. Check `models status` for `unidic-lite-1.0.8`. To cancel or retry, use `models cancel --model-id unidic-lite-1.0.8` or `models download --model-id unidic-lite-1.0.8`. Turning furigana off keeps the dictionary; disable it before running `models delete --model-id unidic-lite-1.0.8`.
+Apply `{"changes":{"readings.japanese_furigana":true}}`; the other [reading aids](readings.md) are `readings.korean_romanization` and `readings.mandarin_pinyin`. Furigana downloads `unidic-lite-1.0.8` if needed: follow it with `models status` and use `models cancel` or `models download` with `--model-id unidic-lite-1.0.8`. Turn furigana off before `models delete`.
 
 ### Local Speech Recognition
 
