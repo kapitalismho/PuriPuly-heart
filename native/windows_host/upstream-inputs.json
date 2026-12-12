@@ -9,9 +9,17 @@
     "dart_bridge": "1.11.0",
     "python_build_release": "20261027",
     "python": "3.14.10",
-    "python_dist_release": "20261026"
+    "python_dist_release": "20261026",
+    "kanaria_onnxruntime": "1.24.4"
   },
   "inputs": {
+    "onnxruntime-win-x64-1.24.4.zip": {
+      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/onnxruntime-win-x64-1.24.4.zip",
+      "bytes": 74442783,
+      "sha256": "d2319fddfb6ea4db99ccc4b60c85c517bcd855721f5daa6a06d40d7cb2ee2357",
+      "dll_bytes": 14203464,
+      "dll_sha256": "b95efb2113b603bbbf3f191061c5516a871ed546893c820e4f3b7b6c358dbf2a"
+    },
     "flet-build-template.zip": {
       "url": "https://github.com/flet-dev/flet/releases/download/v1.1.4/flet-build-template.zip",
       "sha256": "95b432e8408a0a279539c37c883cc602f9d6e856e0d2a768fb3ba5b53064de12",

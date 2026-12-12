@@ -69,7 +69,14 @@ class GpuCaptureSelection:
             return GpuCaptureSelection(self.channels - {channel}, self.model, self.device)
         return self
 
-    def needs_restart(self, requested: GpuCaptureSelection, talk: bool, listen: bool) -> bool:
+    def needs_restart(
+        self,
+        requested: GpuCaptureSelection,
+        talk: bool,
+        listen: bool,
+        *,
+        include_device: bool = True,
+    ) -> bool:
         return bool(
             self.channels
             and requested.model is not None
@@ -77,7 +84,7 @@ class GpuCaptureSelection:
             and (listen or "peer" not in self.channels)
             and (
                 (self.model is not None and self.model != requested.model)
-                or (self.device is not None and self.device != requested.device)
+                or (include_device and self.device is not None and self.device != requested.device)
             )
         )
 
@@ -201,7 +208,8 @@ class GpuProviderRecoveryOwner:
                     quiesce=execution.quiesce,
                 )
                 if channels and (
-                    snapshot.gpu.retry_required
+                    snapshot.gpu.phase not in {"available", "ready"}
+                    or snapshot.gpu.retry_required
                     or not channels.issubset(snapshot.gpu.active_channels)
                 ):
                     execution.on_incomplete(snapshot)

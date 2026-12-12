@@ -135,12 +135,6 @@ def test_settings_projects_each_osc_owned_field_and_preserves_unrelated_drafts(
     baseline = AppSettingsVNext()
     view, _store = _make_settings_view(monkeypatch, settings_events)
     settings_events.load(view, baseline, config_path=Path("settings.json"))
-    api_visibility_updates: list[None] = []
-    monkeypatch.setattr(
-        view,
-        "_update_api_visibility",
-        lambda: api_visibility_updates.append(None),
-    )
     assert view._provider_snapshot is not None
     draft_translation = replace(
         view._provider_snapshot.translation,
@@ -269,7 +263,7 @@ def test_settings_projects_each_osc_owned_field_and_preserves_unrelated_drafts(
     assert view._custom_vocab_tag_editor._input_field.value == "unsubmitted vocabulary"
     assert view._vrc_mic_text.content.value == t("settings.vrc_mic.on")
     assert view._chatbox_source_text.content.value == t("settings.chatbox_source.off")
-    assert len(api_visibility_updates) == 3
+    assert view._custom_vocab_card.visible
     assert emitted == []
 
 
@@ -4110,14 +4104,37 @@ def test_speech_hint_cards_precede_api_keys_and_system_prompt_ends_translation_t
 
 
 @pytest.mark.parametrize(
-    ("stt_provider", "peer_stt_provider", "peer_source_mode", "vocabulary", "hints"),
+    ("stt_provider", "peer_stt_provider", "source", "peer_source_mode", "vocabulary", "hints"),
     [
-        (STTProviderName.SONIOX, STTProviderName.SONIOX, "auto", True, True),
-        (STTProviderName.DEEPGRAM, STTProviderName.GEMINI_TRANSCRIBE, "auto", True, True),
-        (STTProviderName.SONIOX, STTProviderName.SONIOX, "manual", True, True),
-        (STTProviderName.DEEPGRAM, STTProviderName.QWEN_AUDIO, "manual", True, True),
-        (STTProviderName.LOCAL_CPU_AUTO, STTProviderName.LOCAL_CPU_AUTO, "auto", False, False),
-        (STTProviderName.LOCAL_CPU_AUTO, STTProviderName.ELEVENLABS_SCRIBE, "auto", False, False),
+        (STTProviderName.SONIOX, STTProviderName.SONIOX, "en", "auto", True, True),
+        (STTProviderName.DEEPGRAM, STTProviderName.GEMINI_TRANSCRIBE, "en", "auto", True, True),
+        (STTProviderName.SONIOX, STTProviderName.SONIOX, "en", "manual", True, True),
+        (STTProviderName.DEEPGRAM, STTProviderName.QWEN_AUDIO, "en", "manual", True, True),
+        (
+            STTProviderName.LOCAL_CPU_AUTO,
+            STTProviderName.LOCAL_CPU_AUTO,
+            "en",
+            "auto",
+            False,
+            False,
+        ),
+        (
+            STTProviderName.LOCAL_CPU_AUTO,
+            STTProviderName.ELEVENLABS_SCRIBE,
+            "en",
+            "auto",
+            False,
+            False,
+        ),
+        (STTProviderName.LOCAL_CPU_AUTO, STTProviderName.LOCAL_CPU_AUTO, "ja", "auto", True, False),
+        (
+            STTProviderName.LOCAL_KANARIA_JAPANESE,
+            STTProviderName.LOCAL_CPU_AUTO,
+            "ja",
+            "auto",
+            True,
+            False,
+        ),
     ],
 )
 def test_speech_hint_cards_appear_only_when_the_selected_recognizer_uses_them(
@@ -4125,6 +4142,7 @@ def test_speech_hint_cards_appear_only_when_the_selected_recognizer_uses_them(
     settings_events,
     stt_provider: STTProviderName,
     peer_stt_provider: STTProviderName,
+    source: str,
     peer_source_mode: str,
     vocabulary: bool,
     hints: bool,
@@ -4133,6 +4151,7 @@ def test_speech_hint_cards_appear_only_when_the_selected_recognizer_uses_them(
         AppSettingsVNext(),
         stt_provider=stt_provider,
         peer_stt_provider=peer_stt_provider.value,
+        source_language=source,
         peer_source_mode=peer_source_mode,
     )
     view, _ = _make_settings_view(monkeypatch, settings_events)

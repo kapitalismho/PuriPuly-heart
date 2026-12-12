@@ -78,6 +78,10 @@ export async function classify(env: ProviderEnv, policy: Policy, a: Accounting, 
       if (err instanceof ProviderFailure && err.code === 'provider_refusal') return {
         model, requested_model: model, model_source: 'request', answers: refusedAnswers,
       };
+      if (err instanceof ProviderFailure && err.configurationIssue && !signal.aborted) {
+        console.warn('relay_classifier_configuration_error', { model, ...err.configurationIssue });
+        if (policy.decisions.length > 1) continue;
+      }
       await failure(a, model, err, signal.aborted);
     } finally { life.abort.abort(); life.release(); }
   }

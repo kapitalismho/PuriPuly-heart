@@ -13,7 +13,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
     LocalSTTAssetManifest,
     default_local_stt_model_root,
     load_local_stt_asset_manifest,
@@ -52,12 +52,10 @@ def local_cpu_backend_type(model_id: str) -> type[STTBackend]:
         from puripuly_heart.providers.stt.local_cpp import LocalCppSTTBackend
 
         return LocalCppSTTBackend
-    if model_id == PARAKEET_JAPANESE_MODEL_ID:
-        from puripuly_heart.providers.stt.local_parakeet_sherpa import (
-            LocalParakeetJapaneseSherpaSTTBackend,
-        )
+    if model_id == KANARIA_JAPANESE_MODEL_ID:
+        from puripuly_heart.providers.stt.local_kanaria import LocalKanariaJapaneseSTTBackend
 
-        return LocalParakeetJapaneseSherpaSTTBackend
+        return LocalKanariaJapaneseSTTBackend
     raise ValueError(f"Unsupported local CPU model: {model_id}")
 
 
@@ -73,6 +71,7 @@ def create_local_cpu_backend(
     decode_clock: Callable[[], float] = time.perf_counter,
     queue_clock: Callable[[], float] = time.monotonic,
     attempt_log_sink: Callable[[str, int], None] | None = None,
+    hotwords: tuple[str, ...] = (),
 ) -> STTBackend:
     backend_type = local_cpu_backend_type(model_id)
     if not local_cpu_model_supports_language(model_id, source_language):
@@ -90,7 +89,7 @@ def create_local_cpu_backend(
         "queue_clock": queue_clock,
         "attempt_log_sink": attempt_log_sink,
     }
-    if model_id != PARAKEET_JAPANESE_MODEL_ID:
+    if model_id != KANARIA_JAPANESE_MODEL_ID:
         return backend_type(
             **common,
             model_id=model_id,
@@ -102,7 +101,7 @@ def create_local_cpu_backend(
             ),
             process_factory=process_factory,
         )
-    return backend_type(**common)
+    return backend_type(**common, hotwords=hotwords)
 
 
 @dataclass(slots=True)
@@ -116,6 +115,7 @@ class LocalCPUAutoSTTBackend(STTBackend):
     decode_clock: Callable[[], float] = field(default_factory=lambda: time.perf_counter)
     queue_clock: Callable[[], float] = field(default_factory=lambda: time.monotonic)
     attempt_log_sink: Callable[[str, int], None] | None = field(default=None, repr=False)
+    hotwords: tuple[str, ...] = ()
     manifests: Mapping[str, LocalSTTAssetManifest] | None = None
     backend_factory: LocalCPUBackendFactory = create_local_cpu_backend
     _delegate: STTBackend | None = field(init=False, default=None, repr=False)
@@ -234,6 +234,7 @@ class LocalCPUAutoSTTBackend(STTBackend):
             decode_clock=self.decode_clock,
             queue_clock=self.queue_clock,
             attempt_log_sink=self.attempt_log_sink,
+            hotwords=self.hotwords,
         )
         self._resolved_model_id = model_id
         self._delegate = delegate

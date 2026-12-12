@@ -17,7 +17,7 @@ COHERE_NANO_MODEL_ID = "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu"
 GIGAAM_MODEL_ID = "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu"
 FUN_ASR_NANO_MODEL_ID = "fun-asr-nano-2512-q8-0-transcribe-cpu"
 LOCAL_STT_INSTALLED_MANIFEST_FILENAME = "installed-manifest.json"
-PARAKEET_JAPANESE_MODEL_ID = "parakeet-tdt-ctc-0.6b-ja-int8-sherpa"
+KANARIA_JAPANESE_MODEL_ID = "kanaria-v1.0-ja-q8"
 LOCAL_QWEN_GPU_MODEL_ID = "qwen3-asr-1.7b-q6-k-transcribe-vulkan"
 COHERE_GPU_MODEL_ID = "cohere-transcribe-2.0-q6-k-transcribe-vulkan"
 LOCAL_GPU_MODEL_IDS = (LOCAL_QWEN_GPU_MODEL_ID, COHERE_GPU_MODEL_ID)
@@ -25,7 +25,7 @@ REQUIRED_CPU_LOCAL_STT_MODEL_IDS = (
     COHERE_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
 )
 LOCAL_STT_MANIFEST_RELATIVE_PATHS = {
     model_id: f"data/models/{model_id}.manifest.json"
@@ -45,7 +45,7 @@ class LocalSTTManifestInvalidError(LocalSTTAssetError):
     """Raised when the installed local STT manifest or files are invalid."""
 
 
-class LocalParakeetSherpaLoadError(RuntimeError):
+class LocalKanariaLoadError(RuntimeError):
     pass
 
 

@@ -16,7 +16,7 @@ LOCAL_ASR_MODEL_LABEL_KEYS = {
         "local_stt.model.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu"
     ),
     "fun-asr-nano-2512-q8-0-transcribe-cpu": "local_stt.model.fun-asr-nano-2512-q8-0-transcribe-cpu",
-    "parakeet-tdt-ctc-0.6b-ja-int8-sherpa": "local_stt.model.parakeet-tdt-ctc-0.6b-ja-int8-sherpa",
+    "kanaria-v1.0-ja-q8": "local_stt.model.kanaria-v1.0-ja-q8",
 }
 
 LOCAL_ASR_TARGETED_NOTICE_KEYS = {

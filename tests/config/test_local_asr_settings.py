@@ -21,7 +21,7 @@ LOCAL_PROVIDER_VALUES = (
     STTProviderName.LOCAL_GIGAAM,
     STTProviderName.LOCAL_FUN_ASR_NANO,
     STTProviderName.LOCAL_COHERE_NANO,
-    STTProviderName.LOCAL_PARAKEET_JAPANESE,
+    STTProviderName.LOCAL_KANARIA_JAPANESE,
     STTProviderName.LOCAL_QWEN_GPU,
 )
 
@@ -129,13 +129,14 @@ def test_target_schema_29_local_qwen_migration_is_backed_up_and_idempotent(
 
 @pytest.mark.parametrize("version", [53, VNEXT_SETTINGS_SCHEMA_VERSION])
 @pytest.mark.parametrize(
-    ("self_provider", "peer_provider"),
+    ("self_provider", "peer_provider", "expected"),
     [
-        ("local_granite", "local_fun_asr_mlt_nano"),
-        ("local_fun_asr_mlt_nano", "local_granite"),
-        ("local_orukeet", "local_parakeet_v3"),
-        ("local_parakeet_v3", "local_orukeet"),
-        ("local_qwen", "local_qwen"),
+        ("local_granite", "local_fun_asr_mlt_nano", "local_cpu_auto"),
+        ("local_fun_asr_mlt_nano", "local_granite", "local_cpu_auto"),
+        ("local_orukeet", "local_parakeet_v3", "local_cpu_auto"),
+        ("local_parakeet_v3", "local_orukeet", "local_cpu_auto"),
+        ("local_qwen", "local_qwen", "local_cpu_auto"),
+        ("local_parakeet_ja", "local_parakeet_ja", "local_kanaria_ja"),
     ],
 )
 def test_retired_choices_migrate_recoverably_and_remain_canonical_on_restart(
@@ -143,6 +144,7 @@ def test_retired_choices_migrate_recoverably_and_remain_canonical_on_restart(
     version: int,
     self_provider: str,
     peer_provider: str,
+    expected: str,
 ) -> None:
     path = tmp_path / "settings.json"
     default = with_telemetry_enabled(
@@ -168,15 +170,15 @@ def test_retired_choices_migrate_recoverably_and_remain_canonical_on_restart(
     assert loaded.backup_path is not None
     assert loaded.backup_path.read_bytes() == original
     assert loaded.settings is not None
-    assert loaded.settings.intent.stt.provider == "local_cpu_auto"
-    assert loaded.settings.intent.peer_stt.provider == "local_cpu_auto"
+    assert loaded.settings.intent.stt.provider == expected
+    assert loaded.settings.intent.peer_stt.provider == expected
     assert loaded.settings.intent.stt.gpu_device_id == "vulkan-device-1"
     assert loaded.settings.intent.languages.source_language == "fr"
     assert loaded.settings.intent.languages.peer_source_language == "ko"
     assert loaded.settings.intent.stt.custom_terms == {"fr": ["PuriPuly"]}
     persisted = path.read_bytes()
-    assert json.loads(persisted)["intent"]["stt"]["provider"] == "local_cpu_auto"
-    assert json.loads(persisted)["intent"]["peer_stt"]["provider"] == "local_cpu_auto"
+    assert json.loads(persisted)["intent"]["stt"]["provider"] == expected
+    assert json.loads(persisted)["intent"]["peer_stt"]["provider"] == expected
 
     restarted = compat.load_vnext_settings(path)
 

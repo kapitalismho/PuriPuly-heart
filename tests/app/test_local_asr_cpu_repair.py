@@ -26,7 +26,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
 )
 
@@ -38,7 +38,7 @@ def _snapshot(
     *,
     nano: str = "ready",
     gigaam: str = "ready",
-    parakeet_ja: str = "ready",
+    kanaria_ja: str = "ready",
     active: bool = False,
 ) -> LocalASRProvisioningSnapshot:
     return LocalASRProvisioningSnapshot(
@@ -49,9 +49,9 @@ def _snapshot(
                 integrity=gigaam,
             ),
             LocalASRModelProvisioningState(
-                model_id=PARAKEET_JAPANESE_MODEL_ID,
+                model_id=KANARIA_JAPANESE_MODEL_ID,
                 backend="cpu",
-                integrity=parakeet_ja,
+                integrity=kanaria_ja,
             ),
             LocalASRModelProvisioningState(
                 model_id=COHERE_NANO_MODEL_ID,

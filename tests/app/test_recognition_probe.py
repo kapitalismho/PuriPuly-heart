@@ -22,6 +22,7 @@ from puripuly_heart.app.services.settings.settings_transaction_result import (
 from puripuly_heart.app.wiring.wiring_local_asr_provider_runtime import SharedSTTProviderFactory
 from puripuly_heart.core.clock import SystemClock
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
+from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.runtime.local_asr_provider_runtime import LocalASRProviderRuntimeOwner
 from puripuly_heart.core.storage.secrets import InMemorySecretStore
 from puripuly_heart.providers.stt.local_session import LocalOfflineSTTBackend
@@ -45,14 +46,18 @@ class ControlledLocalBackend(LocalOfflineSTTBackend):
     def _validate_runtime_assets(self):
         return None
 
-    def _create_recognizer(self):
+    async def _load_resource(self):
         self.loads += 1
         return object()
 
     async def _close_resource(self, resource):
         self.closes += 1
 
-    def _decode_f32_sync(self, recognizer, samples):
+    async def _decode_owned(self, samples):
+        await self._ensure_recognizer()
+        return await run_owned_thread_call(lambda: self._decode_samples(samples))
+
+    def _decode_samples(self, samples):
         self.decoded.append(samples.copy())
         self.entered.set()
         if self.hold:

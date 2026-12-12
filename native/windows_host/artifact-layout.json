@@ -13,10 +13,11 @@
   "soxr_runtime_root": "site-packages/soxr",
   "soxr_compliance_root": "third_party/soxr",
   "llama_runtime_root": "_runtime/llama.cpp-b12774",
-  "local_sherpa_runtime_root": "site-packages/onnxruntime/capi",
   "overlay_executable": "PuriPulyHeartOverlay.exe",
   "voice_input_executable": "PuriPulyHeartVoiceInput.exe",
   "asr_worker_executable": "PuriPulyHeartASRWorker.exe",
+  "kanaria_worker_executable": "kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe",
+  "kanaria_ort_dll": "kanaria_asr_worker/onnxruntime.dll",
   "openvr_dll": "openvr_api.dll",
   "artifact_manifest": "native-artifact-manifest.json"
 }

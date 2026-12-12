@@ -7,7 +7,7 @@ from uuid import UUID
 from weakref import WeakValueDictionary
 
 from puripuly_heart.domain.models import ChannelId, UtteranceBundle
-from puripuly_heart.domain.recognition import RecognitionTextOrigin
+from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionTextOrigin
 
 _LOW_LATENCY_COMMITTED_TOMBSTONE_LIMIT = 1024
 
@@ -73,6 +73,7 @@ class _MergeBuffer:
     start_time: float | None = None
     last_end_time: float | None = None
     recognition_scope: tuple[object, ...] | None = None
+    recognition_stream: RecognitionStreamIdentity | None = None
     resume_pending: bool = False
     resume_confirmed: bool = False
     resume_utterance_id: UUID | None = None

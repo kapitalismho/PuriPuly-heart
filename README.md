@@ -144,7 +144,7 @@ It works in many environments, including VRChat and Discord.
 |--------|------------|------|------|
 | **Deepgram** | $200 | None | No card required |
 | **ElevenLabs** | 10,000 credits | Monthly reset | No card required |
-| **Gemini 3.5 Transcribe** | Free tier | None | Practically unlimited on the free tier |
+| **Gemini Transcribe Live 1** | Free tier | None | Practically unlimited on the free tier |
 | **Alibaba Cloud** | 1M tokens per model | 90 days | Singapore region |
 | **Alibaba Cloud** | ¥300 | 1 year | Students in China |
 
@@ -162,14 +162,10 @@ GPU inference runs on Vulkan. It works regardless of the vendor — Radeon or Ar
 | Cohere Transcribe 2 Nano | CPU | Q8_0 |
 | GigaAM-v4 e2e-RNN-T | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
-| Parakeet TDT-CTC 0.6B (ja) | CPU | INT8 |
+| Kanaria v1.0 (ja) | CPU | INT8 |
 | Qwen3-ASR 1.7B | GPU | Q6_K |
 | Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI-compatible API | — | — |
-
-CPU Auto is the default and supports 15 source languages: Nano handles Arabic, German, Greek, English, Spanish, French, Italian, Korean, Dutch, Polish, Portuguese and Vietnamese; Parakeet handles Japanese, Fun-ASR-Nano handles Mandarin Chinese, and GigaAM handles Russian. It uses the configured source language, not automatic language detection. Other languages are rejected without switching to GPU or cloud.
-
-Saved Granite or Fun-ASR-MLT selections migrate to CPU Auto on the affected channel; existing downloaded weights are preserved. Qwen remains the default GPU model, with Cohere 2B as a separate choice. Both channels can share one GPU model, but cannot run different GPU models at once; stop the channels using the current model before switching.
 
 **LLM**
 
@@ -221,7 +217,7 @@ By the way, while you're setting things up, why not configure ASR too?
 PuriPuly delivers the best experience when paired with a cloud ASR.
 You can also use it for free through the Cloud Free Tier option.
 
-For cloud ASR, we recommend starting with **Gemini 3.5 Transcribe**.
+For cloud ASR, we recommend starting with **Gemini Transcribe Live 1**.
 
 <details>
 <summary><h3>OpenRouter</h3></summary>
@@ -445,6 +441,12 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
 ## Architecture
 
 See [`docs/architecture.md`](docs/architecture.md).
+
+---
+
+## Recognition
+
+- Included in [NL2Repo-Pro](https://arxiv.org/abs/2611.38050), a follow-up to NL2Repo-Bench (ICML 2026).
 
 ---
 

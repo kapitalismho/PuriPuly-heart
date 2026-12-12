@@ -16,7 +16,7 @@ from puripuly_heart.core.local_asr.local_asr_provisioning import (
     LocalASRProvisioningSnapshot,
 )
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    LocalParakeetSherpaLoadError,
+    LocalKanariaLoadError,
     LocalSTTManifestInvalidError,
     LocalSTTModelMissingError,
 )
@@ -211,10 +211,11 @@ class LocalASRReadinessOwner:
                 model_ids=((decision.model_id,) if decision.model_id is not None else None),
                 activation_generation=activation_generation,
             )
-        except (
-            LocalSTTManifestInvalidError,
-            LocalParakeetSherpaLoadError,
-        ) as exc:
+        except LocalKanariaLoadError as exc:
+            self._log_load_failure(decision.model_id, load_started_at, exc)
+            self._emit(LocalASRReadinessEffectType.DISABLE_SELF_INVALID)
+            return False
+        except LocalSTTManifestInvalidError as exc:
             self._log_load_failure(
                 decision.model_id,
                 load_started_at,

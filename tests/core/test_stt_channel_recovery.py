@@ -29,7 +29,7 @@ ORDINARY_PROVIDERS = (
     "local_gigaam",
     "local_fun_asr_nano",
     "local_cohere_nano",
-    "local_parakeet_ja",
+    "local_kanaria_ja",
 )
 
 

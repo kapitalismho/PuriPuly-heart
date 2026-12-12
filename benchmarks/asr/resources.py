@@ -57,7 +57,7 @@ def identity(root, worker):
             cpu = winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
     memory = psutil.virtual_memory()
     versions = {}
-    for name in ("numpy", "sherpa-onnx", "sherpa-onnx-core", "onnxruntime", "psutil"):
+    for name in ("numpy", "onnxruntime", "psutil"):
         try:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:

@@ -1,4 +1,4 @@
-"""Gemini 3.5 Transcribe Live STT Backend using the official google-genai SDK."""
+"""Gemini Live transcription backend using the official google-genai SDK."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, AsyncIterator, Callable, ClassVar, Sequence
 from uuid import UUID, uuid4
 
+from puripuly_heart.config.provider_values import GEMINI_TRANSCRIBE_STT_MODEL
 from puripuly_heart.core import network_clients
 from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.diagnostics import emit_failure
@@ -34,6 +35,7 @@ from puripuly_heart.core.stt.diagnostics import (
     recognition_cleanup_failure,
     recognition_failure_diagnostics,
 )
+from puripuly_heart.core.stt.recognition_units import gemini_publication_text
 from puripuly_heart.core.stt.session_projection import STTSessionEventProjection
 from puripuly_heart.core.stt.stream_input import STTStreamInputMap
 from puripuly_heart.domain.recognition import (
@@ -44,7 +46,6 @@ from puripuly_heart.domain.recognition import (
 
 logger = logging.getLogger(__name__)
 
-GEMINI_TRANSCRIBE_STT_MODEL = "gemini-3.5-transcribe-live"
 GEMINI_TRANSCRIBE_SAMPLE_RATE_HZ = 16000
 GEMINI_TRANSCRIBE_DRAIN_TIMEOUT_S = 2.0
 GEMINI_TRANSCRIBE_MAX_SESSION_AGE_S = 9.0 * 60.0
@@ -279,8 +280,6 @@ def _transport_failure_fields(exc: BaseException | None) -> tuple[str, int | str
 
 @dataclass(slots=True)
 class GeminiTranscribeSTTBackend(STTBackend):
-    """Gemini 3.5 Transcribe Live STT Backend using the official google-genai SDK."""
-
     api_key: str
     language_codes: Sequence[str] = ()
     custom_vocabulary: Sequence[str] = ()
@@ -750,6 +749,8 @@ class _GeminiTranscribeLiveSession(STTBackendSession):
         text = getattr(transcription, "text", "") or ""
         if not isinstance(text, str):
             raise TypeError("Gemini transcription text must be a string")
+        if stream.channel == "peer":
+            text = gemini_publication_text(text)
         self._receipt_sequence += 1
         unit_id = self._partial_unit_id or uuid4()
         self._partial_unit_id = None if is_final else unit_id
@@ -799,14 +800,16 @@ class _GeminiTranscribeLiveSession(STTBackendSession):
                 error.diagnostic_category = "invalid_response"
                 raise error
             if self._event_projection.is_legacy:
-                self._put_event(STTBackendTranscriptEvent(text=text, is_final=True))
+                self._put_event(
+                    STTBackendTranscriptEvent(text=gemini_publication_text(text), is_final=True)
+                )
             elif self.projection.command:
                 request = self._scoped_request
                 if request is not None and getattr(final, "finished", None) is not False:
                     if not self._command_end_writing or self._command_text is not None:
                         self._command_segmented = True
                     else:
-                        self._command_text = text.strip()
+                        self._command_text = gemini_publication_text(text).strip()
                     if self._event_projection.sealed:
                         self._finish_command(request)
             elif self._stream is not None:

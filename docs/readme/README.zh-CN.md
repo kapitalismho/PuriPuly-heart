@@ -145,7 +145,7 @@ PuriPuly 是一款实时翻译你和对方语音的 Windows 双向语音翻译�
 |--------|------------|------|------|
 | **Deepgram** | $200 | 无限制 | 无需信用卡 |
 | **ElevenLabs** | 10,000 点数 | 每月重置 | 无需信用卡 |
-| **Gemini 3.5 Transcribe** | 免费档 | 无限制 | 免费档下实际无限制 |
+| **Gemini Transcribe Live 1** | 免费档 | 无限制 | 免费档下实际无限制 |
 | **阿里云** | 每个模型 100 万 token | 90 天 | 新加坡区域为准 |
 | **阿里云** | ¥300 | 1 年 | 面向中国境内学生 |
 
@@ -163,14 +163,10 @@ GPU 推理基于 Vulkan。无论是 Radeon 还是 Arc，都不受厂商限制。
 | Cohere Transcribe 2 Nano | CPU | Q8_0 |
 | GigaAM-v4 e2e-RNN-T | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
-| Parakeet TDT-CTC 0.6B (ja) | CPU | INT8 |
+| Kanaria v1.0 (ja) | CPU | INT8 |
 | Qwen3-ASR 1.7B | GPU | Q6_K |
 | Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI 兼容 API | — | — |
-
-默认的 CPU 自动选择支持 15 种输入语言：阿拉伯语、德语、希腊语、英语、西班牙语、法语、意大利语、韩语、荷兰语、波兰语、葡萄牙语和越南语使用 Nano；日语使用 Parakeet，中文（普通话）使用 Fun-ASR-Nano，俄语使用 GigaAM。模型按设置的输入语言选择，不会自动检测语音语言。不支持的语言会明确报错，不会自动切换到 GPU 或云端。
-
-已保存的 Granite、Fun-ASR-MLT 选择会在相应通道迁移为 CPU 自动选择，已下载的模型文件会保留。GPU 默认模型仍是 Qwen，Cohere 2B 是独立选项。两个通道可以共享同一个 GPU 模型，但不能同时运行不同的 GPU 模型；切换前请先停止使用当前模型的通道。
 
 **LLM**
 
@@ -222,7 +218,7 @@ GPU 推理基于 Vulkan。无论是 Radeon 还是 Arc，都不受厂商限制。
 PuriPuly 与云端 ASR 结合时能提供最佳体验。
 而且通过云免费档选项可以免费使用。
 
-云端 ASR 建议先从 **Gemini 3.5 Transcribe** 开始。
+云端 ASR 建议先从 **Gemini Transcribe Live 1** 开始。
 
 <details>
 <summary><h3>OpenRouter</h3></summary>
@@ -446,6 +442,12 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 ## 架构
 
 参见 [`docs/architecture.md`](../architecture.md)。
+
+---
+
+## 收录
+
+- 收录于 NL2Repo-Bench（ICML 2026）的后续基准 [NL2Repo-Pro](https://arxiv.org/abs/2611.38050)。
 
 ---
 

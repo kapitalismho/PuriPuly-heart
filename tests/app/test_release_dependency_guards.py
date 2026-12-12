@@ -342,6 +342,7 @@ def test_native_release_version_gate_reads_identity_include_and_rejects_mismatch
         "native/overlay/Cargo.toml",
         "native/voice_input/Cargo.toml",
         "native/asr_worker/Cargo.toml",
+        "native/kanaria_asr_worker/Cargo.toml",
         "src/puripuly_heart/__init__.py",
         "installer.iss",
         "installer/application-identity.iss",

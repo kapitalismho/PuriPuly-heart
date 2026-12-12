@@ -11,6 +11,12 @@ SHA-256: 37c87aa7a90b7ff3e0fe36cccd475df8d67f15f07f4d6c370c4b38464232813c
 ort-sys 2.0.0-rc.15 — LICENSE-MIT
 Source: https://static.crates.io/crates/ort-sys/ort-sys-2.0.0-rc.15.crate
 SHA-256: 8d22b0417f1838db5a3ac0b3f98dfe39f6fb73624aa0a27c6bbb5040b9c7db2b
+ort 2.0.0-rc.12 — LICENSE-MIT
+Source: https://static.crates.io/crates/ort/ort-2.0.0-rc.12.crate
+SHA-256: d7de3af33d24a745ffb8fab904b13478438d1cd52868e6f17735ef6e1f8bf133
+ort-sys 2.0.0-rc.12 — LICENSE-MIT
+Source: https://static.crates.io/crates/ort-sys/ort-sys-2.0.0-rc.12.crate
+SHA-256: d7b497d21a8b6fbb4b5a544f8fadb77e801a09ae0add9e411d31c6f89e3c1e90
 
 MIT License
 
@@ -40,6 +46,9 @@ SOFTWARE.
 libloading 0.9.1 — LICENSE
 Source: https://static.crates.io/crates/libloading/libloading-0.9.1.crate
 SHA-256: a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10
+libloading 0.9.0 — LICENSE
+Source: https://static.crates.io/crates/libloading/libloading-0.9.0.crate
+SHA-256: 754ca22de805bb5744484a5b151a9e1a8e837d5dc232c2d7d8c2e3492edc8b60
 
 Copyright © 2015, Simonas Kazlauskas
 
@@ -63,6 +72,33 @@ SHA-256: b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3
 MIT License
 
 Copyright (c) Tokio Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----
+
+parapper-models — LICENSE
+Source: https://github.com/Parakeet-Inc/Parapper-ASR/blob/88f91f47b455d60bb4bba8e6362e25aaa4324c65/LICENSE
+
+MIT License
+
+Copyright (c) 2026 Parakeet Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

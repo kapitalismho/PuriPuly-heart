@@ -7,7 +7,10 @@ from datetime import date
 from typing import Any
 
 from puripuly_heart.config.llm_profiles import OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41
-from puripuly_heart.config.provider_values import ELEVENLABS_SCRIBE_STT_MODEL
+from puripuly_heart.config.provider_values import (
+    ELEVENLABS_SCRIBE_STT_MODEL,
+    GEMINI_TRANSCRIBE_STT_MODEL,
+)
 from puripuly_heart.config.service_endpoints import (
     DEFAULT_OPENROUTER_BROKER_BASE_URL,
     LEGACY_OPENROUTER_BROKER_BASE_URL,
@@ -33,6 +36,7 @@ def is_vnext_settings_dict(data: Mapping[str, Any]) -> bool:
 
 _LOCAL_QWEN_PROVIDER = "local_qwen"
 _LOCAL_CPU_AUTO_PROVIDER = "local_cpu_auto"
+_LOCAL_KANARIA_JAPANESE_PROVIDER = "local_kanaria_ja"
 _LOCAL_QWEN_CPU_AUTO_MIGRATION_VERSION = 30
 _PEER_SOURCE_AUTO_MIGRATION_VERSION = 31
 _MULTI_MODEL_GEMMA_MIGRATION_VERSION = 32
@@ -95,6 +99,7 @@ def _prepare_vnext_migration_dict(data: Mapping[str, Any]) -> dict[str, Any]:
         settings_version, _TRANSLATION_FALLBACK_RETIREMENT_MIGRATION_VERSION
     )
     migrate_translation_concurrency = _requires_version_migration(settings_version, 46)
+    migrate_gemini_model = _requires_version_migration(settings_version, 62)
     prepared = dict(copy.deepcopy(data))
     prepared["settings_version"] = VNEXT_SETTINGS_SCHEMA_VERSION
     if migrate_prompt_reset:
@@ -146,6 +151,8 @@ def _prepare_vnext_migration_dict(data: Mapping[str, Any]) -> dict[str, Any]:
             _migrate_canonical_local_qwen_provider(intent, "peer_stt")
         _migrate_qwen_audio_provider(intent)
         _migrate_retired_local_asr_providers(intent)
+        if migrate_gemini_model:
+            _migrate_default_gemini_transcribe_model(intent)
         presets = intent.get("presets")
         slots = presets.get("slots") if isinstance(presets, dict) else None
         if isinstance(slots, list):
@@ -153,6 +160,8 @@ def _prepare_vnext_migration_dict(data: Mapping[str, Any]) -> dict[str, Any]:
                 configuration = slot.get("configuration") if isinstance(slot, dict) else None
                 if isinstance(configuration, dict):
                     _migrate_retired_local_asr_providers(configuration)
+                    if migrate_gemini_model:
+                        _migrate_default_gemini_transcribe_model(configuration)
         if _requires_version_migration(settings_version, 61):
             stt = intent.get("stt")
             if isinstance(stt, dict) and stt.get("low_latency_vad_hangover_ms") == 500:
@@ -678,11 +687,20 @@ def _migrate_peer_source_auto_mode(intent: dict[str, Any]) -> None:
 def _migrate_retired_local_asr_providers(configuration: dict[str, Any]) -> None:
     for channel in ("stt", "peer_stt"):
         block = configuration.get(channel)
-        if isinstance(block, dict) and block.get("provider") in (
-            "local_granite",
-            "local_fun_asr_mlt_nano",
-        ):
+        if not isinstance(block, dict):
+            continue
+        provider = block.get("provider")
+        if provider in ("local_granite", "local_fun_asr_mlt_nano"):
             block["provider"] = _LOCAL_CPU_AUTO_PROVIDER
+        elif provider == "local_parakeet_ja":
+            block["provider"] = _LOCAL_KANARIA_JAPANESE_PROVIDER
+
+
+def _migrate_default_gemini_transcribe_model(configuration: dict[str, Any]) -> None:
+    stt = configuration.get("stt")
+    gemini = stt.get("gemini_transcribe") if isinstance(stt, dict) else None
+    if isinstance(gemini, dict) and gemini.get("model") == "gemini-3.5-transcribe-live":
+        gemini["model"] = GEMINI_TRANSCRIBE_STT_MODEL
 
 
 def _migrate_qwen_audio_provider(intent: dict[str, Any]) -> None:

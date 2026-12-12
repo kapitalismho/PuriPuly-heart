@@ -207,6 +207,13 @@ jobs:
           cargo test --locked --manifest-path native/voice_input/Cargo.toml
           cargo test --locked --manifest-path native/overlay/probes/passive_input/Cargo.toml
 
+      - name: Check and test the Kanaria ASR worker without model weights
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo check --locked --manifest-path native/kanaria_asr_worker/Cargo.toml
+          cargo test --locked --manifest-path native/kanaria_asr_worker/Cargo.toml
+
       - name: Assemble graphics test font resources
         run: |
           $fontDir = Join-Path $env:CARGO_TARGET_DIR 'debug/deps/puripuly_heart/data/fonts'

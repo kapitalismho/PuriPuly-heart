@@ -151,7 +151,7 @@ VRChat, Discord를 포함하여 여러 환경에서 사용 가능해요.
 | ----------------- | ----------- | --- | ---------- |
 | **Deepgram**      | $200        | 없음  | 카드 등록 불필요 |
 | **ElevenLabs**    | 10,000 크레딧 | 매월 갱신 | 카드 등록 불필요 |
-| **Gemini 3.5 Transcribe** | 프리티어 | 없음 | 프리티어에서 사실상 무제한 |
+| **Gemini Transcribe Live 1** | 프리티어 | 없음 | 프리티어에서 사실상 무제한 |
 | **Alibaba Cloud** | 모델당 100만 토큰 | 90일 | 싱가포르 리전 기준 |
 | **Alibaba Cloud** | ¥300        | 1년  | 중국 내 학생 대상 |
 
@@ -171,14 +171,10 @@ GPU 추론은 Vulkan을 사용했어요. Radeon이든 Arc든 제조사와 상관
 | Cohere Transcribe 2 Nano | CPU | Q8_0 |
 | GigaAM-v4 e2e-RNN-T | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
-| Parakeet TDT-CTC 0.6B (ja) | CPU   | INT8 |
+| Kanaria v1.0 (ja)          | CPU   | INT8 |
 | Qwen3-ASR 1.7B             | GPU   | Q6_K |
 | Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI 호환 API              | —     | —    |
-
-기본값인 CPU 자동 선택은 15개 입력 언어를 지원해요. 아랍어·독일어·그리스어·영어·스페인어·프랑스어·이탈리아어·한국어·네덜란드어·폴란드어·포르투갈어·베트남어는 Nano, 일본어는 Parakeet, 중국어(만다린)는 Fun-ASR-Nano, 러시아어는 GigaAM을 사용해요. 언어를 자동 감지하는 것이 아니라 설정한 입력 언어에 따라 선택하며, 미지원 언어는 GPU나 클라우드로 전환하지 않고 오류를 알려줘요.
-
-기존 Granite·Fun-ASR-MLT 선택은 해당 채널의 CPU 자동 선택으로 이전하며, 이미 다운로드한 모델 파일은 보존해요. GPU 기본 모델은 Qwen이고 Cohere 2B를 별도로 선택할 수 있어요. 두 채널이 같은 GPU 모델을 공유할 수 있지만 서로 다른 GPU 모델을 동시에 실행할 수는 없어요. 모델을 바꾸려면 현재 모델을 사용하는 채널을 먼저 꺼주세요.
 
 **LLM**
 
@@ -231,7 +227,7 @@ Soniox/Gemini/Deepgram이 차단된 지역이라면 아래와 같은 조합으�
 PuriPuly는 클라우드 ASR와 결합했을 때 최상의 경험을 제공해요.
 또한 클라우드 프리 티어 옵션을 통해 무료로 사용할 수 있어요.
 
-클라우드 ASR은 우선 Gemini 3.5 Transcribe으로 시작하는걸 추천해요.
+클라우드 ASR은 우선 Gemini Transcribe Live 1으로 시작하는걸 추천해요.
 
 <details>
 <summary><h3>OpenRouter</h3></summary>
@@ -456,6 +452,12 @@ PuriPuly는 클라우드 ASR와 결합했을 때 최상의 경험을 제공해�
 ## 아키텍처
 
 [`docs/architecture.md`](../architecture.md)를 참고하세요.
+
+---
+
+## 선정
+
+- NL2Repo-Bench(ICML 2026)의 후속 벤치마크 [NL2Repo-Pro](https://arxiv.org/abs/2611.38050)에 수록.
 
 ---
 

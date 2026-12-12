@@ -4,7 +4,6 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
 from typing import AsyncIterator, Callable
 
@@ -45,7 +44,7 @@ from puripuly_heart.providers.stt.local_decode import (
     LocalDecodeJob,
 )
 
-DEFAULT_SHERPA_NUM_THREADS = 2
+DEFAULT_LOCAL_ASR_NUM_THREADS = 2
 LOCAL_ASR_SAMPLE_RATE_HZ = 16000
 LOCAL_ASR_PENDING_TTL_S = 12.0
 logger = logging.getLogger(__name__)
@@ -71,7 +70,7 @@ class LocalOfflineSTTBackend(STTBackend):
     model_id: str
     provider_id: str
     sample_rate_hz: int = 16000
-    num_threads: int = DEFAULT_SHERPA_NUM_THREADS
+    num_threads: int = DEFAULT_LOCAL_ASR_NUM_THREADS
     stream_label: str | None = None
     language_hint: str | None = None
     active_decode_timeout_s: float = 30.0
@@ -193,13 +192,10 @@ class LocalOfflineSTTBackend(STTBackend):
         )
 
     async def _load_resource(self) -> object:
-        return await run_owned_thread_call(self._create_recognizer)
+        raise NotImplementedError
 
     async def _close_resource(self, resource: object) -> None:
         _ = resource
-
-    def _create_recognizer(self) -> object:
-        raise NotImplementedError
 
     async def decode_pcm16le(self, pcm16le: bytes) -> str:
         return await self.decode_f32(pcm16le_bytes_to_float32(pcm16le))
@@ -209,36 +205,10 @@ class LocalOfflineSTTBackend(STTBackend):
             return await self._decode_owned(samples_f32)
 
     async def _decode_owned(self, samples_f32: np.ndarray) -> str:
-        recognizer = await self._ensure_recognizer()
-        if self._closed:
-            raise RuntimeError("Local STT backend is closed")
-        try:
-            return await run_owned_thread_call(
-                partial(
-                    self._decode_f32_sync,
-                    recognizer,
-                    samples_f32,
-                )
-            )
-        except Exception as exc:
-            self._failed_recognizer = True
-            raise self._inference_error(exc) from exc
-
-    def _inference_error(self, exc: Exception) -> RuntimeError:
-        return RuntimeError(str(exc))
+        raise NotImplementedError
 
     def decode_failure_retryable(self, error: BaseException | None) -> bool:
         return False
-
-    def _decode_f32_sync(self, recognizer: object, samples_f32: np.ndarray) -> str:
-        samples = np.asarray(samples_f32, dtype=np.float32).reshape(-1).copy()
-        stream = recognizer.create_stream()
-        np.clip(samples, -1.0, 1.0, out=samples)
-        stream.accept_waveform(LOCAL_ASR_SAMPLE_RATE_HZ, samples)
-        recognizer.decode_stream(stream)
-        result = getattr(stream, "result", None)
-        text = getattr(result, "text", "")
-        return str(text).strip()
 
 
 @dataclass(slots=True)

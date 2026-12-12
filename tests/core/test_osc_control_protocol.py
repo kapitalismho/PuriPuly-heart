@@ -113,7 +113,7 @@ def test_codec_rejects_wrong_types_unknown_ids_and_unknown_parameters() -> None:
     [
         (0, "local_cpu_auto"),
         (1, "local_cpu_auto"),
-        (2, "local_parakeet_ja"),
+        (2, "local_kanaria_ja"),
         (3, "local_cpu_auto"),
         (10, "gemini_transcribe"),
         (11, "elevenlabs_scribe"),
@@ -201,7 +201,7 @@ def test_osc_public_abi_snapshot_is_append_only_and_exact() -> None:
     assert dict(ASR_IDS) == {
         0: "local_cpu_auto",
         1: "local_cpu_auto",
-        2: "local_parakeet_ja",
+        2: "local_kanaria_ja",
         3: "local_cpu_auto",
         4: "local_qwen_gpu",
         5: "deepgram",

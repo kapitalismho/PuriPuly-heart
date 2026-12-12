@@ -36,7 +36,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
 )
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
 from puripuly_heart.core.self_capture import (
@@ -52,6 +52,8 @@ from puripuly_heart.core.storage.secrets import InMemorySecretStore
 from puripuly_heart.domain.events import UIEventType
 from tests.core.test_stt_scoped_engine import wait_until
 from tests.providers.test_deepgram_reuse import _installed_callback_payload
+from tests.providers.test_local_cpu_backends import _ready_snapshot
+from tests.providers.test_local_kanaria import worker_script as worker_script
 from tests.providers.test_qwen_audio import control, native
 from tests.providers.test_qwen_audio_delivery_recovery import (
     final_sources,
@@ -330,7 +332,7 @@ def test_local_cpu_auto_model_identity_changes_with_source_language() -> None:
         (STTProviderName.LOCAL_GIGAAM, "en-US", GIGAAM_MODEL_ID, None),
         (STTProviderName.LOCAL_CPU_AUTO, "en", COHERE_NANO_MODEL_ID, "en"),
         (STTProviderName.LOCAL_CPU_AUTO, "ru", GIGAAM_MODEL_ID, None),
-        (STTProviderName.LOCAL_CPU_AUTO, "ja", PARAKEET_JAPANESE_MODEL_ID, "ja"),
+        (STTProviderName.LOCAL_CPU_AUTO, "ja", KANARIA_JAPANESE_MODEL_ID, "ja"),
         (STTProviderName.LOCAL_FUN_ASR_NANO, "zh-CN", FUN_ASR_NANO_MODEL_ID, "zh"),
         (STTProviderName.LOCAL_COHERE_NANO, "ko", COHERE_NANO_MODEL_ID, "ko"),
     ],
@@ -372,19 +374,22 @@ def test_channel_local_model_configuration_preserves_language_and_native_conditi
 
 
 @pytest.mark.parametrize(
-    "provider",
+    ("provider", "language"),
     (
-        STTProviderName.DEEPGRAM,
-        STTProviderName.SONIOX,
-        STTProviderName.QWEN_AUDIO,
+        (STTProviderName.DEEPGRAM, "ko"),
+        (STTProviderName.SONIOX, "ko"),
+        (STTProviderName.QWEN_AUDIO, "ko"),
+        (STTProviderName.LOCAL_KANARIA_JAPANESE, "ja"),
+        (STTProviderName.LOCAL_CPU_AUTO, "ja"),
     ),
 )
 def test_custom_vocabulary_changes_supported_provider_signature(
     provider: STTProviderName,
+    language: str,
 ) -> None:
-    initial = _settings(provider, "ko")
-    initial = _with_custom_terms(initial, {"ko": ["Puripuly"]})
-    updated = _with_custom_terms(initial, {"ko": ["Puripuly", "VRChat"]})
+    initial = _settings(provider, language)
+    initial = _with_custom_terms(initial, {language: ["Puripuly"]})
+    updated = _with_custom_terms(initial, {language: ["Puripuly", "VRChat"]})
 
     assert build_self_stt_runtime_signature(updated) != build_self_stt_runtime_signature(initial)
     assert build_self_stt_provider_signature(updated) != build_self_stt_provider_signature(initial)
@@ -400,14 +405,58 @@ def test_qwen_audio_capture_provider_identity_matches_runtime_provider() -> None
     assert capture.provider_id == request.config.provider
 
 
-def test_custom_vocabulary_does_not_change_unsupported_provider_signature() -> None:
-    initial = _with_custom_terms(
-        _settings(STTProviderName.LOCAL_COHERE_NANO, "ko"), {"ko": ["Puripuly"]}
-    )
+@pytest.mark.parametrize(
+    "provider", [STTProviderName.LOCAL_COHERE_NANO, STTProviderName.LOCAL_CPU_AUTO]
+)
+def test_custom_vocabulary_does_not_change_unsupported_provider_signature(provider) -> None:
+    initial = _with_custom_terms(_settings(provider, "ko"), {"ko": ["Puripuly"]})
     updated = _with_custom_terms(initial, {"ko": ["Puripuly", "VRChat"]})
 
     assert build_self_stt_runtime_signature(updated) == build_self_stt_runtime_signature(initial)
     assert build_self_stt_provider_signature(updated) == build_self_stt_provider_signature(initial)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider", [STTProviderName.LOCAL_KANARIA_JAPANESE, STTProviderName.LOCAL_CPU_AUTO]
+)
+async def test_kanaria_hints_add_and_disable_during_capture(
+    provider: STTProviderName, worker_script, monkeypatch
+) -> None:
+    from puripuly_heart.providers.stt import local_cpu
+
+    monkeypatch.setattr(
+        local_cpu, "inspect_required_cpu_model_installs", lambda *args, **kwargs: _ready_snapshot()
+    )
+    initial = _with_custom_terms(_settings(provider, "ja"), {"en": ["アイリ"]})
+    with_hint = _with_custom_terms(initial, {"ja": ["アイリ"], "en": ["unrelated"]})
+    disabled = replace(
+        with_hint,
+        intent=replace(
+            with_hint.intent,
+            stt=replace(with_hint.intent.stt, custom_vocabulary_enabled=False),
+        ),
+    )
+    factory = SharedSTTProviderFactory(
+        secrets=InMemorySecretStore(),
+        clock=SystemClock(),
+        reset_deadline_s=1,
+        gpu_model_path=None,
+    )
+    async with self_capture_pipeline(None, provider_factory=factory, settings=initial) as env:
+        await spoken_turn(env)
+        await require_final_source(env, "愛理")
+        expected_sources = ["愛理"]
+        for epoch, settings, expected in ((2, with_hint, "アイリ"), (3, disabled, "愛理")):
+            env.settings_box[0] = settings
+            state = await env.owner.apply_intent(
+                build_self_capture_session_config(settings), enabled=True
+            )
+            assert state.effective_active
+            env.guarded = env.owner._vad_dispatch
+            await spoken_turn(env, epoch=epoch)
+            expected_sources.append(expected)
+            await wait_until(lambda: [item.text for item in final_sources(env)] == expected_sources)
 
 
 @pytest.mark.asyncio
@@ -689,7 +738,7 @@ async def test_running_local_source_language_change_handoffs_scoped_backend(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("language", "model_id"),
-    [("ja", PARAKEET_JAPANESE_MODEL_ID), ("ru", GIGAAM_MODEL_ID)],
+    [("ja", KANARIA_JAPANESE_MODEL_ID), ("ru", GIGAAM_MODEL_ID)],
 )
 async def test_running_local_cpu_auto_language_change_handoffs_when_model_changes(
     language: str, model_id: str

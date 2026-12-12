@@ -75,6 +75,7 @@ jobs:
               "native/overlay/Cargo.toml",
               "native/voice_input/Cargo.toml",
               "native/asr_worker/Cargo.toml",
+              "native/kanaria_asr_worker/Cargo.toml",
           ):
               payload = tomllib.loads((root / filename).read_text(encoding="utf-8"))
               section = "project" if filename == "pyproject.toml" else "package"

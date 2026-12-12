@@ -117,7 +117,6 @@ async def test_real_self_owners_start_provider_and_apply_source_before_ui_releas
             )
             assert snapshots[-1].source_revision == source_revision
             assert not snapshots[-1].source_closed
-        if route != "independent":
             terminal = STTProviderTurnTerminal(
                 identity,
                 "final",
@@ -129,19 +128,18 @@ async def test_real_self_owners_start_provider_and_apply_source_before_ui_releas
             )
             await asyncio.wait_for(harness.self_owner.handle_stt_event(terminal), 1.0)
             await asyncio.wait_for(harness.self_owner.handle_stt_event(terminal), 1.0)
-            buffer = harness.self_owner.merge_buffer
-            assert buffer is not None
-            assert buffer.finalize_wait_task is not None
-            await asyncio.wait_for(asyncio.shield(buffer.finalize_wait_task), 1.0)
-            assert harness.self_owner.merge_buffer is None
-            closed = [snapshot for snapshot in snapshots if snapshot.source_closed]
-            assert closed
-            assert closed[-1].utterance_id == buffer.merge_id
-            assert closed[-1].source_text == "source"
-            assert closed[-1].status == "active"
-            assert all(target.status == "pending" for target in closed[-1].targets)
-            assert harness.translation_turns.is_parent_active(buffer.merge_id)
-            assert not llm.release.is_set()
+        buffer = harness.self_owner.merge_buffer
+        assert buffer is not None
+        assert buffer.finalize_wait_task is not None
+        await asyncio.wait_for(asyncio.shield(buffer.finalize_wait_task), 1.0)
+        closed = [snapshot for snapshot in snapshots if snapshot.source_closed]
+        assert closed
+        assert closed[-1].utterance_id == buffer.merge_id
+        assert closed[-1].source_text == "source"
+        assert closed[-1].status == "active"
+        assert all(target.status == "pending" for target in closed[-1].targets)
+        assert harness.translation_turns.is_parent_active(buffer.merge_id)
+        assert not llm.release.is_set()
         assert harness.self_owner.merge_buffer is None
         blocks = overlay.snapshot().blocks
         assert [block.primary_text for block in blocks] == ["source"]
@@ -159,8 +157,6 @@ async def test_real_self_owners_start_provider_and_apply_source_before_ui_releas
                 await asyncio.sleep(0)
 
         await asyncio.wait_for(wait_for_translation_application(), 1.0)
-        if route != "independent":
-            await _wait_until(lambda: harness.self_owner.merge_buffer is None)
         await asyncio.wait_for(harness.translation_turns.wait_for_idle(), 1.0)
         translated = overlay.snapshot().blocks[0]
         original = blocks[0]
@@ -250,10 +246,8 @@ async def test_real_self_translation_completes_while_bridge_transport_is_blocked
                 1.0,
             )
             assert not overlay.snapshot().blocks
-            await _wait_until(lambda: harness.self_owner.merge_buffer is None)
-            await _wait_until(lambda: bool(overlay.snapshot().blocks))
-        else:
-            assert harness.self_owner.merge_buffer is None
+        await _wait_until(lambda: harness.self_owner.merge_buffer is None)
+        await _wait_until(lambda: bool(overlay.snapshot().blocks))
         source = overlay.snapshot()
         assert [(block.primary_text, block.secondary_text) for block in source.blocks] == [
             ("source", "")

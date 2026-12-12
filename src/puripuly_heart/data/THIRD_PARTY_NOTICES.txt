@@ -32,7 +32,7 @@ Runtime/bundled notice-sensitive components:
 - sounddevice 0.5.5: releases retain its standard PortAudio runtime and upstream license metadata, but intentionally omit the ASIO-only DLL. `SD_ENABLE_ASIO=1` is unsupported in this distribution.
 - OpenVR runtime DLL: BSD-3-Clause.
 - llama.cpp CPU and Vulkan runtime: MIT.
-- Native Rust overlay/ASR worker dependencies and the Rust standard library retain their upstream licenses. The selected ort, ort-sys, libloading and Tokio license texts are in puripuly_heart\data\licenses\NATIVE-RUST-RUNTIME-LICENSES.txt.
+- Native Rust overlay/ASR worker dependencies and the Rust standard library retain their upstream licenses. Selected parapper-models, ort, ort-sys, libloading and Tokio license texts are in puripuly_heart\data\licenses\NATIVE-RUST-RUNTIME-LICENSES.txt.
 - Noto Sans CJK Medium TTC: SIL Open Font License 1.1.
 - Noto Sans Medium TTF: SIL Open Font License 1.1.
 - Noto Sans Arabic Medium TTF: SIL Open Font License 1.1.
@@ -351,13 +351,20 @@ The local GPU Qwen ASR GGUF model is not committed directly to this repository. 
 
 ----
 
-NVIDIA Parakeet Japanese CTC model assets
-Official upstream source: https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja
-Manifest mirror source used by the app: https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8
-Additional HTTPS distribution mirror: https://hf-mirror.com/ . The application and Setup use the original pinned repository revisions and unchanged file size/SHA-256 contracts through this endpoint. Mirror downloads use direct HTTPS rather than the Hugging Face SDK.
-License: CC-BY-4.0
+Kanaria v1.0 Q8 Japanese ASR
+Model: https://huggingface.co/Parakeet-Inc/kanaria/tree/ead5e7489283b69b7d3ee5657c41695cadeacaa4
+Model license: Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+Setup downloads the pinned ONNX model and vocabulary; the files are not embedded
+in the installer. The app's model manifest pins the same files from Hugging Face
+and the HTTPS mirror at https://hf-mirror.com/ .
 
-The Japanese Parakeet CTC CPU path retains its pinned downloadable ONNX assets and CC BY 4.0 attribution to NVIDIA. Retired multilingual CPU bundles are no longer installed or used as fallbacks.
+The Kanaria worker uses parapper-models (MIT; Copyright (c) 2026 Parakeet Inc.):
+https://github.com/Parakeet-Inc/Parapper-ASR/tree/88f91f47b455d60bb4bba8e6362e25aaa4324c65 .
+It uses ort and ort-sys 2.0.0-rc.12 (MIT OR Apache-2.0) and libloading 0.9.0 (ISC).
+The worker ships the unmodified Microsoft ONNX Runtime 1.24.4 CPU DLL (MIT):
+https://github.com/microsoft/onnxruntime/releases/tag/v1.24.4 .
+The runtime's LICENSE and ThirdPartyNotices.txt from that archive are installed
+alongside the DLL under kanaria_asr_worker\.
 
 ----
 
@@ -498,10 +505,6 @@ NOTICE, and AUTHORS payloads at the original `.dist-info` paths:
   wheel's METADATA rather than a separate license file.
 - PyYAML 6.0.4: MIT. Its native extension includes LibYAML 0.2.6 (MIT);
   the LibYAML license is reproduced below.
-- sherpa-onnx 2.0.3 and sherpa-onnx-core 2.0.3. The core wheel contains no
-  license-file member; both same-version wheels are from the sherpa-onnx
-  project, and the complete LICENSE supplied by the sherpa-onnx wheel is
-  retained together with both distributions' metadata.
 - sounddevice 0.5.5.
 
 - python-zeroconf 0.154.0.

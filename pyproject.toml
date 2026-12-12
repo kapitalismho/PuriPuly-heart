@@ -29,8 +29,6 @@ dependencies = [
   "google-genai[httpx]>=3.6.1,<4.0.0",
   "websockets==17.4",
   "deepgram-sdk==7.21.0",
-  "sherpa-onnx==2.0.3",
-  "sherpa-onnx-core==2.0.3",
   "keyring>=25.0",
   "flet==1.1.4",
   "flet-desktop==1.1.4",

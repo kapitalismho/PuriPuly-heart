@@ -157,6 +157,9 @@ async def measured_decode(adapter, pcm, row, sampler, timeout):
 async def execute(args, configs):
     from adapters import ModelAdapter
 
+    from puripuly_heart.core.local_asr.local_stt_assets import KANARIA_JAPANESE_MODEL_ID
+    from puripuly_heart.providers.stt.local_kanaria import kanaria_worker_executable
+
     config = model_config(configs["models"][args.model])
     if args.language not in config["languages"]:
         raise ValueError("Model does not declare requested language")
@@ -176,6 +179,12 @@ async def execute(args, configs):
     }
     args.output.mkdir(parents=True, exist_ok=True)
     gpu = config["adapter"] == "gpu"
+    kanaria = config.get("model_id") == KANARIA_JAPANESE_MODEL_ID
+    worker = args.worker or (
+        kanaria_worker_executable()
+        if kanaria
+        else ROOT / "build/asr_worker/PuriPulyHeartASRWorker.exe"
+    )
     contention = args.replay_channels == "self-peer"
     if contention and (not gpu or args.mode != "replay"):
         raise ValueError("--replay-channels self-peer requires GPU replay")
@@ -187,7 +196,7 @@ async def execute(args, configs):
         "cell": cell,
         "mode": args.mode,
         "utc_started": datetime.datetime.now(datetime.UTC).isoformat(),
-        "host": identity(ROOT, args.worker),
+        "host": identity(ROOT, worker),
         "model": config,
         "verified_artifacts": artifacts,
         "inputs_sha256": sha256(inputs_path),
@@ -202,16 +211,10 @@ async def execute(args, configs):
             "serial": True,
             "replay_channels": args.replay_channels if args.mode == "replay" else None,
             "timeout_s": args.timeout,
-            "timestamps": "none" if args.model != "sherpa-ja" else None,
-            "decoder": (
-                "sherpa-onnx NeMo CTC greedy_search"
-                if args.model == "sherpa-ja"
-                else "transcribe.cpp"
-            ),
+            "timestamps": None if kanaria else "none",
+            "decoder": "Kanaria modified beam (width 4)" if kanaria else "transcribe.cpp",
             "itn_policy": (
-                "not requested"
-                if gpu or args.model == "sherpa-ja"
-                else "on when supported by loaded CPU model"
+                "not requested" if gpu or kanaria else "on when supported by loaded CPU model"
             ),
             "prompt_context_custom_vocabulary_external_correction": False,
             "warmups": 2,
@@ -221,8 +224,11 @@ async def execute(args, configs):
             "Preloaded mono16k PCM16 -> scoped app GPU turn, shared Vulkan queue/WAV/IPC -> terminal event."
             if gpu
             else "Preloaded mono16k PCM16 -> app decode_pcm16le -> returned text. "
-            "GGUF includes float conversion, temporary WAV/write/read and authenticated IPC; "
-            "sherpa is resident in-process float conversion/owned thread/CTC greedy."
+            + (
+                "Kanaria includes conversion and f32 pipe transfer to a resident worker."
+                if kanaria
+                else "GGUF includes conversion, temporary WAV/write/read and authenticated IPC."
+            )
         )
         + " Native decode_seconds excludes WAV/IPC. No translation, caption display, file loading or hashing.",
         "resource_boundary": (
@@ -254,7 +260,7 @@ async def execute(args, configs):
         "src/puripuly_heart/providers/stt/local_cpp.py",
         "src/puripuly_heart/providers/stt/local_session.py",
         "src/puripuly_heart/providers/stt/local_decode.py",
-        "src/puripuly_heart/providers/stt/local_parakeet_sherpa.py",
+        "src/puripuly_heart/providers/stt/local_kanaria.py",
         "src/puripuly_heart/core/vad/gating.py",
         "src/puripuly_heart/data/vad/silero_vad.onnx",
     ]
@@ -271,15 +277,13 @@ async def execute(args, configs):
             "sha256": sha256(path),
         }
         for pattern in (
-            "sherpa_onnx/lib/*.pyd",
-            "sherpa_onnx/lib/*.dll",
             "onnxruntime/capi/*.pyd",
             "onnxruntime/capi/*.dll",
         )
         for path in sorted(native_site.glob(pattern))
     ]
     adapter = ModelAdapter(
-        config, args.language, args.app_model_root, args.model_root, args.worker, args.device
+        config, args.language, args.app_model_root, args.model_root, worker, args.device
     )
     metadata["settings"]["language_hint"] = getattr(adapter.backend, "language_hint", None)
     metadata_path = args.output / f"{tag}-meta.json"
@@ -296,7 +300,7 @@ async def execute(args, configs):
             metadata["activation"] = adapter.observed.activation
             activation = adapter.observed.activation
             metadata["actual_backend"] = (
-                activation.get("backend") if activation is not None else "sherpa-onnx CPU"
+                activation.get("backend") if activation is not None else "kanaria-parapper-ort"
             )
             metadata["settings"]["style"] = (
                 "verbatim" if activation and activation.get("model_arch") == "cohere_v2" else None
@@ -416,9 +420,7 @@ def main():
     parser.add_argument("--data-root", type=Path)
     parser.add_argument("--model-root", type=Path, default=BENCHMARK / "models")
     parser.add_argument("--app-model-root", type=Path, default=BENCHMARK / "models")
-    parser.add_argument(
-        "--worker", type=Path, default=ROOT / "build/asr_worker/PuriPulyHeartASRWorker.exe"
-    )
+    parser.add_argument("--worker", type=Path)
     parser.add_argument("--inputs", type=Path, default=BENCHMARK / "inputs")
     parser.add_argument("--output", type=Path, default=BENCHMARK / "results")
     parser.add_argument(
@@ -450,8 +452,8 @@ def main():
         )
         print(json.dumps(installed.to_dict()))
         return
-    if not args.language or not args.worker:
-        parser.error("Inference requires --language and explicit --worker path")
+    if not args.language:
+        parser.error("Inference requires --language")
     asyncio.run(execute(args, configs))
 
 

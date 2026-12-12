@@ -10,6 +10,7 @@ from pathlib import Path
 from puripuly_heart.app.adapters.asr_worker_process import DefaultASRWorkerProcessFactory
 from puripuly_heart.app.services.local_asr.local_asr_selection import (
     LOCAL_CPU_PROVIDERS,
+    local_asr_uses_kanaria_hotwords,
     resolve_local_asr_selection,
 )
 from puripuly_heart.config.alibaba_connection import resolve_alibaba_connection
@@ -18,6 +19,7 @@ from puripuly_heart.config.capture_target_resolution import (
 )
 from puripuly_heart.config.provider_values import (
     CUSTOM_STT_REALTIME_LEGACY,
+    GEMINI_TRANSCRIBE_STT_MODEL,
     LOCAL_GPU_PROVIDERS,
     STT_INTERNAL_SAMPLE_RATE_HZ,
     QwenRegion,
@@ -48,7 +50,6 @@ from puripuly_heart.config.runtime_resolution import (
     STT_PROVIDER_ELEVENLABS_SCRIBE,
     STT_PROVIDER_GEMINI_TRANSCRIBE,
     STT_PROVIDER_LOCAL_CPU_AUTO,
-    STT_PROVIDER_LOCAL_PARAKEET_JAPANESE,
     STT_PROVIDER_QWEN_AUDIO,
     STT_PROVIDER_ROLLING_FREE,
     STT_PROVIDER_SONIOX,
@@ -503,6 +504,9 @@ def _self_stt_custom_vocabulary_signature_for_provider(
 ) -> tuple[bool, tuple[str, ...]]:
     provider = settings.intent.stt.provider
     enabled = settings.intent.stt.custom_vocabulary_enabled
+    if local_asr_uses_kanaria_hotwords(provider, source_languages[0]):
+        terms = _self_stt_custom_terms(settings, source_languages)
+        return bool(terms), terms
     if provider in {
         STTProviderName.DEEPGRAM.value,
         STTProviderName.SONIOX.value,
@@ -1169,9 +1173,7 @@ def _create_rolling_stt_backend(
 
     keyterms = _resolved_stt_keyterms(config)
     auto_language = config.source_mode == "auto"
-    gemini_model = (
-        str(config.provider_options.get("gemini_model") or "") or "gemini-3.5-transcribe-live"
-    )
+    gemini_model = str(config.provider_options.get("gemini_model") or GEMINI_TRANSCRIBE_STT_MODEL)
     deepgram_model = str(config.provider_options.get("deepgram_model") or "") or "nova-3"
     rolling_option_codes = config.provider_options.get("language_codes")
     if (
@@ -1289,6 +1291,7 @@ def create_stt_backend_from_resolved_config(
             stream_label=stream_label,
             process_factory=asr_process_factory or DefaultASRWorkerProcessFactory(),
             attempt_log_sink=basic_log_sink,
+            hotwords=keyterms,
         )
     if (model_id := LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER.get(config.provider)) is not None:
         from puripuly_heart.providers.stt.local_cpu import create_local_cpu_backend
@@ -1301,6 +1304,7 @@ def create_stt_backend_from_resolved_config(
             stream_label=stream_label,
             process_factory=asr_process_factory or DefaultASRWorkerProcessFactory(),
             attempt_log_sink=basic_log_sink,
+            hotwords=keyterms,
         )
     if config.provider in LOCAL_GPU_PROVIDERS:
         if gpu_runtime is None:
@@ -1382,7 +1386,7 @@ def create_stt_backend_from_resolved_config(
         _log_gemini_vocabulary_truncation(len(keyterms), len(vocabulary))
         return GeminiTranscribeSTTBackend(
             api_key=api_key,
-            model=config.model or "gemini-3.5-transcribe-live",
+            model=config.model or GEMINI_TRANSCRIBE_STT_MODEL,
             language_codes=language_codes,
             custom_vocabulary=vocabulary,
             sample_rate_hz=config.sample_rate_hz,
@@ -1570,7 +1574,7 @@ def resolve_peer_stt_config(settings: AppSettingsVNext) -> ResolvedPeerSTTConfig
         STTProviderName.LOCAL_COHERE_NANO,
         STTProviderName.LOCAL_GIGAAM,
         STTProviderName.LOCAL_FUN_ASR_NANO,
-        STTProviderName.LOCAL_PARAKEET_JAPANESE,
+        STTProviderName.LOCAL_KANARIA_JAPANESE,
         STTProviderName.LOCAL_QWEN_GPU,
         STTProviderName.LOCAL_COHERE_GPU,
     }:
@@ -1741,10 +1745,7 @@ def build_peer_capture_session_config_from_vnext(
         provider_context=backend,
         local_provider=local_provider,
         release_backend_after=(
-            LOCAL_ASR_IDLE_RELEASE_SECONDS
-            if backend.provider in LOCAL_CPU_PROVIDERS
-            and backend.provider != STT_PROVIDER_LOCAL_PARAKEET_JAPANESE
-            else None
+            LOCAL_ASR_IDLE_RELEASE_SECONDS if backend.provider in LOCAL_CPU_PROVIDERS else None
         ),
         warmup=True,
         gpu_device_id=settings.intent.stt.gpu_device_id,

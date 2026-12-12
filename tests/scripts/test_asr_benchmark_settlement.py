@@ -11,7 +11,7 @@ from benchmarks.asr import adapters, resources
 from puripuly_heart.core.asr_worker import ASRWorkerRequestError
 from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_NANO_MODEL_ID,
-    PARAKEET_JAPANESE_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
 )
 
 
@@ -53,7 +53,7 @@ def test_runner_requires_audio_root_before_reading_inputs(tmp_path, monkeypatch,
 
 @pytest.mark.parametrize(
     ("model_id", "language"),
-    [(COHERE_NANO_MODEL_ID, "ko"), (PARAKEET_JAPANESE_MODEL_ID, "ja")],
+    [(COHERE_NANO_MODEL_ID, "ko"), (KANARIA_JAPANESE_MODEL_ID, "ja")],
 )
 def test_matched_frozen_app_model_retains_decoder_file_identities(
     tmp_path, monkeypatch, model_id, language
@@ -69,8 +69,13 @@ def test_matched_frozen_app_model_retains_decoder_file_identities(
     files = admitted["files"]
     assert all(f["root"] == "app" for f in files)
     paths = [app_root / f["path"] for f in files]
-    if model_id == PARAKEET_JAPANESE_MODEL_ID:
-        assert paths == [backend.model_dir / "model.int8.onnx", backend.model_dir / "tokens.txt"]
+    if model_id == KANARIA_JAPANESE_MODEL_ID:
+        assert paths == [
+            backend.model_dir / "onnx/encoder.q8.onnx",
+            backend.model_dir / "onnx/decoder.onnx",
+            backend.model_dir / "onnx/joiner.onnx",
+            backend.model_dir / "tokens.txt",
+        ]
     else:
         assert paths == [backend._resolve_model_path()]
 
@@ -78,7 +83,7 @@ def test_matched_frozen_app_model_retains_decoder_file_identities(
 @pytest.mark.parametrize("drift", ["path", "root", "hash", "missing tokens", "model ID"])
 async def test_runner_rejects_catalog_drift_before_loading(tmp_path, monkeypatch, drift):
     runner = load_runner(monkeypatch)
-    model_id = COHERE_NANO_MODEL_ID if drift == "path" else PARAKEET_JAPANESE_MODEL_ID
+    model_id = COHERE_NANO_MODEL_ID if drift == "path" else KANARIA_JAPANESE_MODEL_ID
     frozen = runner["model_config"]({"adapter": "app", "model_id": model_id})
     if drift == "path":
         stale = tmp_path / "old.gguf"

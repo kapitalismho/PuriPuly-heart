@@ -32,7 +32,7 @@ export function providerPolicy(env: ProviderEnv): Policy {
 
 export function endpoint(env: ProviderEnv, model: Model) {
   const key = model === google ? env.GEMINI_DECISION_API_KEY : model === terra ? env.OPENAI_API_KEY : env.OPENROUTER_API_KEY;
-  if (!key?.trim()) throw configuration();
+  if (!key?.trim()) throw configuration({ stage: 'credentials' });
   const auth: Record<string, string> = model === google ? { 'x-goog-api-key': key } : { authorization: `Bearer ${key}` };
   if (openRouter(model)) auth['x-openrouter-metadata'] = 'enabled';
   const url = model === google ? 'https://generativelanguage.googleapis.com/v1beta/decisions'
@@ -45,12 +45,17 @@ export type ProviderReceipt = {
   reason: 'unexpected_model' | 'free_cost_conflict'; requested_model: Model; model?: string; selected_model?: string;
   provider?: string; usage?: { input_tokens?: number; output_tokens?: number; cost?: number };
 };
+
+type ConfigurationIssue = { stage: 'credentials' | 'response' } | { stage: 'http'; http_status: number; reason?: string };
+
 export class ProviderFailure extends Error {
   constructor(readonly code: 'upstream_unavailable' | 'upstream_invalid_response' | 'provider_configuration_error' | 'provider_refusal' | 'service_shutdown',
-    readonly scope?: string, readonly until?: number, readonly receipt?: ProviderReceipt) { super(code); }
+    readonly scope?: string, readonly until?: number, readonly receipt?: ProviderReceipt,
+    readonly configurationIssue?: ConfigurationIssue) { super(code); }
   get wireCode() { return this.code === 'provider_configuration_error' ? 'service_shutdown' : this.code; }
 }
-export const configuration = () => new ProviderFailure('provider_configuration_error');
+export const configuration = (issue?: ConfigurationIssue) =>
+  new ProviderFailure('provider_configuration_error', undefined, undefined, undefined, issue);
 export const unavailable = () => new ProviderFailure('upstream_unavailable');
 export const openRouter = (model: Model) => model !== terra && model !== google;
 export const isMuse = (model: Model) => model === muse || model === museBase;
@@ -106,13 +111,36 @@ function dailyReset(model: Model, now: number) {
   throw new Error('invalid_pacific_midnight');
 }
 
+const googleConfigurationReasons = {
+  API_KEY_INVALID: true, API_KEY_EXPIRED: true, API_KEY_SERVICE_BLOCKED: true, FREE_TIER_VERIFICATION_REQUIRED: true,
+  SERVICE_DISABLED: true, BILLING_DISABLED: true, INVALID_ARGUMENT: true, UNAUTHENTICATED: true,
+  PERMISSION_DENIED: true, FAILED_PRECONDITION: true, NOT_FOUND: true,
+};
+
+function googleConfigurationReason(detail: Record<string, unknown>) {
+  if (Array.isArray(detail.details)) {
+    for (const entry of detail.details) {
+      if (isRecord(entry) && typeof entry.reason === 'string' && Object.hasOwn(googleConfigurationReasons, entry.reason)) return entry.reason;
+    }
+  }
+  return typeof detail.status === 'string' && Object.hasOwn(googleConfigurationReasons, detail.status) ? detail.status : undefined;
+}
+
+function rejectedConfiguration(model: Model, http_status: number, detail: Record<string, unknown>) {
+  const issue: ConfigurationIssue = { stage: 'http', http_status };
+  const reason = model === google ? googleConfigurationReason(detail) : undefined;
+  if (reason) issue.reason = reason;
+  return configuration(issue);
+}
+
 export function providerFailure(model: Model, status: number, body?: unknown, headers?: Headers, now = Date.now()) {
   const envelope = isRecord(body) ? body : {};
   const detail = isRecord(envelope.error) ? envelope.error : envelope;
   const metadata = isRecord(detail.metadata) ? detail.metadata : {};
   const native = String(detail.code ?? '').toLowerCase();
   const type = openRouter(model) ? envelope.error_type ?? metadata.error_type : undefined;
-  if (status === 401) return configuration();
+  const httpStatus = status;
+  if (status === 401) return rejectedConfiguration(model, httpStatus, detail);
   if (typeof type === 'string') {
     switch (type) {
       case 'refusal': case 'content_policy_violation': return new ProviderFailure('provider_refusal');
@@ -143,8 +171,10 @@ export function providerFailure(model: Model, status: number, body?: unknown, he
       return outage(scope, reset > now ? reset : now + 60_000);
     }
     if (status === 403 && Array.isArray(metadata.reasons)) return new ProviderFailure('provider_refusal');
-    if (status === 404 && model.endsWith(':free') && (native === 'model_not_found' || message === `Model not found: ${model}`)) {
-      return outage(`offering:${model}`, now + 60_000);
+    if (status === 403 && metadata.limit_source === 'privacy_policy') return configuration();
+    if (status === 404) {
+      if (native !== 'model_not_found' && message !== `Model not found: ${model}`) return configuration();
+      if (model.endsWith(':free')) return outage(`offering:${model}`, now + 60_000);
     }
     if (status === 429 && model.endsWith(':free') && !('provider_code' in metadata || 'provider_name' in metadata || 'raw' in metadata)) {
       const reset = Number(headers?.get('x-ratelimit-reset'));
@@ -161,5 +191,5 @@ export function providerFailure(model: Model, status: number, body?: unknown, he
     }
   }
   if (status === 408 || status === 429 || (!type && native === 'rate_limit_exceeded') || status >= 500 || status === 0) return outage(model);
-  return configuration();
+  return [400, 402, 403, 404].includes(status) ? rejectedConfiguration(model, httpStatus, detail) : configuration();
 }

@@ -15,10 +15,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
 )
 from puripuly_heart.core.stt.backend import STTBackendTranscriptEvent
 from puripuly_heart.providers.stt import local_session as local_session_module
-from puripuly_heart.providers.stt.local_parakeet_sherpa import (
-    LocalParakeetJapaneseSherpaSTTBackend,
-    LocalParakeetSherpaInferenceError,
-)
+from tests.providers.offline_backend import OfflineBackendStub, StubDecodeError
 
 
 @pytest.mark.asyncio
@@ -38,15 +35,11 @@ async def test_local_session_synchronous_heavy_stage_runs_inside_to_thread_heart
         entered.set()
         release.wait(timeout=2)
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
-        model_dir=Path("/models/japanese"), stream_label=channel
-    )
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"), stream_label=channel)
     monkeypatch.setattr(
         local_session_module, "validate_local_stt_runtime_ready", lambda _path, **_kwargs: None
     )
-    monkeypatch.setattr(
-        LocalParakeetJapaneseSherpaSTTBackend, "_create_recognizer", lambda self: object()
-    )
+    monkeypatch.setattr(OfflineBackendStub, "_create_recognizer", lambda self: object())
     if stage == "validation":
         monkeypatch.setattr(
             local_session_module,
@@ -56,7 +49,7 @@ async def test_local_session_synchronous_heavy_stage_runs_inside_to_thread_heart
         operation = asyncio.create_task(backend.open_session())
     elif stage == "recognizer":
         monkeypatch.setattr(
-            LocalParakeetJapaneseSherpaSTTBackend,
+            OfflineBackendStub,
             "_create_recognizer",
             lambda self: blocked() or object(),
         )
@@ -64,7 +57,7 @@ async def test_local_session_synchronous_heavy_stage_runs_inside_to_thread_heart
     else:
         backend._recognizer = object()
         monkeypatch.setattr(
-            LocalParakeetJapaneseSherpaSTTBackend,
+            OfflineBackendStub,
             "_decode_f32_sync",
             lambda self, recognizer, samples: blocked() or "text",
         )
@@ -82,30 +75,24 @@ async def test_local_session_synchronous_heavy_stage_runs_inside_to_thread_heart
     assert worker_threads and worker_threads[0] != threading.get_ident()
 
 
-def test_local_session_backend_uses_thread_count_2_by_default() -> None:
-    assert local_session_module.DEFAULT_SHERPA_NUM_THREADS == 2
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
-    assert backend.num_threads == 2
-
-
 def _installed_manifest() -> InstalledLocalSTTManifest:
     return InstalledLocalSTTManifest(
         manifest_version=1,
-        model_id="parakeet-tdt-ctc-0.6b-ja-int8-sherpa",
-        engine="sherpa-onnx",
-        install_dirname="parakeet-tdt-ctc-0.6b-ja-int8-sherpa",
+        model_id="kanaria-v1.0-ja-q8",
+        engine="test-engine",
+        install_dirname="kanaria-v1.0-ja-q8",
         selected_source="huggingface",
         selected_revision="rev-1",
     )
 
 
-def _install_fake_sherpa(
+def _install_fake_recognizer(
     monkeypatch: pytest.MonkeyPatch,
     *,
     recognizer_factory,
 ) -> None:
     monkeypatch.setattr(
-        LocalParakeetJapaneseSherpaSTTBackend,
+        OfflineBackendStub,
         "_create_recognizer",
         lambda self: recognizer_factory(None),
     )
@@ -136,9 +123,9 @@ async def test_local_session_backend_emits_final_event_for_known_hallucination_t
         "validate_local_stt_runtime_ready",
         lambda *args, **kwargs: _installed_manifest(),
     )
-    _install_fake_sherpa(monkeypatch, recognizer_factory=lambda _config: FakeRecognizer())
+    _install_fake_recognizer(monkeypatch, recognizer_factory=lambda _config: FakeRecognizer())
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
+    backend = OfflineBackendStub(
         model_dir=Path("/models/japanese"),
         sample_rate_hz=16000,
         stream_label="self",
@@ -184,11 +171,9 @@ async def test_local_session_session_send_audio_f32_preserves_float32_samples(
         "validate_local_stt_runtime_ready",
         lambda *args, **kwargs: _installed_manifest(),
     )
-    _install_fake_sherpa(monkeypatch, recognizer_factory=lambda _config: FakeRecognizer())
+    _install_fake_recognizer(monkeypatch, recognizer_factory=lambda _config: FakeRecognizer())
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
-        model_dir=Path("/models/japanese"), sample_rate_hz=16000
-    )
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"), sample_rate_hz=16000)
     session = await backend.open_session()
     original = np.array([0.123456, -0.234567, 0.9999], dtype=np.float32)
 
@@ -240,11 +225,9 @@ async def test_local_session_session_repeated_speech_end_decodes_and_clears_each
         "validate_local_stt_runtime_ready",
         lambda *args, **kwargs: _installed_manifest(),
     )
-    _install_fake_sherpa(monkeypatch, recognizer_factory=make_recognizer)
+    _install_fake_recognizer(monkeypatch, recognizer_factory=make_recognizer)
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
-        model_dir=Path("/models/japanese"), sample_rate_hz=16000
-    )
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"), sample_rate_hz=16000)
     session = await backend.open_session()
     first = np.array([0.1, 0.2], dtype=np.float32)
     second = np.array([0.3], dtype=np.float32)
@@ -266,62 +249,9 @@ async def test_local_session_session_repeated_speech_end_decodes_and_clears_each
     np.testing.assert_array_equal(recognizer.streams[1].accepted[0][1], second)
 
 
-@pytest.mark.asyncio
-async def test_local_session_session_clips_float32_before_accept_waveform(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    recognizer_state: dict[str, object] = {}
-
-    class FakeStream:
-        def __init__(self) -> None:
-            self.accepted: list[tuple[int, np.ndarray]] = []
-            self.result = SimpleNamespace(text="hello local qwen")
-
-        def accept_waveform(self, sample_rate: int, samples) -> None:
-            self.accepted.append((sample_rate, np.asarray(samples, dtype=np.float32)))
-
-    class FakeRecognizer:
-        def create_stream(self) -> FakeStream:
-            stream = FakeStream()
-            recognizer_state["stream"] = stream
-            return stream
-
-        def decode_stream(self, stream: FakeStream) -> None:
-            recognizer_state["decoded"] = stream
-
-    monkeypatch.setattr(
-        local_session_module,
-        "validate_local_stt_runtime_ready",
-        lambda *args, **kwargs: _installed_manifest(),
-    )
-    _install_fake_sherpa(monkeypatch, recognizer_factory=lambda _config: FakeRecognizer())
-
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
-        model_dir=Path("/models/japanese"), sample_rate_hz=16000
-    )
-    session = await backend.open_session()
-    original = np.array([1.25, -1.50, 0.25], dtype=np.float32)
-
-    await session.send_audio_f32(original)
-    await session.on_speech_end()
-    await session.stop()
-
-    stream = recognizer_state["stream"]
-    assert isinstance(stream, FakeStream)
-    accepted_rate, accepted_samples = stream.accepted[0]
-    assert accepted_rate == 16000
-    np.testing.assert_array_equal(
-        accepted_samples,
-        np.array([1.0, -1.0, 0.25], dtype=np.float32),
-    )
-    np.testing.assert_array_equal(original, np.array([1.25, -1.50, 0.25], dtype=np.float32))
-
-
 def test_local_session_backend_rejects_legacy_8000_runtime_sample_rate() -> None:
     with pytest.raises(ValueError, match="16000"):
-        LocalParakeetJapaneseSherpaSTTBackend(
-            model_dir=Path("/models/japanese"), sample_rate_hz=8000
-        )
+        OfflineBackendStub(model_dir=Path("/models/japanese"), sample_rate_hz=8000)
 
 
 @pytest.mark.asyncio
@@ -352,11 +282,9 @@ async def test_local_session_backend_keeps_16000_input_without_resampling(
         "validate_local_stt_runtime_ready",
         lambda *args, **kwargs: _installed_manifest(),
     )
-    _install_fake_sherpa(monkeypatch, recognizer_factory=lambda _config: FakeRecognizer())
+    _install_fake_recognizer(monkeypatch, recognizer_factory=lambda _config: FakeRecognizer())
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
-        model_dir=Path("/models/japanese"), sample_rate_hz=16000
-    )
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"), sample_rate_hz=16000)
     session = await backend.open_session()
     await session.send_audio(b"\x00\x00\xff\x7f")
     await session.on_speech_end()
@@ -381,11 +309,9 @@ async def test_local_session_backend_runtime_validator_runs_only_until_recognize
     monkeypatch.setattr(
         local_session_module, "validate_local_stt_runtime_ready", fake_runtime_ready
     )
-    _install_fake_sherpa(monkeypatch, recognizer_factory=lambda _config: SimpleNamespace())
+    _install_fake_recognizer(monkeypatch, recognizer_factory=lambda _config: SimpleNamespace())
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
-        model_dir=Path("/models/japanese"), sample_rate_hz=16000
-    )
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"), sample_rate_hz=16000)
 
     await backend.open_session()
     await backend.open_session()
@@ -406,18 +332,16 @@ async def test_local_session_backend_close_is_terminal_and_replacement_revalidat
     monkeypatch.setattr(
         local_session_module, "validate_local_stt_runtime_ready", fake_runtime_ready
     )
-    _install_fake_sherpa(monkeypatch, recognizer_factory=lambda _config: SimpleNamespace())
+    _install_fake_recognizer(monkeypatch, recognizer_factory=lambda _config: SimpleNamespace())
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(
-        model_dir=Path("/models/japanese"), sample_rate_hz=16000
-    )
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"), sample_rate_hz=16000)
 
     await backend.open_session()
     await backend.close()
     with pytest.raises(RuntimeError, match="closed"):
         await backend.open_session()
 
-    replacement = LocalParakeetJapaneseSherpaSTTBackend(
+    replacement = OfflineBackendStub(
         model_dir=Path("/models/japanese"),
         sample_rate_hz=16000,
     )
@@ -436,7 +360,7 @@ async def test_local_session_backend_surfaces_missing_model(
         lambda *args, **kwargs: (_ for _ in ()).throw(LocalSTTModelMissingError("missing")),
     )
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"))
 
     with pytest.raises(LocalSTTModelMissingError, match="missing"):
         await backend.open_session()
@@ -454,7 +378,7 @@ async def test_local_session_backend_surfaces_invalid_manifest(
         ),
     )
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"))
 
     with pytest.raises(LocalSTTManifestInvalidError, match="manifest invalid"):
         await backend.open_session()
@@ -484,9 +408,9 @@ async def test_local_session_session_surfaces_inference_error(
         "validate_local_stt_runtime_ready",
         lambda *args, **kwargs: _installed_manifest(),
     )
-    _install_fake_sherpa(monkeypatch, recognizer_factory=lambda _config: FakeRecognizer())
+    _install_fake_recognizer(monkeypatch, recognizer_factory=lambda _config: FakeRecognizer())
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"))
     session = await backend.open_session()
     await session.send_audio(b"\x00\x00")
     await session.on_speech_end()
@@ -495,7 +419,7 @@ async def test_local_session_session_surfaces_inference_error(
     boundary = await gen.__anext__()
     assert boundary.text == ""
     assert boundary.is_final is True
-    with pytest.raises(LocalParakeetSherpaInferenceError, match="decode failed"):
+    with pytest.raises(StubDecodeError, match="decode failed"):
         await gen.__anext__()
 
 
@@ -520,9 +444,9 @@ async def test_local_session_session_close_is_idempotent(monkeypatch: pytest.Mon
         "validate_local_stt_runtime_ready",
         lambda *args, **kwargs: _installed_manifest(),
     )
-    _install_fake_sherpa(monkeypatch, recognizer_factory=lambda _config: FakeRecognizer())
+    _install_fake_recognizer(monkeypatch, recognizer_factory=lambda _config: FakeRecognizer())
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"))
     session = await backend.open_session()
 
     await session.close()
@@ -551,12 +475,10 @@ async def test_local_session_speech_end_queues_fifo_decode_without_blocking(
         await release.wait()
         return str(len(decoded))
 
-    monkeypatch.setattr(
-        LocalParakeetJapaneseSherpaSTTBackend, "_ensure_recognizer", ensure_recognizer
-    )
-    monkeypatch.setattr(LocalParakeetJapaneseSherpaSTTBackend, "decode_f32", decode_f32)
+    monkeypatch.setattr(OfflineBackendStub, "_ensure_recognizer", ensure_recognizer)
+    monkeypatch.setattr(OfflineBackendStub, "decode_f32", decode_f32)
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"))
     session = await backend.open_session()
     first = np.ones(160, dtype=np.float32)
     second = np.full(320, 0.5, dtype=np.float32)
@@ -604,11 +526,9 @@ async def test_local_session_queued_payload_survives_mutable_producer_reuse(
         await hold.wait()
         return "valid"
 
-    monkeypatch.setattr(
-        LocalParakeetJapaneseSherpaSTTBackend, "_ensure_recognizer", ensure_recognizer
-    )
-    monkeypatch.setattr(LocalParakeetJapaneseSherpaSTTBackend, "decode_f32", decode_f32)
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
+    monkeypatch.setattr(OfflineBackendStub, "_ensure_recognizer", ensure_recognizer)
+    monkeypatch.setattr(OfflineBackendStub, "decode_f32", decode_f32)
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"))
     session = await backend.open_session()
     pcm = bytearray(np.array([-32768, -1, 0, 16384, 32767], dtype="<i2").tobytes())
     direct = np.array([0.125, -0.625], dtype=np.float32)
@@ -650,12 +570,10 @@ async def test_local_session_sessions_handoff_finals_before_next_session_decodes
     async def collect_events(session) -> list[STTBackendTranscriptEvent]:
         return [event async for event in session.events()]
 
-    monkeypatch.setattr(
-        LocalParakeetJapaneseSherpaSTTBackend, "_ensure_recognizer", ensure_recognizer
-    )
-    monkeypatch.setattr(LocalParakeetJapaneseSherpaSTTBackend, "decode_f32", decode_f32)
+    monkeypatch.setattr(OfflineBackendStub, "_ensure_recognizer", ensure_recognizer)
+    monkeypatch.setattr(OfflineBackendStub, "decode_f32", decode_f32)
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"))
     old_session = await backend.open_session()
     old_events_task = asyncio.create_task(collect_events(old_session))
 
@@ -710,12 +628,10 @@ async def test_local_session_close_cancels_and_awaits_decode_worker(
             cancelled.set()
         return ""
 
-    monkeypatch.setattr(
-        LocalParakeetJapaneseSherpaSTTBackend, "_ensure_recognizer", ensure_recognizer
-    )
-    monkeypatch.setattr(LocalParakeetJapaneseSherpaSTTBackend, "decode_f32", decode_f32)
+    monkeypatch.setattr(OfflineBackendStub, "_ensure_recognizer", ensure_recognizer)
+    monkeypatch.setattr(OfflineBackendStub, "decode_f32", decode_f32)
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"))
     session = await backend.open_session()
     await session.send_audio_f32(np.ones(160, dtype=np.float32))
     await session.on_speech_end()
@@ -738,7 +654,7 @@ async def test_local_session_session_close_waits_for_blocking_native_decode_thre
     native_finished = threading.Event()
 
     def blocking_decode(
-        self: LocalParakeetJapaneseSherpaSTTBackend,
+        self: OfflineBackendStub,
         recognizer: object,
         samples_f32: np.ndarray,
     ) -> str:
@@ -748,9 +664,9 @@ async def test_local_session_session_close_waits_for_blocking_native_decode_thre
         native_finished.set()
         return "late native result"
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"))
     backend._recognizer = object()
-    monkeypatch.setattr(LocalParakeetJapaneseSherpaSTTBackend, "_decode_f32_sync", blocking_decode)
+    monkeypatch.setattr(OfflineBackendStub, "_decode_f32_sync", blocking_decode)
     session = await backend.open_session()
     await session.send_audio_f32(np.ones(160, dtype=np.float32))
     await session.on_speech_end()
@@ -780,7 +696,7 @@ async def test_local_session_provider_close_waits_for_direct_blocking_native_dec
     native_finished = threading.Event()
 
     def blocking_decode(
-        self: LocalParakeetJapaneseSherpaSTTBackend,
+        self: OfflineBackendStub,
         recognizer: object,
         samples_f32: np.ndarray,
     ) -> str:
@@ -790,9 +706,9 @@ async def test_local_session_provider_close_waits_for_direct_blocking_native_dec
         native_finished.set()
         return "native result"
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"))
     backend._recognizer = object()
-    monkeypatch.setattr(LocalParakeetJapaneseSherpaSTTBackend, "_decode_f32_sync", blocking_decode)
+    monkeypatch.setattr(OfflineBackendStub, "_decode_f32_sync", blocking_decode)
     decode_task = asyncio.create_task(backend.decode_f32(np.ones(160, dtype=np.float32)))
     assert await asyncio.to_thread(native_started.wait, 1.0)
 
@@ -824,12 +740,10 @@ async def test_local_session_empty_decode_preserves_next_final_boundary(
         _ = samples_f32
         return next(results)
 
-    monkeypatch.setattr(
-        LocalParakeetJapaneseSherpaSTTBackend, "_ensure_recognizer", ensure_recognizer
-    )
-    monkeypatch.setattr(LocalParakeetJapaneseSherpaSTTBackend, "decode_f32", decode_f32)
+    monkeypatch.setattr(OfflineBackendStub, "_ensure_recognizer", ensure_recognizer)
+    monkeypatch.setattr(OfflineBackendStub, "decode_f32", decode_f32)
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"))
     session = await backend.open_session()
     await session.send_audio_f32(np.ones(160, dtype=np.float32))
     await session.on_speech_end()
@@ -865,12 +779,10 @@ async def test_local_session_speech_end_without_audio_emits_empty_final_boundary
         _ = samples_f32
         return "unexpected"
 
-    monkeypatch.setattr(
-        LocalParakeetJapaneseSherpaSTTBackend, "_ensure_recognizer", ensure_recognizer
-    )
-    monkeypatch.setattr(LocalParakeetJapaneseSherpaSTTBackend, "decode_f32", decode_f32)
+    monkeypatch.setattr(OfflineBackendStub, "_ensure_recognizer", ensure_recognizer)
+    monkeypatch.setattr(OfflineBackendStub, "decode_f32", decode_f32)
 
-    backend = LocalParakeetJapaneseSherpaSTTBackend(model_dir=Path("/models/japanese"))
+    backend = OfflineBackendStub(model_dir=Path("/models/japanese"))
     session = await backend.open_session()
     await session.on_speech_end()
     await session.stop()

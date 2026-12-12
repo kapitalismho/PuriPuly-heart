@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRProvisioningSnapshot
 from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_GPU_MODEL_ID,
+    KANARIA_JAPANESE_MODEL_ID,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
 )
 from puripuly_heart.core.local_asr.local_stt_catalog import (
@@ -88,3 +89,8 @@ def resolve_local_asr_selection(
         model_id=model_id,
         supported=local_cpu_model_supports_language(model_id, source_language),
     )
+
+
+def local_asr_uses_kanaria_hotwords(provider: str, source_language: str) -> bool:
+    selection = resolve_local_asr_selection(provider, source_language)
+    return selection.supported and selection.model_id == KANARIA_JAPANESE_MODEL_ID

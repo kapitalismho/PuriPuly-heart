@@ -5,11 +5,14 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS, STTProviderName
+from puripuly_heart.config.provider_values import (
+    GEMINI_TRANSCRIBE_STT_MODEL,
+    LOCAL_GPU_PROVIDERS,
+    STTProviderName,
+)
 from puripuly_heart.config.runtime_resolution import (
     DEEPGRAM_STT_MODEL_NOVA_3,
     ELEVENLABS_SCRIBE_STT_MODEL,
-    GEMINI_TRANSCRIBE_STT_MODEL,
     QWEN_AUDIO_STT_MODEL,
     SONIOX_STT_MODEL_RT_V6,
 )
@@ -103,8 +106,8 @@ def _model_label(model_id: object) -> str:
         return "GigaAM-v4"
     if "fun-asr-nano" in normalized:
         return "Fun-ASR-Nano"
-    if "parakeet" in normalized:
-        return "Parakeet"
+    if "kanaria" in normalized:
+        return "Kanaria"
     if "qwen" in normalized:
         return "Qwen"
     return "selected model"

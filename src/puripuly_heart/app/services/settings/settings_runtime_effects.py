@@ -63,6 +63,7 @@ from puripuly_heart.core.orchestrator.configuration import (
     TranslationRuntimeConfigChange,
 )
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
+from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine
 
 from .settings_projection import SettingsProjectionOwner
 
@@ -445,22 +446,27 @@ class SettingsRuntimeEffectsAdapter:
         if capture is None:
             return None
         expected = build_self_capture_session_config_from_vnext(self._canonical_settings(settings))
-        if not capture.snapshot.desired_active:
-            runtime = getattr(self._pipeline, "local_asr_runtime", None)
-            channel = runtime.snapshot.channel_for("self") if runtime is not None else None
+        snapshot = capture.snapshot
+        runtime = getattr(self._pipeline, "local_asr_runtime", None)
+        channel = runtime.snapshot.channel_for("self") if runtime is not None else None
+        if not snapshot.desired_active:
+            attached = runtime.current_provider("self") if runtime is not None else None
+            if (
+                isinstance(attached, ScopedRecognitionEngine)
+                and attached.is_live
+                and attached.scoped_settings_scope != expected.provider_configuration_scope
+            ):
+                return False
             return (
                 False
                 if (
-                    capture.snapshot.failure_reason is not None
+                    snapshot.failure_reason is not None
                     and (channel is None or channel.provider_id != expected.provider_id)
                 )
                 else None
             )
-        local_asr_runtime = getattr(self._pipeline, "local_asr_runtime", None)
-        if local_asr_runtime is None:
+        if channel is None:
             return False
-        snapshot = capture.snapshot
-        channel = local_asr_runtime.snapshot.channel_for("self")
         provider_status = getattr(snapshot.provider_status, "value", snapshot.provider_status)
         return bool(
             channel.provider_id == expected.provider_id

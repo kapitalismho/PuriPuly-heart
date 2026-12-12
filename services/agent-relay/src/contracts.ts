@@ -3,6 +3,7 @@ import { appTools } from './app-tools';
 import { appTools as appToolsV6 } from './app-tools-v6';
 import { appTools as appToolsV7 } from './app-tools-v7';
 import { appTools as appToolsV8 } from './app-tools-v8';
+import { appTools as appToolsV9 } from './app-tools-v9';
 import { contextModules } from './context-modules';
 
 export type Contract = {
@@ -13,7 +14,7 @@ export type Contract = {
   executionBoundary: string;
 };
 
-export const currentProtocol = 9;
+export const currentProtocol = 10;
 
 const flatToolContract = {
   contextModules, appContext: appContextSource,
@@ -29,7 +30,8 @@ export const contracts: ReadonlyMap<number, Contract> = new Map([
   }],
   [7, { tools: appToolsV7, ...flatToolContract }],
   [8, { tools: appToolsV8, ...flatToolContract }],
-  [9, { tools: appTools, ...flatToolContract }],
+  [9, { tools: appToolsV9, ...flatToolContract }],
+  [10, { tools: appTools, ...flatToolContract }],
 ]);
 
 export const supportedProtocols = [...contracts.keys()].sort((a, b) => a - b);
