@@ -6,6 +6,7 @@ use std::time::Instant;
 use super::image::{PhotoImageOutput, PhotoImageResult, PhotoImageWorker, PreparationStage, SourcePixels};
 use super::manifest::{PhotoError, PhotoImageConfig};
 use super::prepare::recover_original;
+use super::processing::balloons::{paper_spots, printed_balloon, PaperSpot};
 use super::processing::{
     erase_input_rect, keep_original, refresh_erase, MaskProcessor, PixelRect, PreparedRegion, Rect,
     WorkingPhoto,
@@ -92,6 +93,7 @@ struct PendingRegion {
 }
 
 pub(crate) struct ImagePipeline {
+    spots: Option<Vec<PaperSpot>>,
     config: PhotoImageConfig,
     source_key: Option<(String, String)>,
     attempt: u64,
@@ -100,6 +102,7 @@ pub(crate) struct ImagePipeline {
     candidates: HashSet<u64>,
     prepared: HashMap<u64, PendingRegion>,
     completed: HashSet<u64>,
+    preserved: Vec<Rect>,
     #[cfg(windows)]
     typesetter: Option<super::typeset::PhotoTypesetter>,
     failed: bool,
@@ -115,12 +118,14 @@ impl ImagePipeline {
         Self {
             config,
             source_key: None,
+            spots: None,
             attempt: 0,
             working: None,
             processor: None,
             candidates: HashSet::new(),
             prepared: HashMap::new(),
             completed: HashSet::new(),
+            preserved: Vec::new(),
             #[cfg(windows)]
             typesetter: None,
             failed: false,
@@ -224,6 +229,7 @@ impl ImagePipeline {
                 return Ok(());
             }
             if keep_original(&block.source, &block.translation) {
+                self.preserved.push(mapped_rect(block.bbox, &working));
                 self.prepared.remove(&block.block_id);
                 if !emit(PhotoImageOutput::Block {
                     block_id: block.block_id,
@@ -235,12 +241,27 @@ impl ImagePipeline {
                     return Ok(());
                 }
             } else {
+                let mut lettering_box = block.bbox;
+                if block.layout == super::state::LayoutHint::Bubble {
+                    let spots = self.spots.get_or_insert_with(|| paper_spots(&working));
+                    let chosen =
+                        printed_balloon(spots, mapped_rect(block.bbox, &working), block.block_id);
+                    if let Some(mark) = chosen {
+                        self.prepared.remove(&block.block_id);
+                        lettering_box = [
+                            f64::from(mark.left / working.scale_x),
+                            f64::from(mark.top / working.scale_y),
+                            f64::from(mark.right / working.scale_x),
+                            f64::from(mark.bottom / working.scale_y),
+                        ];
+                    }
+                }
                 let pending = match self.prepared.remove(&block.block_id) {
                     Some(pending) => pending,
                     None => {
                         let region = self.prepare_region(
                             &working,
-                            block.bbox,
+                            lettering_box,
                             block.source.split('\n').count() as u32,
                         )?;
                         if !emit_preparation_costs(block.block_id, &region, &mut emit) {
@@ -290,8 +311,26 @@ impl ImagePipeline {
                     }
                     let typesetter = self.typesetter.as_mut().unwrap();
                     typesetter.set_language(photo.target_language.as_deref());
+                    let (text, hint) = match super::processing::preserve_number(
+                        &working,
+                        &mut region,
+                        &block.source,
+                        &block.translation,
+                    ) {
+                        Some((marker, body)) => {
+                            self.preserved.push(marker);
+                            (body, super::state::LayoutHint::Item)
+                        }
+                        None => (block.translation.as_str(), block.layout),
+                    };
+                    let inset =
+                        super::processing::inset_caption(&working, &mut region, &self.preserved);
+                    let protected = inset.as_deref().unwrap_or(&self.preserved);
+                    if let Some(patch) = &mut region.erase {
+                        patch.protect(protected);
+                    }
                     let typeset = typesetter
-                        .typeset(&working, &region, &block.translation)
+                        .typeset_with_hint(&working, &region, text, hint, protected)
                         .map_err(|_| "typeset_failed")?;
                     let typeset_ms = start.elapsed().as_secs_f64() * 1000.0;
                     if !is_current() {
@@ -431,7 +470,9 @@ impl ImagePipeline {
         self.processor = None;
         self.telea = super::telea::Workspace::default();
         self.candidates.clear();
+        self.preserved.clear();
         self.prepared.clear();
+        self.spots = None;
         self.erase_source = None;
         self.commit_revision = 0;
         self.changes.clear();

@@ -59,6 +59,7 @@ export async function receivePhoto(
     || typeof body.target_language !== 'string' || !Object.hasOwn(contract.languages, body.target_language)) {
     return error(400, 'invalid_photo_request');
   }
+  const prompt = sized && request.headers.get('X-Puripuly-Photo-Layout') === '1' ? contract.layout : contract;
   const language = contract.languages[body.target_language as keyof typeof contract.languages];
   let admission;
   try { admission = await checkPhotoAllowance(env, installation, body.request_id, policy); }
@@ -80,13 +81,14 @@ export async function receivePhoto(
       signal: abort.signal,
       body: JSON.stringify({
         model: 'gpt-6-luna', store: false, stream: true, reasoning: { effort: 'none' },
+        prompt_cache_options: { mode: 'explicit' },
         safety_identifier: installation,
-        instructions: contract.instructions.replaceAll('${targetName}', language),
+        instructions: prompt.instructions.replaceAll('${targetName}', language),
         input: [{ type: 'message', role: 'user', content: [
           { type: 'input_image', image_url: `data:image/jpeg;base64,${body.image_base64}` },
           { type: 'input_text', text: `Target language: ${language}.\nThe image is ${size[0]}x${size[1]} pixels.` },
         ] }],
-        text: { format: { type: 'json_schema', name: 'blocks', schema: contract.schema, strict: true } },
+        text: { format: { type: 'json_schema', name: 'blocks', schema: prompt.schema, strict: true } },
         max_output_tokens: policy.maxOutputTokens,
       }),
     }));

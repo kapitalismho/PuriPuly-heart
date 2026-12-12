@@ -355,6 +355,7 @@ class PhotoLifecycle:
                         "bbox": preparation["bbox"],
                         "source": parsed.source,
                         "translation": parsed.translation,
+                        **({"layout": parsed.layout} if parsed.layout else {}),
                     }
                 )
                 if len(photo.blocks) == 1:

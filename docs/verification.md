@@ -104,6 +104,8 @@ Offer a fresh synthetic image. The [watcher](../src/puripuly_heart/core/photo/ca
 
 [Offline rendering](../native/overlay/README.md#offline-rendering) isolates pixels with supplied images and blocks. It does not exercise authorization, a provider or the headset. For installed fonts or resources, use a disposable stage.
 
+To isolate a [layout hint](../src/puripuly_heart/core/photo/prompt.py), run the same job with and without the block’s optional `layout` field. Keep boxes, source line breaks, translation and `target_language` fixed; omission selects automatic layout. Compare `erased.png` and `composite.png` to distinguish residual source text from a misplaced translation.
+
 ## Chatbot
 
 Ask Puri for a concrete caption change. Compare the proposal, approval, terminal tool result and effective setting, then send text to that surface. Declining a proposal is different from cancelling after commit. For support uploads, distinguish consent, local receiver acceptance and visible receipt; a failed receipt must not cause a second accepted upload.

@@ -7,11 +7,19 @@ use puripuly_heart_overlay::photo::image::{
 use puripuly_heart_overlay::photo::manifest::{PhotoBackend, PhotoError, PhotoManifest};
 use puripuly_heart_overlay::photo::runtime::surface_identity;
 use puripuly_heart_overlay::photo::state::{
-    Photo, PhotoBlock, PhotoImage, PhotoPhase, PhotoPreparation, PhotoState, SnapshotAdmission,
+    LayoutHint, Photo, PhotoBlock, PhotoImage, PhotoPhase, PhotoPreparation, PhotoState,
+    SnapshotAdmission,
 };
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
-use tokio_tungstenite::{accept_async, tungstenite::Message, WebSocketStream};
+use tokio_tungstenite::{
+    accept_hdr_async,
+    tungstenite::{
+        handshake::server::{Callback, ErrorResponse, Request, Response},
+        Message,
+    },
+    WebSocketStream,
+};
 
 fn manifest() -> PhotoManifest {
     PhotoManifest {
@@ -68,6 +76,7 @@ fn block(id: u64) -> PhotoBlock {
         block_id: id,
         bbox: [1.25, 2.5, 300.0, 100.0],
         source: "A\nB".into(),
+        layout: Default::default(),
         translation: "가\n나".into(),
     }
 }
@@ -128,6 +137,18 @@ fn experiment_manifest_validates_points_labels_and_debug_authority() {
 }
 
 #[test]
+fn photo_block_layout_handles_old_and_unknown_values() {
+    let mut wire = serde_json::to_value(block(0)).unwrap();
+    assert!(wire.get("layout").is_none());
+    let decode = |value: &Value| serde_json::from_value::<PhotoBlock>(value.clone()).unwrap();
+    assert_eq!(decode(&wire).layout, LayoutHint::Auto);
+    wire["layout"] = json!("future_style");
+    assert_eq!(decode(&wire).layout, LayoutHint::Auto);
+    wire["layout"] = json!("center");
+    assert_eq!(decode(&wire).layout, LayoutHint::Center);
+}
+
+#[test]
 fn cumulative_state_preserves_independent_blocks_and_fences_replacements() {
     let mut state = PhotoState::default();
     let mut current = requested();
@@ -149,6 +170,9 @@ fn cumulative_state_preserves_independent_blocks_and_fences_replacements() {
     let mut altered = current.clone();
     altered.blocks[0].translation = "changed".into();
     assert_eq!(state.apply(3, Some(altered)), Err(PhotoError::Protocol));
+    let mut realigned = current.clone();
+    realigned.blocks[0].layout = LayoutHint::Right;
+    assert_eq!(state.apply(3, Some(realigned)), Err(PhotoError::Protocol));
     current.attempt_id = 2;
     current.blocks.clear();
     assert_eq!(
@@ -317,6 +341,15 @@ impl Drop for ChildGuard {
     }
 }
 
+struct RequireLayoutSupport;
+
+impl Callback for RequireLayoutSupport {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        assert_eq!(request.headers()["x-puripuly-photo-layout"], "1");
+        Ok(response)
+    }
+}
+
 async fn start_child(
     config: &PhotoManifest,
     name: &str,
@@ -351,7 +384,9 @@ async fn start_child(
         .await
         .unwrap()
         .unwrap();
-    let socket = accept_async(stream).await.unwrap();
+    let socket = accept_hdr_async(stream, RequireLayoutSupport)
+        .await
+        .unwrap();
     (child, socket, directory)
 }
 
@@ -361,6 +396,7 @@ async fn actual_photo_process_authenticates_accumulates_pulls_replays_and_exits(
     let mut first_pid = 0;
     let mut retained = requested();
     retained.blocks = vec![block(0), block(1)];
+    retained.blocks[0].layout = LayoutHint::Center;
     retained.phase = PhotoPhase::Completed;
     retained.first_block_drawn = true;
     for run in 0..2 {
@@ -852,6 +888,7 @@ async fn actual_native_pipeline() {
         block_id: 0,
         bbox: current.preparations[0].bbox,
         source: "SOURCE".into(),
+        layout: LayoutHint::Left,
         translation: "Translated".into(),
     });
     send(
@@ -870,6 +907,7 @@ async fn actual_native_pipeline() {
                 55.0 + id as f64 * 40.0,
             ],
             source: format!("SOURCE {id}"),
+            layout: LayoutHint::Center,
             translation: format!("Result {id}"),
         });
         send(
@@ -988,6 +1026,7 @@ async fn actual_native_pipeline() {
         block_id: 4,
         bbox: [25.0, 35.0, 200.0, 80.0],
         source: "Fresh source".into(),
+        layout: Default::default(),
         translation: "Fresh result".into(),
     });
     send(

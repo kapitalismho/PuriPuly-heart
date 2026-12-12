@@ -1000,3 +1000,660 @@ fn recovery_follows_owned_lines_past_a_short_box_but_leaves_neighbor_lines() {
     assert_eq!(recovered.get_pixel(30, 48)[0], 0, "line below belongs to another block");
     assert_ne!(recovered.get_pixel(30, 20)[0], 0);
 }
+
+fn prepared(core: GrayImage, bbox: Rect, fill: [u8; 3]) -> PreparedRegion {
+    let (width, height) = core.dimensions();
+    PreparedRegion {
+        bbox,
+        roi: PixelRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        },
+        glyph_size: bbox.width().min(bbox.height()),
+        source_lines: 1,
+        recovered: core.clone(),
+        core,
+        fill,
+        erase: None,
+        mask_ms: 0.0,
+        erase_ms: 0.0,
+    }
+}
+
+#[test]
+fn a_kept_label_survives_even_when_the_next_erase_patch_crosses_it() {
+    let mut patch = ErasePatch {
+        rect: PixelRect {
+            x: 100,
+            y: 40,
+            width: 12,
+            height: 10,
+        },
+        pixels: RgbaImage::from_pixel(12, 10, Rgba([10, 20, 30, 255])),
+    };
+    patch.protect(&[
+        Rect {
+            left: 97.0,
+            top: 45.5,
+            right: 104.3,
+            bottom: 52.5,
+        },
+        Rect {
+            left: 120.0,
+            top: 20.0,
+            right: 150.0,
+            bottom: 32.0,
+        },
+    ]);
+    for (x, y, p) in patch.pixels.enumerate_pixels() {
+        assert_eq!(&p.0[..3], &[10, 20, 30]);
+        assert_eq!(p[3] == 0, x < 5 && y >= 5);
+    }
+}
+
+#[test]
+fn numbered_rows_preserve_matching_printed_numbers_only_across_a_clear_gap() {
+    let mut page = photo(360, 90);
+    let pixels = Arc::make_mut(&mut page.pixels);
+    for y in 18..54 {
+        for x in 20..38 {
+            pixels.put_pixel(x, y, Rgb([250, 186, 83]));
+        }
+        for x in 65..300 {
+            if (x - 65) % 34 < 9 {
+                pixels.put_pixel(x, y, Rgb([245, 245, 245]));
+            }
+        }
+    }
+    let core = GrayImage::from_fn(360, 90, |x, y| {
+        Luma([
+            if (65..290).contains(&x) && (18..54).contains(&y) && (x - 65) % 34 < 9 {
+                255
+            } else {
+                0
+            },
+        ])
+    });
+    let mut region = prepared(
+        core,
+        Rect {
+            left: 18.0,
+            top: 16.0,
+            right: 310.0,
+            bottom: 56.0,
+        },
+        [245; 3],
+    );
+    assert!(preserve_number(&page, &mut region, "1 始める", "2 Start").is_none());
+    assert!(preserve_number(&page, &mut region, "1 始める", "Start").is_none());
+    assert_eq!(region.bbox.left, 18.0);
+    let (kept, body) = preserve_number(&page, &mut region, "1 始める", "1 Start").unwrap();
+    assert!(kept.left <= 20.0 && (38.0..65.0).contains(&kept.right));
+    assert_eq!(body, "Start");
+    assert_eq!(region.bbox.left, 65.0);
+}
+
+#[test]
+fn row_alignment_corrects_a_missed_baseline_without_choosing_a_small_neighbor() {
+    let roi = PixelRect {
+        x: 40,
+        y: 60,
+        width: 250,
+        height: 58,
+    };
+    let bbox = Rect {
+        left: 50.0,
+        top: 80.0,
+        right: 280.0,
+        bottom: 100.0,
+    };
+    let mask = GrayImage::from_fn(250, 58, |x, y| {
+        let text = (7..23).contains(&y) && x % 12 < 7;
+        let mark = (31..48).contains(&y) && (150..156).contains(&x);
+        Luma([if text || mark { 255 } else { 0 }])
+    });
+    let shifted = lettering::align_row(roi, bbox, &mask);
+    assert_eq!(shifted.top, 65.0);
+    assert_eq!(shifted.bottom, 85.0);
+    assert_eq!(
+        lettering::align_row(roi, bbox, &GrayImage::new(250, 58)),
+        bbox
+    );
+}
+
+#[test]
+fn a_center_gutter_is_reserved_only_if_there_is_lettering_on_both_sides() {
+    let page = photo(700, 300);
+    let bbox = Rect {
+        left: 100.5,
+        top: 50.0,
+        right: 599.5,
+        bottom: 200.0,
+    };
+    let roi = PixelRect {
+        x: 90,
+        y: 40,
+        width: 520,
+        height: 170,
+    };
+    let mask = GrayImage::from_fn(520, 170, |x, y| {
+        Luma([
+            if (10..160).contains(&y) && ((11..181).contains(&x) || (340..509).contains(&x)) {
+                255
+            } else {
+                0
+            },
+        ])
+    });
+    let [left, right] = panels(&page, roi, bbox, &mask).unwrap();
+    assert!(left.right < 300.0 && right.left > 400.0);
+    let full = GrayImage::from_pixel(520, 170, Luma([255]));
+    assert!(panels(&page, roi, bbox, &clipped_core(&full, roi, bbox)).is_none());
+    let one = GrayImage::from_fn(520, 170, |x, y| {
+        if x < 220 {
+            *mask.get_pixel(x, y)
+        } else {
+            Luma([0])
+        }
+    });
+    assert!(panels(&page, roi, bbox, &one).is_none());
+}
+
+#[test]
+fn a_dominant_vertical_strip_does_not_grant_ownership_of_a_central_illustration() {
+    let page = photo(400, 600);
+    let bbox = Rect {
+        left: 0.0,
+        top: 0.0,
+        right: 400.0,
+        bottom: 600.0,
+    };
+    let roi = PixelRect {
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 600,
+    };
+    let strip = |both| {
+        GrayImage::from_fn(400, 600, |x, y| {
+            let title = (x < 95 || (both && x > 305)) && y % 80 < 65;
+            let detail = (196..199).contains(&x) && (250..260).contains(&y);
+            Luma([if title || detail { 255 } else { 0 }])
+        })
+    };
+    let edge = lettering::display_strip(&page, roi, bbox, &strip(false), [0; 3]).unwrap();
+    assert_eq!(edge.left, 0.0);
+    assert!(edge.right < 150.0);
+    assert!(lettering::display_strip(&page, roi, bbox, &strip(true), [0; 3]).is_none());
+}
+
+#[test]
+fn a_flat_margin_stops_inpaint_bleed_without_changing_unrelated_pixels() {
+    let mut page = photo(160, 400);
+    let border = [30, 80, 170];
+    let paper = [253, 248, 220];
+    let pixels = Arc::make_mut(&mut page.pixels);
+    for (x, y, p) in pixels.enumerate_pixels_mut() {
+        *p = Rgb(if x < 22 {
+            [10, 10, 10]
+        } else if x < 38 || (x < 66 && y % 48 < 19) {
+            border
+        } else {
+            paper
+        });
+    }
+    let core = GrayImage::from_fn(160, 400, |x, y| {
+        Luma([if (39..64).contains(&x) && y % 48 < 16 {
+            255
+        } else {
+            0
+        }])
+    });
+    let mut region = prepared(
+        core,
+        Rect {
+            left: 36.0,
+            top: 5.0,
+            right: 74.0,
+            bottom: 394.0,
+        },
+        border,
+    );
+    let mut workspace = Workspace::default();
+    refresh_erase(&page, &mut region, &page.pixels, &mut workspace).unwrap();
+    let mut result = (*page.pixels).clone();
+    apply_erase(&mut result, region.erase.as_ref().unwrap());
+    assert_eq!(result.get_pixel(36, 101).0, border);
+    for x in [39, 56] {
+        assert!((0..3).all(|i| result.get_pixel(x, 101)[i].abs_diff(paper[i]) <= 12));
+    }
+    assert_eq!(result.get_pixel(24, 101).0, border);
+    assert_eq!(result.get_pixel(100, 101).0, paper);
+    let mut busy = (*page.pixels).clone();
+    for y in 0..400 {
+        for x in 74..100 {
+            busy.put_pixel(x, y, Rgb(if y % 2 == 0 { border } else { paper }));
+        }
+    }
+    let mut mask = region.core.clone();
+    assert!(ink::border_samples(&busy, &mut region, &mut mask).is_empty());
+    assert_eq!(mask, region.core);
+}
+
+#[test]
+fn caption_opens_only_a_flat_inset_in_a_kept_logo() {
+    let mut page = photo(1000, 500);
+    let pixels = Arc::make_mut(&mut page.pixels);
+    for (x, y, p) in pixels.enumerate_pixels_mut() {
+        *p = if (100..256).contains(&x) && (198..214).contains(&y) {
+            Rgb([234; 3])
+        } else {
+            Rgb([20; 3])
+        };
+    }
+    let bbox = Rect {
+        left: 110.0,
+        top: 198.0,
+        right: 250.0,
+        bottom: 214.0,
+    };
+    let core = GrayImage::from_fn(1000, 500, |x, y| {
+        Luma([if (118..238).contains(&x) && (200..212).contains(&y) {
+            255
+        } else {
+            0
+        }])
+    });
+    let logo = Rect {
+        left: 50.0,
+        top: 120.0,
+        right: 350.0,
+        bottom: 260.0,
+    };
+    let mut label = prepared(core.clone(), bbox, [30; 3]);
+    let pieces = inset_caption(&page, &mut label, &[logo]).unwrap();
+    assert_eq!(pieces.len(), 4);
+    assert_eq!(
+        label.bbox,
+        Rect {
+            left: 100.0,
+            top: 198.0,
+            right: 256.0,
+            bottom: 214.0
+        }
+    );
+    let area = |b: &Rect| b.width() * b.height();
+    assert_eq!(
+        pieces.iter().map(area).sum::<f32>() + area(&label.bbox),
+        area(&logo)
+    );
+    assert!(pieces
+        .iter()
+        .all(|b| b.right <= 100.0 || b.left >= 256.0 || b.bottom <= 198.0 || b.top >= 214.0));
+    for x in 146..172 {
+        Arc::make_mut(&mut page.pixels).put_pixel(x, 199, Rgb([30; 3]));
+    }
+    let mut label = prepared(core, bbox, [30; 3]);
+    assert!(inset_caption(&page, &mut label, &[logo]).is_none());
+    assert_eq!(label.bbox, bbox);
+}
+
+#[test]
+fn a_missing_band_needs_strong_neighboring_text_and_a_plausible_gap() {
+    let page = photo(800, 600);
+    let roi = PixelRect {
+        x: 75,
+        y: 60,
+        width: 600,
+        height: 450,
+    };
+    let title = Rect {
+        left: 90.0,
+        top: 80.0,
+        right: 620.0,
+        bottom: 280.0,
+    };
+    let subtitle = GrayImage::from_fn(600, 450, |x, y| {
+        Luma([if x % 24 < 15 && (150..205).contains(&y) {
+            255
+        } else {
+            0
+        }])
+    });
+    let above = lettering::missed_band(&page, roi, title, &subtitle, 1).unwrap();
+    assert_eq!(above.top, title.top);
+    assert!(above.bottom <= 210.0);
+    assert!(lettering::missed_band(&page, roi, title, &GrayImage::new(600, 450), 1).is_none());
+    let body = Rect {
+        left: 90.0,
+        top: 80.0,
+        right: 270.0,
+        bottom: 480.0,
+    };
+    let rows = |missing| {
+        GrayImage::from_fn(600, 450, |x, y| {
+            let missing = missing && (180..220).contains(&y);
+            Luma([if x % 14 < 9 && y % 40 < 20 && !missing {
+                255
+            } else {
+                0
+            }])
+        })
+    };
+    assert!(lettering::missed_band(&page, roi, body, &rows(false), 10).is_none());
+    let band = lettering::missed_band(&page, roi, body, &rows(true), 10).unwrap();
+    assert!(band.top <= 260.0 && band.bottom >= 280.0);
+}
+
+#[test]
+fn two_tone_ink_on_flat_paper_does_not_erase_a_crossing_illustration() {
+    let mut page = photo(350, 240);
+    let (fill, rim, paper, drawing) = (
+        [242, 242, 239],
+        [50, 51, 52],
+        [170, 202, 237],
+        [71, 85, 104],
+    );
+    let core = GrayImage::from_fn(350, 240, |x, y| {
+        Luma([if (50..265).contains(&x) && (50..190).contains(&y) {
+            255
+        } else {
+            0
+        }])
+    });
+    let region = prepared(
+        core,
+        Rect {
+            left: 50.0,
+            top: 50.0,
+            right: 265.0,
+            bottom: 190.0,
+        },
+        rim,
+    );
+    let mask = dilate(&region.core, 4, true);
+    for (x, y, p) in Arc::make_mut(&mut page.pixels).enumerate_pixels_mut() {
+        *p = Rgb(if (160..185).contains(&x) && y >= 149 {
+            drawing
+        } else if (61..254).contains(&x) && (61..179).contains(&y) {
+            fill
+        } else if region.core.get_pixel(x, y)[0] != 0 {
+            rim
+        } else {
+            paper
+        });
+    }
+    let dirty = RgbaImage::from_fn(350, 240, |x, y| Rgba([61, 74, 96, mask.get_pixel(x, y)[0]]));
+    let mut patch = ErasePatch {
+        rect: region.roi,
+        pixels: dirty.clone(),
+    };
+    ink::suppress_bleed(&page, &page.pixels, &region, &mask, &mut patch);
+    let mut output = (*page.pixels).clone();
+    apply_erase(&mut output, &patch);
+    assert_eq!(output.get_pixel(80, 130).0, paper);
+    assert_eq!(output.get_pixel(51, 130).0, paper);
+    assert_eq!(output.get_pixel(172, 177).0, drawing);
+    assert_eq!(output.get_pixel(172, 194).0, drawing);
+    assert!(patch
+        .pixels
+        .pixels()
+        .zip(mask.pixels())
+        .all(|(p, m)| p[3] == 0 || m[0] != 0));
+    let mut mixed = (*page.pixels).clone();
+    for (x, y, p) in mixed.enumerate_pixels_mut() {
+        if mask.get_pixel(x, y)[0] == 0 && (x + y) % 2 == 0 {
+            *p = Rgb([170, 34, 74]);
+        }
+    }
+    patch.pixels = dirty.clone();
+    ink::suppress_bleed(&page, &mixed, &region, &mask, &mut patch);
+    assert_eq!(patch.pixels, dirty);
+}
+
+#[test]
+fn tall_body_copy_keeps_horizontal_ownership_without_rotating_a_real_sign() {
+    let bbox = Rect {
+        left: 0.0,
+        top: 0.0,
+        right: 140.0,
+        bottom: 650.0,
+    };
+    let rows = GrayImage::from_fn(140, 650, |_, y| Luma([if y % 65 < 44 { 255 } else { 0 }]));
+    let (vertical, glyph) = lettering::recovery_geometry(&rows, bbox, 14.0, 10);
+    assert!(!vertical);
+    assert!(glyph > 40.0 && glyph < 65.0);
+    let sign = GrayImage::from_fn(140, 650, |x, _| Luma([if x % 46 < 40 { 255 } else { 0 }]));
+    assert_eq!(
+        lettering::recovery_geometry(&sign, bbox, 14.0, 10),
+        (true, 14.0)
+    );
+}
+
+#[test]
+fn solid_ink_reconstruction_requires_support_and_stays_inside_the_lettering() {
+    let mut page = photo(460, 640);
+    let roi = PixelRect {
+        x: 0,
+        y: 0,
+        width: 460,
+        height: 640,
+    };
+    let bounds = Rect {
+        left: 35.0,
+        top: 50.0,
+        right: 135.0,
+        bottom: 550.0,
+    };
+    let color = [34, 41, 58];
+    let mask = GrayImage::from_fn(460, 640, |x, y| {
+        Luma([
+            if (35..125).contains(&x) && (50..550).contains(&y) && y % 60 < 50 {
+                255
+            } else {
+                0
+            },
+        ])
+    });
+    for (x, y, p) in Arc::make_mut(&mut page.pixels).enumerate_pixels_mut() {
+        *p = Rgb(
+            if ((35..136).contains(&x) || x > 160) && (50..550).contains(&y) && y % 60 < 50 {
+                color
+            } else {
+                [232; 3]
+            },
+        );
+    }
+    let mut strokes = mask.clone();
+    lettering::recover_strokes(&page, roi, bounds, &mask, color, &mut strokes);
+    assert_eq!(strokes.get_pixel(130, 81)[0], 255);
+    assert_eq!(strokes.get_pixel(161, 81)[0], 0);
+    let mut other = mask.clone();
+    lettering::recover_strokes(&page, roi, bounds, &mask, [192, 83, 66], &mut other);
+    assert_eq!(other, mask);
+}
+
+#[test]
+fn a_short_paragraph_box_can_recover_matching_rows_but_not_a_stray_label() {
+    let mut page = photo(1800, 1000);
+    let bounds = Rect {
+        left: 220.0,
+        top: 300.0,
+        right: 380.0,
+        bottom: 332.0,
+    };
+    for y in 300..372 {
+        for x in 222..360 {
+            if y % 20 < 12 && x % 10 < 7 {
+                Arc::make_mut(&mut page.pixels).put_pixel(x, y, Rgb([235; 3]));
+            }
+        }
+    }
+    let recovered = print::printed_rows(&page, bounds, 4).unwrap();
+    assert!(recovered.top <= 300.0 && recovered.bottom >= 372.0);
+    assert_eq!(
+        (recovered.left, recovered.right),
+        (bounds.left, bounds.right)
+    );
+    assert!(print::printed_rows(&page, recovered, 4).is_none());
+    for y in 360..372 {
+        for x in 246..360 {
+            Arc::make_mut(&mut page.pixels).put_pixel(x, y, Rgb([0; 3]));
+        }
+    }
+    assert!(print::printed_rows(&page, bounds, 4).is_none());
+}
+
+#[test]
+fn a_second_vertical_column_needs_matching_ink_and_an_unambiguous_side() {
+    let page = photo(600, 900);
+    let roi = PixelRect {
+        x: 180,
+        y: 70,
+        width: 210,
+        height: 760,
+    };
+    let area = Rect {
+        left: 245.0,
+        top: 100.0,
+        right: 325.0,
+        bottom: 800.0,
+    };
+    let letters = |both| {
+        GrayImage::from_fn(roi.width, roi.height, |x, y| {
+            let middle = (70..133).contains(&x) && (45..524).contains(&y);
+            let neighbors = ((10..50).contains(&x) || (both && (160..200).contains(&x)))
+                && (230..720).contains(&y);
+            Luma([if (middle || neighbors) && y % 60 < 46 {
+                255
+            } else {
+                0
+            }])
+        })
+    };
+    let pair = lettering::paired_columns(&page, roi, area, &letters(false), [0; 3]).unwrap();
+    assert_eq!(
+        pair,
+        Rect {
+            left: 180.0,
+            ..area
+        }
+    );
+    assert!(lettering::paired_columns(&page, roi, area, &letters(false), [190; 3]).is_none());
+    assert!(lettering::paired_columns(&page, roi, area, &letters(true), [0; 3]).is_none());
+}
+
+#[test]
+fn printed_rows_stop_at_a_clean_margin_and_do_not_claim_an_adjacent_panel() {
+    let mut page = photo(1200, 800);
+    let area = Rect {
+        left: 200.0,
+        top: 300.0,
+        right: 465.0,
+        bottom: 420.0,
+    };
+    let pixels = Arc::make_mut(&mut page.pixels);
+    pixels.fill(242);
+    for y in 300..420 {
+        for x in 210..528 {
+            if y % 30 < 18 && x % 12 < 8 {
+                pixels.put_pixel(x, y, Rgb([27; 3]));
+            }
+        }
+    }
+    let longer = print::text_bounds(&page, area, 4);
+    assert!((522.0..=530.0).contains(&longer.right));
+    assert_eq!(
+        longer,
+        Rect {
+            right: longer.right,
+            ..area
+        }
+    );
+    let pixels = Arc::make_mut(&mut page.pixels);
+    for y in 300..420 {
+        for x in 526..620 {
+            pixels.put_pixel(x, y, Rgb([71, 130, 165]));
+        }
+    }
+    assert_eq!(print::text_bounds(&page, area, 4), area);
+    for y in 330..420 {
+        for x in 457..620 {
+            Arc::make_mut(&mut page.pixels).put_pixel(x, y, Rgb([242; 3]));
+        }
+    }
+    assert_eq!(print::text_bounds(&page, area, 4), area);
+}
+
+#[test]
+fn pale_titles_recover_a_consistent_nearby_edge_without_erasing_distant_artwork() {
+    let mut page = photo(680, 420);
+    let bounds = Rect {
+        left: 100.0,
+        top: 100.0,
+        right: 540.0,
+        bottom: 260.0,
+    };
+    let core = GrayImage::from_fn(680, 420, |x, y| {
+        Luma([if (170..460).contains(&x) && (110..248).contains(&y) {
+            255
+        } else {
+            0
+        }])
+    });
+    let (rim, fill) = ([128, 119, 102], [214, 216, 217]);
+    let mut region = prepared(core, bounds, fill);
+    for (x, _, p) in Arc::make_mut(&mut page.pixels).enumerate_pixels_mut() {
+        *p = Rgb(if x % 24 < 3 { rim } else { fill });
+    }
+    let levels = lettering::faint_display(&page, region.roi, bounds, &region.core).unwrap();
+    assert!(levels[216] > levels[128] + 120);
+    assert_eq!(ink::muted_outline(&page, &region), Some((fill, rim)));
+    ink::recover_outline(&page, &mut region);
+    assert_ne!(region.recovered.get_pixel(168, 120)[0], 0);
+    assert_eq!(region.recovered.get_pixel(120, 120)[0], 0);
+    Arc::make_mut(&mut page.pixels).fill(201);
+    assert!(lettering::faint_display(&page, region.roi, bounds, &region.core).is_none());
+    assert!(ink::muted_outline(&page, &region).is_none());
+}
+
+#[test]
+fn soft_letter_edges_are_cleaned_on_smooth_stock_without_flattening_the_surrounding_image() {
+    let mut page = photo(600, 450);
+    let bounds = Rect {
+        left: 110.0,
+        top: 140.0,
+        right: 490.0,
+        bottom: 300.0,
+    };
+    let mut core = GrayImage::new(600, 450);
+    for (x, y, p) in Arc::make_mut(&mut page.pixels).enumerate_pixels_mut() {
+        let on_paper = Rgb([130 + (x / 50) as u8, 65, 62]);
+        *p = if (190..228).contains(&x) && (155..285).contains(&y) {
+            core.put_pixel(x, y, Luma([255]));
+            Rgb([255; 3])
+        } else if (182..236).contains(&x) && (147..293).contains(&y) {
+            Rgb([223, 192, 157])
+        } else {
+            on_paper
+        };
+    }
+    let mut region = prepared(core, bounds, [255; 3]);
+    let mut workspace = telea::Workspace::default();
+    refresh_erase(&page, &mut region, &page.pixels, &mut workspace).unwrap();
+    for x in [184, 210, 232] {
+        let c = region.backdrop(&page, x, 220).unwrap();
+        assert!(c[0].abs_diff(134) <= 8 && c[1].abs_diff(65) <= 8);
+    }
+    let erased = &region.erase.as_ref().unwrap().pixels;
+    assert_eq!(erased.get_pixel(170, 220)[3], 0);
+    assert_eq!(erased.get_pixel(260, 220)[3], 0);
+    for (x, _, p) in Arc::make_mut(&mut page.pixels).enumerate_pixels_mut() {
+        if x < 100 {
+            *p = Rgb([30, 175, 229]);
+        }
+    }
+    assert!(!ink::smooth_paper(&page, &region));
+}

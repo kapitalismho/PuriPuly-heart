@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from json.decoder import scanstring
 from typing import Literal
 
+from .prompt import LAYOUT_HINTS
+
 BBox = tuple[int, int, int, int]
 
 
@@ -18,6 +20,7 @@ class PhotoBlock:
     bbox: BBox
     source: str
     translation: str
+    layout: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +45,7 @@ class BlockComplete:
     bbox: BBox
     source: str
     translation: str
+    layout: str | None = None
     kind: Literal["block_complete"] = field(default="block_complete", init=False)
 
 
@@ -58,7 +62,7 @@ _PUNCTUATION = {
 
 class PhotoBlockParser:
     def __init__(self, *, google: bool = False) -> None:
-        self._fields = ("box_2d" if google else "bbox", "source", "translation")
+        self._fields = ("box_2d" if google else "bbox", "source", "layout", "translation")
         self._state = "preamble"
         self._depth = 0
         self._string: list[str] | None = None
@@ -71,6 +75,7 @@ class PhotoBlockParser:
         self._bbox: BBox | None = None
         self._source: str | None = None
         self._translation: str | None = None
+        self._layout: str | None = None
         self._blocks: list[PhotoBlock] = []
         self._error: PhotoParseError | None = None
         self._finished = False
@@ -182,6 +187,7 @@ class PhotoBlockParser:
             self._bbox = None
             self._source = None
             self._translation = None
+            self._layout = None
             self._state = "block_key"
             return
         if self._state == "field_value":
@@ -222,13 +228,14 @@ class PhotoBlockParser:
             if self._bbox is None or self._source is None or self._translation is None:
                 self._fail("incomplete block")
             self._depth -= 1
-            block = PhotoBlock(self._bbox, self._source, self._translation)
+            block = PhotoBlock(self._bbox, self._source, self._translation, self._layout)
             events.append(
                 BlockComplete(
                     index=len(self._blocks),
                     bbox=block.bbox,
                     source=block.source,
                     translation=block.translation,
+                    layout=block.layout,
                 )
             )
             self._blocks.append(block)
@@ -261,6 +268,9 @@ class PhotoBlockParser:
         elif self._state == "field_value" and self._field_name == "source":
             self._source = value
             self._emit_source(events)
+            self._state = "field_separator"
+        elif self._state == "field_value" and self._field_name == "layout":
+            self._layout = value if value in LAYOUT_HINTS else None
             self._state = "field_separator"
         elif self._state == "field_value" and self._field_name == "translation":
             self._translation = value
