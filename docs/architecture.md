@@ -1,66 +1,102 @@
 # Architecture
 
-Use this map to choose the owner of a change. A symptom often appears downstream of its cause: a missing caption can be a recognition, translation, routing, or rendering problem. The [verification guide](verification.md) follows a result across those boundaries; the [CLI guide](cli.md) exposes them in a running instance.
+Start with the **last correct result**. If a caption vanishes in the headset, is it missing from the Python scene too, or only from the display? Use the [CLI guide](cli.md) to operate the app and the [verification guide](verification.md) to interpret what you observe.
 
 ## System Model
 
-The GUI and [headless host](../src/puripuly_heart/cli/host.py) are two clients of the [same Python application](../src/puripuly_heart/composition/application_runtime.py). GUI, CLI, and OSC submit changes to that application. An accepted operation belongs to the application even if its client disconnects. A new control surface normally adapts an existing operation rather than implementing it again.
+The GUI and [headless host](../src/puripuly_heart/cli/host.py) run the same [Python application](../src/puripuly_heart/composition/application_runtime.py). One instance owns a settings identity. A CLI client can control either kind of host.
 
-Python decides what work is current and where its result belongs. Native workers do inference or rendering. The [cloud services](../services/README.md) sit on a different boundary: Broker establishes managed identity and releases credentials, rather than proxying speech traffic; Relay runs the assistant's model requests. The [Privacy Policy](../PRIVACY.md) describes what leaves the device.
+```mermaid
+flowchart LR
+    controls["GUI · CLI · OSC controls"] --> app["Python application"]
+    app --> turns["Self and Peer turns"]
+    turns --> captions["Desktop or SteamVR captions"]
+    turns -->|Self only| chatbox["VRChat chatbox"]
+    app --> photo["Photo translation"]
+    app --> voice["SteamVR voice input"]
+    app --> puri["Puri assistant"]
+    puri --> relay["Agent Relay"]
+    app --> accounts["Managed accounts"]
+    accounts --> broker["Broker"]
+```
+
+Python decides which results are current and where they go. Native workers handle local inference, gesture input and SteamVR rendering. The [cloud services](../services/README.md) have distinct roles: Broker issues credentials without proxying speech traffic; Relay owns Puri's instructions and model requests. See the [Privacy Policy](../PRIVACY.md) for what leaves the device.
 
 ## Runtime Ownership
 
-| To change… | Start with… |
+[GUI intents](../src/puripuly_heart/app/services/ui_application.py) and [OSC controls](../src/puripuly_heart/app/services/osc/control_runtime.py) use shared app operations. [Application control](../src/puripuly_heart/app/services/application_control.py) owns accepted work even after a client disconnects. Acceptance is not completion: a successful manual text submission confirms admission, not delivery.
+
+| Symptom | First distinction |
 | --- | --- |
-| App commands, events, or UI intents | [Application control](../src/puripuly_heart/app/services/application_control.py), [UI boundary](../src/puripuly_heart/app/services/ui_application.py) |
-| Runtime assembly, replacement, or teardown | [Pipeline launcher](../src/puripuly_heart/app/wiring/wiring_runtime_pipeline.py), [shutdown adapter](../src/puripuly_heart/app/adapters/application_runtime_shutdown.py) |
-| Settings, provider selection, or accounts | [Settings application](../src/puripuly_heart/app/services/settings/settings_application.py), [provider application](../src/puripuly_heart/app/services/provider/provider_runtime_apply.py), [managed-account wiring](../src/puripuly_heart/app/wiring/wiring_managed_account.py), [ChatGPT account](../src/puripuly_heart/app/services/chatgpt_account.py) |
-| Model assets | [Model assets](../src/puripuly_heart/app/services/model_assets.py), [ASR provisioning](../src/puripuly_heart/core/local_asr/local_stt_runtime_installer.py), [translation provisioning](../src/puripuly_heart/core/local_translation/provisioning.py) |
-| VRChat controls or scene observation | [OSC control](../src/puripuly_heart/app/services/osc/control_runtime.py), [scene service](../src/puripuly_heart/core/vrchat_scene_service.py) |
-| Current-instance logs | [Runtime logging service](../src/puripuly_heart/app/services/application_runtime_logging.py) |
+| Saved choice has no effect | [Persistence, selection or activation?](#settings-and-credentials) |
+| Microphone text goes to the wrong feature | [Conversation, dictation or command?](#voice-input) |
+| Words are split or joined incorrectly | [Recognition event or conversation turn?](#capture-and-recognition) |
+| Only one destination is wrong | [Routing, caption state or rendering?](#output-and-context) |
+| Old work reappears or a resource stays busy | [Publication or cleanup?](#lifecycle-and-concurrency) |
+| Only the installed app fails | [Bundled, user or executable-relative files?](#diagnostics-and-runtime-layout) |
 
 ## Data Handoffs
 
-Self and Peer name the origin of a turn, not just its destination. Microphone speech and manual text enter Self; loopback or selected-process audio enters Peer. Both paths can produce captions, but only Self conversation output goes to the VRChat chatbox. A wrong destination is therefore a routing question even if recognition and translation were correct.
+**Self** and **Peer** identify the source of a conversation turn. Microphone speech and manual text enter Self; loopback or selected-process audio enters Peer. Manual text bypasses audio capture and recognition.
 
 ### Capture and recognition
 
-[Self capture](../src/puripuly_heart/core/runtime/self_capture.py) and [Peer capture](../src/puripuly_heart/core/runtime/peer_channel.py) own audio ordering, timing, and segmentation. The [scoped recognizer](../src/puripuly_heart/core/stt/scoped_engine.py) turns each channel's provider events into a common recognition stream. Use the [audio test/diagnosis owner](../src/puripuly_heart/app/services/audio_test.py) for exclusive access to an input, not the normal capture lifecycle.
+[Self capture](../src/puripuly_heart/core/runtime/self_capture.py) and [Peer capture](../src/puripuly_heart/core/runtime/peer_channel.py) own audio ordering, timing and segmentation. The [scoped recognizer](../src/puripuly_heart/core/stt/scoped_engine.py) adapts provider events. An audio segment ending does not guarantee that its text has arrived, and a provider's final text need not end a conversation turn.
+
+For correct words grouped into the wrong utterance, inspect [Self draft merging and closure](../src/puripuly_heart/core/orchestrator/self_translation_channel.py) or [Peer caption grouping](../src/puripuly_heart/core/orchestrator/peer_caption.py). For an input reserved by a test, inspect [audio diagnosis](../src/puripuly_heart/app/services/audio_test.py) instead.
+
+### Voice input
+
+Puri chat's **VOICE** button uses [dictation](../src/puripuly_heart/ui/app.py) to collect microphone text from ordinary Self recognition. The [chat view](../src/puripuly_heart/ui/views/agent_chat.py) decides when to send it.
+
+A SteamVR gesture starts a separate [input session](../src/puripuly_heart/core/voice_input/runtime.py). [Command capture](../src/puripuly_heart/core/voice_input/capture.py) uses the Self microphone configuration but sends its transcript to the [command classifier](../src/puripuly_heart/core/voice_input/decision_owner.py), not the conversation. An accepted [interpretation](cli.md#voice-input) is a plan, not an executed command.
 
 ### Local ASR ownership
 
-A recognition session belongs to its channel; the resident GPU model can serve both. Stopping Self can therefore retire a session without unloading the model Peer is using. Change model/language selection in the [catalog](../src/puripuly_heart/core/local_asr/local_stt_catalog.py), shared resource lifetime in the [local ASR runtime](../src/puripuly_heart/core/runtime/local_asr_provider_runtime.py), and worker-process communication in the [adapter](../src/puripuly_heart/app/adapters/asr_worker_process.py).
+Each channel owns its recognition session, but stopping Self need not unload a GPU model Peer still uses. The [catalog](../src/puripuly_heart/core/local_asr/local_stt_catalog.py) maps languages to models, the [shared runtime](../src/puripuly_heart/core/runtime/local_asr_provider_runtime.py) manages residency, and the [process adapter](../src/puripuly_heart/app/adapters/asr_worker_process.py) communicates with the worker.
 
 ### Translation
 
-The [Self](../src/puripuly_heart/core/orchestrator/self_translation_channel.py) and [Peer](../src/puripuly_heart/core/orchestrator/peer_caption.py) turn owners decide which revision may publish. The [request owner](../src/puripuly_heart/core/orchestrator/translation_request.py) prepares provider input; a successful response can still belong to a retired turn. For a wrong prompt, start at request preparation; for old text appearing after replacement, start at the turn owner. [Provider replacement](../src/puripuly_heart/core/runtime/provider_rebuild.py) and the [managed local server](../src/puripuly_heart/core/local_translation/runtime.py) own capacity beyond any one turn.
+[Translation](../src/puripuly_heart/core/orchestrator/translation_turn.py) can start on a Self draft before the source closes. One response may cover just one language or an earlier revision.
+
+For a wrong prompt or history, inspect [request preparation](../src/puripuly_heart/core/orchestrator/translation_request.py). The [VRChat scene observer](../src/puripuly_heart/core/vrchat_scene_service.py) contributes a participant count, not names or logs. For correct responses grouped incorrectly, inspect [output projection](../src/puripuly_heart/core/orchestrator/translation_output_projection.py).
 
 ### Output and context
 
-One accepted turn can reach several destinations. The [output runtime](../src/puripuly_heart/core/runtime/output.py) delivers to them independently, so losing one renderer need not repeat translation. For caption identity and expiry, start at the [overlay application](../src/puripuly_heart/app/services/overlay/overlay_application.py); for placement and pixels, follow the affected [SteamVR](../native/overlay/README.md) or [desktop](../src/puripuly_heart/ui/desktop_overlay.py) surface. [OSC](vrchat-osc.md) controls the game connection. The separate [scene observer](../src/puripuly_heart/core/vrchat_scene_service.py) contributes sanitized population context to translation.
+| Symptom | Decision and owner |
+| --- | --- |
+| Wrong destination | The [output runtime](../src/puripuly_heart/core/runtime/output.py) tracks delivery separately. Both channels can produce captions; only Self conversation text is eligible for the chatbox, even with the overlay off. |
+| Chatbox pages are stale or missing | The [paginator](../src/puripuly_heart/core/osc/chatbox_paginator.py) can replace unsent pages with a newer revision or turn. A local [OSC send](vrchat-osc.md#progressive-self-chatbox-translations) cannot retract an earlier page or confirm game display. |
+| A caption expires too early | The [presenter](../src/puripuly_heart/core/overlay/presenter.py) schedules expiry using [caption state](../src/puripuly_heart/core/overlay/state.py). Redrawing a texture does not renew a caption. |
+| The scene is correct but pixels are stale or misplaced | Follow the affected [SteamVR](../native/overlay/README.md) or [desktop renderer](../src/puripuly_heart/ui/desktop_overlay.py). For startup, target selection or fallback, use the [overlay application](../src/puripuly_heart/app/services/overlay/overlay_application.py). |
 
 ### Isolated photo requests
 
-An offered image, an authorized provider request, and a displayed result have different lifetimes. The [photo application](../src/puripuly_heart/app/services/photo_application.py) owns consent and the attempt; the [native photo process](../native/overlay/README.md#photo-runtime-boundary) owns pixels and VR interaction. A recovered renderer can present the current attempt without another upload. For changes to that handoff, follow the [photo lifecycle](../src/puripuly_heart/core/photo/lifecycle.py) rather than the speech-caption path.
+An image offer is not upload consent. The [photo application](../src/puripuly_heart/app/services/photo_application.py) handles consent; the [request lifecycle](../src/puripuly_heart/core/photo/lifecycle.py) controls the authorized image transfer, provider request and current result. The [native photo process](../native/overlay/README.md#photo-runtime-boundary) handles VR interaction and pixels. A recovered renderer can show the current result without another upload.
 
 ### Agent conversation
 
-The [conversation owner](../src/puripuly_heart/app/services/agent_chat/owner.py) projects [application context](../src/puripuly_heart/app/services/agent_chat/context.py) and calls existing app operations. The [Agent Relay](../services/agent-relay/README.md) owns instructions and model requests; Broker supplies installation authentication. They are independent services, and the [chatbot benchmark](../benchmarks/chatbot/README.md) is a development consumer, not an application dependency.
-
-Approval authorizes the application to apply a model's proposal; the tool result establishes whether it committed. Credential entry and support upload use separate user-controlled surfaces. Cancelling a proposal discards pending work; it does not roll back an already committed change. See the [Puri privacy boundary](../PRIVACY.md#6-puri-assistant-and-voluntary-support-reports).
+The [conversation owner](../src/puripuly_heart/app/services/agent_chat/owner.py) supplies [app context](../src/puripuly_heart/app/services/agent_chat/context.py) to [Agent Relay](../services/agent-relay/README.md) and invokes operations locally. Broker authenticates the installation. Approval permits an attempt; the tool result reports whether it committed. Cancelling a proposal cannot undo a commit. [Credential entry and support upload](../PRIVACY.md#6-puri-assistant-and-voluntary-support-reports) remain separate user actions.
 
 ## Settings and Credentials
 
-Three different values can all be correct: what the user saved ([canonical persistence](../src/puripuly_heart/app/services/canonical_settings_persistence.py)), what that intent selects ([resolution](../src/puripuly_heart/config/runtime_resolution.py)), and what the running resource actually managed to start. A failed provider startup can leave a valid saved preference. Diagnose a value lost on restart at persistence, a wrong selection at resolution, and an unavailable resource at its runtime owner.
+[Settings](../src/puripuly_heart/app/services/settings/settings_application.py) commit before activation. A failed switch can leave a valid preference and a different running provider.
 
-[Secret storage](../src/puripuly_heart/core/storage/secrets.py), [managed authentication](../src/puripuly_heart/app/services/managed/), and the [ChatGPT session](../src/puripuly_heart/core/chatgpt/session.py) own different state. Rebuilding a provider connection is not signing the account out.
+| First discrepancy | Start here |
+| --- | --- |
+| Value lost on restart | [Canonical persistence](../src/puripuly_heart/app/services/canonical_settings_persistence.py) |
+| Value saved, wrong configuration selected | [Runtime resolution](../src/puripuly_heart/config/runtime_resolution.py) |
+| Correct selection, wrong provider running | [Provider activation](../src/puripuly_heart/app/services/provider/provider_runtime_apply.py) |
+| Local model missing | Check [installed assets](../src/puripuly_heart/app/services/model_assets.py) before runtime startup. [Recognition](../src/puripuly_heart/core/local_asr/local_stt_runtime_installer.py) and [translation](../src/puripuly_heart/core/local_translation/provisioning.py) provision different runtimes. |
+
+A [secret change](../src/puripuly_heart/app/services/secret_settings_transaction.py) coordinates the [credential store](../src/puripuly_heart/core/storage/secrets.py) with the settings commit. If that commit fails, it attempts to restore the old secret. Rebuilding a connection is distinct from signing out of a [managed account](../src/puripuly_heart/app/services/managed/) or [ChatGPT session](../src/puripuly_heart/core/chatgpt/session.py).
 
 ## Lifecycle and Concurrency
 
-Replacement separates two moments: the old owner loses authority to publish, then its already-started work finishes and resources can be released. For a late result, inspect the generation or request identity at publication. For a busy worker, port, or settings path, inspect who still owns its cleanup. [Owned threads](../src/puripuly_heart/core/owned_thread.py), the [task ownership guard](../tests/architecture/test_lifecycle_task_guard.py), and the [dependency checks](../tests/architecture/test_dependency_boundaries.py) cover different parts of that distinction.
+**Work can lose permission to publish before it finishes.** For a late result, check the request, turn revision or session generation at publication. For a busy worker or port, follow its owner through [pipeline startup](../src/puripuly_heart/app/wiring/wiring_runtime_pipeline.py) and [shutdown](../src/puripuly_heart/app/adapters/application_runtime_shutdown.py). Shared resources such as the [local translation server](../src/puripuly_heart/core/local_translation/runtime.py) can outlive individual requests.
 
 ## Diagnostics and Runtime Layout
 
-The [diagnostics owner](../src/puripuly_heart/core/diagnostics.py) records technical causes separately from conversation content. Correlate the reported operation with [retained diagnostics](cli.md#retained-diagnostics-and-delivery-health) when an individual stage fails.
+[Diagnostics](../src/puripuly_heart/core/diagnostics.py) separate technical causes from conversation content. Match the operation to [retained failures](cli.md#retained-diagnostics-and-delivery-health) or [current-instance logs](../src/puripuly_heart/app/services/application_runtime_logging.py).
 
-For a problem seen only after installation, start with [runtime layout](../src/puripuly_heart/runtime_layout.py): bundled defaults, user-writable data, and resources resolved relative to a native executable can come from different places in a source checkout and a staged build.
+[Runtime layout](../src/puripuly_heart/runtime_layout.py) separates bundled defaults from writable user data. A native worker may look beside its executable rather than in either location.

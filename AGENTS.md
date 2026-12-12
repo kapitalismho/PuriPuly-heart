@@ -1,26 +1,18 @@
 ## General
 
-- Code comments are added only when explicitly requested.
-- Do not modify README files, architecture.md, PRIVACY.md, CONTRIBUTING.md, `docs/cli.md`, `docs/vrchat-osc.md`, or `.github/release-template.md` unless explicitly requested. Report resulting drift by file and mismatch.
-- Use `docs/architecture.md` as the system map.
-- When reporting to the user, explain the key points directly in language that is easy to understand. Include user-visible changes.
+- Add code comments only when explicitly requested.
+- Do not modify README files, `docs/architecture.md`, `PRIVACY.md`, `CONTRIBUTING.md`, `docs/cli.md`, `docs/vrchat-osc.md`, or `.github/release-template.md` unless explicitly requested. Report resulting drift by file and mismatch.
+- [Architecture](docs/architecture.md) maps symptoms to the components that own the result.
 
 ## Verification
 
-- Product behavior: prioritize observed results in the running app. Compose the smallest relevant path from `docs/verification.md`; follow its setup and evidence boundaries.
-- Prefer the [CLI](docs/cli.md) for operating the app, even while watching results in the GUI; operate the GUI when the CLI cannot establish the claim.
-- For isolated Windows GUI checks, follow the [child-process launch procedure](docs/verification.md#isolated-windows-gui-from-an-agent): use `subprocess.Popen` in a persistent Python cell, not a named `bash` service with `ready`. Check readiness with a bounded `app status` against the same disposable profile and config.
-- Code tests: reuse or add checks that cheaply and repeatedly catch meaningful failures or protect required invariants. Test observable contracts, not implementation details.
-- This priority is not an execution order. Use proportionate checks; narrower evidence can establish narrow internal claims. Confirm execution, address failures, and briefly report results and meaningful gaps.
-- Update `docs/verification.md` when reusable paths, entrypoints, inputs, prerequisites, expected observations, or evidence boundaries change. Restoring documented behavior alone does not require a new example.
+- A product behavior change requires observing that behavior in the running app. Choose the smallest path that reaches the promised result. Prefer the [CLI](docs/cli.md) for control; observe presentation and exercise interactions on the affected surface. Missing access leaves that claim unverified.
+- [Verification](docs/verification.md) maps inputs to observations and their limits. For isolated Windows GUI checks use its [child-process launch](docs/verification.md#isolated-windows-gui-from-an-agent); a named service waiting for readiness can hang.
+- Use code tests for repeatable protection against meaningful failures, not as a substitute for product observation. For comparisons, expand only when the result could change a decision.
 
 ## Shared work context
 
-- Read the current issue and governing decisions before work or GitHub updates; preserve scope and exclusions.
-- For current work, issue Types and area labels narrow the search. The [Project work queue](https://github.com/users/kapitalismho/projects/2/views/8) shows priority, severity, effort and stage; its [README](https://github.com/users/kapitalismho/projects/2/views/8?pane=info) defines them. Queue membership does not authorize implementation.
-- For prior decisions, search open and closed issues: use lexical search for exact names or errors and GitHub hybrid search when only the symptom is known. Older issues may lack current labels or Types; confirm the decision in the original discussion or linked evidence.
-- Keep shared knowledge useful without the original conversation: update the relevant explanation and link durable evidence. Publish GitHub updates in English, with results, limits and next steps; leave out sensitive information.
-
-## Experimentation
-
-- Use the smallest probe that informs the engineering decision. Expand only when a plausible result could change it; name the uncertainty and affected decision.
+- Read the current issue and governing decisions before work or GitHub updates. Preserve scope and exclusions.
+- Issue Types and area labels narrow current work. The [Project queue](https://github.com/users/kapitalismho/projects/2/views/8) shows priority, severity, effort and stage; its [README](https://github.com/users/kapitalismho/projects/2/views/8?pane=info) defines them. Membership is not authorization.
+- For prior decisions, search open and closed issues: lexical for names or errors, GitHub hybrid for symptoms. Older work may lack today's metadata. Confirm the decision in the original discussion or evidence.
+- Publish GitHub updates in English without sensitive data. Keep decisions and results with their issue or PR. Correct the existing guide when its interface, prerequisites or evidence boundaries change; link the evidence rather than adding a case history.

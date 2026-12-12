@@ -1,289 +1,174 @@
 # Command-line control
 
-The CLI starts a headless host or controls a running GUI/headless instance. Both use the same application runtime. Change settings through the CLI, not by editing JSON.
-
-This guide covers usage and result interpretation. Discover syntax with `--help`, operations with `capabilities`, and settings with `settings choices`. See the [source map](#source-map) for implementation details.
+The CLI controls the same application as the GUI. It can also start a headless host. Use it to change settings rather than editing JSON on disk.
 
 ## Entry Point and Host Lifecycle
 
-Installed Windows command:
+On Windows use `puripuly.exe`. In a checkout substitute `uv run --locked python -m puripuly_heart.main cli`. For example, to start, inspect and stop a headless host from PowerShell:
 
 ```powershell
-puripuly.exe --help
-puripuly.exe app start --background
-puripuly.exe app status
-puripuly.exe app stop
+$config = 'C:\work\puripuly-dev.json'
+uv run --locked python -m puripuly_heart.main cli --config $config app start --background
+uv run --locked python -m puripuly_heart.main cli --config $config app status
+uv run --locked python -m puripuly_heart.main cli --config $config app stop
 ```
 
-In a development checkout, use the same CLI through the Python entry point:
+Use the **same `--config`** for the host and every client. Omitting it selects your normal settings, including in the examples below. A separate file does not isolate credentials, models or output. See [isolated verification](verification.md#shared-entrypoints-and-evidence) before running experiments.
 
-```powershell
-uv run python -m puripuly_heart.main cli --help
-uv run python -m puripuly_heart.main cli --config C:\work\puripuly-dev.json app start --background
-uv run python -m puripuly_heart.main cli --config C:\work\puripuly-dev.json app status
-uv run python -m puripuly_heart.main cli --config C:\work\puripuly-dev.json app stop
-```
+| Need | Command and behavior |
+| --- | --- |
+| Find a host | `app list` shows this user's instances. `app discover` and `app status` address the selected settings identity. Only one host owns it. |
+| Start or replace | `app start` runs in the foreground; `--background` survives terminal exit. `app restart --background` replaces the selected host. Other commands do not launch a missing host on `instance_not_found`. |
+| Stop | `app stop` waits for process exit, not proof of every cleanup action. `--no-wait` only requests shutdown. Ctrl+C in a client does not stop an independent host. |
 
-- Use the same `--config` path for host and clients. Omission selects the user's normal settings. For probes, isolate settings and writable runtime roots; a separate settings file alone does not isolate secrets or models.
-- One host owns each settings identity. `app start` runs in the foreground; `--background` outlives the terminal. Launching the application without a CLI command opens the GUI.
-- `app list` lists current-user instances. `app discover` and `app status` target the selected settings identity; `app restart --background` replaces that host.
-- Commands never start a missing host implicitly. On `instance_not_found`, start it explicitly.
-- `app stop` waits for host exit. `--no-wait` returns shutdown acceptance, not completed cleanup.
-- `--timeout <seconds>` bounds client waiting, not operation lifetime, and never retries a mutation. `Ctrl+C` exits 130; a background host remains independent.
-
-Restart source hosts after code changes. Installed builds require a rebuilt payload.
+Launching the application without a CLI command opens the GUI. Restart source hosts after code changes; installed builds need a rebuilt payload.
 
 ## Discover Before Acting
 
-| Need | Authority |
+| Question | Source |
 | --- | --- |
-| CLI syntax and flags | `puripuly.exe <domain> --help` and subcommand help |
-| Commands, arguments, queries, secret identifiers, event topics | `capabilities` |
-| Setting types, provider/model combinations, finite values | `settings choices` |
-| Committed settings and revision | `settings current` |
-| Effective resources and failures | `app status` and domain status queries |
+| What syntax does this client accept? | `puripuly.exe --help` or subcommand help, e.g. `puripuly.exe presets apply --help` |
+| What can this running instance do? | `capabilities`: command and query names, argument schemas, secret identifiers and event topics |
+| Which values can I select? | `settings choices`: types, available providers, models, extensions and devices |
+| What did I save? | `settings current`: committed intent and revision |
+| What is working now? | `app status` and the relevant [resource status](#readiness) |
 
-```powershell
-puripuly.exe capabilities
-puripuly.exe settings choices
-puripuly.exe settings current
-puripuly.exe capture status
-puripuly.exe asr status
-puripuly.exe models status
-puripuly.exe query providers.status
-```
-
-Choices depend on extensions and devices. Query the host instead of hard-coding catalogs. Queries do not enable recording.
-
-Convenience commands cover common controls:
-
-```powershell
-puripuly.exe capture set self on
-puripuly.exe translation set on
-puripuly.exe audio test on
-puripuly.exe overlay set on
-```
-
-Use named commands and queries for other operations:
+For named operations not covered by a shortcut, use UTF-8 files containing JSON objects:
 
 ```powershell
 puripuly.exe query <query-name> --file .\query.json
 puripuly.exe command <command-name> --file .\arguments.json --no-wait
 ```
 
-Use `--arguments '<JSON object>'` only for non-sensitive input. Unknown names and fields are rejected. Protected operations require the dedicated `secrets`, `auth`, and `text` commands.
+`--arguments '<JSON object>'` is for non-sensitive data only. Unknown names and fields are rejected. Use the dedicated commands for [credentials](#credentials-authorization-and-consent), [manual text](#manual-text) and [voice transcripts](#voice-input). Status queries do not enable capture.
 
 ## Settings and Runtime State
 
-Read the current revision, then submit focused changes rather than rewriting the settings file:
-
-```json
-{
-  "changes": {
-    "telemetry.enabled": false
-  }
-}
-```
+Submit only the changes you intend. For example, put `{"changes":{"telemetry.enabled":false}}` in `changes.json` and replace `<revision>` with the current revision:
 
 ```powershell
 puripuly.exe settings current
-puripuly.exe settings apply --file .\changes.json --expected-revision <current-revision>
+puripuly.exe settings apply --file .\changes.json --expected-revision <revision>
 ```
 
-- Use `--expected-revision` to reject concurrent edits. Focused changes preserve unrelated settings.
-- Settings commit before runtime application. `degraded` can mean saved but not applied; cancellation does not undo a commit.
-- Apply a translation model and connection together using `settings choices`. For ASR, use `asr set --channel self|peer|both --provider <choice>`.
-- Self second spoken language: apply `{"changes":{"languages":{"secondary_source":"en"}}}`; `""` or the primary source code clears it. Read the saved value at `settings current` → `settings.intent.languages.secondary_source_language`. It takes effect only when both spoken languages are supported by the selected Self ASR: Soniox, Gemini Transcribe, Qwen Audio, or Auto Select (Cloud Free Tier) with Gemini and without Deepgram. Otherwise, it stays saved but is ignored.
-- Retry failed provider application explicitly. Unrelated settings edits do not retry it.
-- SteamVR caption compatibility: apply `{"changes":{"overlay.vr_compatibility_mode":true}}` through the settings command above, or select VR (Compatibility Mode) in Settings → Overlay → Overlay mode. Default `false` avoids periodic retries; `true` keeps Flush and adds bounded redraws/resubmissions. The setting persists without enabling a disabled overlay; switching is manual.
-- Check `overlay status` → `effective_vr_compatibility_mode` for the active mode (`null` unless SteamVR captions are ready), separately from saved settings.
-- Check `query photo.status` for VR photo translation. `availability` is `off`, `not_connected` (the chosen route's ChatGPT sign-in or OpenAI/Gemini key is missing), `allowance_exhausted`, `allowance_unknown` or `ready`, with today's Managed `remaining`/`allowance` when known. Pass `{"refresh": true}` to re-read the Managed allowance from the service; without it the query uses only today's last answer.
+`--expected-revision` protects against concurrent edits. Settings commit **before** the runtime applies them. A `degraded` result can leave a saved preference and a different active provider. Cancellation does not undo a commit. Retry a failed provider change explicitly; unrelated edits do not retry it.
+
+| Change | How to interpret it |
+| --- | --- |
+| Translation | Choose a compatible model and connection together from `settings choices`. `translation set on` requests activation, not model preparation. |
+| Second Self language | Apply `{"changes":{"languages":{"secondary_source":"en"}}}`. An empty string or the primary language clears it. Read `settings.intent.languages.secondary_source_language` in `settings current`. A provider that cannot use both languages ignores the saved hint. |
+| SteamVR compatibility | Apply `{"changes":{"overlay.vr_compatibility_mode":true}}` to add bounded resubmissions. This does not turn captions on. `overlay status` reports `effective_vr_compatibility_mode`, null unless SteamVR captions are ready. |
+| Presets | `presets inspect` lists slots. `presets apply` accepts a slot or alias; `--slot-revision` guards the selected preset separately from the settings revision. |
 
 ### Readiness
 
-| Observation | What it does not establish |
+| Inspect | What it tells you |
 | --- | --- |
-| Saved provider/model selection | Attached or usable runtime provider |
-| `app.status.translation_runtime_ready` | Translation enabled or managed model prepared; it means a provider is attached |
-| Active audio capture | Recognition availability or successful translation |
-| Configured overlay/OSC target | Effective resource readiness, remote receipt, or physical display |
-| Applied manual-text admission | Completed translation or destination delivery |
-
-Read the terminal receipt and the relevant status query: `providers.status`, `models status`, `overlay status`, or `osc status`. Fix the reported cause before retrying. Capture, recognition, translation, and output have separate readiness states.
+| `capture status`, `asr status` | Active inputs and provider state are separate. Capture can be active without a recognizer. `asr status` queries `providers.status`. |
+| `models status`, `gpu status` | Installed assets and GPU runtime state. Neither a saved model nor a downloaded file proves recognition. |
+| `app status` | `translation_runtime_ready` means a provider is attached. It does not mean translation is enabled or a managed model is prepared. |
+| `overlay status`, `osc status` | Local resource state, not remote receipt or physical display. |
+| `query photo.status` | Availability distinguishes off, missing connection, exhausted or unknown allowance, and ready. Managed `remaining`/`allowance` reflect today's last answer. Use `--arguments '{"refresh":true}'` to query the service again. |
 
 ### Independent Component Checks
 
-These commands use application-owned synthetic inputs, not the microphone, loopback, speaker playback, or normal conversation/output pipeline:
-
-| Command | Arguments | Successful terminal result establishes |
-| --- | --- | --- |
-| `recognition.probe` | `{"channel":"self"}` or `{"channel":"peer"}` | Final recognition from an isolated synthetic sample |
-| `translation.probe` | `{"channel":"self"}` or `{"channel":"peer"}`; default Self | Synthetic translation through the attached backend in that channel's language direction |
-
 ```powershell
 puripuly.exe command recognition.probe --arguments '{"channel":"self"}'
-puripuly.exe command recognition.probe --arguments '{"channel":"peer"}'
-puripuly.exe command translation.probe
 puripuly.exe command translation.probe --arguments '{"channel":"peer"}'
 ```
 
-Read the terminal result. Probes do not enable capture, publish conversation text, install models, or sign in. Provider requests may incur normal costs. Prepare missing prerequisites separately.
-
-These checks cover individual components, not microphone input, accuracy, output delivery, or physical display.
+Both accept `self` or `peer`; translation defaults to Self. Success establishes a final recognition or translation of synthetic input through that backend. Probes do not enable capture, sign in, install models or publish conversation text. They bypass physical audio and normal delivery. Provider requests may incur charges.
 
 ### Peer Capture and Audio Tests
 
-Read `capture terms` before enabling Peer capture. Use `capture set peer on --accept-peer-terms` only with the user's explicit consent. Peer speech never reaches the chatbox.
+`capture set self on` starts Self capture. Read `capture terms` before enabling Peer. Use `capture set peer on --accept-peer-terms` only with explicit user consent. Peer speech never reaches the chatbox.
 
-`audio test on|off` checks input and VAD without recognition or translation. `audio diagnose` compares available microphone routes and suggests a separate settings change. Both pause normal capture and restore still-valid intent afterward.
-
-```powershell
-puripuly.exe audio diagnose
-```
-
-Inspect input, VAD, and cleanup results. Silence or an enumerated device alone does not show that speech input works.
+`audio test on` checks input and voice activity without recognition or translation; `audio test off` ends it. `audio diagnose` compares microphone routes and suggests a separate settings change. Both pause normal capture and restore still-valid intent. `audio retry` retries an unavailable process target. Finding a device alone does not establish speech input.
 
 ### Manual Text
-
-Manual text bypasses microphone/STT and follows the Self translation/output path. Keep conversation text out of process arguments:
 
 ```powershell
 puripuly.exe text submit --file .\message.txt
 Get-Content -Raw .\message.txt | puripuly.exe text submit --stdin
 ```
 
-The receipt confirms admission, not translation or delivery. Use its turn identity to follow subsequent events.
+Manual text bypasses recognition and enters Self translation and output. The receipt confirms admission. Follow the same turn in [events](#events-and-privacy) to check what happened next.
+
+### Voice Input
+
+`voice-input set on --hand right` enables gesture input for this session. `voice-input status` shows session and turn metadata, not transcript text. `voice-input set off` ends the session.
+
+`voice-input interpret --stdin` classifies a transcript of up to 512 characters without executing it. Use stdin, not a generic query or `text submit`. Here `accepted` means classified, not applied. The returned plan can contain private information. Provider access and charges may apply.
 
 ### Local Speech Recognition
 
-Use `settings choices` to inspect available ASR providers, `asr set` to select one for Self, Peer or both, and `models status` to inspect assets. CPU Auto routes by the configured source language, not detected speech. It requires the current CPU model set.
+`asr set --channel self --provider <choice>` selects an available provider for `self`, `peer` or `both`. CPU Auto routes by the configured source language, not detected speech. Unsupported languages do not silently fall back to GPU or cloud. For Japanese, Kanaria and CPU Auto use Self's Word Recognition Hints (`custom_vocabulary`) from the next utterance; Peer does not. Unwritable hints are skipped.
 
-CPU Auto supports 15 base language codes: Nano for `ar/de/el/en/es/fr/it/ko/nl/pl/pt/vi`, Kanaria for `ja`, Fun-ASR-Nano for `zh`, and GigaAM for `ru`. Unsupported source languages are refused without a GPU or cloud fallback. Saved Granite/Fun-ASR-MLT choices migrate per channel to CPU Auto; their existing weight files are preserved. Saved Japanese Parakeet choices migrate to Kanaria.
+Both channels can share one GPU model. Switching the selected channel to another installed model can keep capture active, but not while the other channel still needs the old model. A rejected switch must not interrupt the working recognizer.
 
-Kanaria uses the Self channel's Japanese Word Recognition Hints (`custom_vocabulary` in `settings apply`) when Kanaria or CPU Auto handles Japanese. A changed hint list applies to the next utterance without restarting the app; Peer recognition does not use these hints. Hints containing characters the model cannot write are skipped.
-
-Qwen3-ASR 1.7B Q6_K and Cohere Transcribe 2 2B Q6_K are separate GPU choices. Cohere 2B uses the source language configured for the channel; it does not accept a second language hint.
-
-Use `asr set` to switch directly between installed GPU models without stopping capture on the selected channel, provided the other channel is not using the current model. Self and Peer can share one GPU model but cannot run different GPU models at the same time. If the other channel still uses the current model, the switch is rejected without interrupting its recognition. Stop the other channel before retrying.
-
-For a multi-model installation, inspect the terminal operation as well as each asset. Active `models status` activities expose `failed_model_ids`; a later successful member does not erase an earlier failure. Asset operations do not change the selected provider.
-
-Model routing and assets are defined in the [ASR catalog](../src/puripuly_heart/core/local_asr/local_stt_catalog.py) and [asset registry](../src/puripuly_heart/core/local_asr/local_stt_assets.py).
+Asset operations do not change provider selection. See `models --help` for download, import, cancellation and deletion. During a batch, `failed_model_ids` on the active activity identifies earlier failures; inspect the terminal result even if a later model succeeded. See the [ASR catalog](../src/puripuly_heart/core/local_asr/local_stt_catalog.py) and [asset registry](../src/puripuly_heart/core/local_asr/local_stt_assets.py) for routing and files.
 
 ### Managed Local Translation
 
-Select the model and backend through `settings choices` and `settings apply`. Run `gemma prepare` to prepare the selected model, or `gemma cancel` to cancel preparation. Inspect readiness with `models status`.
-
-Use `models download|import|cancel|delete --help` for asset operations. These do not change provider selection. After cancellation, wait for the operation to settle before retrying a conflicting operation.
+Choose the model and backend through settings. `gemma prepare` prepares that selection; `gemma cancel` requests cancellation. Let the operation settle before retrying a conflicting action. Check `models status` for readiness.
 
 ## Operation Results and Retries
 
-Mutations wait for a terminal result by default. Where supported, `--no-wait` returns an accepted operation identity, not completion.
+Mutations normally wait for a terminal result. With `--no-wait`, keep the operation ID. Use `operation status <id>`, `operation wait <id>` or `operation cancel <id>` on the same host. Unsupported cancellation can leave work running.
 
-| Status | Interpretation |
+| Status | Meaning |
 | --- | --- |
-| `accepted`, `running` | Nonterminal: queued or executing |
-| `applied` | Terminal: the reported operation effect completed, not every downstream effect |
-| `degraded` | Terminal: incomplete runtime application; saved intent may remain |
-| `rejected`, `persistence_failed`, `failed` | Terminal rejection, failed persistence, or failed execution |
-| `action_required` | Read `terminal`: a final missing prerequisite or an interim authorization challenge |
-| `cancelled`, `interrupted` | Terminal interruption; already committed/applied effects remain |
+| `accepted`, `running` | An operation is queued or executing. |
+| `applied`, `noop` | The operation completed or needed no change. Downstream effects have their own observations. |
+| `degraded` | Runtime application is incomplete; check both committed and effective state. |
+| `rejected`, `persistence_failed`, `failed` | Rejection, failed persistence or failed execution. Inspect the cause before retrying. |
+| `action_required` | Check `terminal`. A pending authorization challenge is not a final missing prerequisite. |
+| `cancelled`, `interrupted` | Work stopped; committed effects may remain. |
 
-```powershell
-puripuly.exe operation status <operation-id>
-puripuly.exe operation wait <operation-id>
-puripuly.exe operation cancel <operation-id>
-```
-
-- Check `terminal`, status, operation identity, and effective state. Unsupported cancellation can leave the operation running.
-- An OAuth challenge can return `action_required` with `terminal: false`. Complete authorization, then wait for the same operation.
-- Timeout or lost response leaves execution uncertain. Inspect state before retrying; the CLI never automatically replays a mutation.
-- `command --request-id <id>` deduplicates matching requests while retained. Reusing the ID with different input is rejected. Request and operation history resets with the host.
+`--timeout <seconds>` limits client waiting, not operation lifetime. A timeout or lost reply leaves execution uncertain. Inspect the operation and owner state before retrying. The client never automatically replays a mutation. `command --request-id <id>` deduplicates matching requests while retained; different input with that ID is rejected. Request and operation history reset with the host.
 
 ## Credentials, Authorization, and Consent
 
 ### Secrets
 
-Use hidden prompts or stdin, never ordinary command arguments:
-
-```powershell
-puripuly.exe secrets set <secret-id>
-puripuly.exe secrets verify <secret-id>
-puripuly.exe secrets presence
-```
-
-`set` and `verify` accept `--stdin`. Discover secret identifiers through `capabilities`. Storage, verification, and runtime adoption are separate results; secret values are never returned.
+Use `secrets set <secret-id>` or `secrets verify <secret-id>` with a hidden prompt or `--stdin`, never a secret in process arguments. `secrets presence` reports presence without values. Storage, verification and runtime adoption are different results.
 
 ### Authentication and Recovery
 
-```powershell
-puripuly.exe auth status
-puripuly.exe auth login discord --open-browser
-puripuly.exe auth login chatgpt --open-browser
-puripuly.exe auth logout chatgpt
-```
+`auth status` reports account state. Login requires explicit authorization. For browser login use, for example, `auth login chatgpt --open-browser`. QQ uses hidden prompts or `auth login qq --stdin` with protected `qq_identity` and `credential` fields. For a nonterminal challenge, finish authorization and wait on the same operation.
 
-- Login requires explicit authorization. Use `--open-browser` to open the browser.
-- QQ accepts hidden prompts or `auth login qq --stdin` with protected `qq_identity` and `credential` fields.
-- For pending managed delivery, correct the cause and retry the same source's login. Do not request a replacement key or delete settings/secrets to clear uncertainty.
-- Logout reports local removal and any remote revocation separately. Storage-read failure means unknown state, not logout.
-- Correct proxy/TLS configuration instead of disabling certificate verification. Existing connections may need restarting after proxy changes.
+For pending managed delivery, correct the cause and retry the same source's login. Do not request a replacement key or delete settings or secrets to clear uncertainty. Logout reports local removal and remote revocation separately. Storage-read failure means unknown state. Correct proxy or TLS configuration instead of disabling certificate checks; existing connections may need restarting.
 
 ## Events and Privacy
 
-Results are UTF-8 JSON on stdout with `output_version: 1`; errors use stderr. Follow commands emit one JSON event per line. The local endpoint requires same-user authentication over loopback.
+The local loopback endpoint requires same-user authentication. Results are UTF-8 JSON on stdout with `output_version: 1`; errors use stderr. Follow commands emit one JSON event per line.
 
 ```powershell
 puripuly.exe events follow --topic operation --topic settings
 puripuly.exe logs follow --level warning
-puripuly.exe events follow --topic translation --channel peer --include-translations
 ```
 
-- Conversation content requires explicit `--include-transcripts` or `--include-translations` on the matching topic.
-- Buffers are bounded. Refresh status after gaps; events have no global ordering.
-- Replay with `--after <event-sequence> --instance-id <originating-instance>`. Without `--after`, only new events are observed.
-- CLI logs are sanitized metadata. Console and main-file logs can contain conversation text; redact them before sharing. See [local information](../PRIVACY.md#5-local-information-and-deletion).
+Conversation content requires explicit `--include-transcripts` or `--include-translations` on the matching topic. Buffers are bounded and events have no global ordering. Without `--after` only new events appear. Resume with `--after <sequence> --instance-id <origin>` and refresh state after gaps. CLI logs are sanitized metadata; console and main-file logs can contain conversations. [Redact before sharing](../PRIVACY.md#5-local-information-and-deletion).
 
 ## Retained Diagnostics and Delivery Health
 
-Inspect a past failure without having subscribed before it happened:
+`query diagnostics.history` can explain an earlier failure without a prior subscription. Filter by `operation_id` and originating `instance_id` using `capabilities.query_arguments`. History is bounded to the current instance; missing records do not mean success. Its `next_after` cursor is not the event `sequence`.
 
-```powershell
-puripuly.exe query diagnostics.history
-puripuly.exe query diagnostics.history --arguments '{"operation_id":"<operation-id>","instance_id":"<originating-instance-id>"}'
-puripuly.exe query diagnostics.health
-```
-
-Use returned identities and the filters in `capabilities.query_arguments`.
-
-- History is bounded and current-instance only. Missing records do not imply success.
-- Diagnostic `next_after` and event `sequence` are different cursors. Keep the originating instance with each.
-- `diagnostics.health` reports delivery failures. Queued records are not proof of file persistence or remote display.
-
-Read owner state and terminal receipts for the operation outcome. See the [diagnostic schema](../src/puripuly_heart/core/diagnostics.py) for record details.
+`query diagnostics.health` reports delivery failures. Queuing a record does not prove persistence or display. See the [diagnostic schema](../src/puripuly_heart/core/diagnostics.py).
 
 ## Exit Codes
 
 | Code | Meaning |
 | ---: | --- |
-| 0 | Applied result, successful query/start/stop, or accepted non-waiting request |
-| 2 | Syntax/argument parsing error; help exits 0 |
-| 3 | Invalid input, protocol/transport error, or unavailable instance |
-| 4 | Rejected/degraded/failed operation, persistence failure, or unsupported cancellation |
-| 5 | Action required, including a nonterminal OAuth challenge |
-| 6 | Cancelled or interrupted terminal operation |
-| 7 | Unknown execution/startup outcome, nonterminal wait, or ambiguous host disappearance |
+| 0 | Successful result, including accepted non-waiting requests and accepted read-only classification |
+| 2 | Syntax error; help exits 0 |
+| 3 | Invalid input, protocol or transport error, or unavailable instance |
+| 4 | Rejection, degradation, failed operation or persistence, unsupported cancellation, or unavailable classification |
+| 5 | Action required, possibly a pending OAuth challenge |
+| 6 | Cancelled or interrupted |
+| 7 | Unknown execution or startup outcome, nonterminal wait or ambiguous host disappearance |
 | 130 | Keyboard interrupt |
-
-An exit code does not replace the JSON receipt or owner-state observation.
 
 ## Source Map
 
-| Question | Read |
-| --- | --- |
-| Syntax, input protection, receipt-to-exit mapping | [CLI entry point](../src/puripuly_heart/cli/main.py) |
-| Command/query catalog, schemas, settings choices, operation ordering | [Application control owner](../src/puripuly_heart/app/services/application_control.py) |
-| Endpoint, wire protocol, discovery, instance lifetime | [Host](../src/puripuly_heart/cli/host.py), [transport](../src/puripuly_heart/cli/transport.py), [instance ownership](../src/puripuly_heart/core/control_instance.py) |
-| Events, privacy projection, replay | [Control events](../src/puripuly_heart/app/services/application_control_events.py) |
-| Owner boundaries and downstream implementation | [Architecture](architecture.md) |
-| Application behavior contracts | [Control contract tests](../tests/app/test_application_control_contract.py) |
+[Parser](../src/puripuly_heart/cli/main.py) · [command dispatch and exit codes](../src/puripuly_heart/cli/commands.py) · [host](../src/puripuly_heart/cli/host.py) · [transport](../src/puripuly_heart/cli/transport.py) · [instance ownership](../src/puripuly_heart/core/control_instance.py) · [control schemas](../src/puripuly_heart/app/services/application_control.py) · [event projection](../src/puripuly_heart/app/services/application_control_events.py) · [control contracts](../tests/app/test_application_control_contract.py) · [architecture](architecture.md)
