@@ -99,7 +99,7 @@ fn record(r: &CaptionRenderer, extra: &[(&str, &RenderedFrame)], stage: &str, sc
 }
 
 #[tokio::test]
-async fn caption_outputs_preserve_front_and_filter_through_resize_clear_and_fallback() {
+async fn windows_graphics_caption_outputs_preserve_front_and_filter_through_resize_clear_and_fallback() {
     let stride = WIDTH as usize * 4;
     for (output, width) in [
         (CaptionOutput::WideMax, WIDTH),
@@ -202,7 +202,7 @@ async fn caption_outputs_preserve_front_and_filter_through_resize_clear_and_fall
 }
 
 #[tokio::test]
-async fn viewport_resize_and_abandoned_candidate_keep_only_the_actual_front() {
+async fn windows_graphics_viewport_resize_and_abandoned_candidate_keep_only_the_actual_front() {
     let mut front = None;
     let r = CaptionRenderer::new_for_scroll_view(None, Geometry::new(1.)).unwrap();
     for scale in [1., 1.2, 1., 1.25, 1.2] {
@@ -292,7 +292,7 @@ async fn viewport_resize_and_abandoned_candidate_keep_only_the_actual_front() {
 }
 
 #[tokio::test]
-async fn viewport_half_sample_composites_overlapping_stock_ink_as_one_column() {
+async fn windows_graphics_viewport_half_sample_composites_overlapping_stock_ink_as_one_column() {
     let g = Geometry::new(1.);
     let r = CaptionRenderer::new_for_scroll_view(None, g).unwrap();
     let ja = "日本語の長い字幕が二行に折り返されても、次の駅に着く前に一緒に地図を確認しましょう。";
@@ -370,7 +370,7 @@ async fn viewport_half_sample_composites_overlapping_stock_ink_as_one_column() {
 }
 
 #[tokio::test]
-async fn same_source_signed_poses_and_fixed_divider_match_across_real_outputs() {
+async fn windows_graphics_same_source_signed_poses_and_fixed_divider_match_across_real_outputs() {
     let g = Geometry::new(1.);
     let r = CaptionRenderer::new_for_scroll_view(None, g).unwrap();
     r.set_presentation(CaptionPresentation {
@@ -428,7 +428,7 @@ async fn same_source_signed_poses_and_fixed_divider_match_across_real_outputs() 
 }
 
 #[tokio::test]
-async fn unpublished_and_superseded_sources_preserve_actual_front_pixels() {
+async fn windows_graphics_unpublished_and_superseded_sources_preserve_actual_front_pixels() {
     let g = Geometry::new(1.);
     let r = CaptionRenderer::new_for_scroll_view(None, g).unwrap();
     let prepare = |id, value| {
@@ -489,7 +489,7 @@ async fn unpublished_and_superseded_sources_preserve_actual_front_pixels() {
             std::fs::write(dir.join(name), bytes).unwrap();
         }
         let observed = serde_json::json!({
-            "kind":"stale_front", "case":"renderer::backend::viewport_tests::unpublished_and_superseded_sources_preserve_actual_front_pixels",
+            "kind":"stale_front", "case":"renderer::backend::viewport_tests::windows_graphics_unpublished_and_superseded_sources_preserve_actual_front_pixels",
             "fixture":"same-geometry-cancel-and-replace","scale":1.0,"width":WIDTH,"height":g.height,
             "source_before":first.generation(),"source_rejected":cancelled.generation(),"source_after":latest.generation(),
             "front_index":front.output_index(),"pending_index":frame.output_index(),"front_bytes":before.len(),
@@ -531,7 +531,7 @@ fn viewport_extent_admits_previous_full_column_and_limits_only_device_axis() {
 }
 
 #[tokio::test]
-async fn viewport_semantic_preparation_short_and_wrapped_observations() {
+async fn windows_graphics_viewport_semantic_preparation_short_and_wrapped_observations() {
     for scale in [1., 1.2] {
         let g = Geometry::new(scale);
         for (name, turns) in [
@@ -564,7 +564,7 @@ async fn viewport_semantic_preparation_short_and_wrapped_observations() {
 }
 
 #[tokio::test]
-async fn viewport_column_registers_canonical_and_required_rebased_ink_rows() {
+async fn windows_graphics_viewport_column_registers_canonical_and_required_rebased_ink_rows() {
     let g = Geometry::new(1.);
     let r = CaptionRenderer::new_for_scroll_view(None, g).unwrap();
     let cap = g.ink_rows() as i32;

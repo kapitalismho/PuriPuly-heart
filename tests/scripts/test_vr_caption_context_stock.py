@@ -3,6 +3,8 @@ import hashlib
 import json
 
 import pytest
+
+pytest.importorskip("PIL")
 from PIL import Image
 
 from scripts import vr_caption_context_stock as stock

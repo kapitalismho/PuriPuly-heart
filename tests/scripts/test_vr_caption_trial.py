@@ -527,6 +527,7 @@ def test_build_source_hash_changes_block_preparation_with_unchanged_executable(t
 def test_all_native_children_passing_is_not_sufficient_for_live_admission(
     native, tmp_path, monkeypatch, different
 ):
+    pytest.importorskip("PIL")
     plan = [
         {
             "number": 1,

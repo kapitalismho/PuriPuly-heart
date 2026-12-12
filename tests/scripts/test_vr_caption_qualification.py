@@ -4,6 +4,8 @@ import io
 from zipfile import ZipFile
 
 import pytest
+
+pytest.importorskip("PIL")
 from PIL import Image
 
 from scripts import vr_caption_qualification as qualification

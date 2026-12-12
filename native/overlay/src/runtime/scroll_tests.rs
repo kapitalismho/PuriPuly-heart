@@ -95,7 +95,7 @@ fn station_guide() -> Arc<[crate::readings::ReadingSpan]> {
 
 #[cfg(windows)]
 #[tokio::test]
-async fn smooth_owner_guided_peer_keeps_submitted_ink_at_its_reflow_origin() {
+async fn windows_graphics_smooth_owner_guided_peer_keeps_submitted_ink_at_its_reflow_origin() {
     let mut peer = slot_block("peer:p", "p", 1, "peer", "Station");
     peer.secondary_text = "駅".into();
     peer.secondary_language = Some("ja".into());
@@ -265,7 +265,7 @@ async fn smooth_owner_same_turn_eligibility_and_late_guide_keep_the_original_dea
 
 #[cfg(windows)]
 #[tokio::test]
-async fn smooth_owner_waits_for_actual_pixels_and_gates_terminal_redraw() {
+async fn windows_graphics_smooth_owner_waits_for_actual_pixels_and_gates_terminal_redraw() {
     let a = slot_block("self:a", "a", 1, "self", "resident");
     let mut b = slot_block("peer:b", "b", 2, "peer", "incoming");
     let mut h = MotionHarness::from_lower(graphics_scroll_renderer(), QuietTailProfile::default(), a.clone()).await;
@@ -321,7 +321,7 @@ async fn smooth_owner_waits_for_actual_pixels_and_gates_terminal_redraw() {
 
 #[cfg(windows)]
 #[tokio::test]
-async fn smooth_owner_message_aware_timeout_keeps_front_then_recovers_static() {
+async fn windows_graphics_smooth_owner_message_aware_timeout_keeps_front_then_recovers_static() {
     let a = slot_block("self:a", "a", 1, "self", "retain");
     let b = slot_block("peer:b", "b", 2, "peer", "new");
     let mut h = MotionHarness::from_lower(graphics_scroll_renderer(), QuietTailProfile::P05, a.clone()).await;
@@ -346,7 +346,7 @@ async fn smooth_owner_message_aware_timeout_keeps_front_then_recovers_static() {
 
 #[cfg(windows)]
 #[tokio::test]
-async fn smooth_owner_rejects_exception_without_touching_front_and_resumes_fitting_reflow() {
+async fn windows_graphics_smooth_owner_rejects_exception_without_touching_front_and_resumes_fitting_reflow() {
     let a = slot_block("self:a", "a", 1, "self", "ordinary");
     let mut b = slot_block("peer:b", "b", 2, "peer", "fitting");
     let mut h = MotionHarness::from_lower(graphics_scroll_renderer(), QuietTailProfile::P05, a.clone()).await;
@@ -381,7 +381,7 @@ async fn smooth_owner_rejects_exception_without_touching_front_and_resumes_fitti
 
 #[cfg(windows)]
 #[tokio::test]
-async fn smooth_owner_clear_preempts_exception_and_hides_before_draining() {
+async fn windows_graphics_smooth_owner_clear_preempts_exception_and_hides_before_draining() {
     let a = slot_block("self:a", "a", 1, "self", "visible");
     let mut b = slot_block("peer:b", "b", 2, "peer", &format!("A{}", "\u{301}".repeat(128)));
     b.primary_language = Some("en".into());
@@ -486,7 +486,7 @@ async fn smooth_owner_cached_rehandoff_uses_only_the_current_successful_front() 
 
 #[cfg(windows)]
 #[tokio::test]
-async fn caption_motion_default_publishes_wide_tracks_expiry_and_clears_without_replay() {
+async fn windows_graphics_caption_motion_default_publishes_wide_tracks_expiry_and_clears_without_replay() {
     use windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC;
 
     let motion = super::CaptionMotion::select(None, Some(90.));
@@ -613,7 +613,7 @@ async fn smooth_expiry_during_terminal_readiness_only_publishes_the_live_lower_t
 
 #[cfg(windows)]
 #[tokio::test]
-async fn smooth_cached_exception_crossing_expiry_rebuilds_before_submission() {
+async fn windows_graphics_smooth_cached_exception_crossing_expiry_rebuilds_before_submission() {
     let a = slot_block("self:a", "a", 1, "self", "resident");
     let mut b = slot_block("peer:b", "b", 2, "peer", &format!("A{}", "\u{301}".repeat(128)));
     b.primary_language = Some("en".into());
@@ -656,7 +656,7 @@ async fn smooth_cached_exception_crossing_expiry_rebuilds_before_submission() {
 
 #[cfg(windows)]
 #[tokio::test]
-async fn smooth_fitting_overlap_retires_upper_ink_without_dimming_or_moving_the_lower_turn() {
+async fn windows_graphics_smooth_fitting_overlap_retires_upper_ink_without_dimming_or_moving_the_lower_turn() {
     fn pixels(h: &MotionHarness) -> Vec<u8> {
         let front = &h.owner.runtime.retained_frame.as_ref().unwrap().frame;
         h.owner.renderer.as_ref().unwrap().viewport_pixels_for_test(front)
@@ -750,7 +750,7 @@ async fn smooth_first_join_and_departure_hold_the_surviving_slot_even_mid_push()
 
 #[cfg(windows)]
 #[tokio::test]
-async fn smooth_pushes_bound_work_on_fast_headsets_without_outrunning_slow_ones() {
+async fn windows_graphics_smooth_pushes_bound_work_on_fast_headsets_without_outrunning_slow_ones() {
     for (hz, setting) in [(45., None), (72., Some("h2")), (90., None), (144., None)] {
         let motion = super::CaptionMotion::select(setting.map(std::ffi::OsStr::new), Some(hz));
         let renderer = CaptionRenderer::new_for_caption_output(None, Geometry::new(1.), motion.output).unwrap();
@@ -935,7 +935,7 @@ async fn scroll_owner_schedules_only_active_images_without_renewing_retry_episod
 
 #[cfg(windows)]
 #[tokio::test]
-async fn smooth_owner_recalibrates_at_rest_then_shutdown_preempts_active_pixels() {
+async fn windows_graphics_smooth_owner_recalibrates_at_rest_then_shutdown_preempts_active_pixels() {
     let a = slot_block("self:a", "a", 1, "self", "resident");
     let b = slot_block("peer:b", "b", 2, "peer", "incoming");
     let mut h = MotionHarness::from_lower(graphics_scroll_renderer(), QuietTailProfile::default(), a.clone()).await;

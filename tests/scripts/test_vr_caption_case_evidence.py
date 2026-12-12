@@ -4,6 +4,8 @@ import json
 from copy import deepcopy
 
 import pytest
+
+pytest.importorskip("PIL")
 from PIL import Image, ImageDraw
 
 from scripts import vr_caption_case_evidence as evidence
