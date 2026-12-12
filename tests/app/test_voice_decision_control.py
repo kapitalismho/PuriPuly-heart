@@ -283,7 +283,7 @@ async def test_read_only_query_preserves_native_capture_and_classification(tmp_p
         )
         assert execution["status"] == "rejected" and execution["reason"] == "empty_preset"
         assert execution["omissions"] == ["unsupported"]
-        assert all(row["status"] == "unattempted" for row in execution["goals"])
+        assert execution["goals"][0]["status"] == "rejected"
         assert "private-transcript" not in str(control.events.history)
     finally:
         release.set()

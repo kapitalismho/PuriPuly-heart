@@ -76,6 +76,10 @@ Installed hosts include the worker. With Captions and Photo off, use [voice inpu
 
 For native handoffs, `voice_command_sink` and `voice_decision_sink` on [runtime composition](../src/puripuly_heart/composition/application_runtime.py) expose outcomes that routine status intentionally omits. Keep transcripts and requested settings private. Controlled audio, native events or a local provider exercise only the boundaries left intact.
 
+Follow the same session, epoch and turn from Ready and release to `voice-input status` → `last_execution.operation_id`. Inspect that operation’s `goals`, individual `controls` and `omissions` privately. Compare them with saved settings, live channels, overlay readiness and the next ordinary phrase. Pending is not success. A saved but degraded change should remain visible alongside independent successes; a later valid request should recover without repeating already-effective work.
+
+On an isolated profile with controlled audio, try an empty preset with explicit Talk and Captions, then a conditional Talk request. Only the unconditional request may start capture on the existing provider. Check Listen with and without desktop consent, including All on. Verify All off leaves gesture input ready for a later command. Combine a preset with a language override and check the final languages, unchanged slot and runtime switches. Delay a response across a newer command or external change; only the current request may start more work. Check that command text stays out of ordinary history, translation context and Chatbox.
+
 The [standalone gesture probe](../native/overlay/probes/passive_input/Cargo.toml) has a [guided operator session](../native/overlay/probes/passive_input/guided.ps1). Build with `cargo build --locked --manifest-path native/overlay/probes/passive_input/Cargo.toml --target-dir "$env:TEMP\puripuly-passive-input-probe"`. `-Rehearse` samples no VR input. Start live only on the operator's signal. Probe results do not establish app capture or headset audio delivery.
 
 ## Captions and output

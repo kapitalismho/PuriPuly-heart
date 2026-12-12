@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import asdict, dataclass, replace
+from itertools import combinations
 from typing import TYPE_CHECKING
 
 from puripuly_heart.app.services.gpu_provider_recovery import GpuCaptureSelection
@@ -93,9 +94,10 @@ def captions_state(output: dict) -> ControlState:
 
 
 class _Denied(Exception):
-    def __init__(self, code: str, reasons: tuple[str, ...] = ()):
+    def __init__(self, code: str, reasons: tuple[str, ...] = (), *, status: str = "rejected"):
         self.code = code
         self.reasons = reasons
+        self.status = status
 
 
 @dataclass(slots=True)
@@ -112,60 +114,82 @@ class _Run:
 
 
 @dataclass(frozen=True, slots=True)
-class _Step:
-    candidate: AppSettingsVNext | None = None
-    slot: PresetSlot | None = None
-    controls: tuple[tuple[str, bool], ...] = ()
-    consent_blocked: bool = False
+class _Configuration:
+    goals: tuple[Operation, ...]
+    candidate: AppSettingsVNext
+    slot: PresetSlot | None
 
 
-def _step(op: Operation, current: AppSettingsVNext, consent: bool) -> _Step:
+def _controls(op: Operation) -> dict[str, bool]:
     arg = op.argument
-    if op.intent is Intent.STATUS:
-        return _Step()
-    if isinstance(arg, PresetRef):
-        slot = current.intent.presets.resolve(arg.slot)
-        if slot is None or slot.revision != arg.revision:
-            raise _Denied("slot_revision_conflict")
-        if slot.invalid_configuration or slot.configuration is None:
-            raise _Denied(
-                "invalid_snapshot_resave" if slot.invalid_configuration else "empty_preset"
-            )
-        return _Step(materialize_preset(current, slot.configuration), slot)
-    if op.intent.value.startswith("toggle_"):
-        values = (
-            tuple((key, on) for on in (False, True) for key in CONTROLS if getattr(arg, key) is on)
-            if isinstance(arg, AllPatch)
-            else ((op.intent.value.removeprefix("toggle_"), arg),)
-        )
-        blocked = not consent and ("listen", True) in values
-        if blocked and op.intent is not Intent.TOGGLE_ALL:
-            raise _Denied("desktop_peer_consent_required")
-        return _Step(
-            controls=tuple((k, v) for k, v in values if not (blocked and k == "listen")),
-            consent_blocked=blocked,
-        )
-    languages = current.intent.languages
+    if isinstance(arg, AllPatch):
+        return {key: value for key in CONTROLS if isinstance(value := getattr(arg, key), bool)}
+    if isinstance(arg, bool):
+        return {op.intent.value.removeprefix("toggle_"): arg}
+    return {}
+
+
+def _override(current: AppSettingsVNext, languages: tuple[Operation, ...]) -> AppSettingsVNext:
+    if not languages:
+        return current
+    original = current.intent.languages
     edits = {}
-    if op.intent in (Intent.SET_SELF_TARGET, Intent.SET_LANG_BOTH):
-        if arg == languages.secondary_target_language:
-            raise _Denied("duplicate_target_language")
-        if not languages.peer_target_language and arg != languages.target_language:
-            raise _Denied("preset_managed_peer_target_would_change")
-        edits["target_language"] = arg
-    if op.intent in (Intent.SET_PEER_SOURCE, Intent.SET_LANG_BOTH):
-        edits.update(peer_source_language=arg, peer_source_mode="manual")
-    elif op.intent is Intent.SET_PEER_AUTO:
-        edits["peer_source_mode"] = "auto"
-    elif op.intent is Intent.SET_SELF_DST2:
-        if arg == languages.target_language:
-            raise _Denied("duplicate_target_language")
-        edits["secondary_target_language"] = arg or ""
-    if not edits:
-        raise _Denied("invalid_intent")
-    return _Step(
-        replace(current, intent=replace(current.intent, languages=replace(languages, **edits)))
+    for op in languages:
+        if op.intent in (Intent.SET_SELF_TARGET, Intent.SET_LANG_BOTH):
+            if not original.peer_target_language and op.argument != original.target_language:
+                raise _Denied("preset_managed_peer_target_would_change")
+            edits["target_language"] = op.argument
+        if op.intent in (Intent.SET_PEER_SOURCE, Intent.SET_LANG_BOTH):
+            edits.update(peer_source_language=op.argument, peer_source_mode="manual")
+        elif op.intent is Intent.SET_PEER_AUTO:
+            edits["peer_source_mode"] = "auto"
+        elif op.intent is Intent.SET_SELF_DST2:
+            edits["secondary_target_language"] = op.argument or ""
+    if edits.get("target_language", original.target_language) == edits.get(
+        "secondary_target_language", original.secondary_target_language
+    ):
+        raise _Denied("duplicate_target_language")
+    return replace(current, intent=replace(current.intent, languages=replace(original, **edits)))
+
+
+def _already_configured(current: AppSettingsVNext, op: Operation) -> bool:
+    lang = current.intent.languages
+    if isinstance(op.argument, PresetRef):
+        return preset_matches(
+            current, current.intent.presets.resolve(op.argument.slot).configuration
+        )
+    if op.intent is Intent.SET_PEER_AUTO:
+        return lang.peer_source_mode == "auto"
+    if op.intent is Intent.SET_SELF_DST2:
+        return lang.secondary_target_language == (op.argument or "")
+    if (
+        op.intent in (Intent.SET_LANG_BOTH, Intent.SET_SELF_TARGET)
+        and lang.target_language != op.argument
+    ):
+        return False
+    return op.intent is Intent.SET_SELF_TARGET or (
+        lang.peer_source_mode == "manual" and lang.peer_source_language == op.argument
     )
+
+
+def _summary(rows: list[dict], omissions: bool = False) -> tuple[str, str | None]:
+    problems = [row for row in rows if row["status"] not in {"applied", "noop"}]
+    if not problems:
+        if omissions:
+            return "partial", "interpretation_omissions"
+        return ("noop" if all(row["status"] == "noop" for row in rows) else "applied"), None
+    priority = {"cancelled": 0, "degraded": 1, "failed": 2, "partial": 3, "rejected": 4}
+    problem = min(problems, key=lambda row: priority.get(row["status"], 5))
+    status = problem["status"]
+    if status != "cancelled" and (
+        len(problems) < len(rows) or any(row["status"] == "partial" for row in problems)
+    ):
+        status = "partial"
+    return ("rejected" if status == "skipped" else status), problem["reason"]
+
+
+def _reject(row: dict, exc: _Denied) -> None:
+    row.update(status=exc.status, reason=exc.code, reasons=list(exc.reasons))
 
 
 class VoiceCommandExecution:
@@ -262,7 +286,11 @@ class VoiceCommandExecution:
         return result
 
     async def _read[T](self, run: _Run, work: Coroutine[object, object, T]) -> T:
-        value = await self._owned_read(run, work)
+        try:
+            value = await self._owned_read(run, work)
+        except (OSError, RuntimeError) as exc:
+            self._guard(run)
+            raise _Denied(type(exc).__name__, status="failed") from exc
         self._guard(run)
         return value
 
@@ -330,7 +358,8 @@ class VoiceCommandExecution:
     def _guard(self, run: _Run) -> None:
         self._guard_authority(run)
         if run.revision != self.control._current_revision():
-            raise _Denied("revision_conflict")
+            run.reason = "revision_conflict"
+            raise asyncio.CancelledError
 
     def _states(self, keys: tuple[str, ...] = CONTROLS) -> dict[str, ControlState]:
         control = self.control
@@ -364,15 +393,22 @@ class VoiceCommandExecution:
             )
         if "translation" in keys:
             if control.translation_control_state is None:
-                raise _Denied("translation_owner_unavailable")
-            desired, enabled, ready = control.translation_control_state()
-            matched = (enabled and ready) if desired else not enabled
-            states["translation"] = ControlState(
-                desired,
-                enabled and ready,
-                matched,
-                None if matched else "translation_not_converged",
-            )
+                state = control.application.state()
+                states["translation"] = ControlState(
+                    state.translation_enabled,
+                    state.translation_enabled and state.translation_runtime_ready,
+                    False,
+                    "translation_owner_unavailable",
+                )
+            else:
+                desired, enabled, ready = control.translation_control_state()
+                matched = (enabled and ready) if desired else not enabled
+                states["translation"] = ControlState(
+                    desired,
+                    enabled and ready,
+                    matched,
+                    None if matched else "translation_not_converged",
+                )
         if "captions" in keys:
             states["captions"] = captions_state(control.application.output_status()["overlay"])
         return states
@@ -413,12 +449,11 @@ class VoiceCommandExecution:
             "configuration_converged": self.control.application.preset_runtime_converged(current),
         }
 
-    def _owners(self, settings: AppSettingsVNext, desired: dict[str, bool], step: _Step) -> None:
+    def _owners(
+        self, settings: AppSettingsVNext, desired: dict[str, bool], key: str | None = None
+    ) -> None:
         control = self.control
-        enabling = {key for key, enabled in step.controls if enabled}
-        if step.candidate is not None:
-            enabling.update(key for key in ("talk", "listen", "translation") if desired[key])
-        if enabling & {"talk", "listen"}:
+        if key in {"talk", "listen"} or (key is None and (desired["talk"] or desired["listen"])):
             if (
                 control.pipeline.local_asr_runtime is None
                 or control.pipeline.local_asr_runtime.snapshot.closed
@@ -446,21 +481,14 @@ class VoiceCommandExecution:
                 ):
                     raise _Denied("gpu_device_unavailable")
         if (
-            step.candidate is not None or "translation" in enabling
-        ) and control.pipeline.translation_runtime_configuration is None:
+            key in {None, "translation"}
+            and control.pipeline.translation_runtime_configuration is None
+        ):
             raise _Denied("translation_runtime_unavailable")
-        if "captions" in enabling:
+        if key == "captions":
             output = control.application.output_status()["overlay"]
             if not output["settings_available"] or output["ingress_stopped"]:
                 raise _Denied("overlay_unavailable")
-
-    @staticmethod
-    def _resources(step: _Step) -> frozenset[str] | None:
-        if step.candidate is not None:
-            return None
-        return frozenset(
-            group for key, on in step.controls if on for group in _RESOURCE_GROUPS[key]
-        )
 
     def _peer_capture(self):
         pipeline = self.control.pipeline.current
@@ -505,18 +533,12 @@ class VoiceCommandExecution:
             return None
         return attached
 
-    async def _project_peer(
+    async def _check_peer(
         self,
         run: _Run,
         current: AppSettingsVNext,
-        step: _Step,
-        listen: bool,
         attached: PeerCaptureSessionConfig | None,
-    ) -> PeerCaptureSessionConfig | None:
-        if not listen:
-            return None
-        if step.candidate is None and ("listen", True) not in step.controls:
-            return attached
+    ) -> None:
         peer = self._peer_capture()
         if peer is None:
             raise _Denied("peer_capture_unavailable")
@@ -528,238 +550,273 @@ class VoiceCommandExecution:
         if not config.retains_source(attached):
             if reason := await self._read(run, peer.target_problem(config)):
                 raise _Denied(reason)
-        return config
 
-    async def _preflight(self, run: _Run, ops: tuple[Operation, ...], rows: list[dict]) -> None:
-        control = self.control
-        current = control.settings.require_committed()
+    def _validate(self, run: _Run) -> None:
+        current = self.control.settings.require_committed()
         catalog = DecisionContext(
             tuple(CatalogSlot(s.slot, s.alias, s.revision) for s in current.intent.presets.slots)
         )
-        for op, row in zip(ops, rows, strict=True):
+        for op, row in zip(run.goals, run.receipt["goals"], strict=True):
             arg = op.argument
             value = arg.slot if isinstance(arg, PresetRef) else row["argument"]
-            try:
-                bound = bind_operation(op.intent, value, catalog)
-                if isinstance(arg, PresetRef) and bound.argument != arg:
-                    raise _Denied("slot_revision_conflict")
-                if type(bound.argument) is not type(arg):
-                    raise RejectedDecision("invalid_operand")
-            except (RejectedDecision, _Denied) as exc:
-                row["preflight_error"] = {
-                    "code": exc.code if isinstance(exc, _Denied) else str(exc)
-                }
-                raise
-        validate_goals(ops)
-        desired = {key: state.desired for key, state in self._states().items()}
-        attached = self._attached_peer() if desired["listen"] else None
-        gpu = self._active_gpu()
-        consent = control.application.state().peer_translation_eula_accepted is True
-        checks = []
-        candidates = []
-        row = rows[0]
-        try:
-            for op, row in zip(ops, rows, strict=True):
-                self._guard(run)
-                step = _step(op, current, consent)
-                if step.candidate is not None:
-                    current = step.candidate
-                if step.controls:
-                    for key, on in step.controls:
-                        desired[key] = on
-                        self._owners(current, desired, _Step(controls=((key, on),)))
-                        if key in {"talk", "listen"}:
-                            gpu = gpu.after_capture(
-                                "self" if key == "talk" else "peer", current, on
-                            )
-                else:
-                    self._owners(current, desired, step)
-                if step.candidate is not None:
-                    requested = GpuCaptureSelection.requested(
-                        current, desired["talk"], desired["listen"]
-                    )
-                    attached = self._after_preset(gpu, requested, desired, attached)
-                    gpu = requested
-                attached = await self._project_peer(run, current, step, desired["listen"], attached)
-                resources = self._resources(step)
-                if resources is None or resources:
-                    checks.append((row, step))
-                    candidates.append((current, resources))
-            if candidates:
-                if control.preset_readiness is None:
-                    raise _Denied("readiness_unavailable")
-                readiness = await self._read(
-                    run, control.preset_readiness.inspect_scopes(candidates)
-                )
-                for (row, step), reasons in zip(checks, readiness, strict=True):
-                    if step.slot:
-                        problem = control._preset_extension_problem(
-                            step.slot,
-                            step.candidate,
-                            control._selected_http_extension(step.candidate),
-                        )
-                        if problem:
-                            raise _Denied("configuration_unavailable", (problem,))
-                    if reasons:
-                        raise _Denied("configuration_unavailable", reasons)
-        except _Denied as exc:
-            row["preflight_error"] = {"code": exc.code, "reasons": list(exc.reasons)}
-            raise
-        self._guard(run)
+            bound = bind_operation(op.intent, value, catalog)
+            if isinstance(arg, PresetRef) and bound.argument != arg:
+                raise _Denied("slot_revision_conflict")
+            if type(bound.argument) is not type(arg) or bound.intent is not op.intent:
+                raise RejectedDecision("invalid_operand")
+        validate_goals(run.goals)
 
-    async def _execute(self, run: _Run) -> None:
-        run.started = True
-        rows = run.receipt["goals"]
-        ops = run.goals
-        row = None
-        status, reason = "failed", "execution_failed"
-        try:
-            with diagnostic_operation(
-                self.control.instance_id, run.receipt["operation_id"], run.receipt["request_id"]
-            ):
-                self._guard(run)
-                await self._preflight(run, ops, rows)
-                contended = self.control._resource_lock.locked() or self.control._lock.locked()
-                async with self.control.voice_mutation_lock():
-                    if contended:
-                        await self._preflight(run, ops, rows)
-                    for op, row in zip(ops, rows, strict=True):
-                        self._guard(run)
-                        row["status"] = "pending"
-                        await self._apply(run, op, row)
-                        if row["status"] not in {"applied", "noop", "partial"}:
-                            status, reason = row["status"], row.get("reason")
-                            break
-                        self._guard(run)
-                    else:
-                        if any(r["status"] == "partial" for r in rows):
-                            status, reason = "partial", "desktop_peer_consent_required"
-                        elif run.receipt["omissions"]:
-                            status, reason = "partial", "interpretation_omissions"
-                        else:
-                            status = (
-                                "noop" if all(r["status"] == "noop" for r in rows) else "applied"
-                            )
-                            reason = None
-        except _Denied as exc:
-            status, reason = "rejected", exc.code
-            if row is not None and row["status"] == "pending":
-                row.update(status="rejected", reason=reason, reasons=list(exc.reasons))
-        except RejectedDecision as exc:
-            status, reason = "rejected", str(exc)
-        except asyncio.CancelledError:
-            status, reason = "cancelled", run.reason or "interrupted"
-        except Exception as exc:
-            status, reason = "failed", type(exc).__name__
-        finally:
-            if row is not None and row["status"] == "pending":
-                row.update(status=status, reason=reason)
-            self._finish(run, status, reason)
-
-    async def _apply(self, run: _Run, op: Operation, row: dict) -> None:
+    async def _configuration(
+        self,
+        run: _Run,
+        goals: tuple[Operation, ...],
+        desired: dict[str, bool],
+        gpu: GpuCaptureSelection,
+    ) -> tuple[_Configuration | None, dict[Operation, _Denied]]:
         control = self.control
         current = control.settings.require_committed()
-        if op.intent is Intent.STATUS:
-            row.update(status="applied", observation=self._status(current))
-            return
-        step = _step(
-            op, current, control.application.state().peer_translation_eula_accepted is True
-        )
-        desired = {key: state.desired for key, state in self._states().items()}
-        desired.update(step.controls)
-        self._owners(step.candidate or current, desired, step)
-        if step.candidate is not None:
-            extension, reasons = await self._read(
-                run, control._inspect_candidate(step.candidate, step.slot)
-            )
-            if not reasons:
-                requested = GpuCaptureSelection.requested(
-                    step.candidate, desired["talk"], desired["listen"]
+        errors = {}
+        preset = goals[0] if goals and goals[0].intent is Intent.APPLY_PRESET else None
+        languages = goals[1:] if preset else goals
+        bases = []
+        if preset:
+            slot = current.intent.presets.resolve(preset.argument.slot)
+            if slot.invalid_configuration or slot.configuration is None:
+                errors[preset] = _Denied(
+                    "invalid_snapshot_resave" if slot.invalid_configuration else "empty_preset"
                 )
+            else:
+                bases.append((slot, materialize_preset(current, slot.configuration)))
+        if languages:
+            bases.append((None, current))
+        for slot, base in bases:
+            prefix = (preset,) if slot else ()
+            for count in range(len(languages), -1 if slot else 0, -1):
+                candidates = []
+                for subset in combinations(languages, count):
+                    selected = prefix + subset
+                    try:
+                        candidate = _override(base, subset)
+                        self._owners(candidate, desired)
+                        if slot and (
+                            problem := control._preset_extension_problem(
+                                slot, candidate, control._selected_http_extension(candidate)
+                            )
+                        ):
+                            raise _Denied("configuration_unavailable", (problem,))
+                        if control.preset_readiness is None:
+                            raise _Denied("readiness_unavailable")
+                    except _Denied as exc:
+                        errors.update(dict.fromkeys(selected, exc))
+                    else:
+                        candidates.append(_Configuration(selected, candidate, slot))
+                if not candidates:
+                    continue
+                try:
+                    checks = await self._read(
+                        run,
+                        control.preset_readiness.inspect_scopes(
+                            [(option.candidate, None) for option in candidates]
+                        ),
+                    )
+                except _Denied as exc:
+                    return None, {op: errors.get(op, exc) for op in goals}
+                for option, reasons in zip(candidates, checks, strict=True):
+                    try:
+                        if reasons:
+                            raise _Denied("configuration_unavailable", reasons)
+                        if desired["listen"]:
+                            requested = GpuCaptureSelection.requested(
+                                option.candidate, desired["talk"], True
+                            )
+                            attached = self._after_preset(
+                                gpu, requested, desired, self._attached_peer()
+                            )
+                            await self._check_peer(run, option.candidate, attached)
+                    except _Denied as exc:
+                        errors.update(dict.fromkeys(option.goals, exc))
+                    else:
+                        return option, {op: errors[op] for op in goals if op not in option.goals}
+        return None, errors
+
+    async def _check_toggle(
+        self,
+        run: _Run,
+        key: str,
+        enabled: bool,
+        current: AppSettingsVNext,
+        desired: dict[str, bool],
+        *,
+        preflight: bool,
+    ) -> None:
+        control = self.control
+        if key == "translation" and control.translation_control_state is None:
+            raise _Denied("translation_owner_unavailable")
+        if not enabled:
+            return
+        if (
+            key == "listen"
+            and control.application.state().peer_translation_eula_accepted is not True
+        ):
+            raise _Denied("desktop_peer_consent_required")
+        self._owners(current, desired, key)
+        if key == "listen":
+            await self._check_peer(run, current, self._attached_peer())
+        if groups := _RESOURCE_GROUPS[key]:
+            readiness = control.preset_readiness
+            if readiness is None:
+                raise _Denied("readiness_unavailable")
+            resources = frozenset(groups)
+            checks = (
+                readiness.inspect_scopes([(current, resources)])
+                if preflight
+                else readiness.inspect((current,), resources=resources)
+            )
+            reasons = (await self._read(run, checks))[0]
+            if reasons:
+                raise _Denied("configuration_unavailable", reasons)
+        self._owners(current, desired, key)
+
+    def _desired(self) -> dict[str, bool]:
+        return {key: state.desired for key, state in self._states(("talk", "listen")).items()}
+
+    async def _preflight(
+        self, run: _Run, config: tuple[Operation, ...], switches: dict[str, dict]
+    ) -> tuple[_Configuration | None, dict[Operation, _Denied], dict[str, _Denied]]:
+        current = self.control.settings.require_committed()
+        desired = self._desired()
+        gpu = self._active_gpu() if config else GpuCaptureSelection()
+        denied = {}
+        for key, fact in switches.items():
+            if not fact["requested"]:
+                desired[key] = False
+                if key in {"talk", "listen"}:
+                    gpu = gpu.after_capture("self" if key == "talk" else "peer", current, False)
+        option, errors = await self._configuration(run, config, desired, gpu)
+        projected = option.candidate if option else current
+        for key, fact in switches.items():
+            if fact["requested"]:
+                next_desired = {**desired, key: True}
+                try:
+                    await self._check_toggle(
+                        run, key, True, projected, next_desired, preflight=True
+                    )
+                except _Denied as exc:
+                    denied[key] = exc
+                else:
+                    desired = next_desired
+        return option, errors, denied
+
+    async def _apply_configuration(
+        self, run: _Run, option: _Configuration, rows: dict[Operation, dict]
+    ) -> dict:
+        control = self.control
+        current = control.settings.require_committed()
+        candidate = option.candidate
+        desired = self._desired()
+        for op in option.goals:
+            rows[op]["status"] = "pending"
+        result = {}
+        unchanged = ()
+        try:
+            extension, reasons = await self._read(
+                run, control._inspect_candidate(candidate, option.slot)
+            )
+            if reasons:
+                raise _Denied("configuration_unavailable", reasons)
+            if desired["listen"]:
+                requested = GpuCaptureSelection.requested(candidate, desired["talk"], True)
                 attached = self._after_preset(
                     self._active_gpu(), requested, desired, self._attached_peer()
                 )
-                await self._project_peer(run, step.candidate, step, desired["listen"], attached)
-                self._owners(step.candidate, desired, step)
+                await self._check_peer(run, candidate, attached)
+            self._owners(candidate, desired)
             self._guard(run)
+            if len(option.goals) > 1 and control.application.preset_runtime_converged(current):
+                unchanged = tuple(op for op in option.goals if _already_configured(current, op))
             with control.results.capture(revision=control._current_revision) as captured:
                 try:
                     result = await control._apply_checked_candidate(
-                        current, step.candidate, run.revision, extension, reasons
+                        current, candidate, run.revision, extension, ()
                     )
                 finally:
                     if captured.committed_revision is not None:
-                        row.update(saved=True, committed_revision=captured.committed_revision)
-            run.revision = control._current_revision()
-            row.update(result)
-            if row["status"] not in {"noop", "applied"}:
-                row["reason"] = result.get("error", {}).get(
-                    "code", "runtime_not_converged" if result.get("saved") else result["status"]
+                        result.update(saved=True, committed_revision=captured.committed_revision)
+                    if captured.current and captured.current.diagnostics:
+                        result["reason"] = captured.current.diagnostics.code
+                    run.revision = control._current_revision()
+            status = result["status"]
+            if status not in {"noop", "applied"}:
+                result.setdefault(
+                    "reason",
+                    result.get("error", {}).get(
+                        "code", "runtime_not_converged" if result.get("saved") else status
+                    ),
                 )
-                row["status"] = {"persistence_failed": "failed", "interrupted": "cancelled"}.get(
-                    row["status"], row["status"]
+                result["status"] = {"persistence_failed": "failed", "interrupted": "cancelled"}.get(
+                    status, status
                 )
-            return
-        if required := self._resources(step):
-            reasons = (
-                await self._read(
-                    run, control.preset_readiness.inspect((current,), resources=required)
-                )
-            )[0]
-            if reasons:
-                raise _Denied("configuration_unavailable", reasons)
-        if ("listen", True) in step.controls:
-            await self._project_peer(run, current, step, True, self._attached_peer())
-        self._guard(run)
-        self._owners(current, desired, step)
-        facts = row["controls"] = {
-            key: {"requested": on, "status": "unattempted"} for key, on in step.controls
-        }
-        if step.consent_blocked:
-            facts["listen"] = {
-                "requested": True,
-                "status": "skipped",
-                "reason": "desktop_peer_consent_required",
-                "unchanged": asdict(self._states(("listen",))["listen"]),
-            }
-        dispatched = False
-        for key, enabled in step.controls:
-            self._guard(run)
-            before = self._states((key,))[key]
-            fact = facts[key] = {"requested": enabled, "before": asdict(before)}
+        except _Denied as exc:
+            _reject(result, exc)
+        except Exception as exc:
+            result.update(
+                status="degraded" if result.get("saved") else "failed",
+                reason=type(exc).__name__,
+                runtime_converged=False,
+            )
+        finally:
+            for op in option.goals:
+                if (
+                    option.slot
+                    and op.intent is not Intent.APPLY_PRESET
+                    and result.get("status") in {"rejected", "failed"}
+                    and not result.get("saved")
+                ):
+                    rows[op]["status"] = "unattempted"
+                elif op in unchanged and result.get("status") == "applied":
+                    rows[op].update(status="noop", saved=True, runtime_converged=True)
+                else:
+                    rows[op].update(result)
+        return result
+
+    async def _toggle(self, run: _Run, key: str, fact: dict, denial: _Denied | None) -> None:
+        control = self.control
+        enabled = fact["requested"]
+        before = self._states((key,))[key]
+        fact.update(status="pending", before=asdict(before))
+        try:
+            if (
+                key == "listen"
+                and enabled
+                and control.application.state().peer_translation_eula_accepted is not True
+            ):
+                fact.update(status="skipped", reason="desktop_peer_consent_required")
+                return
             if before.matches(enabled):
                 fact["status"] = "noop"
-                continue
-            row["status"] = "pending"
-            fact["status"] = "pending"
-            try:
-                if dispatched and key == "listen" and enabled:
-                    try:
-                        await self._project_peer(run, current, step, True, self._attached_peer())
-                    except _Denied as exc:
-                        fact.update(status="rejected", reason=exc.code)
-                        raise
-                dispatched = True
-                with control.results.capture(revision=control._current_revision) as captured:
-                    try:
-                        result = await control.dispatch_voice_toggle(
-                            key, enabled, run.receipt["operation_id"]
-                        )
-                    finally:
-                        if captured.committed_revision is not None:
-                            fact.update(saved=True, committed_revision=captured.committed_revision)
-                run.revision = control._current_revision()
-            finally:
-                after = self._states((key,))[key]
-                fact["after"] = asdict(after)
-                if fact["status"] == "pending":
-                    fact["status"] = (
-                        "applied"
-                        if after.matches(enabled)
-                        else "cancelled" if run.reason else "failed"
+                return
+            if denial:
+                raise denial
+            current = control.settings.require_committed()
+            desired = self._desired()
+            desired[key] = enabled
+            await self._check_toggle(run, key, enabled, current, desired, preflight=False)
+            self._guard(run)
+            with control.results.capture(revision=control._current_revision) as captured:
+                try:
+                    result = await control.dispatch_voice_toggle(
+                        key, enabled, run.receipt["operation_id"]
                     )
-            if result["status"] != "applied" or not after.matches(enabled):
-                status = {
+                finally:
+                    if captured.committed_revision is not None:
+                        fact.update(saved=True, committed_revision=captured.committed_revision)
+                    run.revision = control._current_revision()
+            after = self._states((key,))[key]
+            status = result["status"]
+            if status == "applied" and after.matches(enabled):
+                fact["status"] = "applied"
+            else:
+                fact["status"] = {
                     "action_required": (
                         "degraded"
                         if after.desired != before.desired or fact.get("saved")
@@ -768,18 +825,127 @@ class VoiceCommandExecution:
                     "persistence_failed": "failed",
                     "interrupted": "cancelled",
                     "applied": "degraded",
-                }.get(result["status"], result["status"])
-                why = (
-                    result.get("reason") or result.get("action") or after.reason or result["status"]
+                }.get(status, status)
+                fact["reason"] = (
+                    result.get("reason") or result.get("action") or after.reason or status
                 )
-                fact.update(status=status, reason=why)
-                row.update(status=status, reason=why)
-                break
-        else:
-            row["status"] = (
-                "partial"
-                if step.consent_blocked
-                else "applied" if any(f["status"] == "applied" for f in facts.values()) else "noop"
+        except _Denied as exc:
+            _reject(fact, exc)
+        except Exception as exc:
+            fact.update(
+                status="degraded" if fact.get("saved") else "failed", reason=type(exc).__name__
             )
-            if step.consent_blocked:
-                row["reason"] = "desktop_peer_consent_required"
+        finally:
+            after = self._states((key,))[key]
+            fact["after"] = asdict(after)
+            if fact["status"] == "pending":
+                fact["status"] = "applied" if after.matches(enabled) else "cancelled"
+                if fact["status"] == "cancelled":
+                    fact["reason"] = run.reason or "interrupted"
+
+    async def _configure(
+        self,
+        run: _Run,
+        rows: dict[Operation, dict],
+        goals: tuple[Operation, ...],
+        option: _Configuration | None,
+        errors: dict[Operation, _Denied],
+    ) -> bool:
+        while option:
+            result = await self._apply_configuration(run, option, rows)
+            self._guard(run)
+            if result["status"] == "cancelled":
+                raise asyncio.CancelledError
+            if result["status"] in {"applied", "noop"} or result.get("saved"):
+                break
+            if not option.slot or len(goals) == 1:
+                break
+            option, errors = await self._configuration(
+                run, goals[1:], self._desired(), self._active_gpu()
+            )
+        for op, exc in errors.items():
+            _reject(rows[op], exc)
+        return any(rows[op]["status"] not in {"applied", "noop"} for op in goals)
+
+    async def _dispatch(self, run: _Run, rows: dict[Operation, dict]) -> None:
+        switches = {}
+        config = []
+        for op, row in rows.items():
+            if values := _controls(op):
+                facts = row["controls"] = {
+                    key: {"requested": on, "status": "unattempted"} for key, on in values.items()
+                }
+                switches.update(facts)
+            elif op.intent is not Intent.STATUS:
+                config.append(op)
+        goals = tuple(config)
+        if switches or goals:
+            option, errors, denied = await self._preflight(run, goals, switches)
+            self._guard(run)
+            changed = False
+            for key, fact in switches.items():
+                if not fact["requested"]:
+                    await self._toggle(run, key, fact, None)
+                    self._guard(run)
+                    if fact["status"] == "cancelled":
+                        raise asyncio.CancelledError
+                    changed |= fact["status"] != "noop"
+            if goals:
+                if changed:
+                    option, errors = await self._configuration(
+                        run, goals, self._desired(), self._active_gpu()
+                    )
+                changed |= await self._configure(run, rows, goals, option, errors)
+            for key, fact in switches.items():
+                if fact["requested"]:
+                    self._guard(run)
+                    await self._toggle(run, key, fact, None if changed else denied.get(key))
+                    self._guard(run)
+                    if fact["status"] == "cancelled":
+                        raise asyncio.CancelledError
+                    changed |= fact["status"] not in {"noop", "applied"}
+        for op, row in rows.items():
+            if op.intent is Intent.STATUS:
+                self._guard(run)
+                row.update(
+                    status="applied",
+                    observation=self._status(self.control.settings.require_committed()),
+                )
+
+    async def _execute(self, run: _Run) -> None:
+        run.started = True
+        rows = run.receipt["goals"]
+        status, reason = "failed", "execution_failed"
+        try:
+            with diagnostic_operation(
+                self.control.instance_id, run.receipt["operation_id"], run.receipt["request_id"]
+            ):
+                self._guard(run)
+                self._validate(run)
+                async with self.control.voice_mutation_lock():
+                    self._guard(run)
+                    await self._dispatch(run, dict(zip(run.goals, rows, strict=True)))
+                    self._guard(run)
+                    reason = None
+        except _Denied as exc:
+            status, reason = "rejected", exc.code
+        except RejectedDecision as exc:
+            status, reason = "rejected", str(exc)
+        except asyncio.CancelledError:
+            status, reason = "cancelled", run.reason or "interrupted"
+        except Exception as exc:
+            status, reason = "failed", type(exc).__name__
+        finally:
+            for row in rows:
+                if row["status"] == "pending":
+                    row.update(status=status, reason=reason)
+                if facts := row.get("controls"):
+                    if all(f["status"] != "unattempted" for f in facts.values()):
+                        row["status"], why = _summary(list(facts.values()))
+                        if why:
+                            row["reason"] = why
+                    elif any(f["status"] != "unattempted" for f in facts.values()):
+                        row.update(status=status, reason=reason)
+            if reason is None:
+                status, reason = _summary(rows, bool(run.receipt["omissions"]))
+            self._finish(run, status, reason)

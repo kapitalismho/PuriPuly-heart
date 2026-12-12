@@ -188,9 +188,7 @@ async def peer_host(composed, tmp_path, monkeypatch):
     return start
 
 
-async def test_coordinated_gpu_preset_guards_process_before_prefix_but_in_place_handoff_survives(
-    peer_host, monkeypatch
-):
+async def test_coordinated_gpu_preset_guards_process_but_preserves_independent_status(peer_host):
     host = await peer_host()
     assert (await host.execute(LISTEN))["status"] == "applied"
     assert (
@@ -204,15 +202,11 @@ async def test_coordinated_gpu_preset_guards_process_before_prefix_but_in_place_
     assert host.sources == [old_source] and old_source.close_calls == 0
     before = host.path.read_bytes()
 
-    async def unexpected_caption_start(*args, **kwargs):
-        pytest.fail("caption mutation dispatched before resolving preset target")
-
-    monkeypatch.setattr(type(host.app), "set_overlay_enabled", unexpected_caption_start)
     preset = ("apply_preset", 1)
-    blocked = await host.execute(("toggle_captions", True), preset, STATUS)
-    assert blocked["status"] == "rejected" and blocked["reason"] == "ambiguous", blocked
-    assert all(row["status"] == "unattempted" for row in blocked["goals"])
-    assert blocked["goals"][0]["intent"] == "apply_preset"
+    blocked = await host.execute(("toggle_captions", False), preset, STATUS)
+    assert blocked["status"] == "partial" and blocked["reason"] == "ambiguous", blocked
+    assert [row["status"] for row in blocked["goals"]] == ["rejected", "noop", "applied"]
+    assert blocked["goals"][-1]["observation"]["controls"]["listen"]["effective"]
     assert host.path.read_bytes() == before and old_source.close_calls == 0
     assert not host.first.is_closed and host.capture.snapshot.effective_active
     host.snapshots.pop(0)

@@ -244,14 +244,35 @@ async def test_all_consent_exception_continues_to_real_status_and_all_off_releas
         (("set_self_dst2", "en"), "duplicate_target_language"),
     ],
 )
-async def test_invalid_tail_rejects_whole_including_all_exception(tmp_path, tail, reason):
+async def test_invalid_configuration_preserves_permitted_all_effects(tmp_path, tail, reason):
     h = VoiceHarness(tmp_path / "settings.json")
-    path = h.settings.path
-    before = path.read_bytes()
+    before = h.settings.require_committed().intent.languages
     r = await h.execute(("toggle_all", ALL_ON), tail)
-    assert r["status"] == "rejected" and r["reason"] == reason
-    assert [row["status"] for row in r["goals"]] == ["unattempted"] * 2
-    assert not h.activations and path.read_bytes() == before
+    assert r["status"] == "partial"
+    rejected = next(row for row in r["goals"] if row["intent"] == tail[0])
+    assert rejected["status"] == "rejected" and rejected["reason"] == reason
+    assert h.activations == [("talk", True), ("translation", True), ("captions", True)]
+    assert h.settings.require_committed().intent.languages == before
+
+
+async def test_empty_slot_does_not_gate_explicit_capture_and_captions(tmp_path):
+    h = VoiceHarness(tmp_path / "settings.json")
+    r = await h.execute(("toggle_talk", True), ("apply_preset", 2), ("toggle_captions", True))
+    assert r["status"] == "partial" and r["reason"] == "empty_preset"
+    assert [g["status"] for g in r["goals"]] == ["rejected", "applied", "applied"]
+    assert h.activations == [("talk", True), ("captions", True)]
+    assert h.settings.require_committed().intent.presets.resolve(2).configuration is None
+
+
+async def test_individual_listen_requires_consent_without_blocking_captions(tmp_path):
+    h = VoiceHarness(tmp_path / "settings.json")
+    denied = await h.execute(("toggle_listen", True))
+    assert denied["status"] == "rejected" and denied["reason"] == "desktop_peer_consent_required"
+    r = await h.execute(("toggle_listen", True), ("toggle_captions", True))
+    assert r["status"] == "partial" and h.activations == [("captions", True)]
+    fact = r["goals"][0]["controls"]["listen"]
+    assert fact["status"] == "skipped" and fact["before"] == fact["after"]
+    assert not h.consent and not h.settings.peer_translation_enabled()
 
 
 @pytest.mark.parametrize("captions", [False, "keep"])
@@ -289,26 +310,94 @@ async def test_omitted_action_is_not_executed_or_reported_as_full_success(tmp_pa
     assert r["goals"][-1]["observation"]["controls"]["captions"]["effective"]
 
 
-async def test_projected_preset_provider_and_later_language_writes_preflight_without_prefix(
-    tmp_path,
-):
+async def test_incompatible_override_keeps_preset_and_independent_changes(tmp_path):
     h = VoiceHarness(tmp_path / "settings.json")
     current = h.settings.require_committed()
     h.change_intent(peer_stt=replace(current.intent.peer_stt, provider="deepgram"))
     await h.operation("save", {"slot": 1})
     h.change_intent(peer_stt=current.intent.peer_stt)
-    before = h.settings.path.read_bytes()
     r = await h.execute(("toggle_captions", True), ("apply_preset", 1), ("set_peer_auto", None))
-    assert r["status"] == "rejected" and "Peer auto unsupported" in str(
-        r["goals"][2]["preflight_error"]
-    )
-    assert not h.activations and h.settings.path.read_bytes() == before
+    assert r["status"] == "partial" and "Peer auto unsupported" in str(r["goals"][2]["reasons"])
+    assert h.activations == [("captions", True)]
+    saved = h.settings.require_committed().intent
+    assert saved.peer_stt.provider == "deepgram" and saved.languages.peer_source_mode == "manual"
     r = await h.execute(("set_lang_both", "ja"), ("set_self_dst2", "ja"))
-    assert r["reason"] == "duplicate_target_language" and h.settings.path.read_bytes() == before
+    assert r["status"] == "partial" and r["reason"] == "duplicate_target_language"
+    lang = h.settings.require_committed().intent.languages
+    assert lang.target_language == lang.effective_peer_source == "ja"
+    assert not lang.secondary_target_language
+
+
+async def test_stale_slot_identity_stops_the_command(tmp_path):
+    h = VoiceHarness(tmp_path / "settings.json")
+    await h.operation("save", {"slot": 1})
     desired = h.desired(("toggle_talk", True), ("apply_preset", 1))
     await h.operation("rename", {"slot": 1, "alias": "Night"})
     stale = await h.control.wait(h.accept(h.admit(), desired), 2)
     assert stale["reason"] == "slot_revision_conflict" and not h.activations
+
+
+async def test_combined_candidate_swaps_targets_without_applying_an_intermediate_preset(tmp_path):
+    h = VoiceHarness(tmp_path / "settings.json")
+    cfg = h.settings.require_committed().intent
+    h.change_intent(languages=replace(cfg.languages, secondary_target_language="fr"))
+    await h.operation("save", {"slot": 1})
+    h.change_language("ja")
+    calls = []
+    apply = h.apply_preset_candidate
+
+    async def observed(candidate, **kwargs):
+        calls.append(candidate.intent.languages)
+        return await apply(candidate, **kwargs)
+
+    h.apply_preset_candidate = observed
+    r = await h.execute(
+        ("set_lang_both", "fr"), ("apply_preset", 1), ("set_self_dst2", "en"), STATUS
+    )
+    assert r["status"] == "applied" and not h.activations
+    (lang,) = calls
+    assert lang.target_language == lang.effective_peer_source == "fr"
+    assert lang.secondary_target_language == "en"
+    assert r["goals"][-1]["observation"]["presets"][0]["state"] == "modified"
+    assert (await h.execute(("apply_preset", 1)))["status"] == "applied"
+    restored = h.settings.require_committed().intent.languages
+    assert restored.target_language == "en" and restored.secondary_target_language == "fr"
+
+
+async def test_already_effective_direction_is_not_reported_as_changed_with_another(tmp_path):
+    h = VoiceHarness(tmp_path / "settings.json")
+    r = await h.execute(("set_self_target", "en"), ("set_peer_source", "fr"))
+    assert [g["status"] for g in r["goals"]] == ["noop", "applied"]
+    assert h.settings.require_committed().intent.languages.effective_peer_source == "fr"
+
+
+@pytest.mark.parametrize("override", [("set_peer_auto", None), ("set_self_target", "fr")])
+async def test_failed_preset_rechecks_override_and_talk_on_the_actual_provider(tmp_path, override):
+    h = VoiceHarness(tmp_path / "settings.json")
+    cfg = h.settings.require_committed().intent
+    h.change_intent(peer_stt=replace(cfg.peer_stt, provider="deepgram"))
+    await h.operation("save", {"slot": 1})
+    h.change_intent(peer_stt=cfg.peer_stt)
+    apply = h.apply_preset_candidate
+
+    async def fail_preset(candidate, **kwargs):
+        if candidate.intent.peer_stt.provider == "deepgram":
+            raise OSError("private path")
+        return await apply(candidate, **kwargs)
+
+    h.apply_preset_candidate = fail_preset
+    r = await h.execute(("apply_preset", 1), override, ("toggle_talk", True))
+    assert r["status"] == "partial" and r["goals"][0]["status"] == "failed"
+    assert "private path" not in str(r)
+    language = r["goals"][1]
+    assert language["status"] == "applied" and "reason" not in language
+    saved = h.settings.require_committed().intent
+    assert saved.peer_stt == cfg.peer_stt
+    if override[0] == "set_peer_auto":
+        assert saved.languages.peer_source_mode == "auto"
+    else:
+        assert saved.languages.target_language == "fr"
+    assert h.activations == [("talk", True)]
 
 
 async def test_preset_directional_and_symmetric_changes_do_not_start_inactive_channels(tmp_path):
@@ -347,19 +436,20 @@ async def test_preset_directional_and_symmetric_changes_do_not_start_inactive_ch
     assert not h.activations
 
 
-async def test_unexpected_activation_failure_preserves_commit_and_does_not_observe_tail(tmp_path):
+async def test_activation_failure_preserves_commit_continues_controls_and_observes_state(tmp_path):
     h = VoiceHarness(tmp_path / "settings.json")
     h.fail_targets.add("ja")
     r = await h.execute(("toggle_captions", True), ("set_self_target", "ja"), STATUS)
     prefix, failure, tail = r["goals"]
-    assert r["status"] == "degraded" and prefix["status"] == "applied" and h.overlay_ready
+    assert r["status"] == "partial" and prefix["status"] == "applied" and h.overlay_ready
     assert (
         failure["status"] == "degraded"
         and failure["saved"]
         and not failure["runtime_converged"]
         and failure["committed_revision"] == r["revision"]
     )
-    assert tail["status"] == "unattempted" and "observation" not in tail
+    assert tail["status"] == "applied" and not tail["observation"]["configuration_converged"]
+    assert tail["observation"]["controls"]["captions"]["effective"]
     assert h.settings.require_committed().intent.languages.target_language == "ja"
     assert (await h.execute(("set_self_target", "ja")))["status"] == "degraded"
     h.fail_targets.clear()
@@ -367,23 +457,21 @@ async def test_unexpected_activation_failure_preserves_commit_and_does_not_obser
     assert (await h.execute(("set_self_target", "ja")))["status"] == "noop"
 
 
-async def test_degraded_all_stops_at_coordinate_and_does_not_turn_consent_skip_into_success(
-    tmp_path,
-):
+async def test_degraded_all_continues_without_turning_consent_skip_into_success(tmp_path):
     h = VoiceHarness(tmp_path / "settings.json")
     h.unready.add("translation")
     r = await h.execute(("toggle_all", ALL_ON), STATUS)
     first, tail = r["goals"]
     assert (
-        r["status"] == first["status"] == "degraded"
-        and tail["status"] == "unattempted"
-        and "observation" not in tail
+        r["status"] == first["status"] == "partial"
+        and tail["status"] == "applied"
+        and tail["observation"]["controls"]["captions"]["effective"]
     )
     assert {key: f["status"] for key, f in first["controls"].items()} == {
         "talk": "applied",
         "listen": "skipped",
         "translation": "degraded",
-        "captions": "unattempted",
+        "captions": "applied",
     }
     assert first["controls"]["translation"]["after"] == {
         "desired": True,
@@ -402,14 +490,45 @@ async def test_degraded_all_stops_at_coordinate_and_does_not_turn_consent_skip_i
         ("readiness", "configuration_unavailable"),
     ],
 )
-async def test_known_owner_denial_rejects_prior_caption_change(tmp_path, gate, reason):
+async def test_owner_denial_only_blocks_listen(tmp_path, gate, reason):
     h = VoiceHarness(tmp_path / "settings.json")
     h.consent = True
     h.audio_test = gate == "audio"
     h.target_reason = reason if gate == "target" else None
     h.reasons = ("missing asset",) if gate == "readiness" else ()
     r = await h.execute(("toggle_captions", True), ("toggle_listen", True))
-    assert r["status"] == "rejected" and r["reason"] == reason and not h.activations
+    assert r["status"] == "partial" and r["reason"] == reason
+    assert h.activations == [("captions", True)] and h.overlay_ready
+
+
+async def test_resource_read_failure_does_not_block_unrelated_control(tmp_path):
+    h = VoiceHarness(tmp_path / "settings.json")
+
+    async def unavailable(scopes):
+        raise OSError("private asset path")
+
+    h.inspect_scopes = unavailable
+    r = await h.execute(("set_self_target", "ja"), ("toggle_talk", True), ("toggle_captions", True))
+    assert r["status"] == "partial" and "private asset path" not in str(r)
+    assert [row["status"] for row in r["goals"]] == ["failed", "failed", "applied"]
+    assert h.activations == [("captions", True)] and h.effective == "en"
+
+
+async def test_failed_toggle_does_not_claim_all_or_repeat_a_commit(tmp_path):
+    h = VoiceHarness(tmp_path / "settings.json")
+    original = h.set_translation_enabled
+
+    async def fails(value, **kwargs):
+        await original(value, **kwargs)
+        raise RuntimeError("private detail")
+
+    h.set_translation_enabled = fails
+    r = await h.execute(("toggle_all", ALL_ON), STATUS)
+    facts = r["goals"][0]["controls"]
+    assert r["status"] == "partial" and "private detail" not in str(r)
+    assert facts["translation"]["after"]["effective"]
+    assert facts["translation"]["status"] == "failed"
+    assert h.activations == [("talk", True), ("translation", True), ("captions", True)]
 
 
 async def test_replacement_progresses_while_old_preflight_cleanup_resists_cancellation(tmp_path):
@@ -624,8 +743,12 @@ async def test_direct_primary_write_cannot_retarget_inherited_peer_destination(t
     h.change_intent(languages=replace(current.intent.languages, peer_target_language=""))
     before = h.settings.path.read_bytes()
     r = await h.execute(("toggle_captions", True), (direct, "fr"), STATUS)
-    assert r["status"] == "rejected" and r["reason"] == "preset_managed_peer_target_would_change"
-    assert not h.activations and h.settings.path.read_bytes() == before
+    assert r["status"] == "partial" and r["reason"] == "preset_managed_peer_target_would_change"
+    assert h.activations == [("captions", True)] and h.settings.path.read_bytes() == before
+    assert (
+        r["goals"][2]["observation"]["languages"]["peer_source"]
+        == current.intent.languages.effective_peer_source
+    )
     assert (await h.execute(("set_self_target", current.intent.languages.target_language)))[
         "status"
     ] == "noop"
@@ -664,8 +787,9 @@ async def test_known_gpu_model_conflict_in_later_step_is_not_an_activation_attem
     h.consent = True
     before = h.settings.path.read_bytes()
     r = await h.execute(("toggle_captions", True), ("toggle_talk", True), ("toggle_listen", True))
-    assert r["status"] == "rejected" and r["reason"] == "model_change_requires_quiesce"
-    assert not h.activations and before == h.settings.path.read_bytes()
+    assert r["status"] == "partial" and r["reason"] == "model_change_requires_quiesce"
+    assert h.activations == [("captions", True), ("talk", True)]
+    assert before == h.settings.path.read_bytes()
 
 
 @pytest.mark.parametrize("op", [("set_self_target", "ja"), ("toggle_talk", True)])
@@ -723,7 +847,9 @@ async def test_all_hands_incompatible_gpu_between_explicit_channels_only(tmp_pat
     assert (await h.execute((f"toggle_{previous}", True)))["status"] == "applied"
     for retained in ("keep", True):
         r = await h.execute(("toggle_all", {**patch, previous: retained, next_: True}))
-        assert r["status"] == "rejected" and r["reason"] == "model_change_requires_quiesce"
+        assert r["status"] == ("rejected" if retained == "keep" else "partial")
+        assert r["reason"] == "model_change_requires_quiesce"
+        assert r["goals"][0]["controls"][next_]["status"] == "rejected"
     r = await h.execute(("toggle_all", {**patch, previous: False, next_: True}), STATUS)
     assert r["status"] == "applied"
     observed = r["goals"][1]["observation"]["controls"]
@@ -850,9 +976,10 @@ async def test_peer_attachment_projection_reuses_ambiguous_running_process_but_r
         assert h.settings.peer_translation_enabled() and not peer.snapshot.effective_active
         before = h.settings.path.read_bytes()
         r = await h.execute(("toggle_captions", True), candidate, STATUS)
-        assert r["status"] == "rejected" and r["reason"] == "ambiguous"
-        assert all(row["status"] == "unattempted" for row in r["goals"])
-        assert before == h.settings.path.read_bytes() and not h.overlay
+        assert r["status"] == "partial" and r["reason"] == "ambiguous"
+        observed = r["goals"][-1]["observation"]["controls"]
+        assert observed["captions"]["effective"] and not observed["listen"]["effective"]
+        assert before == h.settings.path.read_bytes() and h.overlay
         survivors.pop(0)
         r = await h.execute(candidate, STATUS)
         assert (
@@ -875,12 +1002,12 @@ async def test_running_peer_with_incompatible_signature_is_not_a_listen_noop(tmp
     state = (await h.execute(STATUS))["goals"][0]["observation"]["controls"]["listen"]
     assert state["desired"] and state["effective"] and not state["converged"]
     blocked = await h.execute(("toggle_captions", True), ("toggle_listen", True))
-    assert blocked["status"] == "rejected" and blocked["reason"] == "ambiguous" and not h.overlay
+    assert blocked["status"] == "partial" and blocked["reason"] == "ambiguous" and h.overlay
     h.target_reason = None
     fixed = await h.execute(("toggle_listen", True), STATUS)
     assert fixed["goals"][0]["status"] == "applied"
     assert fixed["goals"][1]["observation"]["controls"]["listen"]["converged"]
-    assert h.activations == [("listen", True), ("listen", True)]
+    assert h.activations == [("listen", True), ("captions", True), ("listen", True)]
 
 
 async def test_two_cancelled_dispatch_workers_hold_their_slots_until_the_reads_exit(tmp_path):
@@ -921,7 +1048,7 @@ async def test_two_cancelled_dispatch_workers_hold_their_slots_until_the_reads_e
     assert h.settings.require_committed().intent.languages.target_language == "en"
 
 
-async def test_lost_peer_start_eligibility_between_all_coordinates_stops_after_release(tmp_path):
+async def test_lost_peer_start_eligibility_between_coordinates_preserves_release(tmp_path):
     h = VoiceHarness(tmp_path / "settings.json")
     h.consent = True
     assert (await h.execute(("toggle_talk", True)))["status"] == "applied"
@@ -937,9 +1064,11 @@ async def test_lost_peer_start_eligibility_between_all_coordinates_stops_after_r
         STATUS,
     )
     first, tail = r["goals"]
-    assert r["status"] == "rejected" and r["reason"] == "target_exited"
+    assert r["status"] == "partial" and r["reason"] == "target_exited"
     assert (
         first["controls"]["talk"]["status"] == "applied"
         and first["controls"]["listen"]["status"] == "rejected"
     )
-    assert h.activations == [("talk", True), ("talk", False)] and tail["status"] == "unattempted"
+    assert h.activations == [("talk", True), ("talk", False)]
+    assert not tail["observation"]["controls"]["talk"]["effective"]
+    assert not tail["observation"]["controls"]["listen"]["effective"]

@@ -872,12 +872,11 @@ async def test_listen_without_selected_translation_extension_preserves_source_ca
     h.consent = True
     for command in [("set_self_target", "ja"), ("toggle_translation", True)]:
         denied = await h.execute(("toggle_captions", True), command)
-        assert denied["status"] == "rejected" and denied["reason"] == "configuration_unavailable"
-        assert any(
-            "HTTP translation extension" in s
-            for s in denied["goals"][1]["preflight_error"]["reasons"]
-        )
-        assert not h.activations
+        assert denied["status"] == "partial" and denied["reason"] == "configuration_unavailable"
+        goal = denied["goals"][1]
+        failure = goal["controls"]["translation"] if "controls" in goal else goal
+        assert any("HTTP translation extension" in s for s in failure["reasons"])
+        assert h.activations == [("captions", True)]
     h.control.pipeline.translation_runtime_configuration = None
     listen = (
         ("toggle_all", {"talk": "keep", "listen": True, "translation": "keep", "captions": "keep"})
@@ -885,7 +884,7 @@ async def test_listen_without_selected_translation_extension_preserves_source_ca
         else ("toggle_listen", True)
     )
     r = await h.execute(listen, STATUS)
-    assert r["status"] == "applied" and h.activations == [("listen", True)]
+    assert r["status"] == "applied" and h.activations == [("captions", True), ("listen", True)]
     controls = r["goals"][1]["observation"]["controls"]
     assert (
         controls["listen"]["effective"]
