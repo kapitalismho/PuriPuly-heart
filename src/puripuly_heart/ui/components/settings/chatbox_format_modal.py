@@ -16,7 +16,7 @@ from puripuly_heart.core.chatbox_format import (
     valid_chatbox_source_format,
 )
 from puripuly_heart.ui.components.modal_kit import (
-    CARD_HEIGHT,
+    CARD_DETAIL_SIZE,
     CARD_LABEL_SIZE,
     CARD_PADDING,
     CARD_RADIUS,
@@ -47,7 +47,6 @@ from puripuly_heart.ui.theme import (
 
 _MODES: tuple[ChatboxOutputMode, ...] = ("off", "on", "custom")
 _HEADER_HEIGHT = 40
-_COLUMNS_HEIGHT = _HEADER_HEIGHT + CARD_SPACING + CARD_HEIGHT * 3 + CARD_SPACING * 2
 _FORMAT_ERROR_SIZE = 14
 
 
@@ -110,10 +109,15 @@ class ChatboxFormatModal:
             )
             for mode in _MODES
         }
+        for card in self._mode_cards.values():
+            card.height = None
+            card.expand = True
         self._format_field = ft.TextField(
             dense=True,
+            multiline=True,
+            fit_parent_size=True,
             width=FILL_PARENT_WIDTH,
-            text_size=CARD_LABEL_SIZE,
+            text_size=CARD_DETAIL_SIZE,
             text_style=text_style(weight=ft.FontWeight.BOLD),
             border={
                 state: ft.NoInputBorder()
@@ -126,7 +130,7 @@ class ChatboxFormatModal:
             },
             filled=False,
             bgcolor=ft.Colors.TRANSPARENT,
-            content_padding=ft.Padding.symmetric(horizontal=20, vertical=16),
+            content_padding=ft.Padding.symmetric(horizontal=20, vertical=12),
             on_change=self._on_format_change,
             on_blur=self._commit,
             on_submit=self._commit,
@@ -164,19 +168,28 @@ class ChatboxFormatModal:
                     content=self._format_field,
                     bgcolor=COLOR_WINDOW_BACKGROUND,
                     border_radius=CARD_RADIUS,
+                    expand=1,
                 ),
-                _header_row(build_section_header(t("settings.chatbox_source.preview"))),
-                ft.Container(
-                    content=self._preview,
-                    bgcolor=COLOR_WINDOW_BACKGROUND,
-                    border_radius=CARD_RADIUS,
-                    padding=ft.Padding.all(CARD_PADDING),
-                    alignment=ft.Alignment.CENTER,
-                    expand=True,
+                ft.Container(height=0),
+                ft.Column(
+                    controls=[
+                        _header_row(build_section_header(t("settings.chatbox_source.preview"))),
+                        ft.Container(
+                            content=self._preview,
+                            bgcolor=COLOR_WINDOW_BACKGROUND,
+                            border_radius=CARD_RADIUS,
+                            padding=ft.Padding.all(CARD_PADDING),
+                            alignment=ft.Alignment.CENTER,
+                            expand=True,
+                        ),
+                    ],
+                    spacing=CARD_SPACING,
+                    expand=2,
+                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                 ),
             ],
             spacing=CARD_SPACING,
-            expand=True,
+            expand=3,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
         mode_column = ft.Column(
@@ -185,7 +198,7 @@ class ChatboxFormatModal:
                 *self._mode_cards.values(),
             ],
             spacing=CARD_SPACING,
-            expand=True,
+            expand=2,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
         self._dialog = build_modal_dialog(
@@ -194,8 +207,8 @@ class ChatboxFormatModal:
                 ft.Row(
                     controls=[format_column, mode_column],
                     spacing=MODAL_COLUMN_SPACING,
-                    vertical_alignment=ft.CrossAxisAlignment.START,
-                    height=_COLUMNS_HEIGHT,
+                    vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+                    expand=True,
                 ),
             ),
             on_dismiss=self._commit,
@@ -237,11 +250,13 @@ class ChatboxFormatModal:
         if field is not None:
             field.read_only = not custom
             field.color = COLOR_NEUTRAL_DARK if self._mode == "off" else COLOR_PRIMARY
-            field.value = {
-                "off": TRANSLATION_PLACEHOLDER,
-                "on": DEFAULT_CHATBOX_SOURCE_FORMAT,
-                "custom": self._custom_format,
-            }[self._mode]
+            field.value = _field_text(
+                {
+                    "off": TRANSLATION_PLACEHOLDER,
+                    "on": DEFAULT_CHATBOX_SOURCE_FORMAT,
+                    "custom": self._custom_format,
+                }[self._mode]
+            )
         self._show_format_error(None)
         self._refresh_preview()
 
@@ -260,7 +275,7 @@ class ChatboxFormatModal:
         field = self._format_field
         if field is None or self._mode != "custom":
             return
-        value = field.value or ""
+        value = _template_text(field.value or "")
         valid = valid_chatbox_source_format(value)
         if valid:
             self._custom_format = value
@@ -273,7 +288,7 @@ class ChatboxFormatModal:
             self._mode != "custom"
             or field is None
             or self._last_committed_formats is None
-            or valid_chatbox_source_format(field.value or "")
+            or valid_chatbox_source_format(_template_text(field.value or ""))
         ):
             return
         self._custom_format = self._last_committed_formats[1]
@@ -283,11 +298,15 @@ class ChatboxFormatModal:
         if self._preview is not None:
             original = t("settings.chatbox_source.sample_original")
             translation = t("settings.chatbox_source.sample_translation")
+            previous = (
+                t("settings.chatbox_source.sample_previous_original"),
+                t("settings.chatbox_source.sample_previous_translation"),
+            )
             source_format, _ = self._format_values()
             self._preview.value = (
                 translation
                 if self._mode == "off"
-                else format_chatbox_source(source_format, original, translation)
+                else format_chatbox_source(source_format, original, translation, previous)
             )
         if self._dialog is not None:
             update_control_if_mounted(self._dialog)
@@ -308,6 +327,14 @@ class ChatboxFormatModal:
         self._last_committed_formats = formats
         self._source_format = formats[0]
         self._on_commit(include_source, *formats)
+
+
+def _field_text(template: str) -> str:
+    return template.replace("\\n", "\n")
+
+
+def _template_text(value: str) -> str:
+    return value.replace("\r\n", "\n").replace("\n", "\\n")
 
 
 def _header_row(*controls: ft.Control) -> ft.Container:

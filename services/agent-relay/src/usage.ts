@@ -165,7 +165,9 @@ export async function coolDown(a: Accounting, scope: string, until: number) {
   a.cooldowns.set(scope, until);
 }
 
-export type Attempt = { model: Model; served?: unknown; usage?: unknown };
+// Why an attempt ended without a usable usage receipt. Recorded only when usage is missing.
+export type AttemptOutcome = 'provider_error' | 'network_error' | 'timeout' | 'aborted' | 'invalid_response' | 'interrupted';
+export type Attempt = { model: Model; served?: unknown; usage?: unknown; outcome?: AttemptOutcome };
 export type Recorder = { start(model: Model): Attempt; settle(): Promise<void> };
 export function usageRecorder(accounting: Accounting, context?: Pick<ExecutionContext, 'waitUntil'>): Recorder {
   const attempts: Attempt[] = [];
@@ -246,6 +248,11 @@ async function recordUsage(accounting: Accounting, attempts: Attempt[]): Promise
         cost_usd = cost_usd + excluded.cost_usd, unknown_cost_count = unknown_cost_count + excluded.unknown_cost_count`)
       .bind(accounting.day, attempt.model, servedModel(attempt.model, attempt.served) ? attempt.served : '',
         input, usage.output, usage.missing, cost, unknownCost ? 1 : 0));
+    if (usage.missing) {
+      statements.push(accounting.db.prepare(`INSERT INTO provider_missing_usage_daily (utc_date, model, outcome, attempts)
+        VALUES (?, ?, ?, 1) ON CONFLICT(utc_date, model, outcome) DO UPDATE SET attempts = attempts + 1`)
+        .bind(accounting.day, attempt.model, attempt.outcome ?? 'no_usage'));
+    }
     if (servedTerra && !usage.missing) {
       statements.push(accounting.db.prepare(`
         INSERT INTO terra_daily (utc_date, tokens) VALUES (?, ?)

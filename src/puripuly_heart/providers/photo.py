@@ -255,6 +255,7 @@ def _luna_payload(image: PreparedPhoto, target_language: str) -> dict:
     return {
         "model": "gpt-6-luna",
         "store": False,
+        "prompt_cache_options": {"mode": "explicit"},
         "reasoning": {"effort": "none"},
         "instructions": prompt.instructions,
         "input": [
@@ -695,6 +696,7 @@ class OpenAIPhotoConnection(_PhotoConnection):
         }
         if self._relayed:
             headers["User-Agent"] = network_clients.first_party_user_agent()
+            headers["X-Puripuly-Photo-Layout"] = "1"
         try:
             async with asyncio.timeout(self._timeout):
                 assert self._http is not None

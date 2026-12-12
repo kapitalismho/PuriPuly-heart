@@ -31,17 +31,19 @@ from puripuly_heart.core.voice_input.authority import VoiceInputEvent, VoiceInpu
 from puripuly_heart.core.voice_input.capture import VoiceCommandOutcome
 from puripuly_heart.providers import decision
 from tests.app.test_index_translation_composed import composed as composed
+from tests.app.test_index_translation_composed import index_settings, operation, wait_until
+from tests.core.test_voice_decisions import choices, native
 
 
 def _control(tmp_path, monkeypatch, *, rejected, sink=None, before_response=None):
     passphrase = "test-local"
-    key = "synthetic-gemini"
+    key = "synthetic-openrouter"
     path = tmp_path / "settings.json"
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", passphrase)
     EncryptedFileSecretStore(tmp_path / "keys.json", passphrase=passphrase).set(
-        "gemini_api_key", key
+        "openrouter_api_key", key
     )
-    s = AppSettingsVNext()
+    s = index_settings(AppSettingsVNext())
     slots = PresetSettings(
         slots=(
             PresetSlot(1, "Morning", 3),
@@ -62,10 +64,10 @@ def _control(tmp_path, monkeypatch, *, rejected, sink=None, before_response=None
             s.state,
             provider_verification=replace(
                 s.state.provider_verification,
-                gemini=ProviderVerificationEntry(
+                openrouter=ProviderVerificationEntry(
                     status="verified",
-                    provider="gemini",
-                    secret_key="gemini_api_key",
+                    provider="openrouter",
+                    secret_key="openrouter_api_key",
                     secret_fingerprint="sha256:" + hashlib.sha256(key.encode()).hexdigest(),
                     verifier_context={"flow": "key_probe"},
                 ),
@@ -88,34 +90,19 @@ def _control(tmp_path, monkeypatch, *, rejected, sink=None, before_response=None
         calls.append(body)
         if before_response is not None:
             await before_response()
-        assert request.headers["x-goog-api-key"] == key
-        assert body["generationConfig"]["responseMimeType"] == "application/json"
-        source = body["contents"][0]["parts"][0]["text"]
-        assert (
-            key not in source
-            and "openrouter_broker_base_url" not in source
-            and "revision" not in source
-        )
-        assert "Evening" in source and "private-transcript" in source
-        blocks = (
-            []
-            if rejected
-            else [
-                [{"intent": "apply_preset", "argument": 2}],
-                [{"intent": "toggle_talk", "argument": False}],
-                [{"intent": "status", "argument": None}],
-            ]
-        )
-        return httpx.Response(
-            200,
-            json={
-                "candidates": [
-                    {
-                        "finishReason": "STOP",
-                        "content": {"parts": [{"text": json.dumps({"blocks": blocks})}]},
-                    }
-                ]
-            },
+        assert request.headers["authorization"] == "Bearer " + key
+        assert str(request.url) == decision.DECIDER_ENDPOINT
+        source = body["state"]
+        assert key not in source and "openrouter_broker_base_url" not in source
+        assert "revision" not in source and "Evening" in source and "private-transcript" in source
+        if rejected:
+            return native(choices(scope="mention"))
+        return native(
+            choices(
+                preset="2",
+                talk="off" if "turn off my mic" in source else "absent",
+                unsupported="yes",
+            )
         )
 
     async def client():
@@ -142,7 +129,11 @@ def test_cli_returns_terminal_classification_without_changing_settings_or_publis
             await control.drain_operations()
 
     monkeypatch.setattr(commands, "request", request)
-    monkeypatch.setattr(commands.sys, "stdin", io.StringIO("private-transcript"))
+    monkeypatch.setattr(
+        commands.sys,
+        "stdin",
+        io.StringIO("Use preset Evening, turn off my mic and close private-transcript"),
+    )
     assert main(["--config", str(path), "voice-input", "interpret", "--stdin"]) == (
         4 if rejected else 0
     )
@@ -153,18 +144,20 @@ def test_cli_returns_terminal_classification_without_changing_settings_or_publis
         and receipt["instance_id"] == "owned-headless"
     )
     assert (
-        receipt["route"] == "gemini"
+        receipt["route"] == "openrouter_decider"
         and len(calls) == 1
         and receipt["status"] == ("rejected" if rejected else "accepted")
     )
     if rejected:
-        assert receipt["plan"] is None
+        assert receipt["settings"] is None
     else:
-        assert receipt["plan"]["blocks"] == [
-            [{"intent": "apply_preset", "argument": {"slot": 2, "revision": 5}}],
-            [{"intent": "toggle_talk", "argument": False}],
-            [{"intent": "status", "argument": None}],
-        ]
+        assert receipt["settings"] == {
+            "goals": [
+                {"intent": "apply_preset", "argument": {"slot": 2, "revision": 5}},
+                {"intent": "toggle_talk", "argument": False},
+            ],
+            "omissions": ["unsupported"],
+        }
     assert (
         path.read_bytes(),
         (tmp_path / "keys.json").read_bytes(),
@@ -246,7 +239,8 @@ async def test_read_only_query_preserves_native_capture_and_classification(tmp_p
 
     async def query():
         return await control.query(
-            "voice_input.interpret", {"transcript": "private-transcript diagnostic"}
+            "voice_input.interpret",
+            {"transcript": "Use preset Evening and close private-transcript diagnostic"},
         )
 
     try:
@@ -254,7 +248,11 @@ async def test_read_only_query_preserves_native_capture_and_classification(tmp_p
         assert (await query())["reason"] == "native_command_busy"
         assert not calls
         native.capture_outcome(
-            VoiceCommandOutcome("transcript_ready", turn, text="private-transcript native")
+            VoiceCommandOutcome(
+                "transcript_ready",
+                turn,
+                text="Use preset Evening and close private-transcript native",
+            )
         )
         await asyncio.wait_for(entered.wait(), 1)
         assert (await query())["reason"] == "native_command_busy"
@@ -265,8 +263,12 @@ async def test_read_only_query_preserves_native_capture_and_classification(tmp_p
             and outcomes[0].identity == turn
             and outcomes[0].result.status == "accepted"
         )
-        assert (await query())["status"] == "accepted" and len(calls) == 2
+        receipt = await query()
+        assert receipt["status"] == "accepted" and len(calls) == 2
+        assert receipt["settings"]["omissions"] == ["unsupported"]
+        assert outcomes[0].result.settings.omissions == ("unsupported",)
         queried_status = await control.query("voice_input.status", {})
+        assert "settings" not in queried_status["last_decision"]
         assert queried_status["last_decision"]["turn"] == turn.turn
         assert "private-transcript" not in str(queried_status)
         execution = await control.wait(queried_status["last_execution"]["operation_id"], 2)
@@ -299,7 +301,10 @@ async def test_new_native_admission_fences_old_query_but_failed_capture_does_not
     control, _, calls = _control(tmp_path, monkeypatch, rejected=False, before_response=pause)
 
     def query():
-        return control.query("voice_input.interpret", {"transcript": "private-transcript query"})
+        return control.query(
+            "voice_input.interpret",
+            {"transcript": "Use preset Evening and close private-transcript query"},
+        )
 
     old = asyncio.create_task(query())
     turn = VoiceInputIdentity("voice", 1, 1)
@@ -307,7 +312,7 @@ async def test_new_native_admission_fences_old_query_but_failed_capture_does_not
         await asyncio.wait_for(entered.wait(), 1)
         control.decisions.input_event(VoiceInputEvent("admitted", turn, 2, 0))
         retired = await asyncio.wait_for(old, 0.5)
-        assert retired["status"] == "cancelled" and retired["plan"] is None
+        assert retired["status"] == "cancelled" and retired["settings"] is None
         control.decisions.capture_outcome(VoiceCommandOutcome("failed", turn))
         new = VoiceInputIdentity("voice", 1, 2)
         control.decisions.capture_outcome(VoiceCommandOutcome("failed", new))
@@ -320,21 +325,67 @@ async def test_new_native_admission_fences_old_query_but_failed_capture_does_not
         await control.drain_operations()
 
 
-async def test_cli_translation_demand_qualifies_only_the_attached_kt_classifier(
-    composed, monkeypatch, capsys
-):
+async def test_late_native_result_cannot_replace_a_fresh_local_turn(tmp_path, monkeypatch):
+    held, release, settled = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    outcomes = []
+
+    async def pause():
+        held.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            await release.wait()
+
+    def observe(outcome):
+        outcomes.append(outcome)
+        if len(outcomes) == 3:
+            settled.set()
+
+    control, path, calls = _control(
+        tmp_path, monkeypatch, rejected=False, sink=observe, before_response=pause
+    )
+    before = path.read_bytes()
+    owner = control.decisions
+    owner._budget = 0.25
+
+    def submit(number, text):
+        turn = VoiceInputIdentity("gesture", 1, number)
+        owner.input_event(VoiceInputEvent("admitted", turn, number, 0))
+        owner.capture_outcome(VoiceCommandOutcome("capture_ready", turn))
+        owner.capture_outcome(VoiceCommandOutcome("transcript_ready", turn, text=text))
+
+    try:
+        submit(1, "Use preset Evening and close private-transcript")
+        await asyncio.wait_for(held.wait(), 1)
+        held.clear()
+        submit(2, "Choose preset Evening and close private-transcript")
+        await asyncio.wait_for(held.wait(), 1)
+        async with asyncio.timeout(1):
+            while len(outcomes) < 2:
+                await asyncio.sleep(0.005)
+        busy = await control.interpret_voice("Hide the words floating in front of me")
+        assert busy.reason == "transport_cleanup_busy"
+        submit(3, "마이크 꺼 줘")
+        await asyncio.wait_for(settled.wait(), 1)
+    finally:
+        release.set()
+        control.freeze_ingress()
+        await control.drain_operations()
+    assert [(o.identity.turn, o.result.status) for o in outcomes] == [
+        (1, "cancelled"),
+        (2, "unavailable"),
+        (3, "accepted"),
+    ]
+    assert outcomes[1].result.reason == "deadline"
+    assert outcomes[2].result.route == "local"
+    assert len(calls) == 2 and path.read_bytes() == before
+    assert owner.last["turn"] == 3 and "private-transcript" not in str(owner.last)
+
+
+async def test_cli_decider_loss_recovery_and_ordinary_translation(composed, monkeypatch, capsys):
     path, ordinary_http, create = composed
     settings = load_vnext_settings(path).settings
-    key = "synthetic-kt-byok"
-    translation = replace(
-        settings.intent.translation,
-        model="gemma4_26b_31b",
-        connection="openrouter_korea",
-        openrouter_model=decision.KT_MODEL,
-        openrouter_provider_routing="gemma4_31b_korea",
-        openrouter_selected_source="byok",
-        openrouter_selection_alias="gemma4_26b_31b_byok",
-    )
+    key = "synthetic-openrouter"
     verified = ProviderVerificationEntry(
         status="verified",
         provider="openrouter",
@@ -344,9 +395,11 @@ async def test_cli_translation_demand_qualifies_only_the_attached_kt_classifier(
     )
     settings = replace(
         settings,
-        intent=replace(settings.intent, translation=translation),
         state=replace(
             settings.state,
+            github_star_prompt=replace(
+                settings.state.github_star_prompt, translation_success_observed=True
+            ),
             provider_verification=replace(
                 settings.state.provider_verification, openrouter=verified
             ),
@@ -358,39 +411,15 @@ async def test_cli_translation_demand_qualifies_only_the_attached_kt_classifier(
         passphrase=os.environ["PURIPULY_HEART_SECRETS_PASSPHRASE"],
     ).set("openrouter_api_key", key)
     calls = []
-    hold, release = asyncio.Event(), asyncio.Event()
-    blocks = [
-        [{"intent": "toggle_captions", "argument": False}],
-        [{"intent": "status", "argument": None}],
-    ]
+    response = None
 
     async def handle(request):
         assert request.headers["authorization"] == "Bearer " + key
+        assert str(request.url) == decision.DECIDER_ENDPOINT
         data = json.loads(request.content)
-        calls.append((request.url.path, data["model"]))
-        if request.url.path == "/api/alpha/decisions":
-            return httpx.Response(503)
-        assert request.url.path == "/api/v1/chat/completions"
-        assert data["provider"] == {
-            "only": ["kt"],
-            "allow_fallbacks": False,
-            "require_parameters": True,
-        }
-        assert data["response_format"]["json_schema"]["strict"] is True
-        if "pending-utterance" in data["messages"][-1]["content"]:
-            hold.set()
-            await release.wait()
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {"content": json.dumps({"blocks": blocks})},
-                    }
-                ]
-            },
-        )
+        assert "ordinary" not in data["state"]
+        calls.append(data)
+        return response
 
     async def client():
         return httpx.AsyncClient(transport=httpx.MockTransport(handle))
@@ -412,43 +441,54 @@ async def test_cli_translation_demand_qualifies_only_the_attached_kt_classifier(
         assert await asyncio.to_thread(main, ["--config", str(path), *args]) == exit_code
         return json.loads(capsys.readouterr().out)
 
-    decisions_path = ("/api/alpha/decisions", decision.DECIDER_MODEL)
-    kt_path = ("/api/v1/chat/completions", decision.KT_MODEL)
-    pending = None
+    async def interpret(text, exit_code=0):
+        return await cli("voice-input", "interpret", "--stdin", stdin=text, exit_code=exit_code)
+
     try:
         enabled = await cli("translation", "set", "on")
         assert enabled["status"] == "applied" and enabled["terminal"]
-        status = await cli("app", "status")
-        assert status["translation_enabled"] and status["translation_runtime_ready"]
-        accepted = await cli(
-            "voice-input", "interpret", "--stdin", stdin="Turn off captions, then report status."
-        )
-        assert accepted["route"] == "active_kt_gemma" and accepted["plan"] == {"blocks": blocks}
-        assert calls == [decisions_path, kt_path]
-        pending = asyncio.create_task(
-            control.query(
-                "voice_input.interpret", {"transcript": "pending-utterance: report my status"}
-            )
-        )
-        await asyncio.wait_for(hold.wait(), 1)
+        generation = control.pipeline.llm_runtime.generation
+        await operation(app, "text.submit", {"text": "ordinary before"}, "before")
+        await wait_until(lambda: presentation.dashboard.translation == "Synthetic translation")
+        assert len(ordinary_http.index_requests) == 1
+        prior = path.read_bytes()
+        text = "Can you hide the text floating in my view?"
+        good = native(choices(captions="off")).json()
+        for response, reason in (
+            (httpx.Response(503), "temporary_provider_failure"),
+            (httpx.Response(410), "free_route_unavailable"),
+            (
+                httpx.Response(200, json={**good, "model": "unexpected"}),
+                "classifier_model_unverified",
+            ),
+            (
+                httpx.Response(200, json={**good, "provider": "unexpected"}),
+                "classifier_provider_unverified",
+            ),
+            (httpx.Response(200, json={**good, "usage": {}}), "classifier_cost_unverified"),
+            (httpx.Response(200, json={**good, "usage": {"cost": 1}}), "classifier_cost_nonzero"),
+        ):
+            result = await interpret(text, exit_code=4)
+            assert result["status"] == "unavailable" and result["reason"] == reason
+            assert result["settings"] is None
+            assert (await interpret("마이크 꺼 줘"))["route"] == "local"
+        response = native({"scope": "apply", "talk": "on"})
+        malformed = await interpret(text, exit_code=4)
+        assert malformed["status"] == "rejected" and malformed["settings"] is None
+        response = httpx.Response(200, json=good)
+        recovered = await interpret(text)
+        assert recovered["settings"]["goals"] == [{"intent": "toggle_captions", "argument": False}]
+        assert len(calls) == 8 and all(text in body["state"] for body in calls)
+        assert path.read_bytes() == prior and control.pipeline.llm_runtime.generation == generation
+        assert len(ordinary_http.index_requests) == 1
+        await operation(app, "text.submit", {"text": "ordinary after"}, "after")
+        await wait_until(lambda: len(ordinary_http.index_requests) == 2)
+        assert text not in str(ordinary_http.index_requests)
+        assert "ordinary after" in ordinary_http.index_requests[-1][3]["messages"][1]["content"]
         disabled = await cli("translation", "set", "off")
-        assert disabled["status"] == "applied" and disabled["terminal"]
+        assert disabled["status"] == "applied"
+        assert (await interpret("프리셋 2로 바꿔줘"))["route"] == "local"
         assert not (await cli("app", "status"))["translation_enabled"]
-        release.set()
-        stale = await asyncio.wait_for(pending, 1)
-        assert (
-            stale["status"] == "unavailable"
-            and stale["reason"] == "active_backend_changed"
-            and stale["plan"] is None
-        )
-        inactive = await cli(
-            "voice-input", "interpret", "--stdin", stdin="Report status", exit_code=4
-        )
-        assert inactive["status"] == "unavailable" and inactive["plan"] is None
-        assert calls == [decisions_path, kt_path, decisions_path, kt_path, decisions_path]
-        assert not ordinary_http.requests and not presentation.messages
+        assert len(calls) == 8 and not presentation.messages
     finally:
-        release.set()
-        if pending is not None:
-            await pending
         await server.close()

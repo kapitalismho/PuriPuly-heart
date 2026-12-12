@@ -102,6 +102,10 @@ class TranslationRuntimeConfig:
         object.__setattr__(self, "target_language", target_language)
         object.__setattr__(self, "self_target_languages", normalized_targets)
 
+    @property
+    def chatbox_retention_format(self) -> str | None:
+        return self.chatbox_source_format if self.chatbox_include_source else None
+
 
 def translation_configs_match(
     left: TranslationRuntimeConfig,

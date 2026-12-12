@@ -10,16 +10,17 @@ from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.voice_input.authority import VoiceInputEvent, VoiceInputIdentity
 from puripuly_heart.core.voice_input.capture import VoiceCommandOutcome
 from puripuly_heart.core.voice_input.decision import (
-    CommandPlan,
     DecisionContext,
     DecisionResult,
     DecisionStatus,
     DecisionTransient,
     DecisionUnavailable,
+    DesiredSettings,
     RejectedDecision,
     VoiceDecisionOutcome,
     valid_transcript,
 )
+from puripuly_heart.core.voice_input.local_decision import interpret_local
 
 
 class Classifier(Protocol):
@@ -29,7 +30,7 @@ class Classifier(Protocol):
         context: DecisionContext,
         checkpoint: Callable[[], float],
         resources: AsyncExitStack,
-    ) -> CommandPlan: ...
+    ) -> DesiredSettings: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,10 +200,15 @@ class DecisionOwner:
     async def _route(
         self, attempt: _Attempt, text: str, context: DecisionContext
     ) -> DecisionResult:
+        try:
+            settings = interpret_local(text, context)
+        except RejectedDecision as exc:
+            return DecisionResult(DecisionStatus.REJECTED, "local", str(exc))
+        if settings is not None:
+            return DecisionResult(DecisionStatus.ACCEPTED, "local", settings=settings)
+
         clock = asyncio.get_running_loop().time
-        last = DecisionResult(
-            DecisionStatus.UNAVAILABLE, reason="connect_verified_gemini_or_openrouter"
-        )
+        last = DecisionResult(DecisionStatus.UNAVAILABLE, reason="connect_verified_openrouter")
         for route in self._routes():
             now = clock()
             if now >= attempt.end:
@@ -283,9 +289,9 @@ class DecisionOwner:
             checkpoint()
             if provider is None:
                 return None
-            plan = await provider.classify(text, context, checkpoint, resources)
+            settings = await provider.classify(text, context, checkpoint, resources)
             checkpoint()
-            return DecisionResult(DecisionStatus.ACCEPTED, route.name, plan=plan)
+            return DecisionResult(DecisionStatus.ACCEPTED, route.name, settings=settings)
         except RejectedDecision as exc:
             return DecisionResult(DecisionStatus.REJECTED, route.name, str(exc))
         except DecisionUnavailable as exc:

@@ -49,6 +49,8 @@ describe('photo-only Relay admission', () => {
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer photo-only-key');
     const sent = JSON.parse(init.body);
     expect(sent.model).toBe('gpt-6-luna');
+    expect(sent.prompt_cache_options).toEqual({ mode: 'explicit' });
+    expect(JSON.stringify(sent.input)).not.toContain('prompt_cache_breakpoint');
     expect(sent.safety_identifier).toBe(installationHash);
     expect(sent.tools).toBeUndefined();
     expect(sent.input).toHaveLength(1);
@@ -136,6 +138,26 @@ The image is ${text} pixels.`);
       expect(sent.input[0].content[0]).toEqual({ type: 'input_image', image_url: `data:image/jpeg;base64,${body.image_base64}` });
       expect(sent.input[0].content[1].text).toContain(version === 1 ? '1280x720' : '720x1280');
       expect(sqlite.prepare('SELECT settled, output_tokens FROM photo_admissions').get()).toMatchObject({ settled: 1, output_tokens: 2556 });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('adds lettering hints only when a sized client requests them', async () => {
+    const { db, sqlite } = accountingDatabase();
+    const text = JSON.stringify({ blocks: [{ bbox: [0, 0, 90, 200], source: '入口', layout: 'strip', translation: '입구' }] });
+    const upstream = vi.fn().mockResolvedValue(responseEvents(result, [delta(text)]));
+    vi.stubGlobal('fetch', upstream);
+    try {
+      const sized = request({ ...body, photo_protocol: 2, image_size: [720, 1280] });
+      sized.headers.set('X-Puripuly-Photo-Layout', '1');
+      const events = await relayEvents(await relay.fetch(sized, environment(db)));
+      expect(events[0]).toMatchObject({ type: 'text_delta', text });
+      expect(upstream).toHaveBeenCalledTimes(1);
+      const sent = JSON.parse(upstream.mock.calls[0][1].body);
+      expect(sent.text.format.schema.properties.blocks.items.required).toEqual(['bbox', 'source', 'layout', 'translation']);
+      expect(sent.instructions).toBe(legacyContract.layout.instructions.replaceAll('${targetName}', 'Korean'));
+      expect(sent.input[0].content[1].text).toContain('720x1280');
     } finally {
       sqlite.close();
     }

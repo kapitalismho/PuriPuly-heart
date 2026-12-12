@@ -1151,6 +1151,8 @@ async def test_same_device_gpu_model_change_preserves_other_capture_and_keeps_re
         )
         assert peer.status == "applied", peer.failure_code
     before = (await control.query("capture.channels", {}))["channels"]
+    gpu_before = (await control.query("gpu.status", {}))["runtime"]
+    assert (gpu_before["phase"], gpu_before["failure_code"]) == ("ready", None)
     assert before["self"]["desired_active"] == (mode != "dormant")
     assert before["self"]["effective_active"] == (mode != "dormant")
     assert not before["peer"]["desired_active"] and not before["peer"]["effective_active"]
@@ -1171,8 +1173,19 @@ async def test_same_device_gpu_model_change_preserves_other_capture_and_keeps_re
             app, "provider.apply", {"channel": "self", "provider": target}, "switch"
         )
         assert applied["status"] == ("degraded" if rejected else "applied")
+        if mode == "missing":
+            receipt = applied["transaction"]["diagnostics"]
+            assert receipt["code"] == "stt_runtime_apply_not_converged"
+            (cause,) = receipt["causes"]
+            assert (cause["code"], cause["channel"]) == ("missing", "self")
+            assert cause["fields"]["model_id"] == target_model
+            assert cause["fields"]["provider"] == target
     expected_model = LOCAL_GPU_MODEL_BY_PROVIDER[initial] if rejected else target_model
     expected_channels = {"self", "peer"} if mode == "conflicting_peer" else {"self"}
+    gpu_after = (await control.query("gpu.status", {}))["runtime"]
+    assert (gpu_after["phase"], gpu_after["failure_code"]) == ("ready", None)
+    assert gpu_after["configured_model_id"] == expected_model
+    assert gpu_after["model_resident"]
     assert runtime.snapshot.gpu.configured_model_id == expected_model
     assert runtime.snapshot.gpu.configured_device_id == device
     assert runtime.snapshot.gpu.active_channels == expected_channels
@@ -1196,6 +1209,11 @@ async def test_same_device_gpu_model_change_preserves_other_capture_and_keeps_re
         await sink.handle_vad_event(SpeechEnd(utterance))
         await headless.wait_until(lambda: presentation.dashboard.transcript == "self-1")
         assert len(first.transcribe_calls) == int(rejected)
+        gpu_final = (await control.query("gpu.status", {}))["runtime"]
+        assert (gpu_final["phase"], gpu_final["configured_model_id"]) == (
+            "ready",
+            expected_model,
+        )
     if rejected:
         assert not second.activate_calls
         assert not second.transcribe_calls

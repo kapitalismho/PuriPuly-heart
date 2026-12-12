@@ -18,6 +18,7 @@
     "AGENT_SERVICE_ENABLED": "false",
     "AGENT_DECISION_MODE": "chain",
     "AGENT_MUSE_MODE": "qualified",
+    "GEMINI_DECISION_TIER": "free",
     "PHOTO_SERVICE_ENABLED": "false",
     "SUPPORT_REPORTS_ENABLED": "false"
   },

@@ -1,6 +1,7 @@
 import { PhotoResponseOutput } from './photo-output';
 import { checkReceipt, configuration, isMuse, ProviderFailure, providerFailure, ProviderReceipt, ResponseModel, unavailable } from './providers';
-import type { Attempt } from './usage';
+import { abortOutcome } from './lifetime';
+import type { Attempt, AttemptOutcome } from './usage';
 import { isRecord } from './type-guards';
 
 type Settlement = (result: unknown) => Promise<void>;
@@ -39,6 +40,13 @@ async function* upstreamEvents(reader: ReadableStreamDefaultReader<Uint8Array>):
       return;
     }
   }
+}
+
+function roundOutcome(signal: AbortSignal, cancelled: boolean, failure: unknown): AttemptOutcome {
+  if (signal.aborted) return abortOutcome(signal);
+  if (cancelled) return 'aborted';
+  if (failure instanceof ProviderFailure) return failure.code === 'upstream_invalid_response' ? 'invalid_response' : 'provider_error';
+  return failure === undefined ? 'interrupted' : 'network_error';
 }
 
 export type StreamRound = { response: Response; signal: AbortSignal; model?: ResponseModel; attempt?: Attempt; clear?(): void };
@@ -144,6 +152,7 @@ export function responseStream(initial: StreamRound, options: StreamOptions): Re
               await reader.cancel().catch(() => {});
               reader.releaseLock();
             }
+            if (round.attempt) round.attempt.outcome = roundOutcome(round.signal, cancelled, failure);
             if (refusal && !(failure instanceof ProviderFailure && (failure.receipt || failure.code === 'service_shutdown'))) throw new ProviderFailure('provider_refusal');
             if (cancelled || !options.recover) throw failure instanceof ProviderFailure ? failure : unavailable();
             round = await options.recover(failure, visible);

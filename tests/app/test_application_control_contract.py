@@ -2604,6 +2604,61 @@ async def test_chatbox_format_cli_apply_remembers_custom_template(tmp_path, monk
         await app.stop()
 
 
+@pytest.mark.asyncio
+async def test_chatbox_previous_template_reaches_output_after_apply_and_restart(
+    tmp_path, monkeypatch, memory_osc_transports
+) -> None:
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(
+        path,
+        osc=replace(AppSettingsVNext().intent.osc, activation_notice_enabled=False),
+    )
+
+    async def send(app, *texts: str) -> list[str]:
+        control = app.control()
+        chatboxes = control.pipeline.sender.chatboxes
+        start = len(chatboxes)
+        for count, text in enumerate(texts, start=1):
+            submitted = await control.submit("text.submit", {"text": text}, request_id=text)
+            assert (await control.wait(submitted["operation_id"], timeout=5))["status"] == "applied"
+            async with asyncio.timeout(5):
+                while len(chatboxes) < start + count:
+                    await asyncio.sleep(0.01)
+        return chatboxes[start:]
+
+    async def apply(app, template: str, request_id: str) -> None:
+        control = app.control()
+        submitted = await control.submit(
+            "settings.apply",
+            {"changes": {"chatbox.source.enabled": True, "chatbox.source.format": template}},
+            request_id=request_id,
+        )
+        assert (await control.wait(submitted["operation_id"], timeout=5))["status"] == "applied"
+
+    previous = "{previous_original:30}\\n{translation}"
+    app = compose_headless_application(path)
+    try:
+        await app.start()
+        app.control().bind_instance("chatbox-previous")
+        assert await send(app, "one", "two") == ["one", "two"]
+        await apply(app, previous, "previous-on")
+        assert await send(app, "three", "four") == ["three", "three\nfour"]
+        await apply(app, "{original}\\n{translation}", "previous-off")
+        assert await send(app, "five") == ["five"]
+        await apply(app, previous, "previous-on-again")
+    finally:
+        await app.stop()
+
+    restarted = compose_headless_application(path)
+    try:
+        await restarted.start()
+        restarted.control().bind_instance("chatbox-previous-restarted")
+        assert await send(restarted, "six", "seven") == ["six", "six\nseven"]
+    finally:
+        await restarted.stop()
+
+
 class _ManagedStatusApplication(UiManagedRuntimeAdapter):
     def state(self):
         return SimpleNamespace(peer_translation_eula_accepted=False)

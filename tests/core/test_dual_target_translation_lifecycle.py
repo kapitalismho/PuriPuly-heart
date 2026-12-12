@@ -128,7 +128,6 @@ class RecordingOverlay:
 
 
 class RecordingRuntimeLogging:
-
     def __init__(self) -> None:
         self.messages: list[str] = []
 
@@ -408,6 +407,52 @@ async def test_auto_low_latency_merge_translates_whole_utterance_with_unspecifie
         assert entry.translation_for("ja") == "translated-ja"
     finally:
         provider.release.set()
+        await harness.stop()
+
+
+@pytest.mark.asyncio
+async def test_split_dual_target_chatbox_remembers_whole_source_text() -> None:
+    provider = TargetControlledProvider()
+    osc = RecordingOsc()
+    harness = compose_translation_test_harness(
+        stt=None,
+        llm=provider,
+        osc=osc,
+        source_language="en",
+        target_language="zh-CN",
+        self_target_languages=("zh-CN", "ja"),
+        chatbox_source_format="{previous_original}\\n{translation}",
+    )
+    parent_id = uuid4()
+    try:
+        await harness.start()
+        await harness.dispatch_stt_event(
+            STTFinalEvent(
+                utterance_id=parent_id,
+                transcript=Transcript(
+                    utterance_id=parent_id,
+                    channel="self",
+                    text="alpha beta",
+                    is_final=True,
+                    final_language_runs=(
+                        FinalLanguageRun("alpha ", "en"),
+                        FinalLanguageRun("beta", "ko"),
+                    ),
+                ),
+            )
+        )
+        for _ in range(4):
+            await asyncio.wait_for(provider.started.get(), timeout=1)
+        for key in (("alpha ", "zh-CN"), ("alpha ", "ja"), ("beta", "ja"), ("beta", "zh-CN")):
+            provider.releases[key].set()
+        await until(lambda: any(m.text.count("translated-") == 4 for m in osc.messages))
+
+        retention = osc.messages[-1].retention
+        assert retention is not None
+        assert retention.original == "alpha beta"
+    finally:
+        for release in provider.releases.values():
+            release.set()
         await harness.stop()
 
 

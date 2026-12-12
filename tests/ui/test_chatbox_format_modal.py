@@ -85,14 +85,18 @@ def test_preset_selection_commits_and_closes() -> None:
     assert page.dialogs == []
 
 
-def test_custom_starts_from_two_line_format_and_stays_open() -> None:
+def test_custom_starts_from_multiline_format_and_stays_open() -> None:
     modal, selected, page = _open()
 
     modal.select("custom")
 
     assert modal.format_field is not None
-    assert modal.format_field.value == DEFAULT_CHATBOX_CUSTOM_FORMAT
-    assert modal.preview is not None and "\n" in modal.preview.value
+    assert modal.format_field.value == DEFAULT_CHATBOX_CUSTOM_FORMAT.replace("\\n", "\n")
+    previous = t("settings.chatbox_source.sample_previous_translation")
+    current = t("settings.chatbox_source.sample_translation")
+    assert modal.preview is not None
+    assert previous in modal.preview.value.splitlines()[0]
+    assert modal.preview.value.splitlines()[-1] == current
     assert selected == [(True, DEFAULT_CHATBOX_CUSTOM_FORMAT, DEFAULT_CHATBOX_CUSTOM_FORMAT)]
     assert page.dialogs == [modal.dialog]
 
@@ -105,6 +109,16 @@ def test_edited_custom_format_commits_once_on_blur() -> None:
     modal._commit()
 
     assert selected == [(None, _CUSTOM, _CUSTOM)]
+
+
+def test_field_lines_are_saved_as_escaped_newlines() -> None:
+    modal, selected, _page = _open(True, _CUSTOM)
+
+    _type(modal, "{previous_translation}\r\n{original}\n{translation}")
+    modal._commit()
+
+    saved = "{previous_translation}\\n{original}\\n{translation}"
+    assert selected == [(None, saved, saved)]
 
 
 @pytest.mark.parametrize("action", ["on_submit", "on_blur", "on_dismiss", "reset"])
@@ -203,7 +217,7 @@ def test_reset_restores_default_custom_format_only_in_custom_mode() -> None:
 
     modal.reset_custom_format()
 
-    assert modal.format_field.value == DEFAULT_CHATBOX_CUSTOM_FORMAT
+    assert modal.format_field.value == DEFAULT_CHATBOX_CUSTOM_FORMAT.replace("\\n", "\n")
     assert selected == [(None, DEFAULT_CHATBOX_CUSTOM_FORMAT, DEFAULT_CHATBOX_CUSTOM_FORMAT)]
 
     modal.select("on")

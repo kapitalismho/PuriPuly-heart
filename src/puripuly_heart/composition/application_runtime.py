@@ -1865,7 +1865,12 @@ def compose_application_runtime(
             )
         )
         if result.status != "applied":
-            raise ProviderRuntimeConvergenceError(f"GPU settings restart {result.status}")
+            raise ProviderRuntimeConvergenceError(
+                f"GPU settings restart {result.status}",
+                causes=(
+                    (result.failure_diagnostics,) if result.failure_diagnostics is not None else ()
+                ),
+            )
 
     chatgpt_session = ChatGptSession(secret_store=create_settings_secret_store)
     chatgpt_account = ChatGptAccountOwner(
@@ -2475,21 +2480,9 @@ def compose_application_runtime(
         if voice_decision_sink is not None:
             voice_decision_sink(outcome)
 
-    def active_decision_runtime(current: AppSettingsVNext):
-        configuration = pipeline.translation_runtime_configuration
-        if configuration is None:
-            return None
-        value = configuration.snapshot().value
-        if not (value.translation_enabled or value.peer_translation_enabled):
-            return None
-        return (
-            pipeline.llm_runtime if provider_runtime.translation_provider_ready(current) else None
-        )
-
     decisions = compose_decisions(
         settings=lambda: settings.committed_settings,
         config_path=config_path,
-        active_runtime=active_decision_runtime,
         observe=on_decision,
         native_authority=lambda identity: control.voice_execution.authorize(identity),
     )

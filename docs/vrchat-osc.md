@@ -11,6 +11,7 @@
 
 - Self translations update the chatbox as speech is recognized, even when the VR overlay is off.
 - Later results can correct earlier previews.
+- In a Custom format, `{previous_original}` and `{previous_translation}` show your previous message above the next one if it follows within 10 seconds; `:N` sets N seconds (1–60). Their lines are dropped when there is no previous message or the text would exceed the chatbox.
 - Not every intermediate update or page is shown. Text already read by others cannot be retracted.
 - A successful local OSC send does not confirm that VRChat received or displayed the text.
 
