@@ -358,6 +358,7 @@ def test_settings_view_llm_modal_lists_logical_translation_models_once(
     assert sections == [
         t("settings.translation_model.section.recommended_cloud"),
         t("settings.translation_model.section.local"),
+        t("settings.translation_model.section.all_in_one"),
         t("settings.translation_model.section.user_settings"),
         t("settings.translation_model.section.others"),
     ]

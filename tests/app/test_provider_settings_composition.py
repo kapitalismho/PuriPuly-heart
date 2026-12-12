@@ -280,10 +280,23 @@ async def test_live_translate_links_all_pickers_and_restores_the_previous_engine
     controls[enter].on_click(None)
     modal, current = opened.pop()
     assert current == original[enter]
+    sections = list(dict.fromkeys(opt.section for opt in modal._options if opt.section))
     option = next(option for option in modal._options if option.value == direct)
+    assert option.description == ""
+    if enter == 2:
+        assert option.section == t("settings.translation_model.section.all_in_one")
+        assert sections.index(option.section) == (
+            sections.index(t("settings.translation_model.section.local")) + 1
+        )
+    else:
+        assert option.section == t("settings.stt.section.all_in_one")
+        assert sections.index(option.section) == (
+            sections.index(t("settings.stt.section.gpu_inference")) + 1
+        )
     modal._on_select(option.value)
     assert all(control.content.value == option.label for control in controls)
-    assert view._gemini_key.visible and view._voice_translation_help.visible
+    assert view._gemini_key.visible
+    assert not hasattr(view, "_voice_translation_help")
     assert not view._soniox_key.visible and not view._custom_vocab_card.visible
     assert load_vnext_settings(path).settings == initial
 
@@ -305,7 +318,6 @@ async def test_live_translate_links_all_pickers_and_restores_the_previous_engine
     assert current == direct
     modal._on_select(original[leave])
     assert not view._gemini_key.visible and view._soniox_key.visible
-    assert not view._voice_translation_help.visible
     assert tuple(control.content.value for control in controls) == previous
     revert = view.build_provider_apply_settings()
     assert revert is not None

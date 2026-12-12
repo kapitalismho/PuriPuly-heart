@@ -322,6 +322,7 @@ _STT_SECTION_ORDER = (
     "settings.stt.section.recommended_local",
     "settings.stt.section.cloud",
     "settings.stt.section.gpu_inference",
+    "settings.stt.section.all_in_one",
     "settings.stt.section.cpu_inference",
     "settings.stt.section.custom",
 )
@@ -423,6 +424,7 @@ _TRANSLATION_MODELS = (
 _TRANSLATION_MODEL_SECTION_ORDER = (
     "settings.translation_model.section.recommended_cloud",
     "settings.translation_model.section.local",
+    "settings.translation_model.section.all_in_one",
     "settings.translation_model.section.user_settings",
     "settings.translation_model.section.others",
 )
@@ -1499,14 +1501,12 @@ class SettingsView(ft.Column):
             visible=False,
         )
 
-        self._voice_translation_help = ft.Text(size=16, color=COLOR_SECONDARY, visible=False)
         self._api_keys_column = ft.Column(
             [
                 # self._qwen_region_row removed
                 self._deepgram_key,
                 self._elevenlabs_scribe_key,
                 self._gemini_key,
-                self._voice_translation_help,
                 self._soniox_key,
                 self._deepseek_key,
                 self._openai_key,
@@ -3396,9 +3396,6 @@ class SettingsView(ft.Column):
     def _get_llm_display_label(self, settings: ProviderSettingsSnapshot) -> str:
         if settings.self_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
             return t("settings.voice_translation.gemini-4-live-translate")
-        return self._keyboard_model_label(settings)
-
-    def _keyboard_model_label(self, settings: ProviderSettingsSnapshot) -> str:
         model = settings.translation.model
         if model == TranslationModel.MANAGED_GEMMA:
             if settings.translation.connection == TranslationConnection.GPU:
@@ -4611,7 +4608,6 @@ class SettingsView(ft.Column):
             gemini_key.set_label_key(
                 "settings.voice_translation.api_key" if direct_voice else "settings.gemini_api_key"
             )
-            self._sync_voice_translation_help(settings)
             show_key(
                 gemini_key,
                 direct_voice or STTProviderName.GEMINI_TRANSCRIBE in visible_cloud_free_tier,
@@ -4700,21 +4696,10 @@ class SettingsView(ft.Column):
         self._sync_cloud_free_tier_card(settings)
         self._sync_speaker_diarization_card(settings)
 
-    def _sync_voice_translation_help(self, settings: ProviderSettingsSnapshot) -> None:
-        self._voice_translation_help.visible = GEMINI_LIVE_TRANSLATE_VOICE_ROUTE in (
-            settings.self_voice_route,
-            settings.peer_voice_route,
-        )
-        if self._voice_translation_help.visible:
-            self._voice_translation_help.value = t(
-                "settings.voice_translation.help", model=self._keyboard_model_label(settings)
-            )
-
     def _live_translate_option(self, section: str) -> OptionItem:
         return OptionItem(
             value=GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
             label=t("settings.voice_translation.gemini-4-live-translate"),
-            description=t("settings.voice_translation.gemini-4-live-translate.description"),
             section=t(section),
         )
 
@@ -4724,8 +4709,9 @@ class SettingsView(ft.Column):
             return
         options = []
         for section in _STT_SECTION_ORDER:
-            if section == "settings.stt.section.cloud":
+            if section == "settings.stt.section.all_in_one":
                 options.append(self._live_translate_option(section))
+                continue
             options.extend(
                 self._stt_option_item(provider)
                 for provider in _STT_UI_PROVIDERS
@@ -5045,8 +5031,9 @@ class SettingsView(ft.Column):
             return
         options: list[OptionItem] = []
         for section_key in _TRANSLATION_MODEL_SECTION_ORDER:
-            if section_key == "settings.translation_model.section.recommended_cloud":
+            if section_key == "settings.translation_model.section.all_in_one":
                 options.append(self._live_translate_option(section_key))
+                continue
             for model in _TRANSLATION_MODELS:
                 if model == TranslationModel.MANAGED_GEMMA:
                     if section_key == "settings.translation_model.section.local":
@@ -7509,7 +7496,6 @@ class SettingsView(ft.Column):
         # Update text controls with current selection labels
         if display_settings:
             self._sync_stt_provider_labels(display_settings)
-            self._sync_voice_translation_help(display_settings)
             self._set_unit_card_value_text(
                 self._llm_text,
                 self._get_llm_display_label(display_settings),
