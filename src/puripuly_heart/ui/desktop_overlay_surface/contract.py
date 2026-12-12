@@ -320,7 +320,6 @@ class DesktopCaptionLine:
     promoted: bool = False
     active: bool = False
     width_scale: float = 1.0
-    is_translation: bool = False
     readings: ReadingAnnotation | None = None
     reading_eligible: bool = False
     reading_text: str | None = None
@@ -371,6 +370,7 @@ class DesktopCaptionPlan:
     background_color: str
     surface_visible: bool
     full_window_background_visible: bool
+    lower_slot: bool = False
     speaker_divider: bool = False
     speaker_divider_width: float = 0.0
     speaker_divider_fill_height: float = 0.0
@@ -382,24 +382,11 @@ class DesktopCaptionPlan:
     overflow_strategy: str = _DESKTOP_CAPTION_OVERFLOW_STRATEGY
 
     @property
-    def lone_peer(self) -> bool:
-        return len(self.slots) == 1 and self.slots[0].channel == "peer"
-
-    @property
-    def column_height(self) -> float:
-        if self.lone_peer:
-            return self.window_height
-        count = len(self.slots)
-        return self.slot_height * count + self.slot_gap * max(0, count - 1)
-
-    @property
     def slot_pitch(self) -> float:
         return self.slot_height + self.slot_gap
 
     def slot_top(self, index: int) -> float:
-        if self.lone_peer:
-            return self.window_height - self.slot_height
-        return (self.window_height - self.column_height) / 2 + index * self.slot_pitch
+        return self.slot_pitch if self.lower_slot else index * self.slot_pitch
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections import OrderedDict, deque
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
@@ -129,6 +130,7 @@ class OverlayBridgeMailbox:
                     snapshot,
                     blocks=[],
                     speaker_divider=False,
+                    lower_slot=False,
                     native_fresh_render_generations=None,
                     native_fresh_render_targets=None,
                     native_quiet_tail_episodes=None,
@@ -315,7 +317,33 @@ class OverlayBridgeMailbox:
         *,
         startup_runtime_controls: Iterable[Mapping[str, Any]] | None = None,
     ) -> str:
+        if not envelope.block_expirations:
+            return envelope.message
+        sent_ns = time.time_ns()
         now = self._clock.now()
+        scene = self._pruned_scene(envelope, now, startup_runtime_controls)
+        expires_at_ms = [
+            (
+                (sent_ns + round((deadline - now) * 1_000_000_000)) // 1_000_000
+                if (deadline := envelope.block_expirations.get(block.id)) is not None
+                and deadline - now <= (2**31 - 1) / 1000
+                else None
+            )
+            for block in scene.snapshot.blocks
+        ]
+        if not any(value is not None for value in expires_at_ms):
+            return scene.message
+        timing = ',"caption_expires_at_ms":' + json.dumps(expires_at_ms, separators=(",", ":"))
+        if len(scene.message.encode("utf-8")) + len(timing) > self._scene_byte_limit:
+            return scene.message
+        return f"{scene.message[:-1]}{timing}}}"
+
+    def _pruned_scene(
+        self,
+        envelope: SceneEnvelope,
+        now: float,
+        startup_runtime_controls: Iterable[Mapping[str, Any]] | None,
+    ) -> SceneEnvelope:
         valid_blocks = [
             block
             for block in envelope.snapshot.blocks
@@ -323,7 +351,7 @@ class OverlayBridgeMailbox:
             or now < envelope.block_expirations[block.id]
         ]
         if len(valid_blocks) == len(envelope.snapshot.blocks):
-            return envelope.message
+            return envelope
         visible = {block.id for block in valid_blocks}
         scene_drawable = any(
             NativeRetryIntentProjection._scene_drawable(block) for block in valid_blocks
@@ -366,6 +394,7 @@ class OverlayBridgeMailbox:
             envelope.snapshot,
             blocks=valid_blocks,
             speaker_divider=False,
+            lower_slot=envelope.snapshot.retains_lower_slot(valid_blocks),
             native_fresh_render_generations=NativeFreshRenderGenerations(
                 self=self_generation if self_target is not None else None,
                 peer=(
@@ -387,7 +416,7 @@ class OverlayBridgeMailbox:
             snapshot,
             {},
             startup_runtime_controls=startup_runtime_controls,
-        ).message
+        )
 
     def record_delivery(
         self,

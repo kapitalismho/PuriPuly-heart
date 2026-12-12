@@ -1,6 +1,7 @@
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::io::ErrorKind;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
@@ -80,17 +81,11 @@ impl BridgeClient {
             .map_err(|error| BridgeError::Connect(error.to_string()))?;
 
         let snapshot = match Self::read_json_message(&mut stream).await? {
-            Value::Object(mut payload) => match payload.get("type").and_then(Value::as_str) {
+            Value::Object(payload) => match payload.get("type").and_then(Value::as_str) {
                 Some("auth_error") => {
                     return Err(BridgeError::Auth("bridge rejected session token".into()))
                 }
-                Some("snapshot") => {
-                    let snapshot_value = payload
-                        .remove("payload")
-                        .ok_or_else(|| BridgeError::Protocol("snapshot payload missing".into()))?;
-                    serde_json::from_value(snapshot_value)
-                        .map_err(|error| BridgeError::Protocol(error.to_string()))?
-                }
+                Some("snapshot") => Self::decode_snapshot(payload)?,
                 other => {
                     return Err(BridgeError::Protocol(format!(
                         "expected snapshot after auth, received {other:?}"
@@ -138,9 +133,36 @@ impl BridgeClient {
         }
     }
 
+    fn decode_snapshot(
+        mut map: serde_json::Map<String, Value>,
+    ) -> Result<OverlayPresentationSnapshot, BridgeError> {
+        let payload = map.remove("payload")
+            .ok_or_else(|| BridgeError::Protocol("snapshot payload missing".into()))?;
+        let mut snapshot: OverlayPresentationSnapshot = serde_json::from_value(payload)
+            .map_err(|error| BridgeError::Protocol(error.to_string()))?;
+        if let Some(times) = map
+            .get("caption_expires_at_ms")
+            .and_then(Value::as_array)
+            .filter(|times| times.len() == snapshot.blocks.len())
+        {
+            let now = tokio::time::Instant::now();
+            let Ok(epoch) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+                return Ok(snapshot);
+            };
+            for (block, expiry) in snapshot.blocks.iter_mut().zip(times) {
+                block.fade_deadline = expiry
+                    .as_u64()
+                    .map(|ms| Duration::from_millis(ms).saturating_sub(epoch))
+                    .filter(|remaining| *remaining <= Duration::from_millis(i32::MAX as u64))
+                    .and_then(|remaining| now.checked_add(remaining));
+            }
+        }
+        Ok(snapshot)
+    }
+
     pub async fn next_message(&mut self) -> Result<BridgeIncoming, BridgeError> {
         let payload = Self::read_json_message(&mut self.stream).await?;
-        let Value::Object(mut map) = payload else {
+        let Value::Object(map) = payload else {
             return Err(BridgeError::Protocol(
                 "bridge payload must decode to an object".into(),
             ));
@@ -162,14 +184,7 @@ impl BridgeClient {
         }
 
         match event_type {
-            "snapshot" => {
-                let snapshot_value = map
-                    .remove("payload")
-                    .ok_or_else(|| BridgeError::Protocol("snapshot payload missing".into()))?;
-                let snapshot = serde_json::from_value(snapshot_value)
-                    .map_err(|error| BridgeError::Protocol(error.to_string()))?;
-                Ok(BridgeIncoming::Snapshot(snapshot))
-            }
+            "snapshot" => Ok(BridgeIncoming::Snapshot(Self::decode_snapshot(map)?)),
             "health_challenge" => {
                 let challenge_id = map
                     .get("challenge_id")
@@ -238,6 +253,22 @@ mod tests {
     use super::*;
     use tokio::net::TcpListener;
     use tokio_tungstenite::{accept_async, connect_async};
+
+    #[tokio::test(start_paused = true)]
+    async fn delayed_snapshot_does_not_revive_expired_captions() {
+        let block = crate::state::OverlayPresentationBlock::default();
+        let message = json!({
+            "payload": {"blocks": [block, block]},
+            "caption_expires_at_ms": [1, u64::MAX]
+        });
+        let snapshot =
+            BridgeClient::decode_snapshot(serde_json::from_value(message).unwrap()).unwrap();
+        assert_eq!(
+            snapshot.blocks[0].fade_deadline,
+            Some(tokio::time::Instant::now())
+        );
+        assert_eq!(snapshot.blocks[1].fade_deadline, None);
+    }
 
     #[tokio::test]
     async fn read_side_errors_map_to_disconnected_or_protocol() {

@@ -2,14 +2,14 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 pub use puripuly_heart_overlay::basic_scroll::{CONTRACT, DURATION_MS as DURATION, WIDTH};
-pub const PRESENTATION: &str = "fixed-viewport-column-v1";
-pub const PIXEL_PROOF: &str = "viewport-source-oracle-v1";
+pub const PRESENTATION: &str = "compact-viewport-column-v2";
+pub const PIXEL_PROOF: &str = "viewport-and-compact-oracle-v2";
 pub const CASES: [(&str, &str, &str); 9] = [
     ("static", "Held caption at canonical placement", "Compare visibility, outline and physical size at unchanged settings. Hold until deliberate clear; no later submit should be needed."),
     ("reuse", "Full scroll and mid-motion retarget", "Watch the moving survivor continue from its current pose on the second arrival; watch both settle."),
-    ("revision", "Secondary fill and revised translation", "The new texts appear promptly without restarting the half-slot movement."),
-    ("placement", "Canonical placement and expiry", "Check centered lone Self, bottom lone Peer, half/full upward moves, downward/upward re-centering, and insertion above Peer without movement."),
-    ("interrupt", "Reverse, burst, clear and recover", "Watch reversal, rapid supersession, clipped re-entry and fresh content after clear."),
+    ("revision", "Secondary fill and revised translation", "The new texts appear promptly without restarting the full-slot movement."),
+    ("placement", "Slot placement and expiry", "Self and Peer start at the top. Watch the survivor stay in its slot, rise when a newer partner arrives below, and follow presenter order on a late older insertion."),
+    ("interrupt", "Expiry, burst, clear and recover", "The survivor finishes its push after expiry. Watch rapid supersession, clipped re-entry and fresh content after clear."),
     ("divider", "Fixed speaker divider during signed motion", "Watch the single rule stay fixed while captions overlap, move upward and reverse."),
     ("large", "Large 1.2 calibration", "Check readable wrapped text, edges and two-slot clipping; compare panel footprint at 1.2, not normal size."),
     ("ink-exception", "Very tall ink and immediate scroll recovery", "A deliberately tall stack of accent marks settles the column without animation. Watch the next ordinary arrangement scroll immediately."),
@@ -17,8 +17,31 @@ pub const CASES: [(&str, &str, &str); 9] = [
 ];
 
 pub fn describe() -> Value {
-    let allocation = "Two ordinary full-UV 3072-wide viewport outputs and one fixed full-width caption column. Column capacity = 2*max(930, viewport height) - viewport height. Out-of-capacity measured ink renders directly at canonical placement; fitting motion resumes on the next eligible arrangement.";
-    json!({"schema_version":1,"motion_contract":CONTRACT,"presentation_contract":PRESENTATION,"pixel_proof_contract":PIXEL_PROOF,"readings_contract":super::reading_cases::CONTRACT,"duration_ms":DURATION,"allocation_policy":allocation,"curve":{"name":"Flutter easeOutCubic","bezier":[0.215,0.61,0.355,1.0]},"cases":CASES.map(|(id,title,observation)| json!({"id":id,"title":title,"observation":observation,"variants":["off","scroll"],"estimated_seconds":steps(id).last().unwrap().ms / 1000 + 2})),"variant_semantics":{"off":"Matched 3072-wide canonical column producer without motion; not the application's 4096 off baseline","scroll":"Production Basic scroll: sample precomposed caption column into inactive viewport, draw fixed divider, ready and submit","slide":"Available separately via the production executable and original measurement probe"},"evidence_limitations":["Synthetic semantic inputs, not app admission, real expiry or compatibility retries.","Reading fixtures replay frozen converted word units; they do not run a converter or extend a turn's TTL.","Offline D3D11 pixels; live records successful OpenVR requests, not compositor or HMD visibility.","No live readback or PNG encoding."]})
+    let allocation = "One fixed full-width column, two 3072-wide composed viewports and two corresponding 1536-wide full-UV outputs. Both variants present the whole panel with a premultiplied area filter after the divider. Column capacity = 2*max(930, viewport height) - viewport height. Out-of-capacity ink renders at canonical placement before filtering; fitting motion resumes on the next eligible arrangement.";
+    json!({
+        "schema_version":1,
+        "motion_contract":CONTRACT,
+        "presentation_contract":PRESENTATION,
+        "pixel_proof_contract":PIXEL_PROOF,
+        "readings_contract":super::reading_cases::CONTRACT,
+        "duration_ms":DURATION,
+        "allocation_policy":allocation,
+        "curve":{"name":"Flutter easeOutCubic","bezier":[0.215,0.61,0.355,1.0]},
+        "cases":CASES.map(|(id,title,observation)| json!({
+            "id":id,"title":title,"observation":observation,
+            "variants":["off","scroll"],"estimated_seconds":steps(id).last().unwrap().ms / 1000 + 2
+        })),
+        "variant_semantics":{
+            "off":"Stationary control using the same 3072-wide caption column",
+            "scroll":"Basic scroll reference with a fixed divider"
+        },
+        "evidence_limitations":[
+            "Synthetic semantic inputs, not app admission, real expiry or compatibility retries.",
+            "Reading fixtures replay frozen converted word units; they do not run a converter or extend a turn's TTL.",
+            "Offline D3D11 pixels; live records successful OpenVR requests, not compositor or HMD visibility.",
+            "No live readback or PNG encoding."
+        ]
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -28,15 +51,37 @@ pub struct Turn {
     pub secondary: &'static str,
     pub languages: [&'static str; 2],
     pub peer: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lower_slot: bool,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub readings: Option<&'static puripuly_heart_overlay::readings::CaptionReadings>,
 }
+
+impl Turn {
+    pub fn lower(self) -> Self {
+        Self {
+            lower_slot: true,
+            ..self
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn slot(&self, index: usize) -> usize {
+        if self.lower_slot {
+            1
+        } else {
+            index
+        }
+    }
+}
+
 const A: Turn = Turn {
     id: "A:1",
     main: "A  오늘은 역 앞에서 만나요. AV W/M 1.,!?",
     secondary: "",
     languages: ["ko", "en"],
     peer: false,
+    lower_slot: false,
     readings: None,
 };
 const B: Turn = Turn {
@@ -45,6 +90,7 @@ const B: Turn = Turn {
     secondary: "",
     languages: ["ko", "ja"],
     peer: false,
+    lower_slot: false,
     readings: None,
 };
 const BB: Turn = Turn {
@@ -57,6 +103,7 @@ const C: Turn = Turn {
     secondary: "请在下一站下车，然后一起看地图。",
     languages: ["ja", "zh"],
     peer: true,
+    lower_slot: false,
     readings: None,
 };
 const CC: Turn = Turn {
@@ -69,6 +116,7 @@ const D: Turn = Turn {
     secondary: "새로운 문장이에요.",
     languages: ["zh", "ko"],
     peer: true,
+    lower_slot: false,
     readings: None,
 };
 const E: Turn = Turn {
@@ -77,6 +125,7 @@ const E: Turn = Turn {
     secondary: "Fresh after clear",
     languages: ["ko", "en"],
     peer: false,
+    lower_slot: false,
     readings: None,
 };
 const PB: Turn = Turn { peer: true, ..BB };
@@ -107,20 +156,24 @@ pub struct Step {
     pub ms: u64,
     pub name: &'static str,
     pub after_publication: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<[Option<u64>; 2]>,
     pub input: Option<Vec<Turn>>,
 }
-fn input(ms: u64, name: &'static str, turns: &[Turn]) -> Step {
+pub(super) fn input(ms: u64, name: &'static str, turns: &[Turn]) -> Step {
     Step {
         ms,
         after_publication: None,
+        expires_ms: None,
         name,
         input: Some(turns.to_vec()),
     }
 }
-fn mark(ms: u64, name: &'static str) -> Step {
+pub(super) fn mark(ms: u64, name: &'static str) -> Step {
     Step {
         ms,
         after_publication: None,
+        expires_ms: None,
         name,
         input: None,
     }
@@ -131,6 +184,35 @@ fn mark_after(ms: u64, name: &'static str, anchor: &'static str) -> Step {
         ..mark(ms, name)
     }
 }
+#[cfg(windows)]
+pub fn comparison_steps() -> Vec<Step> {
+    use super::reading_cases::{chinese, korean, school};
+    vec![
+        input(0, "pair", &[A, BB]),
+        input(600, "full-up", &[BB, C]),
+        input(1200, "second", &[C, D]),
+        input(1290, "retarget", &[D, E]),
+        input(1850, "replace", &[A, B]),
+        input(2350, "push", &[B, C]),
+        input(2440, "upper-expired", &[C.lower()]),
+        input(3000, "pair-again", &[A, B]),
+        input(3600, "burst", &[B, C]),
+        input(3620, "fast-retarget", &[C, D]),
+        input(3640, "next-fast", &[D, E]),
+        input(3660, "last-fast", &[E, A]),
+        input(4300, "reset", &[B, korean(false, false)]),
+        input(4900, "guide-push", &[korean(false, false), school(false)]),
+        input(4940, "guide-ready", &[korean(true, false), school(false)]),
+        input(4970, "revision", &[korean(true, true), school(false)]),
+        input(5500, "promotion", &[school(true), chinese()]),
+        input(6100, "retain-lower", &[chinese().lower()]),
+        input(6650, "clear-push", &[chinese(), B]),
+        input(6700, "clear", &[]),
+        input(7200, "fresh", &[E]),
+        mark(7800, "idle"),
+    ]
+}
+
 pub fn steps(id: &str) -> Vec<Step> {
     let mut script = match id {
         "readings" => {
@@ -143,6 +225,7 @@ pub fn steps(id: &str) -> Vec<Step> {
                 secondary,
                 languages: ["en", "en"],
                 peer: false,
+                lower_slot: false,
                 readings: None,
             };
             vec![
@@ -165,14 +248,14 @@ pub fn steps(id: &str) -> Vec<Step> {
                         "Watch the Korean main gain guides as it moves up.",
                     )],
                 ),
-                input(8800, "lone-pending", &[korean(false, false)]),
-                input(10500, "half-up", &[korean(false, false), school(false)]),
+                input(8800, "pending-pair", &[chinese(), korean(false, false)]),
+                input(10500, "full-up", &[korean(false, false), school(false)]),
                 input(10570, "guide-ready", &[korean(true, false), school(false)]),
                 input(10630, "text-revision", &[korean(true, true), school(false)]),
-                mark_after(10500 + DURATION, "half-rest", "half-up"),
+                mark_after(10500 + DURATION, "guide-rest", "full-up"),
                 input(13600, "promoted", &[school(true), chinese()]),
-                input(13696, "retarget-expiry", &[school(true)]),
-                mark_after(13696 + DURATION, "retarget-rest", "retarget-expiry"),
+                input(13696, "partner-expired", &[school(true)]),
+                mark_after(13600 + DURATION, "promotion-rest", "promoted"),
                 input(
                     16800,
                     "cue-priority",
@@ -216,22 +299,32 @@ pub fn steps(id: &str) -> Vec<Step> {
             mark(6200, "clear-idle"),
         ],
         "placement" => vec![
-            input(0, "center-self", &[A]),
-            input(800, "half-up", &[A, B]),
-            input(1500, "top-expired-recenter", &[B]),
-            input(2200, "pair", &[B, C]),
-            input(2900, "bottom-expired-recenter", &[B]),
-            input(3600, "lone-peer", &[C]),
-            input(4300, "upper-insertion", &[A, C]),
-            input(5000, "peer-no-move", &[C]),
-            input(5700, "full-up", &[C, D]),
-            mark(6800, "idle"),
+            input(0, "first-self", &[A]),
+            input(800, "join", &[A, B]),
+            input(1500, "top-expired", &[B.lower()]),
+            input(2200, "lower-revised", &[BB.lower()]),
+            input(2900, "full-up", &[BB, C]),
+            mark(2900 + DURATION, "push-rest"),
+            input(3600, "bottom-expired", &[BB]),
+            input(4300, "clear", &[]),
+            input(5000, "first-peer", &[C]),
+            input(5700, "upper-insertion", &[A, C]),
+            mark(5700 + DURATION, "insertion-rest"),
+            input(6400, "peer-retained", &[C.lower()]),
+            input(7100, "fill-above", &[PB, C]),
+            input(7800, "peer-push", &[C, D]),
+            mark(7860, "peer-middle"),
+            input(7900, "peer-retarget", &[D, E]),
+            mark(7900 + DURATION, "peer-rest"),
+            mark(8900, "idle"),
         ],
         "interrupt" => vec![
             input(0, "pair", &[A, B]),
             input(1000, "full-up", &[B, C]),
-            input(1090, "reverse", &[B]),
+            input(1090, "partner-expired", &[B]),
+            mark_after(1000 + DURATION, "survivor-rest", "full-up"),
             input(1900, "pair-again", &[A, B]),
+            mark(1900 + DURATION, "older-rest"),
             input(2600, "first-fast", &[B, C]),
             input(2620, "fast-retarget", &[C, D]),
             input(2640, "next-fast", &[D, E]),
@@ -245,11 +338,11 @@ pub fn steps(id: &str) -> Vec<Step> {
             mark(5200, "idle"),
         ],
         "revision" => vec![
-            input(0, "first", &[B]),
-            input(1600, "half-up", &[B, C]),
+            input(0, "first", &[A, B]),
+            input(1600, "full-up", &[B, C]),
             mark(1650, "mid-scroll"),
             input(1690, "updated", &[BB, CC]),
-            mark_after(1600 + DURATION, "rest", "half-up"),
+            mark_after(1600 + DURATION, "rest", "full-up"),
             mark(4000, "idle"),
         ],
         "divider" => vec![

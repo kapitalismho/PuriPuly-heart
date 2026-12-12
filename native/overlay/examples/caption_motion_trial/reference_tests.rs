@@ -8,6 +8,7 @@ pub(super) fn plain(id: &'static str, peer: bool) -> Turn {
         secondary: "Companion",
         languages: ["en", "en"],
         peer,
+        lower_slot: false,
         readings: None,
     }
 }
@@ -92,20 +93,21 @@ async fn descender_redraw(i: usize, secondary: &'static str) -> Result<()> {
     let old_source = gpu.prepare(pair, false)?;
     let old_frame = compose(&mut gpu, &old_source, scene.shift).await?;
     let before = quality_tests::observe(&mut gpu, &old_source, &old_frame, 0.)?;
-    let lone = graphics::blocks(&[b], g);
-    let scene = scene.prepare(&lone, g, true);
-    let new_source = gpu.prepare(lone, false)?;
+    let insertion = [Turn { id: "older", ..c }, b];
+    let data = graphics::blocks(&insertion, g);
+    let scene = scene.prepare(&data, g, true);
+    let new_source = gpu.prepare(data, false)?;
     let new_frame = compose(&mut gpu, &new_source, scene.shift).await?;
     let upper = oracle::anchor(g, 1., &[b, c], 0);
-    let lower = oracle::anchor(g, 1., &[b], 0);
+    let lower = oracle::anchor(g, 1., &insertion, 1);
     let delta = lower - upper;
     assert_eq!(delta, g.pitch);
     let shift = -f64::from(delta);
     let after = quality_tests::observe(&mut gpu, &new_source, &new_frame, shift)?;
     assert_ne!(old_source.generation(), new_source.generation());
     assert_ne!(old_frame.output_index(), new_frame.output_index());
-    for (s, root, o) in [(&old_source, upper, &before), (&new_source, lower, &after)] {
-        let turn = &s.layout().visible_blocks[0];
+    for (s, index, root, o) in [(&old_source, 0, upper, &before), (&new_source, 1, lower, &after)] {
+        let turn = &s.layout().visible_blocks[index];
         assert_eq!((turn.bounds.top_px * 0.75).round() as i32, root);
         assert_eq!(turn.id, b.id);
         assert_eq!(turn.secondary_line.as_ref().unwrap().text, secondary);
@@ -127,7 +129,7 @@ async fn descender_redraw(i: usize, secondary: &'static str) -> Result<()> {
     let ink = old_source.turn_ink(0).unwrap();
     let other = old_source.turn_ink(1).unwrap();
     assert!(0 <= ink.0 && ink.1 <= other.0 && other.1 <= g.height as i32);
-    assert!(new_source.turn_ink(1).is_none());
+    assert!(new_source.turn_ink(0).unwrap().1 <= delta);
     let prefix = ink.1 as usize * STRIDE;
     assert!(expected[prefix..].iter().all(|&v| v == 0));
     let other_bytes = other.0 as usize * STRIDE..other.1 as usize * STRIDE;
@@ -161,8 +163,8 @@ async fn descender_redraw(i: usize, secondary: &'static str) -> Result<()> {
         Witness {
             image: &after,
             shift,
-            ink: new_source.turn_ink(0).unwrap(),
-            other: None,
+            ink: new_source.turn_ink(1).unwrap(),
+            other: new_source.turn_ink(0),
             direct: false,
             frame_id: new_frame.pose_serial().unwrap(),
         },

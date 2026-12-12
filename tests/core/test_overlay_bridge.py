@@ -404,9 +404,12 @@ async def test_overlay_bridge_sends_authenticated_initial_snapshot() -> None:
 )
 async def test_authenticated_seed_sheds_only_unfitting_guides_until_original_expiry(
     with_controls: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     limit = 1024 * 1024
     clock = FakeClock(_now=10.0)
+    epoch_ms = 1_800_000_000_000
+    monkeypatch.setattr(time, "time_ns", lambda: (epoch_ms + int(clock.now() * 1000)) * 1_000_000)
     controls = [{"command": "set_interaction_mode", "mode": "locked"}] if with_controls else None
     source = ReadingSpan(0, 2, "같이", "gachi", "ko", "rr")
 
@@ -463,7 +466,7 @@ async def test_authenticated_seed_sheds_only_unfitting_guides_until_original_exp
     if controls is not None:
         bridge.set_initial_desktop_runtime_controls(controls)
 
-    async def first_frame(expected, expected_controls):
+    async def first_frame(expected, expected_controls, expires_at_ms=None):
         async with connect(bridge.url, max_size=limit, compression=None, ping_interval=None) as ws:
             await ws.send(_native_auth())
             frame = await asyncio.wait_for(ws.recv(), timeout=2.0)
@@ -471,17 +474,22 @@ async def test_authenticated_seed_sheds_only_unfitting_guides_until_original_exp
             message = json.loads(frame)
             assert message["type"] == "snapshot"
             assert message.get("startup_runtime_controls") == expected_controls
+            assert message.get("caption_expires_at_ms") == expires_at_ms
             assert OverlayPresentationSnapshot.from_dict(message["payload"]) == expected
         await _wait_until(lambda: not bridge._authenticated_connections)
 
     assert bridge.retained_scene_bytes <= limit
     await bridge.start()
     try:
-        await first_frame(secondary_only, controls)
+        await first_frame(secondary_only, controls, [epoch_ms + 12_000])
         clock.advance(1.0)
         if with_controls:
             bridge.set_initial_desktop_runtime_controls([])
-        await first_frame(scene if with_controls else secondary_only, empty_controls)
+        await first_frame(
+            scene if with_controls else secondary_only,
+            empty_controls,
+            None if with_controls else [epoch_ms + 12_000],
+        )
         clock.advance(1.0)
         await first_frame(replace(scene, blocks=[]), empty_controls)
     finally:
@@ -998,8 +1006,11 @@ async def test_delayed_renderer_replays_long_self_caption_only_while_unexpired(
 @pytest.mark.parametrize("expired", [False, True])
 async def test_overlay_bridge_delayed_authentication_replays_only_latest_valid_scene(
     expired: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = FakeClock(_now=10.0)
+    sent_ms = 1_800_000_000_000
+    monkeypatch.setattr(time, "time_ns", lambda: sent_ms * 1_000_000)
     bridge = OverlayBridge(
         session_token="expected-token",
         overlay_instance_id="overlay-test",
@@ -1038,6 +1049,7 @@ async def test_overlay_bridge_delayed_authentication_replays_only_latest_valid_s
                 [] if expired else ["latest scene"]
             )
             assert message["payload"]["revision"] >= 2
+            assert message.get("caption_expires_at_ms") == (None if expired else [sent_ms + 7500])
     finally:
         await bridge.stop()
 

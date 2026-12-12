@@ -48,28 +48,47 @@ pub(super) fn protected_rows(g: Geometry, scale: f32) -> (i32, i32) {
     ((top * 0.75).floor() as i32, ((top + 12.) * 0.75).ceil() as i32)
 }
 pub(super) fn anchor(g: Geometry, scale: f32, turns: &[Turn], i: usize) -> i32 {
+    let lower = i == 1 || (turns.len() == 1 && turns[i].lower_slot);
     if turns[i].readings.is_some() {
         let (end, start) = protected_rows(g, scale);
         let h = end.min(g.height as i32 - start);
-        return if turns.len() == 1 && !turns[i].peer {
-            (g.height as i32 - h + 1) / 2
-        } else if i == 0 && turns.len() > 1 {
-            (end - h) / 2
-        } else {
+        return if lower {
             start + (g.height as i32 - start - h) / 2
+        } else {
+            (end - h) / 2
         };
     }
-    g.top
-        + if turns.len() == 1 {
-            if turns[i].peer {
-                g.pitch
-            } else {
-                (g.pitch + 1) / 2
-            }
-        } else {
-            i as i32 * g.pitch
-        }
+    g.top + if lower { g.pitch } else { 0 }
 }
+
+pub(super) fn check_layout(
+    g: Geometry,
+    scale: f32,
+    previous: &[Turn],
+    turns: &[Turn],
+    blocks: &[puripuly_heart_overlay::VisibleCaptionBlock],
+) -> Result<()> {
+    if blocks.len() != turns.len() {
+        return Err("unexpected number of displayed turns".into());
+    }
+    for (i, (turn, block)) in turns.iter().zip(blocks).enumerate() {
+        let retained_lower = turns.len() == 1
+            && previous.last().is_some_and(|old| {
+                old.id == turn.id
+                    && old.peer == turn.peer
+                    && (previous.len() == 2 || old.lower_slot)
+            });
+        let expected = anchor(g, scale, turns, i);
+        if turn.lower_slot != retained_lower
+            || block.id != turn.id
+            || (block.bounds.top_px * 0.75 - expected as f32).abs() > 0.001
+        {
+            return Err(format!("{}: wrong slot history or rendered anchor", turn.id).into());
+        }
+    }
+    Ok(())
+}
+
 pub(super) struct Observation {
     pub column: Rc<Column>,
     pub pixels: Vec<u8>,
@@ -102,7 +121,7 @@ pub(super) fn handoff(
         )
         .into());
     }
-    if (old.shift - new.shift - delta as f64).abs() > 1e-7 {
+    if delta != 0 && (old.shift - new.shift - delta as f64).abs() > 1e-7 {
         return Err("handoff is not at the independently expected physical anchor".into());
     }
     let h = old.image.pixels.len() / STRIDE;
@@ -124,6 +143,15 @@ pub(super) fn handoff(
     } else {
         Value::Null
     };
+    if delta == 0 && old.shift != new.shift {
+        return Ok(json!({
+            "continuing_source": source,
+            "old_generation": old.image.column.generation,
+            "new_generation": new.image.column.generation,
+            "new_frame_id": new.frame_id,
+            "published_shift_px": new.shift,
+        }));
+    }
     let rows = span(old.ink, old.shift);
     let skip_old = old.other.map(|r| span(r, old.shift));
     let skip_new = new.other.map(|r| span(r, new.shift));

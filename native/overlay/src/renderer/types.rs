@@ -128,7 +128,6 @@ pub struct CaptionBlock {
     pub slot_top_px: f32,
     pub slot_assigned: bool,
     pub(crate) fit_scales: Option<CaptionFitScales>,
-    pub(crate) main_slide_remaining: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -211,7 +210,6 @@ impl CaptionBlock {
             slot_top_px: 0.0,
             slot_assigned: false,
             fit_scales: None,
-            main_slide_remaining: 0.0,
         }
     }
 
@@ -586,60 +584,11 @@ pub struct ResolvedBlockLayout {
     pub opacity: f32,
     pub render_offset_y_px: f32,
     pub render_height_scale: f32,
-    pub(crate) main_offset_y_px: f32,
     pub truncated_primary: bool,
     pub truncated_secondary: bool,
 }
 
 impl ResolvedBlockLayout {
-    pub(crate) fn main_line_role(&self) -> LineRole {
-        if self
-            .primary_lines
-            .iter()
-            .any(|line| !line.text.trim().is_empty())
-        {
-            LineRole::Primary
-        } else {
-            LineRole::Secondary
-        }
-    }
-
-    pub(crate) fn moves_with_main(&self, role: LineRole) -> bool {
-        let main = self.main_line_role();
-        role == main
-            || matches!(
-                (main, role),
-                (LineRole::Primary, LineRole::PrimaryReading)
-                    | (LineRole::Secondary, LineRole::SecondaryReading)
-            )
-    }
-
-    pub(crate) fn rendered_main_bounds(&self) -> impl Iterator<Item = BlockBounds> + '_ {
-        self.primary_lines
-            .iter()
-            .chain(self.secondary_line.iter())
-            .chain(&self.reading_lines)
-            .filter(move |line| self.moves_with_main(line.role) && !line.text.trim().is_empty())
-            .map(|line| {
-                line.visual_bounds
-                    .as_block_bounds()
-                    .translate(0.0, self.main_offset_y_px)
-            })
-    }
-
-    pub(crate) fn rendered_visual_bounds(&self) -> BlockBounds {
-        let mut bounds = self.visual_bounds.as_block_bounds();
-        if self.main_offset_y_px != 0.0 {
-            for line in self.rendered_main_bounds() {
-                bounds.left_px = bounds.left_px.min(line.left_px);
-                bounds.top_px = bounds.top_px.min(line.top_px);
-                bounds.right_px = bounds.right_px.max(line.right_px);
-                bounds.bottom_px = bounds.bottom_px.max(line.bottom_px);
-            }
-        }
-        bounds
-    }
-
     pub fn block_cache_key(&self) -> BlockCacheKey {
         BlockCacheKey {
             lines: self

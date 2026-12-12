@@ -1,4 +1,9 @@
+#[cfg(windows)]
+use crate::basic_scroll::CaptionOutput;
 use crate::basic_scroll::{Geometry, SCALE, WIDTH};
+#[cfg(windows)]
+#[path = "compact_output.rs"]
+mod compact_output;
 #[cfg(windows)]
 #[path = "guide_diagnostics.rs"]
 mod guide_diagnostics;
@@ -195,42 +200,28 @@ impl CaptionRenderer {
         Self::with_policy(CaptionLayoutPolicy::default(), BackendMode::Test)
     }
 
-    pub fn new_for_openvr(
-        output_adapter: &OpenVrOutputAdapter,
-    ) -> Result<Self, CaptionRenderError> {
-        let renderer = Self::with_policy_and_adapter(
-            CaptionLayoutPolicy::default(),
-            BackendMode::Runtime,
-            Some(output_adapter),
-        )?;
-        if matches!(output_adapter.identity(), AdapterIdentity::DxgiLuid { .. })
-            && renderer.adapter_match(output_adapter.identity()) != AdapterMatch::Match
-        {
-            return Err(CaptionRenderError::HardwareDevice(
-                "renderer adapter does not match OpenVR output adapter".into(),
-            ));
-        }
-        Ok(renderer)
-    }
     #[cfg(windows)]
     pub fn new_for_scroll_view(
         adapter: Option<&OpenVrOutputAdapter>,
         geometry: Geometry,
     ) -> Result<Self, CaptionRenderError> {
-        let renderer = Self::with_geometry(
+        Self::with_geometry(
             CaptionLayoutPolicy::default(),
             BackendMode::Runtime,
             adapter,
             Some(geometry),
-        )?;
-        if let Some(adapter) = adapter {
-            if matches!(adapter.identity(), AdapterIdentity::DxgiLuid { .. })
-                && renderer.adapter_match(adapter.identity()) != AdapterMatch::Match
-            {
-                return Err(CaptionRenderError::HardwareDevice(
-                    "renderer adapter does not match OpenVR output adapter".into(),
-                ));
-            }
+        )
+    }
+
+    #[cfg(windows)]
+    pub fn new_for_caption_output(
+        adapter: Option<&OpenVrOutputAdapter>,
+        geometry: Geometry,
+        output: CaptionOutput,
+    ) -> Result<Self, CaptionRenderError> {
+        let renderer = Self::new_for_scroll_view(adapter, geometry)?;
+        if let RenderBackend::Windows(w) = &mut *renderer.backend.borrow_mut() {
+            w.viewport = scroll_viewport::Viewport::caption(geometry, output);
         }
         Ok(renderer)
     }
@@ -276,6 +267,20 @@ impl CaptionRenderer {
         }
     }
 
+    #[cfg(windows)]
+    pub(crate) fn warm_up_caption_motion(&self, geometry: Geometry) -> Result<(), CaptionRenderError> {
+        use super::types::CaptionBlock;
+
+        let mut turns = vec![CaptionBlock::new("warm:1", "A"), CaptionBlock::new("warm:2", "B")];
+        geometry.place(&mut turns);
+        let source = self.prepare_scroll_source(turns, geometry);
+        self.fitting_history.borrow_mut().clear();
+        let shift = f64::from(geometry.pitch) * 0.25 + 0.25;
+        self.compose_turns(&source?, [shift; 2], [1., 0.5])?;
+        self.flush_submitted_frame();
+        Ok(())
+    }
+
     pub fn prepare_scroll_source(
         &self,
         blocks: Vec<super::types::CaptionBlock>,
@@ -312,6 +317,15 @@ impl CaptionRenderer {
         source: &ScrollSource,
         shift: f64,
     ) -> Result<RenderedFrame, CaptionRenderError> {
+        self.compose_turns(source, [shift; 2], [1.; 2])
+    }
+
+    pub fn compose_turns(
+        &self,
+        source: &ScrollSource,
+        shifts: [f64; 2],
+        opacity: [f32; 2],
+    ) -> Result<RenderedFrame, CaptionRenderError> {
         if !self.scroll_source_is_current(source) {
             return Err(CaptionRenderError::Draw("superseded scroll source".into()));
         }
@@ -320,14 +334,14 @@ impl CaptionRenderer {
         self.pose_serial.set(serial);
         let texture = match &mut *self.backend.borrow_mut() {
             #[cfg(windows)]
-            RenderBackend::Windows(w) => TextureHandle::D3D11(w.compose_pose(source, shift)?),
+            RenderBackend::Windows(w) => w.compose_pose(source, shifts, opacity)?,
             RenderBackend::Test(t) => TextureHandle::Test(t.scroll_outputs[index].clone()),
         };
         Ok(RenderedFrame {
             data: FrameData::Column(source.clone()),
             texture,
             output: Some((index, serial)),
-            shift,
+            shift: shifts[0],
         })
     }
 
@@ -350,7 +364,7 @@ impl CaptionRenderer {
         let RenderBackend::Windows(w) = &*backend else {
             panic!("hardware viewport required")
         };
-        tests::read_texture(w, frame.d3d11_texture().unwrap())
+        tests::read_texture(w, frame.composed_texture().unwrap())
     }
 
     #[cfg(windows)]
@@ -437,15 +451,7 @@ impl CaptionRenderer {
         policy: CaptionLayoutPolicy,
         backend_mode: BackendMode,
     ) -> Result<Self, CaptionRenderError> {
-        Self::with_policy_and_adapter(policy, backend_mode, None)
-    }
-
-    fn with_policy_and_adapter(
-        policy: CaptionLayoutPolicy,
-        backend_mode: BackendMode,
-        output_adapter: Option<&OpenVrOutputAdapter>,
-    ) -> Result<Self, CaptionRenderError> {
-        Self::with_geometry(policy, backend_mode, output_adapter, None)
+        Self::with_geometry(policy, backend_mode, None, None)
     }
 
     fn with_geometry(
@@ -454,15 +460,15 @@ impl CaptionRenderer {
         output_adapter: Option<&OpenVrOutputAdapter>,
         geometry: Option<Geometry>,
     ) -> Result<Self, CaptionRenderError> {
-        Ok(Self {
+        let renderer = Self {
             policy,
             presentation: RefCell::new(CaptionPresentation::default()),
             fitting_history: RefCell::new(Vec::with_capacity(2)),
             openvr_adapter_identity: output_adapter
                 .map(OpenVrOutputAdapter::requested_identity)
                 .unwrap_or(match backend_mode {
-                    BackendMode::Runtime => AdapterIdentity::Unavailable,
                     BackendMode::Test => AdapterIdentity::Test,
+                    _ => AdapterIdentity::Unavailable,
                 }),
             backend: RefCell::new(match backend_mode {
                 BackendMode::Runtime => RenderBackend::new_runtime(output_adapter, geometry)?,
@@ -480,7 +486,17 @@ impl CaptionRenderer {
             scroll_front: Cell::default(),
             current_column: RefCell::default(),
             pose_serial: Cell::default(),
-        })
+        };
+        if let Some(adapter) = output_adapter {
+            if matches!(adapter.identity(), AdapterIdentity::DxgiLuid { .. })
+                && renderer.adapter_match(adapter.identity()) != AdapterMatch::Match
+            {
+                return Err(CaptionRenderError::HardwareDevice(
+                    "renderer adapter does not match OpenVR output adapter".into(),
+                ));
+            }
+        }
+        Ok(renderer)
     }
 
     pub fn set_presentation(&self, presentation: CaptionPresentation) {
@@ -521,6 +537,15 @@ impl CaptionRenderer {
             _ => AdapterMatch::Unavailable,
         }
     }
+    #[cfg(windows)]
+    pub fn enable_event_readiness(&self) -> Result<(), CaptionRenderError> {
+        if let RenderBackend::Windows(renderer) = &mut *self.backend.borrow_mut() {
+            renderer.signal = Some(super::signal::Signal::new(&renderer.d3d_context)
+                .map_err(|error| CaptionRenderError::from_windows("gpu_event_create", error))?);
+        }
+        Ok(())
+    }
+
     pub fn has_incomplete_producer(&self) -> bool {
         self.test_incomplete_producer.get() || self.backend.borrow().has_incomplete_producer()
     }
@@ -799,12 +824,25 @@ impl RenderedFrame {
     pub fn d3d11_texture(&self) -> Option<&ID3D11Texture2D> {
         self.texture.d3d11_texture()
     }
+
+    #[cfg(windows)]
+    pub fn composed_texture(&self) -> Option<&ID3D11Texture2D> {
+        match &self.texture {
+            TextureHandle::Scroll { composed, .. } => Some(composed),
+            _ => self.d3d11_texture(),
+        }
+    }
 }
 
 #[derive(Debug)]
 enum TextureHandle {
     #[cfg(windows)]
     D3D11(ID3D11Texture2D),
+    #[cfg(windows)]
+    Scroll {
+        composed: ID3D11Texture2D,
+        submitted: ID3D11Texture2D,
+    },
     Test(TestTextureHandle),
 }
 
@@ -812,7 +850,10 @@ impl TextureHandle {
     fn as_ptr(&self) -> *mut c_void {
         match self {
             #[cfg(windows)]
-            Self::D3D11(texture) => texture.as_raw(),
+            Self::D3D11(texture)
+            | Self::Scroll {
+                submitted: texture, ..
+            } => texture.as_raw(),
             Self::Test(texture) => texture.as_ptr(),
         }
     }
@@ -820,7 +861,10 @@ impl TextureHandle {
     #[cfg(windows)]
     fn d3d11_texture(&self) -> Option<&ID3D11Texture2D> {
         match self {
-            Self::D3D11(texture) => Some(texture),
+            Self::D3D11(texture)
+            | Self::Scroll {
+                submitted: texture, ..
+            } => Some(texture),
             Self::Test(_) => None,
         }
     }
@@ -920,7 +964,8 @@ impl RenderBackend {
     fn has_incomplete_producer(&self) -> bool {
         match self {
             #[cfg(windows)]
-            Self::Windows(renderer) => renderer.outstanding_query.borrow().is_some(),
+            Self::Windows(renderer) => renderer.signal.as_ref().is_some_and(|s| s.pending())
+                || renderer.outstanding_query.borrow().is_some(),
             Self::Test(_) => false,
         }
     }
@@ -1011,6 +1056,7 @@ struct WindowsCaptionRenderer {
     font_warmup_failures: u32,
     _d3d_device: ID3D11Device,
     d3d_context: ID3D11DeviceContext,
+    signal: Option<super::signal::Signal>,
     outstanding_query: RefCell<Option<ID3D11Query>>,
     readiness_enqueue_barrier: RefCell<Option<(Arc<Notify>, Arc<Notify>)>>,
     presentation_backend: PresentationBackend,
@@ -1055,8 +1101,8 @@ impl WindowsCaptionRenderer {
         if let Some(g) = geometry {
             g.check_viewport_extent(scroll_viewport::axis_limit(&device))?;
         }
-        let (initial_width, initial_height) = geometry
-            .map_or((DEFAULT_SURFACE_WIDTH_PX, DEFAULT_SURFACE_HEIGHT_PX), |g| {
+        let (initial_width, initial_height) =
+            geometry.map_or((DEFAULT_SURFACE_WIDTH_PX, DEFAULT_SURFACE_HEIGHT_PX), |g| {
                 (WIDTH, g.height)
             });
         let texture = create_target_texture(&device, initial_width, initial_height)?;
@@ -1125,6 +1171,7 @@ impl WindowsCaptionRenderer {
             font_warmup_failures: 0,
             _d3d_device: device,
             d3d_context,
+            signal: None,
             outstanding_query: RefCell::new(None),
             readiness_enqueue_barrier: RefCell::new(None),
             presentation_backend,
@@ -1142,6 +1189,9 @@ impl WindowsCaptionRenderer {
     ) -> ReadinessOutcome {
         if cancellation.is_cancelled() {
             return ReadinessOutcome::Cancelled;
+        }
+        if let Some(signal) = &self.signal {
+            return signal.ready(cancellation).await;
         }
         if self.outstanding_query.borrow().is_none() {
             let description = D3D11_QUERY_DESC {
@@ -1311,7 +1361,7 @@ impl WindowsCaptionRenderer {
     }
 
     fn cacheable_block(&self, block: &ResolvedBlockLayout) -> bool {
-        block.main_offset_y_px == 0.0 && block.block_variant == CaptionBlockVariant::Finalized
+        block.block_variant == CaptionBlockVariant::Finalized
     }
 
     fn draw_cached_command_list_with_state(
@@ -1722,17 +1772,11 @@ impl WindowsCaptionRenderer {
         local_top: Option<f32>,
         visual: impl Fn(LineRole, &ResolvedLineLayout) -> Result<ID2D1CommandList, CaptionRenderError>,
     ) -> Result<(), CaptionRenderError> {
-        let slide = block.main_offset_y_px;
         for (role, line) in block_lines(block).filter(|(_, line)| !line.text.trim().is_empty()) {
             let visual = visual(role, line)?;
             let y = local_top.map_or(line.origin_y, |top| {
                 top + line.local_origin.1 * block.render_height_scale
             });
-            let offset = if slide != 0. && block.moves_with_main(role) {
-                slide
-            } else {
-                0.
-            };
             let x = if line.retained.is_some() {
                 line.origin_x
             } else {
@@ -1741,7 +1785,7 @@ impl WindowsCaptionRenderer {
             self.draw_cached_command_list_with_state(
                 &visual,
                 x,
-                y + offset,
+                y,
                 block.opacity,
                 block.render_height_scale,
             )?;
@@ -1772,11 +1816,14 @@ impl WindowsCaptionRenderer {
         );
         if let Some(geometry) = column {
             self.prepare_viewport(geometry)?;
+        } else if self.viewport.is_caption() {
+            return Err(CaptionRenderError::Draw(
+                "configured viewport requires a column".into(),
+            ));
         } else {
             self.ensure_surface_size(pixel_width, pixel_height)?;
         }
         if blocks.iter().any(|b| b.reading_eligible()) && blocks.iter().any(|b| !b.slot_assigned) {
-            let count = blocks.len();
             let scale = presentation.text_scale;
             let region = self.layout_engine.reading_region(policy, scale);
             let geometry = (self.raster_scale == SCALE).then(|| Geometry::new(scale));
@@ -1785,15 +1832,13 @@ impl WindowsCaptionRenderer {
                 .enumerate()
                 .filter(|(_, b)| !b.slot_assigned)
             {
-                let peer = b.channel == Some(CaptionChannel::PeerChannel);
-                let slot = if count == 1 { usize::from(peer) } else { i };
-                b.slot_index = slot;
+                b.slot_index = i;
                 b.slot_top_px = if b.reading_eligible() {
-                    region.anchor(slot, count == 1 && !peer) as f32 / self.raster_scale
+                    region.anchor(i) as f32 / self.raster_scale
                 } else if let Some(g) = geometry {
-                    g.anchor(count, i, peer).1 as f32 / SCALE
+                    g.anchor(i) as f32 / SCALE
                 } else {
-                    policy.ordinary_slot_top(slot, scale)
+                    policy.ordinary_slot_top(i, scale)
                 };
                 b.slot_assigned = true;
             }
@@ -1929,9 +1974,8 @@ impl WindowsCaptionRenderer {
         }
         let render_result = (|| {
             for block in &layout.visible_blocks {
-                if self.raster_scale == 1.
-                    && !bounds_intersect_damage_band(block.rendered_visual_bounds(), damage_band)
-                {
+                let bounds = block.visual_bounds.as_block_bounds();
+                if self.raster_scale == 1. && !bounds_intersect_damage_band(bounds, damage_band) {
                     continue;
                 }
 
@@ -2758,27 +2802,19 @@ fn compute_damage_band(
         band.bottom_px = band.bottom_px.max(bounds.bottom_px);
     };
     for old in previous {
-        match next.iter().find(|block| old.id == block.id) {
-            Some(new)
-                if old.visual_bounds == new.visual_bounds
-                    && old.layout_cache_key == new.layout_cache_key =>
+        if let Some(new) = next.iter().find(|block| old.id == block.id) {
+            if old.visual_bounds == new.visual_bounds
+                && old.layout_cache_key == new.layout_cache_key
             {
-                if old.main_offset_y_px != new.main_offset_y_px {
-                    for bounds in old.rendered_main_bounds().chain(new.rendered_main_bounds()) {
-                        add_bounds(bounds);
-                    }
-                }
+                continue;
             }
-            Some(new) => {
-                add_bounds(old.rendered_visual_bounds());
-                add_bounds(new.rendered_visual_bounds());
-            }
-            None => add_bounds(old.rendered_visual_bounds()),
+            add_bounds(new.visual_bounds.as_block_bounds());
         }
+        add_bounds(old.visual_bounds.as_block_bounds());
     }
     for new in next {
         if !previous.iter().any(|block| block.id == new.id) {
-            add_bounds(new.rendered_visual_bounds());
+            add_bounds(new.visual_bounds.as_block_bounds());
         }
     }
     let block_damage =
@@ -2967,15 +3003,15 @@ mod tests {
     }
 
     #[cfg(windows)]
-    #[tokio::test]
-    async fn windows_graphics_caption_motion_pixels() {
+    #[test]
+    fn windows_graphics_wrapped_and_secondary_only_pixels() {
         for geometry in [None, Some(super::Geometry::new(1.))] {
-            assert_caption_motion_pixels(geometry);
+            assert_wrapped_and_secondary_only_pixels(geometry);
         }
     }
 
     #[cfg(windows)]
-    fn assert_caption_motion_pixels(geometry: Option<super::Geometry>) {
+    fn assert_wrapped_and_secondary_only_pixels(geometry: Option<super::Geometry>) {
         let policy = CaptionLayoutPolicy::default();
         let presentation = CaptionPresentation {
             speaker_divider: true,
@@ -3014,11 +3050,6 @@ mod tests {
             (baseline.width() as usize, baseline.height() as usize),
             (px(width as f32), px(height as f32))
         );
-        let shift = 6;
-        let bands = [
-            (px(48.), px(392.) + shift),
-            (px(870.), baseline.height() as usize),
-        ];
         let stride = baseline.width() as usize * 4;
         let band = baseline.layout().speaker_divider.unwrap();
         let x = px((band.left_px + band.right_px) * 0.5);
@@ -3027,184 +3058,43 @@ mod tests {
             &baseline_pixels[y * stride + x * 4..y * stride + x * 4 + 4],
             &[230, 230, 230, 255]
         );
-        let secondary = baseline.layout().visible_blocks[0]
-            .secondary_line
-            .as_ref()
-            .unwrap()
-            .visual_bounds;
-        assert!(
-            baseline_pixels[px(secondary.top_px) * stride..px(secondary.bottom_px) * stride]
-                .chunks_exact(4)
-                .any(|p| p[3] == 255)
-        );
-        for (index, (start, end)) in bands.into_iter().enumerate() {
-            let rest = &baseline.layout().visible_blocks[index];
-            let font_size = if index == 0 {
-                assert_eq!(rest.primary_lines.len(), 2);
-                rest.primary_lines[0].font_size_px
-            } else {
-                rest.secondary_line.as_ref().unwrap().font_size_px
-            };
-            let mut moving = blocks.clone();
-            moving[index].main_slide_remaining = shift as f32 / (raster * 0.09 * font_size);
-            let moved = renderer
-                .render(
-                    &policy,
-                    &presentation,
-                    moving.clone(),
-                    width,
-                    height,
-                    None,
-                    None,
-                )
-                .unwrap();
-            let damage = moved.layout().damage_band.unwrap();
-            assert!(damage.bottom_px - damage.top_px < (height / 2) as f32);
-            assert_eq!(moved.texture_ptr(), original_texture);
-            assert_eq!(
-                moved.layout().visible_blocks,
-                baseline.layout().visible_blocks
-            );
-            assert_eq!(
-                moved.layout().speaker_divider,
-                baseline.layout().speaker_divider
-            );
-            assert_eq!(moved.diagnostics().line_cache_misses, 0);
-            assert_eq!(moved.diagnostics().block_cache_hits, 1);
-            let moved_pixels = texture_pixels(&renderer);
-            renderer.previous_layout = None;
-            renderer
-                .render(&policy, &presentation, moving, width, height, None, None)
-                .unwrap();
-            let full_pixels = texture_pixels(&renderer);
-            if moved_pixels != full_pixels {
-                let width = moved.width();
-                let height = moved.height();
-                let mut extent = [width as usize, height as usize, 0, 0];
-                let mut counts = [0usize; 3];
-                let mut first = [None; 3];
-                let mut strongest = (0, 0, 0, [[0u8; 4]; 3]);
-                for (p, (partial, full)) in moved_pixels
+        let upper = &baseline.layout().visible_blocks[0];
+        let lower = &baseline.layout().visible_blocks[1];
+        assert_eq!(upper.primary_lines.len(), 2);
+        for line in upper.primary_lines.iter().chain([
+            upper.secondary_line.as_ref().unwrap(),
+            lower.secondary_line.as_ref().unwrap(),
+        ]) {
+            let bounds = line.visual_bounds;
+            assert!(
+                baseline_pixels[px(bounds.top_px) * stride..px(bounds.bottom_px) * stride]
                     .chunks_exact(4)
-                    .zip(full_pixels.chunks_exact(4))
-                    .enumerate()
-                {
-                    if partial == full {
-                        continue;
-                    }
-                    let (x, y) = (p % width as usize, p / width as usize);
-                    extent = [
-                        extent[0].min(x),
-                        extent[1].min(y),
-                        extent[2].max(x + 1),
-                        extent[3].max(y + 1),
-                    ];
-                    let y0 = y as f32;
-                    let zone = if y0 + 1. <= damage.top_px || y0 >= damage.bottom_px {
-                        0
-                    } else if y0 < damage.top_px || y0 + 1. > damage.bottom_px {
-                        1
-                    } else {
-                        2
-                    };
-                    let samples: [[u8; 4]; 3] = [
-                        baseline_pixels[p * 4..p * 4 + 4].try_into().unwrap(),
-                        partial.try_into().unwrap(),
-                        full.try_into().unwrap(),
-                    ];
-                    counts[zone] += 1;
-                    first[zone].get_or_insert((x, y, samples));
-                    let delta = partial
-                        .iter()
-                        .zip(full)
-                        .map(|(a, b)| a.abs_diff(*b))
-                        .max()
-                        .unwrap();
-                    if delta > strongest.0 {
-                        strongest = (delta, x, y, samples);
-                    }
-                }
-                if let Some(dir) = std::env::var_os("PURIPULY_TRIAL_DIFF_EVIDENCE") {
-                    let dir =
-                        std::path::PathBuf::from(dir).join(format!("slide-damage-{width}-{index}"));
-                    std::fs::create_dir_all(&dir).unwrap();
-                    for (label, pixels) in [
-                        ("baseline", &baseline_pixels),
-                        ("partial", &moved_pixels),
-                        ("full", &full_pixels),
-                    ] {
-                        std::fs::write(dir.join(format!("{label}.bgra")), pixels).unwrap();
-                    }
-                }
-                panic!("slot {index}: damage draw differs from full draw; {width}x{height}, band={damage:?}, diff={extent:?}, counts[outside,edge,inside]={counts:?}, first[baseline,partial,full]={first:?}, strongest={strongest:?}, blocks={:?}, divider={:?}", moved.layout().visible_blocks, moved.layout().speaker_divider);
-            }
-            let mut expected = baseline_pixels.clone();
-            let main_pixels = &baseline_pixels[start * stride..end * stride];
-            assert!(main_pixels.iter().any(|byte| *byte != 0));
-            expected[start * stride..end * stride].fill(0);
-            let line_end = end - shift;
-            assert!(
-                baseline_pixels[line_end * stride..end * stride]
-                    .iter()
-                    .all(|byte| *byte == 0),
-                "moving slot {index} needs at least {shift} transparent rows before the band end",
-            );
-            expected[(start + shift) * stride..end * stride]
-                .copy_from_slice(&baseline_pixels[start * stride..line_end * stride]);
-            if raster == 1. {
-                let first_mismatch = moved_pixels.iter().zip(&expected).enumerate().find(
-                    |(byte, (actual, expected))| {
-                        let tolerance = u8::from((start..end).contains(&(byte / stride)));
-                        actual.abs_diff(**expected) > tolerance
-                    },
-                );
-                assert!(
-                    first_mismatch.is_none(),
-                    "slot {index}: unexpected pixel {first_mismatch:?}"
-                );
-            } else {
-                assert!(
-                    moved_pixels[..start * stride] == expected[..start * stride]
-                        && moved_pixels[end * stride..] == expected[end * stride..],
-                    "3072 slot {index}: stationary pixels changed"
-                );
-                let occupied_rows = |p: &[u8]| {
-                    let mut rows = p[start * stride..end * stride]
-                        .chunks_exact(stride)
-                        .enumerate()
-                        .filter_map(|(y, row)| row.chunks_exact(4).any(|p| p[3] != 0).then_some(y));
-                    let first = rows.next().unwrap();
-                    (first, rows.next_back().unwrap_or(first))
-                };
-                assert_eq!(
-                    occupied_rows(&moved_pixels),
-                    occupied_rows(&expected),
-                    "3072 slot {index}: main ink did not move {shift} physical rows"
-                );
-            }
-
-            let settled = renderer
-                .render(
-                    &policy,
-                    &presentation,
-                    blocks.clone(),
-                    width,
-                    height,
-                    None,
-                    None,
-                )
-                .unwrap();
-            assert_eq!(settled.diagnostics().block_cache_hits, 2);
-            assert!(
-                texture_pixels(&renderer) == baseline_pixels,
-                "motion damage left stale pixels in slot {index}"
+                    .any(|p| p[3] == 255),
+                "missing ink for {}",
+                line.text
             );
         }
-        let mut outgoing = blocks;
-        outgoing[1].main_slide_remaining = 1.0;
-        renderer
-            .render(&policy, &presentation, outgoing, width, height, None, None)
+
+        let mut revised = blocks.clone();
+        revised[1].secondary_text = "revised".into();
+        let update = renderer
+            .render(&policy, &presentation, revised, width, height, None, None)
             .unwrap();
+        let damage = update.layout().damage_band.unwrap();
+        assert!(damage.bottom_px - damage.top_px < height as f32);
+        assert_eq!(update.texture_ptr(), original_texture);
+        assert_eq!(update.diagnostics().block_cache_hits, 1);
+        let revised_pixels = texture_pixels(&renderer);
+        let split = px(band.bottom_px) * stride;
+        assert!(revised_pixels[..split] == baseline_pixels[..split]);
+        assert!(revised_pixels[split..] != baseline_pixels[split..]);
+
+        let restored = renderer
+            .render(&policy, &presentation, blocks, width, height, None, None)
+            .unwrap();
+        assert_eq!(restored.diagnostics().line_cache_misses, 0);
+        assert_eq!(restored.diagnostics().block_cache_hits, 2);
+        assert!(texture_pixels(&renderer) == baseline_pixels);
         let clear = renderer
             .render(
                 &policy,
@@ -3789,7 +3679,6 @@ mod tests {
             opacity: 1.0,
             render_offset_y_px: 0.0,
             render_height_scale: 1.0,
-            main_offset_y_px: 0.0,
             truncated_primary: false,
             truncated_secondary: false,
         }

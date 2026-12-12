@@ -44,6 +44,7 @@ def main() -> None:
             "src/flutter/puri_scroll/lib/puri_scroll.dart",
             "src/flutter/puri_scroll/lib/reading_text.dart",
             "src/flutter/puri_scroll/lib/caption_slot.dart",
+            "src/flutter/puri_scroll/lib/caption_column.dart",
             "src/flutter/puri_scroll/lib/reading_selection.dart",
         ):
             dest = staging / relative

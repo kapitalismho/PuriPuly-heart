@@ -186,12 +186,12 @@ fn reading_snapshots_keep_exact_graphemes_and_drop_only_the_invalid_annotation()
     let mut state = OverlayState::default();
     let original = decode(payload.clone());
     assert!(state.apply_snapshot(&original));
-    let slot_order = state.scene().slots()[1].as_ref().unwrap().slot_entry_order;
+    let slot_order = state.scene().slots()[0].as_ref().unwrap().slot_entry_order;
     payload["revision"] = json!(2);
     payload["blocks"][0]["primary_readings"] = japanese.clone();
     let annotated = decode(payload.clone());
     assert!(state.apply_snapshot(&annotated));
-    let slot = state.scene().slots()[1].as_ref().unwrap();
+    let slot = state.scene().slots()[0].as_ref().unwrap();
     assert_eq!(slot.slot_entry_order, slot_order);
     assert_eq!(
         slot.readings.primary_readings.as_ref().unwrap()[0]
@@ -328,6 +328,7 @@ fn overlay_state_only_accepts_newer_revisions() {
         calibration: OverlayPresentationCalibration::default(),
         blocks: vec![block("self:4", "self", "keep", "", true)],
         speaker_divider: false,
+        lower_slot: false,
     }));
 
     for (revision, id, text) in [(2, "peer:2", "stale"), (4, "peer:4", "ignore")] {
@@ -388,9 +389,10 @@ fn overlay_state_promotes_active_peer_matching_occupant_key_without_reassigning_
             ..Default::default()
         }],
         speaker_divider: false,
+        lower_slot: false,
     }));
-    let original_slot = state.scene().slots()[1].as_ref().unwrap().slot_index;
-    let original_entry_order = state.scene().slots()[1].as_ref().unwrap().slot_entry_order;
+    let original_slot = state.scene().slots()[0].as_ref().unwrap().slot_index;
+    let original_entry_order = state.scene().slots()[0].as_ref().unwrap().slot_entry_order;
 
     assert!(state.apply_snapshot(&OverlayPresentationSnapshot {
         native_fresh_render_generations: None,
@@ -414,9 +416,10 @@ fn overlay_state_promotes_active_peer_matching_occupant_key_without_reassigning_
             ..Default::default()
         }],
         speaker_divider: false,
+        lower_slot: false,
     }));
 
-    let slot = state.scene().slots()[1].as_ref().unwrap();
+    let slot = state.scene().slots()[0].as_ref().unwrap();
     assert_eq!(slot.slot_index, original_slot);
     assert_eq!(slot.slot_entry_order, original_entry_order);
     assert_eq!(slot.occupant_key, "peer:turn-1");
@@ -441,6 +444,7 @@ fn overlay_state_places_new_self_below_peer_without_hiding_it() {
             slot_block("peer:2", "peer:2", 2, "peer", "two", "", true),
         ],
         speaker_divider: false,
+        lower_slot: false,
     }));
 
     assert!(state.apply_snapshot(&OverlayPresentationSnapshot {
@@ -450,7 +454,9 @@ fn overlay_state_places_new_self_below_peer_without_hiding_it() {
         semantic_retirement_frontiers: Vec::new(),
         blocks: vec![slot_block("peer:2", "peer:2", 2, "peer", "two", "", true)],
         speaker_divider: false,
+        lower_slot: true,
     }));
+    assert_eq!(state.scene().slots()[1].as_ref().unwrap().id, "peer:2");
 
     assert!(state.apply_snapshot(&OverlayPresentationSnapshot {
         native_fresh_render_generations: None,
@@ -462,6 +468,7 @@ fn overlay_state_places_new_self_below_peer_without_hiding_it() {
             slot_block("peer:2", "peer:2", 2, "peer", "two", "", true),
         ],
         speaker_divider: false,
+        lower_slot: false,
     }));
 
     assert_eq!(
@@ -476,7 +483,7 @@ fn overlay_state_places_new_self_below_peer_without_hiding_it() {
 }
 
 #[test]
-fn peer_captions_enter_lower_and_promote_previous_without_resetting_identity() {
+fn peer_captions_start_at_the_top_and_promote_only_when_full() {
     let mut state = OverlayState::default();
     let first = slot_block("peer:1", "peer:1", 1, "peer", "first page", "", true);
     let second = slot_block("peer:2", "peer:2", 2, "peer", "second", "", true);
@@ -486,8 +493,8 @@ fn peer_captions_enter_lower_and_promote_previous_without_resetting_identity() {
         blocks: vec![first.clone()],
         ..Default::default()
     }));
-    assert!(state.scene().slots()[0].is_none());
-    let occurrence = state.scene().slots()[1].as_ref().unwrap().slot_entry_order;
+    assert!(state.scene().slots()[1].is_none());
+    let occurrence = state.scene().slots()[0].as_ref().unwrap().slot_entry_order;
     assert!(state.apply_snapshot(&OverlayPresentationSnapshot {
         revision: 2,
         blocks: vec![first, second.clone()],

@@ -386,8 +386,46 @@ fn placement_owner_keeps_explicit_reanchor_and_pose_recovery_independent() {
     API.with_borrow(|api| assert_eq!(api.relative, Some(relative(&head))));
 }
 
+#[test]
+fn caption_aspect_verifies_wide_or_restores_square_without_moving_the_panel() {
+    use std::cell::Cell;
+    thread_local! {
+        static ACTUAL: Cell<f32> = const { Cell::new(1.) };
+    }
+    unsafe extern "C" fn set(handle: u64, aspect: f32) -> openvr_sys::EVROverlayError {
+        ACTUAL.set(match handle {
+            1 => aspect,
+            2 => 1.,
+            3 if aspect == 1. => 1.,
+            _ => 0.75,
+        });
+        openvr_sys::EVROverlayError_VROverlayError_None
+    }
+    unsafe extern "C" fn get(_: u64, aspect: *mut f32) -> openvr_sys::EVROverlayError {
+        unsafe { *aspect = ACTUAL.get() };
+        openvr_sys::EVROverlayError_VROverlayError_None
+    }
+    reset();
+    for handle in 1..=4 {
+        ACTUAL.set(1.);
+        let mut fixture = ControlledOwner::new(handle);
+        fixture._overlay.SetOverlayTexelAspect = Some(set);
+        assert!(!fixture.owner.configure_caption_aspect(0.5).unwrap());
+        assert_eq!(ACTUAL.get(), 1.);
+        fixture._overlay.GetOverlayTexelAspect = Some(get);
+        let result = fixture.owner.configure_caption_aspect(0.5);
+        if handle == 4 {
+            assert!(matches!(result, Err(OpenVrError::Calibration(_))));
+        } else {
+            assert_eq!(result.unwrap(), handle == 1);
+            assert_eq!(ACTUAL.get(), if handle == 1 { 0.5 } else { 1. });
+        }
+    }
+    assert_eq!(counts(), [0; 5]);
+}
+
 #[tokio::test]
-async fn basic_scroll_submits_viewport_sized_images_and_retains_only_successful_replacements() {
+async fn basic_scroll_submits_compact_images_and_retains_only_successful_replacements() {
     use crate::basic_scroll::{Geometry, WIDTH};
     use crate::{
         CaptionBlock, CaptionLayoutPolicy, CaptionPresentation, CaptionRenderer,
@@ -456,7 +494,12 @@ async fn basic_scroll_submits_viewport_sized_images_and_retains_only_successful_
         let texture = frame.d3d11_texture().unwrap();
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe { texture.GetDesc(&mut desc) };
-        assert_eq!((desc.Width, desc.Height), (WIDTH, g.height));
+        assert_eq!((desc.Width, desc.Height), (WIDTH / 2, g.height / 2));
+        let composed = frame.composed_texture().unwrap();
+        let mut panel = D3D11_TEXTURE2D_DESC::default();
+        unsafe { composed.GetDesc(&mut panel) };
+        assert_eq!((panel.Width, panel.Height), (WIDTH, g.height));
+        assert_ne!(composed, texture);
         let width_m = API.with_borrow(|api| api.width.unwrap());
         let height_m = width_m * desc.Height as f32 / desc.Width as f32;
         let baseline_height_m =

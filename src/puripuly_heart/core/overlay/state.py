@@ -76,6 +76,7 @@ class OverlayLogicalTurnEntry:
     translation_seq: int | None = None
     occupant_key: str = ""
     appearance_seq: int | None = None
+    visible_appearance_seq: int | None = None
     publishable_seq: int | None = None
     ever_publishable: bool = False
     ever_visible: bool = False
@@ -139,6 +140,7 @@ class PeerFragmentRegistration:
     peer_fragment_index: int
     appearance_seq: int
     peer_registered_at: float
+    visible_appearance_seq: int | None = None
     channel: str = field(init=False, default="peer")
     peer_pending: bool = True
     peer_departed: bool = False
@@ -292,6 +294,7 @@ class OverlayPresentationState:
     peer_text_scale: float = 1.0
     _pending_removals: list[OverlayEntryRemovalRecord] = field(default_factory=list)
     _snapshot: OverlayPresentationSnapshot = field(default_factory=OverlayPresentationSnapshot)
+    _last_visible_appearance_seq: int = 0
 
     def snapshot(self) -> OverlayPresentationSnapshot:
         return self._snapshot
@@ -704,12 +707,14 @@ class OverlayPresentationState:
                 visible = next(
                     (block for block in self._snapshot.blocks if block.id == entry.block_id), None
                 )
-                sequence = (
-                    entry.appearance_seq
-                    if visible is not None
-                    and (visible.primary_text.strip() or visible.block_variant == "active_peer")
-                    else next_appearance_seq()
-                )
+                if visible is not None and (
+                    visible.primary_text.strip() or visible.block_variant == "active_peer"
+                ):
+                    sequence = entry.appearance_seq
+                else:
+                    sequence = next_appearance_seq()
+                    if visible is not None:
+                        entry.visible_appearance_seq = None
                 entry.peer_pending = visible is None
                 entry.peer_registered_at = now
                 entry.appearance_seq = sequence
@@ -1681,6 +1686,7 @@ class OverlayPresentationState:
                 )
             ],
             speaker_divider=speaker_divider,
+            lower_slot=self._snapshot.retains_lower_slot(blocks),
         )
         self._snapshot = snapshot
         return snapshot
@@ -1727,34 +1733,29 @@ class OverlayPresentationState:
             translation_enabled=translation_enabled,
             next_appearance_seq=next_appearance_seq,
         )
-        rendered_entries = [
-            (key, block)
-            for key in visible_entry_keys
-            if (entry := entries.get(key)) is not None
-            and (
-                block := self._build_presentation_block(
+        rendered_entries = []
+        for keys in (visible_entry_keys, protected_keys):
+            for key in keys:
+                entry = entries.get(key)
+                if entry is None:
+                    continue
+                appearance_seq = entry.visible_appearance_seq
+                if appearance_seq is None:
+                    appearance_seq = self._last_visible_appearance_seq + 1
+                block = self._build_presentation_block(
                     entry,
+                    appearance_seq=appearance_seq,
+                    prefer_live_self=key == active_self_key,
                     show_translation=show_translation,
                     show_peer_original=show_peer_original,
                     translation_enabled=translation_enabled,
                 )
-            )
-            is not None
-        ]
-        for protected_key in protected_keys:
-            active_entry = entries.get(protected_key)
-            if active_entry is None:
-                continue
-            block = self._build_presentation_block(
-                active_entry,
-                prefer_live_self=protected_key == active_self_key,
-                show_translation=show_translation,
-                show_peer_original=show_peer_original,
-                translation_enabled=translation_enabled,
-            )
-            if block is None:
-                continue
-            rendered_entries.append((protected_key, block))
+                if block is None:
+                    continue
+                if entry.visible_appearance_seq is None and next_appearance_seq is not None:
+                    self._last_visible_appearance_seq = appearance_seq
+                    entry.visible_appearance_seq = appearance_seq
+                rendered_entries.append((key, block))
         rendered_entries.sort(key=lambda item: (item[1].appearance_seq, item[1].occupant_key))
         return OverlayVisibleBlockSelection(
             rendered_entries=rendered_entries,
@@ -2235,6 +2236,7 @@ class OverlayPresentationState:
         self,
         entry: OverlayPresentationEntry,
         *,
+        appearance_seq: int,
         prefer_live_self: bool = False,
         show_translation: bool,
         show_peer_original: bool,
@@ -2249,6 +2251,7 @@ class OverlayPresentationState:
             )
             block = self._build_presentation_block(
                 entry.parent,
+                appearance_seq=appearance_seq,
                 show_translation=show_translation,
                 show_peer_original=show_peer_original,
                 translation_enabled=translation_enabled,
@@ -2256,12 +2259,7 @@ class OverlayPresentationState:
             )
             if block is None:
                 return None
-            return replace(
-                block,
-                id=entry.block_id,
-                occupant_key=entry.occupant_key,
-                appearance_seq=entry.appearance_seq,
-            )
+            return replace(block, id=entry.block_id, occupant_key=entry.occupant_key)
         if prefer_live_self and entry.channel == "self":
             primary_text = entry.live_text.strip()
             if not primary_text:
@@ -2288,7 +2286,7 @@ class OverlayPresentationState:
             return OverlayPresentationBlock(
                 id=entry.block_id,
                 occupant_key=entry.occupant_key,
-                appearance_seq=self._block_appearance_seq(entry),
+                appearance_seq=appearance_seq,
                 channel="self",
                 block_variant="active_self",
                 primary_text=primary_text,
@@ -2326,7 +2324,7 @@ class OverlayPresentationState:
                     return OverlayPresentationBlock(
                         id=entry.block_id,
                         occupant_key=entry.occupant_key,
-                        appearance_seq=self._block_appearance_seq(entry),
+                        appearance_seq=appearance_seq,
                         channel="peer",
                         block_variant="active_peer",
                         primary_text=live_source_text,
@@ -2341,11 +2339,7 @@ class OverlayPresentationState:
                     return OverlayPresentationBlock(
                         id=entry.block_id,
                         occupant_key=entry.occupant_key,
-                        appearance_seq=(
-                            entry.appearance_seq
-                            if entry.appearance_seq is not None
-                            else self._block_appearance_seq(entry)
-                        ),
+                        appearance_seq=appearance_seq,
                         channel="peer",
                         block_variant="finalized",
                         primary_text=fragment if fragment is not None else finalized_source_text,
@@ -2365,7 +2359,7 @@ class OverlayPresentationState:
                 return OverlayPresentationBlock(
                     id=entry.block_id,
                     occupant_key=entry.occupant_key,
-                    appearance_seq=self._block_appearance_seq(entry),
+                    appearance_seq=appearance_seq,
                     channel="peer",
                     block_variant="finalized",
                     primary_text=fragment if fragment is not None else original_text,
@@ -2386,11 +2380,7 @@ class OverlayPresentationState:
                 return OverlayPresentationBlock(
                     id=entry.block_id,
                     occupant_key=entry.occupant_key,
-                    appearance_seq=(
-                        entry.appearance_seq
-                        if entry.appearance_seq is not None
-                        else self._block_appearance_seq(entry)
-                    ),
+                    appearance_seq=appearance_seq,
                     channel="peer",
                     block_variant="finalized",
                     primary_text=fragment if fragment is not None else translated_text,
@@ -2420,7 +2410,7 @@ class OverlayPresentationState:
                 return OverlayPresentationBlock(
                     id=entry.block_id,
                     occupant_key=entry.occupant_key,
-                    appearance_seq=self._block_appearance_seq(entry),
+                    appearance_seq=appearance_seq,
                     channel="peer",
                     block_variant="active_peer",
                     primary_text="",
@@ -2436,11 +2426,7 @@ class OverlayPresentationState:
                 return OverlayPresentationBlock(
                     id=entry.block_id,
                     occupant_key=entry.occupant_key,
-                    appearance_seq=(
-                        entry.appearance_seq
-                        if entry.appearance_seq is not None
-                        else self._block_appearance_seq(entry)
-                    ),
+                    appearance_seq=appearance_seq,
                     channel="peer",
                     block_variant="finalized",
                     primary_text="",
@@ -2461,7 +2447,7 @@ class OverlayPresentationState:
         return OverlayPresentationBlock(
             id=entry.block_id,
             occupant_key=entry.occupant_key,
-            appearance_seq=entry.appearance_seq,
+            appearance_seq=appearance_seq,
             channel=entry.channel,  # type: ignore[arg-type]
             block_variant="finalized",
             primary_text=primary_text,
@@ -2518,15 +2504,6 @@ class OverlayPresentationState:
                 entry.publishable_seq = publishable_seq
             elif entry.last_updated_seq > 0:
                 entry.publishable_seq = entry.last_updated_seq
-
-    def _block_appearance_seq(self, entry: OverlayPresentationEntry) -> int:
-        if entry.appearance_seq is not None:
-            return entry.appearance_seq
-        if entry.first_input_seq is not None:
-            return entry.first_input_seq
-        if entry.last_updated_seq > 0:
-            return entry.last_updated_seq
-        return 0
 
     def _finalized_occupant_key(self, channel: str, utterance_id: UUID) -> str:
         return f"{channel}:{utterance_id}"

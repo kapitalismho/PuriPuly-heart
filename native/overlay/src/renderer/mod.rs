@@ -3,6 +3,8 @@ mod cache;
 mod font_resolver;
 pub(crate) mod glyph_run;
 mod layout;
+#[cfg(windows)]
+mod signal;
 mod types;
 
 pub use backend::{CaptionRenderer, RenderedFrame, ScrollSource};

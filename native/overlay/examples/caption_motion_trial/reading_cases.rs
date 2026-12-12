@@ -100,6 +100,7 @@ pub fn both() -> Turn {
             &BANK.roles["beijing"].language,
         ],
         peer: false,
+        lower_slot: false,
         readings: Some(&DATA.both),
     }
 }
@@ -114,6 +115,7 @@ pub fn korean(ready: bool, revised: bool) -> Turn {
         },
         languages: ["ko", "en"],
         peer: false,
+        lower_slot: false,
         readings: Some(if ready { &DATA.ready } else { &DATA.pending }),
     }
 }
@@ -131,6 +133,7 @@ pub fn school(promoted: bool) -> Turn {
             secondary: "At the school gate",
             languages: [lang, "en"],
             peer: true,
+            lower_slot: false,
             readings: Some(&DATA.school_p),
         }
     } else {
@@ -140,6 +143,7 @@ pub fn school(promoted: bool) -> Turn {
             secondary: ordinary,
             languages: ["en", lang],
             peer: true,
+            lower_slot: false,
             readings: Some(&DATA.school_s),
         }
     }
@@ -151,6 +155,7 @@ pub fn chinese() -> Turn {
         secondary: role("beijing", false, true).text(),
         languages: ["en", "zh"],
         peer: false,
+        lower_slot: false,
         readings: Some(&DATA.zh),
     }
 }
@@ -163,6 +168,7 @@ pub fn chinese_cue() -> Turn {
         secondary: "Reading space limit. Next: both captions clear.",
         languages: ["zh", "en"],
         peer: false,
+        lower_slot: false,
         readings: Some(&PRIMARY),
     }
 }
@@ -179,6 +185,7 @@ pub(super) mod controls {
             secondary: role("hard", true, true).text(),
             languages: ["en", "ko"],
             peer: true,
+            lower_slot: false,
             readings: Some(&S),
         }
     }
@@ -192,6 +199,7 @@ pub(super) mod controls {
             secondary: "source",
             languages: ["ko", "en"],
             peer: true,
+            lower_slot: false,
             readings: Some(&S),
         }
     }
@@ -242,6 +250,7 @@ pub(super) mod controls {
             secondary: role("beijing", false, true).text(),
             languages: ["ja", "zh"],
             peer: true,
+            lower_slot: false,
             readings: Some(match (p, s) {
                 (true, true) => &PAIR,
                 (true, false) => &UPPER,

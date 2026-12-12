@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import Any
 
 import regex
-from puri_scroll import PuriCaptionSlot, PuriReadingText
+from puri_scroll import PuriCaptionColumn, PuriCaptionSlot, PuriReadingText
 
 from puripuly_heart.config.desktop_overlay_values import (
     DESKTOP_FLET_DEFAULT_HEIGHT,
@@ -181,6 +181,7 @@ def _build_unfitted_desktop_caption_plan(
         background_color=_caption_background_color(background_alpha),
         surface_visible=surface_visible,
         full_window_background_visible=full_window_background_visible,
+        lower_slot=snapshot.lower_slot and len(slots) == 1,
         speaker_divider=snapshot.speaker_divider and len(slots) == 2,
         speaker_divider_width=primary_font_size * _DESKTOP_SPEAKER_DIVIDER_WIDTH_EM,
         speaker_divider_fill_height=primary_font_size * _DESKTOP_SPEAKER_DIVIDER_FILL_EM,
@@ -256,6 +257,13 @@ def build_desktop_empty_lock_action(
     )
 
 
+def _apply_caption_column_geometry(ft: Any, column: Any, plan: DesktopCaptionPlan) -> None:
+    column.width = plan.window_width
+    column.height = plan.window_height
+    column.alignment = ft.MainAxisAlignment.END if plan.lower_slot else ft.MainAxisAlignment.START
+    column.spacing = plan.slot_gap
+
+
 def build_desktop_caption_surface(plan: DesktopCaptionPlan) -> Any:
     """Build no-outline fixed-slot Flet caption controls from a caption plan."""
 
@@ -276,19 +284,13 @@ def build_desktop_caption_surface(plan: DesktopCaptionPlan) -> Any:
         )
     slot_controls = [_build_flet_caption_slot(ft, plan, slot) for slot in plan.slots]
     if slot_controls:
-        stack_controls.append(
-            ft.Column(
-                controls=slot_controls,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                alignment=(
-                    ft.MainAxisAlignment.END if plan.lone_peer else ft.MainAxisAlignment.CENTER
-                ),
-                spacing=plan.slot_gap,
-                tight=True,
-                width=plan.window_width,
-                height=plan.column_height,
-            )
+        column = ft.Column(
+            controls=slot_controls,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
         )
+        _apply_caption_column_geometry(ft, column, plan)
+        stack_controls.append(column)
     if plan.speaker_divider:
         speaker_divider = ft.Container()
         _apply_speaker_divider(ft, speaker_divider, plan)
@@ -1038,10 +1040,6 @@ def _caption_line(
         weight="medium" if uses_cjk_font_policy else "semibold",
         promoted=promoted,
         active=active,
-        is_translation=(
-            role in {"active_self_translation", "self_translation"}
-            or (role == "peer_translation" and not block.peer_primary_is_source)
-        ),
         readings=readings,
         reading_eligible=eligible,
         reading_text=display if eligible and alternate is not None else None,
@@ -1476,7 +1474,7 @@ def _build_retained_desktop_caption_surface(
     *,
     empty_lock_label: str,
     on_empty_lock: Callable[[object], object] | None,
-    include_drag_area: bool,
+    preview: bool,
 ) -> _RetainedDesktopCaptionSurface:
     full_background = ft.Container(
         left=0,
@@ -1518,10 +1516,10 @@ def _build_retained_desktop_caption_surface(
         secondary_regions.append(secondary_region)
         primary_texts.append(primary_text)
         secondary_texts.append(secondary_text)
-    slot_column = ft.Column(
+    column_type = ft.Column if preview else PuriCaptionColumn
+    slot_column = column_type(
         controls=slot_containers,
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        alignment=ft.MainAxisAlignment.CENTER,
         tight=True,
     )
     speaker_divider = ft.Container()
@@ -1541,7 +1539,7 @@ def _build_retained_desktop_caption_surface(
     )
     drag_content_host: Any | None = None
     caption_content: Any = caption_surface
-    if include_drag_area:
+    if not preview:
         drag_content_host = ft.Container(
             content=caption_surface,
             bgcolor=ft.Colors.TRANSPARENT,
@@ -1618,12 +1616,7 @@ def _apply_retained_desktop_caption_plan(
     model.full_background.border_radius = plan.border_radius
     visible_slot_count = len(plan.slots)
     model.slot_column.visible = bool(visible_slot_count)
-    model.slot_column.width = plan.window_width
-    model.slot_column.height = plan.column_height
-    model.slot_column.alignment = (
-        ft.MainAxisAlignment.END if plan.lone_peer else ft.MainAxisAlignment.CENTER
-    )
-    model.slot_column.spacing = plan.slot_gap
+    _apply_caption_column_geometry(ft, model.slot_column, plan)
     for index, slot_container in enumerate(model.slot_containers):
         slot = plan.slots[index] if index < visible_slot_count else None
         slot_container.visible = slot is not None

@@ -629,7 +629,8 @@ class OverlayBridge:
                                 self._mailbox.replay_required = True
                             continue
                         message = self._mailbox.revalidated_scene_message(
-                            scene, startup_runtime_controls=self._startup_runtime_controls()
+                            scene,
+                            startup_runtime_controls=self._startup_runtime_controls(),
                         )
                         written = await self._write_message(
                             connection,

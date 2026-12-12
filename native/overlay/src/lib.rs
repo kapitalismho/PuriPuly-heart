@@ -14,6 +14,9 @@ mod runtime_diagnostics;
 pub use runtime_diagnostics::{NativeCause, NativeFailure};
 mod spatial_policy;
 pub mod state;
+pub mod turn_motion;
+#[cfg(windows)]
+mod win_wait;
 
 pub use bridge::{BridgeClient, BridgeError, BridgeIncoming, OverlayBridgeEvent};
 pub use logging::OverlayLogger;

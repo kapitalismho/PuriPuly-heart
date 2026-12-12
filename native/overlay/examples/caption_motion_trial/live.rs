@@ -1,6 +1,8 @@
 use super::{graphics::Gpu, model::WIDTH, Result};
 use puripuly_heart_overlay::{
-    openvr::OpenVrSession, OpenVrOverlay, OverlayCalibration, OverlayFrameSubmitter,
+    basic_scroll::CaptionOutput,
+    openvr::{OpenVrSession, OverlayTextureGeometry},
+    OpenVrOverlay, OverlayCalibration, OverlayFrameSubmitter,
 };
 use serde_json::{json, Value};
 use windows::{
@@ -67,14 +69,26 @@ fn guard_running_runtime() -> Result<()> {
     Err(format!("already-running SteamVR required (vrserver={server}, vrcompositor={compositor}); OpenVR not initialized").into())
 }
 
+fn matches_viewport(
+    actual: &OverlayTextureGeometry,
+    output: CaptionOutput,
+    rows: u32,
+    width_meters: f32,
+) -> bool {
+    actual.size == output.size(rows)
+        && actual.texel_aspect == output.texel_aspect()
+        && actual.bounds == [0., 0., 1., 1.]
+        && (actual.width_meters - width_meters).abs() < 0.01
+}
+
 pub struct Live {
     pub text: OpenVrOverlay,
     pub hz: f32,
-    scale: f32,
+    calibration: OverlayCalibration,
     pub metadata: Value,
 }
 impl Live {
-    pub fn new(scale: f32) -> Result<Self> {
+    pub fn new(scale: f32, output: CaptionOutput) -> Result<Self> {
         guard_running_runtime()?;
         let session = OpenVrSession::new()?;
         let key = format!("trial.{}", std::process::id());
@@ -84,7 +98,22 @@ impl Live {
             offset_y: -0.45,
             ..Default::default()
         };
-        text.apply_calibration(&calibration)?;
+        if output.texel_aspect() == 1. {
+            text.apply_calibration(&calibration)?;
+        } else {
+            text.set_card_presentation(
+                Some(openvr_sys::k_unTrackedDeviceIndex_Hmd),
+                [
+                    [1., 0., 0., calibration.offset_x],
+                    [0., 1., 0., calibration.offset_y],
+                    [0., 0., 1., -calibration.distance],
+                ],
+                1.0667 * scale,
+                1.,
+                output.texel_aspect(),
+                [0., 0., 1., 1.],
+            )?;
+        }
         let hz = text
             .display_refresh_rate_hz()
             .filter(|hz| (20.0..=360.0).contains(hz))
@@ -93,45 +122,64 @@ impl Live {
         Ok(Self {
             text,
             hz,
-            scale,
+            calibration,
             metadata,
         })
     }
     pub fn check_geometry(&mut self, g: &Gpu) -> Result<()> {
-        let width = 1.0667 * self.scale;
+        let width = 1.0667 * self.calibration.text_scale;
         let height = width * g.geometry.height as f32 / WIDTH as f32;
-        let points = [[0., 0.], [1., 0.], [0., 1.], [1., 1.]]
-            .map(|p| self.text.tracking_point(p))
-            .into_iter()
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let edge = |i: usize| {
-            points[0]
-                .iter()
-                .zip(points[i])
-                .map(|(a, b)| (a - b).powi(2))
-                .sum::<f32>()
-                .sqrt()
-        };
-        self.metadata["geometry"].as_array_mut().unwrap().push(json!({"default_full_uv":[0,0,1,1],"runtime_corners_m":points,"width_m":edge(1),"height_m":edge(2),"expected_m":[width,height]}));
-        if !((edge(1) - width).abs() < 0.01 && (edge(2) - height).abs() < 0.006) {
-            return Err("calibrated viewport world geometry changed".into());
+        let actual = self.text.texture_geometry()?;
+        let valid = matches_viewport(&actual, g.output, g.geometry.height, width);
+        self.metadata["geometry"].as_array_mut().unwrap().push(json!({
+            "texture_size": actual.size,
+            "bounds": actual.bounds,
+            "texel_aspect": actual.texel_aspect,
+            "width_m": actual.width_meters,
+            "expected_m": [width, height],
+             "derived_height_m": valid.then(|| actual.width_meters * actual.size[1] as f32 / (actual.size[0] as f32 * actual.texel_aspect)),
+        }));
+        if !valid {
+            return Err("OpenVR texture or calibrated viewport geometry changed".into());
         }
         Ok(())
     }
     pub fn cleanup(&mut self) -> Result<()> {
-        let mut errors = Vec::new();
-        for overlay in std::iter::once(&mut self.text) {
-            if let Err(e) = overlay.set_overlay_visible(false) {
-                errors.push(e.to_string());
-            }
-            if let Err(e) = overlay.release_resources() {
-                errors.push(e.to_string());
-            }
-        }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors.join("; ").into())
-        }
+        let hide = self.text.set_overlay_visible(false);
+        let release = self.text.release_resources();
+        hide?;
+        release?;
+        Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn full_viewport_rejects_wrong_resource_even_with_matching_aspect() {
+    let mut actual = OverlayTextureGeometry {
+        size: [1536, 396],
+        width_meters: 1.0667,
+        texel_aspect: 1.,
+        bounds: [0., 0., 1., 1.],
+    };
+    use CaptionOutput::*;
+    assert!(matches_viewport(&actual, Half, 792, 1.0667));
+    assert!(!matches_viewport(&actual, Half, 930, 1.28004));
+    assert!(!matches_viewport(&actual, Half, 792, 1.28004));
+    actual.size = [3072, 792];
+    assert!(!matches_viewport(&actual, Half, 792, 1.0667));
+    assert!(!matches_viewport(&actual, WideMax, 792, 1.0667));
+    actual.size = [1536, 465];
+    actual.width_meters = 1.28004;
+    assert!(matches_viewport(&actual, Half, 930, 1.28004));
+    actual.texel_aspect = 2.;
+    assert!(!matches_viewport(&actual, Half, 930, 1.28004));
+    actual.texel_aspect = 1.;
+    actual.bounds[3] = 512. / 930.;
+    assert!(!matches_viewport(&actual, Half, 930, 1.28004));
+    actual.bounds[3] = 1.;
+    actual.size = [3072, 465];
+    assert!(!matches_viewport(&actual, WideMax, 930, 1.28004));
+    actual.texel_aspect = 0.5;
+    assert!(matches_viewport(&actual, WideMax, 930, 1.28004));
 }

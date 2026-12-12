@@ -5,7 +5,32 @@ use tokio::time::Instant;
 pub const WIDTH: u32 = 3072;
 pub const SCALE: f32 = 0.75;
 pub const DURATION_MS: u64 = 220;
-pub const CONTRACT: &str = "basic-scroll-v1";
+pub const MAX_MOTION_HZ: f32 = 60.;
+pub const CONTRACT: &str = "basic-scroll-v2";
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptionOutput {
+    #[default]
+    Half,
+    WideMax,
+}
+
+impl CaptionOutput {
+    pub fn size(self, rows: u32) -> [u32; 2] {
+        let width = match self {
+            Self::Half => WIDTH / 2,
+            Self::WideMax => WIDTH,
+        };
+        [width, rows.div_ceil(2)]
+    }
+
+    pub fn texel_aspect(self) -> f32 {
+        match self {
+            Self::Half => 1.0,
+            Self::WideMax => 0.5,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Geometry {
@@ -14,22 +39,6 @@ pub struct Geometry {
     pub pitch: i32,
     pub top: i32,
     pub(crate) reading_region: crate::renderer::ReadingRegion,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Placement {
-    Center,
-    Slot(usize),
-}
-
-impl Placement {
-    fn for_turn(count: usize, index: usize, peer: bool) -> Self {
-        if count == 1 {
-            if peer { Self::Slot(1) } else { Self::Center }
-        } else {
-            Self::Slot(index)
-        }
-    }
 }
 
 impl Geometry {
@@ -57,32 +66,25 @@ impl Geometry {
         }
     }
 
-    pub fn anchor(self, count: usize, index: usize, peer: bool) -> (usize, i32) {
-        self.effective_anchor(count, index, peer, false)
+    pub fn anchor(self, slot: usize) -> i32 {
+        self.top + slot as i32 * self.pitch
     }
 
-    pub fn effective_anchor(self, count: usize, index: usize, peer: bool, eligible: bool) -> (usize, i32) {
-        let position = Placement::for_turn(count, index, peer);
-        let slot = match position { Placement::Slot(i) => i, Placement::Center => 0 };
-        let y = if eligible {
-            self.reading_region.anchor(slot, position == Placement::Center)
+    pub fn effective_anchor(self, slot: usize, eligible: bool) -> i32 {
+        if eligible {
+            self.reading_region.anchor(slot)
         } else {
-            self.top + match position {
-                Placement::Center => self.pitch / 2 + self.pitch % 2,
-                Placement::Slot(i) => i as i32 * self.pitch,
-            }
-        };
-        (slot, y)
+            self.anchor(slot)
+        }
     }
 
     pub fn place(self, blocks: &mut [CaptionBlock]) {
-        let count = blocks.len();
+        let single = blocks.len() == 1;
         for (i, b) in blocks.iter_mut().enumerate() {
-            let (slot, y) = self.effective_anchor(
-                count, i, b.channel == Some(CaptionChannel::PeerChannel), b.reading_eligible(),
-            );
-            b.slot_index = slot;
-            b.slot_top_px = y as f32 / SCALE;
+            if !single {
+                b.slot_index = i;
+            }
+            b.slot_top_px = self.effective_anchor(b.slot_index, b.reading_eligible()) as f32 / SCALE;
             b.slot_assigned = true;
         }
     }
@@ -108,7 +110,7 @@ struct Anchor {
     channel: Option<CaptionChannel>,
     key: String,
     appearance: u64,
-    position: Placement,
+    slot: usize,
     y: i64,
 }
 impl Anchor {
@@ -150,14 +152,11 @@ impl ScrollScene {
 
     pub fn prepare(&self, blocks: &[CaptionBlock], geometry: Geometry, animate: bool) -> Self {
         let y = |b: &CaptionBlock| (b.slot_top_px * SCALE).round() as i64;
-        let position = |b: &CaptionBlock| Placement::for_turn(
-            blocks.len(), b.slot_index, b.channel == Some(CaptionChannel::PeerChannel),
-        );
         let survivor = blocks.iter().find_map(|b| {
             self.anchors
                 .iter()
                 .find(|a| a.matches(b))
-                .map(|a| if a.position == position(b) { 0 } else { a.y - y(b) })
+                .map(|a| if a.slot == b.slot_index { 0 } else { a.y - y(b) })
         });
         let anchors = blocks
             .iter()
@@ -165,7 +164,7 @@ impl ScrollScene {
                 channel: b.channel,
                 key: b.occupant_key.clone(),
                 appearance: b.occupant_generation,
-                position: position(b),
+                slot: b.slot_index,
                 y: y(b),
             })
             .collect();

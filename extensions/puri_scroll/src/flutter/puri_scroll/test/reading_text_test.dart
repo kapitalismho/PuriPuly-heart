@@ -913,6 +913,97 @@ void main() {
     },
   );
   testWidgets(
+    'a lower card promoted to the upper slot keeps its ready guide on the first moving frame',
+    (tester) async {
+      const frame = ValueKey('promoted-guide');
+      final backend = FletBackend(
+        pageUri: Uri.parse('http://127.0.0.1/'),
+        assetsDir: '',
+        multiView: false,
+        extensions: [Extension()],
+      );
+      Map<String, dynamic> slot(int id) => {
+        '_i': id,
+        '_c': 'PuriCaptionSlot',
+        'compact': true,
+        'width': 260,
+        'height': 220,
+        'controls': [
+          {
+            '_i': id + 1,
+            '_c': 'Container',
+            'width': 260,
+            'height': 100,
+            'content': {
+              '_i': id + 2,
+              '_c': 'PuriReadingText',
+              'font_family': font,
+              'size': 36.9,
+              'color': '#ff0000',
+              'text_align': 'center',
+              'max_lines': 2,
+              'value': '田',
+              'reserve_readings': true,
+              'reading_size': 22,
+              'reading_band': 30,
+              'reading_runs': [
+                ['田', 'HH'],
+              ],
+            },
+          },
+        ],
+      };
+      final column = Control.fromMap({
+        '_i': 1,
+        '_c': 'PuriCaptionColumn',
+        'width': 260,
+        'height': 450,
+        'turns': [
+          [1, 0, null],
+          [2, 230, null],
+        ],
+        'controls': [
+          {'_i': 3, '_c': 'Container'},
+          slot(10),
+        ],
+      }, backend);
+      await tester.pumpWidget(
+        ChangeNotifierProvider<FletBackend>.value(
+          value: backend,
+          child: material.MaterialApp(
+            home: material.Scaffold(
+              body: MediaQuery(
+                data: const MediaQueryData(devicePixelRatio: 1),
+                child: Center(
+                  child: RepaintBoundary(
+                    key: frame,
+                    child: ControlWidget(control: column),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final before = await _observeSlot(tester, frame, [0, 0]);
+      column.properties['turns'] = [
+        [2, 0, null],
+        [3, 230, null],
+      ];
+      column.properties['controls'] = [
+        Control.fromMap(slot(20), backend),
+        Control.fromMap({'_i': 30, '_c': 'Container'}, backend),
+      ];
+      column.notifyListeners();
+      await tester.pump();
+      final after = await _scanSlot(tester, frame);
+      expect(after.map((b) => b.top), before.map((b) => b.top));
+      expect(after.map((b) => b.rgba), equals(before.map((b) => b.rgba)));
+      await tester.pumpWidget(const SizedBox.shrink());
+      backend.dispose();
+    },
+  );
+  testWidgets(
     'Flet legacy main slide carries its guide but not the secondary role',
     (tester) async {
       const frame = ValueKey('legacy-main-slide');

@@ -337,13 +337,19 @@ impl<'a> Run<'a> {
                         Motion::Start(from - new_anchor as f64)
                     };
                 }
-                if self.gpu.scroll && !source.canonical_exception() && old_anchor != new_anchor {
+                let expiry = self.turns.len() == 2 && turns.len() == 1;
+                if self.gpu.scroll
+                    && !source.canonical_exception()
+                    && (old_anchor != new_anchor || expiry)
+                {
                     if (from - to).abs() > 1e-7 {
                         return Err(format!("survivor discontinuity: {from} vs {to}").into());
                     }
-                    if let Some(observed) =
-                        old.observed.as_ref().filter(|_| self.turns[old_i] == *t)
-                    {
+                    let previous = Turn {
+                        lower_slot: t.lower_slot,
+                        ..self.turns[old_i]
+                    };
+                    if let Some(observed) = old.observed.as_ref().filter(|_| previous == *t) {
                         // These source and submitted bytes were captured before prepare could
                         // overwrite the single mutable column; no extra producer images.
                         comparison = Some((
@@ -363,7 +369,15 @@ impl<'a> Run<'a> {
         let at = self
             .publish(&source, candidate, motion, Some(now), now)
             .await?;
-        self.turns = turns.to_vec();
+        oracle::check_layout(
+            g,
+            self.gpu.scale,
+            &self.turns,
+            turns,
+            &self.front.as_ref().unwrap().frame.layout().visible_blocks,
+        )?;
+        self.turns.clear();
+        self.turns.extend_from_slice(turns);
         if let Some(l) = self.live.as_mut() {
             l.text.set_overlay_visible(!turns.is_empty())?;
         }
@@ -407,7 +421,9 @@ impl<'a> Run<'a> {
                     std::fs::write(path.with_extension("source.bgra"), &o.column.pixels)?;
                 }
             }
-            handoff["same_pose_rows"] = handoff["prior_pose_rows"].clone();
+            if witness.get("visible_handoff").is_some() {
+                handoff["same_pose_rows"] = handoff["prior_pose_rows"].clone();
+            }
         }
         Ok((at, handoff))
     }
@@ -430,15 +446,25 @@ impl<'a> Run<'a> {
                 json!({"boundary":"returned OpenVR submission; no GPU readback or headset observation"}),
             );
         }
-        if let Some(obs) = &self.front.as_ref().unwrap().observed {
+        let front = self.front.as_ref().unwrap();
+        if let Some(obs) = &front.observed {
             let file = format!("{name}.png");
+            let compact = format!("{name}.compact.png");
             graphics::save_pixels(
                 &self.opt.out.join(&file),
                 &obs.pixels,
+                WIDTH,
                 self.gpu.geometry.height,
+                graphics::STRIDE,
+            )?;
+            self.gpu.verify_output(
+                &front.frame,
+                &obs.pixels,
+                Some(&self.opt.out.join(&compact)),
             )?;
             let mut v = obs.validation.clone();
             v["png"] = json!(file);
+            v["submitted_png"] = json!(compact);
             Ok(v)
         } else {
             Ok(Value::Null)
@@ -457,6 +483,7 @@ impl<'a> Run<'a> {
             secondary: label,
             languages: ["en", "en"],
             peer: false,
+            lower_slot: false,
             readings: None,
         }
     }
@@ -558,9 +585,6 @@ impl<'a> Run<'a> {
         if self.opt.id == "readings" {
             let front = self.front.as_ref().unwrap();
             let layout = front.frame.layout();
-            if layout.visible_blocks.len() != self.turns.len() {
-                return Err("unexpected caption or cue in displayed reading scene".into());
-            }
             if self.turns.is_empty()
                 && front
                     .observed
@@ -569,17 +593,16 @@ impl<'a> Run<'a> {
             {
                 return Err("reading clear retained caption or cue pixels".into());
             }
-            reading_expect::milestone(step.name, &self.turns, &layout.visible_blocks)?;
-            for (i, (t, b)) in self.turns.iter().zip(&layout.visible_blocks).enumerate() {
-                let expected = oracle::anchor(self.gpu.geometry, self.gpu.scale, &self.turns, i);
-                if b.id != t.id || (b.bounds.top_px * 0.75 - expected as f32).abs() > 0.001 {
-                    return Err(format!(
-                        "{}: returned canonical root differs from independent slot {expected}",
-                        t.id
-                    )
-                    .into());
-                }
+            if step.input.is_none() {
+                oracle::check_layout(
+                    self.gpu.geometry,
+                    self.gpu.scale,
+                    &self.turns,
+                    &self.turns,
+                    &layout.visible_blocks,
+                )?;
             }
+            reading_expect::milestone(step.name, &self.turns, &layout.visible_blocks)?;
         }
         let validation = self.observe(step.name)?;
         let elapsed = self.ms(self.clock(arrival));
@@ -666,6 +689,49 @@ async fn shared_title_pool_rejects_missing_variant_and_instruction_pixels() -> R
         .as_array()
         .unwrap()
         .iter()
-        .any(|i| (i["name"] == "primary" || i["name"] == "alternate") && i["id"] == id));
+        .any(|i| i["name"] == "compact_alternate" && i["id"] == id));
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn odd_height_output_preserves_partial_rows_in_motion_and_clear() -> Result<()> {
+    let scale = (1001..1200)
+        .map(|n| n as f32 / 1000.)
+        .find(|&s| puripuly_heart_overlay::basic_scroll::Geometry::new(s).height % 2 == 1)
+        .ok_or("expected custom odd viewport height")?;
+    let mut gpu = Gpu::new(None, scale, true, true)?;
+    let g = gpu.geometry;
+    let turns = steps("large").remove(0).input.unwrap();
+    let stop = ReadinessCancellation::default();
+    for clear in [false, true] {
+        let blocks = if clear {
+            vec![]
+        } else {
+            graphics::blocks(&turns, g)
+        };
+        let source = gpu.prepare(blocks, false)?;
+        let (top, bottom) = source.column_ink();
+        let shifts: &[f64] = if clear {
+            &[0.]
+        } else {
+            &[
+                -f64::from(top) - 40.25,
+                0.,
+                f64::from(g.height) - f64::from(bottom) + 40.25,
+            ]
+        };
+        for &shift in shifts {
+            let f = gpu.renderer.compose_scroll_pose(&source, shift)?;
+            gpu.ready(false, &stop).await?;
+            gpu.renderer.commit_scroll_frame(&f);
+            let pixels = gpu.pixels(&f)?;
+            assert_eq!(pixels.iter().all(|&v| v == 0), clear);
+            assert_eq!(
+                gpu.verify_output(&f, &pixels, None)?,
+                (graphics::STRIDE / 2) * g.height.div_ceil(2) as usize
+            );
+        }
+    }
     Ok(())
 }

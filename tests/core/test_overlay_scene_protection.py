@@ -202,6 +202,7 @@ async def test_actual_presenter_and_mailbox_retained_patch_and_partial_removal(
     assert len(survivor["blocks"]) == 1
     assert survivor["blocks"][0]["id"] == b["id"]
     assert survivor["blocks"][0]["appearance_seq"] == b["appearance_seq"]
+    assert survivor["lower_slot"] is True
     assert survivor["native_fresh_render_targets"]["self"] == NATIVE_SELF_SCENE_TARGET
     mixed = scenes[6]
     assert len(mixed["blocks"]) == 2
@@ -225,6 +226,8 @@ async def test_actual_presenter_and_mailbox_retained_patch_and_partial_removal(
     pruned = result["pruned"]
     assert pruned == result["repeated_pruned"]
     assert pruned["blocks"] == peer_only["blocks"]
+    assert pruned["lower_slot"] is peer_only["lower_slot"] is True
+    assert not result["clear_rearm"].get("lower_slot")
     assert pruned["native_fresh_render_generations"]["self"] % 2 == 0
     assert peer_only["native_fresh_render_generations"]["self"] % 2 == 1
     assert scenes[-1]["blocks"] == []
@@ -390,6 +393,7 @@ async def test_actual_presenter_recovery_keeps_survivor_coverage_and_original_tt
     covered = cases["covered"]
     before, recovered = covered["before"], covered["recovered"]
     assert recovered["blocks"] == before["blocks"]
+    assert recovered["lower_slot"] is before["lower_slot"] is True
     assert before["native_fresh_render_generations"]["self"] == 3
     assert before["native_quiet_tail_episodes"]["self"] == {"phase": "final", "generation": 3}
     assert recovered["native_fresh_render_targets"]["self"] == NATIVE_SELF_SCENE_TARGET

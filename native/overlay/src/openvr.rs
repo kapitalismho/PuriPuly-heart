@@ -620,6 +620,14 @@ pub struct OpenVrOverlay {
     backend: OpenVrBackend,
 }
 
+#[cfg(windows)]
+pub struct OverlayTextureGeometry {
+    pub size: [u32; 2],
+    pub width_meters: f32,
+    pub texel_aspect: f32,
+    pub bounds: [f32; 4],
+}
+
 impl OpenVrOverlay {
     pub fn in_session(
         session: &OpenVrSession,
@@ -650,19 +658,53 @@ impl OpenVrOverlay {
     pub fn output_adapter(&self) -> OpenVrOutputAdapter {
         self.backend.output_adapter()
     }
-    #[cfg(windows)]
-    pub fn tracking_point(&self, uv: [f32; 2]) -> Result<[f32; 3], OpenVrError> {
-        let OpenVrBackend::Windows(overlay) = &self.backend;
-        let get = overlay.overlay_api().GetTransformForOverlayCoordinates
-            .ok_or_else(missing_overlay_method("GetTransformForOverlayCoordinates"))?;
-        let mut matrix = openvr_sys::HmdMatrix34_t { m: [[0.0; 4]; 3] };
-        map_overlay_error("overlay_coordinates", unsafe {
-            get(overlay.overlay_handle, openvr_sys::ETrackingUniverseOrigin_TrackingUniverseStanding,
-                openvr_sys::HmdVector2_t { v: uv }, &mut matrix)
-        })?;
-        Ok(matrix.m.map(|row| row[3]))
+
+    pub(crate) fn configure_caption_aspect(&self, aspect: f32) -> Result<bool, OpenVrError> {
+        #[cfg(windows)]
+        {
+            let OpenVrBackend::Windows(overlay) = &self.backend;
+            overlay.configure_caption_aspect(aspect)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = aspect;
+            Ok(false)
+        }
     }
 
+    #[cfg(windows)]
+    pub fn texture_geometry(&self) -> Result<OverlayTextureGeometry, OpenVrError> {
+        let OpenVrBackend::Windows(overlay) = &self.backend;
+        let api = overlay.overlay_api();
+        let handle = overlay.overlay_handle;
+        let mut width = 0;
+        let mut height = 0;
+        let mut width_meters = 0.;
+        let mut texel_aspect = 0.;
+        let mut bounds = openvr_sys::VRTextureBounds_t {
+            uMin: 0., vMin: 0., uMax: 0., vMax: 0.,
+        };
+        let size = api.GetOverlayTextureSize
+            .ok_or_else(missing_overlay_method("GetOverlayTextureSize"))?;
+        let meters = api.GetOverlayWidthInMeters
+            .ok_or_else(missing_overlay_method("GetOverlayWidthInMeters"))?;
+        let aspect = api.GetOverlayTexelAspect
+            .ok_or_else(missing_overlay_method("GetOverlayTexelAspect"))?;
+        let uv = api.GetOverlayTextureBounds
+            .ok_or_else(missing_overlay_method("GetOverlayTextureBounds"))?;
+        unsafe {
+            map_overlay_error("overlay_texture_size", size(handle, &mut width, &mut height))?;
+            map_overlay_error("overlay_width", meters(handle, &mut width_meters))?;
+            map_overlay_error("overlay_texel_aspect", aspect(handle, &mut texel_aspect))?;
+            map_overlay_error("overlay_texture_bounds", uv(handle, &mut bounds))?;
+        }
+        Ok(OverlayTextureGeometry {
+            size: [width, height],
+            width_meters,
+            texel_aspect,
+            bounds: [bounds.uMin, bounds.vMin, bounds.uMax, bounds.vMax],
+        })
+    }
 
     pub fn set_tracked_presentation(
         &mut self,
@@ -1441,6 +1483,34 @@ impl WindowsOpenVrOverlay {
             *submitted = frame_texture.cloned();
         }
         Ok(())
+    }
+
+    fn configure_caption_aspect(&self, aspect: f32) -> Result<bool, OpenVrError> {
+        let api = self.overlay_api();
+        let (Some(set), Some(get)) = (api.SetOverlayTexelAspect, api.GetOverlayTexelAspect) else {
+            return Ok(false);
+        };
+        let handle = self.overlay_handle;
+        let mut actual = 0.;
+        let ok = openvr_sys::EVROverlayError_VROverlayError_None;
+        if unsafe { get(handle, &mut actual) } != ok {
+            return Ok(false);
+        }
+        let applied = unsafe { set(handle, aspect) };
+        if unsafe { get(handle, &mut actual) } == ok {
+            if applied == ok && actual == aspect {
+                return Ok(true);
+            }
+            if actual == 1. {
+                return Ok(false);
+            }
+        }
+        map_overlay_error("reset_caption_aspect", unsafe { set(handle, 1.) })?;
+        map_overlay_error("verify_caption_aspect", unsafe { get(handle, &mut actual) })?;
+        if actual != 1. {
+            return Err(OpenVrError::Calibration("cannot restore square caption texels".into()));
+        }
+        Ok(false)
     }
 
     fn configure_overlay(&mut self) -> Result<(), OpenVrError> {

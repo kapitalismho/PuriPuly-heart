@@ -2,6 +2,11 @@ use super::*;
 use crate::{CaptionBlock, CaptionChannel, SpeakerStyle};
 use std::collections::BTreeMap;
 
+#[path = "../../examples/caption_motion_trial/compact_oracle.rs"]
+mod compact_oracle;
+
+type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
+
 fn text(id: &str, value: &str) -> CaptionBlock {
     CaptionBlock::new(id, value)
         .with_channel(CaptionChannel::SelfChannel)
@@ -23,6 +28,20 @@ async fn ready(renderer: &CaptionRenderer) {
 fn pixels(r: &CaptionRenderer, f: &RenderedFrame) -> Vec<u8> {
     r.viewport_pixels_for_test(f)
 }
+fn submitted_pixels(r: &CaptionRenderer, frame: &RenderedFrame) -> Vec<u8> {
+    let backend = r.backend.borrow();
+    let RenderBackend::Windows(w) = &*backend else {
+        unreachable!()
+    };
+    tests::read_texture(w, frame.d3d11_texture().unwrap())
+}
+
+fn texture_size(texture: &ID3D11Texture2D) -> [u32; 2] {
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    unsafe { texture.GetDesc(&mut desc) };
+    [desc.Width, desc.Height]
+}
+
 fn record(r: &CaptionRenderer, extra: &[(&str, &RenderedFrame)], stage: &str, scale: f32) -> u64 {
     let mut textures = BTreeMap::new();
     let mut aliases = Vec::new();
@@ -30,7 +49,8 @@ fn record(r: &CaptionRenderer, extra: &[(&str, &RenderedFrame)], stage: &str, sc
         let id = t.cast::<windows::core::IUnknown>().unwrap().as_raw() as usize;
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe { t.GetDesc(&mut desc) };
-        assert_eq!(desc.Width, WIDTH);
+        let compact = name.starts_with("compact_") || extra.iter().any(|(n, _)| *n == name);
+        assert_eq!(desc.Width, if compact { WIDTH / 2 } else { WIDTH });
         textures.insert(id, u64::from(desc.Width) * u64::from(desc.Height) * 4);
         aliases.push((name.to_owned(), id, desc.Width, desc.Height));
     };
@@ -79,6 +99,109 @@ fn record(r: &CaptionRenderer, extra: &[(&str, &RenderedFrame)], stage: &str, sc
 }
 
 #[tokio::test]
+async fn caption_outputs_preserve_front_and_filter_through_resize_clear_and_fallback() {
+    let stride = WIDTH as usize * 4;
+    for (output, width) in [
+        (CaptionOutput::WideMax, WIDTH),
+        (CaptionOutput::Half, WIDTH / 2),
+    ] {
+        let initial = Geometry::new(1.2);
+        let r = CaptionRenderer::new_for_caption_output(None, Geometry::new(1.), output).unwrap();
+        r.set_presentation(CaptionPresentation { text_scale: 1.2, ..Default::default() });
+        r.warm_up_caption_motion(initial).unwrap();
+        let empty = r.prepare_scroll_source(Vec::new(), initial).unwrap();
+        let first = r.compose_scroll_pose(&empty, 0.).unwrap();
+        ready(&r).await;
+        assert_eq!(texture_size(first.d3d11_texture().unwrap()), [width, 465]);
+        assert!(submitted_pixels(&r, &first).iter().all(|&v| v == 0));
+        assert!(r.scroll_frame_is_pending(&first));
+        let mut front: Option<(RenderedFrame, Vec<u8>)> = None;
+        for (scale, rows, compact_rows) in [
+            (1., 792, 396),
+            (1.2, 930, 465),
+            (1.199, 929, 465),
+            (1., 792, 396),
+        ] {
+            let g = Geometry::new(scale);
+            r.set_presentation(CaptionPresentation {
+                text_scale: scale,
+                ..Default::default()
+            });
+            let size = [width, compact_rows];
+            if let Some((old, held)) = &front {
+                let empty = r.prepare_scroll_source(vec![], g).unwrap();
+                let abandoned = r.compose_scroll_pose(&empty, 0.).unwrap();
+                let stop = ReadinessCancellation::default();
+                stop.cancel();
+                assert_eq!(
+                    r.prepare_frame_for_submission(&stop).await,
+                    ReadinessOutcome::Cancelled
+                );
+                assert_eq!(texture_size(abandoned.d3d11_texture().unwrap()), size);
+                assert!(submitted_pixels(&r, &abandoned).iter().all(|&v| v == 0));
+                assert!(*held == submitted_pixels(&r, old));
+            }
+            let source = r
+                .prepare_scroll_source(scene(g, vec![text("edge", "Bottom edge")]), g)
+                .unwrap();
+            let rest = r.compose_scroll_pose(&source, 0.).unwrap();
+            ready(&r).await;
+            assert_eq!(texture_size(rest.composed_texture().unwrap()), [WIDTH, rows]);
+            let last = pixels(&r, &rest)
+                .chunks_exact(stride)
+                .rposition(|row| row.chunks_exact(4).any(|p| p[3] == 255))
+                .unwrap();
+            let edge = r
+                .compose_scroll_pose(&source, f64::from(rows - 1 - last as u32))
+                .unwrap();
+            ready(&r).await;
+            assert_eq!(rest.texture_ptr(), edge.texture_ptr());
+            assert_eq!(texture_size(edge.d3d11_texture().unwrap()), size);
+            let full = pixels(&r, &edge);
+            assert!(full[full.len() - stride..]
+                .chunks_exact(4)
+                .any(|p| p[3] == 255));
+            let ink = submitted_pixels(&r, &edge);
+            compact_oracle::compare(output, &full, rows, &ink, width as usize * 4)
+                .unwrap()
+                .exact()
+                .unwrap();
+            if let Some((old, held)) = front.take() {
+                assert!(held == submitted_pixels(&r, &old));
+                assert_ne!(old.texture_ptr(), edge.texture_ptr());
+            }
+            r.commit_scroll_frame(&edge);
+
+            let empty = r.prepare_scroll_source(vec![], g).unwrap();
+            let clear = r.compose_scroll_pose(&empty, 0.).unwrap();
+            ready(&r).await;
+            assert_eq!(edge.composed_texture(), clear.composed_texture());
+            assert_ne!(edge.texture_ptr(), clear.texture_ptr());
+            assert_eq!(texture_size(clear.d3d11_texture().unwrap()), size);
+            assert!(submitted_pixels(&r, &clear).iter().all(|&v| v == 0));
+            assert!(ink == submitted_pixels(&r, &edge));
+            r.commit_scroll_frame(&clear);
+
+            let far = text("far", "Outside").with_slot(0, -(g.ink_rows() as f32) / SCALE);
+            let near = text("near", "Visible fallback").with_slot(1, 128. / SCALE);
+            let direct = r.prepare_scroll_source(vec![far, near], g).unwrap();
+            assert!(direct.canonical_exception());
+            assert!(r.compose_scroll_pose(&direct, 1.).is_err());
+            let fallback = r.compose_scroll_pose(&direct, 0.).unwrap();
+            ready(&r).await;
+            assert_eq!(fallback.composed_texture(), edge.composed_texture());
+            assert_eq!(fallback.texture_ptr(), edge.texture_ptr());
+            assert!(submitted_pixels(&r, &clear).iter().all(|&v| v == 0));
+            let held = submitted_pixels(&r, &fallback);
+            assert!(held.chunks_exact(4).any(|p| p[3] == 255));
+            assert!(held != ink);
+            r.commit_scroll_frame(&fallback);
+            front = Some((fallback, held));
+        }
+    }
+}
+
+#[tokio::test]
 async fn viewport_resize_and_abandoned_candidate_keep_only_the_actual_front() {
     let mut front = None;
     let r = CaptionRenderer::new_for_scroll_view(None, Geometry::new(1.)).unwrap();
@@ -89,12 +212,7 @@ async fn viewport_resize_and_abandoned_candidate_keep_only_the_actual_front() {
             speaker_divider: true,
             ..Default::default()
         });
-        let cap = 12_288
-            * u64::from(
-                g.capacity
-                    .max(front.as_ref().map_or(0, RenderedFrame::height)),
-            )
-            * 3;
+        let output_bytes = |h: u32| 12_288 * u64::from(h) + 6144 * u64::from(h.div_ceil(2));
         let old = front.as_ref().map(|f| pixels(&r, f));
         let b = scene(
             g,
@@ -122,9 +240,8 @@ async fn viewport_resize_and_abandoned_candidate_keep_only_the_actual_front() {
             );
             assert_eq!(
                 total,
-                12_288 * (u64::from(f.height()) + u64::from(g.height) + u64::from(g.ink_rows()))
+                output_bytes(f.height()) + output_bytes(g.height) + 12_288 * u64::from(g.ink_rows())
             );
-            assert!(total <= cap);
         }
         let warm = Instant::now();
         let latest = r.prepare_scroll_source(b, g).unwrap();
@@ -165,7 +282,7 @@ async fn viewport_resize_and_abandoned_candidate_keep_only_the_actual_front() {
                 "steady",
                 scale
             ),
-            12_288 * (u64::from(g.height) * 2 + u64::from(g.ink_rows()))
+            2 * output_bytes(g.height) + 12_288 * u64::from(g.ink_rows())
         );
         println!(
             "{}",
@@ -324,6 +441,10 @@ async fn unpublished_and_superseded_sources_preserve_actual_front_pixels() {
     r.commit_scroll_frame(&front);
     let before = pixels(&r, &front);
     assert!(before.chunks_exact(4).any(|v| v[3] != 0));
+    let submitted = |f: &RenderedFrame| submitted_pixels(&r, f);
+    let held = submitted(&front);
+    assert_eq!(held.len(), before.len() / 4);
+    assert!(held.chunks_exact(4).any(|p| p[3] != 0));
     let cancelled = prepare("abandoned", "This must never replace the front");
     let abandoned = r.compose_scroll_pose(&cancelled, -29.5).unwrap();
     let stop = ReadinessCancellation::default();
@@ -334,6 +455,7 @@ async fn unpublished_and_superseded_sources_preserve_actual_front_pixels() {
     );
     let unpublished = pixels(&r, &front);
     assert!(before == unpublished);
+    assert!(held == submitted(&front));
     let latest = prepare("latest", "New admissible image");
     let old_pose = r.compose_scroll_pose(&latest, 37.25).unwrap();
     let frame = r.compose_scroll_pose(&latest, 0.).unwrap();
@@ -348,6 +470,8 @@ async fn unpublished_and_superseded_sources_preserve_actual_front_pixels() {
     assert_ne!(old_pose.pose_serial(), frame.pose_serial());
     let superseded = pixels(&r, &front);
     assert!(before == superseded);
+    assert!(held == submitted(&front));
+    assert!(held != submitted(&frame));
     assert!(
         before != pixels(&r, &frame),
         "rejected comparisons need a genuinely different pending image"

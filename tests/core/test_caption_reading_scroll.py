@@ -21,7 +21,6 @@ from tests.ui.test_desktop_overlay_renderer import FakeFletApp, RecordingWindowZ
 
 @pytest.mark.parametrize("swap", (False, True), ids=("secondary-source", "primary-source"))
 async def test_delayed_local_guide_preserves_scroll_target_and_original_expiry(monkeypatch, swap):
-    monkeypatch.setenv("PURIPULY_CAPTION_MOTION", "scroll")
     release = threading.Event()
     convert = ReadingConverter.convert
 
@@ -90,11 +89,10 @@ async def test_delayed_local_guide_preserves_scroll_target_and_original_expiry(m
         pending = wire()
         await window.dispatch_snapshot(pending)
         model = window._retained_caption_surface
-        column = model.caption_stack.controls[1].content.controls[0]
-        pitch = model.slot_containers[0].height + model.slot_column.spacing
-        assert column.top == pitch / 2 and column.animate_offset.duration == 220
-        target = column.offset
-        assert target.y * app.page.window.height == pytest.approx(-pitch / 2)
+        column = model.slot_column
+        pitch = model.slot_containers[0].height + column.spacing
+        epoch, turns = column.reset_epoch, column.turns
+        assert [turn[1] for turn in turns] == [0, pitch]
         source_region = (model.primary_regions if swap else model.secondary_regions)[1]
         translation_region = (model.secondary_regions if swap else model.primary_regions)[1]
         assert source_region.content.value == "같이" and not source_region.content.reading_runs
@@ -109,12 +107,18 @@ async def test_delayed_local_guide_preserves_scroll_target_and_original_expiry(m
         ready = wire()
         await window.dispatch_snapshot(ready)
         assert source_region.content.reading_runs == [("같이", "gachi")]
-        assert model.caption_stack.controls[1].content.controls[0] is column
-        assert column.offset is target and column.top == pitch / 2
+        assert (model.slot_column.reset_epoch, model.slot_column.turns) == (epoch, turns)
         assert ready.native_quiet_tail_episodes == pending.native_quiet_tail_episodes
         assert presenter.application_receipt(receipt.publication_id) is receipt
         assert presenter.peer_fragment_state(peer, 0) == registration
         assert surface.expirations == deadlines
+        await timeline.advance(deadlines[ready.blocks[0].id] - timeline.clock.now())
+        survivor = wire()
+        assert survivor.lower_slot and survivor.blocks == [ready.blocks[1]]
+        await window.dispatch_snapshot(survivor)
+        source_region = (model.primary_regions if swap else model.secondary_regions)[0]
+        assert source_region.content.reading_runs == [("같이", "gachi")]
+        assert column.reset_epoch == epoch and column.turns == [turns[1]]
         await timeline.advance(deadlines[f"peer:{peer}"] - timeline.clock.now())
         await window.dispatch_snapshot(wire())
         assert not wire().blocks and not any(slot.visible for slot in model.slot_containers)

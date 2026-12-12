@@ -201,19 +201,19 @@ pub(super) fn check(fixture: &str, t: Turn, b: &VisibleCaptionBlock) -> Result<V
 pub(super) fn milestone(name: &str, turns: &[Turn], blocks: &[VisibleCaptionBlock]) -> Result<()> {
     let fixtures: &[(&str, &str)] = match name {
         "reference-pair" => &[("R:both", "both-fit"), ("R:zh", "secondary-zh")],
-        "lone-pending" => &[("R:ko", "primary-pending")],
-        "half-up" => &[
+        "pending-pair" => &[("R:zh", "secondary-zh"), ("R:ko", "primary-pending")],
+        "full-up" => &[
             ("R:ko", "primary-pending"),
             ("R:school", "secondary-school"),
         ],
-        "guide-ready" | "text-revision" | "half-rest" => {
+        "guide-ready" | "text-revision" | "guide-rest" => {
             &[("R:ko", "primary-ready"), ("R:school", "secondary-school")]
         }
         "promoted" => &[
             ("R:school", "primary-school-promoted"),
             ("R:zh", "secondary-zh"),
         ],
-        "retarget-expiry" | "retarget-rest" => &[("R:school", "primary-school-promoted")],
+        "partner-expired" | "promotion-rest" => &[("R:school", "primary-school-promoted")],
         "overflow" | "overflow-hold" | "cue-removal" => {
             &[("R:pressure", "pressure-priority"), ("R:cue", "primary-zh")]
         }

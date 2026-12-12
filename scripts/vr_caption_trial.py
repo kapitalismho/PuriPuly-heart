@@ -14,11 +14,13 @@ from pathlib import Path
 
 if __package__:
     from . import vr_caption_case_evidence as case_evidence
+    from . import vr_caption_context_stock as stock
     from . import vr_caption_qualification as qualification
     from . import vr_caption_quality as quality
     from . import vr_caption_rest as rest
 else:
     import vr_caption_case_evidence as case_evidence
+    import vr_caption_context_stock as stock
     import vr_caption_qualification as qualification
     import vr_caption_quality as quality
     import vr_caption_rest as rest
@@ -54,26 +56,40 @@ GRACE_SECONDS = 2
 POLL_SECONDS = 0.05
 MAX_JSON_BYTES = 1024 * 1024
 MOTION = {
-    "motion_contract": "basic-scroll-v1",
+    "motion_contract": "basic-scroll-v2",
     "duration_ms": 220,
-    "presentation_contract": "fixed-viewport-column-v1",
-    "pixel_proof_contract": "viewport-source-oracle-v1",
+    "presentation_contract": "compact-viewport-column-v2",
+    "pixel_proof_contract": "viewport-and-compact-oracle-v2",
     "readings_contract": "fixed-panel-readings-v1",
 }
 LANDMARKS = {
     "placement": (
-        "center-self",
-        "half-up",
+        "first-self",
+        "join",
+        "top-expired",
+        "lower-revised",
         "full-up",
-        "top-expired-recenter",
-        "bottom-expired-recenter",
-        "lone-peer",
+        "push-rest",
+        "bottom-expired",
+        "clear",
+        "first-peer",
         "upper-insertion",
-        "peer-no-move",
+        "insertion-rest",
+        "peer-retained",
+        "fill-above",
+        "peer-push",
+        "peer-middle",
+        "peer-retarget",
+        "peer-rest",
+        "idle",
     ),
     "reuse": ("full-up", "mid-scroll", "retarget", "second-rest"),
     "interrupt": (
-        "reverse",
+        "full-up",
+        "partner-expired",
+        "survivor-rest",
+        "pair-again",
+        "older-rest",
         "fast-retarget",
         "empty-viewport",
         "re-entry",
@@ -87,23 +103,26 @@ LANDMARKS = {
 
 def save(path, value):
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+    data = json.dumps(value, indent=2, ensure_ascii=False).encode("utf-8")
+    temporary.write_bytes(data)
     deadline = time.monotonic() + 0.25
     while True:
         try:
             temporary.replace(path)
-            return
+            return data
         except PermissionError as exc:
             if getattr(exc, "winerror", None) not in (5, 32) or time.monotonic() >= deadline:
                 raise
             time.sleep(0.01)
 
 
-def load(path):
+def load(path, *, expected_sha256=None):
     with path.open("rb") as stream:
         data = stream.read(MAX_JSON_BYTES + 1)
     if len(data) > MAX_JSON_BYTES:
         raise ValueError(f"{path.name} exceeds size limit")
+    if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
+        raise ValueError("prepared report differs from the offline session card")
     result = json.loads(data.decode("utf-8"))
     if not isinstance(result, dict):
         raise ValueError(f"{path.name} must contain an object")
@@ -157,22 +176,77 @@ def producer_fingerprint(stage, root):
     return hashlib.sha256(data).hexdigest()
 
 
-def fingerprints(executable, *, decode_desktop=True):
+def native_identity(executable, root):
     stage = executable.parent
     resources = ["openvr_api.dll", *(f"puripuly_heart/data/fonts/{name}" for name in FONTS)]
     hashes = {name: sha256(stage / name) for name in resources}
     expected = (stage / "openvr_api.dll.sha256").read_text(encoding="ascii").split()
     if not expected or expected[0].lower() != hashes["openvr_api.dll"]:
         raise ValueError("staged OpenVR DLL does not match its sidecar")
-    entry = Path(__file__).with_name("measure_vr_caption_motion.py")
-    trial_sha = sha256(executable)
+    return {
+        "native_source_manifest_sha256": producer_fingerprint(stage, root),
+        "production_exe_sha256": sha256(stage / "PuriPulyHeartOverlay.exe"),
+        "trial_exe_sha256": sha256(executable),
+        "resources_sha256": hashes,
+    }
+
+
+def verify_stock(root, stage, identity):
+    receipt = load(stage / "checks/context-stock.json")
+    if receipt != {
+        "schema": stock.SCHEMA,
+        "evidence_dir": receipt.get("evidence_dir"),
+        **identity,
+    } or not isinstance(receipt["evidence_dir"], str):
+        raise ValueError("stale context-stock receipt or candidate identity")
+    folder = (root / receipt["evidence_dir"]).resolve(strict=True)
+    if (
+        not folder.is_relative_to(root)
+        or folder.relative_to(root).as_posix() != receipt["evidence_dir"]
+    ):
+        raise ValueError("context stock must be a canonical repository-relative evidence directory")
+    return stock.verify(root, folder, identity, load, sha256)
+
+
+def compare_native_checks(stage, evidence_dir):
     root = Path(__file__).resolve().parent.parent
-    sources_sha = producer_fingerprint(stage, root)
+    stage = Path(stage).resolve(strict=True)
+    identity = native_identity(stage / "caption_motion_trial.exe", root)
+    context = stock.verify(root, Path(evidence_dir), identity, load, sha256)
+    codec = rest.decoder()
+    paired = {}
+    for case in (*rest.EXPECTED, *rest.SUPPLEMENTAL):
+        for variant in stock.MODES:
+            native = stage / "checks" / f"{case}-{variant}"
+            report = load(native / "report.json")
+            require_motion(report, case)
+            if (
+                report["case"],
+                report["variant"],
+                report["mode"],
+                report["status"],
+                report["cleanup_complete"],
+            ) != (case, variant, "offline", "passed", True):
+                raise ValueError(f"{case}/{variant}: incomplete or mismatched native report")
+            check_landmarks(report)
+            case_evidence.inspect(report, native, codec=codec)
+            paired[case, variant] = [(native, report)]
+    return rest.compare(stage, paired, codec=codec, context=context, supplemental=True)
+
+
+def fingerprints(executable, *, decode_desktop=True):
+    stage = executable.parent
+    root = Path(__file__).resolve().parent.parent
+    identity = native_identity(executable, root)
+    trial_sha = identity["trial_exe_sha256"]
+    sources_sha = identity["native_source_manifest_sha256"]
+    entry = Path(__file__).with_name("measure_vr_caption_motion.py")
     native_proof = quality.verify(stage, trial_sha, sources_sha, load, sha256)
     return {
         "exe_sha256": trial_sha,
         "native_source_manifest_sha256": sources_sha,
         "native_quality_proof_sha256": native_proof,
+        "context_stock": verify_stock(root, stage, identity),
         "combined_qualification_sha256": qualification.verify(
             stage,
             root,
@@ -183,13 +257,14 @@ def fingerprints(executable, *, decode_desktop=True):
             sha256,
             decode_desktop=decode_desktop,
         ),
-        "resources_sha256": hashes,
+        "resources_sha256": identity["resources_sha256"],
         "operator_sha256": {
             p.name: sha256(p)
             for p in (
                 entry,
                 Path(__file__),
                 Path(rest.__file__),
+                Path(stock.__file__),
                 Path(case_evidence.__file__),
                 Path(quality.__file__),
                 Path(qualification.__file__),
@@ -290,18 +365,20 @@ def check_landmarks(payload):
         not all(
             isinstance(size, list)
             and len(size) == 2
-            and size[0] == 3072
+            and type(size[0]) is int
             and type(size[1]) is int
             and size[1] > 0
             for size in (view, texture)
         )
         or type(pitch) not in (int, float)
         or not 0 < pitch < view[1]
-        or texture != view
+        or view[0] != 3072
+        or view[1] % 2
+        or texture != [1536, view[1] // 2]
         or geometry.get("full_uv") != [0, 0, 1, 1]
     ):
         raise ValueError(
-            "native presentation must submit the actual 3072-wide viewport, not a taller texture"
+            "native presentation must submit the complete 3072-wide viewport at half resolution"
         )
     required = LANDMARKS.get(payload["case"])
     if not required:
@@ -335,28 +412,38 @@ def check_landmarks(payload):
                 f"{name}: missing successfully published displacement or full output readback"
             )
         shifts[name], ink[name] = shift, validation["visible_ink"]
+    if payload["case"] == "placement" and (
+        ink["clear"] != 0 or any(v <= 0 for k, v in ink.items() if k != "clear")
+    ):
+        raise ValueError("placement lost a visible caption or left pixels after clear")
     if payload["variant"] == "off":
         if any(shifts.values()):
             raise ValueError("off baseline unexpectedly moved")
     elif payload["case"] == "placement":
-        factors = {
-            "half-up": 0.5,
-            "full-up": 1,
-            "top-expired-recenter": 0.5,
-            "bottom-expired-recenter": -0.5,
-        }
+        starts = {"full-up": pitch, "upper-insertion": -pitch, "peer-push": pitch}
         for name, displacement in shifts.items():
-            if abs(displacement - pitch * factors.get(name, 0)) > 1:
+            if name == "peer-middle":
+                valid = 0 < displacement < pitch
+            elif name == "peer-retarget":
+                valid = pitch < displacement <= pitch + shifts["peer-middle"]
+            else:
+                valid = displacement == starts.get(name, 0)
+            if not valid:
                 raise ValueError(f"{name}: incorrect signed displacement {displacement}")
     elif payload["case"] == "reuse":
         if not (
-            abs(shifts["full-up"] - pitch) <= 1
+            shifts["full-up"] == pitch
             and 0 < shifts["mid-scroll"] < pitch
+            and pitch < shifts["retarget"] < 2 * pitch
             and shifts["second-rest"] == 0
         ):
-            raise ValueError("full-pitch motion did not progress and settle")
+            raise ValueError("full-pitch motion did not progress, retarget and settle")
     elif not (
-        shifts["reverse"] < 0
+        shifts["full-up"] == pitch
+        and 0 < shifts["partner-expired"] < pitch
+        and shifts["survivor-rest"] == 0
+        and shifts["pair-again"] == -pitch
+        and shifts["older-rest"] == 0
         and shifts["fast-retarget"] > pitch
         and shifts["empty-viewport"] >= view[1]
         and ink["empty-viewport"] == 0
@@ -365,7 +452,7 @@ def check_landmarks(payload):
         and ink["clear"] == 0
         and ink["fresh"] > 0
     ):
-        raise ValueError("rapid retarget did not reverse, leave the viewport, re-enter and recover")
+        raise ValueError("expiry interrupted the push or rapid retarget failed to recover")
 
 
 class Events:
@@ -435,58 +522,83 @@ def resource_summary(report):
         return None
     try:
         ledger = report["allocations"]
-        snapshot = ledger["snapshots"][-1]
-        images = {i["name"]: i for i in snapshot["images"]}
+        snapshots = ledger["snapshots"]
         view = report["geometry"]["viewport"]
+        compact = report["geometry"]["submitted_texture"]
         column = [view[0], report["geometry"]["ink_capacity_rows"]]
-        stages = {row["stage"]: row for row in ledger["snapshots"]}
-
-        def pool(stage):
-            items = {i["name"]: i["id"] for i in stages[stage]["images"]}
-            ids = {items["primary"], items["alternate"]}
-            if len(ids) != 2 or items["submitted_front"] not in ids or "held_cue" in items:
-                raise ValueError("cue or first case front not in the two-output pool")
-            return ids, items["submitted_front"]
-
-        cue_ids, title = pool("cue_front")
-        case_ids, first = pool("first_case_submit")
+        sizes = {
+            "primary": view,
+            "alternate": view,
+            "compact_primary": compact,
+            "compact_alternate": compact,
+            "submitted_front": compact,
+            "column": column,
+            "offline_readback": column,
+        }
+        readback = math.prod(column) * 4 if report["mode"] == "offline" else 0
+        steady = (2 * math.prod(view) + 2 * math.prod(compact) + math.prod(column)) * 4
+        title = report["cue"]["pool"]["texture_id"]
+        cue_seen = case_started = False
+        fixed = {}
+        outputs = {}
+        peak = 0
+        for row in snapshots:
+            stage = row["stage"]
+            items = {i["name"]: i["id"] for i in row["images"]}
+            names = {"primary"}
+            if readback:
+                names.add("offline_readback")
+            if stage != "initial":
+                names.update(("column", "compact_primary", "submitted_front"))
+            if stage == "first_case_submit":
+                if not cue_seen or case_started or items["compact_alternate"] != title:
+                    raise ValueError("first case did not replace the submitted title")
+                case_started = True
+            if case_started:
+                names.update(("alternate", "compact_alternate"))
+            if items.keys() != names or len(items) != len(row["images"]):
+                raise ValueError("unexpected image pool membership")
+            for image in row["images"]:
+                size = sizes[image["name"]]
+                expected_bytes = math.prod(size) * 4
+                if [image["width"], image["height"]] != size or image["bytes"] != expected_bytes:
+                    raise ValueError(f"incorrect {image['name']} descriptor")
+            if stage != "initial" and items.pop("submitted_front") != items["compact_primary"]:
+                raise ValueError("front is not the committed compact texture")
+            total = sum(math.prod(sizes[key]) * 4 for key in items)
+            if len(set(items.values())) != len(items) or total != row["unique_image_bytes"]:
+                raise ValueError("aliased pool or duplicate image bytes")
+            peak = max(peak, total)
+            for key in ("column", "offline_readback"):
+                if key in items and fixed.setdefault(key, items[key]) != items[key]:
+                    raise ValueError(f"replaced {key} image")
+            if stage == "initial":
+                fixed["initial"] = items["primary"]
+                continue
+            if stage == "cue_front":
+                if cue_seen or items["compact_primary"] != title:
+                    raise ValueError("cue does not identify the submitted title")
+                cue_seen = True
+            for key in ("primary", "alternate") if case_started else ("primary",):
+                source = items[key]
+                output = items["compact_" + key]
+                if outputs.setdefault(source, output) != output or len(outputs) > 2:
+                    raise ValueError("replaced or mismatched viewport output pair")
+            if ("initial" in fixed and fixed["initial"] not in outputs) or len(outputs) != (
+                2 if case_started else 1
+            ):
+                raise ValueError("viewport outputs not retained across title handoff")
         if (
-            cue_ids != case_ids
-            or case_ids != {images["primary"]["id"], images["alternate"]["id"]}
-            or title == first
-            or title != report["cue"]["pool"]["texture_id"]
-        ):
-            raise ValueError(
-                "cue handoff did not retain then replace the actual front in the same output pool"
-            )
-        unique = {}
-        for name, size in (("primary", view), ("alternate", view), ("column", column)):
-            image = images[name]
-            if [image["width"], image["height"]] != size or image["bytes"] != math.prod(size) * 4:
-                raise ValueError(f"incorrect {name} descriptor")
-            unique[image["id"]] = image["bytes"]
-        steady = sum(unique.values())
-        readback = ledger["offline_readback_bytes"]
-        if (
-            len(unique) != 3
-            or images["submitted_front"]["id"]
-            not in (images["primary"]["id"], images["alternate"]["id"])
-            or snapshot["stage"] != "after_submit"
-            or snapshot["unique_image_bytes"] != ledger["steady_image_bytes"]
-            or steady + readback != ledger["steady_image_bytes"]
-            or not 0 < ledger["steady_image_bytes"] <= ledger["peak_owned_image_bytes"]
-            or (
-                not (
-                    readback == images["offline_readback"]["bytes"] == math.prod(column) * 4
-                    and images["offline_readback"]["id"] not in unique
-                )
-                if report["mode"] == "offline"
-                else readback != 0
-            )
+            not case_started
+            or snapshots[-1]["stage"] != "after_submit"
+            or ledger["offline_readback_bytes"] != readback
+            or ledger["steady_image_bytes"] != steady + readback
+            or ledger["peak_owned_image_bytes"] != peak
         ):
             raise ValueError("steady submitted front or resident image descriptors disagree")
         return {
-            "steady_two_outputs_and_column_bytes": steady,
+            "steady_producer_image_bytes": steady,
+            "compact_pair_bytes": 2 * math.prod(compact) * 4,
             "sampled_peak_including_cue_and_staging_bytes": ledger["peak_owned_image_bytes"],
             "offline_readback_bytes": readback,
             "basis": "unique producer image descriptors only; physical VRAM and compositor allocations unknown",
@@ -533,16 +645,14 @@ def reference_primaries(attempts):
 def pair_gate(directory, report, *, codec=None):
     paired = {}
     for attempt in [*report["attempts"], *report["offline_companions"].values()]:
-        case = attempt["case"]
-        if case in rest.EXPECTED:
-            native = attempt_dir(directory, attempt) / "native"
-            paired.setdefault((case, attempt["variant"]), []).append(
-                (native, load(native / "report.json"))
-            )
+        native = attempt_dir(directory, attempt) / "native"
+        key = attempt["case"], attempt["variant"]
+        paired.setdefault(key, []).append((native, load(native / "report.json")))
     receipt = rest.compare(
         directory,
         paired,
         codec=codec,
+        context=report["fingerprints"].get("context_stock"),
         previous=report.get("paired_rest") if codec is None else None,
     )
     if codec is not None:
@@ -552,13 +662,17 @@ def pair_gate(directory, report, *, codec=None):
     return receipt
 
 
-def check_prepared(directory, fingerprints, plan):
-    previous = load(directory / "report.json")
+def check_prepared(directory, executable, description_dir, prepared_sha256):
+    if not prepared_sha256:
+        raise ValueError("the offline session card's --prepared-sha256 is required")
+    previous = load(directory / "report.json", expected_sha256=prepared_sha256)
+    current = fingerprints(executable, decode_desktop=False)
+    plan = playlist(executable, description_dir)
     require_motion(previous, "prepared rehearsal")
     if (
         previous.get("mode") != "offline"
         or previous.get("status") != "completed"
-        or previous.get("fingerprints") != fingerprints
+        or previous.get("fingerprints") != current
         or previous.get("plan") != plan
     ):
         raise ValueError("completed matching offline rehearsal required before live session")
@@ -581,7 +695,7 @@ def check_prepared(directory, fingerprints, plan):
         raise ValueError("missing or mismatched offline rest references")
     for name, primary in primaries.items():
         checked_artifact(directory, refs[name], {**primary, "variant": "off"}, primary["attempt"])
-    return pair_gate(directory, previous)
+    return current, plan, pair_gate(directory, previous)
 
 
 def reap(child, attempt):
@@ -832,7 +946,7 @@ class Operator:
             index += int(not repeat)
 
 
-def execute(executable, directory, prepared, live, live_context):
+def execute(executable, directory, prepared, live, live_context, *, prepared_sha256=None):
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     mode = "live" if live else "offline"
@@ -850,11 +964,16 @@ def execute(executable, directory, prepared, live, live_context):
         codec = None if live else rest.decoder()
         executable = executable.resolve(strict=True)
         report["executable"] = str(executable)
-        report["fingerprints"] = fingerprints(executable, decode_desktop=not live)
-        plan = report["plan"] = playlist(executable, directory)
-        report.update(MOTION)
         if live:
-            report["paired_rest"] = check_prepared(prepared, report["fingerprints"], plan)
+            report["fingerprints"], plan, report["paired_rest"] = check_prepared(
+                prepared, executable, directory, prepared_sha256
+            )
+            report["prepared_sha256"] = prepared_sha256
+        else:
+            report["fingerprints"] = fingerprints(executable)
+            plan = playlist(executable, directory)
+        report["plan"] = plan
+        report.update(MOTION)
         (directory / "commands.jsonl").touch(exist_ok=False)
         with (
             (directory / "commands.jsonl").open("rb") as commands,
@@ -879,18 +998,6 @@ def execute(executable, directory, prepared, live, live_context):
                 operator.command_now(())
         if not any(a["status"] == "skipped" for a in report["attempts"]):
             report["status"] = "completed"
-            if not live:
-                report["session_argv"] = [
-                    sys.executable,
-                    str(Path(__file__).with_name("measure_vr_caption_motion.py").resolve()),
-                    "--session",
-                    "--trial-exe",
-                    str(executable),
-                    "--prepared",
-                    str(directory),
-                    "--output",
-                    str(directory.with_name(directory.name + "-live")),
-                ]
     except KeyboardInterrupt:
         report["failure"] = "keyboard interrupt"
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
@@ -908,7 +1015,22 @@ def execute(executable, directory, prepared, live, live_context):
             for c in report.get("plan", [])
         ]
         report["wall_seconds"] = round(time.monotonic() - start, 4)
-        save(directory / "report.json", report)
+        data = save(directory / "report.json", report)
+        if not live and report["status"] == "completed":
+            argv = [
+                sys.executable,
+                str(Path(__file__).with_name("measure_vr_caption_motion.py").resolve()),
+                "--session",
+                "--trial-exe",
+                str(executable),
+                "--prepared",
+                str(directory),
+                "--prepared-sha256",
+                hashlib.sha256(data).hexdigest(),
+                "--output",
+                str(directory.with_name(directory.name + "-live")),
+            ]
+            save(directory / "session.json", {"session_argv": argv})
         save(
             directory / "current.json",
             {"phase": "finished", "mode": mode, "status": report["status"]},

@@ -37,7 +37,13 @@ The [Self](../src/puripuly_heart/core/orchestrator/self_translation_channel.py) 
 
 ### Output and context
 
-One accepted turn can reach several destinations. The [output runtime](../src/puripuly_heart/core/runtime/output.py) delivers to them independently, so losing one renderer need not repeat translation. For caption identity and expiry, start at the [overlay application](../src/puripuly_heart/app/services/overlay/overlay_application.py); for placement and pixels, follow the affected [SteamVR](../native/overlay/README.md) or [desktop](../src/puripuly_heart/ui/desktop_overlay.py) surface. [OSC](vrchat-osc.md) controls the game connection. The separate [scene observer](../src/puripuly_heart/core/vrchat_scene_service.py) contributes sanitized population context to translation.
+The [output runtime](../src/puripuly_heart/core/runtime/output.py) delivers each turn independently to its destinations. [OSC](vrchat-osc.md) controls the game connection. The [scene observer](../src/puripuly_heart/core/vrchat_scene_service.py) contributes sanitized population context to translation.
+
+### Captions and reading aids
+
+The [overlay application](../src/puripuly_heart/app/services/overlay/overlay_application.py) manages renderer sessions. The [presenter](../src/puripuly_heart/core/overlay/presenter.py) owns turn identity, display order and expiry. The first turn starts at the top; a survivor keeps its slot until a new arrival needs the lower slot. [SteamVR](../native/overlay/src/turn_motion.rs) and [desktop Flutter](../extensions/puri_scroll/src/flutter/puri_scroll/lib/caption_column.dart) animate locally without requesting new snapshots.
+
+The [reading service](../src/puripuly_heart/core/readings/service.py) shares local [reading aids](readings.md) across the Dashboard, History and overlays. Captions appear without waiting; late readings do not restart motion or extend expiry. For Japanese dictionary availability, start at the [reading application](../src/puripuly_heart/app/services/reading_application.py) and [model assets](../src/puripuly_heart/app/services/model_assets.py).
 
 ### Isolated photo requests
 

@@ -10,6 +10,47 @@ from scripts import measure_vr_caption_motion as entry
 from scripts import vr_caption_trial as trial
 
 
+@pytest.mark.parametrize(
+    ("size", "aspect", "owned", "expected"),
+    [
+        ([3072, 396], 0.5, True, "wide"),
+        ([1536, 396], 1.0, True, "h2"),
+        ([3072, 396], 1.0, True, None),
+        ([3072, 396], 0.5, False, None),
+        (None, 0.5, True, None),
+    ],
+)
+def test_output_comparison_requires_observed_child_geometry(size, aspect, owned, expected):
+    state = dict(
+        render_pid_matches_child=owned, runtime_visible=True, texture_size=size, texel_aspect=aspect
+    )
+    assert entry.effective_output([dict(window="unchanged_idle", overlay=state)]) == expected
+
+
+def test_terminal_pose_replaces_only_a_ready_unsubmitted_frame_of_the_same_scene():
+    def handoff(generation, revision):
+        return [
+            {
+                "scene_generation": revision,
+                "render_generation": generation,
+                "submission_attempt": generation,
+                "stage": stage,
+                "outcome": outcome,
+                **dict.fromkeys(durations, 1),
+            }
+            for stage, (outcome, durations) in entry.TIMED_STAGES.items()
+        ]
+
+    first = handoff(1, 7)
+    rest = handoff(2, 7)
+    assert entry.ordered_handoff_revisions(first[:2] + rest)[1] is not None
+    rest[0]["reason"] = "terminal_pose_recompose"
+    assert entry.ordered_handoff_revisions(first[:2] + rest) == ({7}, None)
+    for invalid in (first[:1], first[:3], handoff(1, 6)[:2]):
+        assert entry.ordered_handoff_revisions(invalid + rest)[1] is not None
+    assert entry.ordered_handoff_revisions(first[:2] + rest[:-1]) == (set(), "unfinished_handoff")
+
+
 @pytest.fixture
 def native(tmp_path):
     path = tmp_path / "synthetic_child.py"
@@ -47,16 +88,16 @@ if a.behavior == "partial":
     del terminal["cleanup_complete"]
 if a.behavior != "no-report":
     duration = 219 if a.behavior == "wrong-duration" else 220
-    motion = {"motion_contract":"basic-scroll-v1", "duration_ms":duration, "presentation_contract":"fixed-viewport-column-v1", "pixel_proof_contract":"viewport-source-oracle-v1", "readings_contract":"fixed-panel-readings-v1"}
+    motion = {"motion_contract":"basic-scroll-v2", "duration_ms":duration, "presentation_contract":"compact-viewport-column-v2", "pixel_proof_contract":"viewport-and-compact-oracle-v2", "readings_contract":"fixed-panel-readings-v1"}
     if a.behavior == "old-contract":
         motion = {"push_duration_ms":220}
     if a.behavior == "stale-atlas":
         del motion["presentation_contract"]
-    geometry = {"pitch_px":378,"viewport":[3072,792],"submitted_texture":[3072,792],"full_uv":[0,0,1,1]}
+    geometry = {"pitch_px":378,"viewport":[3072,792],"submitted_texture":[1536,396],"full_uv":[0,0,1,1]}
     payload = {**identity, **terminal, **motion, "geometry":geometry}
     if a.behavior.startswith("rest-"):
         from PIL import Image, PngImagePlugin
-        geometry.update(pitch_px=2, viewport=[3072, 6], submitted_texture=[3072, 6])
+        geometry.update(pitch_px=2, viewport=[3072, 6], submitted_texture=[1536, 3])
         names = ["pair", "extra-rest", "second-rest", "idle"]
         payload["input_steps"] = [{"name":n} for n in names]
         payload["milestones"] = []
@@ -233,7 +274,8 @@ def test_changed_candidate_rejects_live_run_before_runtime_access(native, tmp_pa
     def forbidden(_):
         pytest.fail("changed executable must not acquire live runtime resources")
 
-    assert trial.execute(native, live, prepared, True, forbidden) != 0
+    digest = trial.sha256(prepared / "report.json")
+    assert trial.execute(native, live, prepared, True, forbidden, prepared_sha256=digest) != 0
     report = trial.load(live / "report.json")
     assert "matching offline rehearsal" in report["failure"]
     assert report["attempts"] == [] and report["status"] == "incomplete"
@@ -251,16 +293,16 @@ def test_descriptor_rejects_superseded_motion_at_the_same_duration():
         for name in dict(trial.PLAYLIST)
     ]
     descriptor = {"schema_version": 1, "cases": cases, "duration_ms": 220}
-    with pytest.raises(ValueError, match="basic-scroll-v1"):
-        trial.build_plan({**descriptor, "motion_contract": "simplified-push"})
-    with pytest.raises(ValueError, match="fixed-viewport-column-v1"):
-        trial.build_plan({**descriptor, "motion_contract": "basic-scroll-v1"})
-    with pytest.raises(ValueError, match="viewport-source-oracle-v1"):
+    with pytest.raises(ValueError, match="basic-scroll-v2"):
+        trial.build_plan({**descriptor, **trial.MOTION, "motion_contract": "basic-scroll-v1"})
+    with pytest.raises(ValueError, match="compact-viewport-column-v2"):
+        trial.build_plan({**descriptor, "motion_contract": "basic-scroll-v2"})
+    with pytest.raises(ValueError, match="viewport-and-compact-oracle-v2"):
         trial.build_plan(
             {
                 **descriptor,
-                "motion_contract": "basic-scroll-v1",
-                "presentation_contract": "fixed-viewport-column-v1",
+                "motion_contract": "basic-scroll-v2",
+                "presentation_contract": "compact-viewport-column-v2",
             }
         )
     current = {**descriptor, **trial.MOTION}
@@ -277,9 +319,11 @@ def test_descriptor_rejects_superseded_motion_at_the_same_duration():
 @pytest.mark.parametrize("stale", ["session", "native"])
 @pytest.mark.parametrize(
     ("key", "required"),
-    [("motion_contract", "basic-scroll-v1"), ("readings_contract", "fixed-panel-readings-v1")],
+    [("motion_contract", "basic-scroll-v2"), ("readings_contract", "fixed-panel-readings-v1")],
 )
-def test_same_fingerprints_cannot_admit_stale_motion_evidence(native, stale, key, required):
+def test_same_fingerprints_cannot_admit_stale_motion_evidence(
+    native, stale, key, required, monkeypatch
+):
     with operator(native, "pass") as op:
         op.run()
     hashes = {"exe_sha256": "same"}
@@ -300,8 +344,12 @@ def test_same_fingerprints_cannot_admit_stale_motion_evidence(native, stale, key
     older = trial.load(target)
     older.pop(key)
     trial.save(target, older)
+    monkeypatch.setattr(trial, "fingerprints", lambda *a, **kw: hashes)
+    monkeypatch.setattr(trial, "playlist", lambda *_: op.plan)
     with pytest.raises(ValueError, match=required):
-        trial.check_prepared(op.directory, hashes, op.plan)
+        trial.check_prepared(
+            op.directory, native, op.directory, trial.sha256(op.directory / "report.json")
+        )
 
 
 @pytest.mark.parametrize(
@@ -310,19 +358,49 @@ def test_same_fingerprints_cannot_admit_stale_motion_evidence(native, stale, key
         (
             "placement",
             {
-                "half-up": 189,
                 "full-up": 378,
-                "top-expired-recenter": 189,
-                "bottom-expired-recenter": -189,
+                "upper-insertion": -378,
+                "peer-push": 378,
+                "peer-middle": 150,
+                "peer-retarget": 450,
             },
-            {},
-            "bottom-expired-recenter",
+            {"clear": 0},
+            "bottom-expired",
             "published_shift_px",
-            0,
+            -189,
+        ),
+        (
+            "placement",
+            {
+                "full-up": 378,
+                "upper-insertion": -378,
+                "peer-push": 378,
+                "peer-middle": 150,
+                "peer-retarget": 450,
+            },
+            {"clear": 0},
+            "top-expired",
+            "published_shift_px",
+            189,
+        ),
+        (
+            "reuse",
+            {"full-up": 378, "mid-scroll": 150, "retarget": 450},
+            {},
+            "retarget",
+            "published_shift_px",
+            378,
         ),
         (
             "interrupt",
-            {"reverse": -45, "fast-retarget": 820, "empty-viewport": 815, "re-entry": 180},
+            {
+                "full-up": 378,
+                "partner-expired": 70,
+                "pair-again": -378,
+                "fast-retarget": 655,
+                "empty-viewport": 815,
+                "re-entry": 180,
+            },
             {"empty-viewport": 0, "clear": 0},
             "empty-viewport",
             "visible_ink",
@@ -330,7 +408,14 @@ def test_same_fingerprints_cannot_admit_stale_motion_evidence(native, stale, key
         ),
         (
             "interrupt",
-            {"reverse": -45, "fast-retarget": 820, "empty-viewport": 815, "re-entry": 180},
+            {
+                "full-up": 378,
+                "partner-expired": 70,
+                "pair-again": -378,
+                "fast-retarget": 655,
+                "empty-viewport": 815,
+                "re-entry": 180,
+            },
             {"empty-viewport": 0, "clear": 0},
             "fast-retarget",
             "published_shift_px",
@@ -357,7 +442,7 @@ def test_completed_landmarks_need_matching_signed_motion_and_pixels(
         "geometry": {
             "pitch_px": 378,
             "viewport": [3072, 792],
-            "submitted_texture": [3072, 792],
+            "submitted_texture": [1536, 396],
             "full_uv": [0, 0, 1, 1],
         },
     }
@@ -377,7 +462,7 @@ def test_static_comparison_rejects_a_taller_submitted_texture_for_either_arm(var
         "geometry": {
             "pitch_px": 378,
             "viewport": [3072, 792],
-            "submitted_texture": [3072, 792],
+            "submitted_texture": [1536, 396],
             "full_uv": [0, 0, 1, 1],
         },
     }
@@ -485,22 +570,30 @@ def test_all_native_children_passing_is_not_sufficient_for_live_admission(
         "idle",
     ]
 
-    def rejected():
-        target = tmp_path / "live"
-        assert trial.execute(native, target, directory, True, no_runtime) != 0
-        assert trial.load(target / "report.json")["attempts"] == []
+    card = directory / "session.json"
+
+    def rejected(target, digest):
+        code = trial.execute(native, target, directory, True, no_runtime, prepared_sha256=digest)
+        assert code != 0
+        failure = trial.load(target / "report.json")
+        assert failure["attempts"] == []
+        return failure["failure"]
 
     if different:
-        assert rc != 0 and comparison["status"] == "failed" and "session_argv" not in r
+        assert rc != 0 and comparison["status"] == "failed" and not card.exists()
         assert comparison["frames"][2]["different_pixel_bounds"] == [11, 1, 12, 2]
-        rejected()
+        rejected(tmp_path / "live", trial.sha256(directory / "report.json"))
     else:
         assert rc == 0 and comparison["status"] == "passed"
         assert all(f["off_sha256"] != f["scroll_sha256"] for f in comparison["frames"])
+        argv = trial.load(card)["session_argv"]
+        digest = argv[argv.index("--prepared-sha256") + 1]
         monkeypatch.setattr(trial.rest, "decoder", no_runtime)
-        assert trial.check_prepared(directory, hashes, plan) == comparison
+        accepted = trial.check_prepared(directory, native, directory, digest)
+        assert accepted == (hashes, plan, comparison)
+        assert "--prepared-sha256" in rejected(tmp_path / "unsealed", None)
         (directory / comparison["frames"][2]["scroll"]).unlink()
-        rejected()
+        rejected(tmp_path / "live", digest)
 
 
 def test_missing_decoder_records_actionable_offline_failure(native, tmp_path, monkeypatch):

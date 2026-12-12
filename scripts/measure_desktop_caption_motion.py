@@ -1,11 +1,9 @@
 """Exercise the real Windows Flet renderer with an isolated synthetic bridge.
 
 Use the source checkout's locked environment and separate fresh OUTPUT directories.
-Timing: uv run --locked python scripts/measure_desktop_caption_motion.py off timing OUTPUT --presentmon EXE
-Pixels: uv run --locked --with pillow --with windows-capture==2.0.1 python scripts/measure_desktop_caption_motion.py off visual OUTPUT
-Basic scroll: basic-scroll-trial visual OUTPUT [--trial-preset medium|large].
-Compare off or slide with --sequence basic-scroll on the same preset. The trial
-feeds synthetic accepted scenes to the same authenticated renderer as scroll.
+Timing: uv run --locked python scripts/measure_desktop_caption_motion.py timing OUTPUT --presentmon EXE
+Pixels: uv run --locked --with pillow --with windows-capture==2.0.1 python scripts/measure_desktop_caption_motion.py visual OUTPUT
+Use --sequence basic-scroll for the longer replay or --sequence main-text for text revisions.
 Use FLET_VIEW_PATH for a matching development client outside this checkout.
 Timing does not capture pixels or install Python render probes. Stages mode wraps
 Python calls and records in memory; it does not measure Flutter or presentation.
@@ -41,8 +39,8 @@ from puripuly_heart.core.overlay.protocol import (
     OverlayPresentationBlock,
     OverlayPresentationSnapshot,
 )
+from puripuly_heart.core.readings import ReadingAnnotation, ReadingSpan
 
-MOTION = "PURIPULY_CAPTION_MOTION"
 MODULE = "puripuly_heart.ui.desktop_overlay"
 SCRIPT = Path(__file__).resolve()
 SOURCE = SCRIPT.parent.parent / "src"
@@ -129,7 +127,63 @@ def scene(repetitions):
     yield 0.48, "fresh_after_clear", [block(55, "AFTER CLEAR 357", secondary=secondary)]
 
 
-def child_env(root, mode):
+def turn_sequence():
+    own = block(1, "One small step", variant="finalized", secondary="한 걸음")
+    peer = replace(
+        block(2, "Meet at the station", channel="peer", variant="finalized", secondary="学校"),
+        secondary_language="ja",
+        secondary_reading_eligible=True,
+    )
+    guided = replace(
+        peer,
+        secondary_readings=ReadingAnnotation(
+            "学校", (ReadingSpan(0, 2, "学校", "がっこう", "ja", "furigana"),)
+        ),
+    )
+    reply = block(3, "On my way", variant="finalized", secondary="지금 갈게")
+    last = block(4, "See you there", channel="peer", variant="finalized")
+    yield 0.0, "first_self", [own], {}
+    yield 0.35, "peer_joins", [own, peer], {}
+    yield 0.35, "late_guide", [own, guided], {own.id: 0.55}
+    yield 0.55, "expire_upper", [guided], {}
+    revised = replace(guided, primary_text="Meet at the school")
+    yield 0.35, "revise_lower", [revised], {}
+    yield 0.35, "push", [revised, reply], {}
+    yield 0.065, "expire_lower_during_push", [revised], {}
+    yield 0.35, "second_join", [revised, last], {}
+    exit_turn = block(5, "At the exit")
+    yield 0.35, "next_push", [last, exit_turn], {}
+    yield 0.065, "expire_upper_during_push", [exit_turn], {}
+    visitor = block(6, "I see you", channel="peer", variant="finalized")
+    yield 0.35, "push_after_expiry", [exit_turn, visitor], {}
+    yield 0.07, "retarget", [visitor, block(7, "Over here")], {}
+    waiting = block(8, "Waiting by the gate")
+    leaving = block(9, "Almost there", channel="peer", variant="finalized")
+    yield 0.35, "replace_both", [waiting, leaving], {leaving.id: 0.55}
+    yield 0.55, "expire_lower", [waiting], {}
+    joined = block(10, "Made it", channel="peer", variant="finalized")
+    yield 0.35, "join_before_clear", [waiting, joined], {}
+    yield 0.35, "before_clear", [joined, block(11, "This way")], {}
+    yield 0.055, "clear_active", [], {}
+    restored = block(12, "Back at the station", channel="peer", variant="finalized")
+    yield 0.35, "fresh_after_clear", [restored], {}
+    final = block(13, "Ready to go", variant="finalized", secondary="준비됐어요")
+    yield 0.35, "self_joins_peer", [restored, final], {}
+    yield 0.35, "recover_lower", [final], {}
+
+
+def snapshot_sequence(events, *, speaker_divider=False):
+    previous = OverlayPresentationSnapshot()
+    for delay, label, blocks, lifetimes in events:
+        previous = OverlayPresentationSnapshot(
+            blocks=blocks,
+            speaker_divider=speaker_divider,
+            lower_slot=previous.retains_lower_slot(blocks),
+        )
+        yield delay, label, previous, lifetimes
+
+
+def child_env(root):
     root.mkdir()
     keep = (
         "SystemRoot",
@@ -159,8 +213,6 @@ def child_env(root, mode):
     env |= {"PYTHONPATH": str(SOURCE), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     if "FLET_VIEW_PATH" in os.environ:
         env["FLET_VIEW_PATH"] = str(Path(os.environ["FLET_VIEW_PATH"]).resolve())
-    if mode in {"slide", "scroll"}:
-        env[MOTION] = mode
     return env
 
 
@@ -226,7 +278,7 @@ async def renderer(root, args, initial):
             launched = now_ns()
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
-                env=child_env(scratch, args.motion),
+                env=child_env(scratch),
                 cwd=root,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -264,6 +316,9 @@ async def renderer(root, args, initial):
         locked = await lock_window(bridge)
         parent = view.parent()
         exe = Path(view.exe())
+        client = Path(os.environ.get("FLET_VIEW_PATH") or SOURCE.parent / "build/flet-dev/windows")
+        if not exe.samefile(client / "flet.exe"):
+            raise RuntimeError("captured Flet window is not the matching development client")
         with exe.open("rb") as file:
             exe_digest = hashlib.file_digest(file, "sha256").hexdigest()
         save_json(
@@ -502,15 +557,20 @@ async def play(root, args, bridge, parent, view, initial):
         await asyncio.sleep(delay)
         sample(mark, label)
 
-    async def send(label, snapshot, delay=None):
+    async def send(label, snapshot, delay=None, lifetimes=None):
         nonlocal current
         current = replace(snapshot, revision=current.revision + 1)
         begin = now_ns()
-        receipt = await bridge.replace_snapshot(current)
+        expires = None
+        if lifetimes:
+            now = bridge.clock.now()
+            expires = {key: now + seconds for key, seconds in lifetimes.items()}
+        receipt = await bridge.replace_snapshot(current, block_expirations=expires)
         events.append(
             {
                 "label": label,
                 "scheduled_delay_s": delay,
+                "lifetimes_s": lifetimes,
                 "start_ns": begin,
                 "admission_end_ns": now_ns(),
                 "snapshot": current.to_dict(),
@@ -521,14 +581,17 @@ async def play(root, args, bridge, parent, view, initial):
     if args.sequence == "basic-scroll":
         from desktop_caption_scroll_trial import fixture
 
-        plan = await fixture()
+        plan = [(delay, label, snapshot, None) for delay, label, snapshot in await fixture()]
+    elif args.sequence == "turns":
+        plan = list(snapshot_sequence(turn_sequence()))
     else:
-        plan = [
-            (delay, label, OverlayPresentationSnapshot(blocks=blocks, speaker_divider=True))
+        events_with_lifetimes = (
+            (delay, label, blocks, None)
             for delay, label, blocks in scene(1 if args.run == "visual" else 7)
-        ]
+        )
+        plan = list(snapshot_sequence(events_with_lifetimes, speaker_divider=True))
     previous = None
-    for index, (delay, label, snapshot) in enumerate(plan):
+    for index, (delay, label, snapshot, lifetimes) in enumerate(plan):
         if label == "fresh_after_idle":
             sample("idle_start", label)
         await asyncio.sleep(delay)
@@ -543,7 +606,7 @@ async def play(root, args, bridge, parent, view, initial):
             if args.run == "timing":
                 sample("effect_start", label)
                 samplings.append(asyncio.create_task(after_delay(cutoff, "effect_end", label)))
-        await send(label, snapshot, delay)
+        await send(label, snapshot, delay, lifetimes)
         previous = label
     await asyncio.sleep(0.55)
     await asyncio.gather(*samplings)
@@ -564,7 +627,7 @@ async def run(args):
     save_json(
         root / "run.json",
         {
-            "mode": args.motion,
+            "mode": "smooth",
             "sequence": args.sequence,
             "run": args.run,
             "checkout_src": str(SOURCE),
@@ -603,6 +666,7 @@ async def run(args):
                 current,
                 revision=current.revision + 1,
                 blocks=[],
+                lower_slot=False,
                 speaker_divider=initial.speaker_divider,
             )
             clear_ns = now_ns()
@@ -649,11 +713,7 @@ def instrumented_child(manifest, output):
     ):
         monitor(owner, name)
     monitor(window, "_render_page", render=True)
-    motion = getattr(overlay, "DesktopCaptionMotion", None)
-    if motion is not None:
-        monitor(motion, "apply")
-        monitor(motion, "_launch_staged")
-    monitor(overlay.DesktopCaptionScroll, "apply")
+    monitor(overlay.DesktopCaptionSmooth, "apply")
     try:
         return overlay.run_renderer(Path(manifest))
     finally:
@@ -666,22 +726,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("motion", choices=("off", "slide", "scroll", "basic-scroll-trial"))
     parser.add_argument("run", choices=("timing", "visual", "stages"))
     parser.add_argument("output", type=Path, help="new local artifacts directory")
     parser.add_argument("--presentmon", type=Path, help="PresentMon 2.6 or later (timing only)")
     parser.add_argument("--trial-preset", choices=("medium", "large"), default=None)
-    parser.add_argument("--sequence", choices=("main-text", "basic-scroll"))
+    parser.add_argument(
+        "--sequence", choices=("main-text", "basic-scroll", "turns"), default="turns"
+    )
     args = parser.parse_args()
     if os.name != "nt" or (args.presentmon and args.run != "timing"):
         parser.error("requires Windows; only timing may use PresentMon")
-    if args.motion == "basic-scroll-trial":
-        if args.run != "visual" or args.sequence not in (None, "basic-scroll"):
-            parser.error("basic-scroll-trial is the Basic scroll visual rehearsal")
-        args.motion = "scroll"
-    args.sequence = args.sequence or ("basic-scroll" if args.motion == "scroll" else "main-text")
-    if args.trial_preset and args.sequence != "basic-scroll":
-        parser.error("--trial-preset requires the Basic scroll sequence")
+    if args.trial_preset and args.sequence == "main-text":
+        parser.error("--trial-preset requires the turns or Basic scroll sequence")
     width, height = DESKTOP_FLET_SIZE_PRESETS[args.trial_preset or "medium"]
     args.controls = [{**CONTROLS[0], "width": width, "height": height}, CONTROLS[1]]
     asyncio.run(run(args))

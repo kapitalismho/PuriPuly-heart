@@ -1,4 +1,4 @@
-"""Matched Basic scroll inputs for the production desktop renderer probe."""
+"""Extended multilingual inputs for the production desktop renderer probe."""
 
 from __future__ import annotations
 
@@ -80,10 +80,6 @@ def _replay():
     yield 6.9, "expire_upper_peer", [tail]
     yield 1.1, "expire_last_fragment", []
 
-    yield 0.35, "lone_peer", [p1]
-    yield 0.35, "insert_above_peer", [s1t, p1]
-    yield 0.35, "expire_lower_recenter_down", [s1t]
-
     def fresh(sample, label, seq):
         return replace(
             sample,
@@ -96,36 +92,47 @@ def _replay():
 
     p4 = fresh(p1, "P4", 7)
     s3 = fresh(s2, "S3", 8)
-    yield 0.35, "disjoint_pair_after_expiry", [p4, s3]
-    yield 0.35, "expire_upper_recenter_up", [s3]
-    yield 0.35, "restore_two", [p4, s3]
-    yield 0.35, "expire_lower_peer_down", [p4]
-    yield 0.35, "two_before_interrupt", [s1t, p4]
-    s4 = fresh(s2, "S4", 9)
-    yield 0.35, "scroll_before_reverse", [p4, replace(s4, secondary_text="")]
-    yield 0.055, "revision_and_fill", [replace(p4, secondary_text="수정한 번역"), s4]
-    yield 0.045, "reverse_to_bottom", [p4]
-    yield 0.40, "source_before_next", [s1t, p4]
-    s5 = fresh(s2, "S5", 10)
-    p5 = fresh(p2, "P5", 11)
-    yield 0.35, "scroll_before_retarget", [p4, s5]
-    yield 0.08, "retarget_same_direction", [s5, p5]
-    p6 = fresh(head, "P6", 12)
-    yield 0.40, "before_replacement", [p5, p6]
-    s6 = fresh(s1t, "S6", 13)
-    p7 = fresh(p1, "P7", 14)
-    yield 0.07, "disjoint_replacement_during_motion", [s6, p7]
+    yield 0.35, "lone_peer", [p4]
+    yield 0.35, "self_joins_peer", [p4, s3]
+    yield 0.35, "expire_lower", [p4]
+    p5 = fresh(p2, "P5", 9)
+    s4 = fresh(s2, "S4", 10)
+    yield 0.35, "disjoint_pair_after_expiry", [p5, s4]
+    yield 0.35, "expire_upper", [s4]
+    s4 = replace(s4, secondary_text="散歩から戻りました")
+    yield 0.35, "revise_lower", [s4]
+    p6 = fresh(p1, "P6", 11)
+    yield 0.35, "push_after_expiry", [s4, p6]
+    s5 = fresh(s2, "S5", 12)
+    yield 0.35, "scroll_before_expiry", [p6, replace(s5, secondary_text="")]
+    p6 = replace(p6, secondary_text="수정한 번역")
+    yield 0.055, "revision_and_fill", [p6, s5]
+    yield 0.045, "expire_lower_during_push", [p6]
+    s6 = fresh(s2, "S6", 13)
+    yield 0.40, "source_before_next", [p6, s6]
+    p7 = fresh(p2, "P7", 14)
     s7 = fresh(s2, "S7", 15)
-    yield 0.35, "before_clear", [p7, s7]
+    yield 0.35, "scroll_before_retarget", [s6, p7]
+    yield 0.08, "retarget_same_direction", [p7, s7]
+    p8 = fresh(head, "P8", 16)
+    yield 0.40, "before_replacement", [s7, p8]
+    s8 = fresh(s1t, "S8", 17)
+    p9 = fresh(p1, "P9", 18)
+    yield 0.07, "disjoint_replacement_during_motion", [s8, p9]
+    s9 = fresh(s2, "S9", 19)
+    yield 0.35, "before_clear", [p9, s9]
     yield 0.07, "clear_active", []
-    yield 0.40, "fresh_after_clear", [fresh(tail, "P8", 16)]
+    yield 0.40, "fresh_after_clear", [fresh(tail, "P10", 20)]
 
 
 async def fixture():
-    cases = [
-        (delay, label, OverlayPresentationSnapshot(blocks=blocks))
-        for delay, label, blocks in _replay()
-    ]
+    cases = []
+    previous = OverlayPresentationSnapshot()
+    for delay, label, blocks in _replay():
+        previous = OverlayPresentationSnapshot(
+            blocks=blocks, lower_slot=previous.retains_lower_slot(blocks)
+        )
+        cases.append((delay, label, previous))
     appearance_base = max(b.appearance_seq for _, _, scene in cases for b in scene.blocks)
     allocator = PeerSpeakerIdentityAllocator()
     clock = FakeClock()

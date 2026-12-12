@@ -1,9 +1,7 @@
-use std::collections::HashSet;
-
 use serde::{Deserialize, Serialize};
 
+use crate::basic_scroll::{Geometry, SCALE};
 use crate::readings::CaptionReadings;
-use crate::renderer::CaptionLayoutPolicy;
 
 pub(crate) const SLOT_COUNT: usize = 2;
 
@@ -85,6 +83,8 @@ pub struct OverlayPresentationBlock {
     pub publication_index: Option<u64>,
     #[serde(default)]
     pub speaker_style: Option<String>,
+    #[serde(skip)]
+    pub fade_deadline: Option<tokio::time::Instant>,
 }
 
 impl Serialize for OverlayPresentationBlock {
@@ -164,6 +164,7 @@ pub struct OverlayPresentationSnapshot {
     pub native_fresh_render_generations: Option<NativeFreshRenderGenerations>,
     pub semantic_retirement_frontiers: Vec<SemanticRetirementFrontier>,
     pub speaker_divider: bool,
+    pub lower_slot: bool,
 }
 #[derive(Serialize, Deserialize)]
 struct OverlayPresentationSnapshotWire {
@@ -183,6 +184,8 @@ struct OverlayPresentationSnapshotWire {
     semantic_retirement_frontiers: Vec<SemanticRetirementFrontier>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     speaker_divider: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lower_slot: bool,
 }
 
 impl Serialize for OverlayPresentationSnapshot {
@@ -213,6 +216,7 @@ impl Serialize for OverlayPresentationSnapshot {
                 .and_then(|generations| generations.quiet_tail_episodes.clone()),
             semantic_retirement_frontiers: self.semantic_retirement_frontiers.clone(),
             speaker_divider: self.speaker_divider,
+            lower_slot: self.lower_slot,
         }
         .serialize(serializer)
     }
@@ -241,6 +245,7 @@ impl<'de> Deserialize<'de> for OverlayPresentationSnapshot {
             native_fresh_render_generations: generations,
             semantic_retirement_frontiers: wire.semantic_retirement_frontiers,
             speaker_divider: wire.speaker_divider,
+            lower_slot: wire.lower_slot,
         })
     }
 }
@@ -297,41 +302,12 @@ impl OverlaySlot {
             slot_entry_order,
         }
     }
-
-    fn update_from_block(&mut self, block: &OverlayPresentationBlock) {
-        self.id = block.id.clone();
-        self.occupant_key = block.occupant_key.clone();
-        self.appearance_seq = block.appearance_seq;
-        self.channel = block.channel.clone();
-        self.block_variant = block.block_variant;
-        self.primary_text = block.primary_text.clone();
-        self.secondary_text = block.secondary_text.clone();
-        self.secondary_enabled = block.secondary_enabled;
-        self.primary_language = block.primary_language.clone();
-        self.secondary_language = block.secondary_language.clone();
-        self.readings.clone_from(&block.readings);
-        self.update_id = block.update_id.clone();
-        self.origin_wall_clock_ms = block.origin_wall_clock_ms;
-        self.session_scope = block.session_scope.clone();
-        self.speaker_style = block.speaker_style.clone();
-    }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct OverlayScene {
     slots: [Option<OverlaySlot>; SLOT_COUNT],
     next_slot_entry_order: u64,
-    canonical_scroll: bool,
-}
-
-impl Default for OverlayScene {
-    fn default() -> Self {
-        Self {
-            slots: Default::default(),
-            next_slot_entry_order: 0,
-            canonical_scroll: false,
-        }
-    }
 }
 
 impl OverlayScene {
@@ -343,139 +319,51 @@ impl OverlayScene {
         &mut self.slots
     }
 
-    fn apply_snapshot(&mut self, blocks: &[OverlayPresentationBlock], text_scale: f32) -> bool {
-        let previous = self.slots.clone();
-        let mut sorted = blocks.to_vec();
-        if self.canonical_scroll {
-            sorted.retain(|b| {
-                crate::renderer::has_drawable_caption_text(
-                    &b.primary_text,
-                    &b.secondary_text,
-                    b.secondary_enabled,
-                )
-            });
-        }
-        sorted.sort_by(|left, right| {
-            left.appearance_seq
-                .cmp(&right.appearance_seq)
-                .then_with(|| left.occupant_key.cmp(&right.occupant_key))
+    fn apply_snapshot(&mut self, snapshot: &OverlayPresentationSnapshot) -> bool {
+        let mut visible = snapshot.blocks.iter().filter(|b| {
+            crate::renderer::has_drawable_caption_text(
+                &b.primary_text,
+                &b.secondary_text,
+                b.secondary_enabled,
+            )
         });
-        debug_assert!(
-            sorted.len() <= SLOT_COUNT,
-            "presenter must cap visible blocks to two"
-        );
-
-        let mut assigned = self.update_existing_slots(&sorted);
-        self.clear_missing_slots(&sorted);
-        self.fill_empty_slots(&sorted, &mut assigned);
-        if self.canonical_scroll || sorted.iter().any(|block| block.channel == "peer") {
-            let mut ordered: [Option<OverlaySlot>; SLOT_COUNT] = Default::default();
-            for (index, block) in sorted.iter().enumerate() {
-                if let Some(slot) = self.slots.iter_mut().find(|slot| {
-                    slot.as_ref()
-                        .is_some_and(|slot| slot.occupant_key == block.occupant_key)
-                }) {
-                    let first = usize::from(sorted.len() == 1 && block.channel == "peer");
-                    ordered[first + index] = slot.take();
-                }
+        let mut ordered = [visible.next(), visible.next()];
+        debug_assert!(visible.next().is_none(), "presenter must cap visible blocks to two");
+        let swap = match ordered {
+            [Some(a), Some(b)] => {
+                (a.appearance_seq, &a.occupant_key) > (b.appearance_seq, &b.occupant_key)
             }
-            self.slots = ordered;
+            [Some(_), None] => snapshot.lower_slot,
+            _ => false,
+        };
+        if swap {
+            ordered.swap(0, 1);
         }
-        self.recompute_slot_anchors(text_scale);
-
-        previous != self.slots
-    }
-
-    fn update_existing_slots(&mut self, blocks: &[OverlayPresentationBlock]) -> HashSet<String> {
-        let mut assigned = HashSet::new();
-        for block in blocks {
-            if let Some(slot) = self
-                .slots
-                .iter_mut()
-                .flatten()
-                .find(|slot| slot.occupant_key == block.occupant_key)
-            {
-                slot.update_from_block(block);
-                assigned.insert(block.occupant_key.clone());
-            }
+        let mut next = std::array::from_fn(|index| {
+            let block = ordered[index]?;
+            let existing = self.slots.iter().flatten().find(|slot| {
+                slot.channel == block.channel
+                    && slot.appearance_seq == block.appearance_seq
+                    && slot.occupant_key == block.occupant_key
+            });
+            let entry_order = existing.map_or_else(
+                || {
+                    let order = self.next_slot_entry_order;
+                    self.next_slot_entry_order += 1;
+                    order
+                },
+                |slot| slot.slot_entry_order,
+            );
+            Some(OverlaySlot::from_block(block, index, entry_order))
+        });
+        let geometry = Geometry::new(snapshot.calibration.text_scale);
+        for slot in next.iter_mut().flatten() {
+            let eligible = slot.readings.eligible(&slot.primary_text, slot.secondary_enabled);
+            slot.anchor_top_px = geometry.effective_anchor(slot.slot_index, eligible) as f32 / SCALE;
         }
-        assigned
-    }
-
-    fn clear_missing_slots(&mut self, blocks: &[OverlayPresentationBlock]) {
-        let snapshot_keys = blocks
-            .iter()
-            .map(|block| block.occupant_key.as_str())
-            .collect::<HashSet<_>>();
-        for slot in &mut self.slots {
-            if slot
-                .as_ref()
-                .is_some_and(|existing| !snapshot_keys.contains(existing.occupant_key.as_str()))
-            {
-                *slot = None;
-            }
-        }
-    }
-
-    fn fill_empty_slots(
-        &mut self,
-        blocks: &[OverlayPresentationBlock],
-        assigned: &mut HashSet<String>,
-    ) {
-        for block in blocks {
-            if assigned.contains(&block.occupant_key) {
-                continue;
-            }
-            let Some((slot_index, slot)) = self
-                .slots
-                .iter_mut()
-                .enumerate()
-                .find(|(_, slot)| slot.is_none())
-            else {
-                break;
-            };
-            *slot = Some(OverlaySlot::from_block(
-                block,
-                slot_index,
-                self.next_slot_entry_order,
-            ));
-            self.next_slot_entry_order += 1;
-            assigned.insert(block.occupant_key.clone());
-        }
-    }
-
-    fn recompute_slot_anchors(&mut self, text_scale: f32) {
-        let count = self.slots.iter().flatten().count();
-        if self.canonical_scroll {
-            let geometry = crate::basic_scroll::Geometry::new(text_scale);
-            for (index, slot) in self.slots.iter_mut().flatten().enumerate() {
-                let (slot_index, row) = geometry.effective_anchor(
-                    count,
-                    index,
-                    slot.channel == "peer",
-                    slot.readings
-                        .eligible(&slot.primary_text, slot.secondary_enabled),
-                );
-                slot.slot_index = slot_index;
-                slot.anchor_top_px = row as f32 / crate::basic_scroll::SCALE;
-            }
-            return;
-        }
-        let policy = CaptionLayoutPolicy::default();
-        let region = policy.native_reading_region(text_scale);
-        for (slot_index, slot) in self.slots.iter_mut().enumerate() {
-            if let Some(slot) = slot {
-                slot.slot_index = slot_index;
-                slot.anchor_top_px = if slot
-                    .readings
-                    .eligible(&slot.primary_text, slot.secondary_enabled)
-                {
-                    region.anchor(slot_index, count == 1 && slot.channel != "peer") as f32
-                } else {
-                    policy.ordinary_slot_top(slot_index, text_scale)
-                };
-            }
-        }
+        let changed = self.slots != next;
+        self.slots = next;
+        changed
     }
 }
 
@@ -486,16 +374,8 @@ pub struct OverlayState {
 }
 
 impl OverlayState {
-    pub(crate) fn use_basic_scroll(&mut self) {
-        self.scene.canonical_scroll = true;
-        self.scene
-            .apply_snapshot(&self.snapshot.blocks, self.snapshot.calibration.text_scale);
-    }
-
     pub fn seed_snapshot(&mut self, snapshot: &OverlayPresentationSnapshot) -> bool {
-        let scene_changed = self
-            .scene
-            .apply_snapshot(&snapshot.blocks, snapshot.calibration.text_scale);
+        let scene_changed = self.scene.apply_snapshot(snapshot);
         let visual_changed = self.snapshot.calibration != snapshot.calibration
             || self.snapshot.speaker_divider != snapshot.speaker_divider
             || scene_changed;
@@ -508,9 +388,7 @@ impl OverlayState {
             return false;
         }
 
-        let scene_changed = self
-            .scene
-            .apply_snapshot(&snapshot.blocks, snapshot.calibration.text_scale);
+        let scene_changed = self.scene.apply_snapshot(snapshot);
         let visual_changed = self.snapshot.calibration != snapshot.calibration
             || self.snapshot.speaker_divider != snapshot.speaker_divider
             || scene_changed;

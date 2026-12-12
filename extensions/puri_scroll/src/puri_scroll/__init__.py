@@ -37,4 +37,16 @@ class PuriCaptionSlot(ft.Column):
     compact: bool = False
 
 
-__all__ = ["PuriCaptionSlot", "PuriListView", "PuriReadingText", "PuriScrollView"]
+@ft.control("PuriCaptionColumn")
+class PuriCaptionColumn(ft.Column):
+    turns: list[tuple[int, float, int | None]] = field(default_factory=list)
+    reset_epoch: int = 0
+
+
+__all__ = [
+    "PuriCaptionColumn",
+    "PuriCaptionSlot",
+    "PuriListView",
+    "PuriReadingText",
+    "PuriScrollView",
+]

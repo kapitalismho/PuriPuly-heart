@@ -31,11 +31,12 @@ async fn live_clock_observes_successful_publications_and_terminal_pixels() -> Re
         PathBuf::from,
     );
     for (id, delay, start, rest, submit_delay) in [
-        ("revision", 5, "half-up", "rest", 0),
-        ("revision", 17, "half-up", "rest", 0),
-        ("readings", 17, "half-up", "half-rest", 0),
-        ("revision", 17, "half-up", "rest", 6),
-        ("revision", 145, "half-up", "rest", 0),
+        ("revision", 5, "full-up", "rest", 0),
+        ("revision", 17, "full-up", "rest", 0),
+        ("readings", 17, "full-up", "guide-rest", 0),
+        ("revision", 17, "full-up", "rest", 6),
+        ("revision", 145, "full-up", "rest", 0),
+        ("placement", 17, "full-up", "push-rest", 0),
         ("divider", 17, "push", "rest", 0),
         ("ink-exception", 17, "recover-start", "recover-rest", 0),
         ("reuse", 17, "retarget", "second-rest", 0),
@@ -194,7 +195,55 @@ async fn live_clock_observes_successful_publications_and_terminal_pixels() -> Re
             assert_ne!(ready["published_generation"], mark(start)["published_generation"]);
             assert_ne!(revision["published_generation"], ready["published_generation"]);
             assert_ne!(revision["layout"]["blocks"][0]["secondary_line"], ready["layout"]["blocks"][0]["secondary_line"]);
-            assert_eq!(mark("retarget-expiry")["survivor"]["visible_handoff"], "verified_source_neighbors");
+            assert_eq!(mark(start)["survivor"]["visible_handoff"], "verified_source_neighbors");
+        }
+        if id == "placement" {
+            let g = run.gpu.geometry;
+            for (name, slot) in [
+                ("first-self", 0),
+                ("join", 0),
+                ("top-expired", 1),
+                ("lower-revised", 1),
+                ("bottom-expired", 0),
+                ("first-peer", 0),
+                ("peer-retained", 1),
+                ("fill-above", 0),
+            ] {
+                let m = mark(name);
+                assert_eq!(m["published_shift_px"], 0.);
+                assert!(m["next_due_ms"].is_null());
+                let y = num(&m["layout"]["blocks"][0], "logical_top") * 0.75;
+                assert_eq!(y.round() as i32, g.top + slot * g.pitch);
+            }
+            for name in ["top-expired", "bottom-expired", "peer-retained", "full-up", "peer-push"] {
+                assert_eq!(mark(name)["survivor"]["visible_handoff"], "verified_source_neighbors");
+            }
+            assert_eq!(num(mark("upper-insertion"), "published_shift_px"), -f64::from(g.pitch));
+            assert_eq!(num(mark("full-up"), "published_shift_px"), f64::from(g.pitch));
+            let retarget = mark("peer-retarget");
+            let prior = num(&retarget["survivor"], "prior_shift_px");
+            assert!(prior > 0. && prior < f64::from(g.pitch));
+            near(num(retarget, "published_shift_px"), prior + f64::from(g.pitch));
+            assert_eq!(retarget["survivor"]["visible_handoff"], "verified_source_neighbors");
+            assert_eq!(mark("peer-rest")["published_shift_px"], 0.);
+            assert_eq!(mark("clear")["validation"]["visible_ink"], 0);
+        }
+        if matches!(id, "interrupt" | "readings") {
+            let (launch, end) = if id == "readings" {
+                (mark("promoted"), mark("promotion-rest"))
+            } else {
+                (mark("full-up"), mark("survivor-rest"))
+            };
+            let expiry = mark("partner-expired");
+            let start = num(launch, "phase_origin_ms");
+            near(num(expiry, "phase_origin_ms"), start);
+            near(num(end, "due_ms"), start + DURATION as f64);
+            assert!(num(expiry, "published_shift_px") > 0.);
+            assert!(num(expiry, "published_shift_px") < num(launch, "published_shift_px"));
+            assert!(num(&expiry["survivor"]["continuing_source"], "ink") > 0.);
+            assert_eq!(end["published_shift_px"], 0.);
+            assert!(end["next_due_ms"].is_null());
+            assert_eq!(end["published_generation"], expiry["published_generation"]);
         }
         let n = run.milestones.len();
         for key in [

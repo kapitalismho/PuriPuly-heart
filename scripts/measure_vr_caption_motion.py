@@ -10,7 +10,7 @@ A separate post-input health check and owned shutdown receipt gate completion.
 The health check samples the owner; it does not prove continuous quiescence.
 
 Prepare the 220 ms Basic scroll one-wearing playlist without OpenVR: --rehearsal --trial-exe PATH
---output FRESH_DIR. Its report.json contains the matching live --session argv.
+--output FRESH_DIR. Retain the separate session.json command card and its report hash.
 Only the authorized operator runs it, with SteamVR and the workload already up.
 The native cue labels case and variant; the console numbers them. Use --control
 COMMAND --output LIVE_DIR --attempt N (current.json); stop needs no attempt.
@@ -177,6 +177,12 @@ class OpenVR:
             self.find = self.entry(overlay, 0, ct.c_int, ct.c_char_p, ct.POINTER(ct.c_uint64))
             self.pid = self.entry(overlay, 10, ct.c_uint32, ct.c_uint64)
             self.visible = self.entry(overlay, 45, ct.c_bool, ct.c_uint64)
+            self.texel_aspect = self.entry(
+                overlay, 19, ct.c_int, ct.c_uint64, ct.POINTER(ct.c_float)
+            )
+            self.texture_size = self.entry(
+                overlay, 66, ct.c_int, ct.c_uint64, ct.POINTER(ct.c_uint32), ct.POINTER(ct.c_uint32)
+            )
         except BaseException:
             self.shutdown()
             raise
@@ -202,10 +208,18 @@ class OpenVR:
         error = self.find(key, ct.byref(handle))
         if error:
             return {"lookup_error": error}
-        owned = self.pid(handle) == process
+        if self.pid(handle) != process:
+            return {"render_pid_matches_child": False, "runtime_visible": None}
+        width, height, aspect = ct.c_uint32(), ct.c_uint32(), ct.c_float()
+        size_error = self.texture_size(handle, ct.byref(width), ct.byref(height))
+        aspect_error = self.texel_aspect(handle, ct.byref(aspect))
         return {
-            "render_pid_matches_child": owned,
-            "runtime_visible": self.visible(handle) if owned else None,
+            "render_pid_matches_child": True,
+            "runtime_visible": self.visible(handle),
+            "texture_size": None if size_error else [width.value, height.value],
+            "texel_aspect": None if aspect_error else aspect.value,
+            "texture_size_error": size_error,
+            "texel_aspect_error": aspect_error,
         }
 
     def frames(self):
@@ -293,11 +307,14 @@ def caption(channel, turn, main, *, language="en"):
     )
 
 
-def scene(revision, blocks):
+def scene(previous, blocks):
+    revision = previous.revision + 1
+    blocks = list(blocks)
     by_channel = {block.channel: block for block in blocks}
     return OverlayPresentationSnapshot(
         revision=revision,
-        blocks=list(blocks),
+        blocks=blocks,
+        lower_slot=previous.retains_lower_slot(blocks),
         speaker_divider=True,
         native_fresh_render_generations=NativeFreshRenderGenerations(
             **dict.fromkeys(by_channel, revision)
@@ -315,6 +332,19 @@ def scene(revision, blocks):
             }
         ),
     )
+
+
+def effective_output(windows):
+    for window in windows:
+        if window["window"] == "unchanged_idle":
+            state = window["overlay"]
+            if state.get("render_pid_matches_child") and state.get("runtime_visible"):
+                size, aspect = state.get("texture_size"), state.get("texel_aspect")
+                if size == [3072, 396] and aspect == 0.5:
+                    return "wide"
+                if size == [1536, 396] and aspect == 1.0:
+                    return "h2"
+    return None
 
 
 def workload():
@@ -340,15 +370,24 @@ def workload():
         (0.040, (short, replace(preview, secondary_text="こんにちは"))),
         (0.090, (short, fallback)),
     ]
-    yield "wrapped_translation_and_supersession", 0.400, [
-        (0, (short, wrapped)),
-        (0.065, (caption("self", 3, "Synthetic turn that will be superseded"), wrapped)),
-        (0.120, (caption("self", 4, "Synthetic latest turn"), wrapped)),
+    third = caption("self", 3, "Third turn")
+    fourth = caption("peer", 4, "Fourth turn")
+    fifth = caption("self", 5, "Interrupted turn")
+    sixth = caption("peer", 6, "Arrived mid-push")
+    yield "wrapped_translation", 0.400, [(0, (short, wrapped))]
+    yield "first_push", 0.400, [(0, (wrapped, third))]
+    yield "repeat_push", 0.400, [(0, (third, fourth))]
+    yield "interrupted_push", 0.400, [
+        (0, (fourth, fifth)),
+        (0.060, (fifth, sixth)),
     ]
     yield "unchanged_idle", 0.900, []
-    yield "clear", 0.850, [(0, ())]
+    yield "clear", 0.850, [
+        (0, (sixth, caption("self", 7, "Clear while moving"))),
+        (0.060, ()),
+    ]
     yield "fresh_after_idle", WINDOW_SECONDS, [
-        (0, (caption("self", 5, "Fresh after idle and clear"),))
+        (0, (caption("self", 8, "Fresh after idle and clear"),))
     ]
 
 
@@ -458,6 +497,14 @@ def ordered_handoff_revisions(records):
         attempt = record.get("submission_attempt")
         identity = (revision, generation, attempt)
         outcome, durations = TIMED_STAGES[stage]
+        if (
+            stage == "render_returned"
+            and record.get("reason") == "terminal_pose_recompose"
+            and pending is not None
+            and pending[0] == revision
+            and HANDOFF_STAGES[next_stage] == "submission_attempted"
+        ):
+            pending, next_stage = None, 0
         if (
             stage != HANDOFF_STAGES[next_stage]
             or (pending is not None and identity != pending)
@@ -581,7 +628,7 @@ def read_native_trace(log_dir, reached_ready, exit_code, windows, *, probe_compl
     return payload
 
 
-async def run(vr, executable, version, mode, motion):
+async def run(vr, executable, version, mode, requested_output):
     instance = f"motion-probe-{secrets.token_hex(8)}"
     token = secrets.token_urlsafe()
     bridge = OverlayBridge(token, overlay_instance_id=instance)
@@ -593,8 +640,8 @@ async def run(vr, executable, version, mode, motion):
         "PURIPULY_LOG_PIPE_CHILD",
     ):
         env.pop(key, None)
-    if motion == "slide":
-        env["PURIPULY_CAPTION_MOTION"] = "slide"
+    if requested_output == "h2":
+        env["PURIPULY_CAPTION_MOTION"] = "h2"
     env["PURIPULY_CAPTION_MOTION_TRACE"] = "1"
     statuses, windows = [], []
     failure = None
@@ -648,7 +695,7 @@ async def run(vr, executable, version, mode, motion):
                 raise RuntimeError(
                     "owned production child did not reach authenticated overlay_ready"
                 )
-            revision = 0
+            current = OverlayPresentationSnapshot()
             with ProcessCounters(child.pid) as counters:
                 for label, length, events in workload():
                     before = vr.frames()
@@ -657,9 +704,11 @@ async def run(vr, executable, version, mode, motion):
                     inputs = []
                     for offset, blocks in events:
                         await asyncio.sleep(max(0, start + offset - time.perf_counter()))
-                        revision += 1
-                        receipt = await bridge.replace_snapshot(scene(revision, blocks))
-                        inputs.append((revision, receipt.outcome, time.perf_counter() - start))
+                        current = scene(current, blocks)
+                        receipt = await bridge.replace_snapshot(current)
+                        inputs.append(
+                            (current.revision, receipt.outcome, time.perf_counter() - start)
+                        )
                     await asyncio.sleep(max(0, start + length - time.perf_counter()))
                     elapsed = time.perf_counter() - start
                     cpu_ms = counters.cpu_ms() - cpu
@@ -683,7 +732,7 @@ async def run(vr, executable, version, mode, motion):
                     bridge,
                     statuses,
                     status_changed,
-                    revision,
+                    current.revision,
                     FINAL_SETTLE_SECONDS[mode],
                     len(statuses),
                 )
@@ -744,8 +793,12 @@ async def run(vr, executable, version, mode, motion):
             await bridge.stop()
     if failure is None and trace["status"] != "complete":
         failure = f"native caption timing trace {trace['status']}"
+    output = effective_output(windows)
+    if failure is None and output != requested_output:
+        failure = f"requested {requested_output}, observed {output or 'unknown'} overlay geometry"
     return {
-        "motion": motion,
+        "requested_output": requested_output,
+        "effective_output": output,
         "mode": mode,
         "returncode": child.returncode if child is not None else None,
         "failure": failure,
@@ -851,16 +904,19 @@ def main():
     parser.add_argument(
         "--prepared", type=Path, help="Completed matching offline rehearsal directory"
     )
+    parser.add_argument("--prepared-sha256", help="Rehearsal report hash from the offline card")
     parser.add_argument("--attempt", type=int, help="Attempt shown in current.json for --control")
     parser.add_argument("--note", help="Explicit feedback from the wearer for --control observe")
     parser.add_argument("--mode", choices=("normal", "compatibility"))
-    parser.add_argument("--order", choices=("off-slide", "slide-off"))
+    parser.add_argument("--order", choices=("h2-wide", "wide-h2"))
     args = parser.parse_args()
     if sys.platform != "win32" or ct.sizeof(ct.c_void_p) != 8:
         parser.error("requires Windows x64")
+    if args.session != (args.prepared_sha256 is not None):
+        parser.error("--session requires --prepared-sha256 from the offline session card")
     if args.rehearsal or args.session or args.control:
         if args.mode or args.order:
-            parser.error("--mode and --order apply to the legacy off/slide probe")
+            parser.error("--mode and --order apply to the production child probe")
         if not args.control and (args.note or args.attempt is not None):
             parser.error("--attempt and --note require --control")
         if args.control and (args.trial_exe or args.prepared):
@@ -874,18 +930,23 @@ def main():
             if args.trial_exe is None or args.session != (args.prepared is not None):
                 parser.error("--trial-exe is required; --session also requires --prepared")
             return trial.execute(
-                args.trial_exe, args.output, args.prepared, args.session, trial_runtime
+                args.trial_exe,
+                args.output,
+                args.prepared,
+                args.session,
+                trial_runtime,
+                prepared_sha256=args.prepared_sha256,
             )
         except (OSError, ValueError) as exc:
             parser.exit(1, f"{exc}\n")
     if any((args.trial_exe, args.prepared, args.output, args.note, args.attempt is not None)):
-        parser.error("trial and control options do not apply to the legacy probe")
+        parser.error("trial and control options do not apply to the production probe")
     args.mode = args.mode or "normal"
-    args.order = args.order or "off-slide"
-    return asyncio.run(legacy(args))
+    args.order = args.order or "wide-h2"
+    return asyncio.run(production_probe(args))
 
 
-async def legacy(args):
+async def production_probe(args):
     repository = Path(__file__).resolve().parents[1]
     dll = repository / "third_party/openvr/win64/openvr_api.dll"
     result = {"physical_headset_observed": False}
@@ -923,10 +984,10 @@ async def legacy(args):
                     raise RuntimeError("native and Python bridge contract versions differ")
                 result["app_version"] = contract["app_version"]
                 result["runs"] = []
-                for motion in args.order.split("-"):
+                for output in args.order.split("-"):
                     runtime_processes()
                     result["runs"].append(
-                        await run(vr, executable, result["app_version"], args.mode, motion)
+                        await run(vr, executable, result["app_version"], args.mode, output)
                     )
     except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
         result["failure"] = str(exc)

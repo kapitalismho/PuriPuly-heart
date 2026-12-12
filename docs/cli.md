@@ -95,7 +95,7 @@ puripuly.exe settings apply --file .\changes.json --expected-revision <current-r
 - Apply a translation model and connection together using `settings choices`. For ASR, use `asr set --channel self|peer|both --provider <choice>`.
 - Self second spoken language: apply `{"changes":{"languages":{"secondary_source":"en"}}}`; `""` or the primary source code clears it. Read the saved value at `settings current` → `settings.intent.languages.secondary_source_language`. It takes effect only when both spoken languages are supported by the selected Self ASR: Soniox, Gemini Transcribe, Qwen Audio, or Auto Select (Cloud Free Tier) with Gemini and without Deepgram. Otherwise, it stays saved but is ignored.
 - Retry failed provider application explicitly. Unrelated settings edits do not retry it.
-- SteamVR caption compatibility: apply `{"changes":{"overlay.vr_compatibility_mode":true}}` through the settings command above, or select VR (Compatibility Mode) in Settings → Overlay → Overlay mode. Default `false` avoids periodic retries; `true` keeps Flush and adds bounded redraws/resubmissions. The setting persists without enabling a disabled overlay; switching is manual.
+- SteamVR caption compatibility: apply `{"changes":{"overlay.vr_compatibility_mode":true}}` or select VR (Compatibility Mode) in Settings → Overlay → Overlay mode. With the default smooth motion, this allows one extra submission after the image settles. It is off by default and does not enable a disabled overlay.
 - Check `overlay status` → `effective_vr_compatibility_mode` for the active mode (`null` unless SteamVR captions are ready), separately from saved settings.
 - Check `query photo.status` for VR photo translation. `availability` is `off`, `not_connected` (the chosen route's ChatGPT sign-in or OpenAI/Gemini key is missing), `allowance_exhausted`, `allowance_unknown` or `ready`, with today's Managed `remaining`/`allowance` when known. Pass `{"refresh": true}` to re-read the Managed allowance from the service; without it the query uses only today's last answer.
 
@@ -153,6 +153,12 @@ Get-Content -Raw .\message.txt | puripuly.exe text submit --stdin
 ```
 
 The receipt confirms admission, not translation or delivery. Use its turn identity to follow subsequent events.
+
+### Caption Reading Aids
+
+Use `settings apply` with `{"changes":{"readings.japanese_furigana":true}}`. The other [reading aids](readings.md) use `readings.korean_romanization` and `readings.mandarin_pinyin`. Each defaults to `false`.
+
+Enabling furigana downloads the dictionary if needed. Check `models status` for `unidic-lite-1.0.8`. To cancel or retry, use `models cancel --model-id unidic-lite-1.0.8` or `models download --model-id unidic-lite-1.0.8`. Turning furigana off keeps the dictionary; disable it before running `models delete --model-id unidic-lite-1.0.8`.
 
 ### Local Speech Recognition
 

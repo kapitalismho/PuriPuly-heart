@@ -57,7 +57,6 @@ pub(crate) struct ReadingRegion {
     pub(crate) rows: i32,
     upper: i32,
     lower: i32,
-    solo: i32,
     divider_center_bits: u32,
 }
 
@@ -72,15 +71,12 @@ impl ReadingRegion {
             rows,
             upper: (upper_end - rows) / 2,
             lower: lower_start + (h - lower_start - rows) / 2,
-            solo: (h - rows + 1) / 2,
             divider_center_bits: divider_center_dip.to_bits(),
         }
     }
 
-    pub(crate) fn anchor(self, slot: usize, solo_self: bool) -> i32 {
-        if solo_self {
-            self.solo
-        } else if slot == 0 {
+    pub(crate) fn anchor(self, slot: usize) -> i32 {
+        if slot == 0 {
             self.upper
         } else {
             self.lower
@@ -93,8 +89,6 @@ impl ReadingRegion {
 }
 #[cfg(windows)]
 use windows_core::Interface;
-
-const MAIN_SLIDE_FONT_FRACTION: f32 = 0.09;
 
 #[cfg(all(test, windows))]
 #[path = "update_layout_tests.rs"]
@@ -1646,17 +1640,6 @@ fn materialize_resolved_block_layout(
         .visual_bounds
         .translate(strip_left_px, render_top_px)
         .scale_y_from_top(render_top_px, block.height_scale);
-    let main_offset_y_px = if block.main_slide_remaining != 0.0 {
-        primary_lines
-            .iter()
-            .find(|line| !line.text.trim().is_empty())
-            .or(secondary_line.as_ref())
-            .map_or(0.0, |line| {
-                block.main_slide_remaining * MAIN_SLIDE_FONT_FRACTION * line.font_size_px
-            })
-    } else {
-        0.0
-    };
 
     ResolvedBlockLayout {
         id: block.id.clone(),
@@ -1685,7 +1668,6 @@ fn materialize_resolved_block_layout(
         opacity: block.opacity,
         render_offset_y_px: block.offset_y_px,
         render_height_scale: block.height_scale,
-        main_offset_y_px,
         truncated_primary: template.truncated_primary,
         truncated_secondary: template.truncated_secondary,
     }

@@ -2651,7 +2651,7 @@ fn style_only_snapshot_repaints_same_text_without_reassigning_slot() {
     let initial = runtime.caption_blocks()[0].clone();
     assert_eq!(initial.channel, Some(CaptionChannel::PeerChannel));
     assert_eq!(initial.speaker_style, SpeakerStyle::Gold);
-    let original_slot = runtime.state().scene().slots()[1].as_ref().unwrap().clone();
+    let original_slot = runtime.state().scene().slots()[0].as_ref().unwrap().clone();
     let renderer = CaptionRenderer::new_for_test().unwrap();
     let initial_layout = renderer.render_blocks(vec![initial]).unwrap();
     runtime.clear_redraw_flag();
@@ -2670,7 +2670,7 @@ fn style_only_snapshot_repaints_same_text_without_reassigning_slot() {
             ..
         }
     ));
-    let updated_slot = runtime.state().scene().slots()[1].as_ref().unwrap();
+    let updated_slot = runtime.state().scene().slots()[0].as_ref().unwrap();
     assert_eq!(updated_slot.slot_index, original_slot.slot_index);
     assert_eq!(
         updated_slot.slot_entry_order,
@@ -2750,14 +2750,26 @@ fn rendered_speaker_divider(runtime: &OverlayRuntime) -> Option<SpeakerDividerBa
         .speaker_divider
 }
 
+fn centered_divider() -> SpeakerDividerBand {
+    use puripuly_heart_overlay::basic_scroll::{Geometry, SCALE};
+    use puripuly_heart_overlay::CaptionLayoutPolicy;
+
+    let geometry = Geometry::new(1.);
+    let block_height = CaptionLayoutPolicy::default().measured_block_height_px(true, 1., 1.);
+    let upper_bottom = geometry.anchor(0) as f32 / SCALE + block_height;
+    let lower_top = geometry.anchor(1) as f32 / SCALE;
+    let top_px = ((lower_top + upper_bottom) * 0.5 - 6.).round();
+    SpeakerDividerBand {
+        left_px: 1388.0,
+        top_px,
+        right_px: 2708.0,
+        bottom_px: top_px + 12.,
+    }
+}
+
 #[test]
 fn divider_only_snapshot_repaints_and_replays_from_current_snapshot() {
-    let expected = SpeakerDividerBand {
-        left_px: 1388.0,
-        top_px: 520.0,
-        right_px: 2708.0,
-        bottom_px: 532.0,
-    };
+    let expected = centered_divider();
     let mut runtime = OverlayRuntime::new(overflow_pair_snapshot(1, false));
     assert_eq!(rendered_speaker_divider(&runtime), None);
     runtime.clear_redraw_flag();
@@ -2808,12 +2820,7 @@ fn divider_only_snapshot_repaints_and_replays_from_current_snapshot() {
 
 #[test]
 fn divider_requires_two_occupied_slots_and_ignores_slot_order() {
-    let expected = Some(SpeakerDividerBand {
-        left_px: 1388.0,
-        top_px: 520.0,
-        right_px: 2708.0,
-        bottom_px: 532.0,
-    });
+    let expected = Some(centered_divider());
     let mut runtime = OverlayRuntime::new(overflow_pair_snapshot(1, true));
     let first_slots = runtime
         .state()
@@ -5296,7 +5303,7 @@ async fn receive_tracking(receipts: &mut tokio::sync::mpsc::UnboundedReceiver<Tr
 }
 
 async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
-    use puripuly_heart_overlay::basic_scroll::{progress, Geometry};
+    use puripuly_heart_overlay::basic_scroll::Geometry;
     use SpatialReanchorOutcome::{Applied, PoseUnavailable};
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -5342,9 +5349,11 @@ async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
             let TrackingReceipt::Submit(current, sampled, at) = receive_tracking(&mut receipts).await else { panic!("motion unexpectedly reanchored") };
             assert_eq!(current, ids);
             let elapsed = (at - start).as_secs_f64() * 1000.;
-            assert!((sampled - shift * (1. - progress(elapsed))).abs() < 1e-6);
+            let x = (elapsed / 130.).min(1.);
+            let expected = shift * (1. - x).powi(2) * (1. + 2. * x);
+            assert!((sampled - expected).abs() < 1e-6);
             if sampled == 0. {
-                assert!((220.0..=221.001).contains(&elapsed), "terminal handoff at {elapsed} ms");
+                assert!((130.0..=131.001).contains(&elapsed), "terminal handoff at {elapsed} ms");
                 break;
             }
             saw_intermediate |= sampled > 0. && sampled < shift;
@@ -5363,7 +5372,7 @@ async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
         TrackingProbe { outcomes, receipts: tx, clock_paused: false },
         Duration::from_millis(80), Duration::from_millis(500), 1,
     );
-    owner.set_basic_scroll_for_test(Duration::from_millis(11));
+    owner.set_caption_motion_for_test(90.);
     owner.set_readiness_no_progress_timeout_for_test(Duration::from_millis(50));
     let logger = test_logger("tracking-recovery").await;
     let result = tokio::time::timeout(Duration::from_secs(5), owner.run(&mut bridge, &logger)).await;
@@ -6710,6 +6719,10 @@ async fn assert_python_mailbox_scene_coverage(peer_mode: &str) {
     assert_eq!(scenes[7].blocks.len(), 1);
     assert_eq!(scenes[7].blocks[0].channel, "peer");
     assert_eq!(scenes[6].blocks[1], scenes[7].blocks[0]);
+    for survivor in [&scenes[5], &scenes[7]] {
+        let fresh = OverlayRuntime::new(survivor.clone());
+        assert_eq!(fresh.caption_blocks()[0].slot_index, 1);
+    }
     assert_eq!(
         scenes[7].blocks[0].primary_text.is_empty(),
         peer_mode == "secondary_only"

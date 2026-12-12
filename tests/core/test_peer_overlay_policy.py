@@ -123,6 +123,41 @@ async def test_continuations_use_ordinary_slots_and_wait_instead_of_page_timer()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_upper", [False, True])
+async def test_partial_expiry_keeps_the_survivors_slot_until_the_next_turn(refresh_upper):
+    timeline = Timeline()
+    presenter = presenter_for(timeline)
+    a, b, c = uuid4(), uuid4(), uuid4()
+    try:
+        await presenter.emit(caption(1, a, "first"))
+        assert not presenter.snapshot().lower_slot
+        await timeline.advance(2)
+        await presenter.emit(caption(2, b, "second"))
+        await timeline.advance(1)
+        if refresh_upper:
+            await presenter.emit(caption(3, a, "revised", revision=2))
+        await timeline.advance(7.1 if refresh_upper else 5.1)
+        survivor = a if refresh_upper else b
+        current = OverlayPresentationSnapshot.from_dict(presenter.snapshot().to_dict())
+        assert [block.id for block in current.blocks] == [f"peer:{survivor}"]
+        assert current.lower_slot is not refresh_upper
+        await presenter.emit(caption(4, survivor, "updated", revision=3))
+        assert presenter.snapshot().lower_slot is not refresh_upper
+        await presenter.emit(caption(5, c, "third"))
+        assert [block.id for block in presenter.snapshot().blocks] == [
+            f"peer:{survivor}",
+            f"peer:{c}",
+        ]
+        assert not presenter.snapshot().lower_slot
+        await timeline.advance(8.1)
+        assert not presenter.snapshot().blocks
+        await presenter.emit(caption(6, uuid4(), "fresh"))
+        assert not presenter.snapshot().lower_slot
+    finally:
+        await presenter.close()
+
+
+@pytest.mark.asyncio
 async def test_correction_extends_expiry_and_obsolete_timer_cannot_remove_current_version() -> None:
     timeline, surface = Timeline(), Surface()
     presenter = presenter_for(timeline, surface)

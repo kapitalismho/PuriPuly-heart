@@ -278,12 +278,19 @@ impl PresentationCauses {
         causes
     }
 
+    pub(crate) fn is_confirmation_only(self) -> bool {
+        !self.startup
+            && !self.runtime_control
+            && !self.external_retry
+            && !self.caption_motion
+            && self.scene_update_generation.is_none()
+            && (self.self_retry_generation.is_some() || self.peer_retry_generation.is_some())
+    }
+
     pub fn is_native_fresh_retry_only(self) -> bool {
-        let causes = self.to_vec();
-        !causes.is_empty()
-            && causes
-                .iter()
-                .all(|cause| cause.kind == PresentationCauseKind::NativeFreshRetry)
+        self.is_confirmation_only()
+            && self.active_self_retry_generation.is_none()
+            && self.active_peer_retry_generation.is_none()
     }
 }
 

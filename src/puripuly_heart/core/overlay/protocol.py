@@ -335,6 +335,23 @@ class OverlayPresentationSnapshot:
     native_quiet_tail_episodes: NativeQuietTailEpisodes | None = None
     semantic_retirement_frontiers: list[SemanticRetirementFrontier] = field(default_factory=list)
     speaker_divider: bool = False
+    lower_slot: bool = False
+
+    def retains_lower_slot(self, blocks: list[OverlayPresentationBlock]) -> bool:
+        if len(blocks) != 1 or not self.blocks:
+            return False
+        if len(self.blocks) == 1:
+            if not self.lower_slot:
+                return False
+            lower = self.blocks[0]
+        else:
+            lower = max(self.blocks, key=lambda b: (b.appearance_seq, b.occupant_key))
+        turn = blocks[0]
+        return (
+            turn.appearance_seq == lower.appearance_seq
+            and turn.channel == lower.channel
+            and turn.occupant_key == lower.occupant_key
+        )
 
     def __post_init__(self) -> None:
         generations = self.native_fresh_render_generations
@@ -367,6 +384,8 @@ class OverlayPresentationSnapshot:
             ]
         if self.speaker_divider:
             payload["speaker_divider"] = True
+        if self.lower_slot:
+            payload["lower_slot"] = True
         return payload
 
     @classmethod
@@ -424,6 +443,7 @@ class OverlayPresentationSnapshot:
                 if isinstance(frontier, dict)
             ],
             speaker_divider=_optional_bool_field(data, "speaker_divider", default=False),
+            lower_slot=_optional_bool_field(data, "lower_slot", default=False),
         )
 
 

@@ -67,6 +67,8 @@ def submitted_title(path, case, variant, live):
         expected_shift_px=0,
         pose_sample_ms=0,
         compared_bytes=3072 * 64 * 4,
+        compact_compared_bytes=1536 * 32 * 4,
+        compact_mismatched_channels=0,
         unexplained_channels=0,
     )
     trace[-1]["source_oracle"] = proof
@@ -75,6 +77,7 @@ def submitted_title(path, case, variant, live):
             for item in labels:
                 png.paste((255, 255, 255, 255), tuple(item["bbox"]))
             png.save(path / "cue.png")
+            png.resize((1536, 32), Image.Resampling.BOX).save(path / "cue.compact.png")
     return dict(
         case_label=case,
         variant_label=label,
@@ -83,7 +86,9 @@ def submitted_title(path, case, variant, live):
         publication_trace=trace,
         pool=dict(frame_id=1, source_generation=1, output_index=1, texture_id="b"),
         labels=labels,
-        validation=dict(png="cue.png", visible_ink=28, source_oracle=proof),
+        validation=dict(
+            png="cue.png", submitted_png="cue.compact.png", visible_ink=28, source_oracle=proof
+        ),
     )
 
 
@@ -111,7 +116,7 @@ class Receipt:
             error=None,
             geometry=dict(
                 viewport=[3072, 64],
-                submitted_texture=[3072, 64],
+                submitted_texture=[1536, 32],
                 full_uv=[0, 0, 1, 1],
                 pitch_px=20,
                 top_px=10,
@@ -208,6 +213,8 @@ class Receipt:
                     pose_sample_ms=sample,
                     expected_shift_px=shift,
                     compared_bytes=bytes_compared,
+                    compact_compared_bytes=1536 * 32 * 4,
+                    compact_mismatched_channels=0,
                     unexplained_channels=0,
                 )
             self.trace.append(self.front)
@@ -234,7 +241,7 @@ class Receipt:
                 id=s["id"],
                 primary_lines=[s["main"]],
                 secondary_line=s["secondary"],
-                logical_top=10 + 20 * (i if len(self.slots) == 2 else 0.5),
+                logical_top=10 + 20 * (1 if s.get("lower_slot") else i),
             )
             for i, s in enumerate(self.slots)
         ]
@@ -277,7 +284,7 @@ class Receipt:
             # The synthetic glyphs occupy six columns and three whole rows. Forward crosses
             # the masked divider band; the tall second turn covers the recovery survivor rows.
             eligible = {
-                "half-up": (20, 10, 3),
+                "full-up": (30, 10, 3),
                 "forward": (30, 10, 0),
                 "reverse": (10, 30, 3),
                 "moving": (30, 10, 3),
@@ -325,11 +332,15 @@ class Receipt:
                 with im.getchannel("A") as alpha:
                     ink = sum(alpha.histogram()[1:])
                 im.save(self.path / (name + ".png"))
+                im.resize((1536, 32), Image.Resampling.BOX).save(
+                    self.path / (name + ".compact.png")
+                )
             size = 3072 * 64 * 4
             m["validation"] = dict(
                 output_bytes=size,
                 visible_ink=ink,
                 png=name + ".png",
+                submitted_png=name + ".compact.png",
                 source_oracle=deepcopy(f["source_oracle"]),
                 canonical_compared_bytes=(
                     size
@@ -351,29 +362,30 @@ class Receipt:
 
 def revision(path, *, live=False, latency=0, delay=None):
     r = Receipt(path, "revision", live=live, latency=latency)
-    r.mark("first", 0, slots=[B], shift=0)
-    r.mark("half-up", 1000, slots=[B, C], shift=10, start=True)
+    r.mark("first", 0, slots=[A, B], shift=0)
+    r.mark("full-up", 1000, slots=[B, C], shift=20, start=True)
     x, y = cubic(0.25)
-    r.mark("mid-scroll", 1000 + x, shift=10 * y)
+    r.mark("mid-scroll", 1000 + x, shift=20 * y)
     # A real presentation may submit additional poses between scheduled observations.
     x, y = cubic(0.4)
-    r.mark("in-between", 1000 + x, shift=10 * y)
+    r.mark("in-between", 1000 + x, shift=20 * y)
     r.steps.pop()
     r.marks.pop()
     if not live:
         (path / "in-between.png").unlink()
+        (path / "in-between.compact.png").unlink()
     x, y = cubic(0.55)
     r.mark(
         "updated",
         1000 + x,
         slots=[turn("B", secondary="fill"), turn("C", "changed")],
-        shift=10 * y,
+        shift=20 * y,
         delay=delay,
     )
     r.mark(
         "rest",
         1220,
-        anchor="half-up",
+        anchor="full-up",
         shift=0 if delay is None else None,
         terminal=delay is None,
         extra_ms=3 if live else 0,
@@ -414,7 +426,11 @@ def exceptional(path, off=False):
 def test_complete_cases_require_the_same_captures_at_admission(tmp_path, fixture):
     r = fixture(tmp_path)
     hashes = r.inspect()
-    assert set(hashes) == {"cue.png"} | {m["name"] + ".png" for m in r.marks}
+    assert set(hashes) == {
+        name + suffix
+        for name in ["cue", *(m["name"] for m in r.marks)]
+        for suffix in (".png", ".compact.png")
+    }
     evidence.inspect(r.report, r.path, previous=hashes)
     next(r.path.glob("*.png")).unlink()
     with pytest.raises(ValueError):
@@ -663,6 +679,79 @@ def test_missing_ink_overflow_cannot_disable_an_ordinary_revision(tmp_path):
         r.inspect()
 
 
+@pytest.mark.parametrize("fault", ["lost-lower", "centered", "stale-after-clear"])
+def test_off_control_requires_the_actual_survivor_slot_and_resets_on_clear(tmp_path, fault):
+    r = Receipt(tmp_path, "placement", live=True, off=True)
+    peer = dict(C, peer=True)
+    revised = dict(B, secondary="ready")
+    for name, slots in (
+        ("first-self", [A]),
+        ("join", [A, B]),
+        ("top-expired", [dict(B, lower_slot=True)]),
+        ("lower-revised", [dict(revised, lower_slot=True)]),
+        ("full-up", [revised, peer]),
+        ("bottom-expired", [revised]),
+        ("clear", []),
+        ("first-peer", [peer]),
+        ("upper-insertion", [A, peer]),
+        ("peer-retained", [dict(peer, lower_slot=True)]),
+        ("fill-above", [B, peer]),
+        ("peer-push", [peer, D]),
+        ("peer-retarget", [D, A]),
+    ):
+        r.mark(name, len(r.marks) * 500, slots=slots, shift=0)
+    r.mark("idle", 7500)
+    r.inspect()
+    marks = {m["name"]: m for m in r.marks}
+    if fault == "lost-lower":
+        target = marks["top-expired"]
+        target["slots"][0].pop("lower_slot")
+        target["layout"]["blocks"][0]["logical_top"] = 10
+    elif fault == "centered":
+        marks["first-self"]["layout"]["blocks"][0]["logical_top"] = 20
+    else:
+        target = marks["first-peer"]
+        target["slots"][0]["lower_slot"] = True
+        target["layout"]["blocks"][0]["logical_top"] = 30
+    with pytest.raises(ValueError, match="slot"):
+        r.inspect()
+
+
+@pytest.mark.parametrize("fault", ["wrong-frame", "missing-ink", "shortened-source"])
+def test_expiry_during_a_push_needs_registered_survivor_ink_and_original_clock(tmp_path, fault):
+    r = Receipt(tmp_path, "reuse")
+    r.mark("pair", 0, slots=[A, B], shift=0)
+    start = r.mark("full-up", 500, slots=[B, C], shift=20, start=True)
+    x, y = cubic(0.5)
+    expiry = r.mark("partner-expired", 500 + x, slots=[B], shift=20 * y)
+    witness = expiry["survivor"] = dict(
+        id="B",
+        prior_frame_id=start["published_frame_id"],
+        prior_shift_px=20,
+        old_anchor=10,
+        new_anchor=10,
+        canonical_cut=False,
+        prior_pose_rows=30,
+        prepared_pose_rows=30,
+        old_generation=start["published_generation"],
+        new_generation=expiry["published_generation"],
+        new_frame_id=expiry["published_frame_id"],
+        published_shift_px=20 * y,
+        continuing_source=dict(structural_sample(), full_turn_rows=3),
+    )
+    r.mark("rest", 720, shift=0, terminal=True, anchor="full-up")
+    r.mark("idle", 1100)
+    r.inspect()
+    if fault == "wrong-frame":
+        witness["new_frame_id"] -= 1
+    elif fault == "missing-ink":
+        witness["continuing_source"]["ink"] = 0
+    else:
+        witness["continuing_source"]["compared_bytes"] -= 3072 * 4
+    with pytest.raises(ValueError):
+        r.inspect()
+
+
 def test_retarget_uses_last_successful_pixel_pose_not_a_new_elapsed_estimate(tmp_path):
     r = Receipt(tmp_path, "reuse", live=True, latency=5)
     r.mark("pair", 0, slots=[A, B], shift=0)
@@ -774,29 +863,55 @@ def test_pose_clock_and_matching_tags_do_not_replace_actual_pixel_comparison(tmp
         r.inspect()
 
 
+@pytest.mark.parametrize("fault", ["blank-corner", "missing-sample", "inexact-sample"])
+def test_compact_output_covers_entire_moving_frame_and_between_landmarks(tmp_path, fault):
+    r = revision(tmp_path)
+    if fault == "blank-corner":
+        path = tmp_path / "mid-scroll.compact.png"
+        with Image.open(path) as image:
+            image.putpixel((1535, 31), (0, 0, 0, 1))
+            image.save(path)
+    else:
+        hidden = [e for e in r.trace if e["event_kind"] == "pose_publication"][1]
+        if fault == "missing-sample":
+            hidden["source_oracle"]["compact_compared_bytes"] -= 4
+        else:
+            hidden["source_oracle"]["compact_mismatched_channels"] = 1
+    with pytest.raises(ValueError, match="compact"):
+        r.inspect()
+
+
 def image_ledger(width, height, column):
     rows = [
-        dict(name=name, id=id, width=width, height=h, bytes=4 * width * h)
-        for name, id, h in (
-            ("primary", "a", height),
-            ("alternate", "b", height),
-            ("column", "c", column),
-            ("submitted_front", "a", height),
-            ("offline_readback", "s", column),
+        dict(name=name, id=id, width=w, height=h, bytes=4 * w * h)
+        for name, id, w, h in (
+            ("primary", "p", width, height),
+            ("alternate", "q", width, height),
+            ("column", "c", width, column),
+            ("submitted_front", "a", width // 2, height // 2),
+            ("offline_readback", "s", width, column),
+            ("compact_primary", "a", width // 2, height // 2),
+            ("compact_alternate", "b", width // 2, height // 2),
         )
     ]
-    total = 4 * width * (2 * height + 2 * column)
+    total = 4 * width * (2 * height + 2 * column) + 2 * width * height
+    cue = [
+        dict(
+            i,
+            id={"primary": "q", "compact_primary": "b", "submitted_front": "b"}.get(
+                i["name"], i["id"]
+            ),
+        )
+        for i in rows
+        if i["name"] not in ("alternate", "compact_alternate")
+    ]
     return dict(
         offline_readback_bytes=4 * width * column,
         steady_image_bytes=total,
-        peak_owned_image_bytes=total + 4 * width * height,
+        peak_owned_image_bytes=total,
         snapshots=[
-            dict(
-                stage="cue_front",
-                images=[dict(i, id="b") if i["name"] == "submitted_front" else i for i in rows],
-                unique_image_bytes=total,
-            ),
-            dict(stage="first_case_submit", images=rows, unique_image_bytes=total),
+            dict(stage="cue_front", images=cue, unique_image_bytes=total - 5 * width * height),
+            dict(stage="first_case_submit", images=deepcopy(rows), unique_image_bytes=total),
             dict(stage="after_submit", images=rows, unique_image_bytes=total),
         ],
     )
@@ -812,6 +927,9 @@ def image_ledger(width, height, column):
         "hidden-staging",
         "separate-cue",
         "unreplaced-cue",
+        "lost-cue-at-handoff",
+        "foreign-cue-output",
+        "separate-column",
     ],
 )
 def test_resource_summary_counts_unique_output_images_not_live_vram(fault):
@@ -820,12 +938,12 @@ def test_resource_summary_counts_unique_output_images_not_live_vram(fault):
     report = dict(
         case="static",
         mode="offline",
-        geometry=dict(viewport=[10, 10], ink_capacity_rows=11),
+        geometry=dict(viewport=[10, 10], submitted_texture=[5, 5], ink_capacity_rows=11),
         allocations=ledger,
         cue={"pool": {"texture_id": "b"}},
     )
     if fault is None:
-        assert trial.resource_summary(report)["steady_two_outputs_and_column_bytes"] == 1240
+        assert trial.resource_summary(report)["steady_producer_image_bytes"] == 1440
         return
     if fault == "alias-double-count":
         ledger["snapshots"][-1]["unique_image_bytes"] += 400
@@ -836,7 +954,13 @@ def test_resource_summary_counts_unique_output_images_not_live_vram(fault):
     elif fault == "separate-cue":
         report["cue"]["pool"]["texture_id"] = "separate"
     elif fault == "unreplaced-cue":
-        ledger["snapshots"][0]["images"][3]["id"] = "a"
+        ledger["snapshots"][1]["images"][3]["id"] = "b"
+    elif fault == "lost-cue-at-handoff":
+        del ledger["snapshots"][1]["images"][1]
+    elif fault == "foreign-cue-output":
+        ledger["snapshots"][0]["images"].append(dict(rows[1], id="separate"))
+    elif fault == "separate-column":
+        ledger["snapshots"][0]["images"][1]["id"] = "separate"
     else:
         rows[4]["id"] = "a"
     with pytest.raises(ValueError, match="producer allocation evidence"):
@@ -950,14 +1074,14 @@ def reading_scene():
         ("cue-direction", 0, card("cue-direction")),
         ("reference-pair", 3000, [ref, family]),
         ("cue-late", 5800, card("cue-late")),
-        ("lone-pending", 8800, [pending]),
-        ("half-up", 10500, [pending, school]),
+        ("pending-pair", 8800, [family, pending]),
+        ("full-up", 10500, [pending, school]),
         ("guide-ready", 10570, [ko_ready, school]),
         ("text-revision", 10630, [revised, school]),
-        ("half-rest", 10720, [revised, school]),
+        ("guide-rest", 10720, [revised, school]),
         ("promoted", 13600, [promoted, family]),
-        ("retarget-expiry", 13696, [promoted]),
-        ("retarget-rest", 13916, [promoted]),
+        ("partner-expired", 13696, [promoted]),
+        ("promotion-rest", 13820, [promoted]),
         ("cue-priority", 16800, card("cue-priority")),
         ("overflow", 19800, [pressure, cue]),
         ("overflow-hold", 22700, [pressure, cue]),
@@ -973,7 +1097,7 @@ def reading_scene():
     for name, ms, slots in playlist:
         blocks = []
         for i, s in enumerate(slots):
-            top = (23 if not s["peer"] else 45) if len(slots) == 1 else (0 if i == 0 else 45)
+            top = 0 if i == 0 else 45
 
             def row(text, y, role):
                 return {

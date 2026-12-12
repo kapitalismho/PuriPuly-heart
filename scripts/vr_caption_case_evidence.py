@@ -341,7 +341,7 @@ def reading_units(slot, role):
     return tuple(units)
 
 
-def reading_region(geometry, slots, index):
+def reading_region(geometry, rank):
     viewport = geometry["viewport"][1]
     scale = geometry["raster_scale"]
     require(scale == 0.75, "unexpected reading probe raster scale")
@@ -352,9 +352,7 @@ def reading_region(geometry, slots, index):
     end, start = math.floor(divider * scale), math.ceil((divider + 12) * scale)
     h = min(end, viewport - start)
     require(0 < h and end < start < viewport, "reading viewport has no protected fixed slot")
-    if len(slots) == 1 and not slots[0]["peer"]:
-        top = (viewport - h + 1) // 2
-    elif len(slots) == 2 and index == 0:
+    if rank == 0:
         top = (end - h) // 2
     else:
         top = start + (viewport - start - h) // 2
@@ -362,29 +360,30 @@ def reading_region(geometry, slots, index):
 
 
 def reading_sequence(report, marks):
-    pending, half, ready, revised, settled, promoted, expiry = (
+    pending, push, ready, revised, settled, promoted, expiry = (
         marks[name]
         for name in (
-            "lone-pending",
-            "half-up",
+            "pending-pair",
+            "full-up",
             "guide-ready",
             "text-revision",
-            "half-rest",
+            "guide-rest",
             "promoted",
-            "retarget-expiry",
+            "partner-expired",
         )
     )
-    (lone,) = pending["slots"]
-    before, school = half["slots"]
+    prior, lower_pending = pending["slots"]
+    before, school = push["slots"]
     annotated, same_school = ready["slots"]
     translated, still_school = revised["slots"]
     promoted_school, chinese = promoted["slots"]
     require(
-        lone == before
+        prior == marks["reference-pair"]["slots"][1]
+        and lower_pending == before
         and not before["peer"]
         and before.get("primary_reading_eligible") is True
         and not reading_units(before, "primary")
-        and len(pending["layout"]["blocks"][0]["primary_lines"]) == 2,
+        and len(pending["layout"]["blocks"][1]["primary_lines"]) == 2,
         "pending reading must show the two-row Self base before conversion",
     )
     require(
@@ -417,7 +416,7 @@ def reading_sequence(report, marks):
     )
     require(
         expiry["slots"] == [promoted_school]
-        and marks["retarget-rest"]["slots"] == expiry["slots"]
+        and marks["promotion-rest"]["slots"] == expiry["slots"]
         and not marks["clear"]["slots"]
         and not marks["idle"]["slots"],
         "expired reading or base remains present",
@@ -471,7 +470,7 @@ def reading_sequence(report, marks):
                     "instruction must occupy a separate ordinary caption before measurement",
                 )
                 continue
-            top, height = reading_region(report["geometry"], m["slots"], i)
+            top, height = reading_region(report["geometry"], i)
             scale = report["geometry"]["raster_scale"]
             require(
                 math.isclose(block["logical_top"] * scale, top, abs_tol=0.001)
@@ -487,8 +486,8 @@ def reading_sequence(report, marks):
                 )
     for start, end in (
         ("reference-pair", "cue-late"),
-        ("half-rest", "promoted"),
-        ("retarget-rest", "cue-priority"),
+        ("guide-rest", "promoted"),
+        ("promotion-rest", "cue-priority"),
         ("overflow", "cue-removal"),
         ("clear", "idle"),
     ):
@@ -498,7 +497,7 @@ def reading_sequence(report, marks):
         )
     for name, following in (
         ("cue-direction", "reference-pair"),
-        ("cue-late", "lone-pending"),
+        ("cue-late", "pending-pair"),
         ("cue-priority", "overflow"),
         ("cue-removal", "clear"),
     ):
@@ -508,14 +507,14 @@ def reading_sequence(report, marks):
         )
     if report["variant"] == "scroll" and report["mode"] == "offline":
         require(
-            half["published_shift_px"]
+            push["published_shift_px"]
             > ready["published_shift_px"]
             > revised["published_shift_px"]
             > 0
-            and half["phase_origin_ms"] == ready["phase_origin_ms"] == revised["phase_origin_ms"]
-            and settled["anchor_generation"] == half["published_generation"]
-            and ns(settled["due_ms"]) == ns(half["phase_origin_ms"]) + ns(report["duration_ms"])
-            and settled["published_shift_px"] == marks["retarget-rest"]["published_shift_px"] == 0,
+            and push["phase_origin_ms"] == ready["phase_origin_ms"] == revised["phase_origin_ms"]
+            and settled["anchor_generation"] == push["published_generation"]
+            and ns(settled["due_ms"]) == ns(push["phase_origin_ms"]) + ns(report["duration_ms"])
+            and settled["published_shift_px"] == marks["promotion-rest"]["published_shift_px"] == 0,
             "guide callback or same-turn text revision restarted the original motion clock",
         )
 
@@ -526,22 +525,45 @@ def has_divider(case, mark):
 
 def handoff_evidence(report, previous, current, prior_frame, publication, key, old_y, new_y):
     """Different semantic sources may rasterize glyph edges differently; they may not move ink."""
-    old_i = next(i for i, t in enumerate(previous["slots"]) if t["id"] == key)
-    new_i = next(i for i, t in enumerate(current["slots"]) if t["id"] == key)
-    if previous["slots"][old_i] != current["slots"][new_i]:
+    old_i = next(i for i, t in enumerate(previous["slots"]) if (t["id"], t["peer"]) == key)
+    new_i = next(i for i, t in enumerate(current["slots"]) if (t["id"], t["peer"]) == key)
+    old, new = previous["slots"][old_i], current["slots"][new_i]
+    if old != new and dict(old, lower_slot=False) != dict(new, lower_slot=False):
         return False  # The glyphs themselves were changed by the semantic revision.
     prior, shift = prior_frame["sampled_shift_px"], publication["sampled_shift_px"]
     handoff = current["survivor"]
     require(
-        handoff["id"] == key
+        handoff["id"] == key[0]
         and handoff["prior_frame_id"] == prior_frame["frame_id"]
         and handoff["old_anchor"] == old_y
         and handoff["new_anchor"] == new_y
         and handoff["prior_shift_px"] == prior
         and handoff["canonical_cut"] is False
         and math.isclose(handoff["prior_pose_rows"], old_y + prior, rel_tol=0, abs_tol=1e-7)
-        and math.isclose(handoff["prepared_pose_rows"], new_y + shift, rel_tol=0, abs_tol=1e-7)
-        and math.isclose(handoff["same_pose_rows"], old_y + prior, rel_tol=0, abs_tol=1e-7),
+        and math.isclose(handoff["prepared_pose_rows"], old_y + prior, rel_tol=0, abs_tol=1e-7),
+        "survivor comparison is not bound to the prior submitted frame",
+    )
+    if old_y == new_y and prior != shift:
+        top, bottom = previous["ink_policy"]["turn_ink"][old_i]
+        other = previous["ink_policy"]["turn_ink"][1 - old_i]
+        overlap = max(0, min(other[1], bottom) - max(other[0], top)) if other else 0
+        source = handoff["continuing_source"]
+        stride = report["geometry"]["viewport"][0] * 4
+        require(
+            current["ink_policy"]["turn_ink"][new_i] == [top, bottom]
+            and source["full_turn_rows"] == bottom - top
+            and source["compared_bytes"] == (bottom - top - overlap) * stride
+            and handoff["old_generation"] == prior_frame["source_generation"]
+            and handoff["new_generation"] == publication["source_generation"]
+            and handoff["new_frame_id"] == publication["frame_id"]
+            and same_pose(handoff["published_shift_px"], shift),
+            "continuing survivor comparison used a stale column or pose",
+        )
+        quality.structural(source, nonempty=True)
+        return False
+    require(
+        math.isclose(handoff["same_pose_rows"], old_y + prior, rel_tol=0, abs_tol=1e-7)
+        and math.isclose(handoff["same_pose_rows"], new_y + shift, rel_tol=0, abs_tol=1e-7),
         "same-pose comparison is not bound to the previous submitted survivor and current layout",
     )
     width, height = report["geometry"]["viewport"]
@@ -609,8 +631,54 @@ def same_pose(actual, expected):
     )
 
 
+def compact_proof(report, proof):
+    size = math.prod(report["geometry"]["submitted_texture"]) * 4
+    require(
+        proof["compact_compared_bytes"] == size
+        and type(proof["compact_mismatched_channels"]) is int
+        and proof["compact_mismatched_channels"] == 0,
+        "incomplete or inexact compact output comparison",
+    )
+
+
+def compact_capture(directory, validation, report, codec, viewport=None):
+    name = validation["png"].removesuffix(".png") + ".compact.png"
+    require(validation["submitted_png"] == name, "compact capture bound to wrong frame")
+    file = directory / name
+    if codec:
+        try:
+            import numpy as np
+        except ImportError as exc:
+            raise ValueError("--rehearsal requires NumPy for submitted pixel checks") from exc
+
+        with codec[0].open(file, formats=["PNG"]) as output:
+            require(
+                list(output.size) == report["geometry"]["submitted_texture"]
+                and output.mode == "RGBA"
+                and output.n_frames == 1
+                and viewport.size == (output.width * 2, output.height * 2),
+                f"{name}: invalid compact dimensions or format",
+            )
+            with viewport.convert("RGBa") as src, output.convert("RGBa") as dst:
+                pixels = np.asarray(src)
+                actual = np.asarray(dst)
+                for start in range(0, output.height, 32):
+                    rows = pixels[2 * start : 2 * (start + 32)]
+                    sums = np.add(rows[::2, ::2], rows[::2, 1::2], dtype=np.uint16)
+                    sums += rows[1::2, ::2]
+                    sums += rows[1::2, 1::2]
+                    sums += 2
+                    sums //= 4
+                    require(
+                        np.array_equal(sums, actual[start : start + 32]),
+                        f"{name}: submitted pixels differ from the premultiplied box reference",
+                    )
+    return {name: rest.png_digest(file)}
+
+
 def source_oracle(report, mark, event, expected):
     proof = event["source_oracle"]
+    compact_proof(report, proof)
     size = math.prod(report["geometry"]["viewport"]) * 4
     if mark["ink_policy"]["canonical_exception"]:
         size = 0  # Direct canonical rendering is checked by matched rests and the independent stock witness.
@@ -634,6 +702,7 @@ def motion_clock(report, marks, publications, *, verify_pixels=False):
     active = None
     distance = prior_shift = 0.0
     previous = {}
+    previous_lower = None
     old_mark = prior_frame = None
     visible_handoffs = 0
     starts = {
@@ -652,26 +721,39 @@ def motion_clock(report, marks, publications, *, verify_pixels=False):
         cut = False
         if e["event_kind"] == "publication":
             mark = starts[e["source_generation"]]
-            ids = [s["id"] for s in mark["slots"]]
+            slots = mark["slots"]
             blocks = mark["layout"]["blocks"]
-            require([b["id"] for b in blocks] == ids, "submitted source layout lost a visible turn")
-            positions = {
-                b["id"]: math.floor(0.5 + b["logical_top"] * report["geometry"]["raster_scale"])
-                for b in blocks
-            }
-            survivor = next((k for k in positions if k in previous), None)
-            for i, slot in enumerate(mark["slots"]):
-                rank = i if len(ids) == 2 else (1 if slot["peer"] else 0.5)
-                canonical = report["geometry"]["top_px"] + rank * report["geometry"]["pitch_px"]
+            require(len(slots) == len(blocks) <= 2, "submitted source layout lost a visible turn")
+            positions = {}
+            lower = None
+            geometry = report["geometry"]
+            for i, (slot, block) in enumerate(zip(slots, blocks, strict=True)):
+                key = slot["id"], slot["peer"]
+                retained = len(slots) == 1 and key == previous_lower
+                rank = 1 if retained else i
+                require(
+                    block["id"] == key[0]
+                    and key not in positions
+                    and slot.get("lower_slot", False) is retained,
+                    "wrong turn order or retained lower slot",
+                )
+                if rank:
+                    lower = key
+                canonical = geometry["top_px"] + rank * geometry["pitch_px"]
                 if report["case"] == "readings" and any(
                     slot.get(role + "_reading_eligible") or slot.get(role + "_readings")
                     for role in ("primary", "secondary")
                 ):
-                    canonical, _ = reading_region(report["geometry"], mark["slots"], i)
+                    canonical, _ = reading_region(geometry, rank)
                 require(
-                    abs(positions[slot["id"]] - canonical) <= 0.5,
+                    math.isclose(
+                        block["logical_top"] * geometry["raster_scale"], canonical, abs_tol=0.001
+                    ),
                     "source slot is not at its canonical placement",
                 )
+                positions[key] = canonical
+            previous_lower = lower
+            survivor = next((k for k in positions if k in previous), None)
             policy = mark["ink_policy"]
             require(
                 policy["canonical_exception"] is (policy["required_rows"] > policy["capacity_rows"])
@@ -685,7 +767,7 @@ def motion_clock(report, marks, publications, *, verify_pixels=False):
             )
             if not cut:
                 delta = previous[survivor] - positions[survivor]
-                if verify_pixels and delta:
+                if verify_pixels and (delta or (len(previous) == 2 and len(positions) == 1)):
                     visible_handoffs += handoff_evidence(
                         report,
                         old_mark,
@@ -733,7 +815,7 @@ def motion_clock(report, marks, publications, *, verify_pixels=False):
 
 
 def revision(by_name, *, compare_moving_samples):
-    start, mid, update, settled = (by_name[n] for n in ("half-up", "mid-scroll", "updated", "rest"))
+    start, mid, update, settled = (by_name[n] for n in ("full-up", "mid-scroll", "updated", "rest"))
     before, after = mid["slots"], update["slots"]
     require(
         len(before) == len(after) == 2
@@ -938,6 +1020,7 @@ def cue_proof(cue, report, directory, codec):
     v = cue["validation"]
     view = report["geometry"]["viewport"]
     proof = submitted["source_oracle"]
+    compact_proof(report, proof)
     require(
         v["png"] == "cue.png"
         and v["source_oracle"] == proof
@@ -947,9 +1030,10 @@ def cue_proof(cue, report, directory, codec):
         and ns(proof["pose_sample_ms"]) == ns(submitted["pose_sample_ms"])
         and proof["compared_bytes"] == math.prod(view) * 4
         and all(proof[k] == pool[k] for k in ("frame_id", "source_generation", "output_index")),
-        "title PNG is not the actual registered, submitted canonical viewport",
+        "title PNG is not the registered canonical viewport",
     )
     file = directory / "cue.png"
+    captures = {"cue.png": rest.png_digest(file)}
     if codec:
         with codec[0].open(file, formats=["PNG"]) as png:
             require(
@@ -960,9 +1044,12 @@ def cue_proof(cue, report, directory, codec):
                 label_proof(cue, expected, report, alpha=alpha)
                 require(
                     sum(alpha.histogram()[1:]) == v["visible_ink"],
-                    "title readback does not match submitted PNG",
+                    "title readback does not match composed PNG",
                 )
-    return {"cue.png": rest.png_digest(file)}
+            captures.update(compact_capture(directory, v, report, codec, png))
+    else:
+        captures.update(compact_capture(directory, v, report, None))
+    return captures
 
 
 def inspect(report, directory, *, codec=None, previous=None):
@@ -1008,6 +1095,50 @@ def inspect(report, directory, *, codec=None, previous=None):
                     "wearer instruction not on its resting viewport",
                 )
                 label_proof(by_name[name], expected, report)
+        if case == "placement":
+            first = by_name["first-self"]["slots"]
+            joined = by_name["join"]["slots"]
+            lower = by_name["top-expired"]["slots"]
+            revised = by_name["lower-revised"]["slots"]
+            peer = by_name["first-peer"]["slots"]
+            require(
+                len(first) == len(lower) == len(revised) == len(peer) == 1
+                and len(joined) == 2
+                and not first[0]["peer"]
+                and joined[:1] == first
+                and lower == [dict(joined[1], lower_slot=True)]
+                and revised[0]["id"] == lower[0]["id"]
+                and revised[0]["secondary"] != lower[0]["secondary"]
+                and by_name["full-up"]["slots"][0] == by_name["bottom-expired"]["slots"][0]
+                and by_name["bottom-expired"]["slots"]
+                == [dict(joined[1], secondary=revised[0]["secondary"])]
+                and not by_name["clear"]["slots"]
+                and peer[0]["peer"]
+                and by_name["upper-insertion"]["slots"][1:] == peer
+                and by_name["peer-retained"]["slots"] == [dict(peer[0], lower_slot=True)]
+                and by_name["fill-above"]["slots"][1:] == peer
+                and by_name["peer-push"]["slots"][:1] == peer
+                and by_name["peer-push"]["slots"][1:] == by_name["peer-retarget"]["slots"][:1],
+                "placement omitted an arrival, revision, expiry or slot handoff",
+            )
+        if case in ("readings", "interrupt") and offline and report["variant"] == "scroll":
+            start, end = (
+                ("promoted", "promotion-rest")
+                if case == "readings"
+                else ("full-up", "survivor-rest")
+            )
+            launch, expiry, settled = (by_name[k] for k in (start, "partner-expired", end))
+            require(
+                expiry["slots"] == launch["slots"][:1] == settled["slots"]
+                and launch["published_shift_px"] > expiry["published_shift_px"] > 0
+                and expiry["phase_origin_ms"] == launch["phase_origin_ms"]
+                and settled["anchor_generation"] == launch["published_generation"]
+                and ns(settled["due_ms"])
+                == ns(launch["phase_origin_ms"]) + ns(report["duration_ms"])
+                and settled["published_generation"] == expiry["published_generation"]
+                and settled["published_shift_px"] == 0,
+                "expiry reversed, restarted or interrupted the original push",
+            )
         if case == "revision":
             revision(by_name, compare_moving_samples=offline and report["variant"] == "scroll")
         if case == "ink-exception":
@@ -1077,7 +1208,7 @@ def inspect(report, directory, *, codec=None, previous=None):
                     else v["visible_ink"]
                     >= (0 if case == "interrupt" and m["name"] == "next-fast" else 1)
                 ),
-                f"{name}: missing or incorrect full submitted viewport readback",
+                f"{name}: missing or incorrect composed viewport readback",
             )
             captures[name] = rest.png_digest(directory / name)
             rule = has_divider(case, m)
@@ -1112,15 +1243,18 @@ def inspect(report, directory, *, codec=None, previous=None):
                             expected = tuple((v, v) for v in fixed[1]["rgba"])
                             require(
                                 pixels.getextrema() == expected,
-                                f"{name}: the divider is absent from the actual submitted viewport",
+                                f"{name}: the divider is absent from the composed viewport",
                             )
                     with image.getchannel("A") as alpha:
                         if case == "readings" and m["name"] in READING_CUES:
                             label_proof(m, READING_CUES[m["name"]], report, alpha=alpha)
                         require(
                             sum(alpha.histogram()[1:]) == v["visible_ink"],
-                            f"{name}: submitted frame ink differs",
+                            f"{name}: composed frame ink differs",
                         )
+                    captures.update(compact_capture(directory, v, report, codec, image))
+            else:
+                captures.update(compact_capture(directory, v, report, None))
         if codec is None:
             require(captures == previous, "prepared case captures changed or were not verified")
         return captures

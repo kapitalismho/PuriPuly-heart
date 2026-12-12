@@ -2005,6 +2005,55 @@ async def test_presenter_allows_two_self_rows_and_evicts_oldest_on_third_self_tu
 
 
 @pytest.mark.asyncio
+async def test_staged_self_appears_below_peer_that_became_visible_while_it_waited() -> None:
+    clock = FakeClock()
+    presenter = OverlayPresenter(calibration=OverlayCalibration(), clock=clock)
+    adapter = OverlayEventAdapter(clock=clock)
+    first, second, waiting, peer = uuid4(), uuid4(), uuid4(), uuid4()
+
+    async def publish_self(unit, translation, revision=1):
+        await presenter.emit(
+            adapter.self_active_update(
+                utterance_id=unit,
+                occupant_key=f"self:{unit}",
+                text="source",
+                secondary_text=translation,
+                caption_source_closed=True,
+                caption_complete=True,
+                caption_revision=revision,
+            )
+        )
+
+    try:
+        await publish_self(first, "first")
+        await publish_self(second, "second")
+        await publish_self(waiting, "")
+        assert [block.secondary_text for block in presenter.snapshot().blocks] == [
+            "first",
+            "second",
+        ]
+        await presenter.emit(
+            adapter.translation_final(
+                utterance_id=peer,
+                channel="peer",
+                text="peer",
+                source_language="en",
+                target_language="ko",
+                applied_context_mode=None,
+            )
+        )
+        survivor = presenter.snapshot().blocks[-1]
+        assert survivor.id == f"peer:{peer}"
+        await publish_self(waiting, "ready", revision=2)
+        upper, lower = presenter.snapshot().blocks
+        assert upper == survivor
+        assert lower.id == f"self:{waiting}"
+        assert lower.appearance_seq > upper.appearance_seq
+    finally:
+        await presenter.close()
+
+
+@pytest.mark.asyncio
 async def test_presenter_orders_new_peer_items_by_renderable_registration_not_source_time() -> None:
     bridge = RecordingPresentationBridge()
     clock = FakeClock(_now=10.0)
