@@ -2651,7 +2651,7 @@ fn style_only_snapshot_repaints_same_text_without_reassigning_slot() {
     let initial = runtime.caption_blocks()[0].clone();
     assert_eq!(initial.channel, Some(CaptionChannel::PeerChannel));
     assert_eq!(initial.speaker_style, SpeakerStyle::Gold);
-    let original_slot = runtime.state().scene().slots()[1].as_ref().unwrap().clone();
+    let original_slot = runtime.state().scene().slots()[0].as_ref().unwrap().clone();
     let renderer = CaptionRenderer::new_for_test().unwrap();
     let initial_layout = renderer.render_blocks(vec![initial]).unwrap();
     runtime.clear_redraw_flag();
@@ -2670,7 +2670,7 @@ fn style_only_snapshot_repaints_same_text_without_reassigning_slot() {
             ..
         }
     ));
-    let updated_slot = runtime.state().scene().slots()[1].as_ref().unwrap();
+    let updated_slot = runtime.state().scene().slots()[0].as_ref().unwrap();
     assert_eq!(updated_slot.slot_index, original_slot.slot_index);
     assert_eq!(
         updated_slot.slot_entry_order,
@@ -2750,14 +2750,26 @@ fn rendered_speaker_divider(runtime: &OverlayRuntime) -> Option<SpeakerDividerBa
         .speaker_divider
 }
 
+fn centered_divider() -> SpeakerDividerBand {
+    use puripuly_heart_overlay::basic_scroll::{Geometry, SCALE};
+    use puripuly_heart_overlay::CaptionLayoutPolicy;
+
+    let geometry = Geometry::new(1.);
+    let block_height = CaptionLayoutPolicy::default().measured_block_height_px(true, 1., 1.);
+    let upper_bottom = geometry.anchor(0) as f32 / SCALE + block_height;
+    let lower_top = geometry.anchor(1) as f32 / SCALE;
+    let top_px = ((lower_top + upper_bottom) * 0.5 - 6.).round();
+    SpeakerDividerBand {
+        left_px: 1388.0,
+        top_px,
+        right_px: 2708.0,
+        bottom_px: top_px + 12.,
+    }
+}
+
 #[test]
 fn divider_only_snapshot_repaints_and_replays_from_current_snapshot() {
-    let expected = SpeakerDividerBand {
-        left_px: 1388.0,
-        top_px: 520.0,
-        right_px: 2708.0,
-        bottom_px: 532.0,
-    };
+    let expected = centered_divider();
     let mut runtime = OverlayRuntime::new(overflow_pair_snapshot(1, false));
     assert_eq!(rendered_speaker_divider(&runtime), None);
     runtime.clear_redraw_flag();
@@ -2808,12 +2820,7 @@ fn divider_only_snapshot_repaints_and_replays_from_current_snapshot() {
 
 #[test]
 fn divider_requires_two_occupied_slots_and_ignores_slot_order() {
-    let expected = Some(SpeakerDividerBand {
-        left_px: 1388.0,
-        top_px: 520.0,
-        right_px: 2708.0,
-        bottom_px: 532.0,
-    });
+    let expected = Some(centered_divider());
     let mut runtime = OverlayRuntime::new(overflow_pair_snapshot(1, true));
     let first_slots = runtime
         .state()
@@ -5255,6 +5262,140 @@ async fn production_owner_surviving_peer_transition_never_hides_with_delayed_obs
     server.await.unwrap();
 }
 
+#[derive(Debug, PartialEq)]
+enum TrackingReceipt {
+    Reanchor(SpatialReanchorOutcome),
+    Submit(Vec<String>, f64, tokio::time::Instant),
+}
+
+struct TrackingProbe {
+    outcomes: VecDeque<SpatialReanchorOutcome>,
+    receipts: tokio::sync::mpsc::UnboundedSender<TrackingReceipt>,
+    clock_paused: bool,
+}
+
+impl OverlayFrameSubmitter for TrackingProbe {
+    fn reanchor_spatial_locked(&mut self) -> Result<SpatialReanchorOutcome, OpenVrError> {
+        let outcome = self.outcomes.pop_front().expect("unexpected reanchor");
+        self.receipts.send(TrackingReceipt::Reanchor(outcome)).unwrap();
+        Ok(outcome)
+    }
+
+    fn submit_frame(&mut self, frame: &RenderedFrame) -> Result<(), OpenVrError> {
+        let shift = frame.sampled_shift();
+        if shift != 0. && !self.clock_paused {
+            tokio::time::pause();
+            self.clock_paused = true;
+        }
+        let ids = frame.layout().visible_blocks.iter().map(|b| b.id.clone()).collect();
+        self.receipts.send(TrackingReceipt::Submit(ids, shift, tokio::time::Instant::now())).unwrap();
+        Ok(())
+    }
+
+    fn set_overlay_visible(&mut self, _: bool) -> Result<(), OpenVrError> {
+        Ok(())
+    }
+}
+
+async fn receive_tracking(receipts: &mut tokio::sync::mpsc::UnboundedReceiver<TrackingReceipt>) -> TrackingReceipt {
+    tokio::time::timeout(Duration::from_secs(2), receipts.recv()).await
+        .expect("current scene was not handed off without another snapshot").unwrap()
+}
+
+async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
+    use puripuly_heart_overlay::basic_scroll::Geometry;
+    use SpatialReanchorOutcome::{Applied, PoseUnavailable};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut manifest = test_manifest();
+    manifest.bridge_url = format!("ws://{}", listener.local_addr().unwrap());
+    let (tx, mut receipts) = tokio::sync::mpsc::unbounded_channel();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(stream).await.unwrap();
+        ws.next().await.unwrap().unwrap();
+        let a = slot_block("self:a", "a", 1, "self", "resident", "", true);
+        let b = slot_block("peer:b", "b", 2, "peer", "recovered", "", true);
+        let c = slot_block("self:c", "c", 3, "self", "fresh", "", true);
+        let snapshot = |revision, blocks| json!({"type":"snapshot", "payload": {
+            "revision":revision, "calibration":spatial_calibration(), "blocks":blocks
+        }});
+        ws.send(Message::Text(snapshot(1, vec![a.clone()]).to_string().into())).await.unwrap();
+        wait_for_owner_ready(&mut ws).await;
+        assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(Applied));
+        assert!(matches!(receive_tracking(&mut receipts).await, TrackingReceipt::Submit(ids, 0., _) if ids == ["self:a"]));
+        let mut update = snapshot(2, vec![a, b.clone()]);
+        if scheduled_loss {
+            update["payload"]["native_fresh_render_generations"] = json!({"peer":1});
+            update["payload"]["native_fresh_render_targets"] = json!({"peer":"peer:b"});
+        }
+        ws.send(Message::Text(update.to_string().into())).await.unwrap();
+        assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(PoseUnavailable));
+        if scheduled_loss {
+            assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(PoseUnavailable));
+        }
+        assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(Applied));
+        assert!(matches!(receive_tracking(&mut receipts).await, TrackingReceipt::Submit(ids, 0., _) if ids == ["self:a", "peer:b"]));
+        assert!(tokio::time::timeout(Duration::from_millis(240), receipts.recv()).await.is_err(),
+            "recovery replayed motion or renewed a retry episode");
+
+        ws.send(Message::Text(snapshot(3, vec![b, c]).to_string().into())).await.unwrap();
+        assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(Applied));
+        let TrackingReceipt::Submit(ids, shift, start) = receive_tracking(&mut receipts).await else { panic!("missing new arrangement") };
+        assert_eq!(ids, ["peer:b", "self:c"]);
+        assert_eq!(shift, f64::from(Geometry::new(1.).pitch));
+        let mut saw_intermediate = false;
+        loop {
+            let TrackingReceipt::Submit(current, sampled, at) = receive_tracking(&mut receipts).await else { panic!("motion unexpectedly reanchored") };
+            assert_eq!(current, ids);
+            let elapsed = (at - start).as_secs_f64() * 1000.;
+            let x = (elapsed / 130.).min(1.);
+            let expected = shift * (1. - x).powi(2) * (1. + 2. * x);
+            assert!((sampled - expected).abs() < 1e-6);
+            if sampled == 0. {
+                assert!((130.0..=131.001).contains(&elapsed), "terminal handoff at {elapsed} ms");
+                break;
+            }
+            saw_intermediate |= sampled > 0. && sampled < shift;
+        }
+        assert!(saw_intermediate);
+        tokio::time::resume();
+        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into())).await.unwrap();
+        ws
+    });
+    let (mut bridge, initial) = BridgeClient::connect(&manifest).await.unwrap();
+    let mut outcomes = VecDeque::from([Applied, PoseUnavailable]);
+    if scheduled_loss { outcomes.push_back(PoseUnavailable); }
+    outcomes.extend([Applied, Applied]);
+    let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
+        initial, CaptionRenderer::new_for_test().unwrap(),
+        TrackingProbe { outcomes, receipts: tx, clock_paused: false },
+        Duration::from_millis(80), Duration::from_millis(500), 1,
+    );
+    owner.set_caption_motion_for_test(90.);
+    owner.set_readiness_no_progress_timeout_for_test(Duration::from_millis(50));
+    let logger = test_logger("tracking-recovery").await;
+    let result = tokio::time::timeout(Duration::from_secs(5), owner.run(&mut bridge, &logger)).await;
+    let _socket = server.await.unwrap();
+    result.expect("owner did not complete shutdown").unwrap();
+    assert!(owner.resources_released());
+    if scheduled_loss {
+        let audit = owner.fresh_retry_audit_for_test();
+        assert_eq!(audit.iter().filter(|(_, _, event, _, _)| *event == "due").count(), 2);
+        assert_eq!(audit.iter().filter(|(_, _, event, _, _)| *event == "completed").count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn production_owner_spatial_scroll_snapshot_loss_recovers_current_scene_without_replay() {
+    exercise_spatial_scroll_recovery(false).await;
+}
+
+#[tokio::test]
+async fn production_owner_spatial_scroll_scheduled_loss_recovers_current_scene_without_replay() {
+    exercise_spatial_scroll_recovery(true).await;
+}
+
 #[tokio::test]
 async fn production_owner_pose_wait_outlives_no_progress_budget_then_handoffs_same_occupant() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6578,6 +6719,10 @@ async fn assert_python_mailbox_scene_coverage(peer_mode: &str) {
     assert_eq!(scenes[7].blocks.len(), 1);
     assert_eq!(scenes[7].blocks[0].channel, "peer");
     assert_eq!(scenes[6].blocks[1], scenes[7].blocks[0]);
+    for survivor in [&scenes[5], &scenes[7]] {
+        let fresh = OverlayRuntime::new(survivor.clone());
+        assert_eq!(fresh.caption_blocks()[0].slot_index, 1);
+    }
     assert_eq!(
         scenes[7].blocks[0].primary_text.is_empty(),
         peer_mode == "secondary_only"

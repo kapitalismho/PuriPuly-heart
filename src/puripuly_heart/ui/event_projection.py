@@ -4,9 +4,22 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from uuid import UUID
 
+from puripuly_heart.core.readings import ReadingAnnotation
 from puripuly_heart.domain.events import SelfTurnPresentation
 from puripuly_heart.domain.models import Transcript, Translation
+from puripuly_heart.domain.readings import ReadingContext
 from puripuly_heart.ui.event_mapping import MappedEvent
+
+
+@dataclass(frozen=True, slots=True)
+class CaptionReadingUpdate:
+    utterance_id: UUID
+    text: str
+    translated: bool
+    target_language: str | None
+    revision: int
+    annotation: ReadingAnnotation | None
+    eligible: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +53,7 @@ class HistoryProjection:
     language_code: str | None = None
     utterance_id: UUID | None = None
     peer_caption_revision: int = 0
+    reading_context: ReadingContext = ReadingContext()
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +179,7 @@ class EventProjectionService:
                     language_code=context.source_language,
                     utterance_id=transcript.utterance_id,
                     peer_caption_revision=mapped.peer_caption_revision,
+                    reading_context=transcript.reading_context,
                 ),
             )
         return EventProjectionBatch(
@@ -199,6 +214,9 @@ class EventProjectionService:
                     language_code=context.target_language,
                     utterance_id=translation.utterance_id,
                     peer_caption_revision=mapped.peer_caption_revision,
+                    reading_context=ReadingContext(
+                        target_language=translation.reading_target_language or ""
+                    ),
                 ),
             ),
             translation_diagnostic=TranslationAppliedDiagnostic(

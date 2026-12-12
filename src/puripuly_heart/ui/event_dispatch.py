@@ -4,8 +4,8 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Mapping
-from dataclasses import replace
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from typing import Protocol
 from uuid import UUID
 
@@ -25,10 +25,13 @@ from puripuly_heart.core.messages import ErrorDiagnostics, UserErrorReport, User
 from puripuly_heart.core.openrouter.managed_openrouter_release import (
     ManagedOpenRouterUserFacingError,
 )
+from puripuly_heart.core.readings import ReadingService, ReadingSignature, ReadingSubscription
 from puripuly_heart.domain.events import SelfTurnPresentation, STTSessionState, UIEvent
 from puripuly_heart.domain.models import OSCMessage, Transcript, Translation
+from puripuly_heart.domain.readings import ReadingContext
 from puripuly_heart.ui.event_mapping import map_ui_event
 from puripuly_heart.ui.event_projection import (
+    CaptionReadingUpdate,
     EventProjectionContext,
     EventProjectionService,
     HistoryProjection,
@@ -37,6 +40,16 @@ from puripuly_heart.ui.event_projection import (
 from puripuly_heart.ui.i18n import localize_user_message_ref, t
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class _DashboardReading:
+    update: CaptionReadingUpdate
+    context: ReadingContext
+    is_current: Callable[[], bool] | None
+    signature: ReadingSignature | None
+    subscription: ReadingSubscription | None = None
+
 
 _RAW_STRING_ERROR_DEPRECATION_DIAGNOSTIC = (
     "[UIEventBridge] Deprecated raw string error payload sanitized for user-visible sinks"
@@ -51,6 +64,7 @@ class DashboardEventDestination(Protocol):
         language_code: str | None = None,
         debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
+        reading_eligible: bool = False,
     ) -> bool | None: ...
 
     def publish_translation(
@@ -60,9 +74,18 @@ class DashboardEventDestination(Protocol):
         language_code: str | None = None,
         debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
+        reading_eligible: bool = False,
     ) -> bool | None: ...
 
-    def publish_self_turn(self, snapshot: SelfTurnPresentation) -> bool | None: ...
+    def publish_self_turn(
+        self,
+        snapshot: SelfTurnPresentation,
+        *,
+        source_reading_eligible: bool = False,
+        translation_reading_eligible: bool = False,
+    ) -> bool | None: ...
+
+    def apply_caption_reading(self, update: CaptionReadingUpdate) -> None: ...
 
     def publish_error(self, text: str) -> None: ...
 
@@ -110,6 +133,7 @@ class AppDashboardEventDestination:
         language_code: str | None = None,
         debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
+        reading_eligible: bool = False,
     ) -> bool:
         dashboard = self._dashboard
         if dashboard is None:
@@ -119,6 +143,7 @@ class AppDashboardEventDestination:
             language_code=language_code,
             debug_prefix=debug_prefix,
             utterance_id=utterance_id,
+            reading_eligible=reading_eligible,
         )
         return True
 
@@ -129,6 +154,7 @@ class AppDashboardEventDestination:
         language_code: str | None = None,
         debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
+        reading_eligible: bool = False,
     ) -> bool:
         dashboard = self._dashboard
         if dashboard is None:
@@ -138,14 +164,29 @@ class AppDashboardEventDestination:
             language_code=language_code,
             debug_prefix=debug_prefix,
             utterance_id=utterance_id,
+            reading_eligible=reading_eligible,
         )
         return True
 
-    def publish_self_turn(self, snapshot: SelfTurnPresentation) -> bool:
+    def publish_self_turn(
+        self,
+        snapshot: SelfTurnPresentation,
+        *,
+        source_reading_eligible: bool = False,
+        translation_reading_eligible: bool = False,
+    ) -> bool:
         if self._dashboard is None:
             return False
-        self._dashboard.set_self_turn(snapshot)
+        self._dashboard.set_self_turn(
+            snapshot,
+            source_reading_eligible=source_reading_eligible,
+            translation_reading_eligible=translation_reading_eligible,
+        )
         return True
+
+    def apply_caption_reading(self, update: CaptionReadingUpdate) -> None:
+        if self._dashboard is not None:
+            self._dashboard.apply_caption_reading(update)
 
     def publish_error(self, text: str) -> None:
         dashboard = self._dashboard
@@ -161,6 +202,14 @@ class AppHistoryEventDestination:
     ) -> None:
         self._append_history_entry = append_history_entry
         self._conversation_history = conversation_history
+
+    def bind_readings(self, service: ReadingService | None) -> None:
+        if self._conversation_history is not None:
+            self._conversation_history.bind_readings(service)
+
+    def refresh_readings(self) -> None:
+        if self._conversation_history is not None:
+            self._conversation_history.refresh_readings()
 
     def append_entry(
         self,
@@ -191,6 +240,7 @@ class AppHistoryEventDestination:
                 target_language=history.language_code if history.translated else None,
                 target_index=0 if history.translated else None,
                 peer_caption_revision=history.peer_caption_revision,
+                reading_context=history.reading_context,
             )
 
 
@@ -322,6 +372,7 @@ class UIEventBridge:
         on_github_star_translation_success: object | None = None,
         on_overlay_state_changed: object | None = None,
         on_error_presented: object | None = None,
+        reading_service: ReadingService | None = None,
     ):
         self.event_queue = event_queue
         self.runtime_logging = runtime_logging
@@ -342,6 +393,68 @@ class UIEventBridge:
         self._closed = False
         self._started = asyncio.Event()
         self.presentation_observer_failure: ErrorDiagnostics | None = None
+        self._reading_service = reading_service
+        self._reading_rows: dict[bool, _DashboardReading] = {}
+        if reading_service is not None and isinstance(
+            history_destination, AppHistoryEventDestination
+        ):
+            history_destination.bind_readings(reading_service)
+
+    def _forget_reading(self, translated: bool) -> None:
+        row = self._reading_rows.pop(translated, None)
+        if row is not None and row.subscription is not None:
+            row.subscription.cancel()
+
+    def _request_reading(
+        self,
+        update: CaptionReadingUpdate,
+        context: ReadingContext,
+        is_current: Callable[[], bool] | None,
+    ) -> None:
+        service = self._reading_service
+        if service is None:
+            return
+        translated = update.translated
+        self._forget_reading(translated)
+        signature = service.signature(update.text, context) if update.eligible else None
+        row = self._reading_rows[translated] = _DashboardReading(
+            update, context, is_current, signature
+        )
+        if signature is None:
+            return
+
+        def ready(result):
+            current = self._reading_rows.get(translated)
+            if (
+                not self._closed
+                and current is row
+                and signature == service.signature(update.text, context)
+                and (is_current is None or is_current())
+            ):
+                row.update = replace(update, annotation=result)
+                row.subscription = None
+                self.dashboard_destination.apply_caption_reading(row.update)
+
+        row.subscription = service.subscribe(update.text, context, ready)
+
+    def refresh_readings(self) -> None:
+        if self._closed:
+            return
+        if isinstance(self.history_destination, AppHistoryEventDestination):
+            self.history_destination.refresh_readings()
+        for row in tuple(self._reading_rows.values()):
+            update = row.update
+            if row.is_current is not None and not row.is_current():
+                self._forget_reading(update.translated)
+                continue
+            signature = self._reading_service.signature(update.text, row.context)
+            if signature == row.signature:
+                if signature is not None and row.subscription is None and update.annotation is None:
+                    self._request_reading(update, row.context, row.is_current)
+                continue
+            update = replace(update, eligible=signature is not None, annotation=None)
+            self.dashboard_destination.apply_caption_reading(update)
+            self._request_reading(update, row.context, row.is_current)
 
     def _get_language_codes(self) -> tuple[str | None, str | None]:
         if callable(self._get_language_codes_callback):
@@ -457,6 +570,12 @@ class UIEventBridge:
     def close(self) -> None:
         self._closed = True
         self._running = False
+        for translated in (True, False):
+            self._forget_reading(translated)
+        if self._reading_service is not None and isinstance(
+            self.history_destination, AppHistoryEventDestination
+        ):
+            self.history_destination.bind_readings(None)
         self.projection_service.close()
 
     async def _handle_event(self, event: UIEvent) -> None:
@@ -482,7 +601,68 @@ class UIEventBridge:
                 authority is None or authority.claim_presentation()
             ) and self.projection_service.claim_current_turn(snapshot):
                 try:
-                    self.dashboard_destination.publish_self_turn(snapshot)
+                    finalized = (
+                        self._reading_service is not None
+                        and snapshot.source_closed
+                        and snapshot.status not in ("expired", "cancelled")
+                    )
+                    target = snapshot.targets[0] if snapshot.targets else None
+                    translated = None
+                    if (
+                        finalized
+                        and target is not None
+                        and target.status == "ready"
+                        and target.source_revision == snapshot.source_revision
+                    ):
+                        translated = target.translation
+                    target_context = (
+                        ReadingContext(target_language=target.target_language)
+                        if translated is not None
+                        else None
+                    )
+                    source_eligible = finalized and self._reading_service.eligible(
+                        snapshot.source_text, snapshot.reading_context
+                    )
+                    translation_eligible = (
+                        translated is not None
+                        and self._reading_service.eligible(translated.text, target_context)
+                    )
+                    self.dashboard_destination.publish_self_turn(
+                        snapshot,
+                        source_reading_eligible=source_eligible,
+                        translation_reading_eligible=translation_eligible,
+                    )
+                    if self._reading_service is not None:
+                        self._forget_reading(False)
+                        self._forget_reading(True)
+                        if finalized:
+                            self._request_reading(
+                                CaptionReadingUpdate(
+                                    snapshot.utterance_id,
+                                    snapshot.source_text,
+                                    False,
+                                    None,
+                                    snapshot.revision,
+                                    None,
+                                    source_eligible,
+                                ),
+                                snapshot.reading_context,
+                                None if authority is None else authority.is_current,
+                            )
+                            if translated is not None:
+                                self._request_reading(
+                                    CaptionReadingUpdate(
+                                        snapshot.utterance_id,
+                                        translated.text,
+                                        True,
+                                        target.target_language,
+                                        snapshot.revision,
+                                        None,
+                                        translation_eligible,
+                                    ),
+                                    target_context,
+                                    None if authority is None else authority.is_current,
+                                )
                 except Exception as exc:
                     self._record_output_failure(event, "dashboard", exc)
             return
@@ -494,12 +674,44 @@ class UIEventBridge:
             transcript_projection = projection.transcript
             if authority is None or authority.claim_presentation():
                 try:
+                    final_source = (
+                        self._reading_service is not None
+                        and mapped.transcript_kind == "final"
+                        and transcript_projection.utterance_id is not None
+                    )
+                    eligible = final_source and self._reading_service.eligible(
+                        transcript_projection.text, mapped.payload.reading_context
+                    )
                     self.dashboard_destination.publish_transcript(
                         transcript_projection.text,
                         language_code=transcript_projection.language_code,
                         debug_prefix=transcript_projection.debug_prefix,
                         utterance_id=transcript_projection.utterance_id,
+                        reading_eligible=eligible,
                     )
+                    if self._reading_service is not None:
+                        self._forget_reading(False)
+                        previous_translation = self._reading_rows.get(True)
+                        if previous_translation and (
+                            previous_translation.update.utterance_id
+                            != transcript_projection.utterance_id
+                            or previous_translation.update.revision != mapped.peer_caption_revision
+                        ):
+                            self._forget_reading(True)
+                        if final_source:
+                            self._request_reading(
+                                CaptionReadingUpdate(
+                                    transcript_projection.utterance_id,
+                                    transcript_projection.text,
+                                    False,
+                                    None,
+                                    mapped.peer_caption_revision,
+                                    None,
+                                    eligible,
+                                ),
+                                mapped.payload.reading_context,
+                                None if authority is None else authority.is_current,
+                            )
                 except Exception as exc:
                     self._record_output_failure(event, "dashboard", exc)
             for history in projection.history:
@@ -525,12 +737,38 @@ class UIEventBridge:
             dashboard_published = False
             if authority is None or authority.claim_presentation():
                 try:
+                    language = mapped.payload.reading_target_language
+                    context = ReadingContext(target_language=language or "")
+                    eligible = (
+                        self._reading_service is not None
+                        and translation_projection.utterance_id is not None
+                        and self._reading_service.eligible(translation_projection.text, context)
+                    )
                     dashboard_published = self.dashboard_destination.publish_translation(
                         translation_projection.text,
                         language_code=translation_projection.language_code,
                         debug_prefix=translation_projection.debug_prefix,
                         utterance_id=translation_projection.utterance_id,
+                        reading_eligible=eligible,
                     )
+                    if (
+                        self._reading_service is not None
+                        and dashboard_published is not False
+                        and translation_projection.utterance_id is not None
+                    ):
+                        self._request_reading(
+                            CaptionReadingUpdate(
+                                translation_projection.utterance_id,
+                                translation_projection.text,
+                                True,
+                                language,
+                                mapped.peer_caption_revision,
+                                None,
+                                eligible,
+                            ),
+                            context,
+                            None if authority is None else authority.is_current,
+                        )
                 except Exception as exc:
                     dashboard_published = False
                     self._record_output_failure(event, "dashboard", exc)
@@ -585,6 +823,8 @@ class UIEventBridge:
             authority = event.delivery_authority
             if authority is None or authority.claim_presentation():
                 self.dashboard_destination.publish_error(text)
+                self._forget_reading(False)
+                self._forget_reading(True)
                 self._notify_error_presented(text, payload)
 
     def _notify_error_presented(self, text: str, payload: object | None) -> None:

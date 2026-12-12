@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
+
+import regex
+from puri_scroll import PuriCaptionColumn, PuriCaptionSlot, PuriReadingText
 
 from puripuly_heart.config.desktop_overlay_values import (
     DESKTOP_FLET_DEFAULT_HEIGHT,
@@ -76,6 +79,7 @@ from puripuly_heart.ui.desktop_overlay_surface.contract import (
     _RetainedDesktopCaptionSurface,
 )
 from puripuly_heart.ui.i18n import t_for_locale
+from puripuly_heart.ui.reading_text import apply_readings
 
 _DESKTOP_PREVIEW_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -177,6 +181,7 @@ def _build_unfitted_desktop_caption_plan(
         background_color=_caption_background_color(background_alpha),
         surface_visible=surface_visible,
         full_window_background_visible=full_window_background_visible,
+        lower_slot=snapshot.lower_slot and len(slots) == 1,
         speaker_divider=snapshot.speaker_divider and len(slots) == 2,
         speaker_divider_width=primary_font_size * _DESKTOP_SPEAKER_DIVIDER_WIDTH_EM,
         speaker_divider_fill_height=primary_font_size * _DESKTOP_SPEAKER_DIVIDER_FILL_EM,
@@ -252,6 +257,13 @@ def build_desktop_empty_lock_action(
     )
 
 
+def _apply_caption_column_geometry(ft: Any, column: Any, plan: DesktopCaptionPlan) -> None:
+    column.width = plan.window_width
+    column.height = plan.window_height
+    column.alignment = ft.MainAxisAlignment.END if plan.lower_slot else ft.MainAxisAlignment.START
+    column.spacing = plan.slot_gap
+
+
 def build_desktop_caption_surface(plan: DesktopCaptionPlan) -> Any:
     """Build no-outline fixed-slot Flet caption controls from a caption plan."""
 
@@ -272,25 +284,13 @@ def build_desktop_caption_surface(plan: DesktopCaptionPlan) -> Any:
         )
     slot_controls = [_build_flet_caption_slot(ft, plan, slot) for slot in plan.slots]
     if slot_controls:
-        peer_only_slot = len(plan.slots) == 1 and plan.slots[0].channel == "peer"
-        slot_stack_height = (plan.slot_height * len(slot_controls)) + (
-            plan.slot_gap * max(0, len(slot_controls) - 1)
+        column = ft.Column(
+            controls=slot_controls,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
         )
-        if peer_only_slot:
-            slot_stack_height = plan.window_height
-        stack_controls.append(
-            ft.Column(
-                controls=slot_controls,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                alignment=(
-                    ft.MainAxisAlignment.END if peer_only_slot else ft.MainAxisAlignment.CENTER
-                ),
-                spacing=plan.slot_gap,
-                tight=True,
-                width=plan.window_width,
-                height=slot_stack_height,
-            )
-        )
+        _apply_caption_column_geometry(ft, column, plan)
+        stack_controls.append(column)
     if plan.speaker_divider:
         speaker_divider = ft.Container()
         _apply_speaker_divider(ft, speaker_divider, plan)
@@ -702,6 +702,19 @@ def _caption_lines_for_snapshot(
     )
 
 
+def _caption_display_text(text: str) -> str:
+    if not text or not (text[0].isspace() or text[-1].isspace()):
+        return text
+    start = None
+    end = 0
+    for cluster in regex.finditer(r"\X", text):
+        if not cluster[0].isspace():
+            if start is None:
+                start = cluster.start()
+            end = cluster.end()
+    return text[start:end] if start is not None else ""
+
+
 def _caption_lines_for_block(
     block: OverlayPresentationBlock,
     *,
@@ -709,8 +722,8 @@ def _caption_lines_for_block(
     secondary_font_size: int,
     swap_caption_languages: bool = False,
 ) -> tuple[DesktopCaptionLine, ...]:
-    primary_text = block.primary_text.strip()
-    secondary_text = block.secondary_text.strip()
+    primary_text = _caption_display_text(block.primary_text)
+    secondary_text = _caption_display_text(block.secondary_text)
     if not primary_text and not secondary_text:
         return ()
 
@@ -995,6 +1008,22 @@ def _caption_line(
     active: bool = False,
 ) -> DesktopCaptionLine:
     uses_cjk_font_policy = _desktop_caption_uses_cjk_font_policy(text, language)
+    secondary = slot == "secondary" or promoted
+    readings = block.secondary_readings if secondary else block.primary_readings
+    eligible = block.secondary_reading_eligible if secondary else block.primary_reading_eligible
+    alternate = block.secondary_reading_text if secondary else block.primary_reading_text
+    raw = (
+        alternate
+        if alternate is not None
+        else (block.secondary_text if secondary else block.primary_text)
+    )
+    display = _caption_display_text(alternate) if alternate is not None else text
+    if readings is not None and raw != display:
+        start = raw.index(display)
+        readings = readings.fragment(start, start + len(display))
+    eligible = eligible or (
+        readings is not None and any(span.reading is not None for span in readings.spans)
+    )
     return DesktopCaptionLine(
         text=text,
         role=role,
@@ -1011,6 +1040,9 @@ def _caption_line(
         weight="medium" if uses_cjk_font_policy else "semibold",
         promoted=promoted,
         active=active,
+        readings=readings,
+        reading_eligible=eligible,
+        reading_text=display if eligible and alternate is not None else None,
     )
 
 
@@ -1052,6 +1084,7 @@ def _caption_plan_with_fitted_fonts(
             else slot.card_text_width or plan.text_width
         )
         fitted_lines: list[DesktopCaptionLine] = []
+        eligible = slot.reading_eligible
         for line in slot.lines:
             font_size = (
                 plan.primary_font_size if line.slot == "primary" else plan.secondary_font_size
@@ -1060,7 +1093,15 @@ def _caption_plan_with_fitted_fonts(
             if font_scale_ceiling_by_region is not None:
                 key = (slot.occupant_key, slot.appearance_seq, line.slot)
                 scale = min(scale, font_scale_ceiling_by_region.get(key, 1.0))
-            fitted_lines.append(replace(line, font_size=font_size * scale, font_scale=scale))
+            primary = line.slot == "primary"
+            fitted_lines.append(
+                replace(
+                    line,
+                    font_size=font_size * (min(scale, 0.9) if primary and eligible else scale),
+                    width_scale=scale,
+                    reading_size=max(18.0, font_size * scale * (22 / 41 if primary else 18 / 25)),
+                )
+            )
         fitted_slots.append(replace(slot, lines=tuple(fitted_lines)))
     return replace(
         plan,
@@ -1242,7 +1283,9 @@ def _build_flet_caption_slot(ft: Any, plan: DesktopCaptionPlan, slot: DesktopCap
         )
         for line in slot_lines
     ]
-    column = ft.Column(
+    column = PuriCaptionSlot(
+        compact=slot.reading_eligible,
+        height=plan.slot_height if slot.reading_eligible else None,
         controls=line_controls,
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         spacing=0,
@@ -1263,7 +1306,7 @@ def _build_flet_caption_slot(ft: Any, plan: DesktopCaptionPlan, slot: DesktopCap
     card_content: Any = text_layer
     card_padding: Any = ft.Padding.symmetric(
         horizontal=plan.padding_horizontal,
-        vertical=plan.padding_vertical,
+        vertical=0 if slot.reading_eligible else plan.padding_vertical,
     )
     inner_card = ft.Container(
         content=card_content,
@@ -1293,11 +1336,12 @@ def _build_flet_caption_line(
     text_width: float,
     center_primary_region: bool = False,
 ) -> Any:
-    height = plan.primary_region_height if line.slot == "primary" else plan.secondary_region_height
     return ft.Container(
         content=_build_flet_text(ft, line, text_width),
         width=text_width,
-        height=height,
+        height=(
+            plan.primary_region_height if line.slot == "primary" else plan.secondary_region_height
+        ),
         bgcolor=ft.Colors.TRANSPARENT,
         alignment=_caption_line_region_alignment(
             ft,
@@ -1353,11 +1397,14 @@ def _slot_lines_with_reserved_regions(
 
 def _slot_should_reserve_empty_secondary_region(
     slot: DesktopCaptionSlot,
-    primary_lines: tuple[DesktopCaptionLine, ...],
+    primary_lines: Sequence[DesktopCaptionLine],
 ) -> bool:
     if not slot.secondary_enabled:
         return False
-    return any(not line.promoted for line in primary_lines)
+    return any(
+        not line.promoted or (slot.channel == "peer" and line.reading_eligible)
+        for line in primary_lines
+    )
 
 
 def _build_flet_text(
@@ -1365,8 +1412,8 @@ def _build_flet_text(
     line: DesktopCaptionLine,
     text_width: float,
 ) -> Any:
-    return ft.Text(
-        value=line.text,
+    text = PuriReadingText(
+        value=line.display_text,
         width=text_width,
         text_align=ft.TextAlign.CENTER,
         font_family=line.font_family,
@@ -1384,6 +1431,10 @@ def _build_flet_text(
             foreground=None,
         ),
     )
+    apply_readings(
+        text, line.readings, eligible=line.reading_eligible, reading_size=line.reading_size
+    )
+    return text
 
 
 def _flet_font_weight(ft: Any, weight: str) -> Any:
@@ -1423,7 +1474,7 @@ def _build_retained_desktop_caption_surface(
     *,
     empty_lock_label: str,
     on_empty_lock: Callable[[object], object] | None,
-    include_drag_area: bool,
+    preview: bool,
 ) -> _RetainedDesktopCaptionSurface:
     full_background = ft.Container(
         left=0,
@@ -1444,7 +1495,7 @@ def _build_retained_desktop_caption_surface(
         secondary_text = _build_flet_text(ft, _retained_placeholder_line("secondary"), 1)
         primary_region = ft.Container(content=primary_text, bgcolor=ft.Colors.TRANSPARENT)
         secondary_region = ft.Container(content=secondary_text, bgcolor=ft.Colors.TRANSPARENT)
-        column = ft.Column(
+        column = PuriCaptionSlot(
             controls=[primary_region, secondary_region],
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             spacing=0,
@@ -1465,10 +1516,10 @@ def _build_retained_desktop_caption_surface(
         secondary_regions.append(secondary_region)
         primary_texts.append(primary_text)
         secondary_texts.append(secondary_text)
-    slot_column = ft.Column(
+    column_type = ft.Column if preview else PuriCaptionColumn
+    slot_column = column_type(
         controls=slot_containers,
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        alignment=ft.MainAxisAlignment.CENTER,
         tight=True,
     )
     speaker_divider = ft.Container()
@@ -1488,7 +1539,7 @@ def _build_retained_desktop_caption_surface(
     )
     drag_content_host: Any | None = None
     caption_content: Any = caption_surface
-    if include_drag_area:
+    if not preview:
         drag_content_host = ft.Container(
             content=caption_surface,
             bgcolor=ft.Colors.TRANSPARENT,
@@ -1543,6 +1594,15 @@ def _apply_retained_desktop_caption_plan(
         model.drag_content_host.width = plan.window_width
         model.drag_content_host.height = plan.window_height
         model.drag_content_host.visible = True
+        if not plan.surface_visible and model.root.foreground_decoration is None:
+            model.root.bgcolor = ft.Colors.BLACK
+            model.root.foreground_decoration = ft.BoxDecoration(
+                bgcolor=ft.Colors.TRANSPARENT,
+                blend_mode=ft.BlendMode.CLEAR,
+            )
+        elif plan.surface_visible and model.root.foreground_decoration is not None:
+            model.root.bgcolor = ft.Colors.TRANSPARENT
+            model.root.foreground_decoration = None
     model.caption_surface.width = plan.window_width
     model.caption_surface.height = plan.window_height
     model.caption_surface.border_radius = plan.border_radius
@@ -1555,18 +1615,8 @@ def _apply_retained_desktop_caption_plan(
     )
     model.full_background.border_radius = plan.border_radius
     visible_slot_count = len(plan.slots)
-    peer_only_slot = visible_slot_count == 1 and plan.slots[0].channel == "peer"
     model.slot_column.visible = bool(visible_slot_count)
-    model.slot_column.width = plan.window_width
-    model.slot_column.height = (plan.slot_height * visible_slot_count) + (
-        plan.slot_gap * max(0, visible_slot_count - 1)
-    )
-    if peer_only_slot:
-        model.slot_column.height = plan.window_height
-    model.slot_column.alignment = (
-        ft.MainAxisAlignment.END if peer_only_slot else ft.MainAxisAlignment.CENTER
-    )
-    model.slot_column.spacing = plan.slot_gap
+    _apply_caption_column_geometry(ft, model.slot_column, plan)
     for index, slot_container in enumerate(model.slot_containers):
         slot = plan.slots[index] if index < visible_slot_count else None
         slot_container.visible = slot is not None
@@ -1590,9 +1640,11 @@ def _apply_retained_desktop_caption_plan(
         card.border_radius = plan.border_radius
         card.padding = ft.Padding.symmetric(
             horizontal=plan.padding_horizontal,
-            vertical=plan.padding_vertical,
+            vertical=0 if slot.reading_eligible else plan.padding_vertical,
         )
         text_layer.width = card_text_width
+        text_layer.content.compact = slot.reading_eligible
+        text_layer.content.height = plan.slot_height if slot.reading_eligible else None
         primary_line = next((line for line in slot.lines if line.slot == "primary"), None)
         secondary_line = next((line for line in slot.lines if line.slot == "secondary"), None)
         reserve_secondary = (
@@ -1701,7 +1753,7 @@ def _apply_retained_caption_line(
         displayed_line,
         center_primary_region=center,
     )
-    text.value = displayed_line.text
+    text.value = displayed_line.display_text
     text.width = width
     text.font_family = displayed_line.font_family
     text.size = displayed_line.font_size
@@ -1714,4 +1766,10 @@ def _apply_retained_caption_line(
         weight=_flet_font_weight(ft, displayed_line.weight),
         font_family=displayed_line.font_family,
         foreground=None,
+    )
+    apply_readings(
+        text,
+        displayed_line.readings,
+        eligible=displayed_line.reading_eligible,
+        reading_size=displayed_line.reading_size,
     )

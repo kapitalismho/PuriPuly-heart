@@ -58,6 +58,13 @@ class Application:
                 importable=True,
                 required_files=("model.gguf", "draft.gguf"),
             ),
+            Entry(
+                "unidic-lite-1.0.8",
+                "UniDic-lite",
+                "model_assets.description.unidic_lite",
+                "reading",
+                45 * 1024**2,
+            ),
         ]
         self.calls: list[tuple] = []
 
@@ -137,6 +144,8 @@ async def test_modal_lists_models_by_purpose_and_shows_actions_for_the_selection
     assert t("settings.model_assets") in texts
     assert t("model_assets.group.asr") in texts
     assert t("model_assets.group.translation") in texts
+    assert t("model_assets.group.reading") in texts
+    assert f"45.0 MB ({t('model_assets.status.missing')})" in texts
     assert f"2.0 GB ({t('model_assets.status.missing')})" in texts
     assert dialog.selected_model_id == "asr"
     assert [label for card in dialog._actions.controls for label in _texts(card)] == [

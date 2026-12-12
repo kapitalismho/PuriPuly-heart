@@ -29,6 +29,8 @@ client = [*entry, "cli", "--config", str(config)]
 
 Within a fixed startup deadline check `gui.poll()` for early exit and run `[*client, "app", "status"]` with `env=env` and a subprocess timeout. Inspect `gui.log` on failure. Observe the Dashboard separately for a visible-window claim. Stop with `[*client, "app", "stop"]` using the same environment and a timeout, then `gui.wait(timeout=15)` before removing temporary state.
 
+For a GUI capture, confirm the display is on: display-off captures can contain only window chrome or transparent pixels. Ask the owner to wake it rather than sending input or changing power settings.
+
 ### Lifecycle and measurements
 
 Interrupt the owner while the relevant work is still pending. Follow the old work through retirement and try a distinct fresh input: silence can mean either stale output was suppressed or recovery broke. Observe live resources before exit when testing cleanup.
@@ -97,6 +99,23 @@ uv run --locked --extra dev --extra build python -m scripts.steamvr_null $probe
 Reserve an idle SteamVR session first. Do not run alongside a headset, VRChat or another experiment. Add `--live` for calibration alone. The [runner](../scripts/steamvr_null.py) uses a temporary registry, config and logs for its children. Inspect **both** eyes in `build/steamvr-null/<run>`: hidden → four colors → reversed colors with black cross → hidden. A missing transition makes the observation inconclusive, not a missing-caption result.
 
 For an experiment, use `with null_headset(probe, quality=0) as vr:` from `scripts.steamvr_null` in a persistent Python session (`probe` is the executable `Path`). Start the isolated app or fixture inside the block with `env={**app_env, **vr.env}`. Call `vr.capture()` for left/right PNGs before input, after one [manual caption](cli.md#manual-text), during silence and after expiry. Stop the app before leaving the block. Compare fresh sessions when varying overlay quality (0 Auto, 1 Low). Keep captures private. Each pair samples the mirrors, not continuous visibility or display timing.
+
+### Caption motion and reading aids
+
+**VR caption motion (Windows):** Expect smooth motion with Wide Max output (3072 pixels across, corrected texel aspect). If SteamVR cannot apply the correction, expect H2 (1536 pixels, square texels) at the same physical size; set `$env:PURIPULY_CAPTION_MOTION = 'h2'` before launch to force it. Compare a lone Self caption, a second speaker joining, replacement of both turns, an interruption mid-move, a translation revision, expiry and clear. Survivors move continuously, entrances fade in, a known expiry fades, a clear removes immediately and nothing draws after settling.
+
+**Placement:** On an empty panel the first caption takes the upper slot; a second fills the lower slot without moving it. A survivor keeps its slot across expiry, revisions, late readings and renderer restarts. Only a newer turn pushes a lone lower turn up, and removing that turn mid-push must not reverse the survivor. After clear or full expiry, the next caption starts at the top.
+
+**VR (Compatibility Mode):** Compare on and off. An update followed by silence gets one extra submission of the settled image after about 100 ms, not periodic repeats. A clear before the retry must not bring back a stale image.
+
+**Desktop caption motion:** Use the matching rebuilt Flet client and the same cases. Dragging or resizing in edit mode must not move the background with the cards or replay an entrance. The settings preview is not an animation test.
+
+- **Desktop:** `uv run --locked --with pillow --with windows-capture==2.0.1 python scripts/measure_desktop_caption_motion.py visual <fresh-dir>` captures the owned window. The [desktop probe](../scripts/measure_desktop_caption_motion.py) also has `timing` for the Flet client and `stages` for Python work; run them separately. A Python page update is not a displayed frame.
+- **VR:** Stage the [native renderer](../native/overlay/README.md#build-and-verification), then run the [VR probe](../scripts/measure_vr_caption_motion.py) with `--preflight` and `--exe <staged-exe>` using both `--order wide-h2` and `--order h2-wide`. An `effective_output` that differs from `requested_output` invalidates width comparisons. Probe intervals are application submissions, not headset display timing.
+
+The [`caption_motion_trial`](../native/overlay/examples/caption_motion_trial/main.rs) example compares the smooth variants with Basic scroll and stationary controls offline (`--case compare`, `daily`, `stress`) and checks submitted pixels against an independent composition. It exercises drawing and motion, not application startup or retry policy. For a worn-headset session, run the VR probe's `--rehearsal` first; `--session` replays only that rehearsed stage. Native success does not establish headset readability. Large custom calibrations can exceed texture limits and fail explicitly; that is not a visibility result.
+
+**Reading aids:** Enable a reading aid in Settings → Overlay and submit known text with each translation target. Observe the Dashboard, History and overlay separately; a reading on one target does not establish another. Include text without detected-language metadata, mixed punctuation, Latin and emoji, and Han-only text, which should stay unannotated without evidence. For the Japanese dictionary, cancel a download, retry, then restart on the same disposable state to confirm reuse. With readings on, the overlay window must not grow; when guides cannot fit, base text remains and readings are omitted.
 
 ## Image translation
 

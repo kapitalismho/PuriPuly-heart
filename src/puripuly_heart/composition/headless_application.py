@@ -13,6 +13,7 @@ from puripuly_heart.composition.application_runtime import compose_application_r
 from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
 from puripuly_heart.core.lifecycle import SHUTDOWN_PHASE_CLOSE_LOGGING_DIAGNOSTICS
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.core.readings import ReadingService
 from puripuly_heart.core.runtime_logging import (
     RuntimeLoggingSinks,
     install_headless_console_privacy_filter,
@@ -38,6 +39,7 @@ class _HeadlessDashboard:
         language_code: str | None = None,
         debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
+        reading_eligible: bool = False,
     ) -> bool:
         self.transcript = text
         return True
@@ -49,11 +51,18 @@ class _HeadlessDashboard:
         language_code: str | None = None,
         debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
+        reading_eligible: bool = False,
     ) -> bool:
         self.translation = text
         return True
 
-    def publish_self_turn(self, snapshot: SelfTurnPresentation) -> bool:
+    def publish_self_turn(
+        self,
+        snapshot: SelfTurnPresentation,
+        *,
+        source_reading_eligible: bool = False,
+        translation_reading_eligible: bool = False,
+    ) -> bool:
         self.transcript = snapshot.source_text
         self.translation = (
             "\n".join(
@@ -157,7 +166,11 @@ class HeadlessApplicationPresentation:
                 emit_failure(logger, diagnostics)
 
     def create_ui_event_bridge(
-        self, *, event_queue: object, runtime_logging: object
+        self,
+        *,
+        event_queue: object,
+        runtime_logging: object,
+        reading_service: ReadingService | None = None,
     ) -> UIEventBridge:
         app = self.application
         if app is None:

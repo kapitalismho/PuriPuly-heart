@@ -1,3 +1,15 @@
+#[cfg(windows)]
+use crate::basic_scroll::CaptionOutput;
+use crate::basic_scroll::{Geometry, SCALE, WIDTH};
+#[cfg(windows)]
+#[path = "compact_output.rs"]
+mod compact_output;
+#[cfg(windows)]
+#[path = "guide_diagnostics.rs"]
+mod guide_diagnostics;
+#[cfg(windows)]
+#[path = "scroll_viewport.rs"]
+mod scroll_viewport;
 use std::cell::{Cell, RefCell};
 #[cfg(windows)]
 use std::collections::HashMap;
@@ -19,11 +31,12 @@ use windows::Win32::Graphics::Direct2D::{
         D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_COMPOSITE_MODE_SOURCE_OVER,
         D2D1_PIXEL_FORMAT, D2D_RECT_F,
     },
-    D2D1CreateFactory, ID2D1Bitmap1, ID2D1CommandList, ID2D1DeviceContext, ID2D1Factory1, ID2D1Layer,
-    ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LAYER_OPTIONS1_NONE,
-    D2D1_LAYER_PARAMETERS1, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1CreateFactory, ID2D1Bitmap1, ID2D1CommandList, ID2D1DeviceContext, ID2D1Factory1,
+    ID2D1Layer, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
+    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
+    D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 #[cfg(windows)]
 use windows::Win32::Graphics::Direct3D::{
@@ -71,15 +84,15 @@ use super::layout::DirectWriteLayoutEngine;
 use super::layout::{resolved_layout_has_drawable_text, CaptionLayoutPolicy};
 #[cfg(windows)]
 use super::types::{
-    effective_background_alpha, fill_color_for_channel, outline_offsets_px,
-    BlockCacheKey, CaptionBlockVariant, CaptionChannel, LineCacheKey, LineRole,
-    ResolvedBlockLayout, ResolvedLineLayout, ResolvedTextStyle, SpeakerDividerBand,
-    DEFAULT_FONT_SIZE_PX, DEFAULT_SURFACE_HEIGHT_PX, DEFAULT_SURFACE_WIDTH_PX,
-    SECONDARY_FONT_SCALE, SPEAKER_DIVIDER_FILL_COLOR, TEXT_OUTLINE_COLOR,
+    effective_background_alpha, fill_color_for_channel, outline_stroke_width_px, BlockCacheKey,
+    CaptionBlockVariant, CaptionChannel, LineCacheKey, LineRole, ResolvedBlockLayout,
+    ResolvedLineLayout, ResolvedTextStyle, SpeakerDividerBand, DEFAULT_FONT_SIZE_PX,
+    DEFAULT_SURFACE_HEIGHT_PX, DEFAULT_SURFACE_WIDTH_PX, SECONDARY_FONT_SCALE,
+    SPEAKER_DIVIDER_FILL_COLOR, TEXT_OUTLINE_COLOR,
 };
 use super::types::{
-    BlockBounds, CaptionDebugOverlay, CaptionLayoutResult, CaptionPresentation, CaptionRenderError,
-    CaptionFitScales, DamageBand, RenderDiagnostics, ResolvedFrameLayout, StyleBucketSourceCount,
+    BlockBounds, CaptionDebugOverlay, CaptionFitScales, CaptionLayoutResult, CaptionPresentation,
+    CaptionRenderError, DamageBand, RenderDiagnostics, ResolvedFrameLayout, StyleBucketSourceCount,
     TextStyleDescriptor,
 };
 use crate::openvr::OpenVrOutputAdapter;
@@ -117,7 +130,9 @@ async fn resolve_bounded_gpu_readiness(
         match poll() {
             GpuReadinessProbe::Ready => return ReadinessOutcome::Ready,
             GpuReadinessProbe::Failed => return ReadinessOutcome::Failed,
-            GpuReadinessProbe::NativeFailed(failure) => return ReadinessOutcome::NativeFailed(failure),
+            GpuReadinessProbe::NativeFailed(failure) => {
+                return ReadinessOutcome::NativeFailed(failure)
+            }
             GpuReadinessProbe::Pending if timed_out() => return ReadinessOutcome::TimedOut,
             GpuReadinessProbe::Pending => tokio::task::yield_now().await,
         }
@@ -164,6 +179,10 @@ pub struct CaptionRenderer {
     test_readiness_pending_on_call: Cell<Option<(usize, usize)>>,
     test_readiness_terminal_on_call: Cell<Option<(usize, ReadinessOutcome)>>,
     test_readiness_started_on_call: RefCell<Option<(usize, Arc<Notify>)>>,
+    scroll_generation: Cell<u64>,
+    scroll_front: Cell<Option<usize>>,
+    current_column: RefCell<std::sync::Weak<FrameInfo>>,
+    pose_serial: Cell<u64>,
 }
 
 struct CaptionFittingMemory {
@@ -181,22 +200,55 @@ impl CaptionRenderer {
         Self::with_policy(CaptionLayoutPolicy::default(), BackendMode::Test)
     }
 
-    pub fn new_for_openvr(
-        output_adapter: &OpenVrOutputAdapter,
+    #[cfg(windows)]
+    pub fn new_for_scroll_view(
+        adapter: Option<&OpenVrOutputAdapter>,
+        geometry: Geometry,
     ) -> Result<Self, CaptionRenderError> {
-        let renderer = Self::with_policy_and_adapter(
+        Self::with_geometry(
             CaptionLayoutPolicy::default(),
             BackendMode::Runtime,
-            Some(output_adapter),
-        )?;
-        if matches!(output_adapter.identity(), AdapterIdentity::DxgiLuid { .. })
-            && renderer.adapter_match(output_adapter.identity()) != AdapterMatch::Match
-        {
-            return Err(CaptionRenderError::HardwareDevice(
-                "renderer adapter does not match OpenVR output adapter".into(),
-            ));
+            adapter,
+            Some(geometry),
+        )
+    }
+
+    #[cfg(windows)]
+    pub fn new_for_caption_output(
+        adapter: Option<&OpenVrOutputAdapter>,
+        geometry: Geometry,
+        output: CaptionOutput,
+    ) -> Result<Self, CaptionRenderError> {
+        let renderer = Self::new_for_scroll_view(adapter, geometry)?;
+        if let RenderBackend::Windows(w) = &mut *renderer.backend.borrow_mut() {
+            w.viewport = scroll_viewport::Viewport::caption(geometry, output);
         }
         Ok(renderer)
+    }
+
+    #[cfg(windows)]
+    pub fn new_for_guide_diagnostics(geometry: Geometry) -> Result<Self, CaptionRenderError> {
+        let renderer = Self::new_for_scroll_view(None, geometry)?;
+        if let RenderBackend::Windows(w) = &mut *renderer.backend.borrow_mut() {
+            w.layout_engine.diagnostic_guide_units = Some(Default::default());
+        }
+        Ok(renderer)
+    }
+
+    #[cfg(windows)]
+    pub fn redraw_without_guide_unit(
+        &self,
+        block_id: &str,
+        role: LineRole,
+        source_bytes: std::ops::Range<usize>,
+    ) -> Result<RenderedFrame, CaptionRenderError> {
+        let mut backend = self.backend.borrow_mut();
+        let RenderBackend::Windows(w) = &mut *backend else {
+            return Err(CaptionRenderError::Draw(
+                "guide diagnostics require DirectWrite".into(),
+            ));
+        };
+        w.redraw_without_guide_unit(&self.policy, block_id, role, source_bytes)
     }
 
     pub fn font_initialization_warning(&self) -> Option<String> {
@@ -212,6 +264,114 @@ impl CaptionRenderer {
                 })
             }
             RenderBackend::Test(_) => None,
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn warm_up_caption_motion(&self, geometry: Geometry) -> Result<(), CaptionRenderError> {
+        use super::types::CaptionBlock;
+
+        let mut turns = vec![CaptionBlock::new("warm:1", "A"), CaptionBlock::new("warm:2", "B")];
+        geometry.place(&mut turns);
+        let source = self.prepare_scroll_source(turns, geometry);
+        self.fitting_history.borrow_mut().clear();
+        let shift = f64::from(geometry.pitch) * 0.25 + 0.25;
+        self.compose_turns(&source?, [shift; 2], [1., 0.5])?;
+        self.flush_submitted_frame();
+        Ok(())
+    }
+
+    pub fn prepare_scroll_source(
+        &self,
+        blocks: Vec<super::types::CaptionBlock>,
+        geometry: Geometry,
+    ) -> Result<ScrollSource, CaptionRenderError> {
+        let generation = self.scroll_generation.get() + 1;
+        self.scroll_generation.set(generation);
+        let FrameData::Direct(info) = self.render_column(blocks, None, Some(geometry))?.data else {
+            unreachable!()
+        };
+        let source = ScrollSource {
+            generation,
+            info: Arc::new(info),
+        };
+        self.current_column.replace(Arc::downgrade(&source.info));
+        Ok(source)
+    }
+
+    pub fn scroll_source_is_current(&self, source: &ScrollSource) -> bool {
+        source.generation != 0
+            && source.generation == self.scroll_generation.get()
+            && self.current_column.borrow().as_ptr() == Arc::as_ptr(&source.info)
+    }
+
+    pub fn scroll_frame_is_pending(&self, frame: &RenderedFrame) -> bool {
+        matches!(&frame.data, FrameData::Column(source) if self.scroll_source_is_current(source))
+            && frame.output.is_some_and(|(index, serial)| {
+                self.scroll_front.get() != Some(index) && self.pose_serial.get() == serial
+            })
+    }
+
+    pub fn compose_scroll_pose(
+        &self,
+        source: &ScrollSource,
+        shift: f64,
+    ) -> Result<RenderedFrame, CaptionRenderError> {
+        self.compose_turns(source, [shift; 2], [1.; 2])
+    }
+
+    pub fn compose_turns(
+        &self,
+        source: &ScrollSource,
+        shifts: [f64; 2],
+        opacity: [f32; 2],
+    ) -> Result<RenderedFrame, CaptionRenderError> {
+        if !self.scroll_source_is_current(source) {
+            return Err(CaptionRenderError::Draw("superseded scroll source".into()));
+        }
+        let index = self.scroll_front.get().map_or(0, |i| 1 - i);
+        let serial = self.pose_serial.get() + 1;
+        self.pose_serial.set(serial);
+        let texture = match &mut *self.backend.borrow_mut() {
+            #[cfg(windows)]
+            RenderBackend::Windows(w) => w.compose_pose(source, shifts, opacity)?,
+            RenderBackend::Test(t) => TextureHandle::Test(t.scroll_outputs[index].clone()),
+        };
+        Ok(RenderedFrame {
+            data: FrameData::Column(source.clone()),
+            texture,
+            output: Some((index, serial)),
+            shift: shifts[0],
+        })
+    }
+
+    pub fn commit_scroll_frame(&self, frame: &RenderedFrame) {
+        assert!(
+            self.scroll_frame_is_pending(frame),
+            "only the prepared unpublished output can become the front"
+        );
+        let index = frame.output_index().unwrap();
+        #[cfg(windows)]
+        if let RenderBackend::Windows(w) = &mut *self.backend.borrow_mut() {
+            w.commit_pose(frame);
+        }
+        self.scroll_front.set(Some(index));
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn viewport_pixels_for_test(&self, frame: &RenderedFrame) -> Vec<u8> {
+        let backend = self.backend.borrow();
+        let RenderBackend::Windows(w) = &*backend else {
+            panic!("hardware viewport required")
+        };
+        tests::read_texture(w, frame.composed_texture().unwrap())
+    }
+
+    #[cfg(windows)]
+    pub fn viewport_images(&self) -> Vec<(&'static str, ID3D11Texture2D)> {
+        match &*self.backend.borrow() {
+            RenderBackend::Windows(w) => w.viewport_images(),
+            RenderBackend::Test(_) => Vec::new(),
         }
     }
 
@@ -235,8 +395,17 @@ impl CaptionRenderer {
 
     pub fn render_blocks_with_debug_overlay(
         &self,
+        blocks: Vec<super::types::CaptionBlock>,
+        debug_overlay: Option<CaptionDebugOverlay>,
+    ) -> Result<RenderedFrame, CaptionRenderError> {
+        self.render_column(blocks, debug_overlay, None)
+    }
+
+    fn render_column(
+        &self,
         mut blocks: Vec<super::types::CaptionBlock>,
         debug_overlay: Option<CaptionDebugOverlay>,
+        column: Option<Geometry>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         let presentation = self.presentation.borrow().clone();
         let (width, height) = self.policy.surface_size_for_presentation(&presentation);
@@ -248,7 +417,9 @@ impl CaptionRenderer {
             })
         });
         for block in &mut blocks {
-            let mut scales = self.policy.fit_scales_for_block(block, width, &presentation);
+            let mut scales = self
+                .policy
+                .fit_scales_for_block(block, width, &presentation);
             if let Some(entry) = fitting_history.iter_mut().find(|entry| {
                 entry.occupant_key == block.occupant_key
                     && entry.generation == block.occupant_generation
@@ -272,6 +443,7 @@ impl CaptionRenderer {
             width,
             height,
             debug_overlay,
+            column,
         )
     }
 
@@ -279,26 +451,27 @@ impl CaptionRenderer {
         policy: CaptionLayoutPolicy,
         backend_mode: BackendMode,
     ) -> Result<Self, CaptionRenderError> {
-        Self::with_policy_and_adapter(policy, backend_mode, None)
+        Self::with_geometry(policy, backend_mode, None, None)
     }
 
-    fn with_policy_and_adapter(
+    fn with_geometry(
         policy: CaptionLayoutPolicy,
         backend_mode: BackendMode,
         output_adapter: Option<&OpenVrOutputAdapter>,
+        geometry: Option<Geometry>,
     ) -> Result<Self, CaptionRenderError> {
-        Ok(Self {
+        let renderer = Self {
             policy,
             presentation: RefCell::new(CaptionPresentation::default()),
             fitting_history: RefCell::new(Vec::with_capacity(2)),
             openvr_adapter_identity: output_adapter
                 .map(OpenVrOutputAdapter::requested_identity)
                 .unwrap_or(match backend_mode {
-                    BackendMode::Runtime => AdapterIdentity::Unavailable,
                     BackendMode::Test => AdapterIdentity::Test,
+                    _ => AdapterIdentity::Unavailable,
                 }),
             backend: RefCell::new(match backend_mode {
-                BackendMode::Runtime => RenderBackend::new_runtime(output_adapter)?,
+                BackendMode::Runtime => RenderBackend::new_runtime(output_adapter, geometry)?,
                 BackendMode::Test => RenderBackend::new_test()?,
             }),
             test_readiness_pending_yields: Cell::new(0),
@@ -309,7 +482,21 @@ impl CaptionRenderer {
             test_readiness_pending_on_call: Cell::new(None),
             test_readiness_terminal_on_call: Cell::new(None),
             test_readiness_started_on_call: RefCell::new(None),
-        })
+            scroll_generation: Cell::default(),
+            scroll_front: Cell::default(),
+            current_column: RefCell::default(),
+            pose_serial: Cell::default(),
+        };
+        if let Some(adapter) = output_adapter {
+            if matches!(adapter.identity(), AdapterIdentity::DxgiLuid { .. })
+                && renderer.adapter_match(adapter.identity()) != AdapterMatch::Match
+            {
+                return Err(CaptionRenderError::HardwareDevice(
+                    "renderer adapter does not match OpenVR output adapter".into(),
+                ));
+            }
+        }
+        Ok(renderer)
     }
 
     pub fn set_presentation(&self, presentation: CaptionPresentation) {
@@ -350,12 +537,21 @@ impl CaptionRenderer {
             _ => AdapterMatch::Unavailable,
         }
     }
+    #[cfg(windows)]
+    pub fn enable_event_readiness(&self) -> Result<(), CaptionRenderError> {
+        if let RenderBackend::Windows(renderer) = &mut *self.backend.borrow_mut() {
+            renderer.signal = Some(super::signal::Signal::new(&renderer.d3d_context)
+                .map_err(|error| CaptionRenderError::from_windows("gpu_event_create", error))?);
+        }
+        Ok(())
+    }
+
     pub fn has_incomplete_producer(&self) -> bool {
         self.test_incomplete_producer.get() || self.backend.borrow().has_incomplete_producer()
     }
 
     #[cfg(windows)]
-    pub(crate) fn flush_submitted_frame(&self) {
+    pub fn flush_submitted_frame(&self) {
         if let RenderBackend::Windows(renderer) = &*self.backend.borrow() {
             unsafe {
                 renderer.d3d_context.Flush();
@@ -421,7 +617,10 @@ impl CaptionRenderer {
                 .prepare_frame_for_submission(cancellation)
                 .await
         };
-        if matches!(outcome, ReadinessOutcome::Ready | ReadinessOutcome::Failed | ReadinessOutcome::NativeFailed(_)) {
+        if matches!(
+            outcome,
+            ReadinessOutcome::Ready | ReadinessOutcome::Failed | ReadinessOutcome::NativeFailed(_)
+        ) {
             self.test_incomplete_producer.set(false);
         }
         outcome
@@ -486,47 +685,152 @@ enum BackendMode {
 
 #[derive(Debug)]
 pub struct RenderedFrame {
+    data: FrameData,
+    texture: TextureHandle,
+    output: Option<(usize, u64)>,
+    shift: f64,
+}
+
+#[derive(Debug)]
+enum FrameData {
+    Direct(FrameInfo),
+    Column(ScrollSource),
+}
+
+#[derive(Clone, Debug)]
+pub struct ScrollSource {
+    info: Arc<FrameInfo>,
+    generation: u64,
+}
+
+#[derive(Debug)]
+struct FrameInfo {
     width: u32,
     height: u32,
     fully_transparent: bool,
     layout: CaptionLayoutResult,
     diagnostics: RenderDiagnostics,
-    texture: TextureHandle,
+    required_ink_rows: i32,
+    canonical_exception: bool,
+    ink: (i32, i32),
+    column_source_top: Option<u32>,
+    turn_ink: [Option<(i32, i32)>; 2],
     debug_overlay: Option<CaptionDebugOverlay>,
 }
 
-impl RenderedFrame {
+impl ScrollSource {
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn column_ink(&self) -> (i32, i32) {
+        self.info.ink
+    }
+    pub fn column_source_top(&self) -> Option<u32> {
+        self.info.column_source_top
+    }
+    pub fn required_ink_rows(&self) -> i32 {
+        self.info.required_ink_rows
+    }
+    pub fn canonical_exception(&self) -> bool {
+        self.info.canonical_exception
+    }
+    pub fn turn_ink(&self, index: usize) -> Option<(i32, i32)> {
+        self.info.turn_ink.get(index).copied().flatten()
+    }
     pub fn width(&self) -> u32 {
-        self.width
+        self.info.width
     }
-
     pub fn height(&self) -> u32 {
-        self.height
+        self.info.height
     }
-
     pub fn is_fully_transparent(&self) -> bool {
-        self.fully_transparent
+        self.info.fully_transparent
+    }
+    pub fn layout(&self) -> &CaptionLayoutResult {
+        &self.info.layout
+    }
+    pub fn diagnostics(&self) -> &RenderDiagnostics {
+        &self.info.diagnostics
+    }
+    pub fn debug_overlay_label(&self) -> Option<&str> {
+        self.info
+            .debug_overlay
+            .as_ref()
+            .map(CaptionDebugOverlay::label)
+    }
+}
+
+impl RenderedFrame {
+    fn info(&self) -> &FrameInfo {
+        match &self.data {
+            FrameData::Direct(info) => info,
+            FrameData::Column(source) => &source.info,
+        }
+    }
+    pub fn column_ink(&self) -> (i32, i32) {
+        self.info().ink
+    }
+    pub fn turn_ink(&self, index: usize) -> Option<(i32, i32)> {
+        self.info().turn_ink.get(index).copied().flatten()
+    }
+    pub fn canonical_exception(&self) -> bool {
+        self.info().canonical_exception
+    }
+    pub fn required_ink_rows(&self) -> i32 {
+        self.info().required_ink_rows
+    }
+    pub fn width(&self) -> u32 {
+        self.info().width
+    }
+    pub fn height(&self) -> u32 {
+        self.info().height
+    }
+    pub fn is_fully_transparent(&self) -> bool {
+        self.info().fully_transparent
+    }
+    pub fn diagnostics(&self) -> &RenderDiagnostics {
+        &self.info().diagnostics
+    }
+    pub fn layout(&self) -> &CaptionLayoutResult {
+        &self.info().layout
+    }
+    pub fn debug_overlay_label(&self) -> Option<&str> {
+        self.info()
+            .debug_overlay
+            .as_ref()
+            .map(CaptionDebugOverlay::label)
+    }
+    pub fn pose_serial(&self) -> Option<u64> {
+        self.output.map(|(_, serial)| serial)
+    }
+    pub fn output_index(&self) -> Option<usize> {
+        self.output.map(|(index, _)| index)
+    }
+    pub fn sampled_shift(&self) -> f64 {
+        self.shift
+    }
+    pub fn source_generation(&self) -> Option<u64> {
+        match &self.data {
+            FrameData::Column(s) => Some(s.generation),
+            FrameData::Direct(_) => None,
+        }
     }
 
     pub fn texture_ptr(&self) -> Option<*mut c_void> {
         Some(self.texture.as_ptr())
     }
 
-    pub fn layout(&self) -> &CaptionLayoutResult {
-        &self.layout
-    }
-
-    pub fn diagnostics(&self) -> &RenderDiagnostics {
-        &self.diagnostics
-    }
-
-    pub fn debug_overlay_label(&self) -> Option<&str> {
-        self.debug_overlay.as_ref().map(CaptionDebugOverlay::label)
-    }
-
     #[cfg(windows)]
     pub fn d3d11_texture(&self) -> Option<&ID3D11Texture2D> {
         self.texture.d3d11_texture()
+    }
+
+    #[cfg(windows)]
+    pub fn composed_texture(&self) -> Option<&ID3D11Texture2D> {
+        match &self.texture {
+            TextureHandle::Scroll { composed, .. } => Some(composed),
+            _ => self.d3d11_texture(),
+        }
     }
 }
 
@@ -534,6 +838,11 @@ impl RenderedFrame {
 enum TextureHandle {
     #[cfg(windows)]
     D3D11(ID3D11Texture2D),
+    #[cfg(windows)]
+    Scroll {
+        composed: ID3D11Texture2D,
+        submitted: ID3D11Texture2D,
+    },
     Test(TestTextureHandle),
 }
 
@@ -541,7 +850,10 @@ impl TextureHandle {
     fn as_ptr(&self) -> *mut c_void {
         match self {
             #[cfg(windows)]
-            Self::D3D11(texture) => texture.as_raw(),
+            Self::D3D11(texture)
+            | Self::Scroll {
+                submitted: texture, ..
+            } => texture.as_raw(),
             Self::Test(texture) => texture.as_ptr(),
         }
     }
@@ -549,21 +861,24 @@ impl TextureHandle {
     #[cfg(windows)]
     fn d3d11_texture(&self) -> Option<&ID3D11Texture2D> {
         match self {
-            Self::D3D11(texture) => Some(texture),
+            Self::D3D11(texture)
+            | Self::Scroll {
+                submitted: texture, ..
+            } => Some(texture),
             Self::Test(_) => None,
         }
     }
 }
 
-#[derive(Debug)]
+#[derive(Default, Clone, Debug)]
 struct TestTextureHandle {
-    marker: Box<u8>,
+    marker: Arc<u8>,
 }
 
 impl TestTextureHandle {
     fn new() -> Self {
         Self {
-            marker: Box::new(1),
+            marker: Arc::new(1),
         }
     }
 
@@ -581,10 +896,11 @@ enum RenderBackend {
 impl RenderBackend {
     fn new_runtime(
         output_adapter: Option<&OpenVrOutputAdapter>,
+        geometry: Option<Geometry>,
     ) -> Result<Self, CaptionRenderError> {
         #[cfg(windows)]
         {
-            return WindowsCaptionRenderer::new(output_adapter).map(Self::Windows);
+            return WindowsCaptionRenderer::new(output_adapter, geometry).map(Self::Windows);
         }
 
         #[cfg(not(windows))]
@@ -607,12 +923,19 @@ impl RenderBackend {
         width: u32,
         height: u32,
         debug_overlay: Option<CaptionDebugOverlay>,
+        column: Option<Geometry>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         match self {
             #[cfg(windows)]
-            Self::Windows(renderer) => {
-                renderer.render(policy, presentation, blocks, width, height, debug_overlay)
-            }
+            Self::Windows(renderer) => renderer.render(
+                policy,
+                presentation,
+                blocks,
+                width,
+                height,
+                debug_overlay,
+                column,
+            ),
             Self::Test(renderer) => {
                 let _ = presentation;
                 let layout =
@@ -641,7 +964,8 @@ impl RenderBackend {
     fn has_incomplete_producer(&self) -> bool {
         match self {
             #[cfg(windows)]
-            Self::Windows(renderer) => renderer.outstanding_query.borrow().is_some(),
+            Self::Windows(renderer) => renderer.signal.as_ref().is_some_and(|s| s.pending())
+                || renderer.outstanding_query.borrow().is_some(),
             Self::Test(_) => false,
         }
     }
@@ -662,6 +986,7 @@ impl RenderBackend {
 #[derive(Default)]
 struct TestCaptionRenderer {
     previous_layout: Option<ResolvedFrameLayout>,
+    scroll_outputs: [TestTextureHandle; 2],
 }
 
 impl TestCaptionRenderer {
@@ -682,13 +1007,22 @@ impl TestCaptionRenderer {
         diagnostics.style_bucket_source_counts = style_bucket_source_counts(&layout);
 
         Ok(RenderedFrame {
-            width: public_layout.surface_width_px,
-            height: public_layout.surface_height_px,
-            fully_transparent,
-            layout: public_layout,
-            diagnostics,
             texture: TextureHandle::Test(TestTextureHandle::new()),
-            debug_overlay,
+            output: None,
+            shift: 0.,
+            data: FrameData::Direct(FrameInfo {
+                width: public_layout.surface_width_px,
+                height: public_layout.surface_height_px,
+                fully_transparent,
+                layout: public_layout,
+                diagnostics,
+                ink: (0, 0),
+                column_source_top: None,
+                required_ink_rows: 0,
+                canonical_exception: false,
+                turn_ink: [None, None],
+                debug_overlay,
+            }),
         })
     }
 }
@@ -696,6 +1030,7 @@ impl TestCaptionRenderer {
 struct WindowsCaptionRenderer {
     d2d_factory: ID2D1Factory1,
     dwrite_factory: IDWriteFactory,
+    diagnostic_stock: Option<Box<(PreparedFrameVisuals, CaptionPresentation)>>,
     system_font_collection: IDWriteFontCollection,
     font_fallback: IDWriteFontFallback,
     font_resolver: FontResolver,
@@ -710,6 +1045,8 @@ struct WindowsCaptionRenderer {
     texture: ID3D11Texture2D,
     surface_width_px: u32,
     surface_height_px: u32,
+    raster_scale: f32,
+    viewport: scroll_viewport::Viewport,
     caches: WindowsRendererCaches,
     previous_layout: Option<ResolvedFrameLayout>,
     previous_debug_overlay_visible: bool,
@@ -719,6 +1056,7 @@ struct WindowsCaptionRenderer {
     font_warmup_failures: u32,
     _d3d_device: ID3D11Device,
     d3d_context: ID3D11DeviceContext,
+    signal: Option<super::signal::Signal>,
     outstanding_query: RefCell<Option<ID3D11Query>>,
     readiness_enqueue_barrier: RefCell<Option<(Arc<Notify>, Arc<Notify>)>>,
     presentation_backend: PresentationBackend,
@@ -727,7 +1065,10 @@ struct WindowsCaptionRenderer {
 
 #[cfg(windows)]
 impl WindowsCaptionRenderer {
-    fn new(output_adapter: Option<&OpenVrOutputAdapter>) -> Result<Self, CaptionRenderError> {
+    fn new(
+        output_adapter: Option<&OpenVrOutputAdapter>,
+        geometry: Option<Geometry>,
+    ) -> Result<Self, CaptionRenderError> {
         let (device, d3d_context, presentation_backend) = create_d3d_device(output_adapter)?;
         let adapter_identity = renderer_adapter_identity(&device)?;
         let d2d_factory = create_d2d_factory()?;
@@ -745,21 +1086,28 @@ impl WindowsCaptionRenderer {
             initialize_bundled_font_collection(&dwrite_factory);
         let font_fallback = bundled_font_collection
             .as_ref()
-            .map_or(system_font_fallback, |bundled| bundled.font_fallback().clone());
+            .map_or(system_font_fallback, |bundled| {
+                bundled.font_fallback().clone()
+            });
         let layout_engine = DirectWriteLayoutEngine::from_shared_resources(
+            &d2d_factory,
+            geometry.map_or(1., |_| SCALE),
             &dwrite_factory,
             &system_font_collection,
             &font_fallback,
             font_resolver.clone(),
             bundled_font_collection.clone(),
         );
-        let texture = create_target_texture(
-            &device,
-            DEFAULT_SURFACE_WIDTH_PX,
-            DEFAULT_SURFACE_HEIGHT_PX,
-        )?;
+        if let Some(g) = geometry {
+            g.check_viewport_extent(scroll_viewport::axis_limit(&device))?;
+        }
+        let (initial_width, initial_height) =
+            geometry.map_or((DEFAULT_SURFACE_WIDTH_PX, DEFAULT_SURFACE_HEIGHT_PX), |g| {
+                (WIDTH, g.height)
+            });
+        let texture = create_target_texture(&device, initial_width, initial_height)?;
         let d2d_context = create_d2d_context(&device, &d2d_factory)?;
-        let target_bitmap = create_target_bitmap(&d2d_context, &texture)?;
+        let target_bitmap = create_target_bitmap(&d2d_context, &texture, false)?;
         unsafe {
             d2d_context.SetTarget(&target_bitmap);
             d2d_context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -797,6 +1145,7 @@ impl WindowsCaptionRenderer {
         let mut renderer = Self {
             d2d_factory,
             dwrite_factory,
+            diagnostic_stock: None,
             system_font_collection,
             font_fallback,
             font_resolver,
@@ -809,8 +1158,10 @@ impl WindowsCaptionRenderer {
             speaker_divider_fill_brush,
             target_bitmap,
             texture,
-            surface_width_px: DEFAULT_SURFACE_WIDTH_PX,
-            surface_height_px: DEFAULT_SURFACE_HEIGHT_PX,
+            surface_width_px: initial_width,
+            surface_height_px: initial_height,
+            raster_scale: if geometry.is_some() { SCALE } else { 1. },
+            viewport: Default::default(),
             caches: WindowsRendererCaches::default(),
             previous_layout: None,
             previous_debug_overlay_visible: false,
@@ -820,6 +1171,7 @@ impl WindowsCaptionRenderer {
             font_warmup_failures: 0,
             _d3d_device: device,
             d3d_context,
+            signal: None,
             outstanding_query: RefCell::new(None),
             readiness_enqueue_barrier: RefCell::new(None),
             presentation_backend,
@@ -838,16 +1190,24 @@ impl WindowsCaptionRenderer {
         if cancellation.is_cancelled() {
             return ReadinessOutcome::Cancelled;
         }
+        if let Some(signal) = &self.signal {
+            return signal.ready(cancellation).await;
+        }
         if self.outstanding_query.borrow().is_none() {
             let description = D3D11_QUERY_DESC {
                 Query: D3D11_QUERY_EVENT,
                 MiscFlags: 0,
             };
             let mut query: Option<ID3D11Query> = None;
-            if let Err(error) = unsafe { self._d3d_device.CreateQuery(&description, Some(&mut query)) } {
-                return ReadinessOutcome::NativeFailed(crate::runtime_diagnostics::NativeFailure::new(
-                    "gpu_query_create", Some(error.code().0),
-                ));
+            if let Err(error) =
+                unsafe { self._d3d_device.CreateQuery(&description, Some(&mut query)) }
+            {
+                return ReadinessOutcome::NativeFailed(
+                    crate::runtime_diagnostics::NativeFailure::new(
+                        "gpu_query_create",
+                        Some(error.code().0),
+                    ),
+                );
             }
             let Some(query) = query else {
                 return ReadinessOutcome::Failed;
@@ -881,9 +1241,12 @@ impl WindowsCaptionRenderer {
                     )
                 };
                 if let Err(error) = result {
-                    return GpuReadinessProbe::NativeFailed(crate::runtime_diagnostics::NativeFailure::new(
-                        "gpu_query_poll", Some(error.code().0),
-                    ));
+                    return GpuReadinessProbe::NativeFailed(
+                        crate::runtime_diagnostics::NativeFailure::new(
+                            "gpu_query_poll",
+                            Some(error.code().0),
+                        ),
+                    );
                 }
                 if ready.as_bool() {
                     return GpuReadinessProbe::Ready;
@@ -892,7 +1255,10 @@ impl WindowsCaptionRenderer {
             },
         )
         .await;
-        if matches!(outcome, ReadinessOutcome::Ready | ReadinessOutcome::Failed | ReadinessOutcome::NativeFailed(_)) {
+        if matches!(
+            outcome,
+            ReadinessOutcome::Ready | ReadinessOutcome::Failed | ReadinessOutcome::NativeFailed(_)
+        ) {
             self.outstanding_query.replace(None);
         }
         outcome
@@ -978,6 +1344,7 @@ impl WindowsCaptionRenderer {
     ) -> LineCacheKey {
         LineCacheKey {
             text: line.text.clone(),
+            spacing: line.retained.as_ref().map(|r| r.spacing.clone()),
             role,
             style_key: line.style_key,
             channel: block.channel,
@@ -1079,24 +1446,24 @@ impl WindowsCaptionRenderer {
             fill_brush.SetOpacity(1.0);
             outline_brush.SetOpacity(1.0);
         }
-        let text_layout = self.create_text_layout_for_line_style(
-            &line.style,
-            line.text.trim(),
-            line.font_size_px,
-            block.content_width_px,
-            line.font_size_px * 1.15,
-        )?;
+        let text_layout = if let Some(retained) = &line.retained {
+            retained.layout.clone()
+        } else {
+            self.create_text_layout_for_line_style(
+                &line.style,
+                &line.text,
+                line.font_size_px,
+                block.content_width_px,
+                super::layout::ordinary_paint_height(line.font_size_px),
+            )?
+        };
         render_text_layout_to_command_list(
             &self.d2d_context,
             &self.d2d_factory,
             &text_layout,
             &fill_brush,
             &outline_brush,
-            outline_offsets_px()[0]
-                .0
-                .abs()
-                .max(outline_offsets_px()[2].1.abs())
-                * 2.0,
+            outline_stroke_width_px(),
         )
     }
 
@@ -1139,6 +1506,17 @@ impl WindowsCaptionRenderer {
         block: &ResolvedBlockLayout,
         prepared: &PreparedFrameVisuals,
     ) -> Result<ID2D1CommandList, CaptionRenderError> {
+        self.build_block_visual_with(policy, block, |role, line| {
+            self.prepared_line_visual(prepared, block, line, role)
+        })
+    }
+
+    fn build_block_visual_with(
+        &self,
+        policy: &CaptionLayoutPolicy,
+        block: &ResolvedBlockLayout,
+        visual: impl Fn(LineRole, &ResolvedLineLayout) -> Result<ID2D1CommandList, CaptionRenderError>,
+    ) -> Result<ID2D1CommandList, CaptionRenderError> {
         let previous_target = unsafe { self.d2d_context.GetTarget().ok() };
         let command_list = unsafe {
             self.d2d_context
@@ -1155,10 +1533,14 @@ impl WindowsCaptionRenderer {
                 if line.text.trim().is_empty() {
                     continue;
                 }
-                let cached = self.prepared_line_visual(prepared, block, line, role)?;
+                let cached = visual(role, line)?;
                 let offset = Vector2 {
-                    X: policy.strip_horizontal_padding_px() as f32,
-                    Y: stable_line_origin_y(block, line),
+                    X: if line.retained.is_some() {
+                        line.local_origin.0
+                    } else {
+                        policy.strip_horizontal_padding_px() as f32
+                    },
+                    Y: line.local_origin.1,
                 };
                 unsafe {
                     self.d2d_context.DrawImage(
@@ -1242,11 +1624,7 @@ impl WindowsCaptionRenderer {
             &text_layout,
             &self.cache_self_text_brush,
             &self.cache_outline_brush,
-            outline_offsets_px()[0]
-                .0
-                .abs()
-                .max(outline_offsets_px()[2].1.abs())
-                * 2.0,
+            outline_stroke_width_px(),
         );
         unsafe {
             self.cache_self_text_brush.SetOpacity(1.0);
@@ -1350,7 +1728,7 @@ impl WindowsCaptionRenderer {
             return Ok(());
         }
         let texture = create_target_texture(&self._d3d_device, width, height)?;
-        let target_bitmap = create_target_bitmap(&self.d2d_context, &texture)?;
+        let target_bitmap = create_target_bitmap(&self.d2d_context, &texture, false)?;
         unsafe {
             self.d2d_context.SetTarget(&target_bitmap);
         }
@@ -1362,30 +1740,133 @@ impl WindowsCaptionRenderer {
         Ok(())
     }
 
+    fn draw_turn(
+        &self,
+        policy: &CaptionLayoutPolicy,
+        block: &ResolvedBlockLayout,
+        prepared: &PreparedFrameVisuals,
+        local_top: Option<f32>,
+    ) -> Result<(), CaptionRenderError> {
+        if let Some(cached) = self
+            .cacheable_block(block)
+            .then(|| prepared.blocks.get(&self.block_cache_key(block)))
+            .flatten()
+        {
+            return self.draw_cached_command_list_with_state(
+                cached,
+                block.bounds.left_px,
+                local_top.unwrap_or(block.bounds.top_px),
+                block.opacity,
+                block.render_height_scale,
+            );
+        }
+        self.draw_turn_lines(policy, block, local_top, |role, line| {
+            self.prepared_line_visual(prepared, block, line, role)
+        })
+    }
+
+    fn draw_turn_lines(
+        &self,
+        policy: &CaptionLayoutPolicy,
+        block: &ResolvedBlockLayout,
+        local_top: Option<f32>,
+        visual: impl Fn(LineRole, &ResolvedLineLayout) -> Result<ID2D1CommandList, CaptionRenderError>,
+    ) -> Result<(), CaptionRenderError> {
+        for (role, line) in block_lines(block).filter(|(_, line)| !line.text.trim().is_empty()) {
+            let visual = visual(role, line)?;
+            let y = local_top.map_or(line.origin_y, |top| {
+                top + line.local_origin.1 * block.render_height_scale
+            });
+            let x = if line.retained.is_some() {
+                line.origin_x
+            } else {
+                block.bounds.left_px + policy.strip_horizontal_padding_px() as f32
+            };
+            self.draw_cached_command_list_with_state(
+                &visual,
+                x,
+                y,
+                block.opacity,
+                block.render_height_scale,
+            )?;
+        }
+        Ok(())
+    }
+
     fn render(
         &mut self,
         policy: &CaptionLayoutPolicy,
         presentation: &CaptionPresentation,
-        blocks: Vec<super::types::CaptionBlock>,
+        mut blocks: Vec<super::types::CaptionBlock>,
         width: u32,
         height: u32,
         debug_overlay: Option<CaptionDebugOverlay>,
+        column: Option<Geometry>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
-        self.ensure_surface_size(width, height)?;
+        if self.layout_engine.diagnostic_guide_units.is_some()
+            && (column.is_some() || debug_overlay.is_some())
+        {
+            return Err(CaptionRenderError::Draw(
+                "guide diagnostics require a direct stock scene".into(),
+            ));
+        }
+        let (pixel_width, pixel_height) = (
+            (width as f32 * self.raster_scale).round() as u32,
+            (height as f32 * self.raster_scale).round() as u32,
+        );
+        if let Some(geometry) = column {
+            self.prepare_viewport(geometry)?;
+        } else if self.viewport.is_caption() {
+            return Err(CaptionRenderError::Draw(
+                "configured viewport requires a column".into(),
+            ));
+        } else {
+            self.ensure_surface_size(pixel_width, pixel_height)?;
+        }
+        if blocks.iter().any(|b| b.reading_eligible()) && blocks.iter().any(|b| !b.slot_assigned) {
+            let scale = presentation.text_scale;
+            let region = self.layout_engine.reading_region(policy, scale);
+            let geometry = (self.raster_scale == SCALE).then(|| Geometry::new(scale));
+            for (i, b) in blocks
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, b)| !b.slot_assigned)
+            {
+                b.slot_index = i;
+                b.slot_top_px = if b.reading_eligible() {
+                    region.anchor(i) as f32 / self.raster_scale
+                } else if let Some(g) = geometry {
+                    g.anchor(i) as f32 / SCALE
+                } else {
+                    policy.ordinary_slot_top(i, scale)
+                };
+                b.slot_assigned = true;
+            }
+        }
         self.frame_text_format_cache_hits = 0;
         self.frame_text_format_cache_misses = 0;
         let mut diagnostics = RenderDiagnostics::default();
+        let cache = if let Some(units) = &self.layout_engine.diagnostic_guide_units {
+            units.borrow_mut().clear();
+            self.diagnostic_stock = None;
+            None
+        } else {
+            Some((&mut self.caches.layout_cache, &mut diagnostics))
+        };
         let layout = match policy.resolve_blocks_for_presentation_windows_cached(
             &blocks,
             width,
             height,
             presentation,
             &self.layout_engine,
-            Some((&mut self.caches.layout_cache, &mut diagnostics)),
+            cache,
         ) {
             Ok(layout) => {
                 diagnostics.directwrite_layout_success_count += 1;
                 layout
+            }
+            Err(error) if blocks.iter().any(|b| b.reading_eligible()) => {
+                return Err(CaptionRenderError::from_windows("reading_layout", error))
             }
             Err(_error) => {
                 diagnostics.heuristic_layout_fallback_count += 1;
@@ -1402,6 +1883,46 @@ impl WindowsCaptionRenderer {
         };
         let mut prepared = self.prepare_line_visuals(&layout, &mut diagnostics)?;
         self.prepare_block_visuals(policy, &layout, &mut prepared, &mut diagnostics)?;
+        if let Some(geometry) = column {
+            return self.prepare_column(
+                policy,
+                presentation,
+                layout,
+                prepared,
+                diagnostics,
+                geometry,
+            );
+        }
+        let frame = self.draw_direct(
+            policy,
+            presentation,
+            &layout,
+            layout_has_drawable_text,
+            diagnostics,
+            debug_overlay,
+            |w, block| w.draw_turn(policy, block, &prepared, None),
+        )?;
+        if self.layout_engine.diagnostic_guide_units.is_some() {
+            self.diagnostic_stock = Some(Box::new((prepared, presentation.clone())));
+        }
+        Ok(frame)
+    }
+
+    fn draw_direct(
+        &mut self,
+        policy: &CaptionLayoutPolicy,
+        presentation: &CaptionPresentation,
+        layout: &ResolvedFrameLayout,
+        layout_has_drawable_text: bool,
+        mut diagnostics: RenderDiagnostics,
+        debug_overlay: Option<CaptionDebugOverlay>,
+        draw_turn: impl Fn(&Self, &ResolvedBlockLayout) -> Result<(), CaptionRenderError>,
+    ) -> Result<RenderedFrame, CaptionRenderError> {
+        let (width, pixel_width, pixel_height) = (
+            layout.surface_width_px,
+            self.surface_width_px,
+            self.surface_height_px,
+        );
         let debug_overlay_visual = debug_overlay
             .as_ref()
             .map(|overlay| self.build_debug_overlay_visual(policy, overlay))
@@ -1420,70 +1941,45 @@ impl WindowsCaptionRenderer {
                 .max(DEBUG_OVERLAY_DAMAGE_BOTTOM_PX.min(layout.surface_height_px as f32));
             diagnostics.debug_overlay_clear_count += 1;
         }
+        if self.raster_scale != 1. {
+            damage_band = DamageBand {
+                top_px: 0.,
+                bottom_px: pixel_height as f32 / self.raster_scale,
+            };
+        } else {
+            damage_band.top_px = damage_band.top_px.floor().clamp(0., pixel_height as f32);
+            damage_band.bottom_px = damage_band.bottom_px.ceil().clamp(0., pixel_height as f32);
+        }
+        let clip = D2D_RECT_F {
+            left: 0.,
+            top: damage_band.top_px,
+            right: width as f32,
+            bottom: damage_band.bottom_px,
+        };
         unsafe {
             self.d2d_context.SetTarget(&self.target_bitmap);
+            if self.raster_scale != 1. {
+                self.d2d_context
+                    .SetDpi(96. * self.raster_scale, 96. * self.raster_scale);
+            }
             self.d2d_context.BeginDraw();
-            self.d2d_context.PushAxisAlignedClip(
-                &D2D_RECT_F {
-                    left: 0.0,
-                    top: damage_band.top_px,
-                    right: layout.surface_width_px as f32,
-                    bottom: damage_band.bottom_px,
-                },
-                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-            );
+            self.d2d_context
+                .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             self.d2d_context.Clear(Some(&D2D1_COLOR_F {
                 r: 0.0,
                 g: 0.0,
                 b: 0.0,
                 a: clear_alpha,
             }));
-            self.d2d_context.PopAxisAlignedClip();
-        }
-
-        unsafe {
-            self.d2d_context.PushAxisAlignedClip(
-                &D2D_RECT_F {
-                    left: 0.0,
-                    top: damage_band.top_px,
-                    right: layout.surface_width_px as f32,
-                    bottom: damage_band.bottom_px,
-                },
-                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-            );
         }
         let render_result = (|| {
             for block in &layout.visible_blocks {
-                if !bounds_intersect_damage_band(block.visual_bounds.as_block_bounds(), damage_band)
-                {
+                let bounds = block.visual_bounds.as_block_bounds();
+                if self.raster_scale == 1. && !bounds_intersect_damage_band(bounds, damage_band) {
                     continue;
                 }
 
-                if let Some(cached_block) = prepared.blocks.get(&self.block_cache_key(block)) {
-                    self.draw_cached_command_list_with_state(
-                        cached_block,
-                        block.bounds.left_px,
-                        block.bounds.top_px,
-                        block.opacity,
-                        block.render_height_scale,
-                    )?;
-                    continue;
-                }
-
-                for (role, line) in block_lines(block) {
-                    let trimmed = line.text.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    let line_visual = self.prepared_line_visual(&prepared, block, line, role)?;
-                    self.draw_cached_command_list_with_state(
-                        &line_visual,
-                        block.bounds.left_px + policy.strip_horizontal_padding_px() as f32,
-                        line.origin_y,
-                        block.opacity,
-                        block.render_height_scale,
-                    )?;
-                }
+                draw_turn(self, block)?;
             }
             if let Some(band) = layout
                 .speaker_divider
@@ -1498,13 +1994,22 @@ impl WindowsCaptionRenderer {
             self.record_cache_sizes(&mut diagnostics);
             let public_layout: CaptionLayoutResult = layout.clone().into();
             Ok(RenderedFrame {
-                width: public_layout.surface_width_px,
-                height: public_layout.surface_height_px,
-                fully_transparent: !layout_has_drawable_text,
-                layout: public_layout,
-                diagnostics,
                 texture: TextureHandle::D3D11(self.texture.clone()),
-                debug_overlay,
+                output: None,
+                shift: 0.,
+                data: FrameData::Direct(FrameInfo {
+                    width: pixel_width,
+                    height: pixel_height,
+                    fully_transparent: !layout_has_drawable_text,
+                    layout: public_layout,
+                    diagnostics,
+                    canonical_exception: false,
+                    required_ink_rows: 0,
+                    ink: (0, 0),
+                    column_source_top: None,
+                    turn_ink: [None, None],
+                    debug_overlay,
+                }),
             })
         })()
         .map_err(|error| prefix_render_error("frame_compose", error));
@@ -1516,12 +2021,15 @@ impl WindowsCaptionRenderer {
                 .EndDraw(None, None)
                 .map_err(|error| CaptionRenderError::from_windows("draw", error))
         };
+        if self.raster_scale != 1. {
+            unsafe { self.d2d_context.SetDpi(96.0, 96.0) };
+        }
 
         match (render_result, end_draw_result) {
             (Err(error), _) => Err(error),
             (Ok(_), Err(error)) => Err(error),
             (Ok(frame), Ok(())) => {
-                self.previous_debug_overlay_visible = frame.debug_overlay.is_some();
+                self.previous_debug_overlay_visible = frame.debug_overlay_label().is_some();
                 Ok(frame)
             }
         }
@@ -2099,6 +2607,7 @@ fn create_target_texture(
 fn create_target_bitmap(
     context: &ID2D1DeviceContext,
     texture: &ID3D11Texture2D,
+    sampleable: bool,
 ) -> Result<ID2D1Bitmap1, CaptionRenderError> {
     let dxgi_surface: IDXGISurface = texture
         .cast()
@@ -2110,7 +2619,11 @@ fn create_target_bitmap(
         },
         dpiX: 96.0,
         dpiY: 96.0,
-        bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        bitmapOptions: if sampleable {
+            D2D1_BITMAP_OPTIONS_TARGET
+        } else {
+            D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW
+        },
         colorContext: ManuallyDrop::new(None),
     };
     unsafe {
@@ -2154,11 +2667,6 @@ fn identity_matrix() -> Matrix3x2 {
 }
 
 #[cfg(windows)]
-fn stable_line_origin_y(block: &ResolvedBlockLayout, line: &ResolvedLineLayout) -> f32 {
-    (line.origin_y - block.bounds.top_px) / block.render_height_scale.max(f32::EPSILON)
-}
-
-#[cfg(windows)]
 fn prefix_render_error(stage: &str, error: CaptionRenderError) -> CaptionRenderError {
     match error {
         CaptionRenderError::Init(message) => {
@@ -2171,6 +2679,7 @@ fn prefix_render_error(stage: &str, error: CaptionRenderError) -> CaptionRenderE
             CaptionRenderError::Draw(format!("{stage}: {message}"))
         }
         CaptionRenderError::Native(failure) => CaptionRenderError::Native(failure),
+        extent @ CaptionRenderError::ScrollViewportExtent { .. } => extent,
     }
 }
 
@@ -2181,13 +2690,9 @@ fn block_lines(
     block
         .primary_lines
         .iter()
-        .map(|line| (LineRole::Primary, line))
-        .chain(
-            block
-                .secondary_line
-                .iter()
-                .map(|line| (LineRole::Secondary, line)),
-        )
+        .chain(block.secondary_line.iter())
+        .chain(&block.reading_lines)
+        .map(|line| (line.role, line))
 }
 
 fn prepare_layout_for_render(
@@ -2206,6 +2711,7 @@ fn style_bucket_source_counts(layout: &ResolvedFrameLayout) -> Vec<StyleBucketSo
             .primary_lines
             .iter()
             .chain(block.secondary_line.iter())
+            .chain(&block.reading_lines)
             .filter(|line| !line.text.trim().is_empty())
         {
             counts[bucket_index(line.style_key.bucket)][source_index(line.style_key.source)] += 1;
@@ -2284,53 +2790,35 @@ fn compute_damage_band(
         });
     }
 
-    let previous_bounds = previous_layout
-        .visible_blocks
-        .iter()
-        .map(|block| {
-            (
-                block.id.as_str(),
-                (
-                    block.visual_bounds.as_block_bounds(),
-                    &block.layout_cache_key,
-                ),
-            )
-        })
-        .collect::<std::collections::HashMap<_, _>>();
-    let next_bounds = next_layout
-        .visible_blocks
-        .iter()
-        .map(|block| {
-            (
-                block.id.as_str(),
-                (
-                    block.visual_bounds.as_block_bounds(),
-                    &block.layout_cache_key,
-                ),
-            )
-        })
-        .collect::<std::collections::HashMap<_, _>>();
-
-    let mut changed_bounds = Vec::new();
-    for (id, (bounds, layout_key)) in &previous_bounds {
-        match next_bounds.get(id) {
-            Some((next_bounds, next_layout_key))
-                if next_bounds == bounds && next_layout_key == layout_key => {}
-            Some((next_bounds, _)) => {
-                changed_bounds.push(*bounds);
-                changed_bounds.push(*next_bounds);
+    let previous = &previous_layout.visible_blocks;
+    let next = &next_layout.visible_blocks;
+    let mut block_damage: Option<DamageBand> = None;
+    let mut add_bounds = |bounds: BlockBounds| {
+        let band = block_damage.get_or_insert(DamageBand {
+            top_px: bounds.top_px,
+            bottom_px: bounds.bottom_px,
+        });
+        band.top_px = band.top_px.min(bounds.top_px);
+        band.bottom_px = band.bottom_px.max(bounds.bottom_px);
+    };
+    for old in previous {
+        if let Some(new) = next.iter().find(|block| old.id == block.id) {
+            if old.visual_bounds == new.visual_bounds
+                && old.layout_cache_key == new.layout_cache_key
+            {
+                continue;
             }
-            None => changed_bounds.push(*bounds),
+            add_bounds(new.visual_bounds.as_block_bounds());
+        }
+        add_bounds(old.visual_bounds.as_block_bounds());
+    }
+    for new in next {
+        if !previous.iter().any(|block| block.id == new.id) {
+            add_bounds(new.visual_bounds.as_block_bounds());
         }
     }
-    for (id, (bounds, _)) in &next_bounds {
-        if !previous_bounds.contains_key(id) {
-            changed_bounds.push(*bounds);
-        }
-    }
-    let block_damage = DamageBand::from_bounds(changed_bounds).map(|damage_band| {
-        expand_damage_band_for_render(damage_band, next_layout.surface_height_px)
-    });
+    let block_damage =
+        block_damage.map(|band| expand_damage_band_for_render(band, next_layout.surface_height_px));
     let divider_damage = if previous_layout.speaker_divider != next_layout.speaker_divider {
         DamageBand::from_bounds(
             previous_layout
@@ -2365,18 +2853,30 @@ fn bounds_intersect_damage_band(bounds: BlockBounds, damage_band: DamageBand) ->
     bounds.bottom_px >= damage_band.top_px && bounds.top_px <= damage_band.bottom_px
 }
 
+#[cfg(all(test, windows))]
+#[path = "scroll_viewport_tests.rs"]
+mod viewport_tests;
+
 #[cfg(test)]
 mod tests {
 
     #[cfg(windows)]
     fn texture_pixels(renderer: &super::WindowsCaptionRenderer) -> Vec<u8> {
+        read_texture(renderer, &renderer.texture)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn read_texture(
+        renderer: &super::WindowsCaptionRenderer,
+        texture: &super::ID3D11Texture2D,
+    ) -> Vec<u8> {
         use windows::Win32::Graphics::Direct3D11::{
             D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC,
             D3D11_USAGE_STAGING,
         };
         unsafe {
             let mut description = D3D11_TEXTURE2D_DESC::default();
-            renderer.texture.GetDesc(&mut description);
+            texture.GetDesc(&mut description);
             description.Usage = D3D11_USAGE_STAGING;
             description.BindFlags = 0;
             description.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
@@ -2387,9 +2887,7 @@ mod tests {
                 .CreateTexture2D(&description, None, Some(&mut staging))
                 .unwrap();
             let staging = staging.unwrap();
-            renderer
-                .d3d_context
-                .CopyResource(&staging, &renderer.texture);
+            renderer.d3d_context.CopyResource(&staging, texture);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             renderer
                 .d3d_context
@@ -2408,10 +2906,215 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[test]
+    fn windows_graphics_ordinary_outlined_bounds_contain_centered_ink_and_clear_damage() {
+        let (width, height) = (2048_u32, 1056_u32);
+        let policy = CaptionLayoutPolicy::default();
+        let presentation = CaptionPresentation::default();
+        let mut renderer = super::WindowsCaptionRenderer::new(None, None).unwrap();
+        let mut reference = super::WindowsCaptionRenderer::new(None, None).unwrap();
+        let cases = [
+            ("READ", "en"),
+            ("ٱلرَّحْمَٰنِ", "ar"),
+            ("A\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}", "en"),
+            ("OK", "en"),
+        ];
+        for (i, (label, language)) in cases.into_iter().enumerate() {
+            let block = CaptionBlock::new("label", label)
+                .with_primary_language(language)
+                .with_slot(0, 300.);
+            let draw = |renderer: &mut super::WindowsCaptionRenderer| {
+                renderer
+                    .render(
+                        &policy,
+                        &presentation,
+                        vec![block.clone()],
+                        width,
+                        height,
+                        None,
+                        None,
+                    )
+                    .unwrap()
+            };
+            let frame = draw(&mut renderer);
+            assert_eq!(frame.diagnostics().directwrite_layout_success_count, 1);
+            let [line] = &frame.layout().visible_blocks[0].primary_lines[..] else {
+                panic!("expected one visible row for {label}")
+            };
+            assert_eq!(line.text, label);
+            let b = line.visual_bounds;
+            let bounds = [
+                b.left_px.floor() as i32,
+                b.top_px.floor() as i32,
+                b.right_px.ceil() as i32,
+                b.bottom_px.ceil() as i32,
+            ];
+            let pixels = texture_pixels(&renderer);
+            let mut ink = [width as i32, height as i32, 0, 0];
+            for (n, _) in pixels
+                .chunks_exact(4)
+                .enumerate()
+                .filter(|(_, p)| p[3] != 0)
+            {
+                let (x, y) = ((n % width as usize) as i32, (n / width as usize) as i32);
+                ink = [
+                    ink[0].min(x),
+                    ink[1].min(y),
+                    ink[2].max(x + 1),
+                    ink[3].max(y + 1),
+                ];
+            }
+            assert!(ink[0] < ink[2] && ink[1] < ink[3], "missing {label}");
+            if i == 2 {
+                assert!(
+                    ink[1] < 300,
+                    "stacked accent did not overhang its slot: {ink:?}"
+                );
+            }
+            assert!(
+                (ink[0] + ink[2] - width as i32).abs() < line.font_size_px as i32,
+                "not centered: {ink:?}"
+            );
+            assert!(
+                bounds[0] <= ink[0]
+                    && bounds[1] <= ink[1]
+                    && ink[2] <= bounds[2]
+                    && ink[3] <= bounds[3],
+                "{label}: {bounds:?} excludes {ink:?}"
+            );
+            assert!(
+                bounds
+                    .into_iter()
+                    .zip(ink)
+                    .all(|(edge, actual)| edge.abs_diff(actual) <= 2),
+                "{label}: {bounds:?} is not tight around {ink:?}"
+            );
+            if i != 0 {
+                let band = frame.layout().damage_band.unwrap();
+                assert!(band.bottom_px - band.top_px < height as f32);
+                reference.previous_layout = None;
+                draw(&mut reference);
+                assert!(
+                    pixels == texture_pixels(&reference),
+                    "stale damage after replacement with {label}"
+                );
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_graphics_wrapped_and_secondary_only_pixels() {
+        for geometry in [None, Some(super::Geometry::new(1.))] {
+            assert_wrapped_and_secondary_only_pixels(geometry);
+        }
+    }
+
+    #[cfg(windows)]
+    fn assert_wrapped_and_secondary_only_pixels(geometry: Option<super::Geometry>) {
+        let policy = CaptionLayoutPolicy::default();
+        let presentation = CaptionPresentation {
+            speaker_divider: true,
+            ..Default::default()
+        };
+        let mut renderer = super::WindowsCaptionRenderer::new(None, geometry).unwrap();
+        let raster = renderer.raster_scale;
+        let (width, height) = policy.surface_size_for_presentation(&presentation);
+        let top = 40.0;
+        let lower_top = top + policy.stable_block_height_px(true, 1.0) + 36.0;
+        let blocks = vec![
+            CaptionBlock::new("self:wrapped", "first row 日本語\nsecond row 한국어")
+                .with_channel(CaptionChannel::SelfChannel)
+                .with_secondary_text("stationary source", true)
+                .with_slot(0, top),
+            CaptionBlock::new("peer:source", "")
+                .with_channel(CaptionChannel::PeerChannel)
+                .with_secondary_text("secondary-only 日本語", true)
+                .with_slot(1, lower_top),
+        ];
+        let baseline = renderer
+            .render(
+                &policy,
+                &presentation,
+                blocks.clone(),
+                width,
+                height,
+                None,
+                None,
+            )
+            .unwrap();
+        let original_texture = baseline.texture_ptr();
+        let baseline_pixels = texture_pixels(&renderer);
+        let px = |dip: f32| (dip * raster).round() as usize;
+        assert_eq!(
+            (baseline.width() as usize, baseline.height() as usize),
+            (px(width as f32), px(height as f32))
+        );
+        let stride = baseline.width() as usize * 4;
+        let band = baseline.layout().speaker_divider.unwrap();
+        let x = px((band.left_px + band.right_px) * 0.5);
+        let y = px((band.top_px + band.bottom_px) * 0.5);
+        assert_eq!(
+            &baseline_pixels[y * stride + x * 4..y * stride + x * 4 + 4],
+            &[230, 230, 230, 255]
+        );
+        let upper = &baseline.layout().visible_blocks[0];
+        let lower = &baseline.layout().visible_blocks[1];
+        assert_eq!(upper.primary_lines.len(), 2);
+        for line in upper.primary_lines.iter().chain([
+            upper.secondary_line.as_ref().unwrap(),
+            lower.secondary_line.as_ref().unwrap(),
+        ]) {
+            let bounds = line.visual_bounds;
+            assert!(
+                baseline_pixels[px(bounds.top_px) * stride..px(bounds.bottom_px) * stride]
+                    .chunks_exact(4)
+                    .any(|p| p[3] == 255),
+                "missing ink for {}",
+                line.text
+            );
+        }
+
+        let mut revised = blocks.clone();
+        revised[1].secondary_text = "revised".into();
+        let update = renderer
+            .render(&policy, &presentation, revised, width, height, None, None)
+            .unwrap();
+        let damage = update.layout().damage_band.unwrap();
+        assert!(damage.bottom_px - damage.top_px < height as f32);
+        assert_eq!(update.texture_ptr(), original_texture);
+        assert_eq!(update.diagnostics().block_cache_hits, 1);
+        let revised_pixels = texture_pixels(&renderer);
+        let split = px(band.bottom_px) * stride;
+        assert!(revised_pixels[..split] == baseline_pixels[..split]);
+        assert!(revised_pixels[split..] != baseline_pixels[split..]);
+
+        let restored = renderer
+            .render(&policy, &presentation, blocks, width, height, None, None)
+            .unwrap();
+        assert_eq!(restored.diagnostics().line_cache_misses, 0);
+        assert_eq!(restored.diagnostics().block_cache_hits, 2);
+        assert!(texture_pixels(&renderer) == baseline_pixels);
+        let clear = renderer
+            .render(
+                &policy,
+                &presentation,
+                Vec::new(),
+                width,
+                height,
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(clear.is_fully_transparent());
+        assert!(texture_pixels(&renderer).iter().all(|pixel| *pixel == 0));
+    }
+
+    #[cfg(windows)]
     #[tokio::test]
     async fn windows_graphics_resized_surfaces_render_lower_text_and_clear_empty_frames() {
         let policy = CaptionLayoutPolicy::default();
-        let mut renderer = super::WindowsCaptionRenderer::new(None).unwrap();
+        let mut renderer = super::WindowsCaptionRenderer::new(None, None).unwrap();
         for (scale, has_text) in [
             (1.0, true),
             (1.2, true),
@@ -2438,7 +3141,7 @@ mod tests {
                 Vec::new()
             };
             let frame = renderer
-                .render(&policy, &presentation, blocks, width, height, None)
+                .render(&policy, &presentation, blocks, width, height, None, None)
                 .unwrap();
             assert_eq!(
                 renderer
@@ -2450,7 +3153,11 @@ mod tests {
             assert_eq!(pixels.len(), width as usize * height as usize * 4);
             if has_text {
                 for block in &frame.layout().visible_blocks {
-                    for line in block.primary_lines.iter().chain(block.secondary_line.iter()) {
+                    for line in block
+                        .primary_lines
+                        .iter()
+                        .chain(block.secondary_line.iter())
+                    {
                         let start = line.origin_y as usize;
                         let end = (line.origin_y + line.font_size_px * 1.5) as usize;
                         assert!(end < height as usize);
@@ -2469,7 +3176,7 @@ mod tests {
     async fn windows_graphics_style_changes_repaint_both_rows_and_replay_identically() {
         use crate::renderer::SpeakerStyle;
 
-        let mut renderer = super::WindowsCaptionRenderer::new(None).unwrap();
+        let mut renderer = super::WindowsCaptionRenderer::new(None, None).unwrap();
         let mut previous_pixels = None;
         for (channel, style, rgb) in [
             (
@@ -2515,6 +3222,7 @@ mod tests {
                         vec![block.clone()],
                         super::DEFAULT_SURFACE_WIDTH_PX,
                         super::DEFAULT_SURFACE_HEIGHT_PX,
+                        None,
                         None,
                     )
                     .unwrap();
@@ -2569,7 +3277,7 @@ mod tests {
     async fn windows_graphics_speaker_divider_band_pixels_appear_and_clear() {
         use crate::renderer::SpeakerStyle;
 
-        let mut renderer = super::WindowsCaptionRenderer::new(None).unwrap();
+        let mut renderer = super::WindowsCaptionRenderer::new(None, None).unwrap();
         let blocks = vec![
             CaptionBlock::new("upper", "EEEE")
                 .with_channel(CaptionChannel::PeerChannel)
@@ -2594,6 +3302,7 @@ mod tests {
                     blocks.clone(),
                     super::DEFAULT_SURFACE_WIDTH_PX,
                     super::DEFAULT_SURFACE_HEIGHT_PX,
+                    None,
                     None,
                 )
                 .unwrap()
@@ -2677,8 +3386,8 @@ mod tests {
     async fn windows_graphics_cache_rejection_and_eviction_preserve_current_pixels_and_target() {
         use crate::renderer::cache::{BoundedLruCache, LayoutCache};
         for entries in [0, 1, 2] {
-            let mut renderer = super::WindowsCaptionRenderer::new(None).unwrap();
-            let mut reference = super::WindowsCaptionRenderer::new(None).unwrap();
+            let mut renderer = super::WindowsCaptionRenderer::new(None, None).unwrap();
+            let mut reference = super::WindowsCaptionRenderer::new(None, None).unwrap();
             renderer.caches.layout_cache = LayoutCache::with_capacity(entries);
             renderer.caches.line_cache = BoundedLruCache::with_capacity(entries);
             renderer.caches.block_cache = BoundedLruCache::with_capacity(entries);
@@ -2713,6 +3422,7 @@ mod tests {
                         super::DEFAULT_SURFACE_WIDTH_PX,
                         super::DEFAULT_SURFACE_HEIGHT_PX,
                         None,
+                        None,
                     )
                     .unwrap();
                 assert_eq!(
@@ -2728,6 +3438,7 @@ mod tests {
                         blocks,
                         super::DEFAULT_SURFACE_WIDTH_PX,
                         super::DEFAULT_SURFACE_HEIGHT_PX,
+                        None,
                         None,
                     )
                     .unwrap();
@@ -2761,8 +3472,67 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn windows_graphics_ruby_layout_replays_retained_glyphs_after_intervening_plain_scene() {
+        let renderer = super::WindowsCaptionRenderer::new(None, None).unwrap();
+        let policy = CaptionLayoutPolicy::default();
+        let presentation = CaptionPresentation::default();
+        let mut plain = CaptionBlock::new("peer", "도쿄역에서 만나요.");
+        plain.secondary_enabled = true;
+        plain.secondary_text = "東京駅で会いましょう。".into();
+        let mut annotated = plain.clone();
+        annotated.readings = serde_json::from_value(serde_json::json!({"secondary_readings":[
+            {"start":0,"end":2,"text":"東京","reading":"とうきょう","language":"ja","scheme":"furigana"},
+            {"start":2,"end":3,"text":"駅","reading":"えき","language":"ja","scheme":"furigana"},
+            {"start":3,"end":4,"text":"で"},
+            {"start":4,"end":5,"text":"会","reading":"あ","language":"ja","scheme":"furigana"},
+            {"start":5,"end":11,"text":"いましょう。"}
+        ]})).unwrap();
+        annotated
+            .readings
+            .validate(&annotated.primary_text, &annotated.secondary_text, true);
+        let mut cache = crate::renderer::cache::LayoutCache::with_capacity(2);
+        let mut retained = None;
+        for (scene, block, hit) in [
+            ("off", &plain, false),
+            ("on", &annotated, false),
+            ("off", &plain, true),
+            ("on", &annotated, true),
+        ] {
+            let mut diagnostics = super::RenderDiagnostics::default();
+            let start = std::time::Instant::now();
+            let layout = policy
+                .resolve_blocks_for_presentation_windows_cached(
+                    std::slice::from_ref(block),
+                    4096,
+                    1400,
+                    &presentation,
+                    &renderer.layout_engine,
+                    Some((&mut cache, &mut diagnostics)),
+                )
+                .unwrap();
+            println!(
+                "bundled DirectWrite layout-only scene={scene} hit={hit} elapsed={:?}",
+                start.elapsed()
+            );
+            assert_eq!(diagnostics.layout_cache_hits, u32::from(hit));
+            let readings = &layout.visible_blocks[0].reading_lines;
+            if scene == "on" {
+                assert_eq!(readings[0].text, "とうきょう えき あ");
+                let actual = readings[0].retained.as_ref().unwrap().layout.clone();
+                if let Some(first) = retained {
+                    assert_eq!(actual, first);
+                }
+                retained = Some(actual);
+            } else {
+                assert!(readings.is_empty());
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn windows_graphics_large_drawing_bounds_are_not_a_memory_admission_limit() {
-        let mut renderer = super::WindowsCaptionRenderer::new(None).unwrap();
+        let mut renderer = super::WindowsCaptionRenderer::new(None, None).unwrap();
         let policy = CaptionLayoutPolicy::default();
         let layout = policy
             .resolve_blocks_for_presentation_windows_cached(
@@ -2871,6 +3641,7 @@ mod tests {
         LayoutCacheKey {
             primary_text: seed.to_string(),
             secondary_text: String::new(),
+            readings: Default::default(),
             primary_style_key: style_key("ko"),
             secondary_style_key: style_key("ja"),
             channel: Some(CaptionChannel::PeerChannel),
@@ -2895,6 +3666,7 @@ mod tests {
             block_variant: CaptionBlockVariant::Finalized,
             primary_lines: Vec::new(),
             secondary_line: None,
+            reading_lines: Vec::new(),
             secondary_reserved: false,
             bounds,
             visual_bounds: VisualBounds::new(
@@ -2926,18 +3698,29 @@ mod tests {
     #[test]
     fn changed_damage_band_expands_and_clamps_to_surface() {
         for (case, height, old, new, expected) in [
-            ("interior", 500, (100.0, 200.0), (120.0, 220.0), (68.0, 252.0)),
+            (
+                "interior",
+                500,
+                (100.0, 200.0),
+                (120.0, 220.0),
+                (68.0, 252.0),
+            ),
             ("both edges", 40, (4.0, 16.0), (8.0, 24.0), (0.0, 40.0)),
             ("above", 100, (-120.0, -80.0), (-110.0, -90.0), (0.0, 0.0)),
             ("below", 100, (180.0, 220.0), (190.0, 230.0), (100.0, 100.0)),
         ] {
-            let mut previous_layout = Some(frame(vec![block("peer:1", old.0, old.1, "old")], height));
+            let mut previous_layout =
+                Some(frame(vec![block("peer:1", old.0, old.1, "old")], height));
             let rendered = prepare_layout_for_render(
                 &mut previous_layout,
                 frame(vec![block("peer:1", new.0, new.1, "new")], height),
             );
             let damage_band = rendered.damage_band.expect("changed block should damage");
-            assert_eq!((damage_band.top_px, damage_band.bottom_px), expected, "{case}");
+            assert_eq!(
+                (damage_band.top_px, damage_band.bottom_px),
+                expected,
+                "{case}"
+            );
         }
     }
 
@@ -2984,7 +3767,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_graphics_line_cache_key_and_text_format_key_share_resolved_style_identity() {
-        let renderer = super::WindowsCaptionRenderer::new(None)
+        let renderer = super::WindowsCaptionRenderer::new(None, None)
             .expect("Windows caption renderer should initialize for style-key test");
         let policy = CaptionLayoutPolicy::default();
         let layout = policy
@@ -3018,7 +3801,7 @@ mod tests {
     #[test]
     fn windows_graphics_line_text_format_cache_key_uses_measured_line_style_without_reresolving_text(
     ) {
-        let renderer = super::WindowsCaptionRenderer::new(None)
+        let renderer = super::WindowsCaptionRenderer::new(None, None)
             .expect("Windows caption renderer should initialize for style-key test");
         let policy = CaptionLayoutPolicy::default();
         let resolved_line_style =
@@ -3033,6 +3816,8 @@ mod tests {
             line_style_key,
         );
         let line = ResolvedLineLayout {
+            retained: None,
+            local_origin: (0.0, 0.0),
             text: "plain latin text".into(),
             role: LineRole::Primary,
             style_key: line_style_key,

@@ -22,6 +22,7 @@ from puripuly_heart.core.messages import (
     Severity,
     UserMessageRef,
 )
+from puripuly_heart.domain.readings import ReadingContext
 
 ProviderObservationOutcome = Literal["success", "failure", "skipped", "degraded"]
 PROVIDER_OBSERVATION_OUTCOME_SUCCESS: Final[ProviderObservationOutcome] = "success"
@@ -117,6 +118,7 @@ class ConversationRecord:
     visibility: DiagnosticVisibility = DIAGNOSTIC_VISIBILITY_BASIC
     content_policy: ContentPolicy = CONTENT_POLICY_RAW_USER_TEXT_ALLOWED
     correlation_id: str | None = None
+    reading_context: ReadingContext = ReadingContext()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "metadata", _freeze_fields(self.metadata))

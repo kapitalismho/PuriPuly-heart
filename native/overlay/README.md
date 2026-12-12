@@ -1,10 +1,10 @@
 # Native Overlay
 
-One Windows executable serves two different clients: the SteamVR caption presenter and the photo translator. Desktop captions use a Python renderer. Choose the path by what disappeared: **caption text or expiry** belongs to the [presenter](../../src/puripuly_heart/core/overlay/presenter.py); **a correct caption at the wrong place or with stale pixels** belongs to the [native runtime](src/runtime.rs). The [system map](../../docs/architecture.md#data-handoffs) traces what arrives before either.
+One Windows executable serves SteamVR captions and photo translation. [Desktop captions](../../docs/architecture.md#captions-and-reading-aids) use Flet and Flutter. For **caption text or expiry**, start at the [presenter](../../src/puripuly_heart/core/overlay/presenter.py); for **incorrect motion or stale VR pixels**, start at the [native runtime](src/runtime.rs).
 
 ## Compatibility Boundary
 
-A caption manifest starts the child; the authenticated bridge then sends snapshots of the current scene. Python decides which caption and revision are current. Native decides how to draw and submit that snapshot to OpenVR. A presentation retry can repair the texture without renewing an expired caption. **VR (Compatibility Mode)** changes the retry behavior for SteamVR captions, not the text or the photo process.
+The authenticated bridge sends current captions and expiry deadlines. The native runtime animates and submits frames to OpenVR. Smooth motion defaults to Wide Max (3072 pixels wide with corrected texel aspect) and falls back to H2 (1536 pixels wide with square texels) if SteamVR cannot apply the correction. **VR (Compatibility Mode)** can resubmit the settled image once without extending caption lifetime.
 
 For a wire change, compare the [Python protocol](../../src/puripuly_heart/core/overlay/protocol.py) with the [native bridge](src/bridge.rs). For a startup change, compare the [Python manifest](../../src/puripuly_heart/core/overlay/manifest.py) with the [native manifest](src/manifest.rs). The default caption manifest can run without the compatibility option; explicitly requesting it requires a child that understands it.
 

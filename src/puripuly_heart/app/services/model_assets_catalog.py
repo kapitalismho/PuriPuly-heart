@@ -10,6 +10,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     load_local_stt_asset_manifest,
 )
 from puripuly_heart.core.local_translation.assets import e4b_gemma_spec, gemma_26b_spec
+from puripuly_heart.core.readings.assets import READING_DICTIONARY_ID, UNIDIC_LITE
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,4 +59,13 @@ def model_asset_choices() -> tuple[ModelAssetChoice, ...]:
                 required_files=tuple(asset.filename for asset in spec.assets),
             )
         )
+    choices.append(
+        ModelAssetChoice(
+            READING_DICTIONARY_ID,
+            "UniDic-lite 1.0.8",
+            "model_assets.description.unidic_lite",
+            "reading",
+            UNIDIC_LITE.size,
+        )
+    )
     return tuple(choices)

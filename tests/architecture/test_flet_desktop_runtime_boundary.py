@@ -197,6 +197,36 @@ async def test_source_launch_uses_matching_client_instead_of_workspace_stock(
     assert pid_file
 
 
+@pytest.mark.parametrize("preview", [False, True])
+async def test_caption_source_window_rejects_a_stock_viewer(monkeypatch, tmp_path, preview):
+    import flet as ft
+    import flet_desktop
+
+    from puripuly_heart.ui import desktop_overlay
+    from puripuly_heart.ui.flet_desktop_runtime import UnsupportedFletDesktopRuntimeError
+
+    stock = tmp_path / "stock"
+    stock.mkdir()
+    (stock / "flet.exe").write_bytes(b"missing custom caption controls")
+    monkeypatch.setenv("FLET_VIEW_PATH", str(stock))
+
+    async def open_window(**kwargs):
+        await flet_desktop.open_flet_view_async("tcp://localhost:12345", None, not preview)
+
+    async def unexpected_spawn(*args, **kwargs):
+        pytest.fail("the stock viewer would show unknown caption controls")
+
+    monkeypatch.setattr(ft, "run_async", open_window)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", unexpected_spawn)
+    runner = (
+        desktop_overlay._default_preview_app_runner
+        if preview
+        else desktop_overlay._default_flet_app_runner
+    )
+    with pytest.raises(UnsupportedFletDesktopRuntimeError, match="build-flet-dev-client.ps1"):
+        await runner(lambda page: None)
+
+
 @pytest.mark.parametrize("mismatch", ["stock_override", "locked_wheel", "exe", "dart"])
 async def test_source_launch_rejects_missing_or_stale_client_before_spawn(
     mismatch, tmp_path, monkeypatch, development_client

@@ -132,7 +132,13 @@ def compose_settings_general_surface(
         slots.activation_notice_trailing,
     )
     return SettingsGeneralSurfaceRegions(
-        rows=(primary_row, audio_row, vad_row, clipboard_row, activation_notice_row),
+        rows=(
+            primary_row,
+            audio_row,
+            vad_row,
+            clipboard_row,
+            activation_notice_row,
+        ),
         primary_row=primary_row,
         audio_row=audio_row,
         vad_row=vad_row,
@@ -175,17 +181,30 @@ def compose_settings_overlay_surface(
         slots.overlay_translation,
         slots.overlay_peer_original,
     )
-    vr_anchor_row = compose_settings_triple_row(slots.anchor, slots.distance, slots.offset_x)
-    vr_offset_row = compose_settings_triple_row(slots.offset_y, slots.text_scale, slots.vr_reset)
+    vr_anchor_row = compose_settings_triple_row(
+        slots.vr_readings,
+        slots.anchor,
+        slots.distance,
+    )
+    vr_offset_row = compose_settings_triple_row(
+        slots.offset_x,
+        slots.offset_y,
+        slots.text_scale,
+    )
+    vr_reset_row = compose_settings_triple_row(
+        slots.vr_reset,
+        placeholder_factory(),
+        placeholder_factory(),
+    )
     desktop_controls_row = compose_settings_triple_row(
+        slots.desktop_readings,
         slots.desktop_size,
         slots.desktop_lock,
-        slots.desktop_background_alpha,
     )
     desktop_reset_row = compose_settings_triple_row(
+        slots.desktop_background_alpha,
         slots.desktop_swap_caption_languages,
         slots.desktop_reset,
-        slots.desktop_reset_spacer,
     )
     recovery_row_placeholder = placeholder_factory()
     recovery_row = compose_settings_triple_row(
@@ -199,12 +218,13 @@ def compose_settings_overlay_surface(
             target_row,
             vr_anchor_row,
             vr_offset_row,
+            vr_reset_row,
             desktop_controls_row,
             desktop_reset_row,
             recovery_row,
         ),
         target_row=target_row,
-        vr_rows=(vr_anchor_row, vr_offset_row),
+        vr_rows=(vr_anchor_row, vr_offset_row, vr_reset_row),
         desktop_rows=(desktop_controls_row, desktop_reset_row),
         desktop_controls_row=desktop_controls_row,
         recovery_row=recovery_row,

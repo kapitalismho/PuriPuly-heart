@@ -12,6 +12,7 @@ use tokio::io::{self, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::{sleep_until, Instant};
 
+use crate::basic_scroll::{CaptionOutput, Geometry, MAX_MOTION_HZ};
 use crate::bridge::{BridgeClient, BridgeError, BridgeIncoming, OverlayBridgeEvent};
 use crate::frame_cycle::{FrameCycleResult as FrameCycleOutcome, FrameProgress};
 use crate::logging::OverlayLogger;
@@ -33,7 +34,7 @@ use crate::presentation::{
 use crate::renderer::{
     has_drawable_caption_text, CaptionBlock, CaptionBlockVariant, CaptionChannel,
     CaptionLayoutResult, CaptionPresentation, CaptionRenderer, FontSource, RenderDiagnostics,
-    RenderedFrame, SpeakerStyle,
+    RenderedFrame, ScrollSource, SpeakerStyle,
 };
 use crate::retry_episode::{
     FreshRetryChannel, FreshRetryPolicy as NativeFreshRetryPolicy,
@@ -46,6 +47,13 @@ use crate::state::{
     NativeQuietTailEpisode, NativeQuietTailPhase, OverlayPresentationBlockVariant,
     OverlayPresentationSnapshot, OverlaySlot, OverlayState,
 };
+use crate::turn_motion::SmoothScene;
+
+mod caption_motion_trace;
+mod caption_scroll;
+#[cfg(windows)]
+mod caption_timer;
+use caption_scroll::LiveTurns;
 
 const EMPTY_OVERLAY_HIDE_DELAY: Duration = Duration::from_millis(500);
 const GPU_READINESS_OWNER_TIMEOUT: Duration = Duration::from_millis(50);
@@ -271,6 +279,7 @@ pub struct PresentationRuntime {
     last_presentation_correlation: Option<PresentationCorrelation>,
     last_presentation_backend: Option<PresentationBackend>,
     pending_presentation_causes: PresentationCauses,
+    confirmation_deadline: Option<Instant>,
     spatial_lock: SpatialReanchorPolicy,
     pending_spatial_diagnostics: Vec<SpatialDiagnostic>,
     handoff_experiment: HandoffExperiment,
@@ -280,6 +289,25 @@ pub struct PresentationRuntime {
     last_renderer_degradation: Option<RendererDegradationSummary>,
     diagnostic_dropped: u64,
     reliable_delivery_failures: u64,
+    scroll: Option<SmoothScene>,
+    prepared_scroll: Option<PreparedScroll>,
+    scroll_cadence: Duration,
+}
+
+#[derive(Clone, Debug)]
+struct PreparedScroll {
+    source: ScrollSource,
+    blocks: Arc<Vec<CaptionBlock>>,
+    turns: LiveTurns,
+    content_identity: u64,
+}
+
+impl PartialEq for PreparedScroll {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.blocks, &other.blocks)
+            && self.turns == other.turns
+            && self.source.generation() == other.source.generation()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -287,7 +315,7 @@ struct RetainedFrame {
     frame: Arc<RenderedFrame>,
     scene_generation: u64,
     render_generation: u64,
-    blocks: Vec<CaptionBlock>,
+    blocks: Arc<Vec<CaptionBlock>>,
     presentation: CaptionPresentation,
     backend: PresentationBackend,
     openvr_adapter_identity: crate::presentation::AdapterIdentity,
@@ -380,6 +408,7 @@ impl PresentationRuntime {
                 });
                 causes
             },
+            confirmation_deadline: None,
             spatial_lock,
             pending_spatial_diagnostics: spatial_result.diagnostics,
             spatial_pose_unavailable: false,
@@ -389,6 +418,9 @@ impl PresentationRuntime {
             last_renderer_degradation: None,
             diagnostic_dropped: 0,
             reliable_delivery_failures: 0,
+            scroll: None,
+            prepared_scroll: None,
+            scroll_cadence: Duration::ZERO,
         };
         if runtime.state.seed_snapshot(&snapshot) {
             runtime.redraw_requested = true;
@@ -430,10 +462,12 @@ impl PresentationRuntime {
                 current_revision,
             };
         }
-        self.retained_frame = None;
-
         let previous_calibration = self.state.calibration().clone();
         let visual_changed = self.state.apply_snapshot(&snapshot);
+        let visual_changed = self.reconcile_scroll(
+            visual_changed,
+            previous_calibration != snapshot.calibration,
+        );
         let spatial_reanchor_was_pending = self.spatial_lock.pending().is_some();
         self.pending_spatial_diagnostics.extend(
             self.spatial_lock
@@ -551,6 +585,9 @@ impl PresentationRuntime {
         if self.stopped {
             return false;
         }
+        if let Some(scroll) = &mut self.scroll {
+            scroll.cancel_motion();
+        }
         self.redraw_requested = true;
         self.pending_presentation_causes.insert(PresentationCause {
             kind: PresentationCauseKind::ExternalRetry,
@@ -581,8 +618,13 @@ impl PresentationRuntime {
     }
 
     fn retain_failed_presentation_causes(&mut self, correlation: PresentationCorrelation) {
-        self.pending_presentation_causes
-            .merge(correlation.logical_causes);
+        let mut causes = correlation.logical_causes;
+        causes.remove(PresentationCause {
+            kind: PresentationCauseKind::CaptionMotion,
+            channel: None,
+            trigger_generation: None,
+        });
+        self.pending_presentation_causes.merge(causes);
     }
 
     fn retained_frame_matches(
@@ -600,7 +642,11 @@ impl PresentationRuntime {
             && !self.spatial_pose_retry_pending()
             && self.retained_frame.as_ref().is_some_and(|retained| {
                 retained.scene_generation == self.state.snapshot().revision
-                    && retained.blocks == blocks
+                    && retained.blocks.as_slice() == blocks
+                    && !retained.frame.is_fully_transparent()
+                    && retained.frame.sampled_shift() == 0.
+                    && (self.scroll.is_none() || self.prepared_scroll.as_ref().is_some_and(|p|
+                        retained.frame.source_generation() == Some(p.source.generation())))
                     && retained.presentation == *presentation
                     && retained.backend == backend
                     && retained.openvr_adapter_identity == openvr_adapter_identity
@@ -681,6 +727,8 @@ impl PresentationRuntime {
         self.stopped = true;
         self.redraw_requested = false;
         self.hide_deadline = None;
+        self.scroll = None;
+        self.prepared_scroll = None;
         self.retained_frame = None;
         self.overlay_visible = false;
         self.first_texture_submitted = false;
@@ -738,6 +786,79 @@ impl PresentationRuntime {
             .map(|_| ())
     }
 
+    async fn wait_for_producer(
+        &mut self,
+        renderer: &CaptionRenderer,
+        bridge: &mut BridgeClient,
+        preemptible: bool,
+        handoff: Option<(PresentationCorrelation, PresentationBackend)>,
+    ) -> Result<Option<FrameCycleOutcome>, RuntimeFailure> {
+        let started = Instant::now();
+        let cancellation = ReadinessCancellation::default();
+        let mut producer = Box::pin(renderer.prepare_frame_for_submission(&cancellation));
+        let first_poll = producer.as_mut().now_or_never();
+        let mut readiness = Box::pin(async {
+            match first_poll {
+                Some(done) => done,
+                None => producer.await,
+            }
+        });
+        let mut preempted = None;
+        let outcome = if preemptible {
+            let deadline = started + GPU_READINESS_OWNER_TIMEOUT;
+            let mut ignored = 0;
+            loop {
+                tokio::select! {
+                    biased;
+                    message = bridge.next_message() => {
+                        match message {
+                            Ok(BridgeIncoming::HealthChallenge(challenge)) => {
+                                self.emit_readiness_health_status(bridge, challenge.challenge_id).await?;
+                            }
+                            Ok(BridgeIncoming::Heartbeat) => {}
+                            other => {
+                                preempted = Some(other);
+                                cancellation.cancel();
+                                break readiness.as_mut().now_or_never()
+                                    .unwrap_or(ReadinessOutcome::Cancelled);
+                            }
+                        }
+                        if Instant::now() >= deadline {
+                            break ReadinessOutcome::TimedOut;
+                        }
+                        ignored += 1;
+                        if ignored == MAX_IGNORED_MESSAGES_BEFORE_READINESS_POLL {
+                            ignored = 0;
+                            if let Some(done) = readiness.as_mut().now_or_never() {
+                                break done;
+                            }
+                        }
+                    }
+                    _ = sleep_until(deadline) => break ReadinessOutcome::TimedOut,
+                    done = &mut readiness => break done,
+                }
+            }
+        } else {
+            readiness.await
+        };
+        if let Some((correlation, backend)) = handoff {
+            self.presentation_diagnostics.record_readiness(
+                correlation, backend, outcome, duration_us(started.elapsed()),
+            );
+            if preempted.is_some() || outcome != ReadinessOutcome::Ready {
+                self.retain_failed_presentation_causes(correlation);
+            }
+        }
+        match outcome {
+            ReadinessOutcome::NativeFailed(failure) => Err(RuntimeFailure::ReadinessNative(failure)),
+            ReadinessOutcome::Failed => Err(RuntimeFailure::ReadinessFailed),
+            _ if preempted.is_some() => Ok(preempted.map(FrameCycleOutcome::Preempted)),
+            ReadinessOutcome::Cancelled => Err(RuntimeFailure::ReadinessCancelled),
+            ReadinessOutcome::TimedOut => Err(RuntimeFailure::ReadinessTimedOut),
+            ReadinessOutcome::Ready => Ok(None),
+        }
+    }
+
     async fn submit_frame_if_needed_with_timing<S: OverlayFrameSubmitter>(
         &mut self,
         renderer: &CaptionRenderer,
@@ -747,16 +868,11 @@ impl PresentationRuntime {
         preemptible: bool,
     ) -> Result<FrameCycleOutcome, RuntimeFailure> {
         if renderer.has_incomplete_producer() {
-            let retained_observer = ReadinessCancellation::default();
-            match renderer
-                .prepare_frame_for_submission(&retained_observer)
-                .await
-            {
-                ReadinessOutcome::Ready => {}
-                ReadinessOutcome::TimedOut => return Err(RuntimeFailure::ReadinessTimedOut),
-                ReadinessOutcome::Cancelled => return Err(RuntimeFailure::ReadinessCancelled),
-                ReadinessOutcome::Failed => return Err(RuntimeFailure::ReadinessFailed),
-                ReadinessOutcome::NativeFailed(failure) => return Err(RuntimeFailure::ReadinessNative(failure)),
+            if self.scroll.is_some() && self.visibility_request_pending != Some(false) {
+                self.handle_hide_deadline(openvr).await?;
+            }
+            if let Some(preempted) = self.wait_for_producer(renderer, bridge, preemptible, None).await? {
+                return Ok(preempted);
             }
         }
         if self.stopped {
@@ -766,16 +882,51 @@ impl PresentationRuntime {
             return Ok(FrameCycleOutcome::NoWork);
         }
 
+        let mut recompose = false;
+        loop {
+            if let Some(outcome) = self.try_submit_frame(
+                renderer, openvr, bridge, logger, preemptible, recompose,
+            ).await? {
+                return Ok(outcome);
+            }
+            recompose = true;
+        }
+    }
+
+    async fn try_submit_frame<S: OverlayFrameSubmitter>(
+        &mut self,
+        renderer: &CaptionRenderer,
+        openvr: &mut S,
+        bridge: &mut BridgeClient,
+        logger: &OverlayLogger,
+        preemptible: bool,
+        recompose: bool,
+    ) -> Result<Option<FrameCycleOutcome>, RuntimeFailure> {
         let prepare_started = Instant::now();
+        let mut expires_at = self.prepared_scroll.as_ref().and_then(|p| p.turns.next_expiry());
+        let retired = expires_at.is_some_and(|end| end <= prepare_started);
+        if retired {
+            self.prepared_scroll = None;
+        }
+        let turns = if let Some(prepared) = &self.prepared_scroll {
+            prepared.turns
+        } else if self.scroll.is_some() {
+            let turns = LiveTurns::from_state(&self.state, prepare_started);
+            expires_at = turns.next_expiry();
+            turns
+        } else {
+            LiveTurns::default()
+        };
         let presentation = CaptionPresentation {
             background_alpha: self.state.calibration().background_alpha,
             text_scale: self.state.calibration().text_scale,
-            speaker_divider: self.state.speaker_divider(),
+            speaker_divider: !turns.expired.contains(&true) && self.state.speaker_divider(),
         };
-        renderer.set_presentation(presentation.clone());
-        openvr
-            .apply_calibration(self.state.calibration())
-            .map_err(|error| RuntimeFailure::OpenVr(error.native_failure().at("calibration")))?;
+        if self.prepared_scroll.is_none() {
+            renderer.set_presentation(presentation.clone());
+            openvr.apply_calibration(self.state.calibration())
+                .map_err(|error| RuntimeFailure::OpenVr(error.native_failure().at("calibration")))?;
+        }
 
         let presentation_backend = renderer.presentation_backend();
         let openvr_adapter_identity = renderer.openvr_adapter_identity();
@@ -786,9 +937,21 @@ impl PresentationRuntime {
             renderer.adapter_match(openvr_adapter_identity),
         );
         let scene_generation = self.state.snapshot().revision;
-        let presentation_causes = std::mem::take(&mut self.pending_presentation_causes);
-        let blocks = self.caption_blocks();
-        let cached_rehandoff = !renderer.has_incomplete_producer()
+        let mut presentation_causes = std::mem::take(&mut self.pending_presentation_causes);
+        let blocks = self.prepared_scroll.as_ref().map(|p| p.blocks.clone())
+            .unwrap_or_else(|| Arc::new(self.live_caption_blocks(turns)));
+        let moving = retired || recompose || self.scroll.as_ref().is_some_and(|scene| {
+            !scene.at_rest() || scene.next_due(self.scroll_cadence).is_some_and(|due| due <= prepare_started)
+        });
+        if moving {
+            presentation_causes.insert(PresentationCause {
+                kind: PresentationCauseKind::CaptionMotion,
+                channel: None,
+                trigger_generation: None,
+            });
+        }
+        let cached_rehandoff = !moving
+            && !renderer.has_incomplete_producer()
             && self.retained_frame_matches(
                 &blocks,
                 &presentation,
@@ -802,6 +965,7 @@ impl PresentationRuntime {
             .as_ref()
             .filter(|_| cached_rehandoff)
             .map(|retained| retained.content_identity)
+            .or_else(|| self.prepared_scroll.as_ref().map(|p| p.content_identity))
             .or_else(|| Some(frame_content_identity(&blocks, &presentation)));
         let handoff_mode = if cached_rehandoff {
             HandoffMode::CachedFrameRehandoff
@@ -825,7 +989,7 @@ impl PresentationRuntime {
             );
             self.pending_logical_revision_acceptance = false;
         }
-        let presentation_correlation = if cached_rehandoff {
+        let mut presentation_correlation = if cached_rehandoff {
             let retained_render_generation = self
                 .retained_frame
                 .as_ref()
@@ -865,29 +1029,61 @@ impl PresentationRuntime {
             && self.visibility_request_pending != Some(true);
         if has_drawable_text {
             self.hide_deadline = None;
+        } else if self.scroll.is_some() {
+            if self.visibility_request_pending != Some(false) {
+                self.handle_hide_deadline(openvr).await?;
+            }
         } else if self.first_texture_submitted
             && (self.overlay_visible || self.visibility_request_pending == Some(true))
             && self.hide_deadline.is_none()
         {
             self.hide_deadline = Some(Instant::now() + EMPTY_OVERLAY_HIDE_DELAY);
         }
-        let retained_before_cycle = self.retained_frame.take();
         let render_started = Instant::now();
-        let (frame, fresh_render) = if cached_rehandoff {
-            (
-                retained_before_cycle
-                    .expect("matching retained frame remains available")
-                    .frame,
-                false,
-            )
+        let mut next_scroll = None;
+        let (mut frame, fresh_render) = if cached_rehandoff {
+            (self.retained_frame.as_ref().unwrap().frame.clone(), false)
         } else {
-            drop(retained_before_cycle);
-            let render_result = if blocks.is_empty() {
+            if self.scroll.is_none() {
+                self.retained_frame = None;
+            }
+            let render_result = if let Some(scene) = &self.scroll {
+                (|| {
+                    let geometry = Geometry::new(presentation.text_scale);
+                    let reuse = self.prepared_scroll.as_ref().is_some_and(|p|
+                        renderer.scroll_source_is_current(&p.source) && !p.source.canonical_exception());
+                    let mut candidate = scene.clone();
+                    if !reuse {
+                        let source = renderer.prepare_scroll_source(blocks.as_ref().clone(), geometry)?;
+                        self.prepared_scroll = Some(PreparedScroll {
+                            source, blocks: blocks.clone(), turns, content_identity: content_identity.unwrap(),
+                        });
+                    }
+                    let source = &self.prepared_scroll.as_ref().unwrap().source;
+                    if !reuse || scene.next_due(self.scroll_cadence).is_none()
+                        || !self.retained_frame.as_ref().is_some_and(|f|
+                            f.frame.source_generation() == Some(source.generation()))
+                    {
+                        candidate.change(&blocks, geometry, source, self.first_texture_submitted);
+                        candidate.set_expirations(turns.deadlines);
+                    }
+                    let sampled_at = Instant::now();
+                    let pose = candidate.sample(sampled_at);
+                    let frame = renderer.compose_turns(source, pose.shifts, pose.alpha)?;
+                    next_scroll = Some((candidate, pose, sampled_at));
+                    Ok(frame)
+                })()
+            } else if blocks.is_empty() {
                 renderer.render_empty_frame()
             } else {
-                renderer.render_blocks_with_debug_overlay(blocks.clone(), None)
+                renderer.render_blocks_with_debug_overlay(blocks.as_ref().clone(), None)
             };
             let cpu_render_us = duration_us(render_started.elapsed());
+            if recompose {
+                self.presentation_diagnostics.configure_event_metadata(
+                    "terminal_pose_recompose", handoff_mode, content_identity,
+                );
+            }
             self.presentation_diagnostics.record_render_return(
                 presentation_correlation,
                 presentation_backend,
@@ -899,7 +1095,7 @@ impl PresentationRuntime {
                 Ok(frame) => (Arc::new(frame), true),
                 Err(error) => {
                     self.retain_failed_presentation_causes(presentation_correlation);
-                    return Err(RuntimeFailure::Render(error.native_failure().at("render_frame")));
+                    return Err(RuntimeFailure::Render(error.frame_failure()));
                 }
             }
         };
@@ -908,79 +1104,13 @@ impl PresentationRuntime {
                 .await?;
         }
         let self_block_count = visible_self_block_count(frame.layout());
-        let readiness_cancellation = ReadinessCancellation::default();
-        let readiness_started = Instant::now();
-        if self.stopped {
-            readiness_cancellation.cancel();
+        if let Some(preempted) = self.wait_for_producer(renderer, bridge, preemptible,
+            Some((presentation_correlation, presentation_backend))).await? {
+            return Ok(Some(preempted));
         }
-        let mut readiness =
-            Box::pin(renderer.prepare_frame_for_submission(&readiness_cancellation));
-        let mut pending_message = None;
-        let readiness_deadline = Instant::now() + GPU_READINESS_OWNER_TIMEOUT;
-        let mut ignored_message_count = 0usize;
-        let readiness_outcome = if preemptible {
-            loop {
-                tokio::select! {
-                    biased;
-                    message = bridge.next_message() => {
-                        let health_challenge = match &message {
-                            Ok(BridgeIncoming::HealthChallenge(challenge)) => {
-                                self.emit_readiness_health_status(
-                                    bridge,
-                                    challenge.challenge_id,
-                                )
-                                .await?;
-                                true
-                            }
-                            _ => false,
-                        };
-                        let ignored =
-                            health_challenge || matches!(message, Ok(BridgeIncoming::Heartbeat));
-                        if ignored {
-                            if Instant::now() >= readiness_deadline {
-                                break ReadinessOutcome::TimedOut;
-                            }
-                            ignored_message_count += 1;
-                            if ignored_message_count >= MAX_IGNORED_MESSAGES_BEFORE_READINESS_POLL {
-                                ignored_message_count = 0;
-                                if let Some(outcome) = readiness.as_mut().now_or_never() {
-                                    break outcome;
-                                }
-                            }
-                            continue;
-                        }
-                        readiness_cancellation.cancel();
-                        pending_message = Some(message);
-                        break readiness.await;
-                    }
-                    _ = sleep_until(readiness_deadline) => break ReadinessOutcome::TimedOut,
-                    outcome = &mut readiness => break outcome,
-                }
-            }
-        } else {
-            readiness.await
-        };
-        self.presentation_diagnostics.record_readiness(
-            presentation_correlation,
-            presentation_backend,
-            readiness_outcome,
-            duration_us(readiness_started.elapsed()),
-        );
-        if readiness_outcome != ReadinessOutcome::Ready {
+        if expires_at.is_some_and(|end| Instant::now() >= end) {
             self.retain_failed_presentation_causes(presentation_correlation);
-            if readiness_outcome == ReadinessOutcome::Cancelled && pending_message.is_some() {
-                return Ok(FrameCycleOutcome::Preempted(
-                    pending_message.expect("cancelled readiness has pending message"),
-                ));
-            }
-            let failure = match readiness_outcome {
-                ReadinessOutcome::TimedOut => RuntimeFailure::ReadinessTimedOut,
-                ReadinessOutcome::Cancelled => RuntimeFailure::ReadinessCancelled,
-                ReadinessOutcome::Failed => RuntimeFailure::ReadinessFailed,
-                ReadinessOutcome::NativeFailed(failure) => RuntimeFailure::ReadinessNative(failure),
-                ReadinessOutcome::Ready => unreachable!(),
-            };
-            return Err(failure);
+            return Ok(None);
         }
         if has_drawable_text {
             if let Some(pending) = self.spatial_lock.pending() {
@@ -993,13 +1123,16 @@ impl PresentationRuntime {
                     Ok(SpatialReanchorOutcome::PoseUnavailable) => {
                         self.spatial_pose_unavailable = true;
                         self.redraw_requested = true;
+                        if let Some(scroll) = &mut self.scroll {
+                            scroll.cancel_motion();
+                        }
                         self.retain_failed_presentation_causes(presentation_correlation);
                         self.pending_spatial_diagnostics.push(SpatialDiagnostic(format!(
                             "spatial_reanchor_pose_unavailable reason={} revision={scene_generation}",
                             pending.reason.as_str()
                         )));
                         self.emit_pending_spatial_diagnostics(logger).await;
-                        return Ok(FrameCycleOutcome::NoWork);
+                        return Ok(Some(FrameCycleOutcome::NoWork));
                     }
                     Err(error) => {
                         self.retain_failed_presentation_causes(presentation_correlation);
@@ -1017,10 +1150,54 @@ impl PresentationRuntime {
             handoff_mode,
             content_identity,
         );
+        if let Some((scene, pose, sampled_at)) = next_scroll.as_mut() {
+            let now = Instant::now();
+            if scene.deadline().is_some_and(|t| *sampled_at < t && now >= t)
+                && (pose.shifts != [0.; 2] || pose.alpha != [1.; 2])
+            {
+                *pose = scene.sample(now);
+                presentation_correlation = self.presentation_diagnostics
+                    .begin_presentation(scene_generation, presentation_causes)
+                    .expect("active presentation diagnostics owner");
+                self.presentation_diagnostics.configure_event_metadata(
+                    "terminal_pose_recompose", handoff_mode, content_identity,
+                );
+                let started = Instant::now();
+                let rest = renderer.compose_turns(
+                    &self.prepared_scroll.as_ref().unwrap().source, pose.shifts, pose.alpha,
+                );
+                self.presentation_diagnostics.record_render_return(
+                    presentation_correlation, presentation_backend, rest.is_ok(), 0, duration_us(started.elapsed()),
+                );
+                frame = Arc::new(rest.map_err(|e| {
+                    self.retain_failed_presentation_causes(presentation_correlation);
+                    RuntimeFailure::Render(e.frame_failure())
+                })?);
+                if let Some(preempted) = self.wait_for_producer(renderer, bridge, preemptible,
+                    Some((presentation_correlation, presentation_backend))).await? {
+                    return Ok(Some(preempted));
+                }
+            }
+            if !renderer.scroll_frame_is_pending(&frame) {
+                self.retain_failed_presentation_causes(presentation_correlation);
+                return Err(RuntimeFailure::Render(NativeFailure::new("superseded_scroll_output", None)));
+            }
+        }
+        if expires_at.is_some_and(|end| Instant::now() >= end) {
+            self.retain_failed_presentation_causes(presentation_correlation);
+            return Ok(None);
+        }
+        if self.confirmation_deadline.is_some_and(|deadline| Instant::now() > deadline)
+            && presentation_correlation.logical_causes.is_confirmation_only()
+        {
+            self.redraw_requested = false;
+            return Ok(Some(FrameCycleOutcome::NoWork));
+        }
         self.presentation_diagnostics
             .record_submission_attempt(presentation_correlation, presentation_backend);
         let submission_started = Instant::now();
         let submission_result = openvr.submit_frame(&frame);
+        let submitted_at = Instant::now();
         self.presentation_diagnostics.record_submission_return(
             presentation_correlation,
             presentation_backend,
@@ -1032,6 +1209,21 @@ impl PresentationRuntime {
             self.retain_failed_presentation_causes(presentation_correlation);
             return Err(RuntimeFailure::OpenVr(error.native_failure().at("submit_frame")));
         }
+        if let Some((mut scene, pose, _)) = next_scroll {
+            renderer.commit_scroll_frame(&frame);
+            scene.accept(pose, submitted_at);
+            self.scroll = Some(scene);
+        }
+        self.retained_frame = (self.scroll.is_some() || has_drawable_text).then(|| RetainedFrame {
+            frame, scene_generation, render_generation: presentation_correlation.render_generation,
+            blocks, presentation, backend: presentation_backend, openvr_adapter_identity,
+            renderer_adapter_identity, content_identity: content_identity.unwrap(),
+        });
+        self.last_presentation_correlation = Some(presentation_correlation);
+        self.last_presentation_backend = Some(presentation_backend);
+        let first_submission = !self.first_texture_submitted;
+        self.first_texture_submitted = true;
+        self.last_submitted_had_self = self_block_count > 0;
         #[cfg(windows)]
         renderer.flush_submitted_frame();
         if should_show_after_submit {
@@ -1065,38 +1257,21 @@ impl PresentationRuntime {
                 return Err(RuntimeFailure::OpenVr(error.native_failure().at("show_overlay")));
             }
         }
-        if !has_drawable_text && self.first_texture_submitted {
+        if self.scroll.is_none() && !has_drawable_text && !first_submission {
             self.hide_deadline = Some(Instant::now() + EMPTY_OVERLAY_HIDE_DELAY);
         }
         self.emit_pending_spatial_diagnostics(logger).await;
-        self.last_presentation_correlation = Some(presentation_correlation);
-
-        self.last_presentation_backend = Some(presentation_backend);
-        self.last_submitted_had_self = self_block_count > 0;
         self.redraw_requested = false;
 
-        if !self.first_texture_submitted {
-            self.first_texture_submitted = true;
+        if !self.ready {
             self.emit_ready(bridge, logger).await?;
         }
 
-        self.retained_frame = has_drawable_text.then(|| RetainedFrame {
-            frame,
-            scene_generation,
-            render_generation: presentation_correlation.render_generation,
-            blocks,
-            presentation,
-            backend: presentation_backend,
-            openvr_adapter_identity,
-            renderer_adapter_identity,
-            content_identity: content_identity.expect("frame identity is always computed"),
-        });
-
-        Ok(if cached_rehandoff {
+        Ok(Some(if cached_rehandoff {
             FrameCycleOutcome::CachedFrameRehandoff
         } else {
             FrameCycleOutcome::Submitted
-        })
+        }))
     }
 
     pub async fn run_event_loop<S: OverlayFrameSubmitter>(
@@ -1121,13 +1296,13 @@ impl PresentationRuntime {
                 }
             };
             if let Some(message) = message {
-                let (continue_running, preempted_message) = self
-                    .handle_bridge_message(message, renderer, openvr, bridge, logger)
-                    .await?;
-                if !continue_running {
+                if self.admit_bridge_message(message, bridge, logger).await? {
+                    pending_message = self.submit_frame_if_needed_with_timing(
+                        renderer, openvr, bridge, logger, true,
+                    ).await?.pending_message();
+                } else if self.stopped {
                     return Ok(());
                 }
-                pending_message = preempted_message;
             }
         }
     }
@@ -1139,49 +1314,37 @@ impl PresentationRuntime {
         bridge: &mut BridgeClient,
         logger: &OverlayLogger,
     ) -> Result<(), RuntimeFailure> {
-        let mut pending_message = match self
-            .submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true)
-            .await?
-        {
-            FrameCycleOutcome::Preempted(message) => Some(message),
-            FrameCycleOutcome::Submitted
-            | FrameCycleOutcome::CachedFrameRehandoff
-            | FrameCycleOutcome::NoWork => None,
-        };
-        while let Some(message) = pending_message.take() {
-            let (continue_running, next_message) = self
-                .handle_bridge_message(message, renderer, openvr, bridge, logger)
-                .await?;
-            if !continue_running {
-                return Ok(());
-            }
-            pending_message = if next_message.is_some() || !self.redraw_requested {
-                next_message
-            } else {
-                match self
-                    .submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true)
-                    .await?
-                {
-                    FrameCycleOutcome::Preempted(message) => Some(message),
-                    FrameCycleOutcome::Submitted
-                    | FrameCycleOutcome::CachedFrameRehandoff
-                    | FrameCycleOutcome::NoWork => None,
-                }
-            };
-        }
-        Ok(())
+        self.submit_initial_frame_cycle(renderer, openvr, bridge, logger).await.map(drop)
     }
 
-    async fn handle_bridge_message<S: OverlayFrameSubmitter>(
+    async fn submit_initial_frame_cycle<S: OverlayFrameSubmitter>(
         &mut self,
-        message: Result<BridgeIncoming, BridgeError>,
         renderer: &CaptionRenderer,
         openvr: &mut S,
         bridge: &mut BridgeClient,
         logger: &OverlayLogger,
-    ) -> Result<(bool, Option<Result<BridgeIncoming, BridgeError>>), RuntimeFailure> {
+    ) -> Result<FrameCycleOutcome, RuntimeFailure> {
+        loop {
+            match self.submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true).await? {
+                FrameCycleOutcome::Preempted(message) => {
+                    self.admit_bridge_message(message, bridge, logger).await?;
+                    if self.stopped {
+                        return Ok(FrameCycleOutcome::NoWork);
+                    }
+                }
+                outcome => return Ok(outcome),
+            }
+        }
+    }
+
+    async fn admit_bridge_message(
+        &mut self,
+        message: Result<BridgeIncoming, BridgeError>,
+        bridge: &mut BridgeClient,
+        logger: &OverlayLogger,
+    ) -> Result<bool, RuntimeFailure> {
         match message {
-            Ok(BridgeIncoming::Heartbeat) => Ok((true, None)),
+            Ok(BridgeIncoming::Heartbeat) => Ok(false),
             Ok(BridgeIncoming::HealthChallenge(challenge)) => {
                 self.emit_owner_status(
                     bridge,
@@ -1194,24 +1357,15 @@ impl PresentationRuntime {
                     None,
                 )
                 .await?;
-                Ok((true, None))
+                Ok(false)
             }
             Ok(BridgeIncoming::Snapshot(snapshot)) => {
                 self.apply_snapshot(snapshot);
-                let pending = self
-                    .submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true)
-                    .await?;
-                Ok((true, pending.pending_message()))
+                Ok(true)
             }
             Ok(BridgeIncoming::Event(event)) => {
                 self.handle_event(event).await?;
-                if self.stopped {
-                    return Ok((false, None));
-                }
-                let pending = self
-                    .submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true)
-                    .await?;
-                Ok((true, pending.pending_message()))
+                Ok(!self.stopped)
             }
             Err(BridgeError::Disconnected) => {
                 logger
@@ -1285,8 +1439,15 @@ impl PresentationRuntime {
     }
 
     fn has_drawable_text(&self) -> bool {
+        if let Some(prepared) = &self.prepared_scroll {
+            if prepared.turns.next_expiry().is_none_or(|end| end > Instant::now()) {
+                return !prepared.blocks.is_empty();
+            }
+        }
+        let turns = self.scroll.as_ref().map_or_else(LiveTurns::default, |_|
+            LiveTurns::from_state(&self.state, Instant::now()));
         self.state.scene().slots().iter().flatten().any(|slot| {
-            has_drawable_caption_text(
+            !turns.expired[slot.slot_index] && has_drawable_caption_text(
                 &slot.primary_text,
                 &slot.secondary_text,
                 slot.secondary_enabled,
@@ -1344,6 +1505,7 @@ fn frame_content_identity(blocks: &[CaptionBlock], presentation: &CaptionPresent
         block.secondary_enabled.hash(&mut hasher);
         block.primary_language.hash(&mut hasher);
         block.secondary_language.hash(&mut hasher);
+        block.readings.hash(&mut hasher);
         block.block_variant.hash(&mut hasher);
         block.channel.hash(&mut hasher);
         block.speaker_style.hash(&mut hasher);
@@ -1393,10 +1555,10 @@ pub struct NativePresentationOwner<S: OverlayFrameSubmitter> {
     readiness_no_progress_timeout: Duration,
     readiness_no_progress_deadline: Option<Instant>,
     readiness_retry_due: Option<Instant>,
-    pose_wait_suspended: bool,
     next_status_due: Instant,
     last_retry_diagnostic_sequence: u64,
     runtime_stop_reason: Option<RuntimeStopReason>,
+    caption_motion_trace_dir: Option<std::path::PathBuf>,
 }
 
 impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
@@ -1434,10 +1596,10 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             readiness_no_progress_timeout: NATIVE_READINESS_NO_PROGRESS_TIMEOUT,
             readiness_no_progress_deadline: None,
             readiness_retry_due: None,
-            pose_wait_suspended: false,
             next_status_due: Instant::now(),
             last_retry_diagnostic_sequence: 0,
             runtime_stop_reason: None,
+            caption_motion_trace_dir: None,
         }
     }
 
@@ -1453,9 +1615,23 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         owner
     }
 
+    fn configure_caption_motion_trace(&mut self, log_dir: &Path, option: Option<&std::ffi::OsStr>) {
+        if caption_motion_trace::requested(option) {
+            self.caption_motion_trace_dir = Some(log_dir.to_path_buf());
+            self.runtime
+                .presentation_diagnostics
+                .retain_for_shutdown_trace();
+        }
+    }
+
     #[doc(hidden)]
     pub fn set_handoff_experiment_for_test(&mut self, experiment: HandoffExperiment) {
         self.runtime.configure_handoff_experiment(experiment);
+    }
+
+    #[doc(hidden)]
+    pub fn set_caption_motion_for_test(&mut self, refresh_hz: f32) {
+        self.runtime.configure_caption_motion(CaptionMotion::select(None, Some(refresh_hz)));
     }
 
     #[doc(hidden)]
@@ -1776,26 +1952,53 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         Ok(())
     }
 
+    fn confirmation_scene(&self) -> Option<&SmoothScene> {
+        self.runtime.scroll.as_ref().filter(|_| self.runtime.handoff_experiment == HandoffExperiment::Off)
+    }
+
+    fn fresh_wake(&self, schedule: &NativeFreshSchedule) -> Instant {
+        let Some(scene) = self.confirmation_scene() else {
+            return schedule.next_due;
+        };
+        let expiry = schedule.deadline + Duration::from_nanos(1);
+        if !scene.at_rest() {
+            return expiry;
+        }
+        let due = scene.last_publication().map_or(schedule.next_due, |published| {
+            schedule.next_due.max(published + self.retry_policy.cadence)
+        });
+        if scene.next_due(self.runtime.scroll_cadence).is_some_and(|tick| tick <= due) {
+            return expiry;
+        }
+        due.min(expiry)
+    }
+
     fn next_fresh_due(&self) -> Option<Instant> {
         if self.runtime.spatial_pose_retry_pending() {
             return None;
         }
         self.retry_episodes
             .schedules()
-            .map(|schedule| schedule.next_due)
+            .map(|schedule| self.fresh_wake(schedule))
             .min()
     }
 
-    fn next_retry_wake(&self) -> Option<Instant> {
+    fn next_scroll_due(&self) -> Option<Instant> {
+        self.runtime.scroll.as_ref().filter(|_| !self.runtime.redraw_requested
+            && self.readiness_retry_due.is_none() && !self.runtime.spatial_pose_retry_pending())
+            .and_then(|s| s.next_due(self.runtime.scroll_cadence))
+    }
+
+    fn next_retry_wake(&self, scroll_due: Option<Instant>) -> Instant {
         [
             self.next_fresh_due(),
             self.readiness_retry_due,
             self.readiness_no_progress_deadline,
-            Some(self.next_status_due),
+            scroll_due,
         ]
         .into_iter()
         .flatten()
-        .min()
+        .fold(self.next_status_due, Instant::min)
     }
 
     fn arm_due_deadline(&mut self) {
@@ -1896,7 +2099,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         result: Result<(), RuntimeFailure>,
     ) -> Result<(), RuntimeFailure> {
         let primary_failure_reason = result.as_ref().err().map(RuntimeFailure::failure_reason);
-        let cleanup_result = self.teardown();
+        let cleanup_result = self.teardown().await;
         self.flush_retry_diagnostics(bridge, logger).await;
         let cleanup_failure_reason = cleanup_result
             .as_ref()
@@ -1941,11 +2144,43 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                     .map_err(|error| RuntimeFailure::Bridge(error.to_string())),
             },
         };
+        if let Some(directory) = self.caption_motion_trace_dir.take() {
+            let (records, dropped_records) =
+                self.runtime.presentation_diagnostics.take_shutdown_trace();
+            let primary_failure_reason = primary_failure_reason.or_else(|| {
+                if cleanup_failure_reason.is_none() {
+                    outcome.as_ref().err().map(RuntimeFailure::failure_reason)
+                } else {
+                    None
+                }
+            });
+            let trace = caption_motion_trace::ShutdownTrace {
+                schema_version: 1,
+                records,
+                dropped_records,
+                logger_dropped_records: logger.dropped_records(),
+                reliable_delivery_failures: logger.reliable_delivery_failures(),
+                completed: outcome.is_ok(),
+                primary_failure_reason,
+                cleanup_failure_reason,
+            };
+            if let Err(error) = trace.write_to(&directory) {
+                let _ = logger
+                    .warn(format!(
+                        "caption_motion_trace_write_failed kind={:?}",
+                        error.kind()
+                    ))
+                    .await;
+            }
+        }
         outcome
     }
 
     fn note_readiness_timeout(&mut self) -> Result<(), RuntimeFailure> {
         let now = Instant::now();
+        if let Some(scroll) = &mut self.runtime.scroll {
+            scroll.cancel_motion();
+        }
         self.readiness_timeouts_since_success =
             self.readiness_timeouts_since_success.saturating_add(1);
         let deadline = *self
@@ -1961,17 +2196,47 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         Ok(())
     }
 
-    async fn complete_frame_cycle(
+    async fn present_due_frame(
+        &mut self,
+        bridge: &mut BridgeClient,
+        logger: &OverlayLogger,
+    ) -> Result<Option<FrameCycleOutcome>, RuntimeFailure> {
+        let causes = self.runtime.pending_presentation_causes;
+        if causes.is_confirmation_only() && self.confirmation_scene().is_some() {
+            let deadline = self.retry_episodes.schedules()
+                .filter(|schedule| causes.contains(Self::intent_cause(
+                    schedule, PresentationCauseKind::NativeFreshRetry,
+                )))
+                .map(|schedule| schedule.deadline)
+                .max();
+            if deadline.is_none_or(|end| Instant::now() > end) {
+                self.runtime.pending_presentation_causes = PresentationCauses::default();
+                self.runtime.clear_redraw_flag();
+                self.complete_due_progress();
+                return Ok(Some(FrameCycleOutcome::NoWork));
+            }
+            self.runtime.confirmation_deadline = deadline;
+        }
+        let renderer = self.renderer.as_ref().expect("active renderer");
+        let openvr = self.openvr.as_mut().expect("active OpenVR session");
+        let result = self.runtime.submit_frame_if_needed_with_timing(
+            renderer, openvr, bridge, logger, true,
+        ).await;
+        if self.runtime.confirmation_deadline.take().is_some()
+            && matches!(result, Ok(FrameCycleOutcome::NoWork))
+            && !self.runtime.redraw_requested()
+        {
+            self.complete_due_progress();
+        }
+        self.complete_frame_cycle(result)
+    }
+
+    fn complete_frame_cycle(
         &mut self,
         result: Result<FrameCycleOutcome, RuntimeFailure>,
-        _logger: &OverlayLogger,
     ) -> Result<Option<FrameCycleOutcome>, RuntimeFailure> {
-        if self.pose_wait_suspended && !self.runtime.spatial_pose_retry_pending() {
-            self.pose_wait_suspended = false;
-        }
         match result {
             Ok(FrameCycleOutcome::NoWork) if self.runtime.spatial_pose_retry_pending() => {
-                self.pose_wait_suspended = true;
                 self.complete_due_progress();
                 self.readiness_retry_due = Some(Instant::now() + self.retry_policy.cadence);
                 Ok(Some(FrameCycleOutcome::NoWork))
@@ -1988,7 +2253,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
     fn due_fresh_channels(&self, now: Instant) -> Vec<FreshRetryChannel> {
         self.retry_episodes
             .schedules()
-            .filter(|schedule| schedule.next_due <= now)
+            .filter(|schedule| self.fresh_wake(schedule) <= now)
             .map(|schedule| schedule.channel)
             .collect()
     }
@@ -1996,7 +2261,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
     fn active_fresh_schedules(&self, now: Instant) -> Vec<NativeFreshSchedule> {
         self.retry_episodes
             .schedules()
-            .filter(|schedule| schedule.next_due <= now && now <= schedule.deadline)
+            .filter(|schedule| self.fresh_wake(schedule) <= now && now <= schedule.deadline)
             .cloned()
             .collect()
     }
@@ -2011,7 +2276,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             .schedules()
             .filter(|schedule| {
                 now <= schedule.deadline
-                    && (schedule.next_due <= now
+                    && (self.fresh_wake(schedule) <= now
                         || (schedule.completed == 0
                             && schedule.required_scene_generation <= scene_revision
                             && (self.runtime.redraw_requested() || current_handoff_due)))
@@ -2093,24 +2358,17 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         if due.is_empty() {
             return Ok(FrameCycleOutcome::NoWork);
         }
+        self.arm_due_deadline();
+        self.sync_runtime_readiness_status_context();
         self.readiness_retry_due = None;
         for schedule in &due {
             self.runtime
                 .request_fresh_presentation_retry(schedule.channel, schedule.trigger_generation);
         }
-        let attempt = {
-            let renderer = self.renderer.as_ref().expect("active renderer");
-            let openvr = self.openvr.as_mut().expect("active OpenVR session");
-            self.runtime
-                .submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true)
-                .await
-        };
-        let outcome = match attempt {
-            Ok(outcome) => outcome,
-            Err(RuntimeFailure::ReadinessTimedOut) => {
-                self.note_readiness_timeout()?;
-                return Ok(FrameCycleOutcome::NoWork);
-            }
+        let outcome = match self.present_due_frame(bridge, logger).await {
+            Ok(Some(outcome)) => outcome,
+            Ok(None) => return Ok(FrameCycleOutcome::NoWork),
+            Err(RuntimeFailure::ReadinessStalled) => return Err(RuntimeFailure::ReadinessStalled),
             Err(primary_failure) => {
                 for schedule in due {
                     if let Some(active) = self.retry_episodes.fail_matching(&schedule) {
@@ -2163,6 +2421,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         let Some(correlation) = self.runtime.frame_progress().correlation else {
             return Ok(());
         };
+        let completed_at = Instant::now();
         for captured in captured_schedules {
             let channel = captured.channel;
             let current_generation = self.channel_generation(channel);
@@ -2170,7 +2429,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             let Some(active) = self.retry_episodes.schedule(channel) else {
                 continue;
             };
-            if active.expired_at(Instant::now()) {
+            if active.expired_at(completed_at) {
                 let expired = self
                     .retry_episodes
                     .take_schedule(channel)
@@ -2190,11 +2449,18 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             }
             let Some(completed) = self.retry_episodes.complete_matching(
                 captured,
-                Instant::now(),
+                completed_at,
                 self.retry_policy.cadence,
             ) else {
                 continue;
             };
+            if self.confirmation_scene().is_some()
+                && correlation.logical_causes.contains(Self::intent_cause(
+                    captured, PresentationCauseKind::NativeFreshRetry,
+                ))
+            {
+                self.retry_episodes.take_schedule(channel);
+            }
             self.record_fresh_retry(completed, "completed");
         }
         Ok(())
@@ -2236,7 +2502,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                     "phase": schedule.phase,
                     "completed": schedule.completed,
                     "maximum": schedule.max_completed,
-                    "due": schedule.next_due <= now,
+                    "due": self.fresh_wake(schedule) <= now,
                     "expired": schedule.expired_at(now),
                 })
             })
@@ -2269,28 +2535,18 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             let renderer = self.renderer.as_ref().expect("active renderer");
             let openvr = self.openvr.as_mut().expect("active OpenVR session");
             self.runtime
-                .submit_initial_frame_message_aware(renderer, openvr, bridge, logger)
+                .submit_initial_frame_cycle(renderer, openvr, bridge, logger)
                 .await
         };
-        let initial_timed_out = matches!(&initial_result, Err(RuntimeFailure::ReadinessTimedOut));
-        if let Err(error) = initial_result {
-            if !initial_timed_out {
-                return self.finish_run(bridge, logger, Err(error)).await;
+        match self.complete_frame_cycle(initial_result) {
+            Ok(Some(FrameCycleOutcome::Submitted | FrameCycleOutcome::CachedFrameRehandoff)) => {
+                self.capture_successful_attempt();
             }
-            if let Err(error) = self.note_readiness_timeout() {
-                return self.finish_run(bridge, logger, Err(error)).await;
-            }
-        }
-        if self.runtime.spatial_pose_retry_pending() {
-            self.pose_wait_suspended = true;
-            self.complete_due_progress();
-            self.readiness_retry_due = Some(Instant::now() + self.retry_policy.cadence);
+            Ok(_) => {}
+            Err(error) => return self.finish_run(bridge, logger, Err(error)).await,
         }
         if self.runtime.is_stopped() {
             return self.finish_run(bridge, logger, Ok(())).await;
-        }
-        if !initial_timed_out && self.runtime.frame_progress().correlation.is_some() {
-            self.capture_successful_attempt();
         }
         if let Err(error) = self.reconcile_fresh_schedules(logger).await {
             return self.finish_run(bridge, logger, Err(error)).await;
@@ -2389,7 +2645,11 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             Some(visible) => visible != desired_visible,
             None => saw_overlay_hidden && desired_visible,
         };
-        if needs_reassert && self.runtime.visibility_request_pending != Some(desired_visible) {
+        let can_reassert = !desired_visible || self.runtime.scroll.is_none()
+            || self.runtime.retained_frame.as_ref().is_some_and(|r|
+                !r.frame.is_fully_transparent()
+                    && (!self.runtime.redraw_requested || r.scene_generation == self.runtime.state.snapshot().revision));
+        if needs_reassert && can_reassert && self.runtime.visibility_request_pending != Some(desired_visible) {
             self.arm_due_deadline();
             let visibility_result = {
                 let openvr = self.openvr.as_mut().expect("active OpenVR session");
@@ -2412,6 +2672,11 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         logger: &OverlayLogger,
     ) -> Result<(), RuntimeFailure> {
         let mut pending_message = None;
+        #[cfg(windows)]
+        let mut frame_timer = caption_timer::CaptionTimer::default();
+        #[cfg(windows)]
+        let real_time = self.renderer.as_ref()
+            .is_some_and(|renderer| renderer.presentation_backend() != PresentationBackend::Test);
         loop {
             self.flush_retry_diagnostics(bridge, logger).await;
             self.pump_openvr_events(logger, bridge).await?;
@@ -2429,8 +2694,17 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             let message = if let Some(message) = pending_message.take() {
                 Some(message)
             } else {
+                let scroll_due = self.next_scroll_due();
+                let retry_wake = self.next_retry_wake(scroll_due);
+                #[cfg(windows)]
+                let wake = frame_timer.wait(
+                    retry_wake,
+                    real_time && scroll_due.is_some_and(|due| due <= Instant::now() + self.runtime.scroll_cadence * 2),
+                );
+                #[cfg(not(windows))]
+                let wake = sleep_until(retry_wake);
                 tokio::select! {
-                    _ = sleep_until(self.next_retry_wake().unwrap_or_else(Instant::now)), if self.next_retry_wake().is_some() => {
+                    _ = wake => {
                         let now = Instant::now();
                         if self
                             .readiness_no_progress_deadline
@@ -2449,26 +2723,18 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                         }
                         let channels = self.due_fresh_channels(now);
                         if !channels.is_empty() {
-                            self.arm_due_deadline();
-                            self.sync_runtime_readiness_status_context();
                             let outcome = self.run_due_fresh_attempt(channels, bridge, logger).await?;
                             pending_message = outcome.pending_message();
-                        } else if self.readiness_retry_due.is_some_and(|due| due <= now) {
+                        } else if self.readiness_retry_due.is_some_and(|due| due <= now)
+                            || self.next_scroll_due().is_some_and(|due| due <= now)
+                        {
                             self.readiness_retry_due = None;
+                            self.runtime.redraw_requested = true;
                             if self.runtime.has_accepted_due_work() {
                                 self.arm_due_deadline();
                             }
                             self.sync_runtime_readiness_status_context();
-                            let result = {
-                                let renderer = self.renderer.as_ref().expect("active renderer");
-                                let openvr = self.openvr.as_mut().expect("active OpenVR session");
-                                self.runtime
-                                    .submit_frame_if_needed_with_timing(
-                                        renderer, openvr, bridge, logger, true,
-                                    )
-                                    .await
-                            };
-                            if let Some(outcome) = self.complete_frame_cycle(result, logger).await? {
+                            if let Some(outcome) = self.present_due_frame(bridge, logger).await? {
                                 if matches!(&outcome, FrameCycleOutcome::Submitted) {
                                     self.capture_successful_attempt();
                                 }
@@ -2493,15 +2759,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                         }
                         self.sync_runtime_readiness_status_context();
                         self.runtime.request_native_presentation_retry();
-                        let renderer = self.renderer.as_ref().expect("active renderer");
-                        let openvr = self.openvr.as_mut().expect("active OpenVR session");
-                        let result = self
-                            .runtime
-                            .submit_frame_if_needed_with_timing(
-                                renderer, openvr, bridge, logger, true,
-                            )
-                            .await;
-                        match self.complete_frame_cycle(result, logger).await? {
+                        match self.present_due_frame(bridge, logger).await? {
                             Some(outcome) => {
                                 if matches!(&outcome, FrameCycleOutcome::Submitted) {
                                     self.capture_successful_attempt();
@@ -2547,25 +2805,17 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                     Ok(BridgeIncoming::Snapshot(snapshot))
                         if snapshot.revision > self.runtime.state().snapshot().revision
                 );
-                let accepted_due_message = match &message {
-                    Ok(BridgeIncoming::Snapshot(snapshot)) => {
-                        snapshot.revision > self.runtime.state().snapshot().revision
+                if !self.runtime.admit_bridge_message(message, bridge, logger).await? {
+                    if self.runtime.is_stopped() {
+                        return Ok(());
                     }
-                    _ => false,
-                };
-                if accepted_due_message {
+                    continue;
+                }
+                if current_handoff_due && self.runtime.has_accepted_due_work() {
                     self.arm_due_deadline();
                 }
+                self.reconcile_fresh_schedules(logger).await?;
                 self.sync_runtime_readiness_status_context();
-                let message = match message {
-                    Ok(BridgeIncoming::Snapshot(snapshot)) => {
-                        self.runtime.apply_snapshot(snapshot);
-                        self.reconcile_fresh_schedules(logger).await?;
-                        None
-                    }
-                    other => Some(other),
-                };
-                let previous_submission = self.runtime.frame_progress().correlation;
                 let captured_schedules =
                     self.submission_eligible_fresh_schedules(Instant::now(), current_handoff_due);
                 for schedule in &captured_schedules {
@@ -2576,22 +2826,9 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                             PresentationCauseKind::ActiveRetryIntent,
                         ));
                 }
-                let renderer = self.renderer.as_ref().expect("active renderer");
-                let openvr = self.openvr.as_mut().expect("active OpenVR session");
-                let handled = if let Some(message) = message {
-                    self.runtime
-                        .handle_bridge_message(message, renderer, openvr, bridge, logger)
-                        .await
-                } else {
-                    self.runtime
-                        .submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true)
-                        .await
-                        .map(|outcome| (true, outcome.pending_message()))
-                };
-                let (continue_running, preempted_message) = match handled {
-                    Ok(handled) => handled,
-                    Err(RuntimeFailure::ReadinessTimedOut) => {
-                        self.note_readiness_timeout()?;
+                let outcome = match self.present_due_frame(bridge, logger).await {
+                    Ok(Some(outcome)) => outcome,
+                    Ok(None) => {
                         self.remove_temporary_intent_causes(&captured_schedules);
                         continue;
                     }
@@ -2600,17 +2837,11 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                         return Err(error);
                     }
                 };
-                if !continue_running {
-                    self.remove_temporary_intent_causes(&captured_schedules);
-                    return Ok(());
-                }
-                pending_message = preempted_message;
                 if self.runtime.has_accepted_due_work() {
                     self.arm_due_deadline();
                 }
                 self.reconcile_fresh_schedules(logger).await?;
-                let current_submission = self.runtime.frame_progress().correlation;
-                if current_submission != previous_submission && current_submission.is_some() {
+                if matches!(outcome, FrameCycleOutcome::Submitted | FrameCycleOutcome::CachedFrameRehandoff) {
                     self.capture_successful_attempt();
                     self.satisfy_schedules_from_last_submission(
                         logger,
@@ -2621,11 +2852,12 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                 } else {
                     self.remove_temporary_intent_causes(&captured_schedules);
                 }
+                pending_message = outcome.pending_message();
             }
         }
     }
 
-    fn teardown(&mut self) -> Result<(), RuntimeFailure> {
+    async fn teardown(&mut self) -> Result<(), RuntimeFailure> {
         self.retry_sender = None;
         self.retry_receiver.close();
         for schedule in self.retry_episodes.clear() {
@@ -2652,8 +2884,21 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             Ok(())
         };
         self.openvr = None;
+        let drain_result = if let Some(renderer) = self.renderer.as_ref().filter(|r|
+            !self.runtime.scroll_cadence.is_zero() && r.has_incomplete_producer())
+        {
+            let cancellation = ReadinessCancellation::default();
+            match tokio::time::timeout(GPU_READINESS_OWNER_TIMEOUT,
+                renderer.prepare_frame_for_submission(&cancellation)).await {
+                Ok(ReadinessOutcome::Ready) => Ok(()),
+                Ok(ReadinessOutcome::NativeFailed(e)) => Err(RuntimeFailure::ReadinessNative(e)),
+                Ok(ReadinessOutcome::Cancelled) => Err(RuntimeFailure::ReadinessCancelled),
+                Ok(ReadinessOutcome::Failed) => Err(RuntimeFailure::ReadinessFailed),
+                Ok(ReadinessOutcome::TimedOut) | Err(_) => Err(RuntimeFailure::ReadinessTimedOut),
+            }
+        } else { Ok(()) };
         self.renderer = None;
-        cleanup_result
+        cleanup_result.and(drain_result)
     }
 }
 
@@ -2748,7 +2993,7 @@ async fn run_with_manifest_and_profile(
             initialize_runtime_resources(&manifest, &logger).await
         })
         .await;
-        let ((renderer, openvr), mut bridge, snapshot) = match initialized {
+        let ((renderer, openvr, motion), mut bridge, snapshot) = match initialized {
             Ok(initialized) => initialized,
             Err(error) => {
                 emit_startup_failure(&logger, &error).await;
@@ -2756,12 +3001,29 @@ async fn run_with_manifest_and_profile(
             }
         };
 
+        #[cfg(windows)]
+        {
+            let text_scale = snapshot.calibration.text_scale;
+            renderer.set_presentation(CaptionPresentation {
+                text_scale,
+                ..Default::default()
+            });
+            if let Err(error) = renderer.warm_up_caption_motion(Geometry::new(text_scale)) {
+                eprintln!("Caption motion warm-up failed: {error}");
+            }
+        }
+
         let mut owner = NativePresentationOwner::new_with_profile_and_experiment(
             snapshot,
             renderer,
             openvr,
             quiet_tail_profile,
             handoff_experiment,
+        );
+        owner.runtime.configure_caption_motion(motion);
+        owner.configure_caption_motion_trace(
+            Path::new(&manifest.log_dir),
+            std::env::var_os("PURIPULY_CAPTION_MOTION_TRACE").as_deref(),
         );
         let runtime_result = owner.run(&mut bridge, &logger).await;
         let reached_ready = owner.runtime().ready_sent();
@@ -2908,45 +3170,97 @@ async fn initialize_and_connect_runtime<R>(
     Ok((resources, bridge, snapshot))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CaptionMotion {
+    period: Duration,
+    output: CaptionOutput,
+}
+
+impl CaptionMotion {
+    fn select(setting: Option<&std::ffi::OsStr>, refresh: Option<f32>) -> Self {
+        let hz = refresh.filter(|v| (20.0..=360.0).contains(v)).unwrap_or(60.);
+        let output = if setting == Some(std::ffi::OsStr::new("h2")) {
+            CaptionOutput::Half
+        } else {
+            CaptionOutput::WideMax
+        };
+        let period = Duration::from_secs_f64(1. / f64::from(hz.min(MAX_MOTION_HZ)));
+        Self { period, output }
+    }
+}
+
 async fn initialize_runtime_resources(
     manifest: &OverlayManifest,
     logger: &OverlayLogger,
-) -> Result<(CaptionRenderer, OpenVrOverlay), StartupError> {
+) -> Result<(CaptionRenderer, OpenVrOverlay, CaptionMotion), StartupError> {
     let openvr =
         OpenVrOverlay::new(&manifest.overlay_instance_id).map_err(startup_error_from_openvr)?;
-    let renderer = create_runtime_renderer(&openvr).map_err(startup_error_from_renderer)?;
+    let mut motion = CaptionMotion::select(
+        std::env::var_os("PURIPULY_CAPTION_MOTION").as_deref(),
+        openvr.display_refresh_rate_hz(),
+    );
+    if motion.output == CaptionOutput::WideMax
+        && !openvr.configure_caption_aspect(motion.output.texel_aspect())
+            .map_err(startup_error_from_openvr)?
+    {
+        motion.output = CaptionOutput::Half;
+        logger.warn("SteamVR caption aspect unavailable; using square texels")
+            .await.map_err(|error| StartupError::Other(error.to_string()))?;
+    }
+    let renderer = create_runtime_renderer(&openvr, motion.output).map_err(startup_error_from_renderer)?;
     if let Some(warning) = renderer.font_initialization_warning() {
         logger
             .warn(warning)
             .await
             .map_err(|error| StartupError::Other(error.to_string()))?;
     }
-    Ok((renderer, openvr))
+    Ok((renderer, openvr, motion))
 }
 
 fn create_runtime_renderer(
     openvr: &OpenVrOverlay,
+    output: CaptionOutput,
 ) -> Result<CaptionRenderer, crate::renderer::CaptionRenderError> {
     #[cfg(windows)]
     {
-        CaptionRenderer::new_for_openvr(&openvr.output_adapter())
+        let renderer = CaptionRenderer::new_for_caption_output(
+            Some(&openvr.output_adapter()), Geometry::new(1.), output,
+        )?;
+        if let Err(error) = renderer.enable_event_readiness() {
+            eprintln!("Caption event unavailable; using GPU query: {error}");
+        }
+        Ok(renderer)
     }
 
     #[cfg(not(windows))]
     {
-        let _ = openvr;
+        let _ = (openvr, output);
         CaptionRenderer::new_for_test()
     }
 }
 
 impl PresentationRuntime {
+    fn configure_caption_motion(&mut self, motion: CaptionMotion) {
+        self.scroll = Some(SmoothScene::default());
+        self.scroll_cadence = motion.period;
+    }
+
     pub fn caption_blocks(&self) -> Vec<CaptionBlock> {
+        self.live_caption_blocks(LiveTurns::default())
+    }
+
+    fn live_caption_blocks(&self, turns: LiveTurns) -> Vec<CaptionBlock> {
         self.state
             .scene()
             .slots()
             .iter()
             .flatten()
-            .map(caption_block_for_strip)
+            .filter(|slot| !turns.expired[slot.slot_index])
+            .map(|slot| {
+                let mut block = caption_block_for_strip(slot);
+                if self.scroll.is_some() { block.occupant_generation = slot.appearance_seq; }
+                block
+            })
             .collect()
     }
 }
@@ -2977,6 +3291,7 @@ fn caption_block_for_strip(strip: &OverlaySlot) -> CaptionBlock {
             strip.primary_language.clone(),
             strip.secondary_language.clone(),
         )
+        .with_readings(strip.readings.clone())
         .with_visual_state(1.0, 0.0, 1.0)
         .with_slot(strip.slot_index, strip.anchor_top_px)
 }
@@ -3070,7 +3385,7 @@ mod tests {
             frame,
             scene_generation: 7,
             render_generation: 3,
-            blocks: blocks.clone(),
+            blocks: Arc::new(blocks.clone()),
             presentation: presentation.clone(),
             backend: PresentationBackend::Test,
             openvr_adapter_identity: AdapterIdentity::Test,
@@ -3959,6 +4274,765 @@ mod tests {
         let (bridge, _) = BridgeClient::connect(&manifest).await.unwrap();
         (bridge, server)
     }
+
+    type MotionSocket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct SubmittedScroll {
+        source: u64,
+        index: usize,
+        texture: usize,
+        shift: f64,
+        blank: bool,
+    }
+
+    #[derive(Default)]
+    struct MotionSubmitter {
+        scroll_frames: Vec<SubmittedScroll>,
+        fake: FakeOpenVr,
+        exceptional_submissions: usize,
+        reject_next: bool,
+        reject_show: bool,
+    }
+
+    impl OverlayFrameSubmitter for MotionSubmitter {
+        fn submit_frame(&mut self, frame: &RenderedFrame) -> Result<(), OpenVrError> {
+            if std::mem::take(&mut self.reject_next) {
+                return Err(OpenVrError::Init("controlled publication failure".into()));
+            }
+            self.fake.submit_frame(frame)?;
+            if let Some(index) = frame.output_index() {
+                self.scroll_frames.push(SubmittedScroll {
+                    source: frame.source_generation().unwrap(), index,
+                    texture: frame.texture_ptr().unwrap() as usize,
+                    shift: frame.sampled_shift(), blank: frame.is_fully_transparent(),
+                });
+            }
+            self.exceptional_submissions += usize::from(frame.canonical_exception());
+            Ok(())
+        }
+
+        fn set_overlay_visible(&mut self, visible: bool) -> Result<(), OpenVrError> {
+            if visible && std::mem::take(&mut self.reject_show) {
+                return Err(OpenVrError::Submit("controlled show failure".into()));
+            }
+            self.fake.set_overlay_visible(visible)
+        }
+
+        fn observed_overlay_visible(&self) -> Option<bool> {
+            self.fake.observed_overlay_visible()
+        }
+    }
+
+    async fn send_motion_socket(ws: &mut MotionSocket, message: serde_json::Value) {
+        ws.send(Message::Text(message.to_string().into()))
+            .await
+            .unwrap();
+    }
+
+    struct MotionHarness {
+        owner: NativePresentationOwner<MotionSubmitter>,
+        bridge: BridgeClient,
+        ws: MotionSocket,
+        logger: OverlayLogger,
+        last_sequence: u64,
+    }
+
+    impl MotionHarness {
+        async fn new(renderer: CaptionRenderer, profile: QuietTailProfile) -> Self {
+            Self::with_initial(
+                renderer,
+                profile,
+                block("self:hydration", "self", "quiet", "", true),
+            )
+            .await
+        }
+
+        async fn with_initial(
+            renderer: CaptionRenderer,
+            profile: QuietTailProfile,
+            initial: OverlayPresentationBlock,
+        ) -> Self {
+            Self::with_motion(renderer, profile, initial, super::CaptionMotion::select(None, Some(90.))).await
+        }
+
+        async fn with_motion(
+            renderer: CaptionRenderer,
+            profile: QuietTailProfile,
+            initial: OverlayPresentationBlock,
+            motion: super::CaptionMotion,
+        ) -> Self {
+            Self::with_seed(renderer, profile, initial, motion, false).await
+        }
+
+        async fn with_seed(
+            renderer: CaptionRenderer,
+            profile: QuietTailProfile,
+            initial: OverlayPresentationBlock,
+            motion: super::CaptionMotion,
+            lower_slot: bool,
+        ) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let manifest = controlled_manifest(listener.local_addr().unwrap());
+            let server = async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut ws = accept_async(stream).await.unwrap();
+                ws.next().await.unwrap().unwrap();
+                send_motion_socket(
+                    &mut ws,
+                    json!({"type": "snapshot", "payload": {
+                        "revision": 1,
+                        "blocks": [initial],
+                        "lower_slot": lower_slot,
+                    }}),
+                )
+                .await;
+                ws
+            };
+            let (connected, ws) = tokio::join!(BridgeClient::connect(&manifest), server);
+            let (mut bridge, snapshot) = connected.unwrap();
+            let logger = controlled_logger(ControlledSink::new(ControlledSinkMode::Success));
+            let mut owner = NativePresentationOwner::new_with_profile(
+                snapshot,
+                renderer,
+                MotionSubmitter::default(),
+                profile,
+            );
+            owner.runtime.configure_caption_motion(motion);
+            owner.runtime.presentation_diagnostics.retain_for_shutdown_trace();
+            owner
+                .runtime
+                .submit_initial_frame_message_aware(
+                    owner.renderer.as_ref().unwrap(),
+                    owner.openvr.as_mut().unwrap(),
+                    &mut bridge,
+                    &logger,
+                )
+                .await
+                .unwrap();
+            assert!(owner.runtime.ready_sent());
+            Self {
+                owner,
+                bridge,
+                ws,
+                logger,
+                last_sequence: 0,
+            }
+        }
+
+        fn collect(&mut self, label: &str) -> serde_json::Value {
+            use crate::presentation::{PresentationOutcome, PresentationStage};
+            let records = self.owner.runtime.presentation_diagnostics().records();
+            let mut new = records
+                .iter()
+                .filter(|record| record.sequence > self.last_sequence);
+            if let Some(first) = new.next() {
+                assert_eq!(
+                    first.sequence,
+                    self.last_sequence + 1,
+                    "diagnostic ring lost records in {label}"
+                );
+            }
+            let records = records
+                .iter()
+                .filter(|record| record.sequence > self.last_sequence);
+            let mut frames = Vec::new();
+            let mut submits = 0;
+            let mut render_returns = 0;
+            let mut readiness_observations = 0;
+            let mut motion_submits = 0;
+            for record in records {
+                match record.stage {
+                    PresentationStage::RenderReturned => render_returns += 1,
+                    PresentationStage::ReadinessObserved => readiness_observations += 1,
+                    PresentationStage::SubmissionReturned => {
+                        assert_eq!(record.outcome, PresentationOutcome::Success);
+                        submits += 1;
+                        motion_submits += usize::from(
+                            record
+                                .logical_causes
+                                .iter()
+                                .any(|cause| cause.kind == PresentationCauseKind::CaptionMotion),
+                        );
+                    }
+                    _ => continue,
+                }
+                frames.push(record);
+            }
+            if let Some(last) = self
+                .owner
+                .runtime
+                .presentation_diagnostics()
+                .records()
+                .back()
+            {
+                self.last_sequence = last.sequence;
+            }
+            json!({
+                "render_returns": render_returns,
+                "readiness_observations": readiness_observations,
+                "submissions": submits,
+                "motion_submissions": motion_submits,
+                "stages": frames,
+            })
+        }
+
+        async fn window(
+            &mut self,
+            label: &str,
+            inputs: &[(u64, serde_json::Value)],
+            dwell_ms: u64,
+        ) -> serde_json::Value {
+            let started = Instant::now();
+            let drive = async {
+                for (offset_ms, payload) in inputs {
+                    tokio::time::sleep_until(started + Duration::from_millis(*offset_ms)).await;
+                    send_motion_socket(
+                        &mut self.ws,
+                        json!({"type": "snapshot", "payload": payload}),
+                    )
+                    .await;
+                }
+                tokio::time::sleep_until(started + Duration::from_millis(dwell_ms)).await;
+            };
+            tokio::select! {
+                result = self.owner.run_owned_event_loop(&mut self.bridge, &self.logger) => {
+                    panic!("owner left {label}: {result:?}");
+                }
+                _ = drive => {}
+            }
+            self.require_complete_window(
+                inputs
+                    .last()
+                    .and_then(|(_, snapshot)| snapshot["revision"].as_u64()),
+            ).unwrap_or_else(|reason| panic!("incomplete window {label}: {reason}"));
+            self.collect(label)
+        }
+
+        fn require_complete_window(&self, final_revision: Option<u64>) -> Result<(), &'static str> {
+            use crate::presentation::{PresentationOutcome as Outcome, PresentationStage as Stage};
+            let runtime = &self.owner.runtime;
+            let records = runtime.presentation_diagnostics().records();
+            let mut sequence = self.last_sequence;
+            let mut pending = None;
+            for record in records
+                .iter()
+                .filter(|record| record.sequence > self.last_sequence)
+            {
+                if record.sequence != sequence + 1 {
+                    return Err("diagnostic ring lost window records");
+                }
+                sequence = record.sequence;
+                let handoff = (
+                    record.scene_generation,
+                    record.render_generation,
+                    record.submission_attempt,
+                );
+                match record.stage {
+                    Stage::RenderReturned
+                        if (pending.is_none() || (record.reason == "terminal_pose_recompose"
+                            && matches!(pending, Some(((scene, _, _), Stage::ReadinessObserved))
+                                if scene == record.scene_generation)))
+                            && record.outcome == Outcome::Success =>
+                    {
+                        pending = Some((handoff, Stage::RenderReturned));
+                    }
+                    Stage::ReadinessObserved
+                        if pending == Some((handoff, Stage::RenderReturned)) =>
+                    {
+                        match record.outcome {
+                            Outcome::Ready => pending = Some((handoff, Stage::ReadinessObserved)),
+                            Outcome::Cancelled | Outcome::TimedOut => pending = None,
+                            _ => return Err("producer readiness failed"),
+                        }
+                    }
+                    Stage::SubmissionAttempted
+                        if pending == Some((handoff, Stage::ReadinessObserved)) =>
+                    {
+                        pending = Some((handoff, Stage::SubmissionAttempted));
+                    }
+                    Stage::SubmissionReturned
+                        if pending == Some((handoff, Stage::SubmissionAttempted))
+                            && record.outcome == Outcome::Success =>
+                    {
+                        pending = None;
+                    }
+                    Stage::RenderReturned
+                    | Stage::ReadinessObserved
+                    | Stage::SubmissionAttempted
+                    | Stage::SubmissionReturned => {
+                        return Err("uncorrelated render, readiness or submission");
+                    }
+                    _ => {}
+                }
+            }
+            if pending.is_some()
+                || self
+                    .owner
+                    .renderer
+                    .as_ref()
+                    .unwrap()
+                    .has_incomplete_producer()
+            {
+                return Err("frame cycle incomplete");
+            }
+            if final_revision.is_some_and(|revision| runtime.state.snapshot().revision != revision)
+            {
+                return Err("final input was not applied");
+            }
+            if runtime.redraw_requested
+                || self.owner.next_scroll_due().is_some()
+                || self.owner.readiness_retry_due.is_some()
+                || self.owner.readiness_no_progress_deadline.is_some()
+                || self.owner.retry_episodes.schedules().next().is_some()
+            {
+                return Err("render-causing deadline still active");
+            }
+            Ok(())
+        }
+
+        async fn shutdown(self) {
+            self.finish(true).await.unwrap();
+        }
+
+        async fn finish(mut self, orderly: bool) -> Result<(), RuntimeFailure> {
+            let interrupted_revision = self.owner.runtime.state.snapshot().revision + 1;
+            let pending_readiness = (!orderly).then(|| {
+                let renderer = self.owner.renderer.as_ref().unwrap();
+                let call = self
+                    .owner
+                    .runtime
+                    .presentation_diagnostics
+                    .render_count_for_test() as usize
+                    + 1;
+                let started = Arc::new(tokio::sync::Notify::new());
+                renderer.set_test_readiness_pending_yields_on_call(call, usize::MAX);
+                renderer.set_test_readiness_started_notify_on_call(call, started.clone());
+                started
+            });
+            let driver =
+                async {
+                    if let Some(started) = pending_readiness {
+                        send_motion_socket(&mut self.ws, json!({"type": "snapshot", "payload": {
+                        "revision": interrupted_revision,
+                        "blocks": [block("self:cancel", "self", "will be cancelled", "", true)],
+                    }})).await;
+                    started.notified().await;
+                    self.ws.close(None).await.unwrap();
+                } else {
+                    send_motion_socket(&mut self.ws, json!({"type": "shutdown"})).await;
+                }
+            };
+            let result = tokio::time::timeout(
+                Duration::from_secs(2),
+                async {
+                    tokio::join!(
+                        self.owner.run_owned_event_loop(&mut self.bridge, &self.logger),
+                        driver,
+                    ).0
+                },
+            )
+            .await
+            .unwrap();
+            let result = self
+                .owner
+                .finish_run(&mut self.bridge, &self.logger, result)
+                .await;
+            assert!(self.owner.resources_released());
+            assert!(self.owner.runtime.scroll.is_none());
+            let _ = self.bridge.close().await;
+            self.logger.shutdown().unwrap();
+            result
+        }
+    }
+
+    include!("runtime/scroll_tests.rs");
+
+    #[tokio::test]
+    async fn smooth_confirmation_preempted_by_metadata_is_submitted_only_once() {
+        let a = slot_block("self:a", "a", 1, "self", "Unchanged");
+        let renderer = CaptionRenderer::new_for_test().unwrap();
+        let started = Arc::new(tokio::sync::Notify::new());
+        renderer.set_test_readiness_started_notify_on_call(2, started.clone());
+        renderer.set_test_readiness_pending_yields_on_call(2, usize::MAX);
+        let mut h = MotionHarness::with_motion(
+            renderer, QuietTailProfile::P05, a.clone(),
+            super::CaptionMotion::select(None, Some(90.)),
+        ).await;
+        let update = |revision| json!({"type":"snapshot","payload":{
+            "revision": revision, "blocks": [a],
+            "native_fresh_render_generations": {"self": 1},
+            "native_fresh_render_targets": {"self": "self:a"}
+        }});
+        let drive = async {
+            send_motion_socket(&mut h.ws, update(2)).await;
+            started.notified().await;
+            send_motion_socket(&mut h.ws, update(3)).await;
+            tokio::time::sleep(Duration::from_millis(170)).await;
+        };
+        tokio::select! {
+            _ = h.owner.run_owned_event_loop(&mut h.bridge, &h.logger) => panic!("owner stopped"),
+            result = tokio::time::timeout(Duration::from_secs(2), drive) => result.unwrap(),
+        }
+        assert_eq!(h.owner.runtime.state.snapshot().revision, 3);
+        assert_eq!(h.owner.openvr.as_ref().unwrap().scroll_frames.len(), 2);
+        assert!(h.owner.next_fresh_due().is_none());
+        h.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn smooth_confirmation_cannot_cross_its_deadline_in_readiness() {
+        let a = slot_block("self:a", "a", 1, "self", "Settled");
+        let renderer = CaptionRenderer::new_for_test().unwrap();
+        let started = Arc::new(tokio::sync::Notify::new());
+        renderer.set_test_readiness_started_notify_on_call(2, started.clone());
+        renderer.set_test_readiness_pending_yields_on_call(2, 4);
+        let mut h = MotionHarness::with_motion(
+            renderer, QuietTailProfile::P05, a.clone(),
+            super::CaptionMotion::select(None, Some(90.)),
+        ).await;
+        tokio::time::pause();
+        h.owner.runtime.apply_snapshot(serde_json::from_value(json!({
+            "revision": 2, "blocks": [a],
+            "native_fresh_render_generations": {"self": 1},
+            "native_fresh_render_targets": {"self": "self:a"}
+        })).unwrap());
+        h.owner.reconcile_fresh_schedules(&h.logger).await.unwrap();
+        tokio::time::advance(super::NATIVE_FRESH_RETRY_DEADLINE - Duration::from_millis(3)).await;
+        let channels = h.owner.due_fresh_channels(Instant::now());
+        assert_eq!(channels, [FreshRetryChannel::SelfChannel]);
+        let delay = async {
+            started.notified().await;
+            tokio::time::advance(Duration::from_millis(6)).await;
+        };
+        let (outcome, ()) = tokio::join!(
+            h.owner.run_due_fresh_attempt(channels, &mut h.bridge, &h.logger), delay,
+        );
+        assert!(matches!(outcome.unwrap(), FrameCycleOutcome::NoWork));
+        assert_eq!(h.owner.openvr.as_ref().unwrap().scroll_frames.len(), 1);
+        assert!(h.owner.readiness_no_progress_deadline.is_none());
+        assert!(!h.owner.runtime.redraw_requested());
+        tokio::time::resume();
+        h.shutdown().await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn smooth_owner_reports_unsupported_extent_and_releases_resources() {
+        let a = slot_block("self:a", "a", 1, "self", "private-caption-body");
+        let mut h = MotionHarness::with_initial(graphics_scroll_renderer(), QuietTailProfile::default(), a.clone()).await;
+        let stdout = ControlledSink::new(ControlledSinkMode::Success);
+        let logger = controlled_logger(stdout.clone());
+        let snapshot = OverlayPresentationSnapshot {
+            revision: 2, blocks: vec![a],
+            calibration: OverlayPresentationCalibration { text_scale: 64., ..Default::default() },
+            ..Default::default()
+        };
+        send_motion_socket(&mut h.ws, json!({"type":"snapshot","payload":snapshot})).await;
+        let result = tokio::time::timeout(Duration::from_secs(3),
+            h.owner.run_owned_event_loop(&mut h.bridge, &logger)).await.unwrap();
+        assert_eq!(h.owner.openvr.as_ref().unwrap().scroll_frames.len(), 1);
+        assert_eq!(h.owner.readiness_timeout_count_for_test(), 0);
+        let result = h.owner.finish_run(&mut h.bridge, &logger, result).await;
+        assert!(matches!(result, Err(RuntimeFailure::Render(_))));
+        assert!(h.owner.resources_released());
+        stdout.wait_for_text("\"type\":\"runtime_error\"").await;
+        let events = String::from_utf8(stdout.contents()).unwrap();
+        let terminal = events.lines().filter_map(|l| l.strip_prefix("EVENT "))
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .find(|r| r["type"] == "runtime_error").unwrap();
+        assert_eq!(terminal["failure_reason"], "render_failed");
+        assert_eq!(terminal["native_failure"]["native_stage"], "scroll_viewport_extent");
+        assert!(terminal["cleanup_failure_reason"].is_null());
+        assert!(!terminal.to_string().contains("private-caption-body"));
+        h.bridge.close().await.unwrap();
+        logger.shutdown().unwrap();
+        h.logger.shutdown().unwrap();
+    }
+
+    #[tokio::test]
+    async fn smooth_owner_recovers_at_rest_then_accepts_fresh_motion() {
+        let a = slot_block("self:a","a",1,"self","resident");
+        let b = slot_block("peer:b","b",2,"peer","recovered");
+        let c = slot_block("self:c","c",3,"self","next");
+        let renderer = CaptionRenderer::new_for_test().unwrap();
+        renderer.set_test_readiness_terminal_outcome_on_call(2,crate::ReadinessOutcome::TimedOut);
+        let mut h = MotionHarness::with_initial(renderer, QuietTailProfile::default(), a.clone()).await;
+        h.collect("startup");
+        let result = h.window("recovery",&[(0,json!({"revision":2,"blocks":[a,b.clone()]}))],300).await;
+        assert_eq!(result["submissions"],1);
+        assert!(result["stages"].as_array().unwrap().iter().any(|r|r["outcome"]=="timed_out"));
+        assert!(h.owner.openvr.as_ref().unwrap().scroll_frames.iter().all(|f| f.shift == 0.));
+        let fresh = h.window("fresh",&[(0,json!({"revision":3,"blocks":[b,c]}))],350).await;
+        assert!(fresh["motion_submissions"].as_u64().unwrap() > 1);
+        assert_eq!(h.owner.openvr.as_ref().unwrap().scroll_frames.last().unwrap().shift, 0.);
+        h.shutdown().await;
+    }
+
+
+    #[tokio::test]
+    async fn smooth_owner_never_publishes_a_preempted_arrangement() {
+        let a=slot_block("self:a","a",1,"self","held");
+        let b=slot_block("peer:b","b",2,"peer","cancel during readiness");
+        let renderer=CaptionRenderer::new_for_test().unwrap();
+        let started=Arc::new(tokio::sync::Notify::new());
+        renderer.set_test_readiness_pending_yields_on_call(2,usize::MAX);
+        renderer.set_test_readiness_started_notify_on_call(2,started.clone());
+        let mut h = MotionHarness::with_initial(renderer, QuietTailProfile::default(), a.clone()).await;
+        let drive=async {
+            send_motion_socket(&mut h.ws,json!({"type":"snapshot","payload":{"revision":2,"blocks":[a,b]}})).await;
+            started.notified().await;
+            send_motion_socket(&mut h.ws,json!({"type":"snapshot","payload":{"revision":3,"blocks":[]}})).await;
+            tokio::time::sleep(Duration::from_millis(70)).await;
+        };
+        tokio::select! {_=h.owner.run_owned_event_loop(&mut h.bridge,&h.logger)=>panic!("owner stopped"),_=drive=>{}}
+        let log = h.collect("canceled");
+        let stages=log["stages"].as_array().unwrap();
+        assert!(stages.iter().any(|r|r["scene_generation"]==2 && r["outcome"]=="cancelled"));
+        assert!(!stages.iter().any(|r|r["scene_generation"]==2 && r["stage"]=="submission_returned"));
+        assert!(stages.iter().any(|r|r["scene_generation"]==3 && r["stage"]=="submission_returned"));
+        assert!(h.owner.runtime.caption_blocks().is_empty());
+        assert!(h.owner.next_scroll_due().is_none());
+        let fresh=h.window("fresh",&[(0,json!({"revision":4,"blocks":[slot_block("self:fresh","fresh",3,"self","after clear")]}))],100).await;
+        assert_eq!(fresh["submissions"],1);
+        assert_eq!(h.owner.runtime.caption_blocks()[0].primary_text,"after clear");
+        h.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn smooth_owner_clears_active_turn_and_starts_fresh_at_rest() {
+        for profile in [QuietTailProfile::default(), QuietTailProfile::P05] {
+            let mut harness = MotionHarness::new(CaptionRenderer::new_for_test().unwrap(), profile).await;
+            harness.collect("startup");
+            let cleared = harness.window("cleared", &[
+                (0, json!({"revision": 3, "blocks": [block("self:replace", "self", "replace", "", true)]})),
+                (50, json!({"revision": 4, "blocks": []})),
+            ], 280).await;
+            assert!(cleared["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["scene_generation"] == 4));
+            assert_eq!(
+                harness.window("clear_idle", &[], 100).await["submissions"],
+                0
+            );
+            let fresh = harness.window("fresh", &[(0, json!({
+                "revision": 5, "blocks": [block("self:fresh", "self", "fresh after clear", "", true)]
+            }))], 280).await;
+            assert_eq!(fresh["submissions"], 1);
+            assert_eq!(fresh["motion_submissions"], 0);
+            assert!(!harness.submitted_scroll().blank);
+            assert_eq!(harness.owner.runtime.caption_blocks()[0].primary_text, "fresh after clear");
+            harness.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn caption_motion_owner_waits_for_readiness_recovery_and_settles() {
+        let renderer = CaptionRenderer::new_for_test().unwrap();
+        renderer.set_test_readiness_terminal_outcome_on_call(3, crate::ReadinessOutcome::TimedOut);
+        let mut harness = MotionHarness::new(renderer, QuietTailProfile::default()).await;
+        harness.collect("startup");
+        let entered = harness
+            .window(
+                "readiness_recovery",
+                &[(
+                    0,
+                    json!({
+                        "revision": 2,
+                        "blocks": [block("self:late", "self", "Late GPU", "", true)],
+                    }),
+                )],
+                330,
+            )
+            .await;
+        let stages = entered["stages"].as_array().unwrap();
+        let delayed = stages
+            .iter()
+            .find(|stage| stage["outcome"] == "timed_out")
+            .unwrap();
+        assert_eq!(delayed["scene_generation"], 2);
+        assert!(stages.iter().all(|stage| {
+            stage["stage"] != "submission_returned"
+                || stage["render_generation"] != delayed["render_generation"]
+        }));
+        let recovered = stages
+            .iter()
+            .find(|stage| {
+                stage["stage"] == "submission_returned"
+                    && stage["sequence"].as_u64().unwrap() > delayed["sequence"].as_u64().unwrap()
+            })
+            .unwrap();
+        assert_eq!(recovered["scene_generation"], 2);
+        assert!(
+            recovered["observed_at_ms"].as_u64().unwrap()
+                >= delayed["observed_at_ms"].as_u64().unwrap() + 90
+        );
+        assert_eq!(
+            harness.window("idle_after_recovery", &[], 100).await["submissions"],
+            0
+        );
+        harness.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn smooth_same_turn_promotion_does_not_replay_after_preemption() {
+        let mut source = block("peer:captured", "peer", "identical source", "", false);
+        source.peer_primary_is_source = true;
+        let mut equal = source.clone();
+        equal.peer_primary_is_source = false;
+        let mut changed = equal.clone();
+        changed.primary_text = "changed translation".into();
+        let profile = QuietTailProfile::default();
+        let mut quiet = MotionHarness::with_initial(
+            CaptionRenderer::new_for_test().unwrap(),
+            profile,
+            source.clone(),
+        )
+        .await;
+        quiet.collect("startup");
+        let role_only = quiet
+            .window(
+                "role_only",
+                &[(0, json!({"revision": 2, "blocks": [equal]}))],
+                70,
+            )
+            .await;
+        assert_eq!(role_only["submissions"], 0);
+        let corrected = quiet
+            .window(
+                "correction",
+                &[(0, json!({"revision": 3, "blocks": [changed]}))],
+                280,
+            )
+            .await;
+        assert_eq!(corrected["submissions"], 1);
+        assert_eq!(corrected["motion_submissions"], 0);
+        quiet.shutdown().await;
+
+        let renderer = CaptionRenderer::new_for_test().unwrap();
+        let readiness_started = Arc::new(tokio::sync::Notify::new());
+        renderer.set_test_readiness_pending_yields_on_call(2, usize::MAX);
+        renderer.set_test_readiness_started_notify_on_call(2, readiness_started.clone());
+        let mut preempted = MotionHarness::with_initial(renderer, profile, source).await;
+        preempted.collect("startup");
+        equal.speaker_style = Some("gold".into());
+        let drive = async {
+            send_motion_socket(
+                &mut preempted.ws,
+                json!({"type": "snapshot", "payload": {
+                    "revision": 2, "blocks": [equal]
+                }}),
+            )
+            .await;
+            readiness_started.notified().await;
+            send_motion_socket(
+                &mut preempted.ws,
+                json!({"type": "snapshot", "payload": {
+                    "revision": 3, "blocks": [changed]
+                }}),
+            )
+            .await;
+            tokio::time::sleep(Duration::from_millis(280)).await;
+        };
+        tokio::select! {
+            result = preempted.owner.run_owned_event_loop(&mut preempted.bridge, &preempted.logger) => {
+                panic!("owner exited before the settled snapshot: {result:?}");
+            }
+            driven = tokio::time::timeout(Duration::from_secs(2), drive) => { driven.unwrap(); }
+        }
+        preempted.require_complete_window(Some(3)).unwrap();
+        let report = preempted.collect("preempted_promotion");
+        let stages = report["stages"].as_array().unwrap();
+        assert!(stages
+            .iter()
+            .any(|r| r["scene_generation"] == 2 && r["outcome"] == "cancelled"));
+        assert!(!stages
+            .iter()
+            .any(|r| r["scene_generation"] == 2 && r["stage"] == "submission_returned"));
+        assert_eq!(report["submissions"], 1);
+        assert_eq!(report["motion_submissions"], 0);
+        assert_eq!(preempted.owner.runtime.retained_frame.as_ref().unwrap().blocks[0].primary_text, changed.primary_text);
+        preempted.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn caption_motion_trace_exports_only_after_owner_shutdown_or_disconnect() {
+        let root = std::env::temp_dir().join(format!(
+            "caption-motion-trace-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        std::fs::create_dir(&root).unwrap();
+        for (name, opt_in, orderly) in [
+            ("off", None, true),
+            ("normal", Some("1"), true),
+            ("cancel", Some("1"), false),
+        ] {
+            let dir = root.join(name);
+            std::fs::create_dir(&dir).unwrap();
+            let output = dir.join(super::caption_motion_trace::FILE_NAME);
+            let mut harness = MotionHarness::new(
+                CaptionRenderer::new_for_test().unwrap(),
+                QuietTailProfile::default(),
+            )
+            .await;
+            harness
+                .owner
+                .configure_caption_motion_trace(&dir, opt_in.map(std::ffi::OsStr::new));
+            harness.collect("startup");
+            let active = harness.window("active", &[(0, json!({
+                "revision": 2, "blocks": [block("self:trace", "self", "synthetic-private-caption-sentinel", "", true)]
+            }))], 280).await;
+            assert!(active["submissions"].as_u64().unwrap() >= 2);
+            assert_eq!(harness.window("idle", &[], 70).await["submissions"], 0);
+            assert!(!output.exists());
+            let terminal = harness.finish(orderly).await;
+            if orderly {
+                terminal.unwrap();
+            } else {
+                assert_eq!(terminal.unwrap_err(), RuntimeFailure::RuntimeDisconnected);
+            }
+            if opt_in.is_none() {
+                assert!(!output.exists());
+                continue;
+            }
+            let bytes = std::fs::read(&output).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("synthetic-private-caption-sentinel"));
+            let trace: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(trace["schema_version"], 1);
+            assert_eq!(trace["completed"], orderly);
+            assert_eq!(trace["dropped_records"], 0);
+            assert_eq!(trace["logger_dropped_records"], 0);
+            assert_eq!(trace["reliable_delivery_failures"], 0);
+            assert_eq!(trace["cleanup_failure_reason"], serde_json::Value::Null);
+            if orderly {
+                assert_eq!(trace["primary_failure_reason"], serde_json::Value::Null);
+                println!("CAPTION_MOTION_TRACE_FIXTURE {trace}");
+            } else {
+                assert_eq!(trace["primary_failure_reason"], "runtime_disconnected");
+            }
+            let records = trace["records"].as_array().unwrap();
+            if !orderly {
+                assert!(records
+                    .iter()
+                    .any(|r| r["scene_generation"] == 3 && r["outcome"] == "cancelled"));
+                assert!(!records
+                    .iter()
+                    .any(|r| r["scene_generation"] == 3 && r["stage"] == "submission_returned"));
+            }
+            assert!(records
+                .iter()
+                .any(|r| r["scene_generation"] == 2 && r["stage"] == "submission_returned"));
+            assert!(records.iter().all(|r| r["content_identity"].is_null()));
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[tokio::test]
     async fn startup_initialization_can_exceed_acceptance_budget_before_authentication() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

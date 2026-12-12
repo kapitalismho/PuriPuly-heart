@@ -53,7 +53,7 @@ class SettingsProviderIntents:
     settings_secrets: SettingsSecretsPort
     custom_stt_secret_changed: Callable[[], None] | None = None
     chatgpt: SettingsChatGptIntents | None = None
-    open_model_assets: Callable[[], None] | None = None
+    open_model_assets: Callable[[str | None], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,12 +275,13 @@ class SettingsOverlaySurfaceSlots:
     offset_y: ft.Control
     text_scale: ft.Control
     vr_reset: ft.Control
+    vr_readings: ft.Control
     desktop_size: ft.Control
     desktop_lock: ft.Control
     desktop_background_alpha: ft.Control
     desktop_swap_caption_languages: ft.Control
+    desktop_readings: ft.Control
     desktop_reset: ft.Control
-    desktop_reset_spacer: ft.Control
     desktop_status: ft.Control
     desktop_status_trailing: ft.Control
 

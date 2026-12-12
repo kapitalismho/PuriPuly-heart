@@ -527,9 +527,9 @@ async def test_manual_owns_dashboard_while_late_speech_final_updates_history(
         applied = []
         original = presentation.dashboard.set_self_turn
 
-        def present(snapshot):
+        def present(snapshot, **kwargs):
             applied.append((snapshot.utterance_id, snapshot.status))
-            original(snapshot)
+            original(snapshot, **kwargs)
 
         monkeypatch.setattr(presentation.dashboard, "set_self_turn", present)
         if queue_older_final_first:

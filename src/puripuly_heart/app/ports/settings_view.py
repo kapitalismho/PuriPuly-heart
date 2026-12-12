@@ -156,6 +156,9 @@ class GeneralSettingsSnapshot:
     photo_delete_translated: bool = False
     chatbox_source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
     chatbox_custom_format: str = DEFAULT_CHATBOX_CUSTOM_FORMAT
+    japanese_furigana: bool = False
+    korean_romanization: bool = False
+    mandarin_pinyin: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,6 +269,20 @@ class ClipboardSettingsIntent:
     enabled: bool
 
 
+ReadingSetting = Literal["japanese_furigana", "korean_romanization", "mandarin_pinyin"]
+READING_SETTINGS: tuple[ReadingSetting, ...] = (
+    "japanese_furigana",
+    "korean_romanization",
+    "mandarin_pinyin",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingSettingsIntent:
+    setting: ReadingSetting
+    enabled: bool
+
+
 @dataclass(frozen=True, slots=True)
 class PhotoEnabledSettingsIntent:
     enabled: bool
@@ -359,6 +376,7 @@ ImmediateSettingsIntent: TypeAlias = (
     | ChatboxSourceFormatSettingsIntent
     | ActivationNoticeSettingsIntent
     | ClipboardSettingsIntent
+    | ReadingSettingsIntent
     | PhotoEnabledSettingsIntent
     | PhotoRouteSettingsIntent
     | PhotoDeleteTranslatedSettingsIntent
@@ -577,6 +595,9 @@ __all__ = [
     "QwenBeijingApiHostEdit",
     "QwenRegionEdit",
     "QwenSingaporeApiHostEdit",
+    "READING_SETTINGS",
+    "ReadingSetting",
+    "ReadingSettingsIntent",
     "SelfSttProviderEdit",
     "SelfVadSettingsIntent",
     "SettingsApplyOutcome",

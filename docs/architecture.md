@@ -70,6 +70,10 @@ For a wrong prompt or history, inspect [request preparation](../src/puripuly_hea
 | A caption expires too early | The [presenter](../src/puripuly_heart/core/overlay/presenter.py) schedules expiry using [caption state](../src/puripuly_heart/core/overlay/state.py). Redrawing a texture does not renew a caption. |
 | The scene is correct but pixels are stale or misplaced | Follow the affected [SteamVR](../native/overlay/README.md) or [desktop renderer](../src/puripuly_heart/ui/desktop_overlay.py). For startup, target selection or fallback, use the [overlay application](../src/puripuly_heart/app/services/overlay/overlay_application.py). |
 
+### Captions and reading aids
+
+The [presenter](../src/puripuly_heart/core/overlay/presenter.py) owns turn order, slots and expiry. [SteamVR](../native/overlay/src/turn_motion.rs) and [desktop Flutter](../extensions/puri_scroll/src/flutter/puri_scroll/lib/caption_column.dart) animate locally without new snapshots. The [reading service](../src/puripuly_heart/core/readings/service.py) shares reading aids across views; late readings do not restart motion or extend expiry. For the Japanese dictionary, start at the [reading application](../src/puripuly_heart/app/services/reading_application.py).
+
 ### Isolated photo requests
 
 An image offer is not upload consent. The [photo application](../src/puripuly_heart/app/services/photo_application.py) handles consent; the [request lifecycle](../src/puripuly_heart/core/photo/lifecycle.py) controls the authorized image transfer, provider request and current result. The [native photo process](../native/overlay/README.md#photo-runtime-boundary) handles VR interaction and pixels. A recovered renderer can show the current result without another upload.

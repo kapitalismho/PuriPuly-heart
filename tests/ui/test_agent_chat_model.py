@@ -15,6 +15,7 @@ from puripuly_heart.app.ports.agent_chat import (
     AgentToolResult,
 )
 from puripuly_heart.core.conversation_history import ConversationRecord
+from puripuly_heart.core.readings import ReadingAnnotation, ReadingSpan
 from puripuly_heart.ui.agent_chat_model import (
     active_status,
     applied_label,
@@ -336,3 +337,40 @@ def test_history_group_uses_first_metadata_and_keeps_legacy_rows_separate():
     assert (joined.translations, joined.translation_languages) == (("안녕",), ("ko",))
     assert not joined.failed
     assert (peer.mine, mine.mine) == (False, True)
+
+
+def test_history_preserves_fragment_offsets_and_same_text_with_different_target_readings():
+    rr = ReadingAnnotation("서울", (ReadingSpan(0, 2, "서울", "seoul", "ko", "rr"),))
+    ja = ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),))
+    zh = ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "dōng jīng", "zh", "pinyin"),))
+    records = [
+        record("self", "u", "👩‍🚀", None),
+        record(
+            "self",
+            "u",
+            "서울",
+            "東京",
+            source_readings=rr,
+            target_language="ja",
+            target_index=0,
+            translation_readings=ja,
+        ),
+        record(
+            "self",
+            "u",
+            "서울",
+            "東京",
+            source_readings=rr,
+            target_language="zh-CN",
+            target_index=1,
+            translation_readings=zh,
+        ),
+    ]
+    (row,) = history_rows(records)
+    assert row.source == "👩‍🚀 서울"
+    assert row.source_readings == ((len("👩‍🚀 "), rr),)
+    assert row.translations == ("東京", "東京")
+    assert [(target.language, target.readings) for (target,) in row.translation_targets] == [
+        ("ja", ja),
+        ("zh-CN", zh),
+    ]

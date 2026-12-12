@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from uuid import UUID, uuid5
 
-from puripuly_heart.core.overlay.peer_caption_layout import peer_translation_fragments
+from puripuly_heart.core.overlay.peer_caption_layout import CaptionFragment, peer_caption_fragments
 from puripuly_heart.core.overlay.protocol import (
     NativeFreshRenderGenerations,
     NativeFreshRenderTargets,
@@ -28,6 +28,7 @@ from puripuly_heart.core.overlay.sink import (
     UtteranceClosed,
 )
 from puripuly_heart.domain.models import SpeakerAssignment
+from puripuly_heart.domain.readings import ReadingContext
 
 OverlayEntryKey = tuple[str, UUID]
 NextAppearanceSeq = Callable[[], int]
@@ -60,6 +61,8 @@ class OverlayLogicalTurnEntry:
     original_seq: int | None = None
     translation_text: str = ""
     translation_language: str | None = None
+    reading_target_language: str | None = None
+    translation_expected: bool | None = None
     translation_update_id: str | None = None
     translation_origin_wall_clock_ms: int | None = None
     translation_session_scope: str | None = None
@@ -73,6 +76,7 @@ class OverlayLogicalTurnEntry:
     translation_seq: int | None = None
     occupant_key: str = ""
     appearance_seq: int | None = None
+    visible_appearance_seq: int | None = None
     publishable_seq: int | None = None
     ever_publishable: bool = False
     ever_visible: bool = False
@@ -119,6 +123,10 @@ class OverlayLogicalTurnEntry:
     peer_registration_count: int = 0
     peer_last_visible_at: float | None = None
     peer_cached_at: float | None = None
+    reading_context: ReadingContext = ReadingContext()
+    source_readable: bool = False
+    translation_readable: bool = False
+    peer_fragment_sources: tuple[CaptionFragment, ...] = ()
 
     @property
     def block_id(self) -> str:
@@ -132,6 +140,7 @@ class PeerFragmentRegistration:
     peer_fragment_index: int
     appearance_seq: int
     peer_registered_at: float
+    visible_appearance_seq: int | None = None
     channel: str = field(init=False, default="peer")
     peer_pending: bool = True
     peer_departed: bool = False
@@ -205,6 +214,7 @@ class PeerFragmentPlan:
     departed: frozenset[int]
     source_departed: frozenset[int]
     translation_departed: frozenset[int]
+    sources: tuple[CaptionFragment, ...] = ()
 
     @property
     def retained_bytes(self) -> int:
@@ -244,6 +254,7 @@ class OverlayEntryRemovalRecord:
 @dataclass(frozen=True, slots=True)
 class OverlayReductionResult:
     changed: bool
+    readings_changed: bool = False
 
     def __bool__(self) -> bool:
         return self.changed
@@ -283,6 +294,7 @@ class OverlayPresentationState:
     peer_text_scale: float = 1.0
     _pending_removals: list[OverlayEntryRemovalRecord] = field(default_factory=list)
     _snapshot: OverlayPresentationSnapshot = field(default_factory=OverlayPresentationSnapshot)
+    _last_visible_appearance_seq: int = 0
 
     def snapshot(self) -> OverlayPresentationSnapshot:
         return self._snapshot
@@ -406,6 +418,12 @@ class OverlayPresentationState:
             revision=True,
         )
 
+    def update_reading_blocks(
+        self, revision: int, blocks: list[OverlayPresentationBlock]
+    ) -> OverlayPresentationSnapshot:
+        self._snapshot = replace(self._snapshot, revision=revision, blocks=blocks)
+        return self._snapshot
+
     def peer_view_plan(
         self,
         entry: OverlayLogicalTurnEntry | None,
@@ -416,8 +434,8 @@ class OverlayPresentationState:
         revision: bool,
     ) -> PeerFragmentPlan:
         source_view = source_view or not translation_text.strip()
-        source_parts = peer_translation_fragments(source_text, text_scale=self.peer_text_scale)
-        translation_parts = peer_translation_fragments(
+        source_parts = peer_caption_fragments(source_text, text_scale=self.peer_text_scale)
+        translation_parts = peer_caption_fragments(
             translation_text, text_scale=self.peer_text_scale
         )
         fragments = source_parts if source_view else translation_parts
@@ -534,7 +552,8 @@ class OverlayPresentationState:
                     if position is not None:
                         mode_departed[view].add(position)
         return PeerFragmentPlan(
-            fragments=fragments,
+            fragments=tuple(fragment.text for fragment in fragments),
+            sources=fragments,
             text=source_text if source_view else translation_text,
             source=source_view,
             bindings=tuple(
@@ -660,6 +679,7 @@ class OverlayPresentationState:
         if entry.peer_cached_at is None:
             entry.peer_cached_at = now
         entry.peer_fragments = plan.fragments
+        entry.peer_fragment_sources = plan.sources
         entry.peer_partition_text = plan.text
         entry.peer_partition_scale = self.peer_text_scale
         entry.peer_partition_is_source = plan.source
@@ -687,12 +707,14 @@ class OverlayPresentationState:
                 visible = next(
                     (block for block in self._snapshot.blocks if block.id == entry.block_id), None
                 )
-                sequence = (
-                    entry.appearance_seq
-                    if visible is not None
-                    and (visible.primary_text.strip() or visible.block_variant == "active_peer")
-                    else next_appearance_seq()
-                )
+                if visible is not None and (
+                    visible.primary_text.strip() or visible.block_variant == "active_peer"
+                ):
+                    sequence = entry.appearance_seq
+                else:
+                    sequence = next_appearance_seq()
+                    if visible is not None:
+                        entry.visible_appearance_seq = None
                 entry.peer_pending = visible is None
                 entry.peer_registered_at = now
                 entry.appearance_seq = sequence
@@ -755,6 +777,11 @@ class OverlayPresentationState:
         if entry is None:
             entry = self.entry_for(event.channel, event.utterance_id)
         previous_translation = self._rendered_self_translation_text(entry)
+        previous_readings = (
+            entry.reading_context,
+            entry.reading_target_language,
+            entry.translation_expected,
+        )
         previous_payload = (
             entry.original_text,
             entry.translation_text,
@@ -782,11 +809,17 @@ class OverlayPresentationState:
             entry.occupant_key = event.occupant_key
         if not entry.source_closed:
             entry.original_text = event.text
+            entry.reading_context = event.reading_context
             entry.original_language = _line_language(event.source_language, event.text)
             entry.original_seq = event.seq
             if event.caption_source_closed:
                 entry.last_meaningful_visible_at = now
         entry.source_closed = bool(event.caption_source_closed)
+        entry.source_readable = entry.translation_readable = (
+            entry.source_closed and not event.caption_cancelled
+        )
+        entry.reading_target_language = event.reading_target_language
+        entry.translation_expected = event.translation_expected
         self._refresh_entry_visibility_and_expiration(
             key,
             entry,
@@ -860,7 +893,9 @@ class OverlayPresentationState:
                 entry.source_closed,
                 self.live_self_turn_key == key,
                 entry.caption_staged,
-            )
+            ),
+            readings_changed=previous_readings
+            != (entry.reading_context, entry.reading_target_language, entry.translation_expected),
         )
 
     def promote_staged_self(
@@ -1124,6 +1159,9 @@ class OverlayPresentationState:
         previous_rendered_translation_text = self._rendered_self_translation_text(entry)
         self._remember_entry_input_seq(entry, event_seq=event.seq)
         entry.original_text = event.text
+        entry.reading_context = event.reading_context
+        entry.source_readable = event.is_final
+        entry.translation_expected = event.translation_expected
         entry.original_language = event_source_language
         entry.original_seq = event.seq
         entry.last_updated_seq = event.seq
@@ -1197,6 +1235,8 @@ class OverlayPresentationState:
             entry.retained_hidden = False
             entry.window_evicted_at = None
         entry.translation_text = event.text
+        entry.translation_readable = event.is_final
+        entry.reading_target_language = event.reading_target_language
         if event.text.strip():
             entry.translation_language = event_target_language
             entry.translation_update_id = event.update_id
@@ -1353,6 +1393,8 @@ class OverlayPresentationState:
 
         self._remember_entry_input_seq(entry, event_seq=event.seq)
         entry.original_text = event.text
+        entry.reading_context = event.reading_context
+        entry.source_readable = event.is_final
         entry.original_language = event_source_language
         first_readable_original = bool(event.text.strip()) and (
             not translation_enabled or show_peer_original
@@ -1441,6 +1483,8 @@ class OverlayPresentationState:
         self._remember_entry_input_seq(entry, event_seq=event.seq)
         if event.source_text.strip():
             entry.original_text = event.source_text
+            entry.reading_context = event.reading_context
+            entry.source_readable = event.is_final
             entry.original_language = event_source_language
             entry.original_seq = event.seq
         elif event_source_language is not None:
@@ -1453,6 +1497,8 @@ class OverlayPresentationState:
                 now=now,
             )
         entry.translation_text = event.text
+        entry.translation_readable = event.is_final
+        entry.reading_target_language = event.reading_target_language
         entry.peer_caption_revision = event.peer_caption_revision
         entry.peer_caption_final = isinstance(event, TranslationFinal)
         entry.peer_preview_lifetime = (
@@ -1640,6 +1686,7 @@ class OverlayPresentationState:
                 )
             ],
             speaker_divider=speaker_divider,
+            lower_slot=self._snapshot.retains_lower_slot(blocks),
         )
         self._snapshot = snapshot
         return snapshot
@@ -1686,34 +1733,29 @@ class OverlayPresentationState:
             translation_enabled=translation_enabled,
             next_appearance_seq=next_appearance_seq,
         )
-        rendered_entries = [
-            (key, block)
-            for key in visible_entry_keys
-            if (entry := entries.get(key)) is not None
-            and (
-                block := self._build_presentation_block(
+        rendered_entries = []
+        for keys in (visible_entry_keys, protected_keys):
+            for key in keys:
+                entry = entries.get(key)
+                if entry is None:
+                    continue
+                appearance_seq = entry.visible_appearance_seq
+                if appearance_seq is None:
+                    appearance_seq = self._last_visible_appearance_seq + 1
+                block = self._build_presentation_block(
                     entry,
+                    appearance_seq=appearance_seq,
+                    prefer_live_self=key == active_self_key,
                     show_translation=show_translation,
                     show_peer_original=show_peer_original,
                     translation_enabled=translation_enabled,
                 )
-            )
-            is not None
-        ]
-        for protected_key in protected_keys:
-            active_entry = entries.get(protected_key)
-            if active_entry is None:
-                continue
-            block = self._build_presentation_block(
-                active_entry,
-                prefer_live_self=protected_key == active_self_key,
-                show_translation=show_translation,
-                show_peer_original=show_peer_original,
-                translation_enabled=translation_enabled,
-            )
-            if block is None:
-                continue
-            rendered_entries.append((protected_key, block))
+                if block is None:
+                    continue
+                if entry.visible_appearance_seq is None and next_appearance_seq is not None:
+                    self._last_visible_appearance_seq = appearance_seq
+                    entry.visible_appearance_seq = appearance_seq
+                rendered_entries.append((key, block))
         rendered_entries.sort(key=lambda item: (item[1].appearance_seq, item[1].occupant_key))
         return OverlayVisibleBlockSelection(
             rendered_entries=rendered_entries,
@@ -1787,6 +1829,13 @@ class OverlayPresentationState:
             block.source_text_len if include_translation_metadata else None,
             block.logical_turn_key if include_translation_metadata else None,
             block.speaker_style,
+            block.peer_primary_is_source,
+            block.primary_reading_eligible,
+            block.secondary_reading_eligible,
+            block.primary_reading_text,
+            block.secondary_reading_text,
+            block.primary_readings,
+            block.secondary_readings,
         )
 
     def rendered_blocks_signature(
@@ -1798,13 +1847,12 @@ class OverlayPresentationState:
     def visible_block_content_signature(
         self,
         block: OverlayPresentationBlock,
-    ) -> tuple[str, str, str, bool]:
+    ) -> tuple[str, str, str]:
         secondary_text = block.secondary_text if block.secondary_enabled else ""
         return (
             block.block_variant,
             block.primary_text,
             secondary_text,
-            block.secondary_enabled,
         )
 
     def entry_expiration_deadline(
@@ -2188,6 +2236,7 @@ class OverlayPresentationState:
         self,
         entry: OverlayPresentationEntry,
         *,
+        appearance_seq: int,
         prefer_live_self: bool = False,
         show_translation: bool,
         show_peer_original: bool,
@@ -2202,6 +2251,7 @@ class OverlayPresentationState:
             )
             block = self._build_presentation_block(
                 entry.parent,
+                appearance_seq=appearance_seq,
                 show_translation=show_translation,
                 show_peer_original=show_peer_original,
                 translation_enabled=translation_enabled,
@@ -2209,12 +2259,7 @@ class OverlayPresentationState:
             )
             if block is None:
                 return None
-            return replace(
-                block,
-                id=entry.block_id,
-                occupant_key=entry.occupant_key,
-                appearance_seq=entry.appearance_seq,
-            )
+            return replace(block, id=entry.block_id, occupant_key=entry.occupant_key)
         if prefer_live_self and entry.channel == "self":
             primary_text = entry.live_text.strip()
             if not primary_text:
@@ -2241,7 +2286,7 @@ class OverlayPresentationState:
             return OverlayPresentationBlock(
                 id=entry.block_id,
                 occupant_key=entry.occupant_key,
-                appearance_seq=self._block_appearance_seq(entry),
+                appearance_seq=appearance_seq,
                 channel="self",
                 block_variant="active_self",
                 primary_text=primary_text,
@@ -2279,7 +2324,7 @@ class OverlayPresentationState:
                     return OverlayPresentationBlock(
                         id=entry.block_id,
                         occupant_key=entry.occupant_key,
-                        appearance_seq=self._block_appearance_seq(entry),
+                        appearance_seq=appearance_seq,
                         channel="peer",
                         block_variant="active_peer",
                         primary_text=live_source_text,
@@ -2294,16 +2339,13 @@ class OverlayPresentationState:
                     return OverlayPresentationBlock(
                         id=entry.block_id,
                         occupant_key=entry.occupant_key,
-                        appearance_seq=(
-                            entry.appearance_seq
-                            if entry.appearance_seq is not None
-                            else self._block_appearance_seq(entry)
-                        ),
+                        appearance_seq=appearance_seq,
                         channel="peer",
                         block_variant="finalized",
                         primary_text=fragment if fragment is not None else finalized_source_text,
                         secondary_text="",
                         secondary_enabled=False,
+                        peer_primary_is_source=True,
                         primary_language=_line_language(
                             entry.original_language, finalized_source_text
                         ),
@@ -2317,12 +2359,13 @@ class OverlayPresentationState:
                 return OverlayPresentationBlock(
                     id=entry.block_id,
                     occupant_key=entry.occupant_key,
-                    appearance_seq=self._block_appearance_seq(entry),
+                    appearance_seq=appearance_seq,
                     channel="peer",
                     block_variant="finalized",
                     primary_text=fragment if fragment is not None else original_text,
                     secondary_text="",
                     secondary_enabled=False,
+                    peer_primary_is_source=True,
                     primary_language=_line_language(entry.original_language, original_text),
                     secondary_language=None,
                     update_id=entry.translation_update_id,
@@ -2337,11 +2380,7 @@ class OverlayPresentationState:
                 return OverlayPresentationBlock(
                     id=entry.block_id,
                     occupant_key=entry.occupant_key,
-                    appearance_seq=(
-                        entry.appearance_seq
-                        if entry.appearance_seq is not None
-                        else self._block_appearance_seq(entry)
-                    ),
+                    appearance_seq=appearance_seq,
                     channel="peer",
                     block_variant="finalized",
                     primary_text=fragment if fragment is not None else translated_text,
@@ -2371,7 +2410,7 @@ class OverlayPresentationState:
                 return OverlayPresentationBlock(
                     id=entry.block_id,
                     occupant_key=entry.occupant_key,
-                    appearance_seq=self._block_appearance_seq(entry),
+                    appearance_seq=appearance_seq,
                     channel="peer",
                     block_variant="active_peer",
                     primary_text="",
@@ -2387,11 +2426,7 @@ class OverlayPresentationState:
                 return OverlayPresentationBlock(
                     id=entry.block_id,
                     occupant_key=entry.occupant_key,
-                    appearance_seq=(
-                        entry.appearance_seq
-                        if entry.appearance_seq is not None
-                        else self._block_appearance_seq(entry)
-                    ),
+                    appearance_seq=appearance_seq,
                     channel="peer",
                     block_variant="finalized",
                     primary_text="",
@@ -2412,7 +2447,7 @@ class OverlayPresentationState:
         return OverlayPresentationBlock(
             id=entry.block_id,
             occupant_key=entry.occupant_key,
-            appearance_seq=entry.appearance_seq,
+            appearance_seq=appearance_seq,
             channel=entry.channel,  # type: ignore[arg-type]
             block_variant="finalized",
             primary_text=primary_text,
@@ -2469,15 +2504,6 @@ class OverlayPresentationState:
                 entry.publishable_seq = publishable_seq
             elif entry.last_updated_seq > 0:
                 entry.publishable_seq = entry.last_updated_seq
-
-    def _block_appearance_seq(self, entry: OverlayPresentationEntry) -> int:
-        if entry.appearance_seq is not None:
-            return entry.appearance_seq
-        if entry.first_input_seq is not None:
-            return entry.first_input_seq
-        if entry.last_updated_seq > 0:
-            return entry.last_updated_seq
-        return 0
 
     def _finalized_occupant_key(self, channel: str, utterance_id: UUID) -> str:
         return f"{channel}:{utterance_id}"

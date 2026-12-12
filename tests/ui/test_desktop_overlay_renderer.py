@@ -12,11 +12,13 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import flet as ft
 import pytest
 import websockets
 
+from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.core.overlay.bridge import OverlayBridge
 from puripuly_heart.core.overlay.manifest import (
     OVERLAY_CONTRACT_VERSION,
@@ -24,11 +26,16 @@ from puripuly_heart.core.overlay.manifest import (
     OVERLAY_SPEAKER_IDENTITY_CONTRACT,
     OverlayLaunchManifest,
 )
+from puripuly_heart.core.overlay.presenter import OverlayPresenter
 from puripuly_heart.core.overlay.protocol import (
     OverlayPresentationBlock,
     OverlayPresentationCalibration,
     OverlayPresentationSnapshot,
 )
+from puripuly_heart.core.overlay.sink import OverlayEventAdapter
+from puripuly_heart.core.readings import ReadingAnnotation, ReadingSpan
+from puripuly_heart.domain.models import Transcript
+from puripuly_heart.domain.readings import ReadingContext
 from puripuly_heart.ui import desktop_overlay, desktop_window_zorder, flet_desktop_runtime
 from puripuly_heart.ui.desktop_overlay_surface.contract import (
     _DESKTOP_CAPTION_LINE_HEIGHT,
@@ -43,6 +50,8 @@ from puripuly_heart.ui.desktop_overlay_surface.contract import (
 )
 from puripuly_heart.ui.fonts import assets_dir
 from puripuly_heart.ui.theme import COLOR_BACKGROUND
+from tests.core.test_caption_reading_pipeline import HeldReadings
+from tests.core.test_peer_overlay_policy import Surface, Timeline, caption
 
 
 def _manifest(**overrides: object) -> OverlayLaunchManifest:
@@ -988,6 +997,502 @@ def test_desktop_overlay_secondary_enabled_empty_slots_reserve_secondary_region(
     assert reserved_secondary_region.alignment == ft.Alignment.CENTER
     assert reserved_secondary_region.content.value == ""
     assert reserved_secondary_region.content.max_lines == 1
+
+
+def test_desktop_readings_follow_projection_not_identical_text_or_display_slot() -> None:
+    zh = ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "dōng jīng", "zh", "pinyin"),))
+    ja = ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),))
+    peer = replace(
+        _block(
+            "peer-reading",
+            channel="peer",
+            block_variant="finalized",
+            appearance_seq=1,
+            primary_text="東京",
+            secondary_text="東京",
+            secondary_enabled=True,
+        ),
+        primary_readings=zh,
+        secondary_readings=ja,
+        primary_reading_eligible=True,
+        secondary_reading_eligible=True,
+    )
+
+    def lines(block, *, swap=False):
+        return desktop_overlay.build_desktop_caption_plan(
+            OverlayPresentationSnapshot(blocks=[block]),
+            window_width=1344,
+            window_height=336,
+            visual_state=desktop_overlay.DesktopCaptionVisualState(swap_caption_languages=swap),
+        ).lines
+
+    assert [line.readings for line in lines(peer)] == [zh, ja]
+    assert [line.readings for line in lines(peer, swap=True)] == [ja, zh]
+    (promoted,) = lines(replace(peer, primary_text="", primary_readings=None))
+    assert promoted.promoted and promoted.slot == "primary" and promoted.readings == ja
+    assert [line.readings for line in lines(replace(peer, secondary_enabled=False))] == [zh]
+
+
+@pytest.mark.asyncio
+async def test_desktop_reading_peer_soft_break_keeps_admission_and_ordinary_font_fit() -> None:
+    timeline, bridge, service = Timeline(), Surface(), HeldReadings()
+    service.enabled = False
+    presenter = OverlayPresenter(
+        OverlayCalibration(),
+        bridge=bridge,
+        clock=timeline.clock,
+        sleep=timeline.sleep,
+        reading_service=service,
+    )
+    text = "都" * 27 + "学校" + "都" * 13
+
+    def project(*, swapped=False):
+        wire = OverlayPresentationSnapshot.from_dict(presenter.snapshot().to_dict())
+        return wire.blocks[0], desktop_overlay.build_desktop_caption_plan(
+            wire,
+            window_width=1000,
+            window_height=336,
+            visual_state=desktop_overlay.DesktopCaptionVisualState(swap_caption_languages=swapped),
+        )
+
+    try:
+        await presenter.emit(replace(caption(1, uuid4(), text), target_language="ja"))
+        admitted, off = project()
+        assert "学\n校" in admitted.primary_text
+        ordinary = _caption_text_control(
+            desktop_overlay.build_desktop_caption_surface(off), admitted.primary_text
+        )
+        deadline = bridge.expirations[admitted.id]
+        assert not ordinary.reserve_readings
+
+        service.enabled = True
+        service.generation += 1
+        await presenter.refresh_readings()
+        pending, on = project()
+        assert pending.primary_reading_text == text
+        assert pending.primary_text == admitted.primary_text and pending.id == admitted.id
+        model = desktop_overlay._build_retained_desktop_caption_surface(
+            ft,
+            on,
+            empty_lock_label="Lock",
+            on_empty_lock=None,
+            preview=True,
+        )
+        primary = model.primary_texts[0]
+        assert primary.value == text and primary.reserve_readings and not primary.reading_runs
+        assert primary.size == min(ordinary.size, 0.9 * on.primary_font_size)
+
+        spans = (
+            ReadingSpan(0, 27, text[:27]),
+            ReadingSpan(27, 29, "学校", "がっこう", "ja", "furigana"),
+            ReadingSpan(29, len(text), text[29:]),
+        )
+        ready = next(callback for source, _, callback in service.pending if source == text)
+        ready(ReadingAnnotation(text, spans))
+        await timeline.advance(0)
+        final, annotated = project()
+        desktop_overlay._apply_retained_desktop_caption_plan(
+            ft, model, annotated, empty_lock_label="Lock"
+        )
+        assert final.primary_text == admitted.primary_text and final.id == admitted.id
+        assert bridge.expirations[final.id] == deadline
+        assert primary.reading_runs == [(text[:27], None), ("学校", "がっこう"), (text[29:], None)]
+        assert primary.size == min(ordinary.size, 0.9 * on.primary_font_size)
+        assert annotated.window_height == on.window_height == 336
+        _, swapped = project(swapped=True)
+        guide = _caption_text_control(desktop_overlay.build_desktop_caption_surface(swapped), text)
+        assert guide.max_lines == 1 and guide.reading_runs == primary.reading_runs
+    finally:
+        await presenter.close()
+
+
+@pytest.mark.asyncio
+async def test_desktop_reading_promotes_closed_peer_source_after_enabling_translation() -> None:
+    timeline, bridge, service = Timeline(), Surface(), HeldReadings()
+    presenter = OverlayPresenter(
+        OverlayCalibration(),
+        bridge=bridge,
+        clock=timeline.clock,
+        sleep=timeline.sleep,
+        translation_enabled=False,
+        reading_service=service,
+    )
+    adapter = OverlayEventAdapter(clock=timeline.clock)
+    uid = uuid4()
+    source = "都" * 27 + "学校" + "都" * 13
+    transcript = Transcript(
+        uid, source, True, channel="peer", reading_context=ReadingContext("explicit", "ja")
+    )
+
+    def frame():
+        snapshot = OverlayPresentationSnapshot.from_dict(presenter.snapshot().to_dict())
+        return snapshot.blocks[0], desktop_overlay.build_desktop_caption_plan(
+            snapshot, window_width=1000, window_height=336
+        )
+
+    try:
+        await presenter.emit(
+            adapter.transcript_final(transcript, source_language="ja", target_language="en")
+        )
+        await presenter.emit(adapter.utterance_closed(utterance_id=uid, channel="peer"))
+        first, initial_plan = frame()
+        assert first.primary_text == source and not first.secondary_text
+        initial = _caption_text_control(
+            desktop_overlay.build_desktop_caption_surface(initial_plan), source
+        )
+        assert initial.reserve_readings
+
+        ready = next(callback for text, _, callback in reversed(service.pending) if text == source)
+        await presenter.update_translation_enabled(True)
+        promoted, pending_plan = frame()
+        assert promoted.primary_text == "" and "学\n校" in promoted.secondary_text
+        assert promoted.id == first.id and promoted.secondary_reading_text == source
+        deadline = bridge.expirations[promoted.id]
+        ordinary = replace(promoted, secondary_reading_eligible=False, secondary_reading_text=None)
+        ordinary_plan = desktop_overlay.build_desktop_caption_plan(
+            OverlayPresentationSnapshot(blocks=[ordinary]), window_width=1000, window_height=336
+        )
+        model = desktop_overlay._build_retained_desktop_caption_surface(
+            ft,
+            pending_plan,
+            empty_lock_label="Lock",
+            on_empty_lock=None,
+            preview=True,
+        )
+        displayed = model.primary_texts[0]
+        assert (displayed.value, displayed.max_lines) == (source, 2)
+        assert displayed.size == min(
+            ordinary_plan.lines[0].font_size, 0.9 * pending_plan.primary_font_size
+        )
+        assert displayed.reserve_readings and not displayed.reading_runs
+        ready(
+            ReadingAnnotation(
+                source,
+                (
+                    ReadingSpan(0, 27, source[:27]),
+                    ReadingSpan(27, 29, "学校", "がっこう", "ja", "furigana"),
+                    ReadingSpan(29, len(source), source[29:]),
+                ),
+            )
+        )
+        await timeline.advance(0)
+        final, final_plan = frame()
+        desktop_overlay._apply_retained_desktop_caption_plan(
+            ft, model, final_plan, empty_lock_label="Lock"
+        )
+        assert final.secondary_text == promoted.secondary_text and final.id == first.id
+        assert model.primary_texts[0] is displayed
+        assert displayed.value == source and displayed.reading_runs == [
+            (source[:27], None),
+            ("学校", "がっこう"),
+            (source[29:], None),
+        ]
+        assert final_plan.window_height == pending_plan.window_height
+        assert bridge.expirations[first.id] == deadline
+    finally:
+        await presenter.close()
+
+
+@pytest.mark.parametrize("malformed", [False, True])
+def test_desktop_reading_secondary_alias_and_guide_follow_swap_or_fail_open(malformed) -> None:
+    ordinary = "같이\n학\n교"
+    alias = "같이\r\n학교"
+    annotation = ReadingAnnotation(
+        alias,
+        (
+            ReadingSpan(0, 2, "같이", "gachi", "ko", "rr"),
+            ReadingSpan(2, 4, "\r\n"),
+            ReadingSpan(4, 6, "학교", "hakgyo", "ko", "rr"),
+        ),
+    )
+    base = replace(
+        _block(
+            "peer",
+            channel="peer",
+            block_variant="finalized",
+            appearance_seq=1,
+            primary_text="東京",
+            secondary_text=ordinary,
+            secondary_enabled=True,
+        ),
+        primary_readings=ReadingAnnotation(
+            "東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),)
+        ),
+    )
+    payload = base.to_dict() | {
+        "secondary_reading_text": alias if not malformed else alias.replace("학교", "도시"),
+        "secondary_readings": annotation.to_payload(),
+        "secondary_reading_eligible": True,
+    }
+    snapshot = OverlayPresentationSnapshot(blocks=[OverlayPresentationBlock.from_dict(payload)])
+    for swap in (False, True):
+        plan = desktop_overlay.build_desktop_caption_plan(
+            snapshot,
+            visual_state=desktop_overlay.DesktopCaptionVisualState(swap_caption_languages=swap),
+        )
+        controls = desktop_overlay.build_desktop_caption_surface(plan)
+        source = _caption_text_control(controls, ordinary if malformed else alias)
+        translated = _caption_text_control(controls, "東京")
+        assert source.max_lines == (2 if swap else 1)
+        assert translated.max_lines == (1 if swap else 2)
+        assert translated.reading_runs == [("東京", "とうきょう")]
+        assert source.reserve_readings is (not malformed)
+        assert source.reading_runs == (
+            [] if malformed else [("같이", "gachi"), ("\r\n", None), ("학교", "hakgyo")]
+        )
+
+
+@pytest.mark.parametrize(
+    ("reading", "eligible", "reserve"),
+    [(None, False, False), ("とうきょう", False, True), (None, True, True)],
+)
+def test_desktop_reading_wire_annotation_reserves_without_resizing(
+    reading, eligible, reserve
+) -> None:
+    annotation = (
+        ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", reading, "ja", "furigana"),))
+        if reading is not None
+        else ReadingAnnotation.plain("東京")
+    )
+    block = replace(
+        _block(
+            "peer",
+            channel="peer",
+            block_variant="finalized",
+            appearance_seq=1,
+            primary_text="Tokyo",
+            secondary_text="東京",
+            secondary_enabled=True,
+        ),
+        secondary_readings=annotation,
+        secondary_reading_eligible=eligible,
+    )
+    plan = desktop_overlay.build_desktop_caption_plan(
+        OverlayPresentationSnapshot(blocks=[OverlayPresentationBlock.from_dict(block.to_dict())])
+    )
+    text = _caption_text_control(desktop_overlay.build_desktop_caption_surface(plan), "東京")
+    assert text.reserve_readings is reserve
+    assert text.reading_runs == ([("東京", reading)] if reading is not None else [])
+    assert plan.window_height == 336
+
+
+@pytest.mark.parametrize(
+    ("primary", "secondary", "secondary_expected", "secondary_text"),
+    [
+        (False, True, True, "東京"),
+        (True, False, False, ""),
+        (True, False, True, ""),
+        (True, True, True, "東京"),
+        (False, False, True, "東京"),
+    ],
+)
+def test_desktop_reading_reserves_only_displayed_roles_and_expected_secondary(
+    primary, secondary, secondary_expected, secondary_text
+) -> None:
+    block = replace(
+        _block(
+            "self",
+            channel="self",
+            block_variant="finalized",
+            appearance_seq=1,
+            primary_text="学校",
+            secondary_text=secondary_text,
+            secondary_enabled=secondary_expected,
+        ),
+        primary_reading_eligible=primary,
+        secondary_reading_eligible=secondary,
+    )
+    plan = desktop_overlay.build_desktop_caption_plan(OverlayPresentationSnapshot(blocks=[block]))
+    card = desktop_overlay.build_desktop_caption_surface(plan).content.controls[0].controls[0]
+    regions = card.content.content.content.controls
+    assert plan.window_width == 1344
+    assert plan.window_height == 336
+    assert card.height == 163
+    assert len(regions) == 1 + int(secondary_expected)
+    assert regions[0].content.reserve_readings is primary
+    assert regions[0].content.size == pytest.approx(36.9 if primary or secondary else 41)
+    assert regions[0].content.max_lines == 2
+    if secondary_expected:
+        assert regions[1].content.reserve_readings is secondary
+        assert (regions[1].content.size, regions[1].content.max_lines) == (25, 1)
+
+
+@pytest.mark.parametrize("length", [2, 80])
+def test_desktop_reading_cap_preserves_width_fit_and_restores_ordinary_main(length) -> None:
+    window = desktop_overlay.FletDesktopRendererWindow()
+    ordinary = _block(
+        "width-fit",
+        channel="self",
+        block_variant="finalized",
+        appearance_seq=1,
+        primary_text="田" * length,
+        secondary_text="口",
+        secondary_enabled=True,
+    )
+
+    def main(block):
+        plan = desktop_overlay.build_desktop_caption_plan(
+            OverlayPresentationSnapshot(blocks=[block]), interaction_mode="edit"
+        )
+        return window._plan_with_caption_fitting(plan).lines[0]
+
+    before = main(ordinary)
+    reading = main(replace(ordinary, secondary_reading_eligible=True))
+    assert before.font_size == pytest.approx(41 if length == 2 else 32.8)
+    assert reading.font_size == pytest.approx(min(before.font_size, 36.9))
+    assert main(ordinary).font_size == before.font_size
+
+
+@pytest.mark.parametrize("preset", _DESKTOP_CAPTION_SIZE_PRESETS)
+def test_desktop_reading_sizes_follow_display_roles_after_swap_and_promotion(preset) -> None:
+    dimensions = _DESKTOP_CAPTION_SIZE_PRESETS[preset]
+    ja = ReadingAnnotation("東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),))
+    peer = replace(
+        _block(
+            "peer",
+            channel="peer",
+            block_variant="finalized",
+            appearance_seq=1,
+            primary_text="Tokyo",
+            secondary_text="東京",
+            secondary_enabled=True,
+            speaker_style="gold",
+        ),
+        secondary_readings=ja,
+    )
+    for swapped, promoted in [(False, False), (True, False), (False, True)]:
+        block = replace(peer, primary_text="") if promoted else peer
+        plan = desktop_overlay.build_desktop_caption_plan(
+            OverlayPresentationSnapshot(blocks=[block]),
+            window_width=dimensions.window_width,
+            window_height=dimensions.window_height,
+            visual_state=desktop_overlay.DesktopCaptionVisualState(swap_caption_languages=swapped),
+        )
+        surface = desktop_overlay.build_desktop_caption_surface(plan)
+        text = _caption_text_control(surface, ja.text)
+        primary = swapped or promoted
+        size = dimensions.primary_font_size if primary else dimensions.secondary_font_size
+        assert (text.max_lines, text.color) == (2 if primary else 1, "#FFD700")
+        assert text.size == pytest.approx(size * (0.9 if primary else 1.0))
+        assert text.reading_size == pytest.approx(max(18, size * (22 / 41 if primary else 18 / 25)))
+        assert text.reading_runs == [("東京", "とうきょう")]
+        if promoted:
+            assert _caption_text_control(surface, "").max_lines == 1
+
+
+@pytest.mark.asyncio
+async def test_repeated_phrase_restores_its_guide_when_reusing_a_slot() -> None:
+    annotation = ReadingAnnotation(
+        "東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),)
+    )
+    first = replace(
+        _block(
+            "first",
+            channel="peer",
+            block_variant="finalized",
+            appearance_seq=1,
+            primary_text=annotation.text,
+        ),
+        primary_readings=annotation,
+    )
+    repeated = replace(first, id="next", occupant_key="next", appearance_seq=2)
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    try:
+        await window.start(OverlayPresentationSnapshot(revision=1, blocks=[first]))
+        line = window._retained_caption_surface.primary_texts[0]
+        assert line.reading_runs == [("東京", "とうきょう")]
+        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=2))
+        assert not line.reading_runs
+        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=3, blocks=[repeated]))
+        assert line.value == annotation.text and line.reading_runs == [("東京", "とうきょう")]
+    finally:
+        await window.close()
+
+
+@pytest.mark.asyncio
+async def test_desktop_reading_repaint_retains_regions_and_reports_only_user_base_bounds() -> None:
+    app = FakeFletApp()
+    sink = RecordingLifecycleSink()
+    placement = RecordingWindowZOrderPort()
+    window = desktop_overlay.FletDesktopRendererWindow(
+        app_runner=app.run,
+        event_sink=sink.emit,
+        bounds_debounce_s=0,
+        window_z_order_port=placement,
+        window_process_info_provider=lambda: None,
+    )
+    window.prime_startup_runtime_controls(
+        ({"command": "apply_window_bounds", "x": 80, "y": 90, "width": 1344, "height": 336},)
+    )
+    suffix = " 👩‍👩‍👧‍👦 e\u0301 ㅋㅋ " + "long text " * 20 + "END"
+    annotation = ReadingAnnotation(
+        "東京" + suffix,
+        (
+            ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),
+            ReadingSpan(2, 2 + len(suffix), suffix),
+        ),
+    )
+    base = _overflow_pair_snapshot(1, speaker_divider=True)
+    block = replace(base.blocks[0], secondary_text=annotation.text, secondary_reading_eligible=True)
+    pending = replace(base, blocks=[block, base.blocks[1]])
+    ready = replace(
+        pending, revision=2, blocks=[replace(block, secondary_readings=annotation), base.blocks[1]]
+    )
+    try:
+        await window.start(pending)
+        model = window._retained_caption_surface
+        assert model is not None
+        secondary = model.secondary_regions[0].content
+        assert secondary.value == annotation.text and not secondary.reading_runs
+        assert secondary.reserve_readings
+
+        def geometry():
+            return (
+                app.page.window.width,
+                app.page.window.height,
+                model.slot_column.height,
+                model.cards[0].height,
+                model.cards[1].height,
+                model.speaker_divider.top,
+                model.primary_regions[0].height,
+                model.secondary_regions[0].height,
+                secondary.size,
+            )
+
+        reserved = geometry()
+        assert reserved[:5] == (1344, 336, 336, 163, 163)
+        assert placement.placement_calls[0][1:] == (80, 90, *reserved[:2])
+        assert model.speaker_divider.visible
+        assert model.speaker_divider.top + model.speaker_divider.height / 2 == reserved[3] + 5
+        await window.dispatch_snapshot(ready)
+        assert geometry() == reserved
+        assert model.secondary_regions[0].content is secondary
+        assert secondary.reading_runs == [("東京", "とうきょう"), (suffix, None)]
+        assert secondary.max_lines == 1 and secondary.overflow == ft.TextOverflow.ELLIPSIS
+
+        app.page.window.on_event(FakeWindowEvent(ft.WindowEventType.RESIZED))
+        await _await_bounds_sample_completion(window, app)
+        assert not sink.events
+        app.page.window.left = 130
+        app.page.window.on_event(FakeWindowEvent(ft.WindowEventType.MOVED))
+        await _await_bounds_sample_completion(window, app)
+        assert [(e["payload"]["x"], e["payload"]["height"]) for e in sink.events] == [(130, 336)]
+        await window.dispatch_runtime_control(
+            {"command": "apply_window_bounds", "x": 70, "y": 20, "width": 640, "height": 160}
+        )
+        assert (app.page.window.width, app.page.window.height) == (640, 160)
+        assert secondary.reading_size == 18 and model.primary_texts[0].size == 18
+        app.page.window.on_event(FakeWindowEvent(ft.WindowEventType.RESIZED))
+        await _await_bounds_sample_completion(window, app)
+        assert len(sink.events) == 1
+        await window.dispatch_snapshot(replace(base, revision=3))
+        assert app.page.window.height == 160
+        assert not secondary.reserve_readings and not secondary.reading_runs
+        await window.dispatch_snapshot(ready)
+        assert app.page.window.height == 160 and secondary.value == base.blocks[0].secondary_text
+    finally:
+        await window.close()
 
 
 def test_desktop_overlay_secondary_only_promoted_lines_do_not_reserve_secondary_region() -> None:
@@ -3378,6 +3883,35 @@ async def test_desktop_overlay_empty_pass_through_keeps_window_drag_area_content
         assert app.page.window.ignore_mouse_events is True
         assert app.page.add_calls == 1
         assert app.page.clean_calls == 0
+    finally:
+        await window.close()
+
+
+async def test_locked_clear_replaces_the_frame_then_exposes_fresh_content_and_empty_edit_panel() -> (
+    None
+):
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    try:
+        await window.start(_scheduled_snapshot(1, "old"))
+        await window.dispatch_runtime_control(
+            {"command": "set_interaction_mode", "mode": "pass_through"}
+        )
+        model = window._retained_caption_surface
+        assert model is not None
+        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=2))
+        assert model.root.bgcolor not in (None, ft.Colors.TRANSPARENT)
+        assert model.root.foreground_decoration.blend_mode == ft.BlendMode.CLEAR
+        assert not model.caption_surface.visible
+        await window.dispatch_snapshot(_scheduled_snapshot(3, "fresh"))
+        assert model.root.foreground_decoration is None
+        assert model.root.bgcolor == ft.Colors.TRANSPARENT
+        assert _page_text_values(app.page) == {"fresh"}
+        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=4))
+        await window.dispatch_runtime_control({"command": "set_interaction_mode", "mode": "edit"})
+        assert model.root.foreground_decoration is None
+        assert model.caption_surface.visible and model.empty_lock_action.visible
+        assert not app.page.window.ignore_mouse_events
     finally:
         await window.close()
 
@@ -6280,72 +6814,570 @@ async def test_desktop_runtime_window_failure_preserves_safe_cause(boundary: str
 
 
 @pytest.mark.asyncio
-async def test_peer_enters_physical_lower_slot_and_new_caption_promotes_previous() -> None:
-    peer = _block(
-        "peer:first",
-        channel="peer",
+@pytest.mark.parametrize("channel", ["self", "peer"])
+async def test_desktop_slot_placement_follows_the_snapshot_across_expiry_and_recovery(
+    channel,
+) -> None:
+    first = _block(
+        "first",
+        channel=channel,
         block_variant="finalized",
         appearance_seq=1,
-        primary_text="first page",
-        secondary_text="first source",
-        secondary_enabled=True,
+        primary_text="first",
     )
-    next_peer = replace(
-        peer, id="peer:next", occupant_key="peer:next", appearance_seq=2, primary_text="second"
+    partner = _block(
+        "partner",
+        channel="peer" if channel == "self" else "self",
+        block_variant="finalized",
+        appearance_seq=2,
+        primary_text="second",
     )
-    third_peer = replace(
-        peer, id="peer:third", occupant_key="peer:third", appearance_seq=3, primary_text="third"
-    )
-    first = OverlayPresentationSnapshot(revision=1, blocks=[peer])
-    plan = desktop_overlay.build_desktop_caption_plan(first)
-    static = desktop_overlay.build_desktop_caption_surface(plan)
-    assert static.content.controls[0].height == plan.window_height
-    assert static.content.controls[0].alignment == ft.MainAxisAlignment.END
+    fresh = replace(first, id="new", occupant_key="new", appearance_seq=3, primary_text="third")
+    scene = OverlayPresentationSnapshot(revision=1, blocks=[first])
     app = FakeFletApp()
     window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+
+    def check_placement(*rows):
+        model = window._retained_caption_surface
+        plan = desktop_overlay.build_desktop_caption_plan(
+            scene, window_width=model.root.width, window_height=model.root.height
+        )
+        static = desktop_overlay.build_desktop_caption_surface(plan).content.controls[0]
+        alignment = ft.MainAxisAlignment.END if rows[0] else ft.MainAxisAlignment.START
+        assert model.slot_column.height == static.height == plan.window_height
+        assert model.slot_column.alignment == static.alignment == alignment
+        tops = [row * plan.slot_pitch for row in rows]
+        assert [plan.slot_top(i) for i in range(len(plan.slots))] == tops
+        assert [turn[1] for turn in model.slot_column.turns] == tops
+        assert [text.value for text in model.primary_texts[: len(rows)]] == [
+            block.primary_text for block in scene.blocks
+        ]
+
+    async def show(*blocks):
+        nonlocal scene
+        blocks = list(blocks)
+        scene = OverlayPresentationSnapshot(
+            revision=scene.revision + 1,
+            blocks=blocks,
+            lower_slot=scene.retains_lower_slot(blocks),
+        )
+        await window.dispatch_snapshot(scene)
+
+    try:
+        await window.start(scene)
+        check_placement(0)
+        await show(first, partner)
+        check_placement(0, 1)
+        await show(first)
+        check_placement(0)
+        await show(first, partner)
+        await show(partner)
+        check_placement(1)
+        partner = replace(partner, primary_text="revised")
+        await show(partner)
+        check_placement(1)
+        await window.close()
+        window = desktop_overlay.FletDesktopRendererWindow(app_runner=FakeFletApp().run)
+        scene = desktop_overlay._parse_snapshot_message(
+            {"payload": scene.to_dict(), "caption_expires_at_ms": [1000]}
+        )
+        await window.start(scene)
+        check_placement(1)
+        await show(partner, fresh)
+        check_placement(0, 1)
+        await show()
+        await show(fresh)
+        check_placement(0)
+    finally:
+        await window.close()
+
+
+@pytest.mark.parametrize("obsolete_setting", ["off", "slide", "scroll"])
+async def test_desktop_motion_matches_deadlines_by_block_and_retires_skipped_occupants(
+    monkeypatch, obsolete_setting
+):
+    monkeypatch.setenv("PURIPULY_CAPTION_MOTION", obsolete_setting)
+    received_ms = 1_800_000_000_000
+    monkeypatch.setattr(desktop_overlay.time, "time_ns", lambda: received_ms * 1_000_000)
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    first = _scheduled_snapshot(1, "Guide")
+    peer = first.blocks[0]
+    own = replace(
+        peer,
+        id="mine",
+        occupant_key="self",
+        channel="self",
+        appearance_seq=2,
+        primary_text="東京",
+        primary_reading_eligible=True,
+    )
+    mixed = replace(first, revision=2, blocks=[own, peer])
+    expiry = received_ms + 900
+    message = {"payload": mixed.to_dict(), "caption_expires_at_ms": [expiry, None]}
     try:
         await window.start(first)
         model = window._retained_caption_surface
-        assert model is not None
-        assert model.slot_column.height == plan.window_height
-        assert model.slot_column.alignment == ft.MainAxisAlignment.END
-        await window.dispatch_snapshot(
-            OverlayPresentationSnapshot(revision=2, blocks=[peer, next_peer])
+        column = model.slot_column
+        survivor = column.turns[0][0]
+        await window.dispatch_snapshot(desktop_overlay._parse_snapshot_message(message))
+        assert column.turns[0] == (survivor, 0, None)
+        assert column.turns[1][2] == expiry
+        assert column.turns[1][1] == model.slot_containers[0].height + column.spacing
+        before = column.turns
+        received_ms += 1000
+        guided = replace(
+            own,
+            primary_readings=ReadingAnnotation(
+                "東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),)
+            ),
         )
-        assert model.slot_column.alignment == ft.MainAxisAlignment.CENTER
-        assert [text.value for text in model.primary_texts] == ["first page", "second"]
-        await window.dispatch_snapshot(
-            OverlayPresentationSnapshot(revision=3, blocks=[next_peer, third_peer])
-        )
-        assert [text.value for text in model.primary_texts] == ["second", "third"]
-        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=4, blocks=[third_peer]))
-        assert model.slot_column.alignment == ft.MainAxisAlignment.END
+        message["payload"] = replace(mixed, revision=3, blocks=[guided, peer]).to_dict()
+        await window.dispatch_snapshot(desktop_overlay._parse_snapshot_message(message))
+        assert column.turns == before
+        corrected = replace(own, primary_text="京都")
+        message["payload"] = replace(mixed, revision=4, blocks=[corrected, peer]).to_dict()
+        message["caption_expires_at_ms"] = [received_ms + 8000, None]
+        await window.dispatch_snapshot(desktop_overlay._parse_snapshot_message(message))
+        assert column.turns[1] == (*before[1][:2], received_ms + 8000)
+        epoch = column.reset_epoch
+        await window.advance_snapshot_history(replace(first, revision=5))
+        await window.dispatch_snapshot(replace(mixed, revision=6))
+        assert column.turns[0] == before[0]
+        assert column.turns[1][0] != before[1][0]
+        assert column.turns[1][2] is None
+        assert column.reset_epoch == epoch
+        await window.advance_snapshot_history(OverlayPresentationSnapshot(revision=7))
+        await window.dispatch_snapshot(replace(first, revision=8))
+        assert column.turns[0][0] != survivor
+        assert column.reset_epoch != epoch
+        assert not model.slot_containers[1].visible
     finally:
         await window.close()
 
 
 @pytest.mark.asyncio
-async def test_self_only_surface_retains_existing_centered_placement_after_peer() -> None:
-    app = FakeFletApp()
-    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
-    peer = _block(
-        "peer:one",
-        channel="peer",
+async def test_desktop_motion_batches_wrapped_captions_without_changing_tiny_geometry() -> None:
+    own = _block(
+        "own",
+        channel="self",
         block_variant="finalized",
         appearance_seq=1,
-        primary_text="peer",
-        secondary_text="",
-        secondary_enabled=False,
+        primary_text="日本語の字幕\n그리고 두 번째 줄",
+        secondary_text="Other language",
+        secondary_enabled=True,
     )
-    own = replace(peer, id="self:one", occupant_key="self:one", channel="self", appearance_seq=2)
+    peer = replace(
+        own,
+        id="peer",
+        occupant_key="peer:speaker",
+        channel="peer",
+        appearance_seq=2,
+        primary_text="First caption line\nFollowing wrapped line",
+        secondary_text="원문",
+    )
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    window.prime_startup_runtime_controls(
+        ({"command": "apply_window_bounds", "x": 20, "y": 40, "width": 640, "height": 160},)
+    )
     try:
-        await window.start(OverlayPresentationSnapshot(revision=1, blocks=[peer]))
-        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=2, blocks=[own]))
+        await window.start(OverlayPresentationSnapshot())
+        snapshot = OverlayPresentationSnapshot(revision=1, blocks=[own, peer], speaker_divider=True)
+        before = app.page.update_calls
+        await window.dispatch_snapshot(snapshot)
         model = window._retained_caption_surface
         assert model is not None
-        assert model.slot_column.alignment == ft.MainAxisAlignment.CENTER
-        assert model.slot_column.height == pytest.approx(
-            (model.root.height - model.slot_column.spacing) / 2
+        assert app.page.update_calls == before + 1
+        assert [text.value for text in model.primary_texts] == [own.primary_text, peer.primary_text]
+        assert [text.value for text in model.secondary_texts] == ["Other language", "원문"]
+        assert [text.max_lines for text in model.primary_texts] == [2, 2]
+        assert [text.max_lines for text in model.secondary_texts] == [1, 1]
+        column = model.slot_column
+        assert [turn[1] for turn in column.turns] == [0, 160 - model.cards[0].height]
+        assert model.cards[0].height == model.cards[1].height
+        assert model.root.height == column.height == 160
+    finally:
+        await window.close()
+
+
+@pytest.mark.asyncio
+async def test_desktop_motion_preserves_the_turn_across_peer_translation_repairs() -> None:
+    peer = _block(
+        "peer",
+        channel="peer",
+        block_variant="active_peer",
+        appearance_seq=1,
+        primary_text="원",
+    )
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    try:
+        await window.start(OverlayPresentationSnapshot(revision=1, blocks=[peer]))
+        model = window._retained_caption_surface
+        assert model is not None
+        column = model.slot_column
+        epoch, turns = column.reset_epoch, column.turns
+
+        async def deliver(revision: int, **changes: object) -> None:
+            latest = replace(peer, **changes)
+            await window.dispatch_snapshot(OverlayPresentationSnapshot(revision, blocks=[latest]))
+            assert model.primary_texts[0].value == latest.primary_text
+            assert (column.reset_epoch, column.turns) == (epoch, turns)
+
+        await deliver(2, primary_text="원문")
+        await deliver(
+            3, block_variant="finalized", primary_text="원문 완료", peer_primary_is_source=True
         )
+        await deliver(4, block_variant="finalized", primary_text="Translation")
+        await deliver(5, block_variant="finalized", primary_text="Latest translation")
+        await deliver(
+            6, block_variant="finalized", primary_text="Latest translation", speaker_style="blue"
+        )
+        assert model.primary_texts[0].color == "#7593FF"
+    finally:
+        await window.close()
+
+
+@pytest.mark.asyncio
+async def test_desktop_motion_preserves_turns_across_swap_and_promotion() -> None:
+    self_source = _block(
+        "turn",
+        channel="self",
+        block_variant="active_self",
+        appearance_seq=1,
+        primary_text="OK",
+        secondary_enabled=True,
+    )
+    other = replace(self_source, id="second", occupant_key="self:second", appearance_seq=2)
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    try:
+        await window.start(OverlayPresentationSnapshot(revision=1, blocks=[self_source, other]))
+        model = window._retained_caption_surface
+        assert model is not None
+        await window.dispatch_runtime_control(
+            {
+                "command": "apply_visual_config",
+                "text_scale": 1.0,
+                "background_alpha": 0.6,
+                "swap_caption_languages": True,
+            }
+        )
+        column = model.slot_column
+        epoch, turns = column.reset_epoch, column.turns
+        await window.dispatch_snapshot(
+            OverlayPresentationSnapshot(
+                revision=2,
+                blocks=[
+                    replace(self_source, secondary_text="OK"),
+                    replace(other, secondary_text="Translation in the swapped main"),
+                ],
+            )
+        )
+        assert [text.value for text in model.primary_texts] == [
+            "OK",
+            "Translation in the swapped main",
+        ]
+        assert model.secondary_texts[1].value == "OK"
+        assert (column.reset_epoch, column.turns) == (epoch, turns)
+
+        await window.dispatch_snapshot(
+            OverlayPresentationSnapshot(
+                revision=3,
+                blocks=[
+                    replace(self_source, secondary_text="A corrected translation"),
+                    replace(
+                        other, primary_text="", block_variant="finalized", secondary_text="Promoted"
+                    ),
+                ],
+            )
+        )
+        assert [text.value for text in model.primary_texts] == [
+            "A corrected translation",
+            "Promoted",
+        ]
+        assert (column.reset_epoch, column.turns) == (epoch, turns)
+        assert not model.secondary_regions[1].visible
+    finally:
+        await window.close()
+
+
+@pytest.mark.asyncio
+async def test_desktop_motion_coalesces_to_visible_text_and_retires_across_clear() -> None:
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    own = _block(
+        "own",
+        channel="self",
+        block_variant="active_self",
+        appearance_seq=1,
+        primary_text="unseen draft",
+    )
+    peer = _block(
+        "peer",
+        channel="peer",
+        block_variant="active_peer",
+        appearance_seq=2,
+        primary_text="원문",
+    )
+    renderer = desktop_overlay.DesktopOverlayRenderer(
+        _manifest(), window=window, parent_monitor=FakeParentMonitor()
+    )
+    try:
+        await window.start(OverlayPresentationSnapshot())
+        model = window._retained_caption_surface
+        assert model is not None
+        final = replace(peer, block_variant="finalized", primary_text="Committed translation")
+        skipped = OverlayPresentationSnapshot(revision=1, blocks=[own, peer])
+        survivor = OverlayPresentationSnapshot(
+            revision=2, blocks=[final], lower_slot=skipped.retains_lower_slot([final])
+        )
+        renderer._ui_queue.put_nowait(("snapshot", survivor))
+        await renderer._dispatch_pending_snapshot_batch(skipped)
+        assert model.slot_column.alignment == ft.MainAxisAlignment.END
+        assert [text.value for text in model.primary_texts] == ["Committed translation", ""]
+        column = model.slot_column
+        epoch = column.reset_epoch
+        token, top, _ = column.turns[0]
+        assert top == model.cards[0].height + column.spacing
+
+        renderer._ui_queue.put_nowait(
+            ("snapshot", OverlayPresentationSnapshot(revision=4, blocks=[final]))
+        )
+        await renderer._dispatch_pending_snapshot_batch(OverlayPresentationSnapshot(revision=3))
+        assert model.slot_column.alignment == ft.MainAxisAlignment.START
+        assert model.primary_texts[0].value == "Committed translation"
+        assert column.reset_epoch != epoch
+        assert column.turns[0][0] != token
+        assert column.turns[0][1] == 0
+
+        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=5))
+        assert all(text.value == "" for text in model.primary_texts)
+        newer = replace(final, id="new", occupant_key="peer:new", appearance_seq=3)
+        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=6, blocks=[newer]))
+        assert model.primary_texts[0].value == newer.primary_text
+        updates = app.page.update_calls
+        await window.close()
+        await window.dispatch_snapshot(OverlayPresentationSnapshot(revision=7, blocks=[final]))
+        assert column.turns == []
+        assert all(text.value == "" for text in model.primary_texts)
+        assert app.page.update_calls == updates
+    finally:
+        if not window._closed.is_set():
+            await window.close()
+
+
+@pytest.mark.parametrize("dimensions", [(1344, 336), (1600, 400), (987, 313)])
+async def test_desktop_motion_preserves_survivors_across_revisions_and_slot_changes(
+    dimensions: tuple[int, int],
+) -> None:
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    w, h = dimensions
+    window.prime_startup_runtime_controls(
+        ({"command": "apply_window_bounds", "x": 20, "y": 40, "width": w, "height": h},)
+    )
+    own = _block(
+        "A", channel="self", block_variant="active_self", appearance_seq=1, primary_text="A"
+    )
+    peer = _block(
+        "B",
+        channel="peer",
+        block_variant="finalized",
+        appearance_seq=2,
+        primary_text="B",
+        secondary_text="日本語",
+        secondary_enabled=True,
+        speaker_style="cyan",
+    )
+    fresh = replace(own, id="C", occupant_key="self:C", appearance_seq=3, primary_text="C")
+    snapshot = OverlayPresentationSnapshot(1, blocks=[own])
+
+    async def show(*blocks):
+        nonlocal snapshot
+        blocks = list(blocks)
+        snapshot = OverlayPresentationSnapshot(
+            snapshot.revision + 1,
+            blocks=blocks,
+            lower_slot=snapshot.retains_lower_slot(blocks),
+        )
+        await window.dispatch_snapshot(snapshot)
+
+    try:
+        await window.start(snapshot)
+        model = window._retained_caption_surface
+        column = model.slot_column
+        pitch = model.slot_containers[0].height + column.spacing
+        epoch = column.reset_epoch
+        own_turn = column.turns[0]
+        assert own_turn[1] == 0
+        assert model.primary_texts[0].value == "A"
+        await show(own, peer)
+        assert column.turns[0] == own_turn
+        peer_turn = column.turns[1]
+        assert peer_turn[1] == pitch
+        await show(peer)
+        assert column.turns == [peer_turn]
+        assert column.alignment == ft.MainAxisAlignment.END
+        pending = replace(peer, secondary_reading_eligible=True)
+        await show(pending, fresh)
+        target = column.turns
+        assert column.reset_epoch == epoch
+        assert target[0] == (peer_turn[0], 0, None)
+        assert target[1][1] == pitch
+        geometry = (model.cards[0].height, model.speaker_divider.top, model.primary_texts[0].size)
+        await show(
+            replace(
+                pending,
+                secondary_readings=ReadingAnnotation(
+                    "日本語", (ReadingSpan(0, 3, "日本語", "にほんご", "ja", "furigana"),)
+                ),
+            ),
+            fresh,
+        )
+        assert model.secondary_texts[0].reading_runs == [("日本語", "にほんご")]
+        assert (
+            model.cards[0].height,
+            model.speaker_divider.top,
+            model.primary_texts[0].size,
+        ) == geometry
+        assert (column.reset_epoch, column.turns) == (epoch, target)
+        revised = replace(peer, primary_text="最新", secondary_text="수정", speaker_style="gold")
+        await show(revised, fresh)
+        assert model.primary_texts[0].value == "最新"
+        assert model.primary_texts[0].color == "#FFD700"
+        assert model.secondary_texts[0].value == "수정"
+        assert model.primary_texts[1].value == "C"
+        assert (column.reset_epoch, column.turns) == (epoch, target)
+        await show(revised)
+        assert column.turns == [target[0]]
+        assert model.primary_texts[1].value == model.secondary_texts[1].value == ""
+        await show(revised, fresh)
+        assert column.turns[0] == target[0]
+        fresh_turn = column.turns[1]
+        assert fresh_turn[0] != target[1][0]
+        assert fresh_turn[1] == pitch
+        assert model.speaker_divider not in column.controls
+        assert model.full_background not in column.controls
+        await show(fresh)
+        assert column.turns == [fresh_turn]
+        assert column.alignment == ft.MainAxisAlignment.END
+        await show()
+        assert column.turns == [] and column.reset_epoch != epoch
+        assert not any(slot.visible for slot in model.slot_containers)
+        await show(fresh)
+        assert column.turns[0][0] != fresh_turn[0]
+        assert column.turns[0][1] == 0
+        await window.close()
+        await show(revised, fresh)
+        assert not any(slot.visible for slot in model.slot_containers)
+        assert not any(text.value for text in (*model.primary_texts, *model.secondary_texts))
+    finally:
+        if not window._closed.is_set():
+            await window.close()
+
+
+@pytest.mark.parametrize(
+    ("clear_revision", "pair_revision", "disposition"),
+    [(0, 2, "stale"), (1, 2, "stale"), (2, 3, "superseded")],
+    ids=["older-clear-ignored", "duplicate-clear-ignored", "newer-clear-retires-anchor"],
+)
+async def test_desktop_motion_coalesces_only_newer_history_after_hydration(
+    clear_revision: int, pair_revision: int, disposition: str
+) -> None:
+    first = replace(_scheduled_snapshot(1, "visible"), lower_slot=True)
+    second = replace(
+        first.blocks[0], id="second", occupant_key="peer:B", appearance_seq=2, primary_text="next"
+    )
+    pair = OverlayPresentationSnapshot(pair_revision, blocks=[*first.blocks, second])
+    token = "motion-hydration-test"
+    bridge = OverlayBridge(
+        session_token=token, initial_snapshot=first, desktop_runtime_controls_enabled=True
+    )
+    bridge.set_initial_desktop_runtime_controls(
+        [{"command": "apply_window_bounds", "x": 20, "y": 40, "width": 1344, "height": 336}]
+    )
+    await bridge.start()
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    port = RecordingRendererDiagnosticPort()
+    gate = desktop_overlay.DiagnosticIngressGate()
+    renderer = desktop_overlay.DesktopOverlayRenderer(
+        _manifest(bridge_url=bridge.url, session_token=token),
+        window=window,
+        diagnostic_port=port,
+        diagnostic_ingress_gate=gate,
+        lifecycle_sink=RecordingLifecycleSink(),
+        parent_monitor=FakeParentMonitor(),
+    )
+    try:
+        await gate.hold((clear_revision, pair_revision))
+        await renderer.enqueue_snapshot(OverlayPresentationSnapshot(revision=clear_revision))
+        await renderer.enqueue_snapshot(pair)
+        task = asyncio.create_task(renderer.run())
+        await _next_bridge_event(bridge, expected_type="overlay_ready")
+        model = window._retained_caption_surface
+        column = model.slot_column
+        epoch = column.reset_epoch
+        survivor, pitch, _ = column.turns[0]
+        assert pitch == model.slot_containers[0].height + column.spacing
+        gate.release()
+        async with asyncio.timeout(1):
+            while not any(r["event_type"] == "render_commit" for r in port.records):
+                await asyncio.sleep(0)
+        assert [
+            (r["renderer_revision"], r["actual_disposition"])
+            for r in port.records
+            if r["event_type"] == "receipt"
+        ] == [(clear_revision, disposition), (pair_revision, "committed")]
+        assert [
+            r["renderer_revision"] for r in port.records if r["event_type"] == "render_commit"
+        ] == [pair_revision]
+        assert [t.value for t in model.primary_texts] == ["visible", "next"]
+        assert [turn[1] for turn in column.turns] == [0, pitch]
+        if disposition == "stale":
+            assert column.reset_epoch == epoch and column.turns[0][0] == survivor
+        else:
+            assert column.reset_epoch != epoch and column.turns[0][0] != survivor
+        await bridge.broadcast_shutdown()
+        assert await asyncio.wait_for(task, timeout=1.0) == 0
+    finally:
+        await renderer.shutdown()
+        await bridge.stop()
+
+
+async def test_desktop_motion_resets_on_calibration_and_resize_without_replaying() -> None:
+    app = FakeFletApp()
+    window = desktop_overlay.FletDesktopRendererWindow(app_runner=app.run)
+    first = replace(_scheduled_snapshot(1, "visible"), lower_slot=True)
+    second = replace(first.blocks[0], id="second", occupant_key="peer:B", appearance_seq=2)
+    pair = OverlayPresentationSnapshot(2, blocks=[*first.blocks, second])
+    try:
+        await window.start(first)
+        model = window._retained_caption_surface
+        column = model.slot_column
+        epoch = column.reset_epoch
+        await window.dispatch_snapshot(pair)
+        assert column.reset_epoch == epoch
+        turns = column.turns
+        calibrated = replace(
+            pair, revision=3, calibration=OverlayPresentationCalibration(offset_x=0.1)
+        )
+        await window.dispatch_snapshot(calibrated)
+        assert column.reset_epoch != epoch and column.turns == turns
+        epoch = column.reset_epoch
+        third = replace(second, id="third", occupant_key="peer:C", appearance_seq=3)
+        await window.dispatch_snapshot(replace(calibrated, revision=4, blocks=[second, third]))
+        assert column.reset_epoch == epoch
+        assert column.turns[0] == (turns[1][0], 0, None)
+        tokens = [turn[0] for turn in column.turns]
+        await window.dispatch_runtime_control(
+            {"command": "apply_window_bounds", "x": 20, "y": 40, "width": 960, "height": 240}
+        )
+        assert column.reset_epoch != epoch
+        assert [turn[0] for turn in column.turns] == tokens
+        assert [turn[1] for turn in column.turns] == [0, 240 - model.cards[0].height]
+        assert model.primary_texts[0].value == "visible"
     finally:
         await window.close()

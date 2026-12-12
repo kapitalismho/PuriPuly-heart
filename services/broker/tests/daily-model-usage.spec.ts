@@ -69,7 +69,7 @@ describe('daily model usage delivery', () => {
         env.DISCORD_DAILY_REPORT_WEBHOOK_URL = url;
         vi.spyOn(globalThis, 'fetch').mockImplementation(async (target, init) => {
           if (String(target) === url) return networkFetch(target, init);
-          if (String(target) === 'https://generativelanguage.googleapis.com/v1beta/decisions') return Response.json(decisionResult());
+          if (String(target) === 'https://openrouter.ai/api/alpha/decisions') return Response.json(decisionResult());
           const photo = new Headers(init?.headers).get('authorization') === 'Bearer synthetic-photo-key';
           expect(String(target)).toBe(photo ? 'https://api.openai.com/v1/responses' : 'https://openrouter.ai/api/v1/responses');
           return responseEvents({ model: JSON.parse(init?.body as string).model, object: 'response', status: 'completed', output: [],

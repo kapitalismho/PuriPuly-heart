@@ -47,6 +47,7 @@ from puripuly_heart.core.overlay.state import ActiveSelfOverlayMetadata
 from puripuly_heart.core.runtime.output import OutputPublicationResult, OutputRuntime
 from puripuly_heart.domain.events import SelfTurnPresentation, UIEvent, UIEventType
 from puripuly_heart.domain.models import ChannelId, SpeakerAssignment, Transcript, Translation
+from puripuly_heart.domain.readings import ReadingContext
 
 _SOFT_REUSE_PUNCT = {".", ",", "…", "。", "，", "、"}
 _SELF_CAPTION_LIMIT = 64
@@ -125,6 +126,7 @@ class TranscriptOverlayProjection:
     event_kind: str | None = None
     output_scope: OverlayPublicationScope | None = None
     speaker_assignment: SpeakerAssignment | None = None
+    translation_expected: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +140,7 @@ class TranslationOverlayProjection:
     publication_generation: int | None = None
     source_order: int | None = None
     output_scope: OverlayPublicationScope | None = None
+    reading_context: ReadingContext = ReadingContext()
 
 
 @dataclass(frozen=True, slots=True)
@@ -972,6 +975,7 @@ class _SelfCaptionAssembly:
     translation: Translation | None
     configuration: TranslationRuntimeConfigSnapshot
     presentation_revision: int
+    reading_context: ReadingContext = ReadingContext()
 
 
 @dataclass(slots=True)
@@ -1289,6 +1293,7 @@ class TranslationOutputProjectionOwner:
             await self.emit_translation(
                 TranslationOverlayProjection(
                     translation=translation,
+                    reading_context=submission.reading_context,
                     source_text=translation.source_text,
                     source_language=self._language_or_fallback(
                         translation.source_language, source_language
@@ -1320,6 +1325,7 @@ class TranslationOutputProjectionOwner:
                     is_final=True,
                     created_at=self.clock.now(),
                     channel="peer",
+                    reading_context=submission.reading_context,
                     publication_generation=submission.publication_generation,
                     source_order=submission.source_order,
                 ),
@@ -1587,18 +1593,21 @@ class TranslationOutputProjectionOwner:
         ):
             return
         target_language = configuration.value.target_language
-        ready = next(
+        displayed_target = next(
             (
-                target.translation
+                target
                 for target in snapshot.targets
                 if target.target_language == target_language
-                and target.status == "ready"
                 and target.source_revision == snapshot.source_revision
-                and target.translation is not None
-                and target.translation.text.strip()
             ),
             None,
         )
+        target_result = (
+            displayed_target.translation
+            if displayed_target is not None and displayed_target.status == "ready"
+            else None
+        )
+        ready = target_result if target_result is not None and target_result.text.strip() else None
         cancelled = snapshot.status in {"cancelled", "expired"}
         eligible = not cancelled and (
             snapshot.source_closed
@@ -1635,6 +1644,7 @@ class TranslationOutputProjectionOwner:
         if eligible and (ready is not None or caption.translation is None or terminal):
             caption.source_revision = snapshot.source_revision
             caption.source_text = snapshot.source_text
+            caption.reading_context = snapshot.reading_context
             caption.source_closed = snapshot.source_closed
             caption.translation = ready
         elif snapshot.source_revision == caption.source_revision:
@@ -1651,21 +1661,22 @@ class TranslationOutputProjectionOwner:
             source_language = (
                 translation.source_language
                 if translation is not None
-                else next(
-                    (
-                        target.translation.source_language
-                        for target in snapshot.targets
-                        if target.target_language == target_language
-                        and target.status == "ready"
-                        and target.source_revision == snapshot.source_revision
-                        and target.translation is not None
-                    ),
-                    snapshot.source_language,
+                else (
+                    target_result.source_language
+                    if target_result is not None
+                    else snapshot.source_language
                 )
             )
         await self.publish_overlay_event(
             self.overlay_event_adapter.self_active_update(
                 text=caption.source_text,
+                reading_context=caption.reading_context,
+                translation_expected=translation is not None
+                or (
+                    not terminal
+                    and displayed_target is not None
+                    and displayed_target.status == "pending"
+                ),
                 utterance_id=snapshot.utterance_id,
                 occupant_key=f"self:{snapshot.utterance_id}",
                 secondary_text=translation.text if translation is not None else "",
@@ -1860,6 +1871,7 @@ class TranslationOutputProjectionOwner:
                 target_language=projection.target_language,
                 output_scope=projection.output_scope,
                 speaker_assignment=projection.speaker_assignment,
+                translation_expected=projection.translation_expected,
             ),
             publication_generation=projection.transcript.publication_generation,
             source_order=projection.transcript.source_order,
@@ -1884,6 +1896,7 @@ class TranslationOutputProjectionOwner:
                 transcript=transcript,
                 source_language=source_language,
                 target_language=target_language,
+                translation_expected=translation_will_follow,
             )
         )
         if translation_will_follow:
@@ -1962,6 +1975,7 @@ class TranslationOutputProjectionOwner:
                 channel=translation.channel,
                 text=translation.text,
                 source_text=projection.source_text,
+                reading_context=projection.reading_context,
                 source_language=projection.source_language,
                 target_language=projection.target_language,
                 applied_context_mode=projection.applied_context_mode,
@@ -2630,6 +2644,7 @@ class TranslationOutputProjectionOwner:
             await self.publish_overlay_event(
                 replace(
                     event,
+                    reading_context=submission.reading_context,
                     peer_lineage_revision=submission.peer_lineage_revision,
                     peer_preview_is_current=peer_preview_is_current,
                     peer_preview_lifetime=peer_preview_lifetime,
@@ -2659,6 +2674,7 @@ class TranslationOutputProjectionOwner:
                 text=submission.source_text,
                 is_final=True,
                 channel="peer",
+                reading_context=submission.reading_context,
                 publication_generation=submission.publication_generation,
                 source_order=submission.source_order,
             )
@@ -3046,6 +3062,7 @@ class TranslationOutputProjectionOwner:
             parent_utterance_id=child.parent_utterance_id,
             channel=child.channel,
             source_text=child.transcript.text,
+            reading_context=child.transcript.reading_context,
             translation_text=None,
             source_language=self.conversation_source_language(
                 child.channel,
@@ -3102,6 +3119,7 @@ class TranslationOutputProjectionOwner:
             parent_utterance_id=submission.parent_utterance_id,
             channel=submission.channel,
             source_text=submission.source_text,
+            reading_context=submission.reading_context,
             translation_text=None,
             source_language=source_language,
             target_language=None,
@@ -3133,6 +3151,7 @@ class TranslationOutputProjectionOwner:
             channel=submission.channel,
             source_text=None,
             translation_text=translation.text,
+            reading_context=ReadingContext(target_language=submission.target_language or ""),
             source_language=self.conversation_source_language(
                 submission.channel,
                 submission.source_language,
@@ -3191,6 +3210,7 @@ class TranslationOutputProjectionOwner:
         peer_caption_revision: int = 0,
         peer_history_after: UUID | None = None,
         peer_history_removals: tuple[UUID, ...] = (),
+        reading_context: ReadingContext = ReadingContext(),
     ) -> None:
         runtime_logging = self.diagnostics.runtime_logging
         record = getattr(runtime_logging, "record_conversation_observation", None)
@@ -3225,6 +3245,7 @@ class TranslationOutputProjectionOwner:
             source_language=source_language,
             target_language=target_language,
             metadata=metadata,
+            reading_context=reading_context,
             correlation_id=(
                 f"conversation:{channel}:{utterance_id}:{segment_index}:{target_index}"
             ),
@@ -3357,6 +3378,7 @@ class TranslationOutputProjectionOwner:
     @staticmethod
     def _translation_metadata(translation: Translation) -> dict[str, object]:
         metadata: dict[str, object] = {
+            "reading_target_language": translation.reading_target_language,
             "update_id": translation.update_id,
             "origin_wall_clock_ms": translation.origin_wall_clock_ms,
             "session_scope": translation.session_scope,

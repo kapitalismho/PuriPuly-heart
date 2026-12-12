@@ -228,18 +228,38 @@ async def test_pending_continuation_survives_first_sibling_eviction_without_repl
     unit = identity(41)
     try:
         await presenter.emit(caption(101, unit, "가" * 128, final=False))
-        await presenter.emit(own_speech(102))
+        await presenter.emit(own_speech(110))
         await timeline.advance(0)
+        head, survivor = presenter.snapshot().blocks
+        assert head.id == fragment_id(unit, 0)
+        assert survivor.channel == "self"
+        registrations = {
+            entry.id: entry.registration_order for entry in presenter.peer_fragment_states(unit)
+        }
         assert sorted(
             entry.index for entry in presenter.peer_fragment_states() if entry.pending
         ) == [1, 2]
         await timeline.advance(1)
         assert presenter._entries[("peer", unit)].peer_departed
+        upper, continuation = presenter.snapshot().blocks
+        assert upper == survivor
+        assert continuation.id != head.id
+        assert continuation.appearance_seq > survivor.appearance_seq
         await presenter.emit(caption(102, unit, "나" * 128, revision=2))
         await timeline.advance(0)
-        blocks = [block for block in presenter.snapshot().blocks if block.channel == "peer"]
-        assert blocks and all(block.id != fragment_id(unit, 0) for block in blocks)
-        assert presenter.snapshot().native_fresh_render_targets.peer == blocks[-1].id
+        upper, revised = presenter.snapshot().blocks
+        assert upper == survivor
+        assert (revised.id, revised.appearance_seq) == (
+            continuation.id,
+            continuation.appearance_seq,
+        )
+        assert presenter.snapshot().native_fresh_render_targets.peer == revised.id
+        await presenter.begin_runtime_epoch(native_fresh_retry=True)
+        assert presenter.snapshot().blocks == [survivor, revised]
+        assert all(
+            entry.registration_order == registrations[entry.id]
+            for entry in presenter.peer_fragment_states(unit)
+        )
         assert all(entry.revision == 2 for entry in presenter.peer_fragment_states(unit))
         await presenter.emit(caption(103, identity(42), "replacement", superseded=(unit,)))
         assert presenter.peer_fragment_states(unit) == ()
