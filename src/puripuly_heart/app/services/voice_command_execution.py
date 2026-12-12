@@ -20,7 +20,6 @@ from puripuly_heart.core.voice_input.decision import (
     CONTROLS,
     AllPatch,
     CatalogSlot,
-    CommandPlan,
     DecisionContext,
     DecisionStatus,
     Intent,
@@ -29,7 +28,7 @@ from puripuly_heart.core.voice_input.decision import (
     RejectedDecision,
     VoiceDecisionOutcome,
     bind_operation,
-    validate_plan,
+    validate_goals,
 )
 
 if TYPE_CHECKING:
@@ -104,7 +103,7 @@ class _Run:
     identity: VoiceInputIdentity
     receipt: dict
     revision: int
-    plan: CommandPlan
+    goals: tuple[Operation, ...]
     deadline: float
     timer: asyncio.TimerHandle | None = None
     reason: str | None = None
@@ -201,16 +200,25 @@ class VoiceCommandExecution:
                 run.task.cancel()
 
     def decision(self, outcome: VoiceDecisionOutcome) -> None:
-        if outcome.result.status is not DecisionStatus.ACCEPTED or outcome.result.plan is None:
+        settings = outcome.result.settings
+        if outcome.result.status is not DecisionStatus.ACCEPTED or settings is None:
             if outcome.identity == self.identity:
                 self.identity = None
             return
-        plan = outcome.result.plan
         identity = outcome.identity
+        goals = settings.goals
+        if len(goals) > 1:
+            goals = tuple(
+                sorted(
+                    goals,
+                    key=lambda op: (
+                        op.intent is Intent.STATUS,
+                        op.intent is not Intent.APPLY_PRESET,
+                    ),
+                )
+            )
         rows = [
             {
-                "block": block,
-                "index": index,
                 "intent": op.intent.value,
                 "argument": (
                     asdict(op.argument)
@@ -219,12 +227,11 @@ class VoiceCommandExecution:
                 ),
                 "status": "unattempted",
             }
-            for block, ops in enumerate(plan.blocks)
-            for index, op in enumerate(ops)
+            for op in goals
         ]
-        receipt = self.control.new_voice_receipt(identity, rows)
+        receipt = self.control.new_voice_receipt(identity, rows, list(settings.omissions))
         loop = asyncio.get_running_loop()
-        run = _Run(identity, receipt, self.revision, plan, loop.time() + EXECUTION_TIMEOUT)
+        run = _Run(identity, receipt, self.revision, goals, loop.time() + EXECUTION_TIMEOUT)
         if receipt["terminal"]:
             self._finish(run, receipt["status"], receipt["reason"])
             return
@@ -543,7 +550,7 @@ class VoiceCommandExecution:
                     "code": exc.code if isinstance(exc, _Denied) else str(exc)
                 }
                 raise
-        validate_plan(run.plan.blocks)
+        validate_goals(ops)
         desired = {key: state.desired for key, state in self._states().items()}
         attached = self._attached_peer() if desired["listen"] else None
         gpu = self._active_gpu()
@@ -602,8 +609,8 @@ class VoiceCommandExecution:
 
     async def _execute(self, run: _Run) -> None:
         run.started = True
-        rows = run.receipt["occurrences"]
-        ops = tuple(op for block in run.plan.blocks for op in block)
+        rows = run.receipt["goals"]
+        ops = run.goals
         row = None
         status, reason = "failed", "execution_failed"
         try:
@@ -625,12 +632,15 @@ class VoiceCommandExecution:
                             break
                         self._guard(run)
                     else:
-                        status = (
-                            "partial"
-                            if any(r["status"] == "partial" for r in rows)
-                            else "noop" if all(r["status"] == "noop" for r in rows) else "applied"
-                        )
-                        reason = "desktop_peer_consent_required" if status == "partial" else None
+                        if any(r["status"] == "partial" for r in rows):
+                            status, reason = "partial", "desktop_peer_consent_required"
+                        elif run.receipt["omissions"]:
+                            status, reason = "partial", "interpretation_omissions"
+                        else:
+                            status = (
+                                "noop" if all(r["status"] == "noop" for r in rows) else "applied"
+                            )
+                            reason = None
         except _Denied as exc:
             status, reason = "rejected", exc.code
             if row is not None and row["status"] == "pending":

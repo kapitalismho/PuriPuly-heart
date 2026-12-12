@@ -199,7 +199,11 @@ async def test_managed_exhaustion_during_classification_retires_native_result(
     try:
         native.input_event(VoiceInputEvent("admitted", turn, 2, 0))
         native.capture_outcome(
-            VoiceCommandOutcome("transcript_ready", turn, text="private-transcript native")
+            VoiceCommandOutcome(
+                "transcript_ready",
+                turn,
+                text="Use preset Evening and close private-transcript native",
+            )
         )
         await asyncio.wait_for(entered.wait(), 1)
         control.application._input_runtime.translation.disable_for_managed_exhaustion(
@@ -211,7 +215,7 @@ async def test_managed_exhaustion_during_classification_retires_native_result(
         r = await control.wait(status["last_execution"]["operation_id"], 1)
         assert status["last_decision"]["status"] == "accepted" and r["status"] == "cancelled"
         assert r["reason"] == "state_changed" and all(
-            entry["status"] == "unattempted" for entry in r["occurrences"]
+            entry["status"] == "unattempted" for entry in r["goals"]
         )
     finally:
         release.set()
@@ -278,7 +282,8 @@ async def test_read_only_query_preserves_native_capture_and_classification(tmp_p
             turn.turn,
         )
         assert execution["status"] == "rejected" and execution["reason"] == "empty_preset"
-        assert all(row["status"] == "unattempted" for row in execution["occurrences"])
+        assert execution["omissions"] == ["unsupported"]
+        assert all(row["status"] == "unattempted" for row in execution["goals"])
         assert "private-transcript" not in str(control.events.history)
     finally:
         release.set()

@@ -29,6 +29,7 @@ from puripuly_heart.core.openrouter.openrouter_credentials import (
     resolve_openrouter_credentials,
 )
 from puripuly_heart.core.owned_thread import run_owned_thread_call
+from puripuly_heart.core.voice_input.authority import VoiceInputIdentity
 from puripuly_heart.core.voice_input.decision import (
     CatalogSlot,
     DecisionContext,

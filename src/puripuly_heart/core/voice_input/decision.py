@@ -172,9 +172,7 @@ _TARGETS = {
 }
 
 
-def make_settings(
-    goals: tuple[Operation, ...], omissions: tuple[Omission, ...] = ()
-) -> DesiredSettings:
+def validate_goals(goals: tuple[Operation, ...]) -> None:
     if not goals:
         raise RejectedDecision("no_supported_goal")
     seen = set()
@@ -183,4 +181,10 @@ def make_settings(
         if not seen.isdisjoint(targets):
             raise RejectedDecision("conflicting_targets")
         seen.update(targets)
+
+
+def make_settings(
+    goals: tuple[Operation, ...], omissions: tuple[Omission, ...] = ()
+) -> DesiredSettings:
+    validate_goals(goals)
     return DesiredSettings(goals, omissions)

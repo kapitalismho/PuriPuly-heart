@@ -32,7 +32,8 @@ from puripuly_heart.core.voice_input.decision import (
     DecisionResult,
     DecisionStatus,
     VoiceDecisionOutcome,
-    decode_plan,
+    bind_operation,
+    make_settings,
 )
 from puripuly_heart.providers.llm.managed_gemma import HttpxManagedGemmaTransport
 from tests.app import test_index_translation_composed as headless
@@ -149,15 +150,15 @@ async def peer_host(composed, tmp_path, monkeypatch):
             turn += 1
             identity = VoiceInputIdentity("controlled-native-session", 1, turn)
             slots = control.settings.require_committed().intent.presets.slots
-            plan = decode_plan(
-                {"blocks": [[{"intent": key, "argument": arg}] for key, arg in ops]},
-                DecisionContext(tuple(CatalogSlot(s.slot, s.alias, s.revision) for s in slots)),
+            context = DecisionContext(
+                tuple(CatalogSlot(s.slot, s.alias, s.revision) for s in slots)
             )
+            desired = make_settings(tuple(bind_operation(k, v, context) for k, v in ops))
             executor = control.voice_execution
             executor.authorize(identity)
             executor.decision(
                 VoiceDecisionOutcome(
-                    identity, DecisionResult(DecisionStatus.ACCEPTED, "gemini", plan=plan)
+                    identity, DecisionResult(DecisionStatus.ACCEPTED, "local", settings=desired)
                 )
             )
             return executor.last["operation_id"]
@@ -210,15 +211,16 @@ async def test_coordinated_gpu_preset_guards_process_before_prefix_but_in_place_
     preset = ("apply_preset", 1)
     blocked = await host.execute(("toggle_captions", True), preset, STATUS)
     assert blocked["status"] == "rejected" and blocked["reason"] == "ambiguous", blocked
-    assert all(row["status"] == "unattempted" for row in blocked["occurrences"])
+    assert all(row["status"] == "unattempted" for row in blocked["goals"])
+    assert blocked["goals"][0]["intent"] == "apply_preset"
     assert host.path.read_bytes() == before and old_source.close_calls == 0
     assert not host.first.is_closed and host.capture.snapshot.effective_active
     host.snapshots.pop(0)
     applied = await host.execute(preset, STATUS)
     assert applied["status"] == "applied", applied
     assert (
-        applied["occurrences"][0]["saved"]
-        and applied["occurrences"][1]["observation"]["controls"]["listen"]["effective"]
+        applied["goals"][0]["saved"]
+        and applied["goals"][1]["observation"]["controls"]["listen"]["effective"]
     )
     assert load_vnext_settings(host.path).settings.intent.peer_stt.provider == "local_cohere_gpu"
     assert (
@@ -314,18 +316,18 @@ async def test_retired_source_start_read_cannot_attach_or_close_replacement(
         fresh = host.accept(LISTEN, STATUS)
         retired = await host.control.wait(old, timeout=2)
         assert retired["terminal"] and retired["status"] == "cancelled", retired
-        prefix = retired["occurrences"][0]
+        prefix = retired["goals"][0]
         assert prefix["saved"] and prefix["committed_revision"] > 0
         if apply_preset:
             assert prefix["status"] == "cancelled"
         else:
-            fact = retired["occurrences"][1]["controls"]["listen"]
+            fact = retired["goals"][1]["controls"]["listen"]
             assert prefix["status"] == "applied" and fact["status"] == "cancelled"
             assert fact["after"]["desired"] and not fact["after"]["effective"]
-        assert retired["occurrences"][-1]["status"] == "unattempted"
+        assert retired["goals"][-1]["status"] == "unattempted"
         replacement = await host.control.wait(fresh, timeout=3)
         assert replacement["status"] == "applied", replacement
-        assert replacement["occurrences"][-1]["observation"]["controls"]["listen"]["converged"]
+        assert replacement["goals"][-1]["observation"]["controls"]["listen"]["converged"]
         assert not exited.is_set()
         live = host.sources[-1]
         count = len(host.sources)
@@ -373,7 +375,7 @@ async def test_listen_survives_managed_model_prepare_failure_and_publishes_ordin
         STATUS,
     )
     assert result["status"] == "applied", result
-    state = result["occurrences"][1]["observation"]["controls"]
+    state = result["goals"][1]["observation"]["controls"]
     assert (
         state["listen"]["effective"]
         and not state["translation"]["desired"]
@@ -428,7 +430,7 @@ async def test_listen_survives_managed_model_prepare_failure_and_publishes_ordin
     assert not host.app.state().translation_enabled and host.capture.snapshot.effective_active
     released = await host.execute(("toggle_translation", False), STATUS)
     assert released["status"] == "applied", released
-    controls = released["occurrences"][1]["observation"]["controls"]
+    controls = released["goals"][1]["observation"]["controls"]
     assert controls["listen"]["effective"] and not controls["translation"]["desired"]
     monkeypatch.setattr(runtime, "_provisioner", provision)
     restored = await headless.operation(
@@ -477,7 +479,7 @@ async def test_listen_reports_source_only_through_gpu_and_cpu_template_failures(
     result = await host.execute(LISTEN, STATUS)
     assert (
         result["status"] == "applied"
-        and result["occurrences"][1]["observation"]["controls"]["listen"]["effective"]
+        and result["goals"][1]["observation"]["controls"]["listen"]["effective"]
     )
     gemma = host.control.gemma()
     await headless.wait_until(lambda: gemma.snapshot.state == "failed")

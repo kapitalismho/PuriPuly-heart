@@ -851,14 +851,17 @@ class ApplicationControlOwner:
             finally:
                 self._lock_owner = None
 
-    def new_voice_receipt(self, identity: VoiceInputIdentity, rows: list[dict]) -> dict:
+    def new_voice_receipt(
+        self, identity: VoiceInputIdentity, rows: list[dict], omissions: list[str]
+    ) -> dict:
         receipt = self._new_receipt(uuid4().hex)
         receipt.update(
             session=identity.session,
             epoch=identity.epoch,
             turn=identity.turn,
             status="pending",
-            occurrences=rows,
+            goals=rows,
+            omissions=omissions,
         )
         if not self._admit_operation():
             receipt.update(
@@ -1061,7 +1064,7 @@ class ApplicationControlOwner:
         if self.decisions is not None:
             self.decisions.freeze()
         for operation_id, operation in self._operations.items():
-            if "occurrences" in operation.receipt:
+            if "goals" in operation.receipt:
                 continue
             if operation.task is not None and not operation.task.done():
                 operation.interrupt_requested = True
@@ -4083,7 +4086,7 @@ class ApplicationControlOwner:
         operation = self._get(operation_id)
         if operation.task is None or operation.task.done():
             return dict(operation.receipt)
-        if "occurrences" in operation.receipt:
+        if "goals" in operation.receipt:
             run = self.voice_execution.current
             if run is not None and run.task is operation.task:
                 self.voice_execution.retire("cancelled")

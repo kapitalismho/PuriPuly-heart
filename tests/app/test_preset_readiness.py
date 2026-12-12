@@ -870,28 +870,23 @@ async def test_listen_without_selected_translation_extension_preserves_source_ca
         h.settings.require_committed,
     )
     h.consent = True
-    for command in [[("set_self_target", "ja")], [("toggle_translation", True)]]:
-        denied = await h.execute([("toggle_captions", True)], command)
+    for command in [("set_self_target", "ja"), ("toggle_translation", True)]:
+        denied = await h.execute(("toggle_captions", True), command)
         assert denied["status"] == "rejected" and denied["reason"] == "configuration_unavailable"
         assert any(
             "HTTP translation extension" in s
-            for s in denied["occurrences"][1]["preflight_error"]["reasons"]
+            for s in denied["goals"][1]["preflight_error"]["reasons"]
         )
         assert not h.activations
     h.control.pipeline.translation_runtime_configuration = None
     listen = (
-        [
-            (
-                "toggle_all",
-                {"talk": "keep", "listen": True, "translation": "keep", "captions": "keep"},
-            )
-        ]
+        ("toggle_all", {"talk": "keep", "listen": True, "translation": "keep", "captions": "keep"})
         if all_patch
-        else [("toggle_listen", True)]
+        else ("toggle_listen", True)
     )
     r = await h.execute(listen, STATUS)
     assert r["status"] == "applied" and h.activations == [("listen", True)]
-    controls = r["occurrences"][1]["observation"]["controls"]
+    controls = r["goals"][1]["observation"]["controls"]
     assert (
         controls["listen"]["effective"]
         and not controls["translation"]["desired"]
