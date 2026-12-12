@@ -12,6 +12,7 @@ from puripuly_heart.app.services.local_asr.local_asr_selection import LOCAL_CPU_
 from puripuly_heart.app.services.provider.provider_runtime_apply import (
     ProviderRuntimeConvergenceError,
 )
+from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS
 from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
 from puripuly_heart.config.voice_routing import DirectVoiceCredentialStatus
 from puripuly_heart.core.peer_capture import (
@@ -20,6 +21,7 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureProviderStatus,
     PeerCaptureSessionConfig,
     PeerCaptureSessionSnapshot,
+    PeerCaptureSessionState,
 )
 from puripuly_heart.core.runtime.peer_channel import (
     PeerCaptureSessionOwner,
@@ -485,14 +487,16 @@ class PeerApplicationOwner:
             await self._notify_translation_demand()
         ready = enabled and direct_voice
         if enabled and not direct_voice:
-            if self.local_stt_requested():
+            current = self.state_provider()
+            if self.local_stt_requested(current):
                 self._runtime_refresh_hold_generation = generation
-            try:
-                ready = await self.ensure_local_ready(generation)
-            except BaseException:
-                if self._runtime_refresh_hold_generation == generation:
-                    self._runtime_refresh_hold_generation = None
-                raise
+            if current.peer_provider_id not in LOCAL_GPU_PROVIDERS:
+                try:
+                    ready = await self.ensure_local_ready(generation)
+                except BaseException:
+                    if self._runtime_refresh_hold_generation == generation:
+                        self._runtime_refresh_hold_generation = None
+                    raise
             if generation != self._activation_generation:
                 return
             if not ready:
@@ -658,7 +662,10 @@ class PeerApplicationOwner:
                 self._model_loading = False
                 self.sync_local_notice()
                 self.presentation_changed()
-        if runtime.snapshot.provider_status is PeerCaptureProviderStatus.PENDING:
+        if runtime.snapshot.provider_status is PeerCaptureProviderStatus.PENDING or (
+            runtime.snapshot.failure_reason is PeerCaptureFailureReason.ADMISSION_REJECTED
+            and not runtime.snapshot.desired_active
+        ):
             self.sync_effective_flags()
             return
         if self.capture_runtime_convergence(config, state) is False:
@@ -766,6 +773,15 @@ class PeerApplicationOwner:
             return
         previous = self._last_runtime_state_summary
         self._last_runtime_state_summary = summary
+        if (
+            snapshot.state is PeerCaptureSessionState.FAULTED
+            and snapshot.failure_reason is PeerCaptureFailureReason.ADMISSION_REJECTED
+            and not snapshot.desired_active
+        ):
+            self.disable_intent()
+            self.clear_cpu_pending()
+            self.clear_gpu_pending()
+            self.sync_effective_flags()
         cause = (
             snapshot.failure_reason.value
             if snapshot.failure_reason is not None

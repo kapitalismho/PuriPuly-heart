@@ -308,7 +308,7 @@ def test_settings_modal_multi_select_toggles_without_closing(monkeypatch) -> Non
         page=page,
         title="Cloud Free Tier",
         options=[
-            OptionItem(value="gemini_transcribe", label="Gemini 3.5 Transcribe"),
+            OptionItem(value="gemini_transcribe", label="Gemini Transcribe Live 1"),
             OptionItem(value="elevenlabs_scribe", label="ElevenLabs Scribe"),
             OptionItem(value="deepgram", label="Deepgram"),
         ],

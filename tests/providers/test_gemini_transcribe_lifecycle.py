@@ -6,10 +6,10 @@ import threading
 import httpx
 import pytest
 
+from puripuly_heart.config.provider_values import GEMINI_TRANSCRIBE_STT_MODEL
 from puripuly_heart.providers.stt import gemini_transcribe as gemini_module
 from puripuly_heart.providers.stt.gemini_transcribe import (
     GEMINI_TRANSCRIBE_SAMPLE_RATE_HZ,
-    GEMINI_TRANSCRIBE_STT_MODEL,
     GeminiTranscribeSTTBackend,
     _build_live_config_sync,
     _GeminiTranscribeLiveSession,

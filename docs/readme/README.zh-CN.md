@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.13.0-blue" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.14.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
   <img src="https://img.shields.io/badge/python-3.14-yellow" alt="Python" />
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Platform" />
@@ -59,7 +59,7 @@ PuriPuly 是一款实时翻译你和对方语音的 Windows 双向语音翻译�
 - **双向语音翻译** — 同时翻译对方的语音，支持 VR 字幕浮层
 - **照片翻译** — 即时翻译在 VR 中拍摄的照片，每天免费提供
 - **无需设置即可使用** — 无需自己进行复杂设置，内置智能体就会提供最佳体验。
-- **最强本地全栈** — 从 Granite Speech 5.0 到 Gemma 4，只搭载当前最高效的模型。
+- **本地语音识别与翻译** — 在自己的电脑上运行 Cohere、Qwen 语音识别和 Gemma 翻译。
 
 ## 常见问题
 
@@ -83,11 +83,11 @@ PuriPuly 是一款实时翻译你和对方语音的 Windows 双向语音翻译�
 ---
 
 ## 翻译比较
-![每句平均错误惩罚图表。韩语→英语/日语/中文（简体），216 个多轮样本，Gemba MQM 评估，越低越好。蓝色柱状图是 PuriPuly 中可用的模型：GPT 6 Luna (0.189)、DeepSeek V4.1 Flash (0.452)、Gemma 4 26B A4B (0.639)、Index-Translate 35B (1.090)、Gemma 4 E4B QAT Q4 (1.927)。橙色柱状图是外部基线：Qwen 3.8 Live Translate (1.168)、Papago (2.784)、Gemini 3.5 Translate (2.969)、Soniox Translate (3.501)、DeepL (3.938)、Google Translation (4.477)。Qwen 3.8、Gemini 3.5 和 Soniox 仅选取字符错误率（CER）不超过 5% 的结果。评估模型：GPT-6 Astra (high reasoning effort)。](../images/performance/1.png)
+![每句平均错误惩罚图表。韩语→英语/日语/中文（简体），216 个多轮样本，Gemba MQM 评估，越低越好。珊瑚色柱状图是 PuriPuly 中可用的模型：GPT-6 Luna (0.189)、DeepSeek V4.1 Flash (0.452)、Gemma 4 26B A4B (0.639)、Index-Translate 35B A3B (1.090)、Gemma 4 E4B QAT Q4 (1.927)。灰色柱状图是外部基线：Qwen 3.8 Live Translate (1.168)、Papago (2.784)、Gemini 3.5 Live Translate (2.969)、Soniox Translate (3.501)、DeepL (3.938)、Google Translate (4.477)。Qwen 3.8、Gemini 3.5 和 Soniox 仅选取字符错误率（CER）不超过 5% 的结果。评估模型：GPT-6 Astra (high reasoning effort)。](../images/performance/1.png)
 
-![免费选项的每句平均错误惩罚。韩语译为英语、日语和简体中文。使用 Gemba MQM 评估 216 个多轮样本，分数越低越好。PuriPuly 的 Index-Translate 35B (1.103)、VRCLS (2.694)、KiKitan 的 Gemini 3.5 Live Translate (2.969)、VRCS 的 PLaMo 3 Translate 0.8B Q4 (3.932)、VRCT 的 DeepL (3.974)、KiKitan 和 VRCT 的 Google Translation (4.503)、OVR Overlay Translator 的 Hy-MT2 1.8B Q4 (5.048)。Gemini 3.5 Live Translate 的得分根据字符错误率不超过 5% 的 224 个单元计算。评估模型为 GPT-6 Astra，采用高推理强度。](../images/performance/2.png)
+![免费选项的每句平均错误惩罚。韩语译为英语、日语和简体中文。使用 Gemba MQM 评估 216 个多轮样本，分数越低越好。每个柱状条显示分数及相对 PuriPuly 的倍数。PuriPuly 的 Index-Translate 35B A3B 1.103 (1.0×)、VRCLS 2.694 (2.4×)、KiKitan 的 Gemini 3.5 Live Translate 2.969 (2.7×)、VRCS 的 PLaMo 3 Translate 0.8B Q4 3.932 (3.6×)、VRCT 的 DeepL 3.974 (3.6×)、KiKitan 和 VRCT 的 Google Translate 4.503 (4.1×)、OVR Overlay Translator 的 Hy-MT2 1.8B Q4 5.048 (4.6×)。Gemini 3.5 Live Translate 仅选取字符错误率（CER）不超过 5% 的结果。评估模型为 GPT-6 Astra，采用高推理强度。](../images/performance/2.png)
 
-- 蓝色柱状图代表基准测试时的 PuriPuly 配置。
+- 珊瑚色柱状图代表基准测试时的 PuriPuly 配置。
 - 我们使用微软的 Gemba MQM 框架进行实验。
 - 为贴近真实对话环境，采用了多轮对话设置。
 - 完整实验结果请参阅[此处](https://github.com/kapitalismho/korean-llm-context-translation-benchmark)。
@@ -145,7 +145,7 @@ PuriPuly 是一款实时翻译你和对方语音的 Windows 双向语音翻译�
 |--------|------------|------|------|
 | **Deepgram** | $200 | 无限制 | 无需信用卡 |
 | **ElevenLabs** | 10,000 点数 | 每月重置 | 无需信用卡 |
-| **Gemini 3.5 Transcribe** | 免费档 | 无限制 | 免费档下实际无限制 |
+| **Gemini Transcribe Live 1** | 免费档 | 无限制 | 免费档下实际无限制 |
 | **阿里云** | 每个模型 100 万 token | 90 天 | 新加坡区域为准 |
 | **阿里云** | ¥300 | 1 年 | 面向中国境内学生 |
 
@@ -160,12 +160,12 @@ GPU 推理基于 Vulkan。无论是 Radeon 还是 Arc，都不受厂商限制。
 
 | 模型 | 运行环境 | 量化 |
 |---|---|---|
-| Granite Speech 5.0 Multilingual | CPU | Q8_0 |
-| GigaAM-v3 e2e-CTC | CPU | Q8_0 |
+| Cohere Transcribe 2 Nano | CPU | Q8_0 |
+| GigaAM-v4 e2e-RNN-T | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
-| Fun-ASR-MLT-Nano-2512 | CPU | Q8_0 |
-| Parakeet TDT-CTC 0.6B (ja) | CPU | INT8 |
+| Kanaria v1.0 (ja) | CPU | INT8 |
 | Qwen3-ASR 1.7B | GPU | Q6_K |
+| Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI 兼容 API | — | — |
 
 **LLM**
@@ -218,7 +218,7 @@ GPU 推理基于 Vulkan。无论是 Radeon 还是 Arc，都不受厂商限制。
 PuriPuly 与云端 ASR 结合时能提供最佳体验。
 而且通过云免费档选项可以免费使用。
 
-云端 ASR 建议先从 **Gemini 3.5 Transcribe** 开始。
+云端 ASR 建议先从 **Gemini Transcribe Live 1** 开始。
 
 <details>
 <summary><h3>OpenRouter</h3></summary>
@@ -442,6 +442,12 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 ## 架构
 
 参见 [`docs/architecture.md`](../architecture.md)。
+
+---
+
+## 收录
+
+- 收录于 NL2Repo-Bench（ICML 2026）的后续基准 [NL2Repo-Pro](https://arxiv.org/abs/2611.38050)。
 
 ---
 

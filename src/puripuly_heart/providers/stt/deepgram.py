@@ -16,6 +16,7 @@ from typing import Any, AsyncIterator, Callable, Sequence
 from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.diagnostics import emit_failure, sanitize_diagnostic_fields
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.speech_boundary import SpeechBoundaryReason
 from puripuly_heart.core.stt.backend import (
     LEGACY_STT_SESSION_PROJECTION,
@@ -102,7 +103,7 @@ def _sdk_failure(error: object, *, close: bool = False) -> BaseException:
 class DeepgramRealtimeSTTBackend(STTBackend):
     """Deepgram Realtime STT Backend using the official SDK."""
 
-    api_key: str
+    api_key: str | Callable[[], str] = field(repr=False)
     language: str  # Required: passed from wiring.py via get_deepgram_language()
     model: str = "nova-3"
     sample_rate_hz: int = 16000
@@ -111,6 +112,15 @@ class DeepgramRealtimeSTTBackend(STTBackend):
     stream_label: str | None = None
     drain_timeout_s: float = 1.5
 
+    async def resolve_api_key(self) -> str:
+        key = await run_owned_thread_call(self.api_key) if callable(self.api_key) else self.api_key
+        if not key:
+            raise ValueError("api_key must be non-empty")
+        return key
+
+    async def validate_configuration(self) -> None:
+        await self.resolve_api_key()
+
     async def open_session(
         self,
         *,
@@ -118,15 +128,13 @@ class DeepgramRealtimeSTTBackend(STTBackend):
     ) -> STTBackendSession:
         if self.sample_rate_hz not in (8000, 16000):
             raise ValueError("sample_rate_hz must be 8000 or 16000")
-        if not self.api_key:
-            raise ValueError("api_key must be non-empty")
         if self.connect_timeout_s <= 0:
             raise ValueError("connect_timeout_s must be > 0")
         if self.drain_timeout_s <= 0:
             raise ValueError("drain_timeout_s must be > 0")
 
         session = _DeepgramSDKSession(
-            api_key=self.api_key,
+            api_key=await self.resolve_api_key(),
             model=self.model,
             language=self.language,
             sample_rate_hz=self.sample_rate_hz,
@@ -172,7 +180,7 @@ class _AudioWrite:
 @dataclass(slots=True)
 class _DeepgramSDKSession(STTBackendSession):
 
-    api_key: str
+    api_key: str = field(repr=False)
     model: str
     language: str
     sample_rate_hz: int
@@ -201,6 +209,8 @@ class _DeepgramSDKSession(STTBackendSession):
         init=False, default_factory=list, repr=False
     )
     _scoped_close_sent: bool = field(init=False, default=False, repr=False)
+    _close_summary: bool = field(init=False, default=False, repr=False)
+    _close_written: bool = field(init=False, default=False, repr=False)
     _scoped_drain_task: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
     _drain_tasks: set[asyncio.Task[None]] = field(init=False, default_factory=set, repr=False)
     _failure_diagnostics: ErrorDiagnostics | None = field(init=False, default=None, repr=False)
@@ -397,7 +407,12 @@ class _DeepgramSDKSession(STTBackendSession):
         identity = self._event_projection.active_identity
         provider_turn_id = identity.provider_turn_id if identity is not None else None
         if identity is not None:
-            if orderly and self._scoped_close_sent and self._event_projection.sealed:
+            if (
+                orderly
+                and self._scoped_close_sent
+                and self._event_projection.sealed
+                and (not self.projection.command or (self._close_written and self._close_summary))
+            ):
                 self._terminalize_scoped(
                     epoch_disposition="retire",
                     empty_is_success=True,
@@ -578,6 +593,7 @@ class _DeepgramSDKSession(STTBackendSession):
                         await connection.send_finalize()
                     elif payload is _CLOSE_STREAM:
                         await connection.send_close_stream()
+                        self._close_written = True
                     elif isinstance(payload, bytes):
                         await connection.send_media(payload)
                 self._resolve_write(getattr(data, "completion", None), None)
@@ -612,6 +628,8 @@ class _DeepgramSDKSession(STTBackendSession):
         if self._stopped:
             return
         try:
+            if _field(result, "type") == "Metadata" and self._scoped_close_sent:
+                self._close_summary = True
             if _field(result, "type") == "Error":
                 exc = _sdk_failure(result)
                 self._report_error(exc)

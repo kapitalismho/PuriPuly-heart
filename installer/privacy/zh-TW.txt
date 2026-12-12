@@ -33,11 +33,13 @@ Discord、QQ 及代管服務會處理驗證資料、帳號參照值、安裝/裝
 
 助理請求
 
-Puri 在您傳送訊息時啟動，無需獨立的同意對話框。訊息、必要的對話/工具結果，以及列入允許清單的應用程式狀態和診斷摘要，會經由專案的 relay 傳送至 OpenAI。不會自動包含語音轉寫、翻譯、音訊、原始日誌、完整設定或金鑰。
+Puri 在您傳送訊息時啟動，無需獨立的同意對話框。為了分類請求，專案的 relay 會將目前訊息、最多四則近期訊息的摘錄及簡短任務摘要直接傳送至 Google 的 Gemini Decision 1。Google 無法使用時，相同資料可能經由 OpenRouter 傳送至 Perplexity 的 Decider V1.3。
+
+回覆由 OpenAI 的 Terra 產生。Terra 達到每日路由門檻或無法使用時，Meta 的 Muse Ember 1.1 可能經由 OpenRouter 回覆。回覆模型會收到訊息、必要的對話/工具歷史，以及列入允許清單的應用程式狀態和診斷摘要。OpenRouter 免費服務無法使用時，可能以專案帳戶使用同一模型的付費服務。不會自動包含語音轉寫、翻譯、音訊、原始日誌、完整設定或金鑰。
 
 請僅在設定的安全輸入欄填寫金鑰，切勿在聊天中輸入。已知模式攔截無法辨識所有機密資訊。Puri 歷史儲存在應用程式記憶體中，與語音轉寫分開。重設後可能保留本次執行的報告封存；重新啟動應用程式會清除它。
 
-Broker 驗證安裝身分並簽發短期權杖。Relay 及 OpenAI 收到的是衍生的安裝識別碼（HMAC），而非原始 ID。必要的用量、費用及錯誤統計，以及隨機提示回合識別碼，均與選用統計分開。每日限額按提交的提示回合計算，而非模型呼叫次數或費用。一般 relay 儲存及日誌不保留對話內容、設定值或原始診斷資料。
+Broker 驗證安裝身分並簽發短期權杖。Relay 收到的是衍生的安裝識別碼（HMAC），而非原始 ID，並僅將其作為安全識別碼傳給 OpenAI。傳送至 Google 和 OpenRouter 的請求不包含此識別碼或提示回合識別碼，但訊息內容並不因此匿名。必要的用量、費用及錯誤統計，以及隨機提示回合識別碼，均與選用統計分開。每日限額按提交的提示回合計算，而非模型呼叫次數或費用。一般 relay 儲存及日誌不保留對話內容、設定值或原始診斷資料。
 
 OpenAI 的 store:false 不等於 Zero Data Retention。依據其資料控制說明（查閱日期：2026-10-30）：
 - 除非主動選擇參與，否則 API 資料不會用於訓練。
@@ -45,6 +47,12 @@ OpenAI 的 store:false 不等於 Zero Data Retention。依據其資料控制說�
 - 加密提示快取張量可保留最多 24 小時。
 - 特殊保留控制需供應商核准。
 https://developers.openai.com/api/docs/guides/your-data
+
+Google（分類）使用免費的 Gemini API 層級：輸入和輸出可能用於改善 Google 產品並由人工審查員閱讀，並會為濫用監控和法定揭露保留 55 天。請勿傳送個人、敏感或機密資訊。
+https://aistudio.google.com/docs/terms
+
+傳送至 OpenRouter（備援路徑）的請求附帶 data_collection: deny，Muse 請求附帶 store:false，但均不保證零保留。免費 Decider 端點標示為不以提示訓練、也不保留提示。Muse 可能由 Meta（提示保留 30 天）或 Google Vertex（無例行保留，但可能為濫用監控保留）託管，兩者均未標示以提示訓練。託管方和條款可能變更。
+https://openrouter.ai/docs/guides/privacy/data-collection
 
 自願支援報告
 

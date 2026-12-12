@@ -4,7 +4,7 @@ import contextlib
 import inspect
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import cast
@@ -12,6 +12,7 @@ from typing import cast
 from puripuly_heart.app.adapters.asr_worker_process import DefaultASRWorkerProcessFactory
 from puripuly_heart.app.services.local_asr.local_asr_selection import LOCAL_CPU_PROVIDERS
 from puripuly_heart.config.provider_values import (
+    LOCAL_GPU_PROVIDERS,
     STTProviderName,
     custom_stt_selection_for_provider,
     is_custom_stt_provider,
@@ -33,6 +34,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
 )
 from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRProvisioningPort
 from puripuly_heart.core.local_asr.local_gpu_assets import local_gpu_model_path
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.runtime.gpu_asr import SharedGpuASRRuntime
 from puripuly_heart.core.runtime.local_asr_provider_runtime import (
@@ -49,12 +51,14 @@ from puripuly_heart.core.stt.backend import (
 )
 from puripuly_heart.core.stt.custom import validate_peer_custom_stt_configuration
 from puripuly_heart.core.stt.notifications import FinalTranscriptSuppressedNotification
+from puripuly_heart.core.stt.rolling import RollingCredentialPolicy, RollingSTTBackend
 from puripuly_heart.core.stt.scoped_engine import (
     ScopedRecognitionEngine,
     STTRecognitionWatchdogs,
     STTRetentionProfile,
 )
 from puripuly_heart.core.stt.scoped_normalizer import STTNormalizationDiagnostic
+from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
 from puripuly_heart.providers.stt.gemini_transcribe import (
     GEMINI_TRANSCRIBE_MAX_SESSION_AGE_S,
 )
@@ -63,8 +67,11 @@ from puripuly_heart.providers.stt.qwen_audio import QwenAudioStreamingSTTBackend
 from puripuly_heart.providers.stt.soniox import SONIOX_MAX_SESSION_AGE_S
 
 from .wiring_stt_factory import (
+    STTCredentials,
     create_stt_backend_from_resolved_config,
     prepare_local_stt_backend_dependencies,
+    prepare_rolling_stt_credentials,
+    resolve_stt_credentials,
 )
 
 FinalTranscriptSuppressedSink = Callable[[FinalTranscriptSuppressedNotification], object]
@@ -82,12 +89,12 @@ _ACTUAL_DEGRADATION_REASONS = frozenset(
 _LOCAL_PROVIDER_IDS = frozenset(
     {
         STTProviderName.LOCAL_CPU_AUTO.value,
-        STTProviderName.LOCAL_GRANITE.value,
+        STTProviderName.LOCAL_COHERE_NANO.value,
         STTProviderName.LOCAL_GIGAAM.value,
-        STTProviderName.LOCAL_PARAKEET_JAPANESE.value,
+        STTProviderName.LOCAL_KANARIA_JAPANESE.value,
         STTProviderName.LOCAL_FUN_ASR_NANO.value,
-        STTProviderName.LOCAL_FUN_ASR_MLT_NANO.value,
         STTProviderName.LOCAL_QWEN_GPU.value,
+        STTProviderName.LOCAL_COHERE_GPU.value,
     }
 )
 _REALTIME_PROVIDER_IDS = frozenset(
@@ -134,6 +141,10 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
     event_ingress_observer: Callable[..., object] | None = None
     asr_process_factory: ASRWorkerProcessFactoryPort | None = None
     cpu_model_root: Path | None = None
+    stt_credentials: STTCredentials = field(default_factory=STTCredentials)
+    _rolling_policies: dict[str, RollingCredentialPolicy] = field(
+        init=False, default_factory=dict, repr=False
+    )
 
     async def create(
         self,
@@ -141,6 +152,7 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
         *,
         gpu_runtime: ProviderGpuRuntimePort,
         on_terminal_failure: ProviderRuntimeTerminalFailureSink | None = None,
+        isolated: bool = False,
     ) -> object:
         config = request.config
         provider_name = STTProviderName(config.provider)
@@ -157,13 +169,40 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
         if config.provider in LOCAL_CPU_PROVIDERS:
             await run_owned_thread_call(partial(prepare_local_stt_backend_dependencies, config))
         gpu_model_path = self.gpu_model_path
-        if provider_name == STTProviderName.LOCAL_QWEN_GPU and gpu_model_path is None:
-            gpu_model_path = await run_owned_thread_call(local_gpu_model_path)
+        if provider_name in LOCAL_GPU_PROVIDERS and gpu_model_path is None:
+            gpu_model_path = await run_owned_thread_call(
+                partial(local_gpu_model_path, model_id=LOCAL_GPU_MODEL_BY_PROVIDER[config.provider])
+            )
+        credentials = None
+        rolling = provider_name is STTProviderName.ROLLING_FREE
+        policy = None
+        if rolling:
+            home = (
+                self._rolling_policies.get(config.channel) if isolated else None
+            ) or RollingCredentialPolicy()
+            policy = (
+                (lambda: self._rolling_policies.get(config.channel, home)) if isolated else home
+            )
+            if not isolated:
+                await prepare_rolling_stt_credentials(config, self.secrets, self.stt_credentials)
+        elif config.provider not in _LOCAL_PROVIDER_IDS:
+            credentials = await run_owned_thread_call(
+                partial(
+                    resolve_stt_credentials,
+                    config,
+                    self.secrets,
+                    stt_credentials=self.stt_credentials,
+                )
+            )
         backend = create_stt_backend_from_resolved_config(
             config,
             secrets=self.secrets,
+            resolved_credentials=credentials,
+            rolling_policy=policy,
+            rolling_lazy=isolated and rolling,
             gpu_runtime=cast(SharedGpuASRRuntime, gpu_runtime),
             gpu_model_path=gpu_model_path,
+            stt_credentials=self.stt_credentials,
             gpu_device_id=request.gpu_device_id,
             asr_process_factory=self.asr_process_factory,
             cpu_model_root=self.cpu_model_root,
@@ -176,6 +215,13 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
                 )
             ),
         )
+        if rolling:
+            if isolated:
+                self._rolling_policies.setdefault(config.channel, home)
+            else:
+                self._rolling_policies[config.channel] = home
+        elif not isolated:
+            self._rolling_policies.pop(config.channel, None)
         if isinstance(backend, QwenAudioStreamingSTTBackend):
             backend.monotonic_clock = self.clock.now
         if isinstance(backend, LocalGpuSTTBackend):
@@ -189,9 +235,13 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
         async def open_scoped_session(
             _settings: AudioSegmentSettingsSnapshot,
             provider_epoch_id: str,
+            *,
+            isolated: bool = False,
+            command: bool = False,
         ) -> STTScopedTurnSession:
-            session = await backend.open_session(
-                projection=STTSessionProjection("scoped", provider_epoch_id)
+            open_session = backend.open_isolated_session if isolated else backend.open_session
+            session = await open_session(
+                projection=STTSessionProjection("scoped", provider_epoch_id, command=command)
             )
             if isinstance(session, STTScopedTurnSession) and isinstance(
                 getattr(session, "inner", session),
@@ -209,6 +259,11 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
             _settings: AudioSegmentSettingsSnapshot,
             provider_epoch_id: str,
         ) -> tuple[STTScopedTurnSession, str]:
+            if config.provider in LOCAL_CPU_PROVIDERS:
+                return (
+                    await open_scoped_session(_settings, provider_epoch_id, isolated=True),
+                    config.provider,
+                )
             open_session = getattr(backend, "open_probe_session", backend.open_session)
             opened = await open_session(
                 projection=STTSessionProjection("scoped", provider_epoch_id)
@@ -260,6 +315,9 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
         return ScopedRecognitionEngine(
             channel=config.channel,
             session_factory=open_scoped_session,
+            command_session_factory=partial(
+                open_scoped_session, isolated=config.provider in LOCAL_CPU_PROVIDERS, command=True
+            ),
             probe_session_factory=open_probe_session,
             probe_settings=AudioSegmentSettingsSnapshot(
                 provider_id=config.provider,
@@ -286,6 +344,11 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
             ),
             backend_close=close_backend,
             backend_prepare=backend.prepare if isinstance(backend, LocalGpuSTTBackend) else None,
+            validate_configuration=(
+                backend.validate_configuration
+                if isinstance(backend, DeepgramRealtimeSTTBackend | RollingSTTBackend)
+                else None
+            ),
             event_drain_timeout_s=config.drain_timeout_s,
             terminal_failure_sink=on_terminal_failure,
             diagnostic_sink=(
@@ -330,6 +393,12 @@ def _recognition_watchdogs(config: object) -> STTRecognitionWatchdogs:
         final_timeout_s=final_timeout_s,
         drain_timeout_s=drain_timeout_s,
         max_session_age_s=max_session_age_s,
+        stream_turn_limit_s=(
+            ListenDeliveryController.CLOUD_HARD_LIMIT_S
+            if provider_id == STTProviderName.GEMINI_TRANSCRIBE.value
+            and getattr(config, "channel") == "peer"
+            else 0.0
+        ),
         connect_recovery_cooldown_s=(
             30.0
             if provider_id == STTProviderName.QWEN_AUDIO.value
@@ -371,12 +440,12 @@ def _recognition_retention_profile(
         provider_id
         in {
             STTProviderName.LOCAL_CPU_AUTO.value,
-            STTProviderName.LOCAL_GRANITE.value,
+            STTProviderName.LOCAL_COHERE_NANO.value,
             STTProviderName.LOCAL_GIGAAM.value,
-            STTProviderName.LOCAL_PARAKEET_JAPANESE.value,
+            STTProviderName.LOCAL_KANARIA_JAPANESE.value,
             STTProviderName.LOCAL_FUN_ASR_NANO.value,
-            STTProviderName.LOCAL_FUN_ASR_MLT_NANO.value,
             STTProviderName.LOCAL_QWEN_GPU.value,
+            STTProviderName.LOCAL_COHERE_GPU.value,
         }
         or custom_offline
     )
@@ -389,12 +458,12 @@ def _recognition_retention_profile(
             if provider_id
             in {
                 STTProviderName.LOCAL_CPU_AUTO.value,
-                STTProviderName.LOCAL_GRANITE.value,
+                STTProviderName.LOCAL_COHERE_NANO.value,
                 STTProviderName.LOCAL_GIGAAM.value,
-                STTProviderName.LOCAL_PARAKEET_JAPANESE.value,
+                STTProviderName.LOCAL_KANARIA_JAPANESE.value,
                 STTProviderName.LOCAL_FUN_ASR_NANO.value,
-                STTProviderName.LOCAL_FUN_ASR_MLT_NANO.value,
                 STTProviderName.LOCAL_QWEN_GPU.value,
+                STTProviderName.LOCAL_COHERE_GPU.value,
             }
             else 2
         ),

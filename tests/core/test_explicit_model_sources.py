@@ -10,11 +10,11 @@ import pytest
 from puripuly_heart.core.diagnostics import serialize_diagnostics
 from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRInstallRequest
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_GPU_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
-    LOCAL_QWEN_GPU_MODEL_ID,
+    LOCAL_GPU_MODEL_IDS,
     REQUIRED_CPU_LOCAL_STT_MODEL_IDS,
     load_local_stt_asset_manifest,
     validate_local_stt_install,
@@ -42,10 +42,10 @@ from tests.core.test_local_stt_runtime_installer import (
 )
 
 REPLACEMENT_MODELS = (
-    GRANITE_MODEL_ID,
+    COHERE_GPU_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
     FUN_ASR_NANO_MODEL_ID,
-    FUN_ASR_MLT_NANO_MODEL_ID,
 )
 
 
@@ -126,10 +126,15 @@ async def test_explicit_choice_is_the_only_source_and_requires_pinned_bytes(
         assert (install_dir / manifest.files[0].relative_path).read_bytes() == payload
         assert statuses[-1].status == "ready"
     assert not list(options["model_root"].glob("*.staging-*"))
-    assert len(transport.requests) == (1 if selected == "hf_mirror" else 0)
+    if selected == "hf_mirror":
+        assert [request.endpoint for request in transport.requests] == [HF_MIRROR_ENDPOINT]
+    elif model_id in LOCAL_GPU_MODEL_IDS:
+        assert [request.endpoint for request in transport.requests] == [None]
+    else:
+        assert transport.requests == []
 
 
-@pytest.mark.parametrize("model_id", (*REQUIRED_CPU_LOCAL_STT_MODEL_IDS, LOCAL_QWEN_GPU_MODEL_ID))
+@pytest.mark.parametrize("model_id", (*REQUIRED_CPU_LOCAL_STT_MODEL_IDS, *LOCAL_GPU_MODEL_IDS))
 async def test_unsupported_modelscope_choice_cannot_install_from_huggingface(
     tmp_path, file_server, model_id
 ):
@@ -153,7 +158,7 @@ async def test_explicit_source_error_retains_safe_code_and_status_without_fallba
     tmp_path, file_server
 ):
     directory, url = file_server
-    manifest, _payload = _local_manifest(GRANITE_MODEL_ID, directory, url)
+    manifest, _payload = _local_manifest(COHERE_NANO_MODEL_ID, directory, url)
     requests = []
 
     class Downloader:
@@ -176,14 +181,14 @@ async def test_explicit_source_error_retains_safe_code_and_status_without_fallba
     diagnostics = caught.value.failure_diagnostics
     assert diagnostics is not None
     assert diagnostics.code == "local_asr_install_failed"
-    assert diagnostics.fields["model_id"] == GRANITE_MODEL_ID
+    assert diagnostics.fields["model_id"] == COHERE_NANO_MODEL_ID
     assert diagnostics.status_code is None
     assert len(diagnostics.causes) == 1
     source_failure = diagnostics.causes[0]
     assert source_failure.code == "local_asr.download_failed"
     assert source_failure.status_code == 308
     assert source_failure.fields["asset_failure_code"] == "mirror_redirect_external"
-    assert source_failure.fields["model_id"] == GRANITE_MODEL_ID
+    assert source_failure.fields["model_id"] == COHERE_NANO_MODEL_ID
     assert source_failure.fields["source_kind"] == "huggingface_mirror"
     assert source_failure.fields["source_attempt"] == 1
     serialized = serialize_diagnostics(diagnostics)
@@ -197,7 +202,9 @@ async def test_explicit_source_error_retains_safe_code_and_status_without_fallba
     assert not (tmp_path / "models" / manifest.install_dirname).exists()
 
 
-@pytest.mark.parametrize("model_id", [FUN_ASR_NANO_MODEL_ID, GIGAAM_MODEL_ID])
+@pytest.mark.parametrize(
+    "model_id", [FUN_ASR_NANO_MODEL_ID, GIGAAM_MODEL_ID, COHERE_NANO_MODEL_ID, COHERE_GPU_MODEL_ID]
+)
 async def test_owner_selected_source_completes_real_install_and_ready_publication(
     tmp_path, file_server, model_id
 ):
@@ -206,17 +213,28 @@ async def test_owner_selected_source_completes_real_install_and_ready_publicatio
     (directory / "hf" / manifest.files[0].relative_path).write_bytes(b"x" * len(payload))
     transport = _LocalHuggingFaceTransport(url)
     statuses = []
+
+    def asset(model_id):
+        return (
+            manifest if model_id == manifest.model_id else load_local_stt_asset_manifest(model_id)
+        )
+
+    gpu = model_id in LOCAL_GPU_MODEL_IDS
     owner = LocalASRProvisioningOwner(
         model_root=tmp_path / "models",
-        manifest_loader=lambda model_id: (
-            manifest if model_id == manifest.model_id else load_local_stt_asset_manifest(model_id)
-        ),
+        manifest_loader=asset,
+        gpu_manifest_loader=asset,
         huggingface_downloader=transport,
     )
     try:
         result = await owner.start_install(
             LocalASRInstallRequest(
-                "cpu", (model_id,), "en", "model_assets", preferred_source="hf_mirror"
+                "gpu" if gpu else "cpu",
+                (model_id,),
+                "en",
+                "model_assets",
+                explicit_gpu_intent=gpu,
+                preferred_source="hf_mirror",
             ),
             on_status=statuses.append,
         )
@@ -325,7 +343,7 @@ async def test_cancelled_lease_acquisition_waits_and_releases_acquired_lease(tmp
     monkeypatch.setattr(installer.LocalSTTProvisioningLease, "acquire", acquire)
     task = asyncio.create_task(
         ensure_local_stt_installed(
-            model_id=GRANITE_MODEL_ID, model_root=tmp_path, cancel_event=cancellation
+            model_id=COHERE_NANO_MODEL_ID, model_root=tmp_path, cancel_event=cancellation
         )
     )
     try:

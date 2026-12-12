@@ -4,7 +4,9 @@ use serde_json::{json, Value};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
     connect_async_with_config,
-    tungstenite::{protocol::WebSocketConfig, Message},
+    tungstenite::{
+        client::IntoClientRequest, http::HeaderValue, protocol::WebSocketConfig, Message,
+    },
     MaybeTlsStream, WebSocketStream,
 };
 
@@ -48,7 +50,15 @@ impl PhotoBridge {
         let mut config = WebSocketConfig::default();
         config.max_message_size = Some(4 * 1024 * 1024);
         config.max_frame_size = Some(4 * 1024 * 1024);
-        let (stream, _) = connect_async_with_config(&manifest.bridge_url, Some(config), false)
+        let mut request = manifest
+            .bridge_url
+            .as_str()
+            .into_client_request()
+            .map_err(|_| PhotoError::Bridge)?;
+        request
+            .headers_mut()
+            .insert("x-puripuly-photo-layout", HeaderValue::from_static("1"));
+        let (stream, _) = connect_async_with_config(request, Some(config), false)
             .await
             .map_err(|_| PhotoError::Bridge)?;
         let mut bridge = Self { stream };

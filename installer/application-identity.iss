@@ -26,7 +26,7 @@
   #error MyAppDataDirName must be one safe LocalApplicationData child directory name without traversal, roots, or separators.
 #endif
 #define MyAppDataRoot "{localappdata}\" + MyAppDataDirName
-#define MyAppVersion "2.13.0"
+#define MyAppVersion "2.14.0"
 #define MyAppPublisher "salee"
 #define MyAppURL "https://github.com/kapitalismho/PuriPuly-heart"
 #ifndef MyAppExeName
@@ -34,4 +34,7 @@
 #endif
 #define MyCliExeName "puripuly.exe"
 #define MyOverlayExeName "PuriPulyHeartOverlay.exe"
+#define MyVoiceInputExeName "PuriPulyHeartVoiceInput.exe"
 #define MyASRWorkerExeName "PuriPulyHeartASRWorker.exe"
+#define MyKanariaWorkerDir "kanaria_asr_worker"
+#define MyKanariaWorkerExeName "PuriPulyHeartKanariaASRWorker.exe"

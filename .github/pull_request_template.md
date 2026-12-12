@@ -1,6 +1,12 @@
+## Why is this needed?
+
+<!-- What problem does this solve, and why does this change belong in PuriPuly Heart?
+If this wasn't agreed in an issue first, explain why it is worth adopting and maintaining.
+Note: For maintainer-directed PRs (including PRs opened by the maintainer's own agents), do not include this section. -->
+
 ## What does this PR do?
 
-<!-- What is changing and why? -->
+<!-- Concise summary of the changes and key design choices. -->
 
 ## Related issue
 
@@ -12,4 +18,4 @@ Closes #
 
 ## Notes for reviewers
 
-<!-- Optional: anything reviewers should pay special attention to. -->
+<!-- Optional: trade-offs, scope limits, or anything reviewers should pay special attention to. -->

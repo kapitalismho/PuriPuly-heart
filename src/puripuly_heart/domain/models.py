@@ -260,6 +260,15 @@ ChatboxPageCoverage = tuple[int, str, tuple[int, ...], tuple[str, ...]]
 
 
 @dataclass(frozen=True, slots=True)
+class ChatboxRetention:
+    template: str
+    seconds: int
+    original: str
+    translation: str
+    templated: bool
+
+
+@dataclass(frozen=True, slots=True)
 class OSCMessage:
     utterance_id: UUID
     text: str
@@ -274,6 +283,7 @@ class OSCMessage:
     request_id: str | None = None
     is_current: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
     page_coverage: ChatboxPageCoverage | None = field(default=None, repr=False)
+    retention: ChatboxRetention | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.presentation_revision, bool) or not isinstance(

@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 import types
 from collections.abc import Mapping
 from dataclasses import asdict, fields, is_dataclass, replace
@@ -11,9 +12,22 @@ from types import MappingProxyType
 from typing import Any, Final, Literal, Union, get_args, get_origin, get_type_hints
 
 from puripuly_heart.config.llm_profiles import normalize_legacy_openrouter_model
+from puripuly_heart.config.settings_vnext.preset_projection import (
+    read_preset_configuration,
+    validate_preset_projection,
+)
+from puripuly_heart.config.settings_vnext.preset_schema import (
+    PRESET_SLOTS,
+    PRESET_VERSION,
+    PresetSettings,
+    PresetSlot,
+    normalize_preset_alias,
+    validate_preset_alias,
+)
 from puripuly_heart.config.settings_vnext.schema import (
     VNEXT_SETTINGS_SCHEMA_VERSION,
     AppSettingsVNext,
+    UserIntentSettings,
     is_safe_compatibility_extension_key,
     with_telemetry_enabled,
     with_translation_runtime_policy,
@@ -55,6 +69,7 @@ def to_dict(settings: AppSettingsVNext) -> dict[str, Any]:
         with_telemetry_enabled(settings, settings.intent.telemetry.enabled)
     )
     data = asdict(normalized)
+    data["intent"]["presets"]["slots"] = list(data["intent"]["presets"]["slots"])
     persisted = {
         "settings_version": VNEXT_SETTINGS_SCHEMA_VERSION,
         "intent": data["intent"],
@@ -155,6 +170,8 @@ def _extract_unknown_mapping(
         template_value = template[key]
         if isinstance(value, Mapping) and isinstance(template_value, Mapping):
             child_path = (*path, str(key))
+            if child_path == ("intent", "presets"):
+                continue
             if child_path in _OPEN_MAPPING_PATHS or child_path[-1] in {
                 "verifier_context",
                 "verifier_evidence",
@@ -357,6 +374,57 @@ def _schema_type_hints(schema_type: type) -> Mapping[str, Any]:
     return MappingProxyType(get_type_hints(schema_type))
 
 
+def _deserialize_presets(raw: Mapping[str, Any], default: UserIntentSettings) -> PresetSettings:
+    version = raw.get("version", 1)
+    if version not in {1, PRESET_VERSION}:
+        raise ValueError("Unsupported preset schema version")
+    entries = {}
+    for entry in raw.get("slots", ()):
+        if (slot := entry.get("slot")) in PRESET_SLOTS:
+            entries.setdefault(slot, entry)
+    aliases = set()
+    slots = []
+    for number in PRESET_SLOTS:
+        entry = entries.get(number, {})
+        alias = entry.get("alias", "")
+        if alias:
+            try:
+                alias = validate_preset_alias(alias)
+            except ValueError:
+                alias = ""
+        normalized = normalize_preset_alias(alias)
+        if normalized in aliases:
+            alias = ""
+        elif normalized:
+            aliases.add(normalized)
+        configuration = entry.get("configuration")
+        invalid = entry.get("invalid_configuration", False)
+        if configuration is not None:
+            try:
+                configuration = read_preset_configuration(configuration)
+                _validate_raw_value_type(
+                    configuration, UserIntentSettings, path="settings.intent.presets.configuration"
+                )
+                validate_preset_projection(default, configuration)
+            except ValueError, KeyError, TypeError, AttributeError:
+                configuration = None
+                invalid = True
+        fingerprint = entry.get("http_extension_fingerprint") if version == PRESET_VERSION else None
+        if fingerprint is not None and not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+            fingerprint = None
+        slots.append(
+            PresetSlot(
+                slot=number,
+                alias=alias,
+                revision=max(0, entry.get("revision", 0)),
+                configuration=configuration,
+                invalid_configuration=invalid,
+                http_extension_fingerprint=fingerprint,
+            )
+        )
+    return PresetSettings(slots=tuple(slots))
+
+
 def _merge_dataclass(default: object, raw: object, *, path: str) -> object:
     if not is_dataclass(default) or isinstance(default, type):
         return copy.deepcopy(raw)
@@ -373,6 +441,9 @@ def _merge_dataclass(default: object, raw: object, *, path: str) -> object:
             continue
         raw_value = raw[field.name]
         _validate_raw_value_type(raw_value, type_hints[field.name], path=child_path)
+        if isinstance(default, UserIntentSettings) and isinstance(default_value, PresetSettings):
+            kwargs[field.name] = _deserialize_presets(raw_value, default)
+            continue
         if is_dataclass(default_value) and not isinstance(default_value, type):
             kwargs[field.name] = _merge_dataclass(default_value, raw_value, path=child_path)
         elif isinstance(default_value, dict):

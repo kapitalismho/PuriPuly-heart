@@ -111,6 +111,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Explicitly accept the terms shown by capture terms and enable peer capture",
     )
     cap_sub.add_parser("terms", help="Read peer-translation terms and current consent")
+    voice_input = sub.add_parser("voice-input", help="Control runtime-only SteamVR gesture input")
+    voice_sub = voice_input.add_subparsers(dest="action", required=True)
+    voice_sub.add_parser("status")
+    interpret = voice_sub.add_parser(
+        "interpret", help="Classify a finalized command without applying it"
+    )
+    interpret.add_argument(
+        "--stdin", action="store_true", required=True, help="Read private transcript from stdin"
+    )
+    voice_set = voice_sub.add_parser("set")
+    voice_set.add_argument("state", choices=("on", "off"))
+    voice_set.add_argument("--hand", choices=("left", "right"), help="Selected hand (default left)")
+    voice_set.add_argument("--no-wait", action="store_true")
     translation_set = (
         sub.add_parser("translation", help="Control translation")
         .add_subparsers(dest="action", required=True)
@@ -150,6 +163,22 @@ def build_parser() -> argparse.ArgumentParser:
     _json_arguments(apply)
     apply.add_argument("--expected-revision", type=int)
     apply.add_argument("--no-wait", action="store_true")
+    presets = sub.add_parser("presets", help="Inspect, save, rename, and apply full presets")
+    presets_sub = presets.add_subparsers(dest="action", required=True)
+    presets_sub.add_parser("inspect").add_argument(
+        "--include-configuration", action="store_true", help="Include local provider options"
+    )
+    for name in ("save", "rename", "apply"):
+        preset = presets_sub.add_parser(name)
+        preset.add_argument("--expected-revision", type=int)
+        preset.add_argument("--no-wait", action="store_true")
+        if name == "apply":
+            preset.add_argument("selector", metavar="SLOT_OR_ALIAS")
+            preset.add_argument("--slot-revision", type=int)
+        else:
+            preset.add_argument("slot", type=int, choices=(1, 2, 3))
+            if name == "rename":
+                preset.add_argument("alias")
     text = sub.add_parser("text", help="Submit manual text through the normal pipeline")
     text_sub = text.add_subparsers(dest="action", required=True)
     submit = text_sub.add_parser("submit")

@@ -30,6 +30,7 @@ from puripuly_heart.core.diagnostics import (
     exception_diagnostics,
 )
 from puripuly_heart.core.error_messages import stt_failure_report
+from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     ProviderRuntimeAttachment,
     ProviderRuntimeBuildRequest,
@@ -554,6 +555,7 @@ class SelfCaptureSessionOwner:
         "_transition_task",
         "_vad_dispatch",
         "_fault_tasks",
+        "_readiness_scope",
         "_retired_sources",
         "_retention_budget",
         "_generation",
@@ -602,7 +604,7 @@ class SelfCaptureSessionOwner:
         self._generation_operation: tuple[int, dict[str, str | None]] | None = None
         self._intent_generations: dict[asyncio.Task | None, int] = {}
         self._config: SelfCaptureSessionConfig | None = None
-        self._provider_signature: tuple[object, ...] | None = None
+        self._attached_scope: tuple[object, ...] | None = None
         self._provider_attachment_token: object | None = None
         self._provider_activation: object | None = None
         self._pending_provider_recoveries: dict[
@@ -622,6 +624,7 @@ class SelfCaptureSessionOwner:
         self._current_stream_capture_epoch: int | None = None
         self._transition_task: asyncio.Task[None] | None = None
         self._fault_tasks: set[asyncio.Task[None]] = set()
+        self._readiness_scope = LifecycleScope("self-capture-readiness")
         self._retired_sources: list[object] = []
         self._failure_reason: SelfCaptureFailureReason | None = None
         self._primary_failure: tuple[int, ErrorDiagnostics] | None = None
@@ -986,6 +989,12 @@ class SelfCaptureSessionOwner:
             )
         return request
 
+    async def _warmup_provider(self, generation: int) -> None:
+        operation = self._generation_operation
+        await self._provider.warmup(
+            **(operation[1] if operation is not None and operation[0] == generation else {})
+        )
+
     async def prepare_provider(
         self,
         config: SelfCaptureSessionConfig,
@@ -1035,6 +1044,7 @@ class SelfCaptureSessionOwner:
                 result_status = SelfCaptureProviderMutationStatus.APPLIED
                 failure_reason = None
             else:
+                self._attached_scope = None
                 attachment_token = object()
                 try:
                     result = await self._provider.replace(
@@ -1054,7 +1064,7 @@ class SelfCaptureSessionOwner:
             if self._is_superseded(generation):
                 return self.snapshot
             if result_status is SelfCaptureProviderMutationStatus.APPLIED:
-                self._provider_signature = config.provider_signature
+                self._attached_scope = config.provider_configuration_scope
                 self._commit_provider_attachment(attachment_token)
                 self._provider_status = SelfCaptureProviderStatus.READY
                 self._state = SelfCaptureSessionState.STOPPED
@@ -1136,7 +1146,7 @@ class SelfCaptureSessionOwner:
 
         on_terminal_failure = self._provider_failure_handler(attachment_token)
         self._pending_provider_recoveries[on_terminal_failure] = (
-            config.provider_signature,
+            config.provider_configuration_scope,
             attachment_token,
             None,
         )
@@ -1156,7 +1166,7 @@ class SelfCaptureSessionOwner:
     ) -> SelfCaptureSessionSnapshot:
         async with self._activation_lock:
             pending = self._pending_provider_recoveries.get(on_terminal_failure)
-            if pending is None or pending[0] != config.provider_signature:
+            if pending is None or pending[0] != config.provider_configuration_scope:
                 if self._provider.is_ready(config):
                     await self._release_provider(mode="abort")
                 raise RuntimeError("recovered Self provider has no matching owner callback")
@@ -1171,7 +1181,7 @@ class SelfCaptureSessionOwner:
                 if self._source is not None or self._loop_task is not None:
                     raise RuntimeError("Self provider recovery requires suspended capture")
                 self._config = config
-                self._provider_signature = config.provider_signature
+                self._attached_scope = config.provider_configuration_scope
                 self._commit_provider_attachment(
                     attachment_token,
                     recovery_handler=on_terminal_failure,
@@ -1213,12 +1223,15 @@ class SelfCaptureSessionOwner:
             if not transition_task.done():
                 transition_task.cancel()
             await asyncio.gather(transition_task, return_exceptions=True)
-        async with self._activation_lock:
-            await self._teardown(
-                generation=generation,
-                target_state=SelfCaptureSessionState.STOPPED,
-                release_mode="abort",
-            )
+        try:
+            async with self._activation_lock:
+                await self._teardown(
+                    generation=generation,
+                    target_state=SelfCaptureSessionState.STOPPED,
+                    release_mode="abort",
+                )
+        finally:
+            await self._readiness_scope.close()
         fault_tasks = tuple(self._fault_tasks)
         for task in fault_tasks:
             if not task.done():
@@ -1297,6 +1310,13 @@ class SelfCaptureSessionOwner:
                     return
             await self._start_generation(generation, config)
 
+    async def _configuration_error(self) -> Exception | None:
+        try:
+            await self._provider.validate_configuration()
+        except Exception as exc:
+            return exc
+        return None
+
     async def _start_generation(
         self,
         generation: int,
@@ -1304,6 +1324,7 @@ class SelfCaptureSessionOwner:
     ) -> None:
         direct_selected = config.provider_id == DIRECT_VOICE_PROVIDER_ID
         self._state = SelfCaptureSessionState.STARTING
+        self._provider_status = SelfCaptureProviderStatus.PENDING
         self._failure_reason = None
         self._admission_reason = None
         self._config = config
@@ -1339,7 +1360,7 @@ class SelfCaptureSessionOwner:
             return
 
         if direct_selected:
-            if self._provider_signature is not None:
+            if self._attached_scope is not None:
                 await self._release_provider(mode="abort")
             if self._is_stale(generation):
                 return
@@ -1447,12 +1468,9 @@ class SelfCaptureSessionOwner:
                 return
         self._state = SelfCaptureSessionState.RUNNING
         self._notify_state_changed()
-        if not direct_selected and config.warmup:
+        if not direct_selected and config.warmup and not config.local_gpu:
             try:
-                operation = self._generation_operation
-                await self._provider.warmup(
-                    **(operation[1] if operation is not None and operation[0] == generation else {})
-                )
+                await self._warmup_provider(generation)
             except Exception as exc:
                 self._emit(
                     SelfCaptureDiagnosticEvent.FAILURE,
@@ -1473,9 +1491,8 @@ class SelfCaptureSessionOwner:
         attachment_token = self._provider_attachment_token
         provider_was_ready = self._attached_provider_matches(config)
         if not provider_was_ready:
+            self._attached_scope = None
             attachment_token = object()
-            self._provider_status = SelfCaptureProviderStatus.PENDING
-            self._notify_state_changed()
             try:
                 result = await self._provider.replace(
                     self._provider_build_request(
@@ -1517,10 +1534,46 @@ class SelfCaptureSessionOwner:
                     mutation=result,
                 )
                 return False
-        self._provider_status = SelfCaptureProviderStatus.READY
-        self._provider_signature = config.provider_signature
-        if not provider_was_ready:
+            self._attached_scope = config.provider_configuration_scope
             self._commit_provider_attachment(attachment_token)
+        elif config.local_gpu:
+            try:
+                await self._warmup_provider(generation)
+            except asyncio.CancelledError:
+                await self._teardown(
+                    generation=generation,
+                    target_state=SelfCaptureSessionState.STOPPED,
+                    release_mode="abort",
+                )
+                raise
+            except Exception as exc:
+                await self._fail_start(
+                    generation,
+                    config,
+                    SelfCaptureFailureReason.PROVIDER_FAILED,
+                    exc,
+                    failure_stage="provider_warmup",
+                    release_provider=True,
+                )
+                return False
+            if self._is_stale(generation):
+                return False
+        check = start_lifecycle_task(
+            self._readiness_scope, self._configuration_error(), name=str(generation)
+        )
+        exc = await asyncio.shield(check)
+        if exc is not None:
+            await self._fail_start(
+                generation,
+                config,
+                SelfCaptureFailureReason.PROVIDER_FAILED,
+                exc,
+                failure_stage="readiness",
+            )
+            return False
+        if self._is_stale(generation):
+            return False
+        self._provider_status = SelfCaptureProviderStatus.READY
         self._emit(SelfCaptureDiagnosticEvent.PROVIDER_CHANGED, generation=generation)
         return True
 
@@ -1573,7 +1626,7 @@ class SelfCaptureSessionOwner:
                     settings=self._segment_settings(config),
                 )
             self._reconfigure_vad(config)
-            self._provider_signature = config.provider_signature
+            self._attached_scope = config.provider_configuration_scope
             self._provider_status = SelfCaptureProviderStatus.READY
             self._failure_reason = None
             self._emit(SelfCaptureDiagnosticEvent.PROVIDER_CHANGED, generation=generation)
@@ -1972,12 +2025,12 @@ class SelfCaptureSessionOwner:
         if (
             self._config is not None
             and self._config.provider_id == DIRECT_VOICE_PROVIDER_ID
-            and self._provider_signature is None
+            and self._attached_scope is None
         ):
             self._provider_status = SelfCaptureProviderStatus.DETACHED
         elif release_provider and (
             self._provider_status is not SelfCaptureProviderStatus.DETACHED
-            or (release_mode == "abort" and self._provider_signature is not None)
+            or (release_mode == "abort" and self._attached_scope is not None)
         ):
             self._provider_status = SelfCaptureProviderStatus.RELEASING
             self._notify_state_changed()
@@ -1993,7 +2046,7 @@ class SelfCaptureSessionOwner:
                 self._retire_provider_attachment()
                 if release_mode == "abort":
                     self._provider_activation = None
-                    self._provider_signature = None
+                    self._attached_scope = None
         if generation != self._generation:
             return
         if not preserve_intent:
@@ -2052,7 +2105,7 @@ class SelfCaptureSessionOwner:
             self._retire_provider_attachment()
             if mode == "abort":
                 self._provider_activation = None
-                self._provider_signature = None
+                self._attached_scope = None
 
     def _commit_provider_attachment(
         self,
@@ -2101,7 +2154,7 @@ class SelfCaptureSessionOwner:
     def _attached_provider_matches(self, config: SelfCaptureSessionConfig) -> bool:
         return (
             self._provider.is_ready(config)
-            and self._provider_signature == config.provider_signature
+            and self._attached_scope == config.provider_configuration_scope
         )
 
     def _release_plan(
@@ -2196,7 +2249,11 @@ class SelfCaptureSessionOwner:
                     fields={
                         **native.fields,
                         "observed_state": self._state.value,
-                        **({"warmup_usable": True} if stage == "provider_warmup" else {}),
+                        **(
+                            {"warmup_usable": self.snapshot.effective_active}
+                            if stage == "provider_warmup"
+                            else {}
+                        ),
                     },
                 )
             if (

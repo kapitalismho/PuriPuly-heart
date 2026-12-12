@@ -888,7 +888,9 @@ async def test_live_attempts_use_fresh_synthetic_identity_with_actual_refresh_ow
         model_clients.append(models)
         return models
 
-    async def inspect_attempt(case, models, factory, *, identity, context_mode, relay_contexts):
+    async def inspect_attempt(
+        case, models, factory, *, identity, context_mode, relay_contexts, pacing
+    ):
         assert relay_contexts == relay_context_manifest
         app = ScenarioApp(case)
         transport = factory(app)

@@ -65,7 +65,9 @@ class _UnavailableGpuRuntime:
 
 
 class _UnavailableProvisioning:
-    async def inspect_gpu(self, *, explicit_intent: bool, verify_checksums: bool = False):
+    async def inspect_gpu(
+        self, *, explicit_intent: bool, model_ids=(), verify_checksums: bool = False
+    ):
         _ = explicit_intent, verify_checksums
         raise RuntimeError("prebuilt compatibility has no GPU provisioning")
 

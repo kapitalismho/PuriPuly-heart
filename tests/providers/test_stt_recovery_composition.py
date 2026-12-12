@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from puripuly_heart.app.adapters.self_capture.self_capture_vad_sink import SelfCaptureVadSinkAdapter
-from puripuly_heart.config.provider_values import STTProviderName
+from puripuly_heart.config.provider_values import GEMINI_TRANSCRIBE_STT_MODEL, STTProviderName
 from puripuly_heart.core.audio.ownership import CaptureStreamInput
 from puripuly_heart.core.diagnostics import serialize_diagnostics
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeAttachment
@@ -360,7 +360,7 @@ async def test_independent_sealed_input_uses_only_stream_recovery_owner(
                 api_key="controlled",
                 language_codes=[],
                 custom_vocabulary=[],
-                model="gemini-3.5-transcribe-live",
+                model=GEMINI_TRANSCRIBE_STT_MODEL,
                 sample_rate_hz=16000,
                 connect_timeout_s=1.0,
                 drain_timeout_s=0.02,

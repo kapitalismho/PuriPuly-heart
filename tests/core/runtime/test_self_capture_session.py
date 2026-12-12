@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Literal
@@ -19,6 +20,7 @@ from puripuly_heart.core.audio.ownership import (
     OwnedVadEvent,
 )
 from puripuly_heart.core.audio.source import AudioSourceOpenFailure
+from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.runtime.direct_voice_capture import DIRECT_VOICE_PROVIDER_ID
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
 from puripuly_heart.core.self_capture import (
@@ -31,6 +33,7 @@ from puripuly_heart.core.self_capture import (
     SelfCaptureProviderMutationStatus,
     SelfCaptureProviderStatus,
     SelfCaptureSessionConfig,
+    SelfCaptureSessionSnapshot,
     SelfCaptureSessionState,
 )
 from puripuly_heart.core.stt.backend import (
@@ -90,6 +93,9 @@ class RecordingProvider:
     def is_ready(self, config: SelfCaptureSessionConfig) -> bool:
         _ = config
         return self.ready
+
+    async def validate_configuration(self) -> None:
+        assert self.ready
 
     async def replace(
         self,
@@ -303,6 +309,7 @@ def build_owner(
     sink: RecordingSink | None = None,
     diagnostics: list[SelfCaptureDiagnostic] | None = None,
     gate_resets: list[str] | None = None,
+    snapshots: list[SelfCaptureSessionSnapshot] | None = None,
 ) -> tuple[
     SelfCaptureSessionOwner,
     RecordingAdmission,
@@ -334,6 +341,7 @@ def build_owner(
         run_audio_loop=loop.run,
         vad_sink=sink,
         diagnostic_sink=(diagnostics.append if diagnostics is not None else None),
+        state_changed=snapshots.append if snapshots is not None else None,
         audio_gate_reset=(
             (lambda: gate_resets.append("reset")) if gate_resets is not None else None
         ),
@@ -2019,6 +2027,105 @@ async def test_prepare_provider_reuses_ready_provider_with_same_identity() -> No
 
     assert provider.replace_calls == [(("provider-one", False), False)]
     await owner.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("detach_first", [False, True])
+async def test_prepared_provider_rejects_missing_configuration_then_recovers_without_detach(
+    detach_first,
+):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class Provider(RecordingProvider):
+        configured = True
+
+        async def validate_configuration(self):
+            if not self.configured:
+                entered.set()
+                await release.wait()
+                raise ValueError("missing credential")
+
+    provider = Provider()
+    snapshots = []
+    owner, _, _, sources, _, _ = build_owner(provider=provider, snapshots=snapshots)
+    selected = config()
+    try:
+        await owner.prepare_provider(selected)
+        if detach_first:
+            assert (await owner.apply_intent(selected, enabled=True)).effective_active
+            await owner.apply_intent(selected, enabled=False, explicit_toggle_off=True)
+        provider.configured = False
+        snapshots.clear()
+        enabling = asyncio.create_task(owner.apply_intent(selected, enabled=True))
+        try:
+            await asyncio.wait_for(entered.wait(), 1)
+            assert owner.snapshot.provider_status is SelfCaptureProviderStatus.PENDING
+            assert {
+                s.provider_status for s in snapshots if s.state is SelfCaptureSessionState.STARTING
+            } == {SelfCaptureProviderStatus.PENDING}
+            assert not owner.snapshot.effective_active and len(sources) == int(detach_first)
+        finally:
+            release.set()
+            failed = await asyncio.wait_for(enabling, 1)
+        assert failed.provider_status is SelfCaptureProviderStatus.FAILED
+        assert failed.failure_reason is SelfCaptureFailureReason.PROVIDER_FAILED
+        assert not failed.desired_active and not failed.effective_active
+        assert len(sources) == len(provider.release_calls) == int(detach_first)
+
+        provider.configured = True
+        recovered = await owner.apply_intent(selected, enabled=True)
+        assert recovered.effective_active
+        assert recovered.provider_status is SelfCaptureProviderStatus.READY
+        assert len(sources) == 1 + int(detach_first)
+        assert provider.replace_calls == [(("provider-one", False), False)] * (
+            1 + int(detach_first)
+        )
+    finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("late_error", [False, True])
+async def test_off_supersedes_owned_readiness_while_shutdown_drains_it(late_error):
+    entered = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def read():
+        loop.call_soon_threadsafe(entered.set)
+        release.wait()
+        if late_error:
+            raise ValueError("superseded credential unavailable")
+
+    class Provider(RecordingProvider):
+        async def validate_configuration(self):
+            if not entered.is_set():
+                await run_owned_thread_call(read)
+
+    owner, _, provider, sources, _, _ = build_owner(provider=Provider())
+    selected = config()
+    await owner.prepare_provider(selected)
+    enabling = asyncio.create_task(owner.apply_intent(selected, enabled=True))
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        stopped = await asyncio.wait_for(owner.apply_intent(selected, enabled=False), 1)
+        assert not stopped.desired_active and not stopped.effective_active
+        assert not (await asyncio.wait_for(enabling, 1)).effective_active
+        assert not sources and provider.start_calls == 0
+        assert (await owner.apply_intent(selected, enabled=True)).effective_active
+        assert len(sources) == provider.start_calls == 1
+        closing = asyncio.create_task(owner.close())
+        await wait_until(lambda: sources[0].close_calls == 1)
+        assert not closing.done()
+        release.set()
+        await asyncio.wait_for(closing, 1)
+        assert len(sources) == provider.start_calls == 1
+        assert sources[0].close_calls == 1
+    finally:
+        release.set()
+        await enabling
+        await owner.close()
 
 
 @pytest.mark.asyncio

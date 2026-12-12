@@ -20,7 +20,7 @@ from puripuly_heart.app.ports.translation_runtime_configuration import (
 from puripuly_heart.app.services.managed_gemma_translation import ManagedGemmaTranslationOwner
 from puripuly_heart.app.services.peer_application import PeerApplicationOwner
 from puripuly_heart.config.paths import default_http_extensions_dir
-from puripuly_heart.config.provider_values import STTProviderName
+from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS
 from puripuly_heart.config.runtime_resolution import RuntimeResolutionInput
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import MANAGED_GEMMA_MODELS, TranslationModel
@@ -154,8 +154,7 @@ def runtime_pipeline_inputs_from_vnext(
     llm_extras = llm_factory_extras_from_vnext(settings)
     self_capture_session = build_self_capture_session_config_from_vnext(settings)
     prepare_self_provider = (
-        not translation_runtime.self_direct_voice
-        and stt_provider != STTProviderName.LOCAL_QWEN_GPU.value
+        not translation_runtime.self_direct_voice and stt_provider not in LOCAL_GPU_PROVIDERS
     )
     if prepare_self_provider:
         try:
@@ -877,7 +876,7 @@ async def _compose_runtime_pipeline(
     prepare_self_provider = inputs.prepare_self_provider
     if (
         not prepare_self_provider
-        and inputs.stt_provider != STTProviderName.LOCAL_QWEN_GPU.value
+        and inputs.stt_provider not in LOCAL_GPU_PROVIDERS
         and not inputs.translation_runtime.self_direct_voice
     ):
         stt_failure_sink("STT backend not available")

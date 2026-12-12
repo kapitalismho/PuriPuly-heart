@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from puripuly_heart.core.language import SUPPORTED_LANGUAGES
-from puripuly_heart.core.photo.prompt import _INSTRUCTIONS, render_photo_prompt
+from puripuly_heart.core.photo.prompt import photo_instructions, render_photo_prompt
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -14,8 +14,12 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     contract = {
-        "instructions": _INSTRUCTIONS,
-        "schema": render_photo_prompt("en").schema,
+        "instructions": photo_instructions(layout=False),
+        "schema": render_photo_prompt("en", layout=False).schema,
+        "layout": {
+            "instructions": photo_instructions(layout=True),
+            "schema": render_photo_prompt("en").schema,
+        },
         "languages": {code: info.name for code, info in SUPPORTED_LANGUAGES.items()},
     }
     args.output.write_text(

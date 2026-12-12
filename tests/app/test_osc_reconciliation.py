@@ -209,9 +209,9 @@ class RuntimeHarness:
         values = {field: enabled}
         if self.collateral and enabled:
             if field == "self_capture":
-                values["self_asr"] = "local_granite"
+                values["self_asr"] = "local_cohere_nano"
             if field == "peer_capture":
-                values.update(peer_asr="local_granite", captions=True)
+                values.update(peer_asr="local_cohere_nano", captions=True)
         self.state = replace(self.state, **values)
         self.integration.publish_delta()
         return True

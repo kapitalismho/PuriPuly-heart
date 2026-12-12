@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.13.0-blue" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.14.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
   <img src="https://img.shields.io/badge/python-3.14-yellow" alt="Python" />
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Platform" />
@@ -59,7 +59,7 @@ PuriPuly — двусторонний голосовой переводчик д
 - **Голосовой перевод в обе стороны** — переводит и вашу речь, и речь собеседника. Есть субтитры в VR.
 - **Перевод фото** — мгновенно переводит фотографии, снятые в VR, бесплатно каждый день.
 - **Без настройки** — Не нужно самому делать сложные настройки: встроенный агент предоставит лучший опыт.
-- **Самый мощный локальный стек** — от Granite Speech 5.0 до Gemma 4: только самые эффективные модели на сегодня.
+- **Локальное распознавание и перевод** — запускайте распознавание Cohere и Qwen и перевод Gemma на своём компьютере.
 
 ## Вопросы и ответы
 
@@ -84,11 +84,11 @@ PuriPuly — двусторонний голосовой переводчик д
 
 ## Сравнение перевода
 
-![Средний штраф за предложение. С корейского на английский / японский / китайский (упрощённый), 216 многоходовых примеров, оценка Gemba MQM; чем ниже, тем лучше. Синие столбцы — модели, доступные в PuriPuly: GPT 6 Luna (0.189), DeepSeek V4.1 Flash (0.452), Gemma 4 26B A4B (0.639), Index-Translate 35B (1.090), Gemma 4 E4B QAT Q4 (1.927). Оранжевые столбцы — внешние решения для сравнения: Qwen 3.8 Live Translate (1.168), Papago (2.784), Gemini 3.5 Translate (2.969), Soniox Translate (3.501), DeepL (3.938), Google Translation (4.477). Для Qwen 3.8, Gemini 3.5 и Soniox отобраны только результаты с долей ошибочных символов (CER) не выше 5%. Модель-оценщик: GPT-6 Astra (high reasoning effort).](../images/performance/1.png)
+![Средний штраф за предложение. С корейского на английский / японский / китайский (упрощённый), 216 многоходовых примеров, оценка Gemba MQM; чем ниже, тем лучше. Коралловые столбцы — модели, доступные в PuriPuly: GPT-6 Luna (0.189), DeepSeek V4.1 Flash (0.452), Gemma 4 26B A4B (0.639), Index-Translate 35B A3B (1.090), Gemma 4 E4B QAT Q4 (1.927). Серые столбцы — внешние решения для сравнения: Qwen 3.8 Live Translate (1.168), Papago (2.784), Gemini 3.5 Live Translate (2.969), Soniox Translate (3.501), DeepL (3.938), Google Translate (4.477). Для Qwen 3.8, Gemini 3.5 и Soniox отобраны только результаты с долей ошибочных символов (CER) не выше 5%. Модель-оценщик: GPT-6 Astra (high reasoning effort).](../images/performance/1.png)
 
-![Средний штраф за предложение для бесплатных вариантов. Перевод с корейского на английский, японский и упрощённый китайский. 216 многоходовых примеров, оценка Gemba MQM. Чем ниже, тем лучше. Index-Translate 35B в PuriPuly (1.103), VRCLS (2.694), Gemini 3.5 Live Translate в KiKitan (2.969), PLaMo 3 Translate 0.8B Q4 в VRCS (3.932), DeepL в VRCT (3.974), Google Translation в KiKitan и VRCT (4.503), Hy-MT2 1.8B Q4 в OVR Overlay Translator (5.048). Результат Gemini 3.5 Live Translate рассчитан по 224 ячейкам с долей ошибочных символов не выше 5%. Модель-оценщик GPT-6 Astra с высоким уровнем рассуждения.](../images/performance/2.png)
+![Средний штраф за предложение для бесплатных вариантов. Перевод с корейского на английский, японский и упрощённый китайский. 216 многоходовых примеров, оценка Gemba MQM. Чем ниже, тем лучше. У каждого столбца указаны балл и кратность относительно PuriPuly. Index-Translate 35B A3B в PuriPuly: 1.103 (1.0×), VRCLS: 2.694 (2.4×), Gemini 3.5 Live Translate в KiKitan: 2.969 (2.7×), PLaMo 3 Translate 0.8B Q4 в VRCS: 3.932 (3.6×), DeepL в VRCT: 3.974 (3.6×), Google Translate в KiKitan и VRCT: 4.503 (4.1×), Hy-MT2 1.8B Q4 в OVR Overlay Translator: 5.048 (4.6×). Для Gemini 3.5 Live Translate выбраны только результаты с долей ошибочных символов (CER) не выше 5%. Модель-оценщик GPT-6 Astra с высоким уровнем рассуждения.](../images/performance/2.png)
 
-- Синие столбцы показывают конфигурации PuriPuly на момент тестирования.
+- Коралловые столбцы показывают конфигурации PuriPuly на момент тестирования.
 - Для эксперимента использован фреймворк Microsoft Gemba MQM.
 - Тесты шли в диалоговом формате — ближе к реальному разговору.
 - Полные результаты — [здесь](https://github.com/kapitalismho/korean-llm-context-translation-benchmark).
@@ -145,7 +145,7 @@ PuriPuly — двусторонний голосовой переводчик д
 |--------|------------|------|------|
 | **Deepgram** | $200 | Без ограничений | Карта не нужна |
 | **ElevenLabs** | 10 000 кредитов | Сброс каждый месяц | Карта не нужна |
-| **Gemini 3.5 Transcribe** | Бесплатный тариф | Без ограничений | На бесплатном тарифе фактически без ограничений |
+| **Gemini Transcribe Live 1** | Бесплатный тариф | Без ограничений | На бесплатном тарифе фактически без ограничений |
 | **Alibaba Cloud** | 1 млн токенов на модель | 90 дней | Регион Сингапур |
 | **Alibaba Cloud** | ¥300 | 1 год | Студенты в Китае |
 
@@ -160,12 +160,12 @@ GPU-инференс работает на Vulkan. Подходит для лю�
 
 | Модель | Среда выполнения | Квантование |
 |---|---|---|
-| Granite Speech 5.0 Multilingual | CPU | Q8_0 |
-| GigaAM-v3 e2e-CTC | CPU | Q8_0 |
+| Cohere Transcribe 2 Nano | CPU | Q8_0 |
+| GigaAM-v4 e2e-RNN-T | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
-| Fun-ASR-MLT-Nano-2512 | CPU | Q8_0 |
-| Parakeet TDT-CTC 0.6B (ja) | CPU | INT8 |
+| Kanaria v1.0 (ja) | CPU | INT8 |
 | Qwen3-ASR 1.7B | GPU | Q6_K |
+| Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI-совместимый API | — | — |
 
 **LLM**
@@ -218,7 +218,7 @@ GPU-инференс работает на Vulkan. Подходит для лю�
 PuriPuly работает лучше всего с облачным ASR.
 Кроме того, с опцией Cloud Free Tier им можно пользоваться бесплатно.
 
-Для облачного ASR рекомендуем начать с **Gemini 3.5 Transcribe**.
+Для облачного ASR рекомендуем начать с **Gemini Transcribe Live 1**.
 
 <details>
 <summary><h3>OpenRouter</h3></summary>
@@ -442,6 +442,12 @@ PuriPuly работает лучше всего с облачным ASR.
 ## Архитектура
 
 См. [`docs/architecture.md`](../architecture.md).
+
+---
+
+## Признание
+
+- Включён в бенчмарк [NL2Repo-Pro](https://arxiv.org/abs/2611.38050), развивающий NL2Repo-Bench (ICML 2026).
 
 ---
 

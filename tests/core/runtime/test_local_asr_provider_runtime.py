@@ -38,9 +38,9 @@ from puripuly_heart.core.local_asr.local_asr_provisioning import (
     LocalASRProvisioningSnapshot,
 )
 from puripuly_heart.core.local_asr.local_stt_assets import (
-    FUN_ASR_MLT_NANO_MODEL_ID,
+    COHERE_NANO_MODEL_ID,
     GIGAAM_MODEL_ID,
-    GRANITE_MODEL_ID,
+    LOCAL_GPU_MODEL_IDS,
     LOCAL_QWEN_GPU_MODEL_ID,
 )
 from puripuly_heart.core.runtime.gpu_asr import (
@@ -125,13 +125,14 @@ class FakeProvisioningPort:
     @property
     def snapshot(self) -> LocalASRProvisioningSnapshot:
         return LocalASRProvisioningSnapshot(
-            models=(
+            models=tuple(
                 LocalASRModelProvisioningState(
-                    model_id=LOCAL_QWEN_GPU_MODEL_ID,
+                    model_id=model_id,
                     backend="gpu",
                     integrity=self.integrity,
                     operation=self.operation,
-                ),
+                )
+                for model_id in LOCAL_GPU_MODEL_IDS
             ),
             required_cpu_model_ids=(),
             gpu_model_id=LOCAL_QWEN_GPU_MODEL_ID,
@@ -144,6 +145,7 @@ class FakeProvisioningPort:
     async def inspect_gpu(
         self,
         *,
+        model_ids=(),
         explicit_intent: bool,
         verify_checksums: bool = False,
     ) -> LocalASRProvisioningSnapshot:
@@ -478,12 +480,12 @@ async def test_model_replacement_reports_completed_old_new_identity_without_eage
     observed = []
     owner, _provisioning, _gpu_factory, provider_factory = _owner(diagnostic_sink=observed.append)
     first = ProviderRuntimeBuildRequest(
-        config=replace(_resolved_config(channel, "local_cpu_auto"), source_language="en"),
-        model_id=GRANITE_MODEL_ID,
+        config=replace(_resolved_config(channel, "local_cpu_auto"), source_language="ru"),
+        model_id=GIGAAM_MODEL_ID,
     )
     second = ProviderRuntimeBuildRequest(
         config=replace(_resolved_config(channel, "local_cpu_auto"), source_language="ko"),
-        model_id=FUN_ASR_MLT_NANO_MODEL_ID,
+        model_id=COHERE_NANO_MODEL_ID,
     )
     try:
         await owner.replace_provider(first, start=False)
@@ -491,14 +493,14 @@ async def test_model_replacement_reports_completed_old_new_identity_without_eage
         result = await getattr(owner, mutation)(second, start=False)
 
         assert result.status == "applied"
-        assert owner.snapshot.channel_for(channel).model_id == FUN_ASR_MLT_NANO_MODEL_ID
+        assert owner.snapshot.channel_for(channel).model_id == COHERE_NANO_MODEL_ID
         assert len(observed) == 1
         diagnostic = observed[0]
         assert diagnostic.channel == channel
         assert diagnostic.previous_provider_id == diagnostic.provider_id == "local_cpu_auto"
-        assert diagnostic.previous_model_id == GRANITE_MODEL_ID
-        assert diagnostic.model_id == FUN_ASR_MLT_NANO_MODEL_ID
-        assert diagnostic.previous_source_language == "en"
+        assert diagnostic.previous_model_id == GIGAAM_MODEL_ID
+        assert diagnostic.model_id == COHERE_NANO_MODEL_ID
+        assert diagnostic.previous_source_language == "ru"
         assert diagnostic.source_language == "ko"
         assert diagnostic.outcome == "applied"
         assert all(provider.warmup_calls == 0 for provider in provider_factory.providers)
@@ -508,7 +510,7 @@ async def test_model_replacement_reports_completed_old_new_identity_without_eage
         failed = await getattr(owner, mutation)(first, start=False)
 
         assert failed.status == "failed"
-        assert owner.snapshot.channel_for(channel).model_id == FUN_ASR_MLT_NANO_MODEL_ID
+        assert owner.snapshot.channel_for(channel).model_id == COHERE_NANO_MODEL_ID
         assert not any(diagnostic.outcome == "applied" for diagnostic in observed)
     finally:
         await owner.close()
@@ -641,7 +643,7 @@ async def test_cancelled_handoff_preserves_committed_diarization_during_discard(
 @pytest.mark.parametrize(
     ("provider_id", "model_id", "language"),
     [
-        ("local_granite", GRANITE_MODEL_ID, "fr"),
+        ("local_cohere_nano", COHERE_NANO_MODEL_ID, "fr"),
         ("local_gigaam", GIGAAM_MODEL_ID, "ru"),
     ],
 )

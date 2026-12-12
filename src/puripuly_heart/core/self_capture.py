@@ -81,6 +81,10 @@ class SelfCaptureSessionConfig:
     model_id: str | None = None
     gpu_device_id: str = "auto"
 
+    @property
+    def provider_configuration_scope(self) -> tuple[object, ...]:
+        return (self.provider_id, self.provider_signature, self.runtime_signature)
+
 
 @dataclass(frozen=True, slots=True)
 class SelfCaptureAdmission:
@@ -161,6 +165,8 @@ class SelfCaptureAdmissionPort(Protocol):
 
 class SelfCaptureProviderPort(Protocol):
     def is_ready(self, config: SelfCaptureSessionConfig) -> bool: ...
+
+    async def validate_configuration(self) -> None: ...
 
     async def replace(
         self,

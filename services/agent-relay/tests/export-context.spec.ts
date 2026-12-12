@@ -12,7 +12,7 @@ const prefix = { role: 'developer', content: [{ type: 'input_text', text: 'Exact
 
 describe('offline emitted relay context export', () => {
   it('extracts the actual trusted prefix and static fields without identity or client input', () => {
-    const options = { model: 'gpt-6-luna', tools: [{ type: 'function', name: 'synthetic_tool' }],
+    const options = { model: 'gpt-5.6-terra', tools: [{ type: 'function', name: 'synthetic_tool' }],
       reasoning: { effort: 'high' }, prompt_cache_options: { mode: 'implicit', ttl: '30m' },
       store: false, stream: true, parallel_tool_calls: true, max_output_tokens: 25000,
       include: ['reasoning.encrypted_content'] };
@@ -21,26 +21,26 @@ describe('offline emitted relay context export', () => {
   });
 
   it('retains server-owned classification questions and social instructions exactly', () => {
-    const question = { type: 'choice', name: 'route', instructions: 'Exact emitted route instructions.',
-      choices: [{ value: 'work', description: 'Synthetic work.' }] };
-    expect(extractContext({ model: 'gpt-6-luna', input, questions: [question] }, input)).toEqual({
-      input_prefix: [], model: 'gpt-6-luna', questions: [question],
+    const questions = { route: { type: 'choice', instructions: 'Exact emitted route instructions.', criteria: { work: '' } } };
+    const [user] = input.slice(-1);
+    expect(extractContext({ model: 'gemini-decision-1', input: user.content, questions }, [user])).toEqual({
+      input_prefix: [], model: 'gemini-decision-1', questions,
     });
-    expect(extractContext({ model: 'gpt-6-luna', input, instructions: 'Exact emitted social instructions.',
-      tools: [], reasoning: { effort: 'low' } }, input)).toEqual({ input_prefix: [], model: 'gpt-6-luna',
+    expect(extractContext({ model: 'gpt-5.6-terra', input, instructions: 'Exact emitted social instructions.',
+      tools: [], reasoning: { effort: 'low' } }, input)).toEqual({ input_prefix: [], model: 'gpt-5.6-terra',
       instructions: 'Exact emitted social instructions.', tools: [], reasoning: { effort: 'low' } });
   });
 
   it('never treats sampled allow_tools-dependent choice as static context', () => {
-    const body = { model: 'gpt-6-luna', input: [prefix, ...input], tools: [{ type: 'function', name: 'synthetic_tool' }] };
+    const body = { model: 'gpt-5.6-terra', input: [prefix, ...input], tools: [{ type: 'function', name: 'synthetic_tool' }] };
     expect(extractContext({ ...body, tool_choice: 'auto' }, input))
       .toEqual(extractContext({ ...body, tool_choice: 'none' }, input));
   });
 
   it('rejects changed client input and unknown static fields rather than guessing', () => {
-    expect(() => extractContext({ model: 'gpt-6-luna', input: [prefix] }, input)).toThrow('changed client input');
-    expect(() => extractContext({ model: 'gpt-6-luna', input: [...input].reverse() }, input)).toThrow('changed client input');
-    expect(() => extractContext({ model: 'gpt-6-luna', input, unknown_option: true }, input)).toThrow('Unrecognized outbound static field');
+    expect(() => extractContext({ model: 'gpt-5.6-terra', input: [prefix] }, input)).toThrow('changed client input');
+    expect(() => extractContext({ model: 'gpt-5.6-terra', input: [...input].reverse() }, input)).toThrow('changed client input');
+    expect(() => extractContext({ model: 'gpt-5.6-terra', input, unknown_option: true }, input)).toThrow('Unrecognized outbound static field');
   });
 
   it('rejects a wrong emitted build before starting the controlled runtime', async () => {

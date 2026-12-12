@@ -1,9 +1,8 @@
+use super::flow::Flow;
 use super::{
-    contains, hits, image_bounds, overlap, rect, translated, union, DirectWriteMetrics, Direction,
-    LayoutKind, Rect, SourceMeasurement,
+    contains, hits, image_bounds, rect, translated, union, DirectWriteMetrics, Direction,
+    LayoutHint, LayoutKind, Rect, SourceMeasurement,
 };
-
-const SPILL_STEPS: [f32; 5] = [0.5, 1.0, 2.0, 3.0, 4.0];
 
 #[derive(Clone)]
 pub(super) struct Run {
@@ -23,276 +22,112 @@ pub(super) struct Candidate {
 }
 
 impl Candidate {
+    pub(super) fn shift(&mut self, dx: f32, dy: f32) {
+        for run in &mut self.runs {
+            run.origin[0] += dx;
+            run.origin[1] += dy;
+            run.ink = translated(run.ink, dx, dy);
+        }
+        for b in &mut self.collision {
+            *b = translated(*b, dx, dy);
+        }
+    }
+
+    pub(super) fn settled(
+        mut self,
+        info: &SourceMeasurement,
+        region: Rect,
+        placed: &[Rect],
+        bounds: Rect,
+        keep_axis: bool,
+    ) -> Option<Self> {
+        let fits = |candidate: &Self| {
+            let boxes = candidate.boxes(info);
+            boxes.iter().all(|&b| contains(bounds, b)) && !hits(&boxes, placed)
+        };
+        if fits(&self) {
+            return Some(self);
+        }
+        if self.kind != LayoutKind::Horizontal {
+            return None;
+        }
+        let ink = self.collision.iter().copied().reduce(union)?;
+        let (left, right) = (region.left - ink.left, region.right - ink.right);
+        let (up, down) = (region.top - ink.top, region.bottom - ink.bottom);
+        let mut last = (0.0, 0.0);
+        for (x, y) in [
+            (0.0, 0.5 * down),
+            (0.0, 0.5 * up),
+            (0.0, down),
+            (0.0, up),
+            (left, 0.0),
+            (right, 0.0),
+            (left, down),
+            (right, down),
+            (left, up),
+            (right, up),
+        ] {
+            if keep_axis && x.abs() > self.size * 0.5 {
+                continue;
+            }
+            if (x - last.0).abs() + (y - last.1).abs() < 0.25 {
+                continue;
+            }
+            self.shift(x - last.0, y - last.1);
+            if fits(&self) {
+                return Some(self);
+            }
+            last = (x, y);
+        }
+        None
+    }
+
     pub fn boxes(&self, info: &SourceMeasurement) -> Vec<Rect> {
-        self.collision
-            .iter()
-            .map(|&b| image_bounds(b, info))
-            .collect()
-    }
-}
-
-pub(super) fn choose(
-    metrics: &mut DirectWriteMetrics,
-    text: &str,
-    info: &SourceMeasurement,
-    model_box: Rect,
-    floor: f32,
-    hard_floor: f32,
-    cap: f32,
-    placed: &[Rect],
-    photo_bounds: Rect,
-) -> Result<Candidate, String> {
-    let mut regions = vec![info.extent];
-    if info.angle_degrees == 0.0 {
-        let expanded = union(info.extent, model_box);
-        if expanded.left != info.extent.left
-            || expanded.top != info.extent.top
-            || expanded.right != info.extent.right
-            || expanded.bottom != info.extent.bottom
-        {
-            regions.push(expanded);
-        }
-    }
-    let mut free = Vec::new();
-    let mut fallback = Vec::new();
-    let mut tried = Vec::new();
-    let lines: Vec<&str> = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
-    for region in regions {
-        let mut kinds = vec![LayoutKind::Horizontal];
-        if lines.len() == info.slots.len() && !lines.is_empty() {
-            kinds.push(LayoutKind::Lines);
-        }
-        if info.direction == Direction::Vertical {
-            kinds.push(LayoutKind::Vertical);
-        }
-        for kind in kinds {
-            tried.push((region, kind));
-            let make = |metrics: &mut DirectWriteMetrics, size: f32, strict: bool| {
-                layout(metrics, text, &lines, info, region, kind, size, strict)
+        let mut boxes = Vec::with_capacity(self.collision.len());
+        for &b in &self.collision {
+            let steps = if info.angle_degrees % 90.0 == 0.0 {
+                1
+            } else {
+                (2.0 * b.width() / b.height().max(1.0))
+                    .ceil()
+                    .clamp(1.0, 24.0) as usize
             };
-            let forced = make(metrics, hard_floor, false)?;
-            if let Some(candidate) = forced {
-                fallback.push(candidate);
-            }
-            if cap < floor {
-                continue;
-            }
-            let Some(candidate) = bisect(metrics, floor, cap, |metrics, size| {
-                make(metrics, size, true)
-            })?
-            else {
-                continue;
-            };
-            if !hits(&candidate.boxes(info), placed) {
-                free.push(candidate);
-                continue;
-            }
-            if let Some(candidate) = bisect(metrics, floor, candidate.size, |metrics, size| {
-                Ok(make(metrics, size, true)?
-                    .filter(|candidate| !hits(&candidate.boxes(info), placed)))
-            })? {
-                free.push(candidate);
+            for i in 0..steps {
+                let x = |n: usize| b.left + b.width() * n as f32 / steps as f32;
+                boxes.push(image_bounds(rect(x(i), b.top, x(i + 1), b.bottom), info));
             }
         }
+        boxes
     }
-    let score = |candidate: &Candidate| score(candidate, info);
-    if let Some(best) = free.into_iter().max_by(|a, b| {
-        score(a)
-            .total_cmp(&score(b))
-            .then_with(|| (a.kind == LayoutKind::Lines).cmp(&(b.kind == LayoutKind::Lines)))
-    }) {
-        return Ok(best);
-    }
-    if let Some(best) = spill(metrics, text, &lines, info, model_box, floor, placed, photo_bounds)? {
-        return Ok(best);
-    }
-    let mut shrunk = Vec::new();
-    for (region, kind) in tried {
-        if let Some(candidate) = bisect(metrics, hard_floor, floor, |metrics, size| {
-            Ok(layout(metrics, text, &lines, info, region, kind, size, true)?
-                .filter(|candidate| !hits(&candidate.boxes(info), placed)))
-        })? {
-            shrunk.push(candidate);
-        }
-    }
-    if let Some(best) = shrunk.into_iter().max_by(|a, b| score(a).total_cmp(&score(b))) {
-        return Ok(best);
-    }
-    if hard_floor < floor {
-        if let Some(best) =
-            spill(metrics, text, &lines, info, model_box, hard_floor, placed, photo_bounds)?
-        {
-            return Ok(best);
-        }
-    }
-    let rescue = info.angle_degrees == 0.0
-        && info.direction == Direction::Horizontal
-        && fallback.iter().all(|candidate| candidate.overflow);
-    if rescue {
-        let base = union(info.extent, model_box);
-        let margin = hard_floor * 0.5;
-        let expanded = rect(
-            (base.left - margin).max(photo_bounds.left),
-            (base.top - margin).max(photo_bounds.top),
-            (base.right + margin).min(photo_bounds.right),
-            (base.bottom + margin).min(photo_bounds.bottom),
-        );
-        if let Some(candidate) = layout(
-            metrics,
-            text,
-            &lines,
-            info,
-            expanded,
-            LayoutKind::Horizontal,
-            hard_floor,
-            false,
-        )? {
-            fallback.push(candidate);
-        }
-    }
-    let span = |candidate: &Candidate| {
-        let (top, bottom) = candidate
-            .runs
-            .iter()
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(top, bottom), run| {
-                (top.min(run.ink.top), bottom.max(run.ink.bottom))
-            });
-        bottom - top
-    };
-    fallback
-        .into_iter()
-        .map(|candidate| {
-            let overlap = candidate
-                .collision
-                .iter()
-                .map(|&bounds| image_bounds(bounds, info))
-                .flat_map(|bounds| {
-                    placed
-                        .iter()
-                        .map(move |&previous| overlap(bounds, previous))
-                })
-                .sum::<f32>();
-            (candidate, overlap)
-        })
-        .min_by(|(a, a_overlap), (b, b_overlap)| {
-            a_overlap
-                .total_cmp(b_overlap)
-                .then_with(|| a.overflow.cmp(&b.overflow))
-                .then_with(|| score(b).total_cmp(&score(a)))
-                .then_with(|| {
-                    if rescue {
-                        (b.kind == LayoutKind::Horizontal)
-                            .cmp(&(a.kind == LayoutKind::Horizontal))
-                            .then_with(|| span(a).total_cmp(&span(b)))
-                    } else {
-                        (b.kind == LayoutKind::Lines).cmp(&(a.kind == LayoutKind::Lines))
-                    }
-                })
-        })
-        .map(|(candidate, _)| candidate)
-        .ok_or_else(|| "photo translation has no drawable text".into())
 }
 
-fn score(candidate: &Candidate, info: &SourceMeasurement) -> f32 {
-    let vertical = candidate.kind == LayoutKind::Vertical
-        || (candidate.kind == LayoutKind::Lines && info.direction == Direction::Vertical);
-    candidate.size
-        * if vertical == (info.direction == Direction::Vertical) {
-            1.0
-        } else {
-            0.85
-        }
-}
-
-fn spill(
+pub(super) fn layout(
     metrics: &mut DirectWriteMetrics,
-    text: &str,
+    flow: &Flow,
     lines: &[&str],
     info: &SourceMeasurement,
-    model_box: Rect,
-    size: f32,
-    placed: &[Rect],
-    photo_bounds: Rect,
-) -> Result<Option<Candidate>, String> {
-    if info.angle_degrees != 0.0 {
-        return Ok(None);
-    }
-    let base = union(info.extent, model_box);
-    let mut kinds = vec![LayoutKind::Horizontal];
-    if info.direction == Direction::Vertical {
-        kinds.push(LayoutKind::Vertical);
-    }
-    for step in SPILL_STEPS {
-        let margin = size * step;
-        let region = rect(
-            (base.left - margin).max(photo_bounds.left),
-            (base.top - margin).max(photo_bounds.top),
-            (base.right + margin).min(photo_bounds.right),
-            (base.bottom + margin).min(photo_bounds.bottom),
-        );
-        let mut spread = Vec::new();
-        for &kind in &kinds {
-            if let Some(candidate) = layout(metrics, text, lines, info, region, kind, size, true)? {
-                if !hits(&candidate.boxes(info), placed) {
-                    spread.push(candidate);
-                }
-            }
-        }
-        if let Some(best) = spread
-            .into_iter()
-            .max_by(|a, b| score(a, info).total_cmp(&score(b, info)))
-        {
-            return Ok(Some(best));
-        }
-    }
-    Ok(None)
-}
-
-fn bisect(
-    metrics: &mut DirectWriteMetrics,
-    mut lo: f32,
-    mut hi: f32,
-    mut make: impl FnMut(&mut DirectWriteMetrics, f32) -> Result<Option<Candidate>, String>,
-) -> Result<Option<Candidate>, String> {
-    let Some(mut best) = make(metrics, lo)? else {
-        return Ok(None);
-    };
-    if let Some(candidate) = make(metrics, hi)? {
-        return Ok(Some(candidate));
-    }
-    for _ in 0..12 {
-        let mid = (lo + hi) / 2.0;
-        if let Some(candidate) = make(metrics, mid)? {
-            lo = mid;
-            best = candidate;
-        } else {
-            hi = mid;
-        }
-        if hi - lo < 0.05 {
-            break;
-        }
-    }
-    Ok(Some(best))
-}
-
-fn layout(
-    metrics: &mut DirectWriteMetrics,
-    text: &str,
-    lines: &[&str],
-    info: &SourceMeasurement,
-    region: Rect,
-    kind: LayoutKind,
+    (region, kind): (Rect, LayoutKind),
     size: f32,
     strict: bool,
 ) -> Result<Option<Candidate>, String> {
     let mut output = match kind {
-        LayoutKind::Horizontal => horizontal(metrics, text, region, size)?,
-        LayoutKind::Vertical => vertical(metrics, text, region, size)?,
-        LayoutKind::Lines => source_lines(metrics, lines, info, size)?,
+        LayoutKind::Horizontal => horizontal(metrics, flow, info, region, size, !strict)?,
+        LayoutKind::Vertical => vertical(metrics, &flow.text, region, size)?,
+        LayoutKind::Lines => {
+            if strict && info.direction == Direction::Horizontal && info.slots.len() >= 2 {
+                if let Some(fitted) = flow.fit_slots(&info.slots, size) {
+                    source_lines(metrics, &fitted, info, size, flow.hint)?
+                } else if lines.len() == info.slots.len() {
+                    source_lines(metrics, lines, info, size, flow.hint)?
+                } else {
+                    None
+                }
+            } else if lines.len() == info.slots.len() {
+                source_lines(metrics, lines, info, size, flow.hint)?
+            } else {
+                None
+            }
+        }
     };
     let Some(candidate) = &mut output else {
         return Ok(None);
@@ -319,26 +154,66 @@ fn layout(
 
 fn horizontal(
     metrics: &mut DirectWriteMetrics,
-    text: &str,
+    flow: &Flow,
+    info: &SourceMeasurement,
     region: Rect,
     size: f32,
+    emergency: bool,
 ) -> Result<Option<Candidate>, String> {
-    let lines = wrap(metrics, text, region.width(), size)?;
+    let limit = region.width() / size;
+    let preferred = if flow.hint == LayoutHint::Bubble && region.width() > info.extent.width() {
+        (info.extent.width() / size - 0.5).max(limit * 0.65)
+    } else {
+        limit
+    };
+    let Some(lines) = flow.wrap_with_margin(limit, preferred, emergency) else {
+        return Ok(None);
+    };
+    horizontal_lines(metrics, flow, info, region, size, &lines)
+}
+
+pub(super) fn horizontal_lines(
+    metrics: &mut DirectWriteMetrics,
+    flow: &Flow,
+    info: &SourceMeasurement,
+    region: Rect,
+    size: f32,
+    lines: &[&str],
+) -> Result<Option<Candidate>, String> {
+    let alignment = if flow.indent > 0.0 {
+        Alignment::Left
+    } else {
+        alignment(info, lines.len(), flow.hint)
+    };
+    let pitch = if flow.indent > 0.0 {
+        size * 1.10
+    } else if flow.hint == LayoutHint::Bubble {
+        size * 1.15
+    } else if lines.len() > 1 {
+        ((region.height() - size * 0.96) / (lines.len() - 1) as f32).clamp(size * 1.12, size * 1.35)
+    } else {
+        size
+    };
     if lines.is_empty() {
         return Ok(None);
     }
     let mut runs = Vec::with_capacity(lines.len());
     let mut top = f32::INFINITY;
     let mut bottom = f32::NEG_INFINITY;
-    for (i, line) in lines.into_iter().enumerate() {
-        let measured = metrics.measure(&line, size)?;
-        let x = (region.left + region.right - measured.ink.left - measured.ink.right) / 2.0;
-        let y = i as f32 * size * 1.25;
+    for (i, &line) in lines.iter().enumerate() {
+        let measured = metrics.measure(line, size)?;
+        let x = alignment.origin(region, measured.ink)
+            + if i > 0 {
+                flow.hanging_indent(line) * size
+            } else {
+                0.0
+            };
+        let y = i as f32 * pitch;
         let ink = translated(measured.ink, x, y);
         top = top.min(ink.top);
         bottom = bottom.max(ink.bottom);
         runs.push(Run {
-            text: line,
+            text: line.to_owned(),
             size,
             origin: [x, y],
             ink,
@@ -360,52 +235,54 @@ fn horizontal(
     }))
 }
 
-fn wrap(
-    metrics: &mut DirectWriteMetrics,
-    text: &str,
-    width: f32,
-    size: f32,
-) -> Result<Vec<String>, String> {
-    let mut lines = Vec::new();
-    for paragraph in text.split('\n') {
-        let mut current = String::new();
-        for word in paragraph.split_whitespace() {
-            let proposed = if current.is_empty() {
-                word.to_owned()
-            } else {
-                format!("{current} {word}")
-            };
-            if !current.is_empty() && metrics.measure(&proposed, size)?.advance > width {
-                lines.push(std::mem::take(&mut current));
-                current.push_str(word);
-            } else {
-                current = proposed;
-            }
-            while metrics.measure(&current, size)?.advance > width && current.chars().count() > 1 {
-                let ends: Vec<usize> = current
-                    .char_indices()
-                    .skip(1)
-                    .map(|(i, _)| i)
-                    .chain(std::iter::once(current.len()))
-                    .collect();
-                let mut cut = ends[0];
-                for &end in &ends[1..] {
-                    if metrics.measure(&current[..end], size)?.advance <= width {
-                        cut = end;
-                    } else {
-                        break;
-                    }
-                }
-                let remainder = current.split_off(cut);
-                lines.push(current);
-                current = remainder;
-            }
-        }
-        if !current.is_empty() {
-            lines.push(current);
+#[derive(Clone, Copy)]
+enum Alignment {
+    Left,
+    Center,
+    Right,
+}
+
+impl Alignment {
+    fn origin(self, region: Rect, ink: Rect) -> f32 {
+        match self {
+            Self::Left => region.left - ink.left,
+            Self::Center => (region.left + region.right - ink.left - ink.right) * 0.5,
+            Self::Right => region.right - ink.right,
         }
     }
-    Ok(lines)
+}
+
+fn alignment(info: &SourceMeasurement, count: usize, hint: LayoutHint) -> Alignment {
+    match hint {
+        LayoutHint::Left | LayoutHint::Item => return Alignment::Left,
+        LayoutHint::Right => return Alignment::Right,
+        LayoutHint::Center | LayoutHint::Bubble | LayoutHint::Strip => return Alignment::Center,
+        _ => {}
+    }
+    if info.direction == Direction::Vertical || count < 2 {
+        return Alignment::Center;
+    }
+    let spread = |side: fn(&Rect) -> f32| {
+        let mut low = f32::INFINITY;
+        let mut high = f32::NEG_INFINITY;
+        for slot in &info.slots {
+            low = low.min(side(slot));
+            high = high.max(side(slot));
+        }
+        high - low
+    };
+    let left = spread(|b| b.left);
+    let right = spread(|b| b.right);
+    let center = spread(|b| (b.left + b.right) * 0.5);
+    if info.slots.len() >= 2 && center > 0.22 * info.glyph_size {
+        if left < center * 0.75 && left < right {
+            return Alignment::Left;
+        }
+        if right < center * 0.75 && right < left {
+            return Alignment::Right;
+        }
+    }
+    Alignment::Center
 }
 
 fn source_lines(
@@ -413,9 +290,11 @@ fn source_lines(
     lines: &[&str],
     info: &SourceMeasurement,
     size: f32,
+    hint: LayoutHint,
 ) -> Result<Option<Candidate>, String> {
     let mut runs = Vec::new();
     let mut collision = Vec::new();
+    let alignment = alignment(info, lines.len(), hint);
     for (&line, &slot) in lines.iter().zip(&info.slots) {
         if info.direction == Direction::Vertical {
             let cells = vertical_cells(line);
@@ -424,6 +303,7 @@ fn source_lines(
                 &cells,
                 (slot.left + slot.right) / 2.0,
                 slot.top,
+                (info.slots.len() == 1 || hint == LayoutHint::Strip).then_some(slot.height()),
                 size,
                 &mut runs,
             )? {
@@ -431,15 +311,10 @@ fn source_lines(
             }
         } else {
             let measured = metrics.measure(line, size)?;
-            let dx = (slot.width() - measured.ink.width()) / 2.0;
-            let dy = (slot.height() - measured.ink.height()) / 2.0;
-            let ink = rect(
-                slot.left + dx,
-                slot.top + dy,
-                slot.right - dx,
-                slot.bottom - dy,
-            );
-            let origin = [ink.left - measured.ink.left, ink.top - measured.ink.top];
+            let x = alignment.origin(slot, measured.ink);
+            let y = (slot.top + slot.bottom - measured.ink.top - measured.ink.bottom) * 0.5;
+            let ink = translated(measured.ink, x, y);
+            let origin = [x, y];
             collision.push(ink);
             runs.push(Run {
                 text: line.to_owned(),
@@ -476,8 +351,9 @@ fn vertical(
     let mut xc = (region.left + region.right + width - size) / 2.0;
     let mut runs = Vec::new();
     let mut collision = Vec::with_capacity(columns.len());
+    let height = (columns.len() == 1).then_some(region.height());
     for cells in columns {
-        if let Some(bounds) = column(metrics, &cells, xc, region.top, size, &mut runs)? {
+        if let Some(bounds) = column(metrics, &cells, xc, region.top, height, size, &mut runs)? {
             collision.push(bounds);
         }
         xc -= size * 1.15;
@@ -497,9 +373,21 @@ fn column(
     cells: &[String],
     xc: f32,
     top: f32,
+    height: Option<f32>,
     size: f32,
     runs: &mut Vec<Run>,
 ) -> Result<Option<Rect>, String> {
+    let spaces = cells.iter().filter(|s| s.as_str() == " ").count();
+    let letters = (cells.len() - spaces).max(1) as f32;
+    let gap = spaces as f32 * size * 0.4;
+    let pitch = match height {
+        Some(h) if letters >= 4.0 && h > size * letters * 1.55 => {
+            ((h - gap) / letters).clamp(size * 1.05, size * 1.8)
+        }
+        Some(h) => ((h - gap) / letters).clamp(size * 1.05, size * 1.28),
+        None => size * 1.05,
+    };
+    let first = runs.len();
     let mut y = top;
     let mut bounds: Option<Rect> = None;
     for cell in cells {
@@ -521,9 +409,17 @@ fn column(
             origin,
             ink,
         });
-        y += size * 1.05;
+        y += pitch;
     }
-    Ok(bounds.map(|bounds| rect(bounds.left, top, bounds.right, bounds.bottom.max(y))))
+    if let (Some(h), Some(b)) = (height, bounds) {
+        let dy = top + 0.5 * (h - b.height()) - b.top;
+        for run in &mut runs[first..] {
+            run.ink = translated(run.ink, 0.0, dy);
+            run.origin[1] += dy;
+        }
+        return Ok(Some(translated(b, 0.0, dy)));
+    }
+    Ok(bounds)
 }
 
 pub(super) fn vertical_cells(text: &str) -> Vec<String> {

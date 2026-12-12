@@ -156,6 +156,7 @@ class DirectVoiceChannel:
         self._finals: deque[DirectVoiceSnapshot] = deque()
         self._preview: DirectVoiceSnapshot | None = None
         self._publish_task: asyncio.Task[None] | None = None
+        self._retired_lanes: tuple[_Target, ...] = ()
 
     @property
     def active(self) -> bool:
@@ -532,9 +533,12 @@ class DirectVoiceChannel:
         if self._settle_handle is not None:
             self._settle_handle.cancel()
             self._settle_handle = None
+        retired = []
         for lane in self._targets:
             if lane is not None and lane.active:
                 self._revoke(lane)
+                retired.append(lane)
+        self._retired_lanes = tuple(retired)
         self._utterance_id = None
         self._finals.clear()
         self._preview = None
@@ -543,12 +547,17 @@ class DirectVoiceChannel:
 
     async def close(self) -> None:
         self.retire()
+        retired, self._retired_lanes = self._retired_lanes, ()
         tasks = []
         lanes = (*self._targets, *self._closing_unused.values())
         for lane in lanes:
             if lane is None:
                 continue
-            if lane.task is None and lane.cleanup is not None:
+            if (
+                lane.task is None
+                and lane.cleanup is not None
+                and not any(lane is item for item in retired)
+            ):
                 self._start_lane_task(lane, self._close_lane(lane))
             if lane.task is not None:
                 tasks.append(lane.task)

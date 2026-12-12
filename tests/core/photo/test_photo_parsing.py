@@ -314,8 +314,8 @@ def test_prompt_renders_target_consistently_and_has_ordered_strict_schema(
     assert list(schema["properties"]) == ["blocks"]
     block_schema = schema["properties"]["blocks"]["items"]
     assert block_schema["additionalProperties"] is False
-    assert block_schema["required"] == ["bbox", "source", "translation"]
-    assert list(block_schema["properties"]) == ["bbox", "source", "translation"]
+    assert block_schema["required"] == ["bbox", "source", "layout", "translation"]
+    assert list(block_schema["properties"]) == ["bbox", "source", "layout", "translation"]
     assert block_schema["properties"]["bbox"] == {
         "type": "array",
         "items": {"type": "integer"},
@@ -323,6 +323,10 @@ def test_prompt_renders_target_consistently_and_has_ordered_strict_schema(
         "maxItems": 4,
     }
     assert block_schema["properties"]["source"] == {"type": "string"}
+    assert block_schema["properties"]["layout"] == {
+        "type": "string",
+        "enum": ["auto", "bubble", "strip", "heading", "item", "left", "center", "right"],
+    }
     assert block_schema["properties"]["translation"] == {"type": "string"}
 
 
@@ -330,8 +334,8 @@ def test_google_adapter_requests_provider_coordinate_field_in_strict_schema() ->
     google = render_photo_prompt("ko", google=True)
     schema = google.schema
     block_schema = schema["properties"]["blocks"]["items"]
-    assert block_schema["required"] == ["box_2d", "source", "translation"]
-    assert list(block_schema["properties"]) == ["box_2d", "source", "translation"]
+    assert block_schema["required"] == ["box_2d", "source", "layout", "translation"]
+    assert list(block_schema["properties"]) == ["box_2d", "source", "layout", "translation"]
 
 
 @pytest.mark.parametrize("google, field", [(False, "bbox"), (True, "box_2d")])
@@ -344,7 +348,7 @@ def test_prompt_schema_edits_do_not_affect_other_consumers(google: bool, field: 
 
     for schema in (retained, prompt.schema):
         block = schema["properties"]["blocks"]["items"]
-        assert block["required"] == [field, "source", "translation"]
+        assert block["required"] == [field, "source", "layout", "translation"]
         assert block["properties"][field]["items"] == {"type": "integer"}
 
 
@@ -352,3 +356,22 @@ def test_prompt_schema_edits_do_not_affect_other_consumers(google: bool, field: 
 def test_invalid_image_dimensions_are_explicitly_rejected(width: object, height: object) -> None:
     with pytest.raises(ValueError):
         render_photo_prompt("ko", width, height)
+
+
+@pytest.mark.parametrize("google", [False, True])
+def test_layout_hint_is_local_to_the_completed_block_and_optional_for_older_providers(google):
+    parser = PhotoBlockParser(google=google)
+    first = _block(google=google)
+    text = _response(
+        {**first, "layout": "bubble"},
+        _block("Exit", "출구", google=google),
+        {**first, "layout": "unrecognized"},
+    )
+    events = [event for char in text for event in parser.feed(char)]
+    assert [event.layout for event in events if isinstance(event, BlockComplete)] == [
+        "bubble",
+        None,
+        None,
+    ]
+    assert [block.layout for block in parser.finish()] == ["bubble", None, None]
+    assert [event.index for event in events if isinstance(event, SourceReady)] == [0, 1, 2]

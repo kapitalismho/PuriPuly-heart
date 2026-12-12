@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -28,6 +28,8 @@ from puripuly_heart.app.ports.ui_models import (
 )
 from puripuly_heart.config.alibaba_connection import AlibabaEndpointMode, AlibabaRegion
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.core.http_extensions import LoadedHttpExtension
+from puripuly_heart.core.messages import TransactionResult
 from puripuly_heart.core.orchestrator.self_translation_channel import TextSubmissionAdmission
 
 
@@ -64,6 +66,16 @@ class UiPeerCaptureRuntimePort(Protocol):
 
 
 class UiSettingsRuntimePort(Protocol):
+    def preset_runtime_converged(self, candidate: AppSettingsVNext) -> bool: ...
+
+    async def apply_preset_candidate(
+        self,
+        candidate: AppSettingsVNext,
+        *,
+        http_extension: LoadedHttpExtension | None = None,
+        publish_runtime_state: Callable[[], Awaitable[None]] | None = None,
+    ) -> TransactionResult: ...
+
     async def on_dashboard_language_change(
         self,
         change: LanguageSelectionChange,

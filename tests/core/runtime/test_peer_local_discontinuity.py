@@ -62,7 +62,7 @@ class RetiringSession(ControlledScopedSession):
         )
 
 
-@pytest.mark.parametrize("provider_id", ["local_granite", "local_qwen_gpu"])
+@pytest.mark.parametrize("provider_id", ["local_cohere_nano", "local_qwen_gpu"])
 @pytest.mark.parametrize("started", [True, False], ids=["started-write", "wholly-unsent"])
 async def test_audio_loop_gap_settles_local_scope_and_recovers_through_display(
     monkeypatch, provider_id, started
@@ -190,7 +190,7 @@ async def test_audio_loop_gap_settles_local_scope_and_recovers_through_display(
     )
     translation, backend, _, _ = setup(overlay_sink=presenter, clock=timeline.clock)
     monkeypatch.setattr(type(translation.peer_owner), "_current_provider_id", lambda _: provider_id)
-    text = "short recovered" if provider_id == "local_granite" else "가" * 56 + "나" * 20
+    text = "short recovered" if provider_id == "local_cohere_nano" else "가" * 56 + "나" * 20
     backend.translations["Recovered local final."] = text
     original_emit = OverlayPresenter.emit
 
@@ -319,7 +319,7 @@ async def test_audio_loop_gap_settles_local_scope_and_recovers_through_display(
         await presenter.close()
 
 
-@pytest.mark.parametrize("provider_id", ["local_granite", "local_qwen_gpu"])
+@pytest.mark.parametrize("provider_id", ["local_cohere_nano", "local_qwen_gpu"])
 async def test_consecutive_queued_gaps_do_not_exhaust_provider_recovery(provider_id):
     ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings(provider_id))
     sessions = []

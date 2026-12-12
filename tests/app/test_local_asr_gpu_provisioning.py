@@ -80,6 +80,7 @@ class RecordingProvisioning:
     async def inspect_gpu(
         self,
         *,
+        model_ids=(),
         explicit_intent: bool,
         verify_checksums: bool = False,
     ) -> LocalASRProvisioningSnapshot:
@@ -141,21 +142,15 @@ def _owner(
     state_box: list[LocalASRGpuProvisioningState],
     *,
     effects: list[LocalASRGpuProvisioningEffect] | None = None,
-    retries: list[str] | None = None,
     diagnostics: list[LocalASRGpuProvisioningDiagnostic] | None = None,
 ):
     recorded_effects = effects if effects is not None else []
-    recorded_retries = retries if retries is not None else []
     recorded_diagnostics = diagnostics if diagnostics is not None else []
-
-    async def retry() -> None:
-        recorded_retries.append("retry")
 
     return LocalASRGpuProvisioningOwner(
         provisioning_provider=lambda: provisioning,
         state_provider=lambda: state_box[0],
         effect_sink=recorded_effects.append,
-        retry_activation=retry,
         diagnostic_sink=recorded_diagnostics.append,
     )
 
@@ -164,16 +159,15 @@ def _owner(
 async def test_selected_install_skips_unselected_active_and_ready_states() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=False,
+            selected_model_ids=(),
             locale="ko",
-            pending_channels=frozenset(),
         )
     ]
     unselected = RecordingProvisioning(_snapshot("missing"))
     assert await _owner(unselected, state_box).install_selected_model_if_needed() is False
     assert unselected.inspect_calls == []
 
-    state_box[0] = replace(state_box[0], selected_provider_requires_model=True)
+    state_box[0] = replace(state_box[0], selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,))
     active = RecordingProvisioning(_snapshot("missing", activity=True))
     assert await _owner(active, state_box).install_selected_model_if_needed() is False
     assert active.inspect_calls == []
@@ -188,16 +182,15 @@ async def test_selected_install_skips_unselected_active_and_ready_states() -> No
 async def test_selected_install_rechecks_provider_after_explicit_inspection() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="ja",
-            pending_channels=frozenset(),
         )
     ]
     provisioning = RecordingProvisioning(
         _snapshot("missing"),
         inspect_hook=lambda: state_box.__setitem__(
             0,
-            replace(state_box[0], selected_provider_requires_model=False),
+            replace(state_box[0], selected_model_ids=()),
         ),
     )
 
@@ -210,9 +203,8 @@ async def test_selected_install_rechecks_provider_after_explicit_inspection() ->
 async def test_request_install_starts_background_activation_origin() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="ko",
-            pending_channels=frozenset(),
         )
     ]
     release = asyncio.Event()
@@ -251,9 +243,8 @@ async def test_request_install_starts_background_activation_origin() -> None:
 async def test_selected_install_forwards_exact_request_and_terminal_effects() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="en",
-            pending_channels=frozenset(),
         )
     ]
     provisioning = RecordingProvisioning(_snapshot("missing"))
@@ -297,9 +288,8 @@ async def test_selected_install_forwards_exact_request_and_terminal_effects() ->
 async def test_install_result_preserves_failure_and_cancelled_effects(result: str) -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale=None,
-            pending_channels=frozenset(),
         )
     ]
     provisioning = RecordingProvisioning(_snapshot("missing"), result=result)
@@ -327,45 +317,11 @@ async def test_install_result_preserves_failure_and_cancelled_effects(result: st
 
 
 @pytest.mark.asyncio
-async def test_install_retries_only_channels_pending_at_completion() -> None:
-    state_box = [
-        LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
-            locale="ko",
-            pending_channels=frozenset({"self"}),
-        )
-    ]
-    release = asyncio.Event()
-    provisioning = RecordingProvisioning(_snapshot("missing"), release=release)
-    retries: list[str] = []
-    install = asyncio.create_task(
-        _owner(provisioning, state_box, retries=retries).install_or_repair()
-    )
-    await asyncio.sleep(0)
-    state_box[0] = replace(state_box[0], pending_channels=frozenset())
-    release.set()
-    await install
-    assert retries == []
-
-    release = asyncio.Event()
-    provisioning = RecordingProvisioning(_snapshot("missing"), release=release)
-    install = asyncio.create_task(
-        _owner(provisioning, state_box, retries=retries).install_or_repair()
-    )
-    await asyncio.sleep(0)
-    state_box[0] = replace(state_box[0], pending_channels=frozenset({"peer"}))
-    release.set()
-    await install
-    assert retries == ["retry"]
-
-
-@pytest.mark.asyncio
 async def test_install_propagates_cancellation() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="ko",
-            pending_channels=frozenset(),
         )
     ]
     provisioning = RecordingProvisioning(
@@ -384,9 +340,8 @@ async def test_install_propagates_cancellation() -> None:
 async def test_unexpected_install_failure_emits_safe_diagnostic_and_failure_effect() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="ko",
-            pending_channels=frozenset(),
         )
     ]
     failure = RuntimeError("private detail")
@@ -425,9 +380,8 @@ async def test_unexpected_install_failure_emits_safe_diagnostic_and_failure_effe
 async def test_diagnostic_sink_failure_is_contained() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
-            selected_provider_requires_model=True,
+            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="ko",
-            pending_channels=frozenset(),
         )
     ]
     provisioning = RecordingProvisioning(
@@ -439,7 +393,6 @@ async def test_diagnostic_sink_failure_is_contained() -> None:
         provisioning_provider=lambda: provisioning,
         state_provider=lambda: state_box[0],
         effect_sink=effects.append,
-        retry_activation=lambda: asyncio.sleep(0),
         diagnostic_sink=lambda _diagnostic: (_ for _ in ()).throw(RuntimeError("sink")),
     )
 

@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.13.0-blue" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.14.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
   <img src="https://img.shields.io/badge/python-3.14-yellow" alt="Python" />
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Platform" />
@@ -59,7 +59,7 @@ It works in many environments, including VRChat and Discord.
 - **Two-way Voice Translation** — Translates the other person's voice too, with VR subtitle overlay support.
 - **Photo Translation** — Instantly translates photos taken in VR, free every day.
 - **No setup required** — No need to configure the complicated settings yourself; the built-in agent provides the best experience.
-- **The most powerful local full stack** — From Granite Speech 5.0 to Gemma 4, built with the most efficient models available today.
+- **Local speech recognition and translation** — Run Cohere and Qwen speech recognition and Gemma translation on your own computer.
 
 ## Q&A
 
@@ -83,11 +83,11 @@ It works in many environments, including VRChat and Discord.
 ---
 
 ## Translation Comparison
-![Mean error penalty per sentence. Korean to EN / JA / ZH-Hans, 216 multi-turn samples, Gemba MQM evaluation; lower is better. Blue bars are models available in PuriPuly: GPT 6 Luna (0.189), DeepSeek V4.1 Flash (0.452), Gemma 4 26B A4B (0.639), Index-Translate 35B (1.090), Gemma 4 E4B QAT Q4 (1.927). Orange bars are external baselines: Qwen 3.8 Live Translate (1.168), Papago (2.784), Gemini 3.5 Translate (2.969), Soniox Translate (3.501), DeepL (3.938), Google Translation (4.477). Only results with a character error rate (CER) of 5% or less were selected for Qwen 3.8, Gemini 3.5, and Soniox. Judge model: GPT-6 Astra (high reasoning effort).](docs/images/performance/1.png)
+![Mean error penalty per sentence. Korean to EN / JA / ZH-Hans, 216 multi-turn samples, Gemba MQM evaluation; lower is better. Coral bars are models available in PuriPuly: GPT-6 Luna (0.189), DeepSeek V4.1 Flash (0.452), Gemma 4 26B A4B (0.639), Index-Translate 35B A3B (1.090), Gemma 4 E4B QAT Q4 (1.927). Gray bars are external baselines: Qwen 3.8 Live Translate (1.168), Papago (2.784), Gemini 3.5 Live Translate (2.969), Soniox Translate (3.501), DeepL (3.938), Google Translate (4.477). Only results with a character error rate (CER) of 5% or less were selected for Qwen 3.8, Gemini 3.5, and Soniox. Judge model: GPT-6 Astra (high reasoning effort).](docs/images/performance/1.png)
 
-![Mean error penalty per sentence for free options. Korean to English, Japanese, and Simplified Chinese. 216 multi-turn samples, Gemba MQM evaluation, lower is better. PuriPuly Index-Translate 35B (1.103), VRCLS (2.694), KiKitan Gemini 3.5 Live Translate (2.969), VRCS PLaMo 3 Translate 0.8B Q4 (3.932), VRCT DeepL (3.974), Google Translation in KiKitan and VRCT (4.503), OVR Overlay Translator Hy-MT2 1.8B Q4 (5.048). The Gemini 3.5 Live Translate score uses 224 cells with a character error rate of 5% or less. Judge model GPT-6 Astra with high reasoning effort.](docs/images/performance/2.png)
+![Mean error penalty per sentence for free options. Korean to English, Japanese, and Simplified Chinese. 216 multi-turn samples, Gemba MQM evaluation, lower is better. Each bar shows the score and how many times PuriPuly's error penalty it is. PuriPuly Index-Translate 35B A3B: 1.103 (1.0×). VRCLS: 2.694 (2.4×). Gemini 3.5 Live Translate in KiKitan: 2.969 (2.7×). PLaMo 3 Translate 0.8B Q4 in VRCS: 3.932 (3.6×). DeepL in VRCT: 3.974 (3.6×). Google Translate in KiKitan and VRCT: 4.503 (4.1×). Hy-MT2 1.8B Q4 in OVR Overlay Translator: 5.048 (4.6×). Only Gemini 3.5 Live Translate results with a character error rate (CER) of 5% or less were selected. Judge model: GPT-6 Astra (high reasoning effort).](docs/images/performance/2.png)
 
-- Blue bars show PuriPuly configurations at the time of the benchmark.
+- Coral bars show PuriPuly configurations at the time of the benchmark.
 - We ran the experiment using Microsoft's Gemba MQM framework.
 - It was set up as a multi-turn environment to better resemble real conversation.
 - For the full results, see [here](https://github.com/kapitalismho/korean-llm-context-translation-benchmark).
@@ -144,7 +144,7 @@ It works in many environments, including VRChat and Discord.
 |--------|------------|------|------|
 | **Deepgram** | $200 | None | No card required |
 | **ElevenLabs** | 10,000 credits | Monthly reset | No card required |
-| **Gemini 3.5 Transcribe** | Free tier | None | Practically unlimited on the free tier |
+| **Gemini Transcribe Live 1** | Free tier | None | Practically unlimited on the free tier |
 | **Alibaba Cloud** | 1M tokens per model | 90 days | Singapore region |
 | **Alibaba Cloud** | ¥300 | 1 year | Students in China |
 
@@ -159,12 +159,12 @@ GPU inference runs on Vulkan. It works regardless of the vendor — Radeon or Ar
 
 | Model | Runtime | Quantization |
 |---|---|---|
-| Granite Speech 5.0 Multilingual | CPU | Q8_0 |
-| GigaAM-v3 e2e-CTC | CPU | Q8_0 |
+| Cohere Transcribe 2 Nano | CPU | Q8_0 |
+| GigaAM-v4 e2e-RNN-T | CPU | Q8_0 |
 | Fun-ASR-Nano-2512 | CPU | Q8_0 |
-| Fun-ASR-MLT-Nano-2512 | CPU | Q8_0 |
-| Parakeet TDT-CTC 0.6B (ja) | CPU | INT8 |
+| Kanaria v1.0 (ja) | CPU | INT8 |
 | Qwen3-ASR 1.7B | GPU | Q6_K |
+| Cohere Transcribe 2 2B | GPU | Q6_K |
 | OpenAI-compatible API | — | — |
 
 **LLM**
@@ -217,7 +217,7 @@ By the way, while you're setting things up, why not configure ASR too?
 PuriPuly delivers the best experience when paired with a cloud ASR.
 You can also use it for free through the Cloud Free Tier option.
 
-For cloud ASR, we recommend starting with **Gemini 3.5 Transcribe**.
+For cloud ASR, we recommend starting with **Gemini Transcribe Live 1**.
 
 <details>
 <summary><h3>OpenRouter</h3></summary>
@@ -441,6 +441,12 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
 ## Architecture
 
 See [`docs/architecture.md`](docs/architecture.md).
+
+---
+
+## Recognition
+
+- Included in [NL2Repo-Pro](https://arxiv.org/abs/2611.38050), a follow-up to NL2Repo-Bench (ICML 2026).
 
 ---
 

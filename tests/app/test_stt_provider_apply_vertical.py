@@ -316,7 +316,7 @@ def _peer_settings(provider: str) -> AppSettingsVNext:
 async def test_local_scope_change_and_capture_restart_replace_engines_without_losing_recognition() -> (
     None
 ):
-    settings = _settings(STTProviderName.LOCAL_FUN_ASR_MLT_NANO.value)
+    settings = _settings(STTProviderName.LOCAL_COHERE_NANO.value)
     settings_holder = {"settings": settings}
     runtime_factory = _RuntimeFactory()
     runtime_factory.provider_factory.terminal_text = "recognized"

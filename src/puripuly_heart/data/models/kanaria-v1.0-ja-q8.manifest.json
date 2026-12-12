@@ -1,0 +1,62 @@
+{
+  "manifest_version": 1,
+  "installed_manifest_version": 1,
+  "model_id": "kanaria-v1.0-ja-q8",
+  "engine": "kanaria-parapper-ort",
+  "license": "Apache-2.0",
+  "upstream_repo": "Parakeet-Inc/kanaria",
+  "install_dirname": "kanaria-v1.0-ja-q8",
+  "installed_manifest_filename": "installed-manifest.json",
+  "sources": {
+    "huggingface": {
+      "name": "huggingface",
+      "repo_id": "Parakeet-Inc/kanaria",
+      "revision": "ead5e7489283b69b7d3ee5657c41695cadeacaa4",
+      "download_url_template": "https://huggingface.co/Parakeet-Inc/kanaria/resolve/ead5e7489283b69b7d3ee5657c41695cadeacaa4/{path}"
+    },
+    "hf_mirror": {
+      "name": "hf_mirror",
+      "repo_id": "Parakeet-Inc/kanaria",
+      "revision": "ead5e7489283b69b7d3ee5657c41695cadeacaa4",
+      "download_url_template": "https://hf-mirror.com/Parakeet-Inc/kanaria/resolve/ead5e7489283b69b7d3ee5657c41695cadeacaa4/{path}"
+    }
+  },
+  "files": [
+    {
+      "relative_path": "onnx/encoder.q8.onnx",
+      "sha256": "462b7554baad4a64ec9272cfe5126904c296c5be7e6ca6ada9aa4709d33af115",
+      "size_bytes": 264416316,
+      "source_path_overrides": {
+        "huggingface": "onnx/v1_0/encoder.q8.onnx",
+        "hf_mirror": "onnx/v1_0/encoder.q8.onnx"
+      }
+    },
+    {
+      "relative_path": "onnx/decoder.onnx",
+      "sha256": "c707b1ec5a984187731492ffe7fdcf71d07c3100d00994df95407dd0814b456b",
+      "size_bytes": 11796276,
+      "source_path_overrides": {
+        "huggingface": "onnx/v1_0/decoder.onnx",
+        "hf_mirror": "onnx/v1_0/decoder.onnx"
+      }
+    },
+    {
+      "relative_path": "onnx/joiner.onnx",
+      "sha256": "d5adbd7cc44de800307c89b55dfc3f6aa7888b071c553e367618c563d5f9071e",
+      "size_bytes": 10748942,
+      "source_path_overrides": {
+        "huggingface": "onnx/v1_0/joiner.onnx",
+        "hf_mirror": "onnx/v1_0/joiner.onnx"
+      }
+    },
+    {
+      "relative_path": "tokens.txt",
+      "sha256": "591d1ef10411dda0bda1d01c3d7f17d3e6b9bdf4127b617186fae724fd1ba254",
+      "size_bytes": 45861,
+      "source_path_overrides": {
+        "huggingface": "onnx/v1_0/tokens.txt",
+        "hf_mirror": "onnx/v1_0/tokens.txt"
+      }
+    }
+  ]
+}

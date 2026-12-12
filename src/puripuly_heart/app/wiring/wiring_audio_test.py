@@ -121,6 +121,8 @@ class AudioTestCaptureControl:
     peer_owner_provider: Callable[[], object | None]
     peer_capture_provider: Callable[[], object | None]
     set_peer_enabled: Callable[[bool], Awaitable[object]]
+    temporary_microphone: Callable[[], bool] = lambda: False
+    interrupt_microphone: Callable[[], Awaitable[None]] | None = None
 
     def state(self, channel: AudioTestChannel) -> AudioTestCaptureState:
         return self._peer_state() if channel == "peer" else self._self_state()
@@ -129,19 +131,24 @@ class AudioTestCaptureControl:
         if channel == "peer":
             await self.set_peer_enabled(enabled)
         else:
+            if not enabled and self.interrupt_microphone is not None:
+                await self.interrupt_microphone()
             await self.set_self_enabled(enabled)
 
     def _self_state(self) -> AudioTestCaptureState:
         owner = self.self_capture_provider()
         snapshot = owner.snapshot if owner is not None else None
         enabled = bool(snapshot is not None and snapshot.desired_active)
-        source_open = bool(
-            owner is not None
-            and (
-                owner.loop_task is not None
-                or owner.source is not None
-                or owner.cleanup_source is not None
+        source_open = (
+            bool(
+                owner is not None
+                and (
+                    owner.loop_task is not None
+                    or owner.source is not None
+                    or owner.cleanup_source is not None
+                )
             )
+            or self.temporary_microphone()
         )
         return AudioTestCaptureState(
             enabled=enabled,

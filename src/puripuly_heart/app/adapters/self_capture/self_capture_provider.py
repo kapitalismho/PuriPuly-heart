@@ -39,6 +39,12 @@ class SelfCaptureProviderAdapter:
             and channel.provider_live
         )
 
+    async def validate_configuration(self) -> None:
+        provider = self._require_runtime().current_provider("self")
+        validate = getattr(provider, "validate_configuration", None)
+        if validate is not None:
+            await validate()
+
     async def replace(
         self,
         request: object,

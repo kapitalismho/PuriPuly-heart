@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 from uuid import UUID
 from weakref import WeakSet
 
+from puripuly_heart.core.chatbox_format import DEFAULT_CHATBOX_SOURCE_FORMAT
 from puripuly_heart.core.clock import Clock
 from puripuly_heart.core.orchestrator.configuration import (
     TranslationRuntimeConfig,
@@ -161,6 +162,8 @@ class ChatboxProjection:
     include_source: bool
     source: str | None
     presentation_revision: int = 0
+    source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
+    retention_format: str | None = None
     turn_generation: int | None = None
     turn_order: int | None = None
     target_indexes: tuple[int, ...] = ()
@@ -192,6 +195,7 @@ class SelfTranslationTurnSnapshot:
     all_targets_terminal_at: float | None = None
     operation_id: str | None = None
     request_id: str | None = None
+    source_text: str = ""
 
     @property
     def text(self) -> str:
@@ -208,6 +212,7 @@ class _SelfTranslationTurnAggregate:
     child_target_indexes: dict[UUID, int]
     child_sequences: dict[UUID, int]
     admitted_at: float
+    source_text: str = ""
     translations_by_child: dict[UUID, Translation] = field(default_factory=dict)
     terminal_child_ids: set[UUID] = field(default_factory=set)
     failed_child_ids: set[UUID] = field(default_factory=set)
@@ -1213,6 +1218,11 @@ class TranslationOutputProjectionOwner:
             child_target_indexes={child.utterance_id: child.target_index for child in children},
             child_sequences={child.utterance_id: child.sequence for child in children},
             admitted_at=self.clock.now(),
+            source_text="".join(
+                child.transcript.text
+                for child in sorted(children, key=lambda item: item.sequence)
+                if child.target_index == 0
+            ).strip(),
             operation_id=first.operation_id,
             request_id=first.request_id,
         )
@@ -2563,6 +2573,7 @@ class TranslationOutputProjectionOwner:
             all_targets_terminal_at=aggregate.all_targets_terminal_at,
             operation_id=aggregate.operation_id,
             request_id=aggregate.request_id,
+            source_text=aggregate.source_text,
         )
 
     async def _publish_self_snapshot(
@@ -2570,6 +2581,7 @@ class TranslationOutputProjectionOwner:
         snapshot: SelfTranslationTurnSnapshot,
         *,
         source: str | None,
+        retention_format: str | None,
     ) -> OutputPublicationResult | None:
         if not snapshot.text:
             return None
@@ -2611,9 +2623,10 @@ class TranslationOutputProjectionOwner:
                 ChatboxProjection(
                     utterance_id=snapshot.parent_utterance_id,
                     channel="self",
-                    transcript_text="",
+                    transcript_text=snapshot.source_text,
                     translation_text=snapshot.text,
                     include_source=False,
+                    retention_format=retention_format,
                     source=source,
                     presentation_revision=snapshot.revision,
                     turn_generation=snapshot.turn_generation,
@@ -3073,6 +3086,8 @@ class TranslationOutputProjectionOwner:
                             transcript_text=submission.source_text,
                             translation_text=None,
                             include_source=configuration.chatbox_include_source,
+                            source_format=configuration.chatbox_source_format,
+                            retention_format=configuration.chatbox_retention_format,
                             source=submission.source,
                             turn_generation=submission.turn_generation,
                             turn_order=submission.turn_order,
@@ -3094,6 +3109,8 @@ class TranslationOutputProjectionOwner:
                         transcript_text=submission.source_text,
                         translation_text=None,
                         include_source=configuration.chatbox_include_source,
+                        source_format=configuration.chatbox_source_format,
+                        retention_format=configuration.chatbox_retention_format,
                         source=submission.source,
                         operation_id=submission.operation_id,
                         request_id=submission.request_id,
@@ -3131,6 +3148,7 @@ class TranslationOutputProjectionOwner:
                     await self._publish_self_snapshot(
                         self_update.snapshot,
                         source=submission.source,
+                        retention_format=configuration.chatbox_retention_format,
                     )
                 return TranslationResultProjectionReceipt(True)
             if submission.failure_code == "stale_provider_completion":
@@ -3172,6 +3190,8 @@ class TranslationOutputProjectionOwner:
                         transcript_text=submission.source_text,
                         translation_text=None,
                         include_source=configuration.chatbox_include_source,
+                        source_format=configuration.chatbox_source_format,
+                        retention_format=configuration.chatbox_retention_format,
                         source=submission.source,
                         operation_id=submission.operation_id,
                         request_id=submission.request_id,
@@ -3315,6 +3335,7 @@ class TranslationOutputProjectionOwner:
                     await self._publish_self_snapshot(
                         self_update.snapshot,
                         source=submission.source,
+                        retention_format=configuration.chatbox_retention_format,
                     )
             else:
                 self.diagnostics.clear_latency_timeline(channel, utterance_id)
@@ -3330,6 +3351,8 @@ class TranslationOutputProjectionOwner:
                     transcript_text=submission.source_text,
                     translation_text=translation.text,
                     include_source=configuration.chatbox_include_source,
+                    source_format=configuration.chatbox_source_format,
+                    retention_format=configuration.chatbox_retention_format,
                     source=submission.source,
                     turn_generation=submission.turn_generation,
                     turn_order=submission.turn_order,
@@ -3591,6 +3614,8 @@ class TranslationOutputProjectionOwner:
             transcript_text=projection.transcript_text,
             translation_text=projection.translation_text,
             include_source=projection.include_source,
+            source_format=projection.source_format,
+            retention_format=projection.retention_format,
             presentation_revision=projection.presentation_revision,
             turn_generation=projection.turn_generation,
             turn_order=projection.turn_order,

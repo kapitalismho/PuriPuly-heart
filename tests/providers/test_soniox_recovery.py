@@ -1197,3 +1197,29 @@ async def test_already_queued_authoritative_final_precedes_recovery_failure(monk
         == -int.from_bytes(fresh[i : i + 2], "little", signed=True)
         for i in range(0, len(original), 2)
     )
+
+
+async def test_command_receives_failure_without_resuming_or_replaying_after_disconnect():
+    paths = []
+
+    async def handler(ws, endpoint):
+        paths.append(ws.request.path)
+        assert json.loads(await ws.recv())["enable_reconnect"] is False
+        assert await _request_frame(ws) == b"command audio"
+        await _result(ws, 1, _token("prefix", 0, 60, "1"))
+        await ws.close(code=1012)
+
+    async with _server(handler) as backend:
+        session = await backend.open_session(
+            projection=STTSessionProjection("scoped", "epoch-1", command=True)
+        )
+        try:
+            request = _request(1)
+            await session.begin_turn(request)
+            await _send_audio(session, request, b"command audio", 1)
+            while not isinstance(event := await _next(session), STTProviderTurnTerminal):
+                pass
+            assert event.identity == request.identity and event.text_authority != "authoritative"
+        finally:
+            await session.close()
+    assert paths == ["/"]

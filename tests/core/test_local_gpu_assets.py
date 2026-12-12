@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from puripuly_heart.core.local_asr.local_gpu_assets import (
-    LOCAL_QWEN_GPU_ENGINE,
+    LOCAL_GPU_ENGINE,
     LOCAL_QWEN_GPU_MODEL_FILENAME,
     inspect_local_gpu_install,
     load_local_gpu_asset_manifest,
     local_gpu_model_path,
 )
 from puripuly_heart.core.local_asr.local_stt_assets import (
+    COHERE_GPU_MODEL_ID,
     LOCAL_QWEN_GPU_MODEL_ID,
     LocalSTTAssetFile,
     LocalSTTAssetManifest,
@@ -24,7 +26,7 @@ def _fixture_manifest(payload: bytes) -> LocalSTTAssetManifest:
         manifest_version=1,
         installed_manifest_version=1,
         model_id=LOCAL_QWEN_GPU_MODEL_ID,
-        engine=LOCAL_QWEN_GPU_ENGINE,
+        engine=LOCAL_GPU_ENGINE,
         upstream_repo="fixture@revision",
         install_dirname="gpu-fixture",
         sources={
@@ -67,7 +69,7 @@ def test_gpu_manifest_pins_one_strict_vulkan_q6_k_asset() -> None:
     manifest = load_local_gpu_asset_manifest()
 
     assert manifest.model_id == LOCAL_QWEN_GPU_MODEL_ID
-    assert manifest.engine == LOCAL_QWEN_GPU_ENGINE
+    assert manifest.engine == LOCAL_GPU_ENGINE
     assert manifest.sources["huggingface"].revision == ("92282af1610a2db19d66f2bef1e260f5deca782d")
     assert [(item.relative_path, item.size_bytes, item.sha256) for item in manifest.files] == [
         (
@@ -124,3 +126,33 @@ def test_gpu_install_requires_its_own_exact_asset_contract(tmp_path: Path) -> No
     assert ready.status == "ready"
     assert ready.activation_allowed
     assert local_gpu_model_path(tmp_path, manifest=manifest) == model_path
+
+
+def test_cohere_gpu_install_cannot_activate_qwen_and_uses_its_own_model_path(tmp_path):
+    cohere = load_local_gpu_asset_manifest(COHERE_GPU_MODEL_ID)
+    (asset,) = cohere.files
+    assert (asset.relative_path, asset.size_bytes, asset.sha256) == (
+        "cohere-transcribe-2.0-Q6_K.gguf",
+        1838045568,
+        "917dce43b6fa76512bb33d1beb80b67e626e578b0fb7791639bf3de2ffb08f09",
+    )
+    assert cohere.sources["huggingface"].revision == "c5ee570b152bafdede71a08da15a10526d889209"
+    payload = b"cohere test weights"
+    fixture = _fixture_manifest(payload)
+    cohere = replace(
+        cohere,
+        sources=fixture.sources,
+        files=(replace(fixture.files[0], relative_path=asset.relative_path),),
+    )
+    installed = _write_installed_contract(tmp_path, cohere)
+    (installed / asset.relative_path).write_bytes(payload)
+    current = inspect_local_gpu_install(explicit_opt_in=True, model_root=tmp_path, manifest=cohere)
+    assert current.activation_allowed
+    assert (
+        local_gpu_model_path(tmp_path, model_id=COHERE_GPU_MODEL_ID)
+        == installed / asset.relative_path
+    )
+    assert not inspect_local_gpu_install(
+        explicit_opt_in=True, model_root=tmp_path
+    ).activation_allowed
+    assert local_gpu_model_path(tmp_path) != installed / asset.relative_path
