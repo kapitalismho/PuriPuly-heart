@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -107,7 +108,9 @@ class FakeASRWorkerClient:
             await self.discovery_gate.wait()
         return (DEVICE,)
 
-    async def activate(self, *, model_path: Path, device_id: str) -> ASRWorkerActivation:
+    async def activate(
+        self, *, model_path: Path, device_id: str, backend: str = "vulkan"
+    ) -> ASRWorkerActivation:
         self.activate_calls.append((model_path, device_id))
         self.activation_started.set()
         if self.activation_gate is not None:
@@ -192,6 +195,7 @@ class FakeASRWorkerFactory:
         self,
         *,
         mode: ASRWorkerMode,
+        cuda_dir: Path | None = None,
         operation_id: str | None = None,
         request_id: str | None = None,
     ) -> FakeASRWorkerClient:
@@ -1015,6 +1019,128 @@ async def test_started_native_failure_retains_worker_decode_only_timing() -> Non
     }
     await asyncio.wait_for(recovered.activation_started.wait(), timeout=0.5)
     await runtime.close()
+
+
+async def test_offline_cuda_cache_miss_never_downloads_and_limits_vulkan_wait(
+    monkeypatch, tmp_path
+):
+    from puripuly_heart.core.local_asr import cuda_package
+    from puripuly_heart.core.local_translation import gpu_package
+
+    card = replace(DEVICE, device_id="gpu-2", description="NVIDIA GeForce RTX 4080")
+
+    async def discover(_):
+        return DEVICE, card
+
+    async def fetch(*args):
+        pytest.fail("offline ASR must never start a download")
+
+    monkeypatch.setattr(FakeASRWorkerClient, "discover", discover)
+    monkeypatch.setattr(
+        gpu_asr_module, "supports_cuda", lambda name, *, asr: name == card.description
+    )
+    monkeypatch.setattr(gpu_package, "user_config_dir", lambda: tmp_path)
+    monkeypatch.setattr(gpu_package, "_fetch", fetch)
+    runtime = SharedGpuASRRuntime(
+        process_factory=FakeASRWorkerFactory([FakeASRWorkerClient()]), allow_cuda_download=False
+    )
+    try:
+        await runtime.discover_devices()
+        assert runtime.preparing_cuda("auto")
+        assert not runtime.preparing_cuda(DEVICE.device_id)
+        assert not runtime.preparing_cuda("vulkan:" + card.device_id)
+        with pytest.raises(gpu_package.GpuDownloadDeferred):
+            await runtime._prepare_cuda(card.device_id, LOCAL_QWEN_GPU_MODEL_ID)
+        assert not list(tmp_path.rglob(cuda_package.PACKAGE.version))
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.parametrize("code", ["decode_failure", "backend_failure", "out_of_memory"])
+async def test_cuda_decode_failure_pins_vulkan_recovery_and_does_not_retry_on_reopen(
+    monkeypatch, tmp_path, code
+):
+    card = replace(DEVICE, device_id="gpu-2", description="NVIDIA GeForce RTX 4080")
+    preparations = []
+
+    class Worker(FakeASRWorkerClient):
+        async def discover(self):
+            return DEVICE, card
+
+        async def activate(self, *, model_path, device_id, backend):
+            activation = await super().activate(model_path=model_path, device_id=device_id)
+            return replace(activation, device=card, backend=backend)
+
+    async def prepare(_runtime, device_id, model_id):
+        preparations.append(device_id)
+        return tmp_path
+
+    monkeypatch.setattr(gpu_asr_module, "supports_cuda", lambda name, *, asr: asr)
+    monkeypatch.setattr(SharedGpuASRRuntime, "_prepare_cuda", prepare)
+    first = Worker(transcribe_error=ASRWorkerRequestError(code, attempt_started=True))
+    second, third = Worker(), Worker()
+    factory = FakeASRWorkerFactory([Worker(), first, second, third])
+    runtime = SharedGpuASRRuntime(process_factory=factory, clock=FakeClock())
+
+    async def activate():
+        return await runtime.activate_channel(
+            "self",
+            owner=_GPU_OWNERS["self"],
+            model_path=tmp_path / "model.gguf",
+            model_id=LOCAL_QWEN_GPU_MODEL_ID,
+            device_id="auto",
+        )
+
+    try:
+        await runtime.discover_devices()
+        assert (await activate()).backend == "cuda"
+        with pytest.raises(GpuASRDecodeDropped):
+            await runtime.submit("self", np.ones(1600, dtype=np.float32), speech_end_at=0)
+        assert (await activate()).backend == "vulkan"
+        assert first.is_closed
+        assert second.activate_calls == [(tmp_path / "model.gguf", card.device_id)]
+        assert not second.transcribe_calls
+        await runtime.deactivate_channel("self", owner=_GPU_OWNERS["self"])
+        assert (await activate()).backend == "vulkan"
+        assert preparations == [card.device_id]
+    finally:
+        await runtime.close()
+
+
+async def test_disabling_during_cuda_preparation_cancels_download_without_worker_fallback(
+    monkeypatch,
+):
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def discover(_worker):
+        return (replace(DEVICE, description="NVIDIA GeForce RTX 4080"),)
+
+    async def prepare(_runtime, device_id, model_id):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(FakeASRWorkerClient, "discover", discover)
+    monkeypatch.setattr(gpu_asr_module, "supports_cuda", lambda name, *, asr: asr)
+    monkeypatch.setattr(SharedGpuASRRuntime, "_prepare_cuda", prepare)
+    factory = FakeASRWorkerFactory([FakeASRWorkerClient()])
+    runtime = SharedGpuASRRuntime(process_factory=factory)
+    await runtime.discover_devices()
+    loading = asyncio.create_task(_activate(runtime))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        await runtime.deactivate_channel("self", owner=_GPU_OWNERS["self"])
+        with pytest.raises(asyncio.CancelledError):
+            await loading
+        assert cancelled.is_set()
+        assert factory.modes == ["discovery"]
+        assert runtime.state == GpuASRRuntimeState.STOPPED
+    finally:
+        await runtime.close()
+        await asyncio.gather(loading, return_exceptions=True)
 
 
 async def test_decode_failure_restarts_once_without_replaying_failed_utterance() -> None:

@@ -612,7 +612,7 @@ def compose_provider_runtime(
         return managed_gemma.active_model_id == selection.model_id and managed_gemma.runtime.serves(
             model_id=selection.model_id,
             backend=selection.backend,
-            vulkan_device=selection.vulkan_device,
+            gpu_device=selection.gpu_device,
         )
 
     def llm_context(

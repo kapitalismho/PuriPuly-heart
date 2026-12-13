@@ -3108,6 +3108,7 @@ async def test_retired_asr_control_inputs_publish_canonical_choices_and_preserve
     [
         pytest.param("auto", None, id="auto"),
         pytest.param("vulkan-index-0", None, id="named"),
+        pytest.param("vulkan:vulkan-index-0", None, id="force-vulkan"),
         pytest.param("auto", "failed", id="failed"),
         pytest.param("auto", "incomplete", id="incomplete"),
     ],
@@ -3133,7 +3134,7 @@ async def test_gpu_only_apply_preserves_saved_preference_through_runtime_outcome
         control.bind_instance("gpu-preference")
         if device_id != "auto":
             device = ASRWorkerDevice(
-                device_id=device_id,
+                device_id=device_id.removeprefix("vulkan:"),
                 registry_index=0,
                 name="Test GPU",
                 description="Test GPU",
@@ -3146,7 +3147,9 @@ async def test_gpu_only_apply_preserves_saved_preference_through_runtime_outcome
                 replace(snapshot, gpu=replace(snapshot.gpu, phase="idle", devices=(device,)))
             )
             choices = (await control.query("settings.choices", {}))["choices"]["stt.gpu_device_id"]
-            assert any(choice["value"] == device_id and choice["available"] for choice in choices)
+            assert any(
+                choice["value"] == device.device_id and choice["available"] for choice in choices
+            )
         current = await control.query("settings.current", {})
         original_bytes = path.read_bytes()
         rejected = await control.submit(

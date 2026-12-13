@@ -77,6 +77,7 @@ def test_no_gpu_notice_without_notice_or_for_unknown_status() -> None:
         ("not_installed", "i18n:dashboard.gpu_notice.not_installed", "warning"),
         ("invalid", "i18n:dashboard.gpu_notice.invalid", "warning"),
         ("installing", "i18n:dashboard.gpu_notice.installing:percent=0", "info"),
+        ("cuda_preparation", "i18n:dashboard.gpu_notice.cuda_preparation:percent=0", "info"),
         ("install_failed", "i18n:dashboard.gpu_notice.install_failed", "error"),
         ("activation_failed", "i18n:dashboard.gpu_notice.activation_failed", "error"),
     ],

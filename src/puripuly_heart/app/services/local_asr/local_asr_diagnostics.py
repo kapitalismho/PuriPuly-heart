@@ -128,6 +128,7 @@ class LocalASRDiagnosticsGpuEffect:
     state: str
     origin: str
     publish_notice: bool = False
+    progress_percent: int | None = None
 
 
 LocalASRDiagnosticsGpuEffectSink = Callable[[LocalASRDiagnosticsGpuEffect], None]
@@ -217,11 +218,37 @@ class LocalASRDiagnosticsOwner:
                 f"stage={'selection' if diagnostic.event == 'language_selection' else 'provider'}",
                 logging.WARNING if diagnostic.outcome == "failed" else logging.INFO,
             )
-        if diagnostic.event == "activation_failed":
+        if diagnostic.event == "cuda_preparation":
+            self.gpu_effect_sink(
+                LocalASRDiagnosticsGpuEffect(
+                    state="cuda_preparation",
+                    origin="cuda_preparation",
+                    publish_notice=True,
+                    progress_percent=diagnostic.progress_percent,
+                )
+            )
+        elif diagnostic.event == "worker_stopped":
+            self.gpu_effect_sink(LocalASRDiagnosticsGpuEffect(state="inactive", origin="worker"))
+        elif diagnostic.event == "cuda_fallback":
+            reason = {
+                "ambiguous_device": "ambiguous GPU identity",
+                "unsupported_device_or_driver": "unsupported GPU or driver",
+                "preparation_failed": "runtime preparation failed",
+                "launch_failed": "worker launch failed",
+                "activation_failed": "worker activation failed",
+                "decode_failed": "decode failed",
+            }.get(diagnostic.failure_code, "CUDA unavailable")
+            self.basic_log_sink(
+                f"Local ASR using Vulkan instead of CUDA ({reason})", logging.WARNING
+            )
+            self.gpu_effect_sink(
+                LocalASRDiagnosticsGpuEffect(state="loading", origin="cuda_fallback")
+            )
+        elif diagnostic.event == "activation_failed":
             self.log_load_result(
                 channel=diagnostic.channel or "unknown",
                 model_id=diagnostic.model_id or "unknown",
-                backend="Vulkan",
+                backend=diagnostic.backend or "Vulkan",
                 outcome="failed",
                 load_seconds=diagnostic.model_load_seconds,
                 failure_code=diagnostic.failure_code or "activation_failed",
@@ -285,6 +312,11 @@ class LocalASRDiagnosticsOwner:
                 )
             )
         elif diagnostic.event == "activation_ready":
+            if diagnostic.backend:
+                self.diagnostic_log_sink(
+                    f"[GPU ASR] backend={_safe_token(diagnostic.backend, 'unknown')} "
+                    f"device={_safe_token(diagnostic.device_id, 'unknown')}"
+                )
             self.gpu_effect_sink(
                 LocalASRDiagnosticsGpuEffect(
                     state="ready",

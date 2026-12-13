@@ -46,6 +46,7 @@ GPU_NOTICE_KEYS = {
     "not_installed": "dashboard.gpu_notice.not_installed",
     "invalid": "dashboard.gpu_notice.invalid",
     "installing": "dashboard.gpu_notice.installing",
+    "cuda_preparation": "dashboard.gpu_notice.cuda_preparation",
     "install_failed": "dashboard.gpu_notice.install_failed",
     "activation_failed": "dashboard.gpu_notice.activation_failed",
 }
@@ -121,7 +122,11 @@ def gpu_capture_notice(notice: GpuDashboardNotice | None) -> CaptureNotice | Non
     if notice is None or notice.status not in GPU_NOTICE_KEYS:
         return None
     key = GPU_NOTICE_KEYS[notice.status]
-    text = t(key, percent=notice.progress_percent or 0) if notice.status == "installing" else t(key)
+    text = (
+        t(key, percent=notice.progress_percent or 0)
+        if notice.status in {"installing", "cuda_preparation"}
+        else t(key)
+    )
     return CaptureNotice(
         text=text,
         tone=GPU_NOTICE_TONES.get(notice.status, "info"),
@@ -143,6 +148,17 @@ def managed_gemma_capture_notice(
     if notice is None or notice.status not in MANAGED_GEMMA_NOTICE_KEYS:
         return None
     key = MANAGED_GEMMA_NOTICE_KEYS[notice.status]
+    if notice.status == "downloading" and notice.runtime_download:
+        key = "dashboard.managed_gemma_notice.runtime_download"
+        return CaptureNotice(
+            text=t(
+                key,
+                backend="CUDA",
+                percent=notice.progress_percent or 0,
+            ),
+            tone="info",
+            identity=(key, notice.runtime_download),
+        )
     if notice.status == "failed" and notice.failure_phase == "runtime_files":
         key = "dashboard.managed_gemma_notice.runtime_files_failed"
     elif notice.status == "failed" and notice.gpu_only and notice.failure_phase == "runtime":

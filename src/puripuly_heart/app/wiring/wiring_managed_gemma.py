@@ -12,7 +12,6 @@ from puripuly_heart.config.prompts import resolve_system_prompt
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import MANAGED_GEMMA_MODELS, TranslationModel
 from puripuly_heart.core.local_translation.assets import GEMMA_26B_MODEL_ID, GEMMA_MODEL_ID
-from puripuly_heart.core.local_translation.devices import resolve_llama_vulkan_device
 from puripuly_heart.core.local_translation.prefix_cache import (
     GemmaPrefixCache,
     default_gemma_prefix_cache_dir,
@@ -53,7 +52,7 @@ def managed_gemma_selection(
         system_prompt=system_prompt,
         locale=settings.intent.ui.locale,
         model_id=model_id,
-        vulkan_device=resolve_llama_vulkan_device(translation.gpu_device_id),
+        gpu_device=translation.gpu_device_id,
     )
 
 

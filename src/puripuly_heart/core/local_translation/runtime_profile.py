@@ -41,7 +41,7 @@ THREADS_BATCH_MAX = 12
 DRAFT_THREADS = 1
 
 GemmaBackend = Literal["cpu", "gpu"]
-EffectiveGemmaBackend = Literal["cpu", "vulkan"]
+EffectiveGemmaBackend = Literal["cpu", "vulkan", "cuda"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +154,7 @@ def build_gemma_server_command(
     install_dir: Path,
     backend: GemmaBackend,
     port: int,
-    vulkan_device: str = "Vulkan0",
+    device: str = "Vulkan0",
     threads_profile: LlamaCppThreadProfile | None = None,
     slot_save_path: Path | None = None,
     spec: GemmaModelSpec | None = None,
@@ -164,7 +164,7 @@ def build_gemma_server_command(
     if backend not in {"cpu", "gpu"}:
         raise ValueError("managed Gemma backend must be cpu or gpu")
     if is_26b and backend != "gpu":
-        raise ValueError("Gemma 4 26B requires a working Vulkan GPU; select E4B for CPU inference")
+        raise ValueError("Gemma 4 26B requires a working GPU; select E4B for CPU inference")
     if backend == "cpu" and threads_profile is None:
         threads_profile = load_or_detect_thread_profile()
     cache_type = "q8_0" if is_26b else "f16"
@@ -216,7 +216,7 @@ def build_gemma_server_command(
             "--threads-batch",
             "4",
             "--device",
-            vulkan_device,
+            device,
             "--n-gpu-layers",
             "99",
             "--flash-attn",

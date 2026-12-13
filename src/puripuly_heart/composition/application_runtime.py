@@ -629,7 +629,7 @@ def compose_application_runtime(
         retired_asset_cleanup_logging=runtime_logging,
     )
 
-    managed_gemma_basic_state: tuple[str, str | None, str | None] | None = None
+    managed_gemma_basic_state: tuple[str | None, ...] | None = None
 
     def managed_gemma_status(snapshot: ManagedGemmaTranslationSnapshot) -> None:
         nonlocal managed_gemma_basic_state
@@ -637,6 +637,9 @@ def compose_application_runtime(
         basic_state = (
             snapshot.state,
             snapshot.backend,
+            snapshot.effective_backend,
+            snapshot.backend_reason,
+            snapshot.device_id,
             diagnostics.diagnostic_id if diagnostics is not None else None,
         )
         if basic_state != managed_gemma_basic_state:
@@ -645,6 +648,17 @@ def compose_application_runtime(
                 fields = [f"state={snapshot.state}"]
                 if snapshot.backend is not None:
                     fields.append(f"backend={snapshot.backend}")
+                if snapshot.effective_backend:
+                    fields.append(f"effective={snapshot.effective_backend}")
+                if snapshot.device_id:
+                    fields.append(f"device={snapshot.device_id}")
+                if snapshot.backend_reason:
+                    fields.append(f"reason={snapshot.backend_reason}")
+                    if snapshot.backend_reason.endswith(("_failed", "_unavailable")):
+                        presentation.show_message(
+                            "dashboard.managed_gemma_notice.fallback",
+                            backend={"vulkan": "Vulkan", "cpu": "CPU"}[snapshot.effective_backend],
+                        )
                 if (
                     diagnostics is not None
                     and diagnostics.fields.get("exception_class") is not None
@@ -670,6 +684,7 @@ def compose_application_runtime(
                 status=snapshot.state,
                 backend=snapshot.backend,
                 progress_percent=snapshot.progress_percent,
+                runtime_download=snapshot.runtime_download,
                 gpu_only=snapshot.model_id == GEMMA_26B_MODEL_ID,
                 failure_phase=(
                     {

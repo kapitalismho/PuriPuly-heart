@@ -13,7 +13,7 @@ from puripuly_heart.app.ports.ui_models import GpuDeviceOption
 from puripuly_heart.app.services.llm_connection_readiness import LlmConnectionReadinessOwner
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationConnection, TranslationModel
-from puripuly_heart.core.local_translation.devices import LlamaVulkanDevice
+from puripuly_heart.core.local_translation.devices import GemmaAdapter
 from puripuly_heart.providers.llm.chatgpt_plan import ChatGptPlanLLMProvider
 
 
@@ -133,8 +133,8 @@ async def test_gpu_discovery_publishes_llama_devices(
     adapter.gpu = SimpleNamespace(ensure_device_discovery=AsyncMock())
     adapter.llm_devices_sink = published.append
     monkeypatch.setattr(
-        "puripuly_heart.app.adapters.ui_runtime.list_llama_vulkan_devices",
-        lambda: (LlamaVulkanDevice("Vulkan1", "AMD Radeon Graphics"),),
+        "puripuly_heart.app.adapters.ui_runtime.gemma_device_choices",
+        lambda: (GemmaAdapter("gpu:stable", "AMD Radeon Graphics", "Vulkan1"),),
     )
 
     await adapter.ensure_gpu_device_discovery()
@@ -143,7 +143,7 @@ async def test_gpu_discovery_publishes_llama_devices(
         force=False,
         origin="settings",
     )
-    assert published == [(GpuDeviceOption("Vulkan1", "AMD Radeon Graphics", "Vulkan1"),)]
+    assert published == [(GpuDeviceOption("gpu:stable", "AMD Radeon Graphics", "Vulkan1"),)]
 
 
 @pytest.mark.asyncio

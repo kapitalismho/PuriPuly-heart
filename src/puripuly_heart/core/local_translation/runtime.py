@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import inspect
 import logging
-import os
 import re
 import socket
 import subprocess
@@ -15,14 +14,27 @@ from pathlib import Path
 from typing import Protocol, TypeVar
 
 from puripuly_heart.core.diagnostics import sanitize_diagnostics
+from puripuly_heart.core.gpu_devices import managed_process_environment
 from puripuly_heart.core.local_translation.assets import (
     GEMMA_26B_MODEL_ID,
     GemmaModelSpec,
     default_gemma_install_dir,
     e4b_gemma_spec,
 )
+from puripuly_heart.core.local_translation.devices import (
+    GpuSelection,
+    match_gpu,
+    select_gpu,
+)
+from puripuly_heart.core.local_translation.gpu_package import (
+    GpuDownloadDeferred,
+    ensure_gpu_package,
+)
 from puripuly_heart.core.local_translation.prefix_cache import GemmaPrefixCache
-from puripuly_heart.core.local_translation.provisioning import ensure_gemma_installed
+from puripuly_heart.core.local_translation.provisioning import (
+    GemmaProvisioningCancelled,
+    ensure_gemma_installed,
+)
 from puripuly_heart.core.local_translation.runtime_profile import (
     GEMMA_RUNTIME_PROFILE_VERSION,
     LLAMA_CPP_BUILD,
@@ -43,24 +55,14 @@ GEMMA_SLOT_COUNT = 3
 _ServerResult = TypeVar("_ServerResult")
 
 
-def _managed_process_environment() -> dict[str, str]:
-    excluded = {"HF_TOKEN"}
-    if os.name == "nt":
-        excluded.update(("APPDATA", "PROGRAMDATA"))
-    return {
-        name: value
-        for name, value in os.environ.items()
-        if not name.upper().startswith("LLAMA_ARG_") and name.upper() not in excluded
-    }
-
-
 async def validate_gemma_runtime_version(executable: Path) -> None:
     process = await asyncio.create_subprocess_exec(
         str(executable),
         "--version",
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
-        env=_managed_process_environment(),
+        cwd=executable.parent,
+        env=managed_process_environment(executable),
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     try:
@@ -206,6 +208,9 @@ class ManagedGemmaReadiness:
     source_language: str
     target_language: str
     prefix_identity: str
+    device_id: str | None = None
+    device_name: str | None = None
+    backend_reason: str | None = None
     recovery_diagnostics: tuple[ErrorDiagnostics, ...] = ()
     secondary_diagnostics: tuple[ErrorDiagnostics, ...] = ()
     recovery_diagnostics_truncated: bool = False
@@ -229,7 +234,7 @@ async def _default_process_factory(
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
         cwd=cwd,
-        env=_managed_process_environment(),
+        env=managed_process_environment(Path(command[0])),
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
@@ -312,7 +317,10 @@ class ManagedGemmaRuntimeOwner:
         self._process: ManagedGemmaRuntimeProcess | None = None
         self._transport: ManagedGemmaTransport | None = None
         self._requested_backend: GemmaBackend | None = None
-        self._requested_vulkan_device: str | None = None
+        self._requested_gpu_device: str | None = None
+        self._gpu_selection: GpuSelection | None = None
+        self._device_id: str | None = None
+        self._backend_reason: str | None = None
         self._active_spec: GemmaModelSpec | None = None
         self._effective_backend: EffectiveGemmaBackend | None = None
         self._prefix_identity: str | None = None
@@ -324,6 +332,7 @@ class ManagedGemmaRuntimeOwner:
         self._unsettled = False
         self._transitioning = False
         self._readiness: ManagedGemmaReadiness | None = None
+        self.on_request_ready: Callable[[ManagedGemmaReadiness], None] | None = None
         self._lock = asyncio.Lock()
         self._condition = asyncio.Condition(self._lock)
         self._server_tasks: set[asyncio.Task[object]] = set()
@@ -396,7 +405,7 @@ class ManagedGemmaRuntimeOwner:
             return None
         return self._readiness
 
-    def serves(self, *, model_id: str, backend: GemmaBackend, vulkan_device: str) -> bool:
+    def serves(self, *, model_id: str, backend: GemmaBackend, gpu_device: str) -> bool:
         process = self._process
         return (
             process is not None
@@ -409,7 +418,7 @@ class ManagedGemmaRuntimeOwner:
             and self._active_spec is not None
             and self._active_spec.model_id == model_id
             and self._requested_backend == backend
-            and self._requested_vulkan_device == (vulkan_device if backend == "gpu" else None)
+            and self._requested_gpu_device == (gpu_device if backend == "gpu" else None)
         )
 
     def lifecycle_owner_snapshot(self) -> dict[str, object]:
@@ -428,7 +437,7 @@ class ManagedGemmaRuntimeOwner:
         source_language: str,
         target_language: str,
         system_prompt: str,
-        vulkan_device: str = "Vulkan0",
+        gpu_device: str = "auto",
         provision_kwargs: Mapping[str, object] | None = None,
         spec: GemmaModelSpec | None = None,
     ) -> ManagedGemmaReadiness:
@@ -440,8 +449,8 @@ class ManagedGemmaRuntimeOwner:
                     source_language=source_language,
                     target_language=target_language,
                     system_prompt=system_prompt,
-                    vulkan_device=vulkan_device,
-                    provision_kwargs=provision_kwargs,
+                    gpu_device=gpu_device,
+                    provision_kwargs=provision_kwargs or {},
                     spec=spec,
                 )
                 return readiness
@@ -460,7 +469,7 @@ class ManagedGemmaRuntimeOwner:
         target_language: str,
         system_prompt: str,
         user_message: str,
-        vulkan_device: str = "Vulkan0",
+        gpu_device: str = "auto",
         spec: GemmaModelSpec | None = None,
         max_output_tokens: int | None = None,
     ) -> ManagedGemmaResponse:
@@ -473,7 +482,7 @@ class ManagedGemmaRuntimeOwner:
                     source_language=source_language,
                     target_language=target_language,
                     system_prompt=system_prompt,
-                    vulkan_device=vulkan_device,
+                    gpu_device=gpu_device,
                     provision_kwargs=None,
                     spec=spec,
                 )
@@ -706,7 +715,7 @@ class ManagedGemmaRuntimeOwner:
         source_language: str,
         target_language: str,
         system_prompt: str,
-        vulkan_device: str,
+        gpu_device: str,
         provision_kwargs: Mapping[str, object] | None,
         spec: GemmaModelSpec | None,
     ) -> tuple[ManagedGemmaReadiness, int]:
@@ -718,7 +727,7 @@ class ManagedGemmaRuntimeOwner:
         resolved_spec = spec or self._active_spec or e4b_gemma_spec()
         if resolved_spec.model_id == GEMMA_26B_MODEL_ID and backend != "gpu":
             raise ManagedGemmaRuntimeError(
-                "Gemma 4 26B requires a working Vulkan GPU; select E4B for CPU inference"
+                "Gemma 4 26B requires a working GPU; select E4B for CPU inference"
             )
         install_dir = (
             self._explicit_install_dir or default_gemma_install_dir(resolved_spec)
@@ -728,7 +737,7 @@ class ManagedGemmaRuntimeOwner:
             source_language=source_language,
             target_language=target_language,
         )
-        requested_vulkan_device = vulkan_device if backend == "gpu" else None
+        requested_gpu_device = gpu_device if backend == "gpu" else None
         while True:
             await self._condition.wait_for(lambda: not self._transitioning)
             self._ensure_accepting()
@@ -736,11 +745,16 @@ class ManagedGemmaRuntimeOwner:
             invalidate_results = (
                 not process_alive
                 or self._requested_backend != backend
-                or self._requested_vulkan_device != requested_vulkan_device
+                or self._requested_gpu_device != requested_gpu_device
                 or self._active_spec != resolved_spec
                 or self._install_dir != install_dir
             )
-            if invalidate_results or self._unsettled:
+            resume_download = (
+                self._backend_reason == "cuda_download_deferred"
+                and provision_kwargs is not None
+                and provision_kwargs.get("allow_download", True)
+            )
+            if invalidate_results or self._unsettled or resume_download:
                 require_translation_preparation_allowed()
                 self._transitioning = True
                 if invalidate_results:
@@ -763,72 +777,57 @@ class ManagedGemmaRuntimeOwner:
                     for diagnostics in getattr(installed, "secondary_diagnostics", ()):
                         self._retain_secondary(diagnostics)
                     self._ensure_accepting()
+                    failed_gpu = (
+                        self._effective_backend == "cuda"
+                        and (not process_alive or self._unsettled)
+                        and self._requested_gpu_device == requested_gpu_device
+                        and self._active_spec == resolved_spec
+                    )
                     await self._stop_locked()
-                    try:
-                        await self._start_locked(
-                            backend=backend, vulkan_device=vulkan_device, spec=resolved_spec
+                    self._gpu_selection = None
+                    self._backend_reason = None
+                    first: EffectiveGemmaBackend = "cpu"
+                    if backend == "gpu":
+                        selection = await asyncio.to_thread(
+                            select_gpu, self._runtime_paths.vulkan_server, gpu_device
                         )
-                        self._ensure_process_alive()
-                    except asyncio.CancelledError as exc:
-                        await self._stop_after_failure(exc)
-                        raise
-                    except Exception as exc:
-                        original = self._record_failure(exc, operation="runtime_startup")
-                        await self._stop_after_failure(exc)
-                        if isinstance(exc, ManagedGemmaRuntimeVersionError):
-                            raise
-                        if backend != "gpu" or resolved_spec.model_id == GEMMA_26B_MODEL_ID:
-                            raise ManagedGemmaRuntimeError(
-                                f"managed Gemma {backend} startup failed; "
-                                "check the runtime and GPU resources or explicitly select E4B CPU"
-                            ) from exc
-                        self._emit(
-                            "[ManagedGemma] backend_fallback requested=gpu effective=cpu reason=vulkan_start_failed",
-                            logging.WARNING,
-                        )
-                        try:
-                            await self._start_locked(
-                                backend="cpu", vulkan_device=vulkan_device, spec=resolved_spec
-                            )
-                            self._ensure_process_alive()
-                        except BaseException as fallback:
-                            fallback.failure_diagnostics = model_asset_failure_diagnostics(
-                                BaseExceptionGroup(
-                                    "Managed Gemma GPU and CPU startup failed", (exc, fallback)
-                                ),
-                                operation="runtime_startup",
-                                code="model_assets.runtime_failed",
-                            )
-                            raise
-                        self._retain_recovery(original)
+                        self._gpu_selection = selection
+                        self._backend_reason = selection.reason
+                        if failed_gpu:
+                            first = "vulkan"
+                            self._backend_reason = "optimized_process_failed"
+                        else:
+                            first = selection.package.backend if selection.package else "vulkan"
+                    await self._start_available(first, resolved_spec, provision_kwargs)
                     self._requested_backend = backend
-                    self._requested_vulkan_device = requested_vulkan_device
+                    self._requested_gpu_device = requested_gpu_device
                     self._active_spec = resolved_spec
                 finally:
                     self._transitioning = False
                     self._condition.notify_all()
-            capacity = 2 if self._effective_backend == "vulkan" else 1
+            capacity = 1 if self._effective_backend == "cpu" else 2
             if len(self._busy_slots) < capacity:
                 break
             await self._wait_slot_change_locked()
-        effective = self._effective_backend
-        if effective is None:
-            raise ManagedGemmaRuntimeError("managed Gemma backend is unavailable")
-        identity = self._make_prefix_identity(
-            resolved_spec, rendered_prompt, source_language, target_language, effective
-        )
-        slot_id, needs_prefix = self._assign_slot(identity)
-        if needs_prefix:
+        while True:
+            effective = self._effective_backend
+            transport = self._transport
+            if effective is None or transport is None:
+                raise ManagedGemmaRuntimeError("managed Gemma backend is unavailable")
+            identity = self._make_prefix_identity(
+                resolved_spec, rendered_prompt, source_language, target_language, effective
+            )
+            slot_id, needs_prefix = self._assign_slot(identity)
+            if not needs_prefix:
+                break
             self._readiness = None
             self._slot_identities[slot_id] = None
-            transport = self._transport
-            if transport is None:
-                raise ManagedGemmaRuntimeError("managed Gemma transport is unavailable")
             try:
                 await self._await_server_work(
                     self._prepare_prefix(transport, identity, slot_id, rendered_prompt),
                     abort_on_cancel=not self._busy_slots,
                 )
+                self._ensure_process_alive()
             except Exception as exc:
                 original = self._record_failure(exc, operation="prefix")
                 require_translation_preparation_allowed()
@@ -837,60 +836,24 @@ class ManagedGemmaRuntimeOwner:
                     await self._drain_locked()
                     self._ensure_accepting()
                     await self._stop_after_failure(exc)
-                    if (
-                        backend != "gpu"
-                        or effective != "vulkan"
-                        or resolved_spec.model_id == GEMMA_26B_MODEL_ID
-                    ):
+                    fallback = self._fallback(effective, resolved_spec, "prefill_failed")
+                    if fallback is None:
                         raise ManagedGemmaRuntimeError(
                             "managed Gemma prefix preparation failed; check backend resources "
                             "or explicitly select another supported model/backend"
                         ) from exc
-                    self._emit(
-                        "[ManagedGemma] backend_fallback requested=gpu effective=cpu reason=vulkan_prefill_failed",
-                        logging.WARNING,
-                    )
-                    try:
-                        await self._start_locked(
-                            backend="cpu", vulkan_device=vulkan_device, spec=resolved_spec
-                        )
-                    except BaseException as fallback:
-                        fallback.failure_diagnostics = model_asset_failure_diagnostics(
-                            BaseExceptionGroup(
-                                "Managed Gemma GPU prefix and CPU startup failed", (exc, fallback)
-                            ),
-                            operation="prefix",
-                            code="model_assets.prefix_failed",
-                        )
-                        raise
-                    self._requested_backend = backend
-                    self._requested_vulkan_device = requested_vulkan_device
-                    self._active_spec = resolved_spec
-                    effective = "cpu"
-                    identity = self._make_prefix_identity(
-                        resolved_spec, rendered_prompt, source_language, target_language, effective
-                    )
-                    slot_id, _needs_prefix = self._assign_slot(identity)
-                    transport = self._transport
-                    if transport is None:
-                        raise ManagedGemmaRuntimeError("managed Gemma transport is unavailable")
-                    try:
-                        await self._await_server_work(
-                            self._prepare_prefix(transport, identity, slot_id, rendered_prompt),
-                            abort_on_cancel=not self._busy_slots,
-                        )
-                    except BaseException as fallback:
-                        combined = BaseExceptionGroup(
-                            "Managed Gemma GPU and CPU prefix preparation failed", (exc, fallback)
-                        )
-                        await self._stop_after_failure(combined)
-                        raise combined from fallback
                     self._retain_recovery(original)
+                    await self._start_available(fallback, resolved_spec, None, previous=exc)
+                    self._requested_backend = backend
+                    self._requested_gpu_device = requested_gpu_device
+                    self._active_spec = resolved_spec
                 finally:
                     self._transitioning = False
                     self._condition.notify_all()
-            self._ensure_accepting()
-            self._slot_identities[slot_id] = identity
+            else:
+                self._ensure_accepting()
+                self._slot_identities[slot_id] = identity
+                break
         self._prefix_identity = identity
         self._ensure_accepting()
         self._ensure_process_alive()
@@ -900,12 +863,17 @@ class ManagedGemmaRuntimeOwner:
             source_language=source_language,
             target_language=target_language,
             prefix_identity=identity,
+            device_id=self._device_id,
+            device_name=self._gpu_selection.vulkan.display_name if self._gpu_selection else None,
+            backend_reason=self._backend_reason,
             recovery_diagnostics=tuple(self._recoveries),
             secondary_diagnostics=tuple(self._secondaries),
             recovery_diagnostics_truncated=self._recoveries_truncated,
             secondary_diagnostics_truncated=self._secondaries_truncated,
         )
         self._readiness = readiness
+        if provision_kwargs is None and self.on_request_ready is not None:
+            self.on_request_ready(readiness)
         return readiness, slot_id
 
     def _make_prefix_identity(
@@ -1057,7 +1025,7 @@ class ManagedGemmaRuntimeOwner:
         *,
         process: ManagedGemmaRuntimeProcess,
         transport: ManagedGemmaTransport,
-        backend: GemmaBackend,
+        backend: EffectiveGemmaBackend,
     ) -> None:
         readiness = asyncio.create_task(
             transport.wait_until_ready(timeout_s=self._startup_timeout_s)
@@ -1106,58 +1074,123 @@ class ManagedGemmaRuntimeOwner:
                     ) from primary
                 raise BaseExceptionGroup("Managed Gemma startup observations failed", failures)
 
+    def _fallback(
+        self, failed: EffectiveGemmaBackend, spec: GemmaModelSpec, reason: str
+    ) -> EffectiveGemmaBackend | None:
+        if failed == "cuda":
+            fallback = "vulkan"
+        elif failed == "vulkan" and spec.model_id != GEMMA_26B_MODEL_ID:
+            fallback = "cpu"
+        else:
+            return None
+        self._backend_reason = f"{failed}_{reason}"
+        self._emit(
+            f"[ManagedGemma] backend_fallback requested=gpu effective={fallback} reason={self._backend_reason}",
+            logging.WARNING,
+        )
+        return fallback
+
+    async def _start_available(
+        self,
+        backend: EffectiveGemmaBackend,
+        spec: GemmaModelSpec,
+        provision: Mapping[str, object] | None,
+        *,
+        previous: Exception | None = None,
+    ) -> None:
+        while True:
+            self._ensure_accepting()
+            try:
+                await self._start_locked(backend, spec, provision)
+                self._ensure_process_alive()
+                return
+            except (asyncio.CancelledError, GemmaProvisioningCancelled) as exc:
+                await self._stop_after_failure(exc)
+                raise
+            except GpuDownloadDeferred:
+                self._backend_reason = "cuda_download_deferred"
+                backend = "vulkan"
+            except Exception as exc:
+                original = self._record_failure(exc, operation="runtime_startup")
+                await self._stop_after_failure(exc)
+                if isinstance(exc, ManagedGemmaRuntimeVersionError) and backend in {
+                    "cpu",
+                    "vulkan",
+                }:
+                    raise
+                fallback = self._fallback(backend, spec, "start_failed")
+                if fallback is None:
+                    if previous is not None:
+                        exc.failure_diagnostics = model_asset_failure_diagnostics(
+                            ExceptionGroup("Managed Gemma backends failed", (previous, exc)),
+                            operation="runtime_startup",
+                            code="model_assets.runtime_failed",
+                        )
+                        raise
+                    raise ManagedGemmaRuntimeError(
+                        f"managed Gemma {backend} startup failed; "
+                        "check the runtime and GPU resources or explicitly select E4B CPU"
+                    ) from exc
+                self._retain_recovery(original)
+                previous = exc
+                backend = fallback
+
     async def _start_locked(
         self,
-        *,
-        backend: GemmaBackend,
-        vulkan_device: str,
+        backend: EffectiveGemmaBackend,
         spec: GemmaModelSpec,
+        provision: Mapping[str, object] | None,
     ) -> None:
-        executable = (
-            self._runtime_paths.vulkan_server
-            if backend == "gpu"
-            else self._runtime_paths.cpu_server
-        )
+        selection = self._gpu_selection
+        if backend == "cpu":
+            executable = self._runtime_paths.cpu_server
+            self._device_id = None
+        elif backend == "vulkan":
+            assert selection is not None
+            executable = self._runtime_paths.vulkan_server
+            self._device_id = selection.vulkan.device_id
+        else:
+            assert selection is not None and selection.package is not None
+            options = provision or {}
+            executable = await ensure_gpu_package(
+                selection.package,
+                allow_download=provision is not None and options.get("allow_download", True),
+                on_status=options.get("on_status"),
+                cancel_event=options.get("cancel_event"),
+            )
+            self._device_id = (await asyncio.to_thread(match_gpu, executable, selection)).device_id
         if not executable.is_file():
             raise ManagedGemmaRuntimeMissingError(
                 f"managed llama.cpp server is missing: {executable}"
             )
         await self._version_validator(executable)
         port = self._port_allocator()
-        process_cwd = self._install_dir
         slot_save_path = None
         if self._prefix_cache is not None:
             self._prefix_cache.cache_dir.mkdir(parents=True, exist_ok=True)
-            process_cwd = self._prefix_cache.cache_dir.resolve()
-            slot_save_path = Path(".")
+            slot_save_path = self._prefix_cache.cache_dir.resolve()
         command = build_gemma_server_command(
             executable=executable,
             install_dir=self._install_dir,
-            backend=backend,
+            backend="cpu" if backend == "cpu" else "gpu",
             port=port,
-            vulkan_device=vulkan_device,
+            device=self._device_id or "none",
             slot_save_path=slot_save_path,
             spec=spec,
         )
         port_index = command.index("--port")
-        self._profile_identity = "\0".join(
-            (*command[1:port_index], *command[port_index + 2 :], str(executable.resolve()))
-        )
+        profile = (*command[1:port_index], *command[port_index + 2 :], str(executable.resolve()))
+        if selection is not None and backend != "cpu":
+            profile += (selection.vulkan.display_name,)
+            if selection.package and backend == selection.package.backend:
+                profile += (selection.package.tree_sha256,)
+        self._profile_identity = "\0".join(profile)
         self._unsettled = False
-        process = await self._process_factory(command, process_cwd)
-        self._process = process
-        try:
-            transport = self._transport_factory(f"http://127.0.0.1:{port}")
-            self._transport = transport
-            self._effective_backend = "vulkan" if backend == "gpu" else "cpu"
-            await self._wait_for_startup(
-                process=process,
-                transport=transport,
-                backend=backend,
-            )
-        except BaseException as failure:
-            await self._stop_after_failure(failure)
-            raise
+        self._process = await self._process_factory(command, executable.parent)
+        transport = self._transport_factory(f"http://127.0.0.1:{port}")
+        self._transport = transport
+        self._effective_backend = backend
+        await self._wait_for_startup(process=self._process, transport=transport, backend=backend)
 
     async def release(self) -> None:
         if self._closed:
@@ -1218,7 +1251,7 @@ class ManagedGemmaRuntimeOwner:
         transport = self._transport
         process = self._process
         self._requested_backend = None
-        self._requested_vulkan_device = None
+        self._requested_gpu_device = None
         self._effective_backend = None
         self._clear_slots()
         self._readiness = None

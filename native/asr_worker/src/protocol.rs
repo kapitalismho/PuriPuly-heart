@@ -138,7 +138,7 @@ impl Request {
         if let Self::Activate { backend, channel, n_threads, .. } = self {
             let valid = match backend.as_str() {
                 "cpu" => *n_threads == 2 && matches!(channel.as_deref(), Some("self" | "peer")),
-                "vulkan" => channel.is_none() && *n_threads > 0,
+                "vulkan" | "cuda" => channel.is_none() && *n_threads > 0,
                 _ => false,
             };
             if !valid {
@@ -277,6 +277,9 @@ mod tests {
             ("cpu", Some("self"), 4, false),
             ("vulkan", None, 2, true),
             ("vulkan", Some("self"), 2, false),
+            ("cuda", None, 2, true),
+            ("cuda", Some("peer"), 2, false),
+            ("cuda", None, 0, false),
         ] {
             let request = Request::Activate {
                 contract_version: CONTRACT_VERSION,

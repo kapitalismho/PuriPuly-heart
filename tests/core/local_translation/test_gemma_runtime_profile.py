@@ -81,7 +81,7 @@ def test_e4b_vulkan_profile_disables_ram_cache_without_changing_f16_or_offload(
         install_dir=tmp_path,
         backend="gpu",
         port=38192,
-        vulkan_device="Vulkan2",
+        device="Vulkan2",
         threads_profile=CPU_PROFILE,
     )
 
@@ -152,7 +152,7 @@ def test_26b_fixed_vulkan_profile_uses_exact_artifact_and_no_drafter(tmp_path):
         install_dir=tmp_path,
         backend="gpu",
         port=38192,
-        vulkan_device="Vulkan2",
+        device="Vulkan2",
         spec=spec,
     )
     expected = {
@@ -206,7 +206,7 @@ def test_26b_cpu_profile_is_unsupported_before_detecting_threads(tmp_path, monke
         raise AssertionError("26B CPU must not detect or persist a CPU thread profile")
 
     monkeypatch.setattr(runtime_profile, "load_or_detect_thread_profile", unexpected_detection)
-    with pytest.raises(ValueError, match="requires a working Vulkan GPU"):
+    with pytest.raises(ValueError, match="requires a working GPU"):
         build_gemma_server_command(
             executable=Path("llama-server.exe"),
             install_dir=tmp_path,
