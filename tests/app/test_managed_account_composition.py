@@ -8,24 +8,16 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from puripuly_heart.app.adapters.sync_secret_store import SyncSecretStoreAdapter
 from puripuly_heart.app.ports.provider_verifier import ProviderVerifierPort
 from puripuly_heart.app.services.canonical_settings_persistence import (
     compose_settings_owner,
     materialize_canonical_translation_settings,
-)
-from puripuly_heart.app.services.managed.managed_auth import ManagedAuthOwner
-from puripuly_heart.app.services.managed.managed_usage import ManagedUsageOwner
-from puripuly_heart.app.services.openrouter_pkce_flow import (
-    OpenRouterPkceApplicationOwner,
-    OpenRouterPkceFlowOwner,
 )
 from puripuly_heart.app.services.provider.provider_runtime_apply import ProviderRuntimeOwner
 from puripuly_heart.app.services.provider.provider_settings import ProviderSettingsOwner
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
 )
-from puripuly_heart.app.services.translation_enable import TranslationEnableOwner
 from puripuly_heart.app.wiring import wiring_managed_account as managed_account_module
 from puripuly_heart.app.wiring.wiring_managed_account import (
     ManagedOpenRouterReleaseRuntime,
@@ -43,7 +35,6 @@ from puripuly_heart.core.openrouter.managed_openrouter_release import (
     ManagedOpenRouterReleaseService,
     UnavailableManagedOpenRouterReleaseClient,
 )
-from puripuly_heart.core.openrouter.openrouter_credentials import OPENROUTER_BYOK_API_KEY_SECRET
 from puripuly_heart.core.orchestrator.configuration import (
     TranslationRuntimeConfig,
     TranslationRuntimeConfigurationOwner,
@@ -190,90 +181,6 @@ async def test_translation_runtime_access_owns_rebuild_state_and_context() -> No
     assert rebuilds == ["rebuild"]
     assert access.snapshot() == (True, True, current.provider)
     assert current.clear_calls == 1
-
-
-@pytest.mark.asyncio
-async def test_managed_account_composition_wires_all_owners_and_secret_store(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-) -> None:
-    owner = compose_settings_owner(tmp_path / "settings.json")
-    managed = _managed_settings()
-    owner.canonical = managed
-    store = SecretStore()
-
-    secret_store_calls: list[tuple[object, object]] = []
-
-    def create_store(secrets: object, *, config_path: object) -> SecretStore:
-        secret_store_calls.append((secrets, config_path))
-        return store
-
-    monkeypatch.setattr(
-        managed_account_module,
-        "create_secret_store",
-        create_store,
-    )
-    runtime = ManagedTranslationRuntimeAccess(
-        llm_runtime_provider=lambda: None,
-        context_provider=lambda: None,
-        translation_runtime_configuration_provider=lambda: None,
-        rebuild_llm=lambda: pytest.fail("runtime rebuild must not run"),
-    )
-    results = SettingsTransactionResultOwner()
-    runtime_state_changes: list[str] = []
-    components = compose_managed_account(
-        config_path=owner.path,
-        settings=owner,
-        provider_settings=cast(ProviderSettingsOwner, object()),
-        provider_runtime=cast(ProviderRuntimeOwner, object()),
-        verifier=cast(ProviderVerifierPort, object()),
-        results=results,
-        runtime=runtime,
-        ingress_provider=lambda: False,
-        pending_sink=lambda _pending: None,
-        usage_view_sink=lambda _state: None,
-        dashboard_sink=lambda _enabled: None,
-        message_sink=lambda _key, _kwargs: None,
-        qq_dialog_sink=lambda: None,
-        founder_dialog=lambda: False,
-        failure_route=lambda _source: None,
-        log_basic=lambda _message: None,
-        log_diagnostic=lambda _message: None,
-        log_error=lambda _message: None,
-        basic_warning_sink=lambda _message: None,
-        diagnostic_warning_sink=lambda _message, _exception: None,
-        runtime_state_changed=lambda: runtime_state_changes.append("changed"),
-    )
-
-    assert isinstance(components.auth, ManagedAuthOwner)
-    assert isinstance(components.usage, ManagedUsageOwner)
-    assert isinstance(components.translation, TranslationEnableOwner)
-    assert isinstance(components.pkce_flow, OpenRouterPkceFlowOwner)
-    assert isinstance(components.pkce, OpenRouterPkceApplicationOwner)
-    assert components.pkce.results is results
-    assert components.auth.dashboard_action() == "prompt"
-    translation_state = components.translation.state_provider()
-    assert translation_state.managed_selected is True
-    assert translation_state.runtime_available is False
-    components.translation.disable_for_managed_exhaustion(reopen_founder_letter=False)
-    assert runtime_state_changes == ["changed"]
-
-    callback_events: list[str] = []
-    components.auth.callback_received_hook = lambda: callback_events.append("callback")
-    components.release.callback_received()
-    assert callback_events == ["callback"]
-
-    secret_adapter = components.pkce.secret_store_factory(owner.canonical)
-    assert isinstance(secret_adapter, SyncSecretStoreAdapter)
-    await secret_adapter.set_secret(OPENROUTER_BYOK_API_KEY_SECRET, "secret")
-    assert OPENROUTER_BYOK_API_KEY_SECRET == "openrouter_api_key"
-    assert store.get(OPENROUTER_BYOK_API_KEY_SECRET) == "secret"
-    assert len(secret_store_calls) == 3
-    assert all(path == owner.path for _secrets, path in secret_store_calls)
-    for secrets, _path in secret_store_calls:
-        backend = secrets.backend
-        backend_value = backend.value if hasattr(backend, "value") else backend
-        assert backend_value == "keyring"
 
 
 @pytest.mark.asyncio

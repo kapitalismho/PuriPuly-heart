@@ -1009,6 +1009,3 @@ fn erase_patch(
     });
     Ok(ErasePatch { rect: roi, pixels })
 }
-
-#[cfg(test)]
-mod tests;

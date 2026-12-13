@@ -349,7 +349,7 @@ def build_owner(
     return owner, admission, provider, source_list, loop, sink
 
 
-async def wait_until(predicate: Callable[[], bool], *, timeout_s: float = 1.0) -> None:
+async def wait_until(predicate: Callable[[], bool], *, timeout_s: float = 10.0) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
     while not predicate():

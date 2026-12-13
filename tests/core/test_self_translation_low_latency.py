@@ -21,11 +21,11 @@ from puripuly_heart.domain.events import (
     UIEventType,
 )
 from puripuly_heart.domain.models import Transcript, Translation
-from tests.core.test_translation_owner_branch_coverage import (
-    _make_runtime_logging_capture,
-    _runtime_log_messages,
-)
 from tests.helpers.fakes import FakeSender
+from tests.helpers.runtime_log_capture import (
+    make_runtime_logging_capture,
+    runtime_log_messages,
+)
 from tests.helpers.translation_owners import (
     compose_translation_test_harness,
     owned_peer_speech_end,
@@ -276,43 +276,6 @@ class FlakyCloseSTTProvider(QueueingSTTProvider):
             self.close_failures -= 1
             raise RuntimeError(f"{self.close_label} close failed")
         await super().close()
-
-
-@dataclass
-class ClockedTranslateLLMProvider:
-    clock: FakeClock
-    responses: list[tuple[float, str]]
-    calls: list[dict] = field(default_factory=list)
-
-    async def translate(
-        self,
-        *,
-        utterance_id,
-        text: str,
-        system_prompt: str,
-        source_language: str,
-        target_language: str,
-        context: str = "",
-        scene_participant_count: int | None = None,
-    ):
-        self.calls.append(
-            {
-                "utterance_id": utterance_id,
-                "text": text,
-                "system_prompt": system_prompt,
-                "source_language": source_language,
-                "target_language": target_language,
-                "context": context,
-            }
-        )
-        if not self.responses:
-            raise AssertionError("no translate response configured")
-        delay_s, response_text = self.responses.pop(0)
-        self.clock.advance(delay_s)
-        return Translation(utterance_id=utterance_id, text=response_text)
-
-    async def close(self) -> None:
-        pass
 
 
 @dataclass
@@ -839,7 +802,7 @@ class TestRuntimeLatencyLogging:
     async def test_last_speech_latency_uses_capture_tail_not_handler_time_or_settings(
         self, trailing_silence_ms, reason, monkeypatch
     ):
-        runtime_logging, log_stream = _make_runtime_logging_capture()
+        runtime_logging, log_stream = make_runtime_logging_capture()
         clock = FakeClock(initial_time=12.0)
         sender = FakeSender()
         osc = ChatboxPaginator(sender=sender, clock=clock)
@@ -894,7 +857,7 @@ class TestRuntimeLatencyLogging:
             elapsed_ms = 2250 + trailing_silence_ms
             summaries = [
                 message
-                for message in _runtime_log_messages(log_stream)
+                for message in runtime_log_messages(log_stream)
                 if "[Basic][Latency]" in message
             ]
             assert len(summaries) == 1

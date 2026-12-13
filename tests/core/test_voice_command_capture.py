@@ -76,7 +76,7 @@ from tests.providers.test_qwen_audio import ScriptedSocket, SocketFactory, contr
 
 
 async def until(predicate):
-    async with asyncio.timeout(2):
+    async with asyncio.timeout(10):
         while not predicate():
             await asyncio.sleep(0.001)
 

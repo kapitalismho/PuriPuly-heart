@@ -13,7 +13,7 @@ from puripuly_heart.ui.app import TranslatorApp
 from puripuly_heart.ui.components.agent_secure_entry import AgentSecureEntryController
 from tests.app.test_agent_chat import Records, Responses, answer, tool
 from tests.app.test_agent_chat_report import ReportResponses, contents, proposal
-from tests.app.test_diagnostic_consumers import failure
+from tests.helpers.agent_chat import failure
 
 
 def setup_call(provider="openrouter", identity="setup"):

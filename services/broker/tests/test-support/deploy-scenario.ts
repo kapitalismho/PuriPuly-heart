@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -30,6 +30,68 @@ export interface DeployScenario {
   env: NodeJS.ProcessEnv;
 }
 
+const databaseTemplates = new Map<boolean, { broker: Buffer; usage: Buffer }>();
+
+function databaseTemplate(pendingMigration: boolean) {
+  const cached = databaseTemplates.get(pendingMigration);
+  if (cached) return cached;
+  const root = mkdtempSync(join(tmpdir(), 'broker-minimal-deploy-template-'));
+  try {
+    const databasePath = join(root, 'synthetic.sqlite');
+    const usageDatabasePath = join(root, 'synthetic-usage.sqlite');
+    writeBrokerDatabase(databasePath, pendingMigration);
+    writeUsageDatabase(usageDatabasePath);
+    const template = { broker: readFileSync(databasePath), usage: readFileSync(usageDatabasePath) };
+    databaseTemplates.set(pendingMigration, template);
+    return template;
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function writeBrokerDatabase(databasePath: string, pendingMigration: boolean) {
+  const db = new DatabaseSync(databasePath);
+  try {
+    applyBrokerMigrations(db, { through: '0024_allow_unattributed_request_events.sql' });
+    db.exec(`
+      INSERT INTO managed_operations
+        (operation_id, issue_source, subject_ref, state, attempt_count, current_attempt_index, resume_token_hash, auth_expires_at, client_action)
+      VALUES
+        ('ph-mop-v1_synthetic', 'qq', 'synthetic-subject', 'CREATE_UNKNOWN', 1, 1, 'ph-mop-resume-v1_${'a'.repeat(64)}', '2099-01-01', 'wait');
+      INSERT INTO managed_operation_attempts (operation_id, attempt_index, provider_key_name, outcome)
+      VALUES ('ph-mop-v1_synthetic', 1, 'synthetic-provider-key-name', 'unknown');
+    `);
+    for (const name of BROKER_MIGRATION_FILENAMES) {
+      if (name <= '0024_allow_unattributed_request_events.sql' || name.startsWith('0025_')
+        || name.startsWith('0027_') || (pendingMigration && name.startsWith('0031_'))) continue;
+      db.exec(readFileSync(join(brokerRoot, 'migrations', name), 'utf8'));
+    }
+    db.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, applied_at TEXT DEFAULT CURRENT_TIMESTAMP)');
+    for (const name of BROKER_MIGRATION_FILENAMES) {
+      if (name.startsWith('0025_') || name.startsWith('0027_') || (pendingMigration && name.startsWith('0031_'))) continue;
+      db.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(name);
+    }
+    db.prepare("UPDATE broker_config SET value = ? WHERE key = 'fingerprint_salt'").run(JSON.stringify({ current: { salt: 'synthetic-initialized-salt', version: 1 }, previous: null, rotated_at: null }));
+    db.exec("INSERT INTO installations (installation_id, device_public_key, app_version) VALUES ('synthetic-installation', 'synthetic-public-key', 'synthetic'); CREATE TABLE deploy_sentinel (value TEXT); INSERT INTO deploy_sentinel VALUES ('preserve-me');");
+  } finally {
+    db.close();
+  }
+}
+
+function writeUsageDatabase(usageDatabasePath: string) {
+  const usageDb = new DatabaseSync(usageDatabasePath);
+  try {
+    usageDb.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)');
+    for (const name of readdirSync(join(relayRoot, 'migrations')).filter((name) => name.endsWith('.sql')).sort()) {
+      usageDb.exec(readFileSync(join(relayRoot, 'migrations', name), 'utf8'));
+      usageDb.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(name);
+    }
+    usageDb.exec("CREATE TABLE relay_deploy_sentinel (value TEXT); INSERT INTO relay_deploy_sentinel VALUES ('preserve-relay');");
+  } finally {
+    usageDb.close();
+  }
+}
+
 export function createDeployScenario(options: {
   pendingMigration?: boolean;
   env?: Record<string, string | undefined>;
@@ -46,45 +108,11 @@ export function createDeployScenario(options: {
   for (const name of readdirSync(join(brokerRoot, 'migrations'))) {
     copyFileSync(join(brokerRoot, 'migrations', name), join(broker, 'migrations', name));
   }
+  const template = databaseTemplate(options.pendingMigration ?? false);
   const databasePath = join(root, 'synthetic.sqlite');
-  const db = new DatabaseSync(databasePath);
-  try {
-    applyBrokerMigrations(db, { through: '0024_allow_unattributed_request_events.sql' });
-    db.exec(`
-      INSERT INTO managed_operations
-        (operation_id, issue_source, subject_ref, state, attempt_count, current_attempt_index, resume_token_hash, auth_expires_at, client_action)
-      VALUES
-        ('ph-mop-v1_synthetic', 'qq', 'synthetic-subject', 'CREATE_UNKNOWN', 1, 1, 'ph-mop-resume-v1_${'a'.repeat(64)}', '2099-01-01', 'wait');
-      INSERT INTO managed_operation_attempts (operation_id, attempt_index, provider_key_name, outcome)
-      VALUES ('ph-mop-v1_synthetic', 1, 'synthetic-provider-key-name', 'unknown');
-    `);
-    for (const name of BROKER_MIGRATION_FILENAMES) {
-      if (name <= '0024_allow_unattributed_request_events.sql' || name.startsWith('0025_')
-        || name.startsWith('0027_') || (options.pendingMigration && name.startsWith('0031_'))) continue;
-      db.exec(readFileSync(join(brokerRoot, 'migrations', name), 'utf8'));
-    }
-    db.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, applied_at TEXT DEFAULT CURRENT_TIMESTAMP)');
-    for (const name of BROKER_MIGRATION_FILENAMES) {
-      if (name.startsWith('0025_') || name.startsWith('0027_') || (options.pendingMigration && name.startsWith('0031_'))) continue;
-      db.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(name);
-    }
-    db.prepare("UPDATE broker_config SET value = ? WHERE key = 'fingerprint_salt'").run(JSON.stringify({ current: { salt: 'synthetic-initialized-salt', version: 1 }, previous: null, rotated_at: null }));
-    db.exec("INSERT INTO installations (installation_id, device_public_key, app_version) VALUES ('synthetic-installation', 'synthetic-public-key', 'synthetic'); CREATE TABLE deploy_sentinel (value TEXT); INSERT INTO deploy_sentinel VALUES ('preserve-me');");
-  } finally {
-    db.close();
-  }
+  writeFileSync(databasePath, template.broker);
   const usageDatabasePath = join(root, 'synthetic-usage.sqlite');
-  const usageDb = new DatabaseSync(usageDatabasePath);
-  try {
-    usageDb.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)');
-    for (const name of readdirSync(join(relayRoot, 'migrations')).filter((name) => name.endsWith('.sql')).sort()) {
-      usageDb.exec(readFileSync(join(relayRoot, 'migrations', name), 'utf8'));
-      usageDb.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(name);
-    }
-    usageDb.exec("CREATE TABLE relay_deploy_sentinel (value TEXT); INSERT INTO relay_deploy_sentinel VALUES ('preserve-relay');");
-  } finally {
-    usageDb.close();
-  }
+  writeFileSync(usageDatabasePath, template.usage);
   const workerPath = join(root, 'worker.json');
   writeFileSync(workerPath, JSON.stringify({
     deployments: 0,

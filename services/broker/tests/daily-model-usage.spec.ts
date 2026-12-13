@@ -75,7 +75,8 @@ describe('daily model usage delivery', () => {
           return responseEvents({ model: JSON.parse(init?.body as string).model, object: 'response', status: 'completed', output: [],
             usage: { input_tokens: photo ? 3000 : 2000, output_tokens: photo ? 1000 : 500, cost: 0 } });
         });
-        expect((await invoke('/v1/classify', { agent_protocol: 6, turn_id: turnId, input })).status).toBe(200);
+        const classified = await invoke('/v1/classify', { agent_protocol: 6, turn_id: turnId, input });
+        expect(classified.status, await classified.text()).toBe(200);
         for (const [path, body] of [
           ['/v1/respond', { agent_protocol: 6, turn_id: turnId,
             input: [{ type: 'configuration_update', reasoning: { effort: 'high' } }, ...input],

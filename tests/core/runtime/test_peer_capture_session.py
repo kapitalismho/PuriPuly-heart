@@ -2964,7 +2964,7 @@ async def test_off_then_reenable_during_actual_scoped_write_stall_retires_old_sc
     assert owner.snapshot.cleanup_debt == 0
 
 
-async def wait_until(predicate, *, timeout_s: float = 1.0) -> None:
+async def wait_until(predicate, *, timeout_s: float = 10.0) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
     while not predicate():

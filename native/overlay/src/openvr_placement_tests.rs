@@ -428,8 +428,7 @@ fn caption_aspect_verifies_wide_or_restores_square_without_moving_the_panel() {
 async fn basic_scroll_submits_compact_images_and_retains_only_successful_replacements() {
     use crate::basic_scroll::{Geometry, WIDTH};
     use crate::{
-        CaptionBlock, CaptionLayoutPolicy, CaptionPresentation, CaptionRenderer,
-        ReadinessCancellation, ReadinessOutcome,
+        CaptionBlock, CaptionLayoutPolicy, CaptionPresentation, CaptionRenderer, ReadinessOutcome,
     };
     use windows::core::Interface;
     use windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC;
@@ -487,7 +486,7 @@ async fn basic_scroll_submits_compact_images_and_retains_only_successful_replace
         assert_eq!(frame.layout().speaker_divider.is_some(), !clear);
         assert_eq!(frame.is_fully_transparent(), clear);
         assert_eq!(
-            renderer.prepare_frame_for_submission(&ReadinessCancellation::default()).await,
+            renderer.wait_frame_ready_for_test().await,
             ReadinessOutcome::Ready
         );
 

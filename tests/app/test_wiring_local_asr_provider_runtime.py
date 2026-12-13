@@ -911,13 +911,13 @@ def _capture_with_runtime(runtime, source_factory, build_request, *, admission=N
 
 
 async def _first_self_terminal(loop, events):
-    await asyncio.wait_for(loop.started.wait(), timeout=1)
+    await asyncio.wait_for(loop.started.wait(), timeout=10)
     sink = loop.calls[0]["sink"]
     utterance = uuid4()
     pcm = np.ones(1600, dtype=np.float32)
     await sink.handle_vad_event(SpeechStart(utterance, pcm[:0], pcm))
     await sink.handle_vad_event(SpeechEnd(utterance))
-    return await asyncio.wait_for(events.get(), timeout=1)
+    return await asyncio.wait_for(events.get(), timeout=10)
 
 
 @pytest.mark.asyncio

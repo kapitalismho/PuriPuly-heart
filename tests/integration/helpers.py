@@ -60,13 +60,6 @@ def require_env(name: str) -> str:
     return value
 
 
-def require_optional_module(module: str, *, reason: str):
-    try:
-        return __import__(module)
-    except ImportError:
-        pytest.skip(reason)
-
-
 def suppressed_runtime_logger() -> SuppressedRuntimeLogger:
     return SuppressedRuntimeLogger()
 
@@ -142,23 +135,6 @@ def require_supported_audio_sample_rate(
 ) -> None:
     if sample_rate_hz != expected_sample_rate_hz:
         pytest.skip(f"unsupported audio sample rate; expected {expected_sample_rate_hz} Hz")
-
-
-def load_required_audio_wav(
-    path: str | Path | None = None,
-    *,
-    expected_sample_rate_hz: int = LOCAL_QWEN_STT_SAMPLE_RATE_HZ,
-) -> tuple[np.ndarray, int]:
-    audio_path = require_test_audio_path(path)
-    try:
-        samples, sample_rate = load_audio_wav(audio_path)
-    except OSError, EOFError, wave.Error:
-        pytest.skip("test audio is unavailable")
-    require_supported_audio_sample_rate(
-        sample_rate,
-        expected_sample_rate_hz=expected_sample_rate_hz,
-    )
-    return samples, sample_rate
 
 
 def qwen_region_from_env() -> QwenRegion:

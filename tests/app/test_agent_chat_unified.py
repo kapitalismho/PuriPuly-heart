@@ -14,8 +14,8 @@ from puripuly_heart.core.lifecycle import LifecycleScope
 from tests.app.test_agent_chat import Records, Responses, answer
 from tests.app.test_agent_chat_control_execution import ExecutionControl, tools_for
 from tests.app.test_agent_chat_tools import catalog as catalog
-from tests.app.test_diagnostic_consumers import PRIVATE, HistorySink, failure
 from tests.core.test_lifecycle_scope import RecordingDiagnosticsSink
+from tests.helpers.agent_chat import PRIVATE, HistorySink, failure
 
 
 def call(identity, family, action, **arguments):

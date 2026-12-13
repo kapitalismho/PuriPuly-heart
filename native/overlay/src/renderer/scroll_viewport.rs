@@ -100,26 +100,6 @@ impl WindowsCaptionRenderer {
         images
     }
 
-    #[cfg(test)]
-    pub(super) fn bound_images(
-        &self,
-    ) -> windows::core::Result<Vec<(&'static str, ID3D11Texture2D)>> {
-        let texture =
-            |bitmap: &ID2D1Bitmap1| unsafe { bitmap.GetSurface()?.cast::<ID3D11Texture2D>() };
-        let selected: ID2D1Bitmap1 = unsafe { self.d2d_context.GetTarget()? }.cast()?;
-        let mut images = vec![
-            ("context_target", texture(&selected)?),
-            ("primary_bitmap", texture(&self.target_bitmap)?),
-        ];
-        if let Some((_, bitmap)) = &self.viewport.alternate {
-            images.push(("alternate_bitmap", texture(bitmap)?));
-        }
-        if let Some((_, bitmap)) = &self.viewport.column {
-            images.push(("column_bitmap", texture(bitmap)?));
-        }
-        Ok(images)
-    }
-
     pub(super) fn prepare_viewport(&mut self, g: Geometry) -> Result<(), CaptionRenderError> {
         if self.viewport.geometry != Some(g) {
             g.check_viewport_extent(axis_limit(&self._d3d_device))?;

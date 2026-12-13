@@ -37,7 +37,7 @@ from tests.core.runtime.test_peer_capture_session import (
     wait_until,
 )
 from tests.core.test_peer_caption_lifecycle import ControlledBackend, idle
-from tests.core.test_peer_overlay_policy import Surface, Timeline, presenter_for
+from tests.helpers.caption_timeline import Surface, Timeline, presenter_for
 from tests.helpers.fakes import RecordingOscQueue
 from tests.helpers.scoped_provider_sessions import FakeScribeWebSocket, _owned_deepgram_events
 from tests.helpers.translation_owners import compose_translation_test_harness
