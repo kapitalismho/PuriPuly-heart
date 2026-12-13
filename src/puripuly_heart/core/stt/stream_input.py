@@ -41,7 +41,9 @@ class STTStreamInputMap:
                 raise ValueError("stream capture epoch changed without retirement")
             epoch = span.capture_epoch
             if frontier is not None and start > frontier:
-                raise ValueError("stream source discontinuity")
+                pause = span.discontinuity_before
+                if first is not None or pause is None or not pause.command_pause:
+                    raise ValueError("stream source discontinuity")
             left = start if frontier is None else max(start, frontier)
             if left < end:
                 if first is None:
@@ -57,9 +59,10 @@ class STTStreamInputMap:
     def commit(self, write: STTStreamWrite) -> None:
         if self._capture_epoch is None:
             self._capture_epoch = write.capture_epoch
-            self._source_start = write.source_start
         if write.capture_epoch != self._capture_epoch:
             raise ValueError("stream capture epoch changed during write")
+        if self._source_frontier is None or write.source_start > self._source_frontier:
+            self._source_start = write.source_start
         self._source_frontier = write.source_end
         self.sent_samples += write.sample_count
         self.sent_bytes += write.sample_count * 2

@@ -33,6 +33,7 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureTargetResolution,
     PeerCaptureTargetStatus,
 )
+from puripuly_heart.core.peer_sharing.sender import SelfSourceSender
 from puripuly_heart.core.runtime.audio_vad_loop import run_audio_vad_loop
 from puripuly_heart.core.runtime.direct_voice import DirectVoiceChannel, DirectVoiceSnapshot
 from puripuly_heart.core.runtime.direct_voice_capture import DIRECT_VOICE_PROVIDER_ID
@@ -264,6 +265,24 @@ def _self_config(*targets: str) -> SelfCaptureSessionConfig:
     return SelfCaptureSessionConfig(
         DIRECT_VOICE_PROVIDER_ID, ("voice",), ("voice", *targets), ("mic",), 16_000
     )
+
+
+async def test_translated_audio_without_self_originals_does_not_displace_listener_audio():
+    source = _Source()
+    live = _CaptureChannel("self", ("en",))
+    capture = _self_capture(lambda _: source, lambda _: live)
+    readiness = []
+    sender = SelfSourceSender(lambda *_: pytest.fail("unexpected original"), readiness.append)
+    sender.set_scope("room")
+    capture.bind_source_sender(sender)
+    try:
+        assert (await capture.apply_intent(_self_config("en"), enabled=True)).effective_active
+        _, session = await live.next_session()
+        await source.push(np.full(512, 0.5, dtype=np.float32))
+        assert await session.next_audio() == _pcm(16_384)
+        assert not sender.ready and True not in readiness
+    finally:
+        await capture.close()
 
 
 async def test_self_mute_packets_admit_real_pause_and_drain_only_synthetic_silence():

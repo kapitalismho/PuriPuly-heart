@@ -63,7 +63,7 @@ def list_windows_processes() -> tuple[WindowsProcessEntry, ...]:
 
 
 def snapshot_windows_processes(
-    *, executable_basename: str | None = None
+    *, executable_basename: str | None = None, report_unresolved: bool = False
 ) -> tuple[WindowsProcessRecord, ...]:
     api = _api()
     current_user_sid = None
@@ -73,6 +73,13 @@ def snapshot_windows_processes(
     records: list[WindowsProcessRecord] = []
     for entry in list_windows_processes():
         native_path = _native_executable_path(api, entry.pid, path_buffer)
+        if report_unresolved and not native_path and entry.image_name.casefold() == folded_basename:
+            records.append(
+                WindowsProcessRecord(
+                    entry.pid, entry.parent_pid, entry.image_name, None, False, None
+                )
+            )
+            continue
         if folded_basename is not None and (
             native_path is None or ntpath.basename(native_path).casefold() != folded_basename
         ):

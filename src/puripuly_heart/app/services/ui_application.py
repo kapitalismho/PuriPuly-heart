@@ -92,6 +92,7 @@ from puripuly_heart.core.runtime.oauth import OAuthRuntime
 from puripuly_heart.core.updater import check_for_update
 
 if TYPE_CHECKING:
+    from puripuly_heart.app.ports.peer_sharing import PeerSharingActions
     from puripuly_heart.app.services.application_control import ApplicationControlOwner
 
 
@@ -310,6 +311,7 @@ class UiApplicationBoundary:
         photo_status_provider: Callable[..., Awaitable[PhotoStatusSnapshot]] | None = None,
         http_extension_registry: object | None = None,
         scene_observation_provider: Callable[[], dict[str, object] | None] | None = None,
+        peer_sharing_provider: Callable[[], PeerSharingActions | None] | None = None,
         runtime_control_authority: Callable[[str, asyncio.Task | None], bool | None] | None = None,
         runtime_control_activity: Callable[[], tuple[tuple[str, bool], ...]] | None = None,
         settings_results: SettingsTransactionResultOwner | None = None,
@@ -336,6 +338,7 @@ class UiApplicationBoundary:
         self._output_status_provider = output_status_provider
         self._photo_status_provider = photo_status_provider
         self._scene_observation_provider = scene_observation_provider
+        self._peer_sharing_provider = peer_sharing_provider
         self._runtime_control_authority = runtime_control_authority
         self._runtime_control_activity = runtime_control_activity
         self._translation_selection_intent = 0
@@ -402,6 +405,9 @@ class UiApplicationBoundary:
 
     def attach_control(self, control: ApplicationControlOwner) -> None:
         self._control = control
+
+    def peer_sharing(self) -> PeerSharingActions | None:
+        return self._peer_sharing_provider() if self._peer_sharing_provider is not None else None
 
     def agent_chat(self) -> AgentChatPort | None:
         return self._agent_chat

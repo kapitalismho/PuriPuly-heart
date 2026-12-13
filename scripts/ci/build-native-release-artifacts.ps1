@@ -185,6 +185,7 @@ function Assert-NativeInstalledRuntime {
     $ort = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.kanaria_worker_executable) `
         -ArgumentList @("--check-ort", (Join-Path $RuntimeRoot $layout.kanaria_ort_dll)) -StateRoot $StateRoot
     if ($ort.Output -ne $kanariaOrtVersion) { throw "$Label Kanaria ONNX Runtime version mismatch: $($ort.Output)" }
+    & (Join-Path $PSScriptRoot "stage-p2p-helper.ps1") -RuntimeRoot $RuntimeRoot -Verify
 }
 
 function Remove-InstallerLifecycleInstallations {
@@ -334,7 +335,8 @@ function Invoke-InstallerLifecycle {
         $manifest = Get-Content -LiteralPath (Join-Path $OutputDir "native-artifact-manifest.json") -Raw -Encoding utf8 | ConvertFrom-Json
         $repairPaths = @(
             "openvr_api.dll", "site-packages\soxr\soxr.dll", "app\puripuly_heart\data\fonts\NotoSansCJK-Medium.ttc",
-            "third_party\soxr\COPYING.LGPL-2.1.txt"
+            "third_party\soxr\COPYING.LGPL-2.1.txt", "p2p\helper.cjs",
+            "p2p\node_modules\udx-native\prebuilds\win32-x64\udx-native.node"
         ) + @($manifest.inventory | Where-Object { $_.path -like "third_party/soxr/*.zip" } | ForEach-Object { $_.path })
         foreach ($phase in @("installed", "reinstalled")) {
             $log = Join-Path $state "$phase.log"
@@ -351,6 +353,10 @@ function Invoke-InstallerLifecycle {
                 $path = Join-Path $install $record.path
                 if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
                     throw "$phase native payload missing: $($record.path)"
+                }
+                if ($record.path.StartsWith("p2p/") -and
+                    (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $record.sha256) {
+                    throw "$phase changed P2P payload: $($record.path)"
                 }
             }
             $settings = Get-Content -LiteralPath $config -Raw -Encoding utf8 | ConvertFrom-Json
@@ -478,6 +484,21 @@ try {
     $packagingPruning = Join-Path $evidenceRoot "native-packaging-pruning.json"
     if (-not (Test-Path -LiteralPath $packagingPruning -PathType Leaf)) {
         throw "Native release cleanup requires matching packaging evidence: $packagingPruning. With -SkipNativeBuild, retain the candidate build's evidence under -BuildRoot."
+    }
+    $manifest = Get-Content -LiteralPath (Join-Path $OutputDir "native-artifact-manifest.json") -Raw | ConvertFrom-Json
+    $packagedHelper = @{}
+    foreach ($record in $manifest.inventory) {
+        if ($record.path.StartsWith("p2p/")) { $packagedHelper.Add($record.path, $record.sha256) }
+    }
+    $stagedHelper = @(Get-ChildItem -LiteralPath (Join-Path $OutputDir "p2p") -Recurse -File -Force)
+    if ($stagedHelper.Count -eq 0 -or $stagedHelper.Count -ne $packagedHelper.Count) {
+        throw "Native release requires the final artifact manifest to inventory the packaged P2P helper."
+    }
+    foreach ($file in $stagedHelper) {
+        $relative = [IO.Path]::GetRelativePath($OutputDir, $file.FullName).Replace('\', '/')
+        if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $packagedHelper[$relative]) {
+            throw "Packaged P2P file differs from the native artifact manifest: $relative"
+        }
     }
     $nativeModule = "puripuly_heart.release_evidence.native_distribution"
     Invoke-Checked -FilePath $ToolPython -ArgumentList @(

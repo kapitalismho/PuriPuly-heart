@@ -482,11 +482,7 @@ async def test_listen_reports_source_only_through_gpu_and_cpu_template_failures(
     ]
     assert requests.count("/apply-template") == 2
     failure = gemma.snapshot.failure_diagnostics
-    assert failure.category == "lifecycle" and failure.code == "model_assets.runtime_failed"
-    assert any(
-        cause.category == "service_unavailable" and cause.status_code == 503
-        for cause in failure.causes
-    )
+    assert failure.category == "service_unavailable" and failure.status_code == 503
     assert not host.app.state().translation_enabled
     await asyncio.wait_for(host.loop.started.wait(), 2)
     call = host.loop.calls[-1]

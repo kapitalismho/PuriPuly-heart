@@ -7,9 +7,12 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
+from typing import BinaryIO
 
 _READ_CHUNK_BYTES = 65536
+_FILE_PROCESS_IDS_USING_FILE_INFORMATION = 47
 _ANCHOR_BYTES = 64
 _NAME_SKEW_FUTURE_S = 120.0
 _NAME_BEFORE_START_TOLERANCE_S = 5.0
@@ -22,6 +25,44 @@ _LOG_NAME = re.compile(r"^output_log_(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d
 
 class VrchatSceneLogTruncated(Exception):
     pass
+
+
+@cache
+def _query_file_processes():
+    import ctypes
+
+    query = ctypes.WinDLL("ntdll").NtQueryInformationFile
+    query.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.c_int,
+    ]
+    query.restype = ctypes.c_long
+    return query
+
+
+def process_holds_log(pid: int, stream: BinaryIO) -> bool:
+    if os.name != "nt":
+        return False
+    import ctypes
+    import msvcrt
+
+    io_status = (ctypes.c_size_t * 2)()
+    info = (ctypes.c_size_t * 129)()
+    status = _query_file_processes()(
+        msvcrt.get_osfhandle(stream.fileno()),
+        ctypes.byref(io_status),
+        ctypes.byref(info),
+        ctypes.sizeof(info),
+        _FILE_PROCESS_IDS_USING_FILE_INFORMATION,
+    )
+    return (
+        status == 0
+        and info[0] < len(info)
+        and any(info[index] == pid for index in range(1, info[0] + 1))
+    )
 
 
 def default_vrchat_log_directory() -> Path:
@@ -111,6 +152,9 @@ class VrchatSceneLogTailer[T]:
     log_directory: Path
     project_line: Callable[[str], T | None]
     read_chunk_bytes: int = _READ_CHUNK_BYTES
+    verify_owner: Callable[[BinaryIO], bool] | None = field(default=None, repr=False)
+    owner_verified: bool = field(default=False, init=False)
+    unique_candidate: bool = field(default=False, init=False)
     _path: Path | None = field(default=None, init=False, repr=False)
     _offset: int = field(default=0, init=False, repr=False)
     _pending_text: str = field(default="", init=False, repr=False)
@@ -156,6 +200,37 @@ class VrchatSceneLogTailer[T]:
             )
         return tuple(found)
 
+    def select_log(self, create_time: float) -> VrchatSceneLogCandidate | None:
+        candidates = self.scan_candidates(create_time=create_time)
+        now = time.time()
+        selected = select_vrchat_log(candidates, create_time=create_time, now=now)
+        verify = self.verify_owner
+        if verify is None:
+            return selected
+        if selected is not None and len(candidates) == 1:
+            self.unique_candidate = True
+            return selected
+        self.unique_candidate = False
+        held = None
+        for candidate in candidates:
+            if candidate.name_time > now + _NAME_SKEW_FUTURE_S:
+                continue
+            try:
+                with candidate.path.open("rb") as stream:
+                    if not verify(stream):
+                        continue
+            except FileNotFoundError:
+                continue
+            if held is not None:
+                return selected
+            held = candidate
+        self.unique_candidate = held is not None
+        return held or selected
+
+    def _owned(self, stream: BinaryIO) -> bool:
+        verify = self.verify_owner
+        return self.unique_candidate and verify is not None and verify(stream)
+
     def begin_replay(self, path: Path) -> list[T]:
         self._path = path
         self._offset = 0
@@ -164,39 +239,34 @@ class VrchatSceneLogTailer[T]:
         self._identity = None
         self._anchor = b""
         self._observed_mtime = None
-        return self._consume(path, 0)
+        with path.open("rb") as stream:
+            self.owner_verified = self._owned(stream)
+            return self._consume(stream, 0)
 
     def read_new_lines(self) -> list[T]:
         path = self._path
         if path is None:
             return []
-        status = path.stat()
-        if self._identity is not None and (status.st_dev, status.st_ino) != self._identity:
-            raise VrchatSceneLogTruncated(str(path))
-        if status.st_size < self._offset:
-            raise VrchatSceneLogTruncated(str(path))
-        if not self._anchor_matches(path):
-            raise VrchatSceneLogTruncated(str(path))
-        if status.st_size == self._offset:
-            if self._observed_mtime is not None and status.st_mtime != self._observed_mtime:
-                raise VrchatSceneLogTruncated(str(path))
-            return []
-        return self._consume(path, self._offset)
+        with path.open("rb") as stream:
+            if self.verify_owner is not None:
+                previously_owned = self.owner_verified
+                self.owner_verified = self._owned(stream)
+                if self.owner_verified and not previously_owned:
+                    raise VrchatSceneLogTruncated()
+            status = os.fstat(stream.fileno())
+            if (status.st_dev, status.st_ino) != self._identity or status.st_size < self._offset:
+                raise VrchatSceneLogTruncated()
+            if self._anchor:
+                stream.seek(self._offset - len(self._anchor))
+                if stream.read(len(self._anchor)) != self._anchor:
+                    raise VrchatSceneLogTruncated()
+            if status.st_size == self._offset:
+                if self._observed_mtime is not None and status.st_mtime != self._observed_mtime:
+                    raise VrchatSceneLogTruncated()
+                return []
+            return self._consume(stream, self._offset)
 
-    def _record_observation(self, path: Path) -> None:
-        status = path.stat()
-        self._identity = (status.st_dev, status.st_ino)
-        self._observed_mtime = status.st_mtime
-
-    def _anchor_matches(self, path: Path) -> bool:
-        anchor = self._anchor
-        if not anchor:
-            return True
-        with open(path, "rb") as stream:
-            stream.seek(self._offset - len(anchor))
-            return stream.read(len(anchor)) == anchor
-
-    def _consume(self, path: Path, start: int) -> list[T]:
+    def _consume(self, stream: BinaryIO, start: int) -> list[T]:
         decoder = self._decoder
         if decoder is None:
             decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -204,32 +274,33 @@ class VrchatSceneLogTailer[T]:
         partial = [self._pending_text] if self._pending_text else []
         results: list[T] = []
         offset = start
-        with open(path, "rb") as stream:
-            stream.seek(start)
-            while True:
-                chunk = stream.read(self.read_chunk_bytes)
-                if not chunk:
-                    break
-                offset += len(chunk)
-                if len(chunk) >= _ANCHOR_BYTES:
-                    self._anchor = chunk[-_ANCHOR_BYTES:]
-                else:
-                    self._anchor = (self._anchor + chunk)[-_ANCHOR_BYTES:]
-                parts = decoder.decode(chunk, False).split("\n")
-                tail = parts.pop()
-                if parts and partial:
-                    partial.append(parts[0])
-                    parts[0] = "".join(partial)
-                    partial.clear()
-                for line in parts:
-                    result = self.project_line(line.removesuffix("\r"))
-                    if result is not None:
-                        results.append(result)
-                if tail:
-                    partial.append(tail)
+        stream.seek(start)
+        while True:
+            chunk = stream.read(self.read_chunk_bytes)
+            if not chunk:
+                break
+            offset += len(chunk)
+            if len(chunk) >= _ANCHOR_BYTES:
+                self._anchor = chunk[-_ANCHOR_BYTES:]
+            else:
+                self._anchor = (self._anchor + chunk)[-_ANCHOR_BYTES:]
+            parts = decoder.decode(chunk, False).split("\n")
+            tail = parts.pop()
+            if parts and partial:
+                partial.append(parts[0])
+                parts[0] = "".join(partial)
+                partial.clear()
+            for line in parts:
+                result = self.project_line(line.removesuffix("\r"))
+                if result is not None:
+                    results.append(result)
+            if tail:
+                partial.append(tail)
         self._pending_text = "".join(partial)
         self._offset = offset
-        self._record_observation(path)
+        status = os.fstat(stream.fileno())
+        self._identity = (status.st_dev, status.st_ino)
+        self._observed_mtime = status.st_mtime
         return results
 
 
@@ -239,5 +310,6 @@ __all__ = [
     "VrchatSceneLogTruncated",
     "default_vrchat_log_directory",
     "log_start_time",
+    "process_holds_log",
     "select_vrchat_log",
 ]

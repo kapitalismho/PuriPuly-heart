@@ -97,6 +97,13 @@ def build_parser() -> argparse.ArgumentParser:
         "soxr-runtime-check",
         help="Verify the packaged soxr runtime contract and smoke resample",
     )
+    p2p_transport_check = sub.add_parser(
+        "p2p-transport-check",
+        help="Check the opt-in P2P transport using stdin and stdout JSONL",
+    )
+    p2p_transport_check.add_argument(
+        "--duration", type=int, default=120, help="Run for at most 1–900 seconds (default: 120)"
+    )
     sub.add_parser(
         "hf-xet-runtime-check",
         help="Verify the packaged Hugging Face/Xet runtime",
@@ -432,6 +439,12 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "p2p-transport-check" and not args.version:
+        if not 1 <= args.duration <= 900:
+            parser.error("--duration must be between 1 and 900 seconds")
+        from puripuly_heart.app.p2p_transport_check import run_transport_check
+
+        return run_transport_check(args.duration)
     if args.command == "hf-xet-download-worker":
         from puripuly_heart.core.local_asr.local_stt_huggingface_xet_adapter import (
             run_huggingface_xet_worker,

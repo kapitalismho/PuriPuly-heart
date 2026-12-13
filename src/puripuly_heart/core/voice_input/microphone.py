@@ -223,7 +223,13 @@ class SharedMicrophone:
                             return
                 elif (lease := self.conversation) is not None:
                     if self._reset:
-                        loss = AudioCaptureDiscontinuity("unknown_loss", self._boundary_at)
+                        loss = (
+                            frame.discontinuity_before
+                            or (span.discontinuity_before if span else None)
+                            or AudioCaptureDiscontinuity(
+                                "unknown_loss", self._boundary_at, command_pause=True
+                            )
+                        )
                         frame = replace(
                             frame,
                             discontinuity_before=loss,

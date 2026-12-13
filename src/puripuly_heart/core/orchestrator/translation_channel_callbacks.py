@@ -217,6 +217,7 @@ class TranslationChannelOwnerCallbacks:
                 return
             if (
                 channel == "self"
+                and not event.self_read_only
                 and event.outcome in ("final", "empty")
                 and stream not in self._self_obsolete_streams
             ):
@@ -231,6 +232,8 @@ class TranslationChannelOwnerCallbacks:
                 return
             if event.outcome != "final" or not event.unit.text:
                 return
+            if event.on_self_admission is not None:
+                event.on_self_admission(event.unit)
             await self._require_self().handle_recognition_unit(event.unit)
 
     def _recognition_stream_is_current(self, stream: RecognitionStreamIdentity) -> bool:

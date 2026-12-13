@@ -4,6 +4,7 @@ from typing import Literal, TypeAlias
 
 SpeechBoundaryReason: TypeAlias = Literal[
     "silence",
+    "decay",
     "soft_pause",
     "max_duration",
     "source_eof",

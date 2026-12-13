@@ -24,6 +24,9 @@
 #if !FileExists(LocalASRModelsInclude)
   #error Generate the canonical CPU ASR model include before compiling Setup.
 #endif
+#if !FileExists(MyPackagedAppDir + "\p2p\node.exe") || !FileExists(MyPackagedAppDir + "\p2p\helper.cjs") || !FileExists(MyPackagedAppDir + "\p2p\node_modules\udx-native\prebuilds\win32-x64\udx-native.node")
+  #error Native packaging requires the staged Windows x64 P2P helper and its UDX binding.
+#endif
 #define AppIconRelativePath PackagedApplicationRoot + "puripuly_heart\data\icons\icon.ico"
 #define NotoCjkFontRelativePath PackagedApplicationRoot + "puripuly_heart\data\fonts\NotoSansCJK-Medium.ttc"
 
