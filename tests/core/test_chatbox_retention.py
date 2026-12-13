@@ -254,3 +254,32 @@ def test_overflowing_preview_keeps_previous_for_its_correction() -> None:
 
     first = f"{'a' * 30} ({'b' * 30})"
     assert sender.sent == [first, f"{'c' * 40} ({'d' * 40})", f"{first}\nc (d)"]
+
+
+@pytest.mark.parametrize(
+    ("translation_len", "preview_pages"),
+    [
+        (71, [f"{'c' * 70} ({'d' * 71})"]),
+        (72, ["c" * 70]),
+    ],
+)
+@pytest.mark.parametrize("expired", [False, True])
+def test_paginated_preview_keeps_previous_for_its_correction(
+    translation_len: int, preview_pages: list[str], expired: bool
+) -> None:
+    paginator, sender, clock = _paginator()
+    utterance_id = uuid.uuid4()
+
+    paginator.enqueue(_speech("하나", "one", clock, turn_order=0))
+    if expired:
+        clock.advance(16)
+    paginator.enqueue(
+        _speech("c" * 70, "d" * translation_len, clock, utterance_id=utterance_id, turn_order=1)
+    )
+    paginator.enqueue(_speech("c", "d", clock, utterance_id=utterance_id, revision=1, turn_order=1))
+    clock.advance(paginator.page_interval_s)
+    paginator.process_due()
+    paginator.enqueue(_speech("셋", "three", clock, turn_order=2))
+
+    correction = "c (d)" if expired else "하나 (one)\nc (d)"
+    assert sender.sent == ["하나 (one)", *preview_pages, correction, "c (d)\n셋 (three)"]
