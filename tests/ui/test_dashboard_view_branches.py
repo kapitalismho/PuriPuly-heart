@@ -11,7 +11,6 @@ ft = pytest.importorskip("flet")
 from puripuly_heart.app.ports.ui_models import ManagedGemmaDashboardNotice
 from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
-from puripuly_heart.core.readings import ReadingAnnotation, ReadingSpan
 from puripuly_heart.domain.events import SelfTurnPresentation, SelfTurnTargetPresentation
 from puripuly_heart.domain.models import Translation
 from puripuly_heart.ui.components.language_modal import COLOR_ACTIVE_CONTROL, LanguageModal
@@ -20,7 +19,6 @@ from puripuly_heart.ui.dashboard.contract import (
     DashboardCaptureIntents,
     DashboardTranslationIntents,
 )
-from puripuly_heart.ui.event_projection import CaptionReadingUpdate
 from puripuly_heart.ui.gpu_notice import GpuDashboardNotice
 from puripuly_heart.ui.overlay_peer_contract import (
     OverlayPeerConsumerContract,
@@ -2643,49 +2641,3 @@ def test_dashboard_api_key_warnings_use_translation_tone(
     assert view.display_card.display_metadata_calls[-1].get("as_translation") is True
     assert view._current_display_text == warn_llm
     assert view._peer_showing_warning is False
-
-
-def test_dashboard_late_reading_only_decorates_visible_turn_target_and_revision():
-    view = dashboard_module.DashboardView()
-    parent = uuid4()
-    target = SelfTurnTargetPresentation("ja", 1, "ready", Translation(parent, "東京"))
-    turn = SelfTurnPresentation(
-        parent, 1, 1, 2, 1, "東京", "zh-CN", True, "complete", (target,), 0.0
-    )
-    view.set_self_turn(replace(turn, revision=1))
-    label = view.display_card._display_text
-    ordinary_size = label.size
-    assert label.value == "東京" and not label.reserve_readings and not label.reading_runs
-    view.set_self_turn(turn, translation_reading_eligible=True)
-    assert label.reserve_readings and not label.reading_runs and label.size == ordinary_size
-    reading = ReadingAnnotation(
-        "東京", (ReadingSpan(0, 2, "東京", "とうきょう", "ja", "furigana"),)
-    )
-    update = CaptionReadingUpdate(parent, "東京", True, "ja", 2, reading)
-    for stale in (
-        replace(update, utterance_id=uuid4()),
-        replace(update, text="京都"),
-        replace(update, translated=False),
-        replace(update, target_language="zh-CN"),
-        replace(update, revision=1),
-    ):
-        view.apply_caption_reading(stale)
-        assert not label.reading_runs
-    view.apply_caption_reading(update)
-    assert label is view.display_card._display_text and label.value == "東京"
-    assert label.reading_runs == [("東京", "とうきょう")]
-    assert label.size == ordinary_size
-    view.apply_caption_reading(replace(update, annotation=None))
-    assert label.value == "東京" and not label.reading_runs and not label.reserve_readings
-    assert label.size == ordinary_size
-    view.apply_caption_reading(replace(update, annotation=ReadingAnnotation.plain("東京")))
-    assert not label.reserve_readings and not label.reading_runs
-    view.apply_caption_reading(
-        replace(update, annotation=ReadingAnnotation.plain("東京"), eligible=True)
-    )
-    assert label.reserve_readings and not label.reading_runs
-    view.apply_caption_reading(replace(update, annotation=ReadingAnnotation.plain("別")))
-    assert label.value == "東京" and not label.reserve_readings and not label.reading_runs
-    view.set_display_text("東京", utterance_id=uuid4())
-    view.apply_caption_reading(update)
-    assert not label.reading_runs

@@ -5,9 +5,7 @@ from typing import Callable
 from uuid import UUID
 
 import flet as ft
-from puri_scroll import PuriReadingText
 
-from puripuly_heart.core.readings import ReadingAnnotation
 from puripuly_heart.ui import motion
 from puripuly_heart.ui.dashboard.contract import InputActivityEffect
 from puripuly_heart.ui.flet_runtime import (
@@ -17,7 +15,6 @@ from puripuly_heart.ui.flet_runtime import (
 )
 from puripuly_heart.ui.fonts import TypeFace, metrics_strut_typeface
 from puripuly_heart.ui.i18n import t
-from puripuly_heart.ui.reading_text import apply_readings
 from puripuly_heart.ui.theme import (
     COLOR_DISPLAY_SOURCE,
     COLOR_NEUTRAL_DARK,
@@ -144,8 +141,6 @@ class DisplayCard(ft.Container):
         self._showing_status = True
         self._source_value = _status_label(self._status)
         self._translation_value: str | None = None
-        self._caption_reading: ReadingAnnotation | None = None
-        self._reading_eligible = False
         self._source_face = TypeFace(None, None)
         self._translation_face: TypeFace | None = None
         self._debug_prefix: str | None = None
@@ -165,7 +160,7 @@ class DisplayCard(ft.Container):
         initial_size, initial_max_lines = _display_layout_for_length(
             _weighted_len(self._source_value)
         )
-        self._display_text = PuriReadingText(
+        self._display_text = ft.Text(
             self._source_value,
             size=initial_size,
             weight=DISPLAY_MESSAGE_WEIGHT,
@@ -428,8 +423,6 @@ class DisplayCard(ft.Container):
             and self._translation_value == translation_text
             and self._translation_face == visible_translation_face
         ):
-            if self._sync_reading() and self._motion_mounted:
-                update_control_if_mounted(self._display_text)
             return
         self._display_turn = turn
         self._showing_status = False
@@ -552,27 +545,6 @@ class DisplayCard(ft.Container):
             self._translation_face = None
             self._sync_display(animate=False)
 
-    def set_caption_reading(
-        self, annotation: ReadingAnnotation | None, *, eligible: bool, repaint: bool = True
-    ) -> None:
-        self._caption_reading = annotation
-        self._reading_eligible = eligible
-        if repaint and self._sync_reading() and self._motion_mounted:
-            update_control_if_mounted(self._display_text)
-
-    def _sync_reading(self) -> bool:
-        annotation = None if self._showing_notice or self._showing_status else self._caption_reading
-        text = self._display_text.value or ""
-        return apply_readings(
-            self._display_text,
-            annotation,
-            eligible=not self._showing_notice
-            and not self._showing_status
-            and self._reading_eligible,
-            reading_size=max(14, (self._display_text.size or 20) * 22 / 41),
-            offset=len(text) - len(annotation.text) if annotation else 0,
-        )
-
     def _sync_display(
         self, *, enter: bool = False, notice_changed: bool = False, animate: bool = True
     ) -> None:
@@ -614,17 +586,11 @@ class DisplayCard(ft.Container):
         color = DISPLAY_MESSAGE_COLOR if show_as_message else DISPLAY_SOURCE_COLOR
         weight = DISPLAY_MESSAGE_WEIGHT if show_as_message else DISPLAY_SOURCE_WEIGHT
         tracking = _display_tracking(face.letter_spacing)
-        same_text = self._display_text.value == visible_text
-        self._display_text.value = visible_text
-        same_size = self._display_text.size == new_size
-        self._display_text.size = new_size
-        reading_changed = self._sync_reading()
         if (
             not (enter and animate)
             and (animate or not motion.is_animating(self._display_content))
-            and same_text
-            and same_size
-            and not reading_changed
+            and self._display_text.value == visible_text
+            and self._display_text.size == new_size
             and self._display_text.color == color
             and self._display_text.weight == weight
             and self._display_text.font_family == face.font_family
@@ -632,6 +598,8 @@ class DisplayCard(ft.Container):
         ):
             return
 
+        self._display_text.value = visible_text
+        self._display_text.size = new_size
         self._display_text.max_lines = new_max_lines
         self._display_text.color = color
         self._display_text.weight = weight

@@ -39,7 +39,6 @@ class _HeadlessDashboard:
         language_code: str | None = None,
         debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
-        reading_eligible: bool = False,
     ) -> bool:
         self.transcript = text
         return True
@@ -51,18 +50,11 @@ class _HeadlessDashboard:
         language_code: str | None = None,
         debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
-        reading_eligible: bool = False,
     ) -> bool:
         self.translation = text
         return True
 
-    def publish_self_turn(
-        self,
-        snapshot: SelfTurnPresentation,
-        *,
-        source_reading_eligible: bool = False,
-        translation_reading_eligible: bool = False,
-    ) -> bool:
+    def publish_self_turn(self, snapshot: SelfTurnPresentation) -> bool:
         self.transcript = snapshot.source_text
         self.translation = (
             "\n".join(

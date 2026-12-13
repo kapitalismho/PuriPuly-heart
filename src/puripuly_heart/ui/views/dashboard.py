@@ -55,7 +55,6 @@ from puripuly_heart.ui.dashboard.renderer import (
     DASHBOARD_SHELL_SPACING,
     compose_dashboard_surface,
 )
-from puripuly_heart.ui.event_projection import CaptionReadingUpdate
 from puripuly_heart.ui.flet_runtime import control_page
 from puripuly_heart.ui.fonts import TypeFace, font_for_language, locale_body_letter_spacing
 from puripuly_heart.ui.gpu_notice import GpuDashboardNotice, GpuNoticeAction
@@ -131,10 +130,6 @@ class DashboardView(ft.Column):
         self._current_display_text: str | None = None
         self._primary_display_revision = 0
         self._pending_submit_echo: str | None = None
-        self._caption_identity: tuple[UUID | None, str, bool] | None = None
-        self._caption_self_revision: int | None = None
-        self._caption_target: str | None = None
-        self._caption_has_reading = False
         self._process_capture_warning_display_revision: int | None = None
 
         # Current language settings
@@ -664,7 +659,6 @@ class DashboardView(ft.Column):
             self._pending_submit_echo = None
             self._primary_display_revision += 1
             self._current_display_text = None
-            self._bind_caption(None, "", False)
 
     def set_languages_from_codes(
         self,
@@ -843,43 +837,6 @@ class DashboardView(ft.Column):
                 self._peer_showing_warning = False
                 self._sync_overlay_peer_buttons()
 
-    def _bind_caption(
-        self,
-        utterance_id: UUID | None,
-        text: str,
-        translated: bool,
-        *,
-        revision: int | None = None,
-        target: str | None = None,
-        eligible: bool = False,
-    ) -> None:
-        identity = (utterance_id, text, translated) if utterance_id is not None else None
-        if (identity, revision, target) != (
-            self._caption_identity,
-            self._caption_self_revision,
-            self._caption_target,
-        ) or eligible != self._caption_has_reading:
-            self._caption_identity = identity
-            self._caption_self_revision = revision
-            self._caption_target = target
-            if self._caption_has_reading or eligible:
-                self.display_card.set_caption_reading(None, eligible=eligible, repaint=False)
-            self._caption_has_reading = eligible
-
-    def apply_caption_reading(self, update: CaptionReadingUpdate) -> None:
-        if self._caption_identity != (update.utterance_id, update.text, update.translated):
-            return
-        if self._caption_self_revision is not None and (
-            update.revision != self._caption_self_revision
-            or (update.translated and update.target_language != self._caption_target)
-        ):
-            return
-        annotation = update.annotation
-        if annotation is not None and annotation.text != update.text:
-            annotation = None
-        self._caption_has_reading = update.eligible or annotation is not None
-        self.display_card.set_caption_reading(annotation, eligible=update.eligible)
-
     def set_display_text(
         self,
         text: str,
@@ -890,7 +847,6 @@ class DashboardView(ft.Column):
         as_translation: bool = False,
         utterance_id: UUID | None = None,
         animate: bool = True,
-        reading_eligible: bool = False,
     ) -> None:
         """Update the display card primary line with new text."""
         pending_echo = self._pending_submit_echo
@@ -899,7 +855,6 @@ class DashboardView(ft.Column):
         self._current_display_text = text
         echo = utterance_id is not None and pending_echo == text
         face = self._typeface(language_code)
-        self._bind_caption(utterance_id, text, False, eligible=reading_eligible)
         self.display_card.set_display(
             text,
             is_error=is_error,
@@ -919,12 +874,10 @@ class DashboardView(ft.Column):
         language_code: str | None = None,
         debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
-        reading_eligible: bool = False,
     ) -> None:
         """Update the display card translation line."""
         self._pending_submit_echo = None
         face = self._typeface(language_code)
-        self._bind_caption(utterance_id, text or "", True, eligible=reading_eligible)
         self.display_card.set_display_translation(
             text,
             font_family=face.font_family,
@@ -933,13 +886,7 @@ class DashboardView(ft.Column):
             utterance_id=utterance_id,
         )
 
-    def set_self_turn(
-        self,
-        snapshot: SelfTurnPresentation,
-        *,
-        source_reading_eligible: bool = False,
-        translation_reading_eligible: bool = False,
-    ) -> None:
+    def set_self_turn(self, snapshot: SelfTurnPresentation) -> None:
         previous = getattr(self, "_self_turn_snapshot", None)
         if previous is not None:
             order = (snapshot.turn_generation, snapshot.turn_order)
@@ -961,16 +908,6 @@ class DashboardView(ft.Column):
             and primary.source_revision == snapshot.source_revision
             and snapshot.status not in ("cancelled", "expired")
             else None
-        )
-        self._bind_caption(
-            snapshot.utterance_id if snapshot.status not in ("cancelled", "expired") else None,
-            translation.text if translation is not None else snapshot.source_text,
-            translation is not None,
-            revision=snapshot.revision,
-            target=primary.target_language if translation is not None else None,
-            eligible=(
-                translation_reading_eligible if translation is not None else source_reading_eligible
-            ),
         )
         self.display_card.set_turn(
             snapshot.source_text,

@@ -53,7 +53,6 @@ class DummyDashboard:
         is_error: bool = False,
         debug_prefix: str | None = None,
         utterance_id: object | None = None,
-        reading_eligible: bool = False,
     ) -> None:
         self.display_calls.append((text, language_code, is_error))
         self.display_debug_prefixes.append(debug_prefix)
@@ -66,7 +65,6 @@ class DummyDashboard:
         language_code: str | None = None,
         debug_prefix: str | None = None,
         utterance_id: object | None = None,
-        reading_eligible: bool = False,
     ) -> None:
         self.translation_calls.append((text, language_code))
         self.translation_utterance_ids.append(utterance_id)
@@ -83,7 +81,6 @@ class FailingTranslationDashboard(DummyDashboard):
         language_code: str | None = None,
         debug_prefix: str | None = None,
         utterance_id: object | None = None,
-        reading_eligible: bool = False,
     ) -> None:
         _ = (text, language_code, debug_prefix)
         raise RuntimeError("dashboard setter failed")

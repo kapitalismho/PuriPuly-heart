@@ -4,22 +4,10 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from puripuly_heart.core.readings import ReadingAnnotation
 from puripuly_heart.domain.events import SelfTurnPresentation
 from puripuly_heart.domain.models import Transcript, Translation
 from puripuly_heart.domain.readings import ReadingContext
 from puripuly_heart.ui.event_mapping import MappedEvent
-
-
-@dataclass(frozen=True, slots=True)
-class CaptionReadingUpdate:
-    utterance_id: UUID
-    text: str
-    translated: bool
-    target_language: str | None
-    revision: int
-    annotation: ReadingAnnotation | None
-    eligible: bool = False
 
 
 @dataclass(frozen=True, slots=True)
